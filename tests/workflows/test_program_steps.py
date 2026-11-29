@@ -278,3 +278,59 @@ def test_requests_and_responses_match_the_published_json_schemas(ctx, setup) -> 
     )
     with pytest.raises(Exception):
         Draft202012Validator(RESPONSE_SCHEMA).validate({"bogus": 1})
+
+
+def test_setup_hash_and_cache_key_change_only_with_what_they_name(tmp_path) -> None:
+    from civex.workflows.step_runner import cache_key
+
+    a = StepRun(
+        image="x@sha256:1",
+        setup=["pip install a"],
+        cache={"dirs": ["/root/.cache"], "key": ["req.txt"]},
+    )
+    same = StepRun(
+        image="x@sha256:1",
+        setup=["pip install a"],
+        cache={"dirs": ["/other"], "key": ["req.txt"]},
+    )
+    other = StepRun(image="x@sha256:1", setup=["pip install b"])
+    assert a.setup_hash() == same.setup_hash() != other.setup_hash()
+    assert StepRun(image="x").setup_hash() is None
+    (tmp_path / "req.txt").write_text("numpy==1")
+    k1 = cache_key(a, tmp_path)
+    (tmp_path / "req.txt").write_text("numpy==2")
+    assert cache_key(a, tmp_path) != k1
+    with pytest.raises(ValueError):
+        StepRun(script="a.py", setup=["x"])
+    with pytest.raises(ValueError):
+        StepRun(image="x", cache={"dirs": ["relative"]})
+
+
+def test_a_run_over_its_scratch_limit_fails(ctx, setup) -> None:
+    ds, recs = setup
+    path = _script(
+        ctx,
+        "big.py",
+        """
+        from civex_plugin_sdk.step import step
+
+        @step
+        def run(rec, params=None):
+            pass
+        """,
+    )
+    # Staged input counts: give the record a file bigger than the limit.
+    ref = ctx.file_svc.store_bytes(b"x" * 5000, "a.bin", str(ds.id))
+    rec = ctx.record_svc.add("study", "doc", {"title": "t", "att": ref.to_dict()})
+    ctx.commit()
+    runner = LocalStepRunner(ctx.config.civex_dir, script_argv=_py)
+    wf_ctx = WorkflowContext(record=rec, dataset=ds, _app_ctx=ctx, step_runner=runner)
+    wf = WorkflowDef.model_validate(
+        {
+            "name": "w",
+            "needs": {"resources": {"scratch": "1k"}},
+            "steps": [{"id": "s", "run": {"script": path}}],
+        }
+    )
+    with pytest.raises(PluginExecutionError, match="scratch"):
+        executor.run(wf, wf_ctx, {})

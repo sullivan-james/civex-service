@@ -38,7 +38,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from civex.domain.exceptions import PluginContractError
+from civex.domain.exceptions import PluginContractError, PluginExecutionError
 
 CONTRACT_VERSION = 1
 
@@ -311,6 +311,10 @@ def build_request(
     }
 
 
+def _folder_size(root: Path) -> int:
+    return sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+
+
 def preview_step(
     ctx: Any,
     runner: StepRunner,
@@ -324,6 +328,7 @@ def preview_step(
     network: Any = "none",
     timeout: float = 60.0,
     work: Path | None = None,
+    scratch_bytes: int | None = None,
 ) -> tuple[StepChanges, dict[str, Any]]:
     """Run a step on `records` and return what it proposes, committing nothing
     (dry run): the changes, and the request that was sent. Files the step
@@ -346,6 +351,14 @@ def preview_step(
         )
         t = time.perf_counter()
         raw = runner.run(spec, request, root, timeout)
+        if scratch_bytes is not None:
+            used = _folder_size(root)
+            if used > scratch_bytes:
+                raise PluginExecutionError(
+                    f"the step used {used} bytes of scratch space; "
+                    f"`needs.resources.scratch` allows {scratch_bytes}",
+                    kind="scratch_exceeded",
+                )
         changes = parse_response(raw, request)
         changes.duration_seconds = time.perf_counter() - t
         return changes, request
