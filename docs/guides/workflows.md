@@ -72,6 +72,31 @@ Changes that arrive by [sync](sync.md) never trigger workflows. A chain of
 workflows triggering each other stops after 10 hops. See
 [Stopping automation](automation.md#stopping-automation).
 
+## Where it runs, schedules, batches and needs
+
+A workflow runs in exactly one place. `runs_on: device` (the default) is what
+workflows have always done; `runs_on: server` marks one for a host that runs
+workflows for the project. A device leaves a `server` workflow alone and refuses
+to run it by hand.
+
+```yaml
+runs_on: server
+batch: true            # one run per push/import holding every matching record
+triggers:
+  record_created: {schema: recording}
+  schedule: {cron: "0 2 * * *"}   # UTC; needs runs_on: server
+needs:
+  capabilities: [read, write_records]   # the most its plugins may ask for
+  network: none                          # or a list of hosts
+  secrets: [REPORT_TOKEN]                # server only; the host supplies them
+  resources: {cpu: 1, memory: 512m, timeout: 300}
+```
+
+`capabilities` and `resources.timeout` (the whole run's seconds) are enforced
+wherever civex runs the steps; `network`, `secrets`, `cpu` and `memory` are
+requests that only a host that confines runs can honour. civex never starts a
+schedule itself: a host asks `workflows.schedule.parse_cron(...).next_after(t)`.
+
 ## Manual runs and inputs
 
 ```yaml

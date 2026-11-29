@@ -272,3 +272,31 @@ def test_a_failed_run_is_forgotten_too() -> None:
     with pytest.raises(RuntimeError):
         executor.run(wf, ctx, {"test.plugin": registration})
     assert RUNS.of(["job-2"]) == []
+
+
+def test_run_time_budget_caps_each_step_and_stops_the_run() -> None:
+    from civex.domain.exceptions import PluginTimeoutError
+
+    seen: list[float] = []
+    wf = WorkflowDef(
+        name="wf",
+        needs={"resources": {"timeout": 5}},
+        steps=[StepDef(id="s1", plugin="test.plugin", timeout=100)],
+    )
+    plugins = {"test.plugin": _recording_registration(seen)}
+    executor.run(wf, _FakeCtx(), plugins)  # type: ignore[arg-type]
+    assert 0 < seen[0] <= 5
+
+    # Nothing left of the budget before the step: it never starts.
+    wf.needs.resources.timeout = 1
+    ctx = _FakeCtx()
+    import time
+
+    real = time.perf_counter
+    ticks = iter([0.0] + [10.0] * 20)
+    executor.time.perf_counter = lambda: next(ticks)  # type: ignore[attr-defined]
+    try:
+        with pytest.raises(PluginTimeoutError):
+            executor.run(wf, ctx, plugins)  # type: ignore[arg-type]
+    finally:
+        executor.time.perf_counter = real  # type: ignore[attr-defined]

@@ -65,6 +65,26 @@ class ContractError:
     message: str
 
 
+def _check_needs(
+    wf: "WorkflowDef", step: "StepDef", registration: "PluginRegistration"
+) -> list[ContractError]:
+    """A step's plugin may not ask for more than the workflow's declared
+    `needs.capabilities` (nothing is checked when none are declared)."""
+    allowed = wf.needs.capabilities
+    if allowed is None:
+        return []
+    extra = sorted(set(registration.capabilities) - set(allowed))
+    if not extra:
+        return []
+    return [
+        ContractError(
+            step=step.id,
+            message=f"Step '{step.id}' ({step.plugin}) needs {', '.join(extra)}, "
+            "which the workflow's `needs.capabilities` doesn't list",
+        )
+    ]
+
+
 def validate_workflow_contracts(
     wf: "WorkflowDef", plugins: Mapping[str, "PluginRegistration"]
 ) -> list[ContractError]:
@@ -92,6 +112,7 @@ def validate_workflow_contracts(
                 )
             )
         else:
+            errors.extend(_check_needs(wf, step, registration))
             errors.extend(_check_config(step, registration))
             errors.extend(_check_inputs(step, registration))
             errors.extend(
