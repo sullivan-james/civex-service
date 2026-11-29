@@ -67,6 +67,11 @@ def run_pending_jobs(make_context: ContextFactory | None = None) -> None:
                     wf_def = ctx.job_svc.find_workflow(job.workflow_name)
                     if wf_def is None:
                         raise ValueError(f"Workflow '{job.workflow_name}' not found")
+                    if wf_def.runs_on != "device":
+                        raise ValueError(
+                            f"'{wf_def.name}' runs on a {wf_def.runs_on}, not on "
+                            "this device."
+                        )
                     try:
                         record = ctx.record_svc.get(str(job.record_id))
                     except NotFoundError:

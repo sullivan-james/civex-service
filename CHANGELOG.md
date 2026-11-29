@@ -8,6 +8,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A workflow says where it runs and what it needs.** `runs_on: device`
+  (default) or `server`, a `schedule` trigger (cron, UTC) for a host that runs
+  workflows, `batch: true` (one run holding every record a push, import or bulk
+  edit matched), and `needs` (capabilities, network, secrets, cpu/memory/
+  timeout). A device ignores and refuses `server` workflows; capabilities and
+  the time budget are enforced locally.
+
 - **A host with files in a bucket no longer builds a new S3 client for every
   request.** Making the client took about 0.3 seconds of processor time, so a
   host serving files from a bucket managed about 3 files a second and held over
