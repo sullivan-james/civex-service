@@ -847,7 +847,7 @@ def run_workflow_on_many(
         if not valid:
             return RunManyResponse(skipped=skipped)
         return RunManyResponse(
-            hosted=_hand_over(hosted, ctx, name, valid, {}), skipped=skipped
+            hosted=_hand_over(hosted, ctx, wf_def.name, valid, {}), skipped=skipped
         )
     ctx.commit()
     if started:
@@ -923,7 +923,7 @@ async def run_workflow(
 
     if hosted is not None:
         return await run_in_threadpool(
-            _hand_over, hosted, ctx, name, [str(record_id)], input_data or {}
+            _hand_over, hosted, ctx, wf_def.name, [str(record_id)], input_data or {}
         )
     job = ctx.job_svc.enqueue_manual(name, record, input_data=input_data)
     ctx.commit()

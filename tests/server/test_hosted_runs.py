@@ -114,6 +114,19 @@ def test_run_many_hands_over_one_run_and_skips_missing(setup) -> None:
     assert hook.asked[0].record_ids == tuple(ids)
 
 
+def test_a_run_named_by_its_file_reaches_the_host_by_its_name(setup) -> None:
+    c, hook, ids = setup
+    content = WF.replace("name: w", "name: Shown name")
+    assert c.put("/api/workflows/by-file", json={"content": content}).status_code == 200
+    assert (
+        c.post("/api/workflows/by-file/run", json={"record_id": ids[0]}).status_code
+        == 202
+    )
+    r = c.post("/api/workflows/by-file/run-many", json={"record_ids": ids})
+    assert r.status_code == 202, r.text
+    assert [a.workflow for a in hook.asked] == ["Shown name", "Shown name"]
+
+
 def test_the_host_can_refuse(setup) -> None:
     c, hook, ids = setup
     hook.refuse = "Only server workflows run here."
