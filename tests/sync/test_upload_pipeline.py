@@ -17,7 +17,7 @@ from civex.domain.sync import SyncError
 from civex.services import sync_service, sync_transport, transfer_budget
 from civex.services.sync_transport import HttpSyncTransport
 
-from tests.sync.test_bulk_files import _content, _laptop, server  # noqa: F401
+from .test_bulk_files import _content, _laptop, server  # noqa: F401
 
 MiB = transfer_budget.MiB
 
