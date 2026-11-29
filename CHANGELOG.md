@@ -8,6 +8,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A workflow step can be a program.** `run:` takes a Python `script` (with
+  `civex_plugin_sdk.step`'s `@step`) or a container `image`, optionally with a
+  `cmd` template that runs an existing program (sox, ffmpeg) on each record's
+  files and saves the files it writes. It speaks a language-neutral JSON
+  contract: records in, `set`/`create`/`files`/`log` changes out. A host can
+  supply its own `Project.step_runner`; a step can be previewed without
+  committing (`preview_step`).
+
 - **A workflow says where it runs and what it needs.** `runs_on: device`
   (default) or `server`, a `schedule` trigger (cron, UTC) for a host that runs
   workflows, `batch: true` (one run holding every record a push, import or bulk

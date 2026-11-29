@@ -101,6 +101,12 @@ class WorkflowContext:
     # ends): files a plugin asks for, and values too large to send inline, are
     # kept here for every step of the run.
     run_dir: Path | None = None
+    # Every record of a batch run (`batch: true` workflows), the anchor
+    # `record` first; None for a run of one record.
+    batch: list[RecordDTO] | None = None
+    # Who runs the steps that are programs (`workflows.step_contract`); None:
+    # the project's `step_runner`, else a `LocalStepRunner`.
+    step_runner: Any = None
     _affected_at: dict[str, int] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
