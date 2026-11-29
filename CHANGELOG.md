@@ -8,6 +8,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Writing workflows is easier.** `civex workflow run --sample N --dry-run`
+  tries a workflow on recent records and keeps nothing; saved test cases
+  (`civex workflow test`, and a Test cases panel on the workflow page) check
+  what it does to a record; `civex workflow templates` offers starting points
+  including running sox on attached audio; the API gives record types for step
+  code, the templates and the test cases.
+
 - **Program steps can name the files they read, set up their image, keep a
   cache and cap their disk.** `files:` lists the file fields a step is given,
   `setup:` lines are built once on the image and found again by a hash of the

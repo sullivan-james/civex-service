@@ -2091,6 +2091,44 @@ class WorkflowStepResponse(BaseModel):
     config: dict
     inputs: dict[str, str]  # input_name -> "step_id.output_name"
     condition: str | None = None
+    run: dict | None = Field(
+        default=None,
+        description="For a step that is a program: its `run:` block (script or "
+        "image, cmd, params, outputs, files, setup, cache).",
+    )
+
+
+class WorkflowTemplateResponse(BaseModel):
+    id: str
+    title: str
+    description: str
+    workflow: str = Field(
+        description="The workflow YAML; SCHEMA and FIELD are for the author to fill in."
+    )
+    script: str | None = Field(
+        description="The step script it uses, saved as steps/<id>.py."
+    )
+
+
+class WorkflowTestCaseResultResponse(BaseModel):
+    name: str
+    ok: bool
+    problems: list[str]
+
+
+class WorkflowTestsResponse(BaseModel):
+    content: str = Field(
+        description="The saved test cases (YAML); empty when there are none."
+    )
+
+
+class WorkflowTestsRequest(BaseModel):
+    content: str
+
+
+class WorkflowTypesResponse(BaseModel):
+    language: str
+    source: str
 
 
 class WorkflowDetailResponse(BaseModel):
@@ -2104,6 +2142,9 @@ class WorkflowDetailResponse(BaseModel):
     content: str  # raw YAML
     step_list: list[WorkflowStepResponse] = []
     triggers: dict[str, WorkflowTriggerResponse] | None = None
+    place: str = Field(default="device", description="Where it runs: device or server.")
+    batch: bool = False
+    needs: dict | None = None
     enabled: bool = Field(
         True,
         description="Whether its triggers start runs. Off, it runs only when "

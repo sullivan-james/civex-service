@@ -132,8 +132,8 @@ def workflow_list() -> None:
 @app.command("run")
 def workflow_run(
     name: str = typer.Argument(..., help="Workflow name or filename stem"),
-    record_id: str = typer.Option(
-        ..., "--record", "-r", help="Record ID or short prefix"
+    record_id: str | None = typer.Option(
+        None, "--record", "-r", help="Record ID or short prefix"
     ),
     input_args: list[str] = typer.Option(
         [],
@@ -141,8 +141,20 @@ def workflow_run(
         "-i",
         help="Workflow input as name=value. For 'files' inputs, value is a glob pattern.",
     ),
+    sample: int | None = typer.Option(
+        None,
+        "--sample",
+        "-n",
+        min=1,
+        help="Instead of --record: the N most recently changed records the workflow is for.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Try it and keep nothing: print what it would change (see `workflow try`).",
+    ),
 ) -> None:
-    """Run a workflow against a specific record.
+    """Run a workflow against a specific record, or a sample of records.
 
     What the workflow asks for when run is given with --input name=value:
     a Files step set to "chosen when the workflow is run" is named by its step
@@ -157,6 +169,17 @@ def workflow_run(
         raise typer.Exit(1)
 
     app_ctx = get_ctx()
+
+    if (record_id is None) == (sample is None):
+        console.print("[error]Give either --record or --sample.[/error]")
+        raise typer.Exit(1)
+    if sample is not None:
+        _run_sample(app_ctx, wf_def, sample, dry_run, input_args)
+        return
+    assert record_id is not None
+    if dry_run:
+        _dry_run(app_ctx, wf_def, [record_id], input_args)
+        return
 
     try:
         record = app_ctx.record_svc.get(record_id)
@@ -180,6 +203,156 @@ def workflow_run(
     console.print(f"Enqueued job {str(job.id)[:8]}… — draining queue")
 
     drain_jobs(app_ctx)
+
+
+def _dry_run(app_ctx, wf_def, record_ids: list[str], input_args: list[str]) -> None:
+    from civex.workflows.trial import try_workflow
+
+    input_data = _resolve_inputs(wf_def, input_args, app_ctx) or None
+    failed = 0
+    try:
+        for rid in record_ids:
+            result = try_workflow(app_ctx, wf_def, rid, input_data)
+            app_ctx.rollback()
+            console.print(f"[bold]{rid[:8]}[/bold] {'ok' if result.ok else 'failed'}")
+            if result.error:
+                failed += 1
+                console.print(
+                    f"  [error]Step '{result.error.get('step')}': "
+                    f"{result.error.get('message')}[/error]"
+                )
+            for change in result.changes:
+                for f in change.fields:
+                    console.print(
+                        f"  {change.action} {change.schema_name}.{f.field}: "
+                        f"{_show_value(f.before)} -> {_show_value(f.after)}"
+                    )
+    except CivexError as e:
+        console.print(f"[error]{e}[/error]")
+        raise typer.Exit(1)
+    finally:
+        app_ctx.rollback()
+        app_ctx.close()
+    console.print(
+        f"Dry run: nothing was kept. {len(record_ids) - failed}/{len(record_ids)} ran clean."
+    )
+    if failed:
+        raise typer.Exit(1)
+
+
+def _run_sample(app_ctx, wf_def, n: int, dry_run: bool, input_args: list[str]) -> None:
+    from civex.workflows.authoring import sample_records
+
+    try:
+        records = sample_records(app_ctx, wf_def, n)
+    except CivexError as e:
+        console.print(f"[error]{e}[/error]")
+        raise typer.Exit(1)
+    if not records:
+        console.print("[info]There are no records of that kind to sample.[/info]")
+        return
+    if dry_run:
+        _dry_run(app_ctx, wf_def, [str(r.id) for r in records], input_args)
+        return
+    inputs = _resolve_inputs(wf_def, input_args, app_ctx) or None
+    for r in records:
+        app_ctx.job_svc.enqueue_manual(wf_def.name, r, input_data=inputs)
+    app_ctx.commit()
+    console.print(f"Enqueued {len(records)} run(s), draining the queue")
+    drain_jobs(app_ctx)
+
+
+@app.command("test")
+def workflow_test(
+    name: str | None = typer.Argument(
+        None, help="Workflow name or stem; all workflows with saved tests when left out"
+    ),
+) -> None:
+    """Run a workflow's saved test cases (`_civex/workflow-tests/<name>.yaml`).
+
+    Each case makes a record with its `fields`, runs the workflow on it, and
+    checks the record against `expect`. Everything is undone afterwards.
+    """
+    from civex.workflows.authoring import parse_cases, run_cases, tests_path
+
+    config = cli_load_config()
+    wf_dir = config.civex_dir / "workflows"
+    tests_dir = config.civex_dir / "workflow-tests"
+    app_ctx = get_ctx()
+    stems = [name] if name else sorted(p.stem for p in tests_dir.glob("*.yaml"))
+    bad = 0
+    try:
+        for stem in stems:
+            wf_def = _find_workflow(stem, wf_dir)
+            if wf_def is None:
+                console.print(f"[error]Workflow '{stem}' not found[/error]")
+                raise typer.Exit(1)
+            path = tests_path(config.civex_dir, stem)
+            if not path.exists():
+                path = tests_path(config.civex_dir, wf_def.name)
+            if not path.exists():
+                console.print(f"[info]{wf_def.name}: no saved tests[/info]")
+                continue
+            try:
+                results = run_cases(
+                    app_ctx, wf_def, parse_cases(path.read_text("utf-8"))
+                )
+            except CivexError as e:
+                console.print(f"[error]{e}[/error]")
+                raise typer.Exit(1)
+            finally:
+                app_ctx.rollback()
+            for r in results:
+                console.print(f"  {'✓' if r.ok else '✗'} {wf_def.name}: {r.name}")
+                for p in r.problems:
+                    console.print(f"      [error]{p}[/error]")
+                bad += 0 if r.ok else 1
+    finally:
+        app_ctx.close()
+    if bad:
+        raise typer.Exit(1)
+
+
+@app.command("templates")
+def workflow_templates(
+    use: str | None = typer.Argument(None, help="Template id to write into _civex/"),
+    schema: str = typer.Option(
+        "SCHEMA", "--schema", help="Replaces SCHEMA in the template"
+    ),
+    field: str = typer.Option(
+        "FIELD", "--field", help="Replaces FIELD in the template"
+    ),
+) -> None:
+    """List the starting points, or write one (workflow and step script) into
+    this project to edit."""
+    from civex.workflows.authoring import TEMPLATES, template
+
+    if use is None:
+        for t in TEMPLATES:
+            console.print(
+                f"[bold]{t.id}[/bold]  {t.title}\n    [dim]{t.description}[/dim]"
+            )
+        return
+    try:
+        t = template(use)
+    except CivexError as e:
+        console.print(f"[error]{e}[/error]")
+        raise typer.Exit(1)
+    config = cli_load_config()
+    wf_path = config.civex_dir / "workflows" / f"{t.id}.yaml"
+    if wf_path.exists():
+        console.print(f"[error]{wf_path.name} already exists[/error]")
+        raise typer.Exit(1)
+    wf_path.parent.mkdir(parents=True, exist_ok=True)
+    wf_path.write_text(
+        t.workflow.replace("SCHEMA", schema).replace("FIELD", field), encoding="utf-8"
+    )
+    console.print(f"Wrote {wf_path}")
+    if t.script:
+        sp = config.civex_dir / "steps" / f"{t.id}.py"
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(t.script, encoding="utf-8")
+        console.print(f"Wrote {sp}")
 
 
 def _show_value(value: Any) -> str:

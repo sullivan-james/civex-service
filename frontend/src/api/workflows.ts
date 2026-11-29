@@ -114,7 +114,41 @@ export interface WorkflowJob {
   trigger_detail: TriggerDetail | null
 }
 
+export interface WorkflowTemplate {
+  id: string
+  title: string
+  description: string
+  workflow: string
+  script: string | null
+}
+
+export interface TestCaseResult {
+  name: string
+  ok: boolean
+  problems: string[]
+}
+
 export const workflowsApi = {
+  templates: () => api.get<WorkflowTemplate[]>('/workflows/templates'),
+  /** Source typing a record of `schema`, for completion in step code. */
+  types: (schema: string, language: 'python' | 'typescript' = 'python') =>
+    api.get<{ language: string; source: string }>(
+      `/workflows/types/${encodeURIComponent(schema)}?language=${language}`,
+    ),
+  tests: (stem: string) =>
+    api.get<{ content: string }>(
+      `/workflows/${encodeURIComponent(stem)}/tests`,
+    ),
+  saveTests: (stem: string, content: string) =>
+    api.put<{ content: string }>(
+      `/workflows/${encodeURIComponent(stem)}/tests`,
+      { content },
+    ),
+  runTests: (stem: string) =>
+    api.post<TestCaseResult[]>(
+      `/workflows/${encodeURIComponent(stem)}/tests/run`,
+      {},
+    ),
   list: () => api.get<Workflow[]>('/workflows'),
   get: (stem: string) =>
     api.get<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`),
