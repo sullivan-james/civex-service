@@ -14,6 +14,9 @@ fixes that change neither. A change to the wire protocol itself also bumps
 
 ## Unreleased
 
+- `civex_plugin_sdk.step`: `@step` and `handle` for a workflow program step
+  (the step contract: a JSON request on stdin, one JSON answer on stdout).
+
 ## v0.3.0 (2026-11-18)
 
 - `PROTOCOL_VERSION` is 3: `RunRequest.run_dir` names the run's folder,
