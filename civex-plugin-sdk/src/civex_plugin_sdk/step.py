@@ -11,7 +11,9 @@
 
 The function is called once per record. `rec.<field>` reads (and assigns)
 a field, `rec["odd name"]` does the same for names that aren't identifiers,
-`rec.id` and `rec.schema` say what it is, `rec.files["audio"]` is the path of
+`rec.id` and `rec.schema` say what it is, `rec.context` the fields from
+above the record (the step's `context:`), `rec.lookup["model"]` the path of a
+file its `lookup:` fetched, `rec.files["audio"]` is the path of
 the file in a file field, and `rec.add_file("audio16", path)` attaches a file
 you wrote (put it under `out_dir`). `@step(batch=True)` gets all the records
 at once (`def run(records)`). A function that takes a second argument is given
@@ -61,6 +63,16 @@ class Record:
     @property
     def files(self) -> dict[str, Path]:
         return {k: self._root / v for k, v in self._raw["files"].items()}
+
+    @property
+    def context(self) -> dict[str, Any]:
+        """Fields of records above this one, as the step's `context` names them."""
+        return self._raw.get("context") or {}
+
+    @property
+    def lookup(self) -> dict[str, Path]:
+        """Paths of the files the step's `lookup`s fetched for this record."""
+        return {k: self._root / v for k, v in (self._raw.get("lookup") or {}).items()}
 
     def __getitem__(self, name: str) -> Any:
         return self.fields[name]

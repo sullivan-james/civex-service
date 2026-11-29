@@ -50,6 +50,7 @@ class WorkflowService:
         civex_dir: Path,
         plugins_provider: PluginsProvider,
         active_job_counter: ActiveJobCounter,
+        lookup_checker: Callable[[str], str | None] | None = None,
     ) -> None:
         """`plugins_provider` is called per validation rather than held as a
         snapshot: a plugin edited (or added) since this service was built has
@@ -64,6 +65,9 @@ class WorkflowService:
         self._dir = civex_dir / "workflows"
         self._plugins_provider = plugins_provider
         self._active_job_counter = active_job_counter
+        # Why a collection a step looks files up in can't be used by whoever is
+        # saving (it isn't there, or they may not read it); None when fine.
+        self._lookup_checker = lookup_checker
 
     def list_defs(self) -> list[tuple[Path, WorkflowDef]]:
         """Every parseable workflow file as (path, parsed def). Files that
@@ -177,6 +181,17 @@ class WorkflowService:
             raise ValidationError(f"Invalid workflow YAML: {e}")
 
         errors = validate_workflow_contracts(wf, self._plugins_provider())
+        if self._lookup_checker is not None:
+            for step in wf.steps:
+                for name, lk in (step.run.lookup if step.run else {}).items():
+                    why = self._lookup_checker(lk.from_)
+                    if why:
+                        errors.append(
+                            ContractError(
+                                step=step.id,
+                                message=f"Step '{step.id}' lookup '{name}': {why}",
+                            )
+                        )
 
         try:
             topological_sort(wf.steps, virtual_ids={INPUT_STEP_ID})

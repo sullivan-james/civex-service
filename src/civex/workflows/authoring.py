@@ -339,6 +339,44 @@ steps:
 """,
     ),
     Template(
+        "classify-with-a-model",
+        "Classify with a model per group",
+        "Each selection is classified with a model file chosen by a field of the "
+        "encounter above it (here its location), kept in a separate collection. "
+        "The model is loaded once per location.",
+        """name: classify-with-a-model
+triggers:
+  record_created: {schema: SCHEMA}
+batch: true
+steps:
+  - id: classify
+    run:
+      script: steps/classify-with-a-model.py
+      context: {location: encounter.location}
+      lookup:
+        model:
+          from: classifiers
+          where: {location: "{context.location}"}
+          file: model_file
+          missing: skip
+      group_by: context.location
+""",
+        """# /// script
+# dependencies = ["civex-plugin-sdk"]
+# ///
+from civex_plugin_sdk.step import step
+
+
+@step(batch=True)
+def run(records):
+    # Every record in the batch shares one location, so one model.
+    model_path = records[0].lookup["model"]
+    model = model_path.read_bytes()  # load your classifier here, once
+    for rec in records:
+        rec.label = f"{len(model)} bytes of model for {rec.context['location']}"
+""",
+    ),
+    Template(
         "summarise-collection",
         "Summarise a collection",
         "Count records by a field once a day.",

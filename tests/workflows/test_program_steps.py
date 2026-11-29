@@ -93,7 +93,8 @@ def test_preview_returns_changes_and_writes_nothing(ctx, setup) -> None:
     path = _script(ctx, "clean.py", _CLEAN)
     runner = LocalStepRunner(ctx.config.civex_dir, script_argv=_py)
     wf_ctx = WorkflowContext(record=recs[0], dataset=ds, _app_ctx=ctx)
-    changes, request = preview_step(wf_ctx, runner, StepRun(script=path), recs)
+    changes, requests = preview_step(wf_ctx, runner, StepRun(script=path), recs)
+    request = requests[0]
     assert set(changes.set) == {str(r.id) for r in recs}
     assert changes.set[str(recs[1].id)] == {"clean": "t1"}
     assert request["records"][0]["schema"] == "doc"
