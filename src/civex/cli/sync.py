@@ -24,7 +24,16 @@ from civex.cli.utils import cli_load_config, get_ctx as _ctx
 from civex.console import console
 from civex.domain.exceptions import CivexError
 from civex.services.sync_lock import SyncBusy
-from civex.domain.sync import COPYING, FILLING, INVITE_HOURS, SyncError, SyncProgress
+from civex.domain.sync import (
+    COPYING,
+    FILLING,
+    INVITE_HOURS,
+    PREPARING,
+    PULLING,
+    PUSHING,
+    SyncError,
+    SyncProgress,
+)
 
 app = typer.Typer(
     help="Keep this project in step with an authority: another civex that holds "
@@ -41,6 +50,9 @@ app.add_typer(library_app, name="library")
 _PHASES = {
     COPYING: "Copying from the server",
     FILLING: "Filling the server",
+    PULLING: "Getting changes from the server",
+    PREPARING: "Preparing changes to send",
+    PUSHING: "Sending changes to the server",
 }
 _KINDS = {"dataset": "collections"}
 
@@ -90,36 +102,8 @@ def _connect_showing_progress(c, url: str, invite: str | None) -> str:
 
         mode = c.sync_svc.connect(url, invite, progress=show, on_code=approve)
         c.commit()
-    if mode == "joined":
-        _fetch_history_showing_progress(c)
     _files_owed(c)
     return mode
-
-
-def _fetch_history_showing_progress(c) -> None:
-    from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
-
-    with Progress(
-        TextColumn("{task.description}"),
-        BarColumn(),
-        MofNCompleteColumn(),
-        console=console,
-        transient=True,
-    ) as bar:
-        task = bar.add_task("Fetching history (Ctrl+C to leave it to run later)")
-        try:
-            c.sync_svc.fetch_history(
-                lambda p: bar.update(task, completed=p.done, total=p.total)
-            )
-        except KeyboardInterrupt:
-            console.print(
-                "History from before joining will carry on arriving the next time "
-                "this project syncs."
-            )
-        except SyncError as e:
-            console.print(
-                f"[warning]History not fetched yet: {escape(str(e))}[/warning]"
-            )
 
 
 def _fail(e: Exception) -> typer.Exit:
@@ -185,7 +169,18 @@ def now() -> None:
                 "[error]No authority is set. Use `civex sync connect`.[/error]"
             )
             raise typer.Exit(1)
-        _describe(c.sync_svc.sync())
+        with console.status("Syncing") as status:
+
+            def show(p: SyncProgress) -> None:
+                label = _PHASES.get(p.phase, p.phase)
+                if p.phase == PREPARING and p.total:
+                    label = f"Preparing {p.total:,} changes to send"
+                elif p.total:
+                    label = f"{label} {p.done:,} of {p.total:,}"
+                status.update(label)
+
+            report = c.sync_svc.sync(show)
+        _describe(report)
         _files_owed(c)
     except SyncBusy as e:
         console.print(f"[warning]{escape(str(e))}[/warning]")

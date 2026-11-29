@@ -60,7 +60,9 @@ describe('OrphanBanner', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Restore Recording 2026-11-06' }),
     )
-    await waitFor(() => expect(restore).toHaveBeenCalledWith('s1'))
+    await waitFor(() =>
+      expect(restore).toHaveBeenCalledWith('s1', expect.any(String)),
+    )
     await userEvent.click(
       screen.getByRole('button', { name: 'Delete this Selection' }),
     )

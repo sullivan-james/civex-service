@@ -4,9 +4,11 @@ import { describeAmounts } from './amounts'
 const PHASES: Record<string, string> = {
   copying: 'Copying the project from the server',
   filling: 'Sending this project to the server',
-  history: 'Fetching earlier history',
   files: 'Downloading files from the server',
   sending: 'Sending files to the server',
+  pulling: 'Getting changes from the server',
+  preparing: 'Preparing changes to send',
+  pushing: 'Sending changes to the server',
 }
 
 const KINDS: Record<string, string> = {
@@ -35,10 +37,10 @@ export function describeSyncProgress(p: SyncProgress): SyncProgressText {
       ? `${p.done.toLocaleString()} of ${p.total.toLocaleString()}`
       : p.done.toLocaleString()
   const what =
-    p.phase === 'history'
-      ? 'changes'
-      : p.phase === 'files' || p.phase === 'sending'
-        ? 'files'
+    p.phase === 'files' || p.phase === 'sending'
+      ? 'files'
+      : p.phase === 'pulling' || p.phase === 'pushing'
+        ? 'changes'
         : (KINDS[p.kind ?? ''] ?? '')
   // With the size known, the bar and the time left go by bytes: one big file
   // among small ones is most of the wait.
@@ -58,6 +60,16 @@ export function describeSyncProgress(p: SyncProgress): SyncProgressText {
     rate: p.rate,
     eta,
   })
+  if (p.phase === 'preparing') {
+    // Nothing to count yet: how many are coming is the news.
+    const n = p.total != null ? `${p.total.toLocaleString()} ` : ''
+    return {
+      title: `Preparing ${n}changes to send`,
+      detail: '',
+      count: '',
+      fraction: null,
+    }
+  }
   return {
     title: PHASES[p.phase] ?? 'Syncing',
     detail: what ? `${what} · ${count}` : count,

@@ -700,6 +700,15 @@ class RestoreSelectedResponse(BaseModel):
         description="Records live again in all, counting the parents brought back."
     )
     left: int = Field(description="Chosen records still deleted, and why not.")
+    stopped: bool = Field(
+        default=False,
+        description="Stopped by the person (`X-Civex-Progress` cancel) before "
+        "it was done: what came back stays.",
+    )
+    problem: str | None = Field(
+        default=None,
+        description="Why it stopped when a later chunk could not go ahead.",
+    )
 
 
 class RecordQueryRequest(BaseModel):
@@ -1300,6 +1309,15 @@ class MoveRecordsResponse(BaseModel):
         description="Records moved in all, with everything beneath them."
     )
     collection: str = Field(description="Where they are now.")
+    stopped: bool = Field(
+        default=False,
+        description="Stopped by the person (`X-Civex-Progress` cancel) before "
+        "it was done: `records` is what moved, and stays moved.",
+    )
+    problem: str | None = Field(
+        default=None,
+        description="Why it stopped when a later chunk could not go ahead.",
+    )
 
 
 class BulkEditRequest(RecordSelectionRequest):
@@ -2601,6 +2619,23 @@ class PaginatedAuditEventsResponse(BaseModel):
     total: int
     offset: int
     limit: int
+
+
+class EarlierAuditResponse(BaseModel):
+    items: list[AuditEventResponse] = Field(
+        description="Events from before this project was copied, read from the "
+        "server just now and not kept here; newest first."
+    )
+    next_before: int | None = Field(
+        description="Pass as `before` for the page before this one; null when "
+        "there is nothing earlier. A page can be empty with this set (a long "
+        "run the device may not read): ask again."
+    )
+    offline: bool = Field(
+        default=False,
+        description="The server could not be reached, so nothing was read; "
+        "`next_before` is the same as asked.",
+    )
 
 
 class OpenBatchRequest(BaseModel):

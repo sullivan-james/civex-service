@@ -14,6 +14,8 @@ point leaves the project as it was or one step further, never between.
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import tempfile
 import logging
 import functools
 import threading
@@ -21,8 +23,9 @@ import threading
 import time
 import urllib.parse
 import uuid
+from collections import deque
 from collections.abc import Callable, Generator, Iterator
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, BinaryIO, TypeVar
@@ -75,7 +78,9 @@ from civex.domain.sync import (
     COPYING,
     DeviceCredentials,
     FILLING,
-    HISTORY,
+    PREPARING,
+    PULLING,
+    PUSHING,
     REJECTED,
     SENDING,
     Hello,
@@ -101,7 +106,8 @@ from civex.repositories.protocols import (
 from civex.services.record_service import RecordService
 from civex.services.sync_applier import SyncApplier, stamp_of
 from civex.services.sync_lock import sync_lock, sync_running
-from civex.services import ssh_tunnel
+from civex.services import ssh_tunnel, transfer_budget
+from civex.services.sync_transport import UploadStopped
 
 # Changes per push. The authority settles at most 500 in one request
 # (`sync_authority.PUSH_MAX`), so a batch never goes over that. Measured on
@@ -112,9 +118,11 @@ PUSH_BATCH = 250
 FLAG_CHUNK = 500
 # How many referenced files are checked against the authority per request.
 FILE_CHECK_PAGE = 1000
-# A file above this many bytes is sent alone, one at a time, and confirmed and
-# committed as soon as it arrives: it never shares memory or bandwidth with
-# another upload, and its arrival is never lost to a later failure.
+# A file above this many bytes is a big one: it goes in parts (where the
+# authority takes them), at most `upload_large_files` at a time (2 over HTTP) so
+# the round trips that open and finish one overlap the parts of the other, and
+# it is confirmed and committed as soon as it arrives: its arrival is never
+# lost to a later failure. (Where the transport has no pool, one at a time.)
 LARGE_FILE_BYTES = 8 * 1024 * 1024
 # Smaller files go several at a time (where the transport allows it:
 # `upload_threads`), and are confirmed and committed in groups: after this many
@@ -128,11 +136,21 @@ SMALL_FILE_GROUP_SECONDS = 2.0
 PACK_BYTES = 32 * 1024 * 1024
 PACK_FILES = 100
 PACKS_IN_FLIGHT = 4
-# The slice asked about at a time when sending in packs: a slice is settled
-# before the next is read, so a bigger one means fewer pauses for the packs
-# still on their way (the authority answers up to 5000 per request).
+# The slice asked about at a time when sending in packs: the next slice is
+# asked about while the packs of this one are still on their way (there is no
+# pause between slices), the authority answers up to 5000 per request.
 PACKED_CHECK_PAGE = 4000
+# Files downloaded together: one is held in memory up to this many bytes, then
+# in a temp file, until this side has written it to the drive.
+DOWNLOAD_SPOOL_BYTES = 2 * 1024 * 1024
+# Small files are asked for this many to a request where the authority takes
+# that (`file_pack_downloads`), and at most this many requests are open at once.
+PACK_DOWNLOAD_FILES = 100
+PACKS_DOWNLOADING = 6
+FILE_READ_BYTES = 256 * 1024
 FEED_PAGE = 200
+# How many feed windows one request for earlier history reads at most.
+EARLIER_WINDOWS = 25
 # The fewest changes of one kind in a row that a pulled page applies as a set.
 RUN_MIN = 3
 # The actions that put a record somewhere (a place is checked before they apply).
@@ -306,6 +324,18 @@ class SyncStatus:
     # downloaded (the authority hasn't said it lacks them): what choosing to
     # keep every file would fetch, whatever the collections' own settings.
     files_not_here: int = 0
+    # This copy was made from an authority that held history before it: Activity
+    # can read further back from the server (`SyncService.earlier`).
+    earlier_history: bool = False
+
+
+@dataclass
+class EarlierEntries:
+    """A page of history read from the authority (see `SyncService.earlier`):
+    newest first, and the number to ask below for the page before it."""
+
+    entries: list[SyncEntry]
+    next_before: int | None
 
 
 @dataclass
@@ -497,6 +527,7 @@ class SyncService:
             files_missing=missing,
             files_arriving=arriving,
             files_not_here=self.files_not_here(),
+            earlier_history=bool(meta.history_from and self.fetches_files),
             files_to_send=(
                 waiting.ready + sum(n for _, n, _ in waiting.offline) if waiting else 0
             ),
@@ -1488,7 +1519,20 @@ class SyncService:
 
     # -- pull -------------------------------------------------------------
 
+    def _say(self, phase: str, done: int, total: int | None) -> None:
+        """Tell whoever listens (the app's status, the command line) what the
+        sync is on, when it is going to take a while."""
+        if self._sync_progress is not None:
+            self._sync_progress(SyncProgress(phase, done, total))
+
     def _pull(self, transport: SyncTransport) -> int:
+        long: list[int] = []  # the size of a pull that said how far it was
+        applied = self._pull_pages(transport, long)
+        if long:
+            self._say(PULLING, long[0], long[0])  # (however the pull ended)
+        return applied
+
+    def _pull_pages(self, transport: SyncTransport, long: list[int]) -> int:
         self._at_head = False
         dirty = self._catch_up()
         cursor = self._repo.meta().cursor
@@ -1500,9 +1544,15 @@ class SyncService:
         # its last entry has arrived.
         arriving, to_hold = self._repo.arriving_action()
         start = cursor  # what was staged before this pass is at or below it
+        said = False
         while True:
             page = transport.feed(cursor, FEED_PAGE)
             entries = list(page.entries)
+            if page.more or said:  # a long pull says so; a short one is quick
+                said = True
+                size = max(0, page.head_seq - start)
+                long[:] = [size]
+                self._say(PULLING, min(max(0, cursor - start), size), size)
             # The trailing run of one action, when the page may end inside it.
             tail = len(entries)
             if page.more and entries and entries[-1].op:
@@ -1765,18 +1815,13 @@ class SyncService:
 
     def _above_dirty(self, dirty: set[tuple[str, uuid.UUID]]) -> set[uuid.UUID]:
         """Every record here that an unsent change is to or beneath: those
-        records, and the ones above them."""
-        ids = [eid for kind, eid in dirty if kind == "record"]
-        return set(ids) | self._tree(ids)
-
-    def _tree(self, ids: list[uuid.UUID]) -> set[uuid.UUID]:
-        """The records above these, here (deleted ones too)."""
+        records, and the ones above them. Worked out from the parents' ids
+        alone (no record is loaded or named), however many changes are unsent;
+        not kept between calls, since records move."""
+        ids = {eid for kind, eid in dirty if kind == "record"}
         if not ids:
             return set()
-        trails = self._records.ancestor_trails(
-            self._records.labels([str(i) for i in ids])
-        )
-        return {above.id for trail in trails.values() for above in trail}
+        return ids | self._records.ancestor_ids(ids, self._repo.unsent_record_parents())
 
     def _places(self, entry: SyncEntry) -> tuple[uuid.UUID, uuid.UUID | None] | None:
         """The record and the parent it would sit under, when applying `entry`
@@ -1844,12 +1889,7 @@ class SyncService:
     def _trails(self, ids: list[uuid.UUID]) -> dict[uuid.UUID, set[uuid.UUID]]:
         """The ids of the records above each of these (the ones here; deleted
         ones too), from one lookup of the trails."""
-        if not ids:
-            return {}
-        trails = self._records.ancestor_trails(
-            self._records.labels([str(i) for i in dict.fromkeys(ids)])
-        )
-        return {rid: {a.id for a in trail} for rid, trail in trails.items()}
+        return self._records.ancestor_sets(ids)
 
     def _run(
         self,
@@ -2111,6 +2151,8 @@ class SyncService:
         record above it (a child still where a change of this device's own
         put it, whose settled state is still to arrive)."""
         every = self._repo.held_entries()
+        if not every:
+            return False
         above = self._above_dirty(dirty)
         # An action waits whole while any part of it must (`_waits`).
         blocked = {e.op for e in every if e.op and self._waits(e, dirty, above)}
@@ -2136,6 +2178,15 @@ class SyncService:
         return True
 
     def _push(self, transport: SyncTransport, report: SyncReport) -> int:
+        owed = [0]  # how many were waiting when a long push began (0: not long)
+        total = self._push_batches(transport, report, owed)
+        if owed[0]:
+            self._say(PUSHING, total, total)  # (however the push ended)
+        return total
+
+    def _push_batches(
+        self, transport: SyncTransport, report: SyncReport, owed: list[int]
+    ) -> int:
         total = 0
         last_first: uuid.UUID | None = None
         while True:
@@ -2148,6 +2199,10 @@ class SyncService:
                 report.waiting += len(pending)
                 return total
             last_first = pending[0].id
+            if len(pending) >= PUSH_BATCH and not owed[0]:
+                # Many changes: say so before the work of readying them.
+                owed[0] = self._repo.count_pending()
+                self._say(PREPARING, 0, owed[0])
             ready, folded = self._send_whole(pending)
             if not ready:
                 report.waiting += len(pending)
@@ -2167,6 +2222,8 @@ class SyncService:
             held = self._note(result.results, sent, report, set(folded))
             self._commit()
             total += len(result.results) - held
+            if owed[0]:
+                self._say(PUSHING, total, max(owed[0], total))
             if held:
                 report.waiting += held + (len(pending) - len(result.results))
                 return total
@@ -2318,7 +2375,10 @@ class SyncService:
         counted from the inventory in one query before the first file, so the
         total is known from the start and does not grow as slices are asked
         about. Stops between files once `seconds` of uploading are spent;
-        asking is not charged to it."""
+        asking is not charged to it. `report.resume_after` is a low-water mark:
+        every file at or below it is confirmed (sent, or found on the server) or
+        owed (said why), so it never passes a file still on its way or one that
+        was not answered."""
         rate = RateWindow()
         # Of what is still unconfirmed after `after`: the files, and their bytes
         # where this computer holds a copy (the size the bar goes by).
@@ -2332,6 +2392,29 @@ class SyncService:
         said = 0.0
 
         started = time.monotonic()
+        # The slice, in order: [hash, settled]; the front of it, once settled,
+        # is what `resume_after` has passed. Sizes of the files not settled yet,
+        # and the time spent asking the authority within the current group.
+        track: deque[list[Any]] = deque()
+        tracked: dict[str, list[Any]] = {}
+        sizes: dict[str, int] = {}
+        asked = [0.0]
+        stop_state: list[Any] = [
+            0.0,
+            False,
+        ]  # when should_stop was last asked, and its answer
+
+        def stopping(fresh: bool = False) -> bool:
+            """Whether the caller wants the pass to end (asked at most twice a
+            second except `fresh`; once yes, always yes)."""
+            if should_stop is None:
+                return False
+            if not stop_state[1]:
+                now = time.monotonic()
+                if fresh or now - stop_state[0] >= 0.5:
+                    stop_state[0] = now
+                    stop_state[1] = bool(should_stop())
+            return bool(stop_state[1])
 
         def over() -> bool:
             if seconds is None:
@@ -2339,7 +2422,7 @@ class SyncService:
             # Asking isn't charged to the upload budget, but a pass that has
             # only asked (nothing to send) still yields now and then.
             now = time.monotonic()
-            charged = spent + (now - group_began[0] if group_began else 0.0)
+            charged = spent + (now - group_began[0] - asked[0] if group_began else 0.0)
             return (tried > 0 and charged >= seconds) or (
                 now - started >= max(seconds * 2, 1.0)
             )
@@ -2382,17 +2465,22 @@ class SyncService:
                 sent_bytes += n
                 inflight += n
 
+        def trim() -> None:
+            """Move the low-water mark over the files settled from the front."""
+            while track and track[0][1]:
+                sha = track.popleft()[0]
+                tracked.pop(sha, None)
+                report.resume_after = sha
+
         def settle(sha: str, why: str | None) -> None:
             """A file is settled: sent (`why` None) or not (`why` says why)."""
             nonlocal done, settled_bytes, unread, inflight, total_bytes
+            size = sizes.pop(sha, None)
             if why is None:
                 done += 1
-                settled_bytes += sizes.get(sha, inflight)
-                if sha in sizes:  # others in flight keep the bytes they sent
-                    with bytes_lock:
-                        inflight = max(0, inflight - sizes[sha])
-                else:
-                    inflight = 0
+                settled_bytes += size if size is not None else inflight
+                with bytes_lock:
+                    inflight = max(0, inflight - size) if size is not None else 0
             else:
                 if sha not in report.owed:
                     report.owed.append(sha)
@@ -2400,10 +2488,13 @@ class SyncService:
                 unread += 1  # not sent: counted apart, no bytes claimed
                 # Its bytes can never be sent from here: the byte total is
                 # of what can be read (known once it was tried).
-                total_bytes = max(settled_bytes, total_bytes - sizes.get(sha, 0))
-            if why is not None:
-                inflight = 0
-            report.resume_after = sha  # settled: the next pass starts after
+                total_bytes = max(settled_bytes, total_bytes - (size or 0))
+                with bytes_lock:
+                    inflight = max(0, inflight - (size or 0))
+            entry = tracked.get(sha)
+            if entry is not None:
+                entry[1] = True
+                trim()
             say(force=True)
 
         # Small files go through `add`: opened here (the store's session is not
@@ -2412,18 +2503,30 @@ class SyncService:
         # together as they arrive. Large ones never do.
         threads = max(1, int(getattr(transport, "upload_threads", 1)))
         pool = ThreadPoolExecutor(threads) if threads > 1 else None
+        budget = transfer_budget.process_budget()
+        wins = transfer_budget.windows()
+        packs_cap = max(1, min(PACKS_IN_FLIGHT, wins.packs))
+        lanes = max(1, int(getattr(transport, "upload_large_files", 1)))
+        lanes = min(lanes, wins.large_files)
+        # Big files go through their own pool where the transport allows more
+        # than one (their parts share the transport's part pool).
+        big_pool = ThreadPoolExecutor(lanes) if pool is not None and lanes > 1 else None
         accepts = getattr(transport, "accepts_packs", None)
         packing = pool is not None and callable(accepts) and bool(accepts())
         arrived: list[str] = []
         # What is on its way: the hashes sent together, and the answer to come
         # (per hash: None when stored, else why not; a hash missing from it was
         # not answered and is simply left for the next pass).
-        flying: list[tuple[list[str], Future[dict[str, str | None]]]] = []
+        # (and whether it is a big file: those are counted apart).
+        flying: list[tuple[list[str], Future[dict[str, str | None]], bool]] = []
         pack: list[tuple[str, BinaryIO, int]] = []
         pack_bytes = 0
         failed = threading.Event()
-        unreadable: list[tuple[str, str]] = []
         group_began: list[float] = []
+        # Between the parts of a big file: stop when another upload failed or
+        # the caller is stopping (what was sent stays with the authority).
+        if hasattr(transport, "cancel"):
+            transport.cancel = lambda: failed.is_set() or stopping()
 
         def run(f: BinaryIO, sha: str, size: int) -> dict[str, str | None]:
             try:
@@ -2431,6 +2534,12 @@ class SyncService:
                     return {}  # a file before it failed: nothing more goes
                 transport.upload_file(sha, _Counting(f, went_in_pool), size)  # type: ignore[arg-type]
                 return {sha: None}
+            except UploadStopped:
+                return {}  # left for the next pass; the parts sent are kept
+            except VolumeUnavailableError as e:
+                return {sha: _Local(str(e))}
+            except FileNotFoundError:
+                return {sha: _Local("its copy here couldn't be read")}
             except BaseException:
                 failed.set()
                 raise
@@ -2444,7 +2553,8 @@ class SyncService:
                 counted = [
                     (sha, _Counting(f, went_in_pool), size) for sha, f, size in items
                 ]
-                return transport.upload_pack(counted)  # type: ignore[attr-defined,arg-type]
+                with budget.hold(transfer_budget.PACK_HELD_BYTES):
+                    return transport.upload_pack(counted)  # type: ignore[attr-defined,arg-type]
             except BaseException:
                 failed.set()
                 raise
@@ -2456,10 +2566,13 @@ class SyncService:
             for sha in shas:
                 if sha not in answer:
                     continue
-                if answer[sha] is None:
+                said_ = answer[sha]
+                if said_ is None:
                     arrived.append(sha)
+                elif isinstance(said_, _Local):
+                    settle(sha, str(said_))
                 else:
-                    unreadable.append((sha, f"the server refused it: {answer[sha]}"))
+                    settle(sha, f"the server refused it: {said_}")
 
         def record() -> None:
             """What arrived is confirmed and committed together."""
@@ -2478,27 +2591,59 @@ class SyncService:
             items = list(pack)
             pack.clear()
             pack_bytes = 0
-            while pool is not None and len(flying) >= PACKS_IN_FLIGHT:
-                reap()
-            assert pool is not None
-            flying.append(([s for s, _, _ in items], pool.submit(run_pack, items)))
+            try:
+                while (
+                    pool is not None
+                    and sum(1 for *_, big in flying if not big) >= packs_cap
+                ):
+                    reap(False)
+                assert pool is not None
+                flying.append(
+                    ([s for s, _, _ in items], pool.submit(run_pack, items), False)
+                )
+            except BaseException:
+                for _, f, _ in items:
+                    f.close()
+                raise
 
-        def reap() -> None:
-            """Wait for the oldest pack on its way and keep what arrived (so
-            settling goes in the order sent). If it failed, everything on its
-            way is waited for and the failure is raised."""
-            shas, fut = flying[0]
-            wait([fut])
-            if fut.exception() is not None:
+        def send_big(sha: str, f: BinaryIO, size: int) -> None:
+            try:
+                while sum(1 for *_, big in flying if big) >= lanes:
+                    reap(True)
+                assert big_pool is not None
+                flying.append(([sha], big_pool.submit(run, f, sha, size), True))
+            except BaseException:
+                f.close()
+                raise
+
+        def reap(big: bool | None = None) -> None:
+            """Wait for the first of the files on its way (of one kind, or any)
+            to finish and keep what arrived: one that is done is not held up
+            by one before it (settling is by the low-water mark, so order does
+            not matter). If it failed, everything on its way is waited for and
+            the failure is raised."""
+            while True:
+                of_kind = [e for e in flying if big is None or e[2] == big]
+                finished = [e for e in of_kind if e[1].done()]
+                if finished:
+                    break
+                wait(
+                    [e[1] for e in of_kind],
+                    timeout=0.25,
+                    return_when=FIRST_COMPLETED,
+                )
+                say()  # bytes move while it goes
+            entry = finished[0]
+            if entry[1].exception() is not None:
                 drain()  # raises it, after keeping what arrived
-            flying.pop(0)
-            keep(shas, fut.result())
+            flying.remove(entry)
+            keep(entry[0], entry[1].result())
             record()
 
         def drain(quiet: bool = False) -> None:
-            """Wait for the small files in flight, then keep every one that
-            arrived (confirmed and committed together), whatever happened to
-            the others. The first failure is raised once that is done."""
+            """Wait for the files in flight, then keep every one that arrived
+            (confirmed and committed together), whatever happened to the
+            others. The first failure is raised once that is done."""
             nonlocal spent, pack_bytes, inflight
             error: BaseException | None = None
             if pack:
@@ -2509,30 +2654,49 @@ class SyncService:
                     pack_bytes = 0
                 else:
                     send_pack()
-            if flying:
-                pending_uploads = {f for _, f in flying}
-                while pending_uploads:
-                    _done, pending_uploads = wait(pending_uploads, timeout=0.25)
+            # Each one is kept as it finishes, not when the last does: small
+            # files that are done are not held up by a big one still going.
+            while flying:
+                done = [e for e in flying if e[1].done()]
+                for entry in done:
+                    flying.remove(entry)
+                    try:
+                        keep(entry[0], entry[1].result())
+                    except BaseException as e:
+                        error = error or e
+                if done:
+                    record()
+                if flying:
+                    wait(
+                        [e[1] for e in flying],
+                        timeout=0.25,
+                        return_when=FIRST_COMPLETED,
+                    )
                     say()  # bytes move while the small files go
-            for shas, fut in flying:
-                try:
-                    keep(shas, fut.result())
-                except BaseException as e:
-                    error = error or e
-            flying.clear()
             failed.clear()
             inflight = 0  # the group is settled (or failed): nothing in flight
             record()
             if group_began:
                 spent += time.monotonic() - group_began.pop()
-            if error is None:
-                # Settled after the group's files, so the point to go on from
-                # never passes a file that did not arrive.
-                for sha, why in unreadable:
-                    settle(sha, why)
-            unreadable.clear()
+                asked[0] = 0.0
             if error is not None and not quiet:
                 raise error
+
+        def add_big(sha: str, size: int) -> None:
+            """Send a big file through its lane."""
+            nonlocal tried
+            tried += 1
+            if not group_began:
+                group_began.append(time.monotonic())
+            try:
+                f = self._files.open(sha)
+            except VolumeUnavailableError as e:
+                settle(sha, str(e))
+                return
+            except (FileNotFoundError, OSError):
+                settle(sha, "its copy here couldn't be read")
+                return
+            send_big(sha, f, size)
 
         def add(sha: str, size: int) -> None:
             nonlocal tried, inflight, pack_bytes
@@ -2542,17 +2706,17 @@ class SyncService:
             try:
                 f = self._files.open(sha)
             except VolumeUnavailableError as e:
-                unreadable.append((sha, str(e)))
+                settle(sha, str(e))
                 return
             except (FileNotFoundError, OSError):
                 # (Too many files open at once is an OSError too: that one
                 # waits for the next pass, as a file that can't be read does.)
-                unreadable.append((sha, "its copy here couldn't be read"))
+                settle(sha, "its copy here couldn't be read")
                 return
             if packing:
                 if f.seek(0, 2) != size:  # shorter or longer than recorded
                     f.close()
-                    unreadable.append((sha, "its copy here is not the size recorded"))
+                    settle(sha, "its copy here is not the size recorded")
                     return
                 f.seek(0)
                 pack.append((sha, f, size))
@@ -2561,7 +2725,7 @@ class SyncService:
                     send_pack()
                 return
             if pool is not None:
-                flying.append(([sha], pool.submit(run, f, sha, size)))
+                flying.append(([sha], pool.submit(run, f, sha, size), False))
             else:
                 try:
                     transport.upload_file(sha, _Counting(f, went), size)
@@ -2575,13 +2739,16 @@ class SyncService:
             ):
                 drain()
 
-        sizes: dict[str, int] = {}
         say(force=True)
         try:
             while page:
-                if over() or (should_stop is not None and should_stop()):
+                if over() or stopping(fresh=True):
+                    # What is on its way is kept first: a pack held back is sent,
+                    # and a failure of what is in flight is raised, not hidden.
+                    drain()
                     report.stopped = True
                     return
+                ask_began = time.monotonic()
                 # Which of these the authority hasn't confirmed yet: the ones the
                 # total counted. (A confirmed file found lost on an `everything`
                 # pass is new work, so the total grows by it.)
@@ -2590,36 +2757,54 @@ class SyncService:
                 self._repo.confirm_on_server(set(page) - missing)
                 self._repo.note_server_lacks(missing, backoff=False)
                 lacking = [sha for sha in page if sha in missing]
+                for sha in page:
+                    entry = [sha, sha not in missing]
+                    track.append(entry)
+                    tracked[sha] = entry
+                trim()  # what the authority has already is passed at once
                 if not lacking:
                     self._commit()
                 # Where each is and how big, for the whole slice in one go.
                 skipped = pending - missing
-                sizes = {
-                    sha: max(size for _v, size in rows)
-                    for sha, rows in self._files.copies(
-                        list(skipped | set(lacking))
-                    ).items()
-                    if rows
-                }
+                sizes.update(
+                    {
+                        sha: max(size for _v, size in rows)
+                        for sha, rows in self._files.copies(
+                            list(skipped | set(lacking))
+                        ).items()
+                        if rows
+                    }
+                )
                 if progress:
                     done += len(skipped)
                     settled_bytes += sum(sizes.get(sha, 0) for sha in skipped)
+                    for sha in skipped:
+                        sizes.pop(sha, None)
                     lost = [sha for sha in lacking if sha not in pending]
                     total_files += len(lost)
                     total_bytes += sum(sizes.get(sha, 0) for sha in lost)
                     say(force=True)
+                if group_began:
+                    asked[0] += time.monotonic() - ask_began  # not charged
                 for sha in lacking:
-                    if over():
+                    if over() or stopping():
                         drain()
                         report.stopped = True
                         return
                     size = sizes.get(sha)
-                    if size is not None and size <= LARGE_FILE_BYTES:
+                    if size is None:
+                        # No copy here: owed, said why; nothing waits for it.
+                        settle(sha, "it isn't on this computer")
+                        continue
+                    if size <= LARGE_FILE_BYTES:
                         add(sha, size)
                         continue
-                    # Large (or with no copy here, which says why): alone, after
-                    # everything before it is confirmed, and confirmed and
-                    # committed the moment it arrives.
+                    if big_pool is not None:
+                        add_big(sha, size)  # in its lane, no pause for the rest
+                        continue
+                    # Large with no lanes: alone, after everything before it is
+                    # confirmed, and confirmed and committed the moment it
+                    # arrives.
                     drain()
                     tried += 1
                     inflight = 0
@@ -2632,13 +2817,14 @@ class SyncService:
                         report.sent += 1
                         log.debug("sent file %s", sha[:12])
                     settle(sha, why)
-                drain()
-                report.resume_after = page[-1]
+                # No pause here: the next slice is asked about while this one's
+                # packs and big files are still on their way.
                 page = self._repo.referenced_shas(
                     page[-1],
                     PACKED_CHECK_PAGE if packing else FILE_CHECK_PAGE,
                     unconfirmed=not everything,
                 )
+            drain()  # the last of the packs and big files, kept before returning
         finally:
             try:
                 try:
@@ -2648,8 +2834,12 @@ class SyncService:
                         "could not record the files that arrived", exc_info=True
                     )
             finally:
+                if hasattr(transport, "cancel"):
+                    transport.cancel = None
                 if pool is not None:
                     pool.shutdown(wait=True)
+                if big_pool is not None:
+                    big_pool.shutdown(wait=True)
 
     def _upload(
         self,
@@ -2893,7 +3083,8 @@ class SyncService:
         the feed, and applying it over the copy is harmless. Anything changed
         here while joining is a change of this device's own and is sent like any
         other. The history from before is not read here: the copy is usable
-        without it, and `fetch_history` brings it after."""
+        without it; what came before is read from the authority when someone
+        looks back (`earlier`), never stored here."""
         self._repo.finish_seed()  # a copy has no first upload to finish
         # What this project recorded before it joined is about nothing the copy
         # holds (a joining project is empty), so there is nothing to send. Until
@@ -2905,8 +3096,7 @@ class SyncService:
         head, _ = self._copy_state(transport, hello, progress)
         head = head or 0
         self._repo.set_cursor(head)
-        self._repo.set_history_from(head or None)
-        self._repo.set_history_scan(None)
+        self._repo.set_history_from(head or None)  # where this copy's history starts
         if hello.readable is not None:
             self._repo.set_readable({c["id"] for c in hello.readable})
         self._commit()
@@ -2992,11 +3182,6 @@ class SyncService:
                 self._copy_collection(
                     transport, collection, hello.protocol_version, cursor
                 )
-                if self._repo.meta().history_from:
-                    # What this device was sent of the earlier history was
-                    # without that collection: it is read again from the start
-                    # (what is held is not stored twice).
-                    self._repo.set_history_scan(0)
             had.add(collection)
             self._repo.set_readable(had)
             self._commit()
@@ -3096,53 +3281,56 @@ class SyncService:
         self._flags_stale = True  # (everything was rewritten as the authority has it)
 
     @_closes_transports
-    def fetch_history(
-        self, progress: ProgressFn | None = None, pages: int | None = None
-    ) -> bool:
-        """Fetch the history from before this project joined, oldest first, a
-        page at a time (each saved as it arrives, so stopping loses nothing and
-        the next call carries on). `pages` limits how much one call does, for a
-        background sync that shouldn't hold the lock for long. Returns True once
-        all of it is here. It is history only: nothing is applied, since the
-        copy already holds where it all ended up."""
-        upto = self._repo.meta().history_from
-        if not upto:
-            return True
-        with sync_lock(self._config.civex_dir):
-            transport = self._transport()
-            # Where it got to, which a device that may not read everything can
-            # have taken past the last entry it holds (a hidden run).
-            scan = self._repo.history_scan()
-            after = scan if scan is not None else self._repo.history_fetched_upto(upto)
-            read = 0
-            while after < upto and (pages is None or read < pages):
-                page = transport.feed(after, FEED_PAGE)
-                read += 1
-                for entry in page.entries:
-                    if entry.hub_seq is None or entry.hub_seq > upto:
-                        break
-                    if not self._repo.has_entry(entry.id):
-                        self._repo.insert_entry(entry, hub_seq=entry.hub_seq)
-                    after = entry.hub_seq
-                # (A device that may not read everything is told how far the
-                # authority looked: past entries it was not sent too.)
-                if page.through is not None and page.through > after:
-                    after = min(page.through, upto)
-                self._repo.set_history_scan(after)
-                self._commit()
-                if progress:
-                    progress(SyncProgress(HISTORY, min(after, upto), upto))
-                last = page.entries[-1].hub_seq if page.entries else None
-                if page.through is not None and page.more and after < upto:
-                    continue  # more to look through, nothing to conclude yet
-                if not page.more or last is None or last > upto:
-                    after = upto  # nothing more up to it (some may be pruned)
-            if after >= upto:
-                self._repo.set_history_from(None)
-                self._repo.set_history_scan(None)
-                self._commit()
-                return True
-            return False
+    def earlier(self, before: int | None = None, limit: int = 25) -> EarlierEntries:
+        """A page of the history from before this copy was made, read from the
+        authority now and not kept here: the newest `limit` changes numbered
+        below `before` (default: all of the earlier history), oldest first, as
+        the authority lets this device read them. `next_before` is where to ask
+        for the page before it (None: that was the start). The feed only reads
+        forward, so it is read a window at a time, backwards, and no more than
+        `EARLIER_WINDOWS` of them in one request (an empty or short page can
+        still have a `next_before`: a long run this device may not read)."""
+        top = self._repo.meta().history_from
+        if not top:
+            return EarlierEntries([], None)
+        end = min(before - 1, top) if before is not None else top
+        if end <= 0:
+            return EarlierEntries([], None)
+        transport = self._transport()
+        found: list[SyncEntry] = []
+        start = end
+        for _ in range(EARLIER_WINDOWS):
+            start = max(0, end - FEED_PAGE)
+            found = self._read_window(transport, start, end) + found
+            end = start
+            if len(found) >= limit or start == 0:
+                break
+        if len(found) > limit:
+            found = found[-limit:]
+            return EarlierEntries(found[::-1], found[0].hub_seq)
+        return EarlierEntries(found[::-1], start + 1 if start else None)
+
+    def _read_window(
+        self, transport: SyncTransport, start: int, end: int
+    ) -> list[SyncEntry]:
+        """What the authority sends numbered above `start` up to `end`, leaving
+        out what this project already holds."""
+        out: list[SyncEntry] = []
+        after = start
+        while after < end:
+            page = transport.feed(after, FEED_PAGE)
+            moved = after
+            for entry in page.entries:
+                if entry.hub_seq is None or entry.hub_seq > end:
+                    return out
+                if not self._repo.has_entry(entry.id):
+                    out.append(entry)
+                after = entry.hub_seq
+            if page.through is not None and page.through > after:
+                after = min(page.through, end)
+            if not page.more or after == moved:
+                break
+        return out
 
     # -- files from the authority ----------------------------------------
 
@@ -3423,49 +3611,254 @@ class SyncService:
         # collection's setting.
         collections = self._kept_collections() if shas is None else None
         started = time.monotonic()
-        after = ""
-        while True:
-            page = self._repo.files_not_here(after, FILE_CHECK_PAGE, shas, collections)
-            if not page:
-                break
-            after = page[-1][0]
-            for sha, collection in page:
-                if skip and sha in skip:
-                    continue
-                if (limit is not None and report.attempted >= limit) or (
-                    seconds is not None and time.monotonic() - started >= seconds
-                ):
-                    report.stopped = True
-                    return report
-                report.attempted += 1
-                if self._files.exists(sha):  # on a drive, just not inventoried
-                    report.fetched += 1
-                    continue
+        # Several files come at once where the transport allows it: each is
+        # read off the line by a pool thread into a spool (memory, spilling to
+        # a temp file past DOWNLOAD_SPOOL_BYTES), and this thread, which owns
+        # the store's session, writes it to the drive, checks its hash, and
+        # confirms and commits in groups. At most `threads * 2` files are in
+        # hand at once.
+        threads = max(1, int(getattr(transport, "download_threads", 1)))
+        pool = ThreadPoolExecutor(threads) if threads > 1 else None
+        window = threads * 2
+        # Where the authority takes it, small files come many to a request (a
+        # pack: one answer held in one spool, each file a slice of it); the
+        # authority says which are too big for one, and those are fetched alone.
+        accepts = getattr(transport, "accepts_pack_downloads", None)
+        packing = pool is not None and callable(accepts) and bool(accepts())
+        fetch_whole = getattr(transport, "fetch_file", None)
+        # Each is (the files, their answer, whether it is a pack's).
+        flying: deque[tuple[list[tuple[str, str | None]], Future[Any], bool]] = deque()
+        batch: list[tuple[str, str | None]] = []
+        alone: deque[tuple[str, str | None]] = deque()
+        arrived: list[str] = []
+        group_began: list[float] = []
+        stop = threading.Event()
+
+        def pull(sha: str) -> Any:
+            """The file's bytes in a spool, or None when the authority hasn't
+            got it. Runs on a pool thread: touches the transport only."""
+            if stop.is_set():
+                return None
+            try:
+                if fetch_whole is not None:
+                    return fetch_whole(sha, stop)
+                chunks = transport.file_chunks(sha)
+            except FileNotFoundError:
+                return None
+            spool: tempfile.SpooledTemporaryFile[bytes] = tempfile.SpooledTemporaryFile(
+                max_size=DOWNLOAD_SPOOL_BYTES
+            )
+            try:
+                for chunk in chunks:
+                    if stop.is_set():
+                        break
+                    spool.write(chunk)
+                spool.seek(0)
+                return spool
+            except BaseException:
+                spool.close()
+                raise
+
+        def pull_pack(shas: list[str]) -> Any:
+            if stop.is_set():
+                return None
+            return transport.fetch_pack(shas, stop)  # type: ignore[attr-defined]
+
+        def record() -> None:
+            """What arrived is confirmed and committed together."""
+            if not arrived:
+                return
+            self._repo.confirm_on_server(arrived)  # it came from there
+            self._commit()
+            arrived.clear()
+            group_began.clear()
+
+        def keep(
+            sha: str,
+            collection: str | None,
+            fresh: Callable[[], Callable[[int], bytes]],
+            digest: str | None = None,
+        ) -> None:
+            """Put a file that arrived on the drive, and count it for the next
+            confirm. `fresh()` gives a reader of its bytes from the start. The
+            hash is checked before anything is written: a file with other
+            content is refused, and nothing is stored (or deleted: what the
+            device holds under another hash is not ours to remove)."""
+            if digest is None:  # not taken as it arrived (ranges): one pass now
+                hasher = hashlib.sha256()
+                read = fresh()
+                while block := read(FILE_READ_BYTES):
+                    hasher.update(block)
+                digest = hasher.hexdigest()
+            if digest != sha:
+                raise SyncError("The server sent the wrong content for a file")
+            read = fresh()
+            stored = self._files.put_chunks(
+                _counted(iter(lambda: read(FILE_READ_BYTES), b""), on_bytes),
+                sha,
+                collection_id=collection,
+                volume=volume,
+            )
+            if stored.sha256 != sha:  # it changed as it was read
+                raise SyncError("The server sent the wrong content for a file")
+            if not arrived:
+                group_began.append(time.monotonic())
+            arrived.append(sha)
+            report.fetched += 1
+            if progress:
+                progress(report.fetched)
+            if len(arrived) >= SMALL_FILE_GROUP or (
+                group_began
+                and time.monotonic() - group_began[0] >= SMALL_FILE_GROUP_SECONDS
+            ):
+                record()
+
+        def lacks(missing: list[str]) -> None:
+            report.absent.extend(missing)
+            # A file asked for by name (opened) doesn't lengthen the
+            # background wait.
+            self._repo.note_server_lacks(missing, backoff=shas is None)
+
+        def fill() -> None:
+            """Files a pack said to ask for alone go on their way as the window
+            allows: never more than `window` requests are open or waiting."""
+            while alone and len(flying) < window and pool is not None:
+                sha, collection = alone.popleft()
+                flying.append(([(sha, collection)], pool.submit(pull, sha), False))
+
+        def settle_one() -> None:
+            items, future, packed = flying.popleft()
+            try:
+                settle(items, future, packed)
+            finally:
+                fill()
+
+        def settle(items, future, packed) -> None:
+            if not packed:
+                sha, collection = items[0]
+                spool = future.result()
+                if spool is None:
+                    if not stop.is_set():
+                        lacks([sha])
+                    return
                 try:
-                    chunks = transport.file_chunks(sha)
-                except FileNotFoundError:
-                    report.absent.append(sha)
-                    # A file asked for by name (opened) doesn't lengthen the
-                    # background wait.
-                    self._repo.note_server_lacks([sha], backoff=shas is None)
-                    continue
-                # Straight onto the drive (the one asked for, when it is
-                # fetched to go there, else its collection's): each byte
-                # written once, counted as it comes.
-                stored = self._files.put_chunks(
-                    _counted(chunks, on_bytes),
-                    sha,
-                    collection_id=str(collection) if collection else None,
-                    volume=volume,
+                    # Straight onto the drive (the one asked for, when it is
+                    # fetched to go there, else its collection's).
+                    def again() -> Callable[[int], bytes]:
+                        spool.seek(0)
+                        return spool.read
+
+                    keep(sha, collection, again, getattr(spool, "digest", None))
+                finally:
+                    spool.close()
+                return
+            answer = future.result()
+            if answer is None:
+                return
+            where = dict(items)
+            try:
+                for sha, (offset, size, digest) in answer.files.items():
+
+                    def pack_again(
+                        offset: int = offset, size: int = size
+                    ) -> Callable[[int], bytes]:
+                        answer.spool.seek(offset)
+                        left = [size]
+
+                        def read(n: int) -> bytes:
+                            data = answer.spool.read(min(n, left[0]))
+                            left[0] -= len(data)
+                            return data
+
+                        return read
+
+                    keep(sha, where[sha], pack_again, digest)
+                if answer.absent:
+                    lacks(sorted(answer.absent))
+                for sha in answer.alone:  # one at a time, in ranges when big
+                    alone.append((sha, where[sha]))
+            finally:
+                answer.close()
+
+        def submit(sha: str, collection: str | None) -> None:
+            if pool is None:
+                done: Future[Any] = Future()
+                try:
+                    done.set_result(pull(sha))
+                except BaseException as e:  # noqa: BLE001 - raised when settled
+                    done.set_exception(e)
+                flying.append(([(sha, collection)], done, False))
+            else:
+                flying.append(([(sha, collection)], pool.submit(pull, sha), False))
+            while len(flying) >= window:
+                settle_one()
+
+        def send_batch() -> None:
+            items = list(batch)
+            batch.clear()
+            if len(items) < 2 or pool is None:
+                for sha, collection in items:
+                    submit(sha, collection)
+                return
+            flying.append((items, pool.submit(pull_pack, [s for s, _ in items]), True))
+            while len(flying) >= window or (
+                sum(1 for _, _, p in flying if p) >= PACKS_DOWNLOADING
+            ):
+                settle_one()
+
+        try:
+            after = ""
+            stopped = False
+            while not stopped:
+                page = self._repo.files_not_here(
+                    after, FILE_CHECK_PAGE, shas, collections
                 )
-                if stored.sha256 != sha:
-                    self._files.delete(stored.sha256)
-                    raise SyncError("The server sent the wrong content for a file")
-                self._repo.confirm_on_server([sha])  # it came from there
-                self._commit()
-                report.fetched += 1
-                if progress:
-                    progress(report.fetched)
+                if not page:
+                    break
+                after = page[-1][0]
+                for sha, collection in page:
+                    if skip and sha in skip:
+                        continue
+                    if (limit is not None and report.attempted >= limit) or (
+                        seconds is not None and time.monotonic() - started >= seconds
+                    ):
+                        report.stopped = True
+                        stopped = True
+                        break
+                    report.attempted += 1
+                    if self._files.exists(sha):  # on a drive, just not inventoried
+                        report.fetched += 1
+                        continue
+                    where = str(collection) if collection else None
+                    if packing:
+                        batch.append((sha, where))
+                        if len(batch) >= PACK_DOWNLOAD_FILES:
+                            send_batch()
+                    else:
+                        submit(sha, where)
+                if packing and batch:
+                    send_batch()  # asked for before the next page is read
+            if batch:
+                send_batch()
+            fill()
+            while flying:  # what is on its way is kept, not thrown away
+                settle_one()
+        finally:
+            # A failure (or an early exit) stops what has not begun, and what
+            # already reached the drive is confirmed and committed: nothing
+            # stored is lost.
+            stop.set()
+            for _, future, _ in flying:
+                future.cancel()
+            if pool is not None:
+                pool.shutdown(wait=True)
+            for _, future, packed in flying:
+                if not future.cancelled() and future.exception() is None:
+                    got = future.result()
+                    if got is not None:
+                        got.close()
+            flying.clear()
+            record()
         return report
 
     def _join_page(
@@ -4128,6 +4521,11 @@ class _NotYet(Exception):
     """Held changes that must stay held a little longer (`_catch_up`)."""
 
 
+class _Local(str):
+    """Why a file could not be sent that is about this computer's copy, not the
+    authority's answer (the answer for a file is None, or a reason from it)."""
+
+
 class _Counting:
     """A file being uploaded, telling `on_bytes` how many bytes each read took
     (and taking them back when it is read again from the start)."""
@@ -4140,6 +4538,11 @@ class _Counting:
         data = self._f.read(size)
         self._on_bytes(len(data))
         return data
+
+    def readinto(self, buffer: Any) -> int:
+        n = self._f.readinto(buffer)  # type: ignore[attr-defined]
+        self._on_bytes(n)
+        return int(n)
 
     def tell(self) -> int:
         return self._f.tell()

@@ -13,23 +13,31 @@ mismatch cannot, and retrying them would only hammer a server that has said no.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
+import logging
+import tempfile
+import queue
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 import time
 import urllib.parse
 from collections.abc import Callable, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from civex import keys
 from civex.domain.dtos import DirectUpload
 from civex.domain.sync import (
     DIRECT_FILES,
+    FILE_PACK_DOWNLOADS,
+    PACK_DOWNLOAD_FILE_MAX,
+    PACK_DOWNLOAD_MAX_BYTES,
     FILE_PACKS,
     GZIP_REQUESTS,
     FILE_PART_BYTES,
     FILE_PART_MAX,
+    FILE_PART_MIN,
     FILE_PARTS,
     MAX_FILE_PARTS,
     DeviceCredentials,
@@ -47,13 +55,101 @@ from civex.domain.sync import (
     session_answer,
     session_request,
 )
+from civex.services import transfer_budget
 from civex.services.http_wire import Reply, Wire, retries
 
 _CHUNK = 1024 * 1024
-# A file above this many bytes goes in parts, this many at a time (each part is
-# held in memory while it is sent, so at most PART_THREADS x the part size is).
-PARTS_MIN_BYTES = 2 * FILE_PART_BYTES
-PART_THREADS = 4
+# A file above this many bytes goes in parts (where the authority takes them):
+# one stream is held back by the line's round trip, parts are not. Parts of all
+# the files on their way share one pool, `windows().part_threads` wide, and the
+# bytes they hold come from the process-wide budget (`transfer_budget`).
+PARTS_MIN_BYTES = 8 * 1024 * 1024
+# A file is cut so that it has at least this many parts, down to FILE_PART_MIN.
+PARTS_PER_FILE = 4
+# A file coming down is fetched in ranges, this many at a time (shared by all
+# the files being fetched), when it is at least DOWNLOAD_PARTS_MIN_BYTES: a
+# range is written where it belongs in a temporary file as it arrives, so
+# memory holds a chunk per range, and the hash is checked once, by whoever
+# stores the whole.
+DOWNLOAD_PART_THREADS = 6
+DOWNLOAD_PART_BYTES = FILE_PART_BYTES
+DOWNLOAD_PARTS_MIN_BYTES = 2 * DOWNLOAD_PART_BYTES
+# A range that fails in the middle is asked for again, on its own, this often.
+DOWNLOAD_PART_TRIES = 3
+# What a pack's answer, and a file's, is held in: memory up to this, then a
+# temporary file. With 6 packs and 12 files in hand, 6 ranges and their
+# buffers, a download holds at most about 48 MB.
+PACK_SPOOL_BYTES = 2 * 1024 * 1024
+FILE_SPOOL_BYTES = 2 * 1024 * 1024
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class PackAnswer:
+    """What a pack download brought: the answer held in `spool`, each file a
+    slice of it (`files`: hash -> (offset, size, the sha256 of those bytes, taken as they arrived)); those the authority has no
+    readable copy of (`absent`); and those to ask for alone (`alone`: too big
+    for a pack, or the answer ended before it got to them)."""
+
+    spool: Any = None
+    files: dict[str, tuple[int, int, str]] = field(default_factory=dict)
+    absent: set[str] = field(default_factory=set)
+    alone: list[str] = field(default_factory=list)
+
+    def close(self) -> None:
+        if self.spool is not None:
+            self.spool.close()
+            self.spool = None
+
+
+class _FrameReader:
+    """A pack's answer read line by line and in exact lengths."""
+
+    def __init__(self, reply: Reply) -> None:
+        self._reply = reply
+        self._buf = bytearray()
+        self._pos = 0
+
+    def _more(self) -> bool:
+        chunk = self._reply.read(256 * 1024)
+        if not chunk:
+            return False
+        del self._buf[: self._pos]
+        self._pos = 0
+        self._buf += chunk
+        return True
+
+    def line(self) -> str | None:
+        """The next line, None at the clean end of the answer."""
+        while True:
+            end = self._buf.find(b"\n", self._pos)
+            if end >= 0:
+                text = self._buf[self._pos : end].decode("ascii")
+                self._pos = end + 1
+                return text
+            if len(self._buf) - self._pos > 512:
+                raise SyncError("That is not a pack", retryable=True)
+            if not self._more():
+                if len(self._buf) > self._pos:
+                    raise SyncError("The pack was cut short", retryable=True)
+                return None
+
+    def copy(self, size: int, sink: Any, digest: Any = None) -> None:
+        left = size
+        while left:
+            if self._pos >= len(self._buf) and not self._more():
+                raise SyncError("The pack was cut short", retryable=True)
+            take = min(left, len(self._buf) - self._pos)
+            block = memoryview(self._buf)[self._pos : self._pos + take]
+            if digest is not None:
+                digest.update(block)
+            sink.write(block)
+            block.release()  # the buffer may be resized next
+            self._pos += take
+            left -= take
+
+
 # Finishing a big file takes the authority a while (it reads the whole once, or
 # storage joins the parts): a longer wait than an ordinary call.
 FINISH_SECONDS = 600.0
@@ -72,6 +168,14 @@ class HttpSyncTransport:
     # How many small files the sender may upload at once over this transport
     # (each is its own HTTP request; the session token is shared).
     upload_threads = 4
+    # Big files sent at once: their parts share one pool, and the round trips
+    # that open and finish one overlap the parts of the other.
+    upload_large_files = 2
+    # Asked between the parts of a big file: True ends the upload (the parts
+    # sent stay with the authority, for the next try) with `UploadStopped`.
+    cancel: Callable[[], bool] | None = None
+    # And how many files it may download at once.
+    download_threads = 6
 
     def __init__(
         self,
@@ -91,9 +195,15 @@ class HttpSyncTransport:
         self._session_lock = threading.RLock()
         # What the authority said it offers (`Hello.capabilities`), once asked.
         self._capabilities: frozenset[str] | None = None
+        # Set once an authority has refused the pack download route.
+        self._no_pack_downloads = False
+        self._parts: ThreadPoolExecutor | None = None
 
     def close(self) -> None:
         """Close the connections this transport holds open."""
+        parts, self._parts = self._parts, None
+        if parts is not None:
+            parts.shutdown(wait=False, cancel_futures=True)
         self._wire.close()
 
     def __del__(self) -> None:  # a backstop: whoever has it should close it
@@ -270,7 +380,7 @@ class HttpSyncTransport:
             begun = self._json(
                 "POST",
                 f"/files/{sha256}/parts",
-                {"size": size, "part_size": FILE_PART_BYTES},
+                {"size": size, "part_size": _part_size_for(size)},
                 idempotent=True,  # says which parts it holds already
             )
         except SyncError as e:
@@ -284,7 +394,7 @@ class HttpSyncTransport:
             )
         held = set(begun.get("received", []))
 
-        def put(number: int, data: bytes) -> None:
+        def put(number: int, data: memoryview) -> None:
             def send() -> None:
                 self._call(
                     "PUT",
@@ -297,7 +407,7 @@ class HttpSyncTransport:
 
             self._again_if_expired(send)
 
-        _in_parts(source, size, part_size, held, put)
+        _in_parts(source, size, part_size, held, put, self.cancel)
         self._json(
             "POST",
             f"/files/{sha256}/parts/complete",
@@ -330,10 +440,10 @@ class HttpSyncTransport:
             urls = {p.number: p.url for p in target.parts}
             etags: dict[int, str] = {}
 
-            def put(number: int, data: bytes) -> None:
+            def put(number: int, data: memoryview) -> None:
                 etags[number] = self._put_to_storage(urls[number], {}, data, len(data))
 
-            _in_parts(source, size, target.part_size, set(), put)
+            _in_parts(source, size, target.part_size, set(), put, self.cancel)
             parts = [{"number": n, "etag": etags[n]} for n in sorted(etags)]
         self._json(
             "POST",
@@ -377,25 +487,123 @@ class HttpSyncTransport:
             )
         return reply.header("ETag")
 
-    def file_chunks(self, sha256: str) -> Iterator[bytes]:
-        """A file's bytes from the server, as they arrive. Asks at once, so a
-        file the server hasn't got raises FileNotFoundError here, before
-        anything is written. The caller checks the hash of what it wrote. An
-        authority offering `direct_files` answers where storage serves the
-        bytes (a 307), which is fetched without the session: the URL is the
-        leave, and the session must not go to another host."""
+    def accepts_pack_downloads(self) -> bool:
+        """Whether small files come down many to a request. Not when the
+        authority's files are in a bucket (`direct_files`): there each is a
+        presigned download that never touches the authority."""
+        return (
+            not self._no_pack_downloads
+            and self._offers(FILE_PACK_DOWNLOADS)
+            and not self._offers(DIRECT_FILES)
+        )
+
+    def fetch_pack(
+        self, shas: list[str], stop: threading.Event | None = None
+    ) -> PackAnswer:
+        """Ask for many files in one request. Whatever arrived whole is kept
+        (each slice of one spool), and the rest is named in `alone` for the
+        caller to ask for one at a time: a request that fails before anything
+        arrived raises `SyncError`, but one that is cut off part way (or
+        garbled) costs only the files after the cut."""
+        body = json.dumps({"sha256": shas}).encode("utf-8")
+        answer = PackAnswer(
+            spool=tempfile.SpooledTemporaryFile(max_size=PACK_SPOOL_BYTES)
+        )
+        try:
+            try:
+                reply = self._again_if_expired(
+                    lambda: self._call(
+                        "POST",
+                        "/files/pack/download",
+                        body=body,
+                        content_type="application/json",
+                        length=len(body),
+                        timeout=UPLOAD_TIMEOUT_SECONDS,
+                        stream=True,
+                        gzip=False,
+                        idempotent=True,  # it only reads
+                    )
+                )
+            except SyncError as e:
+                # Whatever the reason (an authority without the route, one that
+                # refuses it, one that is busy), the files are asked for one at
+                # a time: a host that lags behind must not stop a download.
+                log.debug("Pack download refused (%s): one by one", e)
+                self._no_pack_downloads = True
+                answer.alone = list(shas)
+                return answer
+            wanted = set(shas)
+            offset = 0
+            with reply:
+                reader = _FrameReader(reply)
+                try:
+                    while not (stop is not None and stop.is_set()):
+                        line = reader.line()
+                        if line is None:
+                            break
+                        sha, _, rest = line.partition(" ")
+                        if sha not in wanted or sha in answer.files:
+                            raise SyncError("That is not a pack", retryable=True)
+                        if rest == "absent":
+                            answer.absent.add(sha)
+                        elif rest.startswith("big "):
+                            answer.alone.append(sha)
+                        else:
+                            size = int(rest)
+                            if not 0 <= size <= PACK_DOWNLOAD_FILE_MAX or (
+                                offset + size > PACK_DOWNLOAD_MAX_BYTES
+                            ):
+                                raise SyncError("That is not a pack", retryable=True)
+                            answer.spool.seek(offset)
+                            digest = hashlib.sha256()
+                            reader.copy(size, answer.spool, digest)
+                            answer.files[sha] = (offset, size, digest.hexdigest())
+                            offset += size
+                        wanted.discard(sha)
+                except (SyncError, OSError, ValueError, UnicodeError) as e:
+                    log.debug("A pack was cut off: %s", e)
+            # What the answer never got to is asked for alone.
+            answer.alone += [s for s in shas if s in wanted and s not in answer.alone]
+            return answer
+        except BaseException:
+            answer.close()
+            raise
+
+    def _open_file(
+        self, sha256: str, byte_range: tuple[int, int] | None = None
+    ) -> Reply:
+        """A file's answer, open: the authority's own (the bytes asked for, when
+        it does ranges), or storage's when it sends the device there (a 307,
+        fetched without the session: the URL is the leave, and the session must
+        not go to another host; `from_storage` is set on that answer, which is
+        the whole file). FileNotFoundError when it has not got the file."""
+        extra = (
+            {"Range": f"bytes={byte_range[0]}-{byte_range[1]}"} if byte_range else None
+        )
         try:
             response = self._again_if_expired(
-                lambda: self._call("GET", f"/files/{sha256}", stream=True, gzip=False)
+                lambda: self._call(
+                    "GET", f"/files/{sha256}", stream=True, gzip=False, extra=extra
+                )
             )
             if response.status in (301, 302, 303, 307, 308):
                 location = response.header("Location")
                 response.close()
                 response = self._open_storage(location, sha256)
+                response.from_storage = True  # type: ignore[attr-defined]
         except SyncError as e:
             if e.status == 404:  # the server answered: it doesn't have it
                 raise FileNotFoundError(sha256) from e
+            if byte_range is not None and e.status == 416:  # an empty file
+                return self._open_file(sha256)
             raise
+        return response
+
+    def file_chunks(self, sha256: str) -> Iterator[bytes]:
+        """A file's bytes from the server, as they arrive. Asks at once, so a
+        file the server hasn't got raises FileNotFoundError here, before
+        anything is written. The caller checks the hash of what it wrote."""
+        response = self._open_file(sha256)
 
         def read() -> Iterator[bytes]:
             with response:
@@ -403,6 +611,172 @@ class HttpSyncTransport:
                     yield chunk
 
         return read()
+
+    def fetch_file(self, sha256: str, stop: threading.Event | None = None) -> Any:
+        """A file's bytes from the server in a spool, read from its start; None
+        when the server has not got it (or it was stopped). The first request
+        asks for the first range: a small file comes whole in it, a big one
+        says (Content-Range) how big it is, and the other ranges follow, several
+        at a time, written into a temporary file where each belongs. An answer
+        with the whole file (a server that does no ranges, or a bucket's
+        presigned download) is one stream, never asked for again. The caller
+        checks the hash of the whole, and closes the spool."""
+        try:
+            reply = self._open_file(sha256, (0, DOWNLOAD_PART_BYTES - 1))
+        except FileNotFoundError:
+            return None
+        total = _range_total(reply) if reply.status == 206 else None
+        if total is not None and total > DOWNLOAD_PART_BYTES:
+            if total >= DOWNLOAD_PARTS_MIN_BYTES:
+                return self._fetch_in_ranges(sha256, total, stop, reply)
+            # Two or three ranges' worth: one stream is as quick. The rest of
+            # the file is asked for from where this answer ends.
+            return self._stream_from(sha256, total, stop, reply)
+        spool = tempfile.SpooledTemporaryFile(max_size=FILE_SPOOL_BYTES)
+        try:
+            digest = hashlib.sha256()
+            self._drain(reply, spool, 0, stop, digest)
+            spool.digest = digest.hexdigest()  # type: ignore[attr-defined]
+            spool.seek(0)
+            return spool
+        except BaseException:
+            spool.close()
+            raise
+
+    def _drain(
+        self,
+        reply: Reply,
+        out: Any,
+        at: int,
+        stop: threading.Event | None,
+        digest: Any = None,
+    ) -> int:
+        """Write a reply's body to `out` from offset `at`; the offset after it.
+        A body shorter than its Content-Length is a SyncError."""
+        want = reply.header("Content-Length")
+        start = at
+        with reply:
+            while chunk := reply.read(_CHUNK):
+                if stop is not None and stop.is_set():
+                    return at
+                out.seek(at)
+                out.write(chunk)
+                if digest is not None:
+                    digest.update(chunk)
+                at += len(chunk)
+        if want.isdigit() and at - start != int(want):
+            raise SyncError("A file came down cut short", retryable=True)
+        return at
+
+    def _stream_from(
+        self, sha256: str, total: int, stop: threading.Event | None, first: Reply
+    ) -> Any:
+        spool = tempfile.SpooledTemporaryFile(max_size=FILE_SPOOL_BYTES)
+        try:
+            digest = hashlib.sha256()
+            at = self._drain(first, spool, 0, stop, digest)
+            while at < total and not (stop is not None and stop.is_set()):
+                last = min(total, at + DOWNLOAD_PART_BYTES) - 1
+                reply = self._open_range(sha256, at, last)
+                at = self._drain(reply, spool, at, stop, digest)
+            spool.digest = digest.hexdigest()  # type: ignore[attr-defined]
+            spool.seek(0)
+            return spool
+        except BaseException:
+            spool.close()
+            raise
+
+    def _open_range(self, sha256: str, first: int, last: int) -> Reply:
+        reply = self._open_file(sha256, (first, last))
+        if reply.status != 206 or not reply.header("Content-Range").startswith(
+            f"bytes {first}-{last}/"
+        ):
+            reply.close()
+            raise SyncError("The server did not answer the range asked", retryable=True)
+        return reply
+
+    def _fetch_in_ranges(
+        self,
+        sha256: str,
+        total: int,
+        stop: threading.Event | None,
+        first: Reply,
+    ) -> Any:
+        """The ranges after the first (which `first` holds) are fetched by the
+        shared pool, the first is read here; each goes where it belongs in one
+        temporary file. A range that fails is asked for again, alone."""
+        out = tempfile.TemporaryFile()
+        lock = threading.Lock()
+        failed = threading.Event()
+
+        def put(reply: Reply, at: int, last: int) -> None:
+            with reply:
+                while chunk := reply.read(_CHUNK):
+                    if at + len(chunk) > last + 1:
+                        raise SyncError("A range was longer than asked")
+                    with lock:
+                        out.seek(at)
+                        out.write(chunk)
+                    at += len(chunk)
+                    if failed.is_set() or (stop is not None and stop.is_set()):
+                        return
+            if at != last + 1:
+                raise SyncError("A range came down cut short", retryable=True)
+
+        def fetch(begin: int, answer: Reply | None = None) -> None:
+            last = min(total, begin + DOWNLOAD_PART_BYTES) - 1
+            for attempt in range(1, DOWNLOAD_PART_TRIES + 1):
+                if failed.is_set() or (stop is not None and stop.is_set()):
+                    if answer is not None:
+                        answer.close()
+                    return
+                try:
+                    put(answer or self._open_range(sha256, begin, last), begin, last)
+                    return
+                except (OSError, SyncError) as e:
+                    answer = None  # asked for again
+                    if (
+                        attempt == DOWNLOAD_PART_TRIES
+                        or isinstance(e, FileNotFoundError)
+                        or (isinstance(e, SyncError) and not e.retryable)
+                    ):
+                        raise
+
+        try:
+            out.truncate(total)
+            pool = self._part_pool()
+            futures = [
+                pool.submit(fetch, begin)
+                for begin in range(DOWNLOAD_PART_BYTES, total, DOWNLOAD_PART_BYTES)
+            ]
+            error: BaseException | None = None
+            try:
+                fetch(0, first)
+            except BaseException as e:  # noqa: BLE001 - raised below
+                failed.set()
+                error = e
+            for future in futures:
+                try:
+                    future.result()
+                except BaseException as e:  # noqa: BLE001 - raised below
+                    failed.set()
+                    error = error or e
+            if error is not None:
+                raise error
+            if stop is not None and stop.is_set():
+                out.close()  # not all of it came: nothing for the caller to keep
+                return None
+            out.seek(0)
+            return out
+        except BaseException:
+            out.close()
+            raise
+
+    def _part_pool(self) -> ThreadPoolExecutor:
+        with self._session_lock:
+            if self._parts is None:
+                self._parts = ThreadPoolExecutor(DOWNLOAD_PART_THREADS)
+            return self._parts
 
     # -- the library (shared workflows and plugins) -----------------------
 
@@ -614,10 +988,17 @@ class HttpSyncTransport:
         )
 
 
+def _range_total(reply: Reply) -> int | None:
+    """The size of the whole file, from a 206's `Content-Range: bytes a-b/total`."""
+    _, _, total = reply.header("Content-Range").rpartition("/")
+    return int(total) if total.isdigit() else None
+
+
 class _PackBody:
     """A pack's request body, read as it is sent: for each file a line
     `<sha256> <size>` and the file's bytes (a megabyte at a time). It can be
-    rewound, to send again."""
+    rewound, to send again. It holds the one chunk in hand (a megabyte), and
+    hands it out in slices, without copying it again."""
 
     def __init__(self, items: list[tuple[str, UploadSource, int]]) -> None:
         self._items = items
@@ -628,7 +1009,7 @@ class _PackBody:
         for _, source, _ in self._items:
             source.seek(0)
         self._frames = self._generate()
-        self._buf = b""
+        self._chunk = memoryview(b"")
         self._pos = 0
 
     def _generate(self) -> Iterator[bytes]:
@@ -643,16 +1024,73 @@ class _PackBody:
                 yield chunk
 
     def read(self, n: int = -1) -> bytes:
-        while n < 0 or len(self._buf) - self._pos < n:
-            chunk = next(self._frames, None)
-            if chunk is None:
-                break
-            self._buf = self._buf[self._pos :] + chunk
-            self._pos = 0
-        end = len(self._buf) if n < 0 else self._pos + n
-        out = self._buf[self._pos : end]
-        self._pos += len(out)
-        return out
+        out: list[bytes] = []
+        want = n
+        while want != 0:
+            if self._pos >= len(self._chunk):
+                nxt = next(self._frames, None)
+                if nxt is None:
+                    break
+                self._chunk = memoryview(nxt)
+                self._pos = 0
+            take = (
+                len(self._chunk) - self._pos
+                if want < 0
+                else min(want, len(self._chunk) - self._pos)
+            )
+            out.append(self._chunk[self._pos : self._pos + take].tobytes())
+            self._pos += take
+            if want > 0:
+                want -= take
+        return out[0] if len(out) == 1 else b"".join(out)
+
+
+def _part_size_for(size: int) -> int:
+    """The part size asked for: FILE_PART_BYTES (smaller on a small machine),
+    but a file is cut into about PARTS_PER_FILE parts (each a whole number of
+    MiB, none under FILE_PART_MIN) when that is smaller, so that a middling
+    file is not a single stream either: 16 MiB goes as 4 parts of 4 MiB, 8 MiB
+    and a byte as 3 of 3 MiB."""
+    even = -(-size // PARTS_PER_FILE)
+    even = -(-even // FILE_PART_MIN) * FILE_PART_MIN
+    return max(1, min(FILE_PART_BYTES, transfer_budget.windows().part_bytes, even))
+
+
+class UploadStopped(Exception):
+    """An upload was ended between parts because the sender is stopping."""
+
+
+_lane_lock = threading.Lock()
+_lane: tuple[int, ThreadPoolExecutor, queue.Queue[bytearray]] | None = None
+
+
+def _part_lane() -> tuple[ThreadPoolExecutor, queue.Queue[bytearray]]:
+    """The pool every part of every file goes through, and the buffers its
+    parts are read into: one per part in flight, reused for every part, so
+    the parts held (queued or sending) are at most the pool's width and memory
+    does not grow with the number of parts sent."""
+    global _lane
+    width = transfer_budget.windows().part_threads
+    with _lane_lock:
+        if _lane is None or _lane[0] != width:
+            buffers: queue.Queue[bytearray] = queue.Queue()
+            for _ in range(width):
+                buffers.put(bytearray())
+            _lane = (
+                width,
+                ThreadPoolExecutor(width, thread_name_prefix="civex-part"),
+                buffers,
+            )
+        return _lane[1], _lane[2]
+
+
+def _read_into(source: Any, view: memoryview) -> int:
+    readinto = getattr(source, "readinto", None)
+    if readinto is not None:
+        return int(readinto(view))
+    data = source.read(len(view))
+    view[: len(data)] = data
+    return len(data)
 
 
 def _in_parts(
@@ -660,48 +1098,81 @@ def _in_parts(
     size: int,
     part_size: int,
     held: set[int],
-    put: Callable[[int, bytes], None],
+    put: Callable[[int, memoryview], None],
+    stop: Callable[[], bool] | None = None,
 ) -> None:
-    """Read `source` a part at a time and `put` each (but those in `held`),
-    PART_THREADS at once. One thread reads, in order, so the file is read once;
-    it waits for a free slot before reading the next part, so memory holds at
-    most PART_THREADS parts. The first failure stops reading, lets the parts in
-    flight finish (they stay with the authority, for the next try), and is
-    raised."""
+    """Read `source` a part at a time and `put` each (but those in `held`)
+    through the shared part pool. One thread per file reads, in order, so the
+    file is read once; before a part is read it takes a buffer (the pool's
+    width, all files together) and its bytes from the process budget, and gives
+    both back when the part is sent, so memory holds at most that many parts
+    however many files are on their way. `put` gets a view of the buffer, valid
+    until it returns. The first failure stops reading, lets this file's parts
+    in flight finish (they stay with the authority, for the next try), and is
+    raised; `stop` is asked before each part and ends the upload the same way
+    with `UploadStopped`."""
     count = max(1, -(-size // part_size)) if size else 0
-    slots = threading.BoundedSemaphore(PART_THREADS)
+    pool, buffers = _part_lane()
+    budget = transfer_budget.process_budget()
     flying: set[Future[None]] = set()
     failure: list[BaseException] = []
+    stopped = False
 
-    def send(number: int, data: bytes) -> None:
+    def send(number: int, buf: bytearray, length: int, charged: int) -> None:
         try:
-            put(number, data)
+            with memoryview(buf) as view:
+                put(number, view[:length])
         except BaseException as e:
-            failure.append(e)
+            # (without the traceback: its frames would hold the part)
+            failure.append(e.with_traceback(None))
             raise
         finally:
-            slots.release()
+            budget.release(charged)
+            buffers.put(buf)
 
-    with ThreadPoolExecutor(PART_THREADS) as pool:
+    try:
         for number in range(1, count + 1):
             length = min(part_size, size - (number - 1) * part_size)
             if number in held:
                 source.seek(length, 1)  # held already: counted, not sent
                 continue
-            slots.acquire()
             if failure:
-                slots.release()
                 break
-            data = source.read(length)
-            if len(data) != length:
-                slots.release()
+            if stop is not None and stop():
+                stopped = True
+                break
+            buf = buffers.get()
+            try:
+                charged = budget.acquire(length)
+            except BaseException:
+                buffers.put(buf)
+                raise
+            if failure or (stop is not None and stop()):
+                stopped = not failure
+                budget.release(charged)
+                buffers.put(buf)
+                break
+            try:
+                if len(buf) < length:
+                    buf = bytearray(length)
+                with memoryview(buf) as view:
+                    got = _read_into(source, view[:length])
+            except BaseException:
+                budget.release(charged)
+                buffers.put(buf)
+                raise
+            if got != length:
+                budget.release(charged)
+                buffers.put(buf)
                 raise SyncError("A file being sent was cut short", retryable=True)
-            flying.add(pool.submit(send, number, data))
-            del data
+            flying.add(pool.submit(send, number, buf, length, charged))
             flying -= {f for f in flying if f.done()}
+    finally:
         wait(flying)
     if failure:
         raise failure[0]
+    if stopped:
+        raise UploadStopped()
 
 
 def build_transport(base_url: str, credentials: DeviceCredentials) -> HttpSyncTransport:

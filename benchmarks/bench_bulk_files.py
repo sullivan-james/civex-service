@@ -1,5 +1,7 @@
-"""How fast files go to an authority: many small files (the 0.3 MB research
-case) or a few huge ones, over HTTP to an authority in its own process, files
+"""How fast files go to an authority (--direction up, the default) or come down
+from one (--direction down): many small files (the 0.3 MB research
+case) or a few huge ones, or many middling ones (--shape mid: 200 x 16 MiB; --delay-ms
+puts a proxy between the ends that holds every chunk back that long each way), over HTTP to an authority in its own process, files
 on its drive or in a bucket (moto standing in for S3, handing out presigned
 URLs: files go direct).
 
@@ -7,7 +9,9 @@ URLs: files go direct).
     python benchmarks/bench_bulk_files.py --shape huge --big-count 5 --big-gb 2 \
         --store s3
 
-Only the upload is timed (`send_files`, after the records went). The numbers
+Only the transfer is timed (`send_files` up, `fetch_files` down on a second
+device that already has the records). Peak memory (RSS, MB) of the authority
+and of the device are reported for the timed part (Linux). The numbers
 are MB/s of file bytes; on loopback the line is not the limit, so they show
 what the two ends can do, to compare with 62 MB/s (500 Mbps) to 125 MB/s
 (1 Gbps). Everything is made under --work (default ~/.cache/bench-bulk) and
@@ -33,6 +37,23 @@ def _content(i: int, size: int) -> bytes:
     head = i.to_bytes(8, "big")
     reps = size // len(BLOCK) + 1
     return (head + BLOCK * reps)[:size]
+
+
+def _peak_reset(pid: int | str) -> None:
+    try:  # Linux: forget the peak so far, to measure the timed part alone
+        Path(f"/proc/{pid}/clear_refs").write_text("5")
+    except OSError:
+        pass
+
+
+def _peak_mb(pid: int | str) -> float | None:
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                return round(int(line.split()[1]) / 1024, 1)
+    except OSError:
+        pass
+    return None
 
 
 def _free_port() -> int:
@@ -73,21 +94,37 @@ class _Dropper:
 
 
 def _proxy(spec: str) -> None:
-    """listen:target:MBps — forward to the target, each connection held to MB/s
-    (what arrives from the client; answers are small)."""
+    """listen:target:MBps[:delay_ms] — forward to the target, each connection
+    held to MB/s (0 = unlimited; what arrives from the client; answers are
+    small), and every chunk, either way, held back by delay_ms."""
     import asyncio
 
-    listen, target, rate = spec.split(":")
+    parts = spec.split(":")
+    listen, target, rate = parts[:3]
+    delay = float(parts[3]) / 1000 if len(parts) > 3 else 0.0
     rate_bps = float(rate) * 1e6
 
     async def pipe(r, w, paced: bool) -> None:
         began = time.monotonic()
         total = 0
-        try:
-            while data := await r.read(65536):
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def writer() -> None:
+            while (item := await queue.get()) is not None:
+                at, data = item
+                wait = at + delay - time.monotonic()
+                if wait > 0:
+                    await asyncio.sleep(wait)
                 w.write(data)
                 await w.drain()
-                if paced:
+
+        task = asyncio.create_task(writer())
+        try:
+            while data := await r.read(65536):
+                queue.put_nowait((time.monotonic(), data))
+                if queue.qsize() > 64:  # a bounded line, not an unbounded buffer
+                    await asyncio.sleep(0.001 * (queue.qsize() - 64))
+                if paced and rate_bps:
                     total += len(data)
                     ahead = total / rate_bps - (time.monotonic() - began)
                     if ahead > 0:
@@ -95,6 +132,11 @@ def _proxy(spec: str) -> None:
         except ConnectionError:
             pass
         finally:
+            queue.put_nowait(None)
+            try:
+                await task
+            except ConnectionError:
+                pass
             w.close()
 
     async def handle(cr, cw) -> None:
@@ -113,8 +155,9 @@ def main() -> None:
     if len(sys.argv) == 3 and sys.argv[1] == "--proxy":
         return _proxy(sys.argv[2])
     ap = argparse.ArgumentParser()
-    ap.add_argument("--shape", choices=["small", "huge"], required=True)
+    ap.add_argument("--shape", choices=["small", "huge", "mid"], required=True)
     ap.add_argument("--store", choices=["fs", "s3"], default="fs")
+    ap.add_argument("--direction", choices=["up", "down"], default="up")
     ap.add_argument("--gb", type=float, default=10.0)
     ap.add_argument("--small-mb", type=float, default=0.3)
     ap.add_argument("--big-count", type=int, default=5)
@@ -125,6 +168,14 @@ def main() -> None:
         default=0.0,
         help="cap each connection to the authority at this many MB/s (a proxy "
         "stands in for a link where one TCP stream cannot fill the line)",
+    )
+    ap.add_argument("--mid-count", type=int, default=200)
+    ap.add_argument("--mid-mb", type=float, default=16.0)
+    ap.add_argument(
+        "--delay-ms",
+        type=float,
+        default=0.0,
+        help="hold every chunk back by this long each way (a proxy)",
     )
     ap.add_argument("--work", default=str(Path.home() / ".cache" / "bench-bulk"))
     ap.add_argument("--label", default="")
@@ -204,6 +255,7 @@ def run(args, work: Path, procs: list) -> dict:
     toml.write_text(toml.read_text() + extra)
     authority = build_local_context(load_config_at(root))
     _, invite = authority.device_keys.invite("laptop")
+    _, invite2 = authority.device_keys.invite("phone")
     authority.commit()
     authority.close()
 
@@ -220,9 +272,10 @@ def run(args, work: Path, procs: list) -> dict:
             "import faulthandler; faulthandler.dump_traceback_later(3, repeat=True)\n"
             + code
         )
-    procs.append(subprocess.Popen([sys.executable, "-c", code]))
+    server = subprocess.Popen([sys.executable, "-c", code])
+    procs.append(server)
     _wait(port)
-    if args.per_conn_mb:
+    if args.per_conn_mb or args.delay_ms:
         shaped = _free_port()
         procs.append(
             subprocess.Popen(
@@ -230,7 +283,7 @@ def run(args, work: Path, procs: list) -> dict:
                     sys.executable,
                     __file__,
                     "--proxy",
-                    f"{shaped}:{port}:{args.per_conn_mb}",
+                    f"{shaped}:{port}:{args.per_conn_mb}:{args.delay_ms}",
                 ]
             )
         )
@@ -246,6 +299,8 @@ def run(args, work: Path, procs: list) -> dict:
     if args.shape == "small":
         size = int(args.small_mb * 1024 * 1024)
         sizes = [size] * int(args.gb * 1024**3 // size)
+    elif args.shape == "mid":
+        sizes = [int(args.mid_mb * 1024 * 1024)] * args.mid_count
     else:
         sizes = [int(args.big_gb * 1024**3)] * args.big_count
     t0 = time.monotonic()
@@ -275,28 +330,64 @@ def run(args, work: Path, procs: list) -> dict:
     laptop.sync_svc.sync()
     laptop.commit()
     total = sum(sizes)
+    if args.direction == "down":
+        laptop.sync_svc.send_files()  # not timed
+        laptop.commit()
+        phone = projects("phone")
+        phone.sync_svc.connect(url, invite2)
+        phone.commit()
+        phone.sync_svc.sync()
+        phone.commit()
+        phone.sync_svc.set_download_files("all")
+        phone.commit()
+        mover = phone.sync_svc.fetch_files
+    else:
+        mover = laptop.sync_svc.send_files
+    import gc
+
+    gc.collect()
+    _peak_reset(os.getpid())
+    _peak_reset(server.pid)
     start = time.monotonic()
-    if os.environ.get("BENCH_PROFILE"):  # stacks of the sending threads, every 3 s
+    if os.environ.get("BENCH_PROFILE"):  # stacks of the working threads, every 3 s
         import faulthandler
 
         faulthandler.dump_traceback_later(3, repeat=True)
-        report = laptop.sync_svc.send_files()
+        report = mover()
         faulthandler.cancel_dump_traceback_later()
     else:
-        report = laptop.sync_svc.send_files()
-    laptop.commit()
+        report = mover()
+    (phone if args.direction == "down" else laptop).commit()
     took = time.monotonic() - start
+    moved = report.fetched if args.direction == "down" else report.sent
+    owed = len(report.absent) if args.direction == "down" else len(report.owed)
+    device_mb, authority_mb = _peak_mb(os.getpid()), _peak_mb(server.pid)
+    try:  # the most the transfer budget had in hand (an older civex has none)
+        from civex.services import transfer_budget
+
+        budget_mb = round(transfer_budget.process_budget().peak / 1048576, 1)
+    except ImportError:
+        budget_mb = None
     projects.close()
+    if moved != len(sizes) or owed:  # a run that lost files is not a fast run
+        raise SystemExit(
+            f"moved {moved} of {len(sizes)} files, {owed} owed: not a valid run"
+        )
     return {
         "shape": args.shape,
         "store": args.store,
         "files": len(sizes),
         "bytes": total,
-        "sent": report.sent,
-        "owed": len(report.owed),
+        "direction": args.direction,
+        "moved": moved,
+        "owed": owed,
         "seconds": round(took, 1),
         "MB_per_s": round(total / 1e6 / took, 1),
         "prepare_seconds": round(prepared, 1),
+        "peak_rss_mb_device": device_mb,
+        "peak_rss_mb_authority": authority_mb,
+        "budget_peak_mb": budget_mb,
+        "delay_ms": args.delay_ms,
     }
 
 

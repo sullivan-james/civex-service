@@ -42,6 +42,7 @@ CAPABILITIES: tuple[str, ...] = (
     "library",
     "device_login",
     "file_packs",
+    "file_pack_downloads",
     "gzip_requests",
     "snapshot_pages",
 )
@@ -60,6 +61,18 @@ GZIP_REQUESTS = "gzip_requests"
 # stored, and the answer says which went in. Offered by every authority that
 # serves; one without it is sent the files one request each.
 FILE_PACKS = "file_packs"
+# Many small files in one answer (`POST /files/pack/download`): the device names
+# the hashes it wants, the authority streams, for each, `<sha256> <size>\n` and
+# the bytes, or `<sha256> absent\n` (it has none the caller may read), or
+# `<sha256> big <size>\n` (not in the pack: ask for it alone, in ranges). A file
+# is in a pack when it is at most PACK_DOWNLOAD_FILE_MAX bytes and the pack is
+# within PACK_MAX_BYTES. Offered by every authority that serves; one without
+# it is asked for the files one request each.
+FILE_PACK_DOWNLOADS = "file_pack_downloads"
+PACK_DOWNLOAD_FILE_MAX = 2 * 1024 * 1024
+PACK_DOWNLOAD_MAX_FILES = 100
+# What the two limits above allow at most; no pack answer is longer.
+PACK_DOWNLOAD_MAX_BYTES = PACK_DOWNLOAD_MAX_FILES * PACK_DOWNLOAD_FILE_MAX
 # A big file in numbered parts, several at a time, resumable: `POST
 # /files/{sha}/parts` (answers which parts are held), `PUT /files/{sha}/parts/{n}`
 # and `POST /files/{sha}/parts/complete`. Offered when the authority's files are
@@ -799,7 +812,9 @@ class Hello:
 # What copying a project is doing, for whoever shows how far along it is.
 COPYING = "copying"  # a device joining: reading the authority's things
 FILLING = "filling"  # a device filling an empty authority with its own
-HISTORY = "history"  # a joined device fetching the history from before it joined
+PULLING = "pulling"  # getting the authority's changes (done of total, by number)
+PREPARING = "preparing"  # working out what to send (total, when it is many)
+PUSHING = "pushing"  # sending this device's changes (done of total)
 FILES = "files"  # a device downloading the files its records cite
 SENDING = "sending"  # a device uploading files the authority lacks
 
@@ -975,7 +990,8 @@ def plain_failure(error: Exception) -> SyncError:
     if type(error).__module__.split(".")[0] == "sqlalchemy":
         return SyncError(
             "This computer's database isn't in the shape this civex expects, so "
-            "syncing stopped. Run `civex doctor` to check it.",
+            "syncing stopped. Run `civex doctor` to check it, or open "
+            "Health in the app (/health).",
             retryable=False,
             detail=technical,
         )
@@ -997,8 +1013,9 @@ class SyncMetaDTO:
     last_error_at: str | None
     # Authority: the highest number its feed no longer holds (pruned).
     feed_floor: int = 0
-    # Device: history up to this number (where it joined) is still to be
-    # fetched from the authority; None when it holds all of it.
+    # Device: where it joined. History up to this number is on the authority
+    # and read from it when looked at, not kept here; None when this device
+    # holds all of it.
     history_from: int | None = None
 
 

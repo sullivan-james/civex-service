@@ -18,18 +18,6 @@ describe('describeSyncProgress', () => {
     })
   })
 
-  it('counts history in changes, and has no bar when the total is unknown', () => {
-    const text = describeSyncProgress({
-      phase: 'history',
-      done: 400,
-      total: null,
-      kind: null,
-    })
-    expect(text.title).toBe('Fetching earlier history')
-    expect(text.detail).toBe('changes · 400')
-    expect(text.fraction).toBeNull()
-  })
-
   it('counts files while downloading them', () => {
     const text = describeSyncProgress({
       phase: 'files',
@@ -104,5 +92,24 @@ describe('describeSyncProgress', () => {
     })
     expect(text.count).toContain('2 not readable here')
     expect(text.count).toContain('8 of 10 files')
+  })
+
+  it('says how many changes are being prepared, and counts those pulled', () => {
+    const prep = describeSyncProgress({
+      phase: 'preparing',
+      done: 0,
+      total: 168084,
+      kind: null,
+    })
+    expect(prep.title).toBe('Preparing 168,084 changes to send')
+    expect(prep.fraction).toBeNull()
+    const pull = describeSyncProgress({
+      phase: 'pulling',
+      done: 400,
+      total: 1000,
+      kind: null,
+    })
+    expect(pull.title).toBe('Getting changes from the server')
+    expect(pull.detail).toBe('changes · 400 of 1,000')
   })
 })

@@ -211,9 +211,15 @@ def test_tray_launch_shows_the_error_page_when_the_upgrade_fails(
     monkeypatch.setattr(tray, "_upgrade_before_serving", lambda w, p: "disk full")
     started: list = []
     monkeypatch.setattr(tray._server, "start", lambda *a: started.append(a))
+    monkeypatch.setattr(tray, "_wait_for_server", lambda *a, **k: True)
     tray._launch_project(tmp_path)
     deadline = time.monotonic() + 5
-    while not pages and time.monotonic() < deadline:
+    while len(pages) < 2 and time.monotonic() < deadline:
         time.sleep(0.05)
+    # The error shows at once; the server still starts, and the page then
+    # gains the Health link.
+    assert "disk full" in pages[0]
+    assert "/health" not in pages[0]
     assert "disk full" in pages[-1]
-    assert not started
+    assert "/health" in pages[-1]
+    assert started

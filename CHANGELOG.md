@@ -6,6 +6,97 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+- **A host with files in a bucket no longer builds a new S3 client for every
+  request.** Making the client took about 0.3 seconds of processor time, so a
+  host serving files from a bucket managed about 3 files a second and held over
+  400 MB. One client is now kept for each bucket setting and set of credentials
+  (a changed credential makes a new one).
+- **Sending files keeps the line full, inside a fixed amount of memory.** Small
+  files no longer stop between slices of 4,000 (the next slice is checked with a
+  host while the packs of the last are still going), and big files go two at a
+  time, their parts sharing one pool of six, so the calls that open and finish a
+  file overlap the other file's parts. Files from 8 MiB up go in parts too, where
+  the host takes them, instead of as one stream that a slow line holds back. All
+  transfers draw on one memory budget per process: 128 MiB, or 64 MiB (smaller
+  parts, fewer at once) on a machine with under 8 GB of RAM; set
+  `CIVEX_SYNC_MEMORY_MB` to change it. A host should cap each device at two
+  pushes and six part uploads at a time.
+- **Files come down in packs and in ranges.** Small files were still one request
+  each on the way down. A copy now asks the host for up to 100 at a time and
+  gets them in one answer, sent file by file in small blocks (the host holds one
+  block per request, whatever the size of the pack), and a file of 32 MB or more
+  comes in 16 MB ranges, six at a time, written where each belongs and checked
+  against its hash once at the end. Files the person may not read are never in
+  an answer, and a host without packs, or a host that keeps files in a bucket,
+  is asked one file at a time as before. An answer cut short keeps the files
+  that arrived whole and fetches the rest alone. A download holds at most about
+  48 MB in memory, however many files or how big.
+- **A sync with many unsent changes starts sending at once, and says what it is
+  doing.** Before the first push it loaded and named every record with an
+  unsent change (twice or more per page of changes from the host): 26 seconds
+  for 150,000 edits on a local database, minutes on a slow one, with nothing
+  shown. It now finds the records above them by id alone (1.2 seconds), and
+  skips the check for held changes when there are none. A long pull shows
+  "Getting changes from the host", then "Preparing 150,000 changes to send" and
+  "Sending changes to the host" with how far it has got, in the app and in
+  `civex sync`.
+- **Health page, and `civex doctor --repair`.** What `civex doctor` checks (the
+  install, the database's tables and columns, dangling references, records under
+  a deleted record, files left on drives) is now a Health page in the app, with
+  Check and Repair. Repair saves a backup of the database in `_civex/backups`,
+  then adds any table or column it lacks (a database stamped up to date that
+  never got a change), and is refused while syncing runs. The command and the
+  page share one check. A host without a machine of its own gets neither the
+  install nor the drive checks, and no Repair. The message shown when syncing
+  stops on a database of the wrong shape now points to the page too.
+- **Long deletes, restores and moves show how far they have got, and can be
+  stopped.** Deleting many records (selected, or a whole collection), restoring
+  selected records, permanently deleting and moving records now run a chunk at a
+  time like a bulk edit: the status bar shows "12,400 of 50,000", and Stop keeps
+  what is done ("Stopped. 12,400 records deleted."). A chunk is whole trees (a
+  record and everything beneath it), so another device never sees a tree half
+  done, and the history and sync entries are the ones a single request writes.
+  A permanent delete now removes a tree deepest first, so a stop leaves the top
+  of it whole in Recently Deleted. Deleting or restoring one record with a large
+  subtree, and deleting, restoring or permanently deleting a collection or schema,
+  show their progress but cannot be stopped: each is one action that is never
+  committed in part. The requests are tagged with `X-Civex-Progress` as before;
+  without it they answer as they did.
+- **Files download several at a time.** The background download of a copy's
+  files fetched one file per request, one after another, and committed after
+  each. It now takes up to six at once (each still checked against its hash,
+  written to the drive by the one thread that owns the store), and confirms
+  and commits in groups. On a local host with 2,000 small files and three
+  large ones, 31 to 149 files a second. A failure part way keeps every file
+  already stored.
+- **The file download's total follows the records as they arrive.** It was
+  counted once, when downloading began, so a copy whose first records cited 1,000
+  files kept showing "of 1,000" after the rest arrived citing 60,000. It is now
+  counted again on each pass, and shrinks when files turn out to be here already.
+
+- **Earlier history is read from the server when you look, not downloaded.** A
+  copy of a project no longer fetches the history from before it was made: on a
+  large project that took a long time, a lot of database space, and held back
+  the files. Activity (and a record's History) now shows a button to read
+  further back; each page comes from the server as it is asked for and is not
+  stored, so the cost follows what is looked at. Only what the device may read
+  comes back, and offline it says "Earlier activity is on the server." The
+  host API is `GET /audit/earlier` (`before`, `limit`, `under`), and the sync
+  status says `earlier_history`. File downloads and the look at the server's
+  files no longer wait for history: they start as soon as the copy is done.
+  The "Fetching earlier history" step is gone from the app and the command line.
+
+- **Switching project in the desktop app no longer shows the previous project's
+  sync.** The app keeps one process and swaps projects in it; the sync status
+  (copy, history and file progress, the server's version, connect errors) was
+  kept from the project open before, so a new, empty project could read
+  "Fetching earlier history" and "ready to use". Each project now starts with its
+  own status and its own background sync; a copy still running for the previous
+  project finishes into its own database and is not shown. Nothing was ever
+  written to the wrong project.
+
 ## v2.3.4 — faster copies, spreadsheet import, held-back releases (2026-11-27)
 
 - **A host can read which files a release it is holding back cites.** Who may make releases (the permission that publishes or discards one) can now plan a held-back release's files (`POST /releases/{name}/files/plan`, `ReleaseService.file_plan`): `total` files cited, `available` present, `missing.files` not here, as the release froze them (later edits to records do not change it). A host waiting for files to arrive can use it before publishing. Everyone else still gets 404 for a held-back release; downloads, the zip, the export, the bundle and the citation still need it published (422).
