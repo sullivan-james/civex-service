@@ -600,8 +600,12 @@ export const recordsApi = {
   /** What deleting the chosen records would take, with everything beneath
    * them, and the confirmation to ask: `plain`, or `type` for a large delete.
    * The server decides, so the threshold is one rule everywhere. */
-  deletePreview: (body: RecordSelectionBody) =>
-    api.post<RecordDeletePreview>('/records/delete-preview', body),
+  deletePreview: (body: RecordSelectionBody, progressId?: string) =>
+    api.post<RecordDeletePreview>(
+      '/records/delete-preview',
+      body,
+      progressHeaders(progressId),
+    ),
 
   /** Deletes every record the query matches (no filters: the whole
    * collection). The same query the list shows, so "all N matching" is

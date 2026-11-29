@@ -53,6 +53,7 @@ from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.sync import SyncEntry
 from civex.repositories.protocols import AuditRepository, ObjectStore
 from civex.services.dataset_service import DatasetService
+from civex.services.progress import Progress
 from civex.services.record_service import MAX_REPORTED, RecordService
 from civex.services.schema_service import SchemaResolver, SchemaService
 
@@ -483,18 +484,27 @@ class AuditService:
         where: Any = None,
         search: str | None = None,
         batch_id: uuid.UUID | str | None = None,
+        progress: Progress | None = None,
     ) -> RestoreAllPlanDTO:
         """What restoring everything deleted that a filter matches would do,
         without doing it. The filter is the one history is browsed with; only
         things that are deleted now, and whose history says they were deleted,
         count. With `batch_id`, only what that one bulk delete took (a record
         and everything beneath it, say), so it can be undone as the one event
-        it was."""
+        it was. `progress` hears the stages: finding what the filter matches
+        (no total), the fields (of how many), then the records (as
+        `plan_restore_set` reports them)."""
+        if progress:
+            progress.phase("Finding what was deleted")
         collections, schemas, fields, records = self._deleted_matching(
             where, search, batch_id
         )
         blocked = 0
-        for schema_name, field_id in fields:
+        if progress and fields:
+            progress.phase("Checking fields", len(fields))
+        for number, (schema_name, field_id) in enumerate(fields, 1):
+            if progress:
+                progress.advance(number)
             plan = self._schema_svc.restore_field_plan(schema_name, field_id)
             b = plan.blocked_by
             covered = b is not None and b.kind == "schema" and b.name in schemas
@@ -502,7 +512,9 @@ class AuditService:
                 blocked += 1
         # Whether each can come back, and what comes back with it, is worked out
         # for all of them together: a record at a time was a dozen queries each.
-        wanted = self._records.plan_restore_set(records, set(collections), set(schemas))
+        wanted = self._records.plan_restore_set(
+            records, set(collections), set(schemas), progress=progress
+        )
         blocked += len(wanted.blocked)
         restores = len(wanted.coming)
         restores += sum(self._datasets.restore_plan(n).records for n in collections)
@@ -521,25 +533,37 @@ class AuditService:
         where: Any = None,
         search: str | None = None,
         batch_id: uuid.UUID | str | None = None,
+        progress: Progress | None = None,
     ) -> RestoreAllResultDTO:
         """Restore everything deleted that a filter matches, as one event in
         history. Collections and schemas first, then records parent-first; a
         record still under something deleted that is not in the set stays
-        deleted and is counted as blocked."""
+        deleted and is counted as blocked. `progress` hears the stages: finding
+        what was deleted, the collections, schemas and fields (of how many),
+        then the records. One action, so it is not stopped part way."""
+        if progress:
+            progress.phase("Finding what was deleted")
         collections, schemas, fields, records = self._deleted_matching(
             where, search, batch_id
         )
         restored = came_back = 0
         field_blocked = 0
+        things = len(collections) + len(schemas) + len(fields)
+        if progress and things:
+            progress.phase("Restoring collections, schemas and fields", things)
         with self._audit.batch("restore", "Restore all"):
             for name in collections:
                 came_back += self._datasets.restore_plan(name).records
                 self._datasets.restore(name)
                 restored += 1
+                if progress:
+                    progress.advance(restored)
             for name in schemas:
                 came_back += self._schema_svc.restore_plan(name).records
                 self._schema_svc.restore(name)
                 restored += 1
+                if progress:
+                    progress.advance(restored)
             for schema_name, field_id in fields:
                 try:
                     self._schema_svc.restore_field(schema_name, field_id)
@@ -547,12 +571,15 @@ class AuditService:
                     field_blocked += 1  # its name was taken, or it is already back
                     continue
                 restored += 1
+                if progress:
+                    progress.advance(restored)
             # Every record at once, however many: the set is worked out in
             # memory, parents first, and written a chunk at a time, as one
             # action; what is left is held back by something deleted that is
             # not in the set.
             done = self._records.apply_changes(
-                RecordChangesDTO(restore=[uuid.UUID(r) for r in records])
+                RecordChangesDTO(restore=[uuid.UUID(r) for r in records]),
+                progress=progress,
             )
             restored += done.restored
             came_back += done.came_back

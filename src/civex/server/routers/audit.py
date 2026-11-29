@@ -13,6 +13,8 @@ from civex.domain.exceptions import ValidationError
 from civex.domain.permissions import MANAGE_MEMBERS
 from civex.domain.sync import SyncError
 from civex.server.deps import allows, get_ctx, reads_whole_project
+from civex.server.routers.file_access import report_progress
+from civex.services.progress import Progress
 from civex.server.models import (
     BatchRevertRequest,
     BatchRevertResponse,
@@ -212,27 +214,34 @@ def plan_restore_all(
         "event in `/audit/events`, to undo it whole.",
     ),
     ctx: AppContext = Depends(get_ctx),
+    progress: Progress | None = Depends(report_progress),
 ):
     """What restoring everything deleted that this filter matches would do,
     without doing it: how many collections, schemas, fields and records, how
     many records come back in all, and how many are blocked because something
-    above them is deleted and not in the set."""
+    above them is deleted and not in the set. Tag the request with
+    `X-Civex-Progress` to follow it."""
     try:
         return RestoreAllPlanResponse.from_dto(
-            ctx.history_svc.plan_restore_all(filter, q, batch)
+            ctx.history_svc.plan_restore_all(filter, q, batch, progress)
         )
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
 
 
 @router.post("/audit/restore-all", response_model=RestoreAllResultResponse)
-def restore_all(body: RestoreAllRequest, ctx: AppContext = Depends(get_ctx)):
+def restore_all(
+    body: RestoreAllRequest,
+    ctx: AppContext = Depends(get_ctx),
+    progress: Progress | None = Depends(report_progress),
+):
     """Restore everything deleted that the filter matches, as one event in
     history: collections and schemas first, then records parent-first. A record
     left under something deleted that is not in the set stays deleted and is
-    counted as blocked."""
+    counted as blocked. Tag the request with `X-Civex-Progress` to follow it
+    (one action: it can be followed, not stopped)."""
     try:
-        result = ctx.history_svc.restore_all(body.filter, body.q, body.batch)
+        result = ctx.history_svc.restore_all(body.filter, body.q, body.batch, progress)
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
     ctx.commit()

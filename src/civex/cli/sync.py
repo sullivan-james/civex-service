@@ -57,6 +57,15 @@ _PHASES = {
 _KINDS = {"dataset": "collections"}
 
 
+def _progress_label(p: SyncProgress) -> str:
+    """One line for a step: what it is on, and bytes that have arrived."""
+    kind = _KINDS.get(p.kind or "", f"{p.kind}s" if p.kind else "")
+    label = f"{_PHASES.get(p.phase, p.phase)}  {kind}".rstrip()
+    if p.bytes_done:
+        label += f"  ({_size(p.bytes_done)})"
+    return label
+
+
 def _connect_showing_progress(c, url: str, invite: str | None) -> str:
     """Connect, with a live bar while things are copied either way, then fetch
     the history from before joining with a bar of its own. Stopping that part
@@ -73,11 +82,9 @@ def _connect_showing_progress(c, url: str, invite: str | None) -> str:
         task = bar.add_task("Connecting", total=None)
 
         def show(p: SyncProgress) -> None:
-            kind = _KINDS.get(p.kind or "", f"{p.kind}s" if p.kind else "")
-            label = _PHASES.get(p.phase, p.phase)
             bar.update(
                 task,
-                description=f"{label}  {kind}".rstrip(),
+                description=_progress_label(p),
                 completed=p.done,
                 total=p.total,
             )
@@ -169,15 +176,36 @@ def now() -> None:
                 "[error]No authority is set. Use `civex sync connect`.[/error]"
             )
             raise typer.Exit(1)
-        with console.status("Syncing") as status:
+        from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
+
+        # A bar with a count where the total is known, a moving one with a
+        # running count where it is not.
+        with Progress(
+            TextColumn("{task.description}"),
+            BarColumn(),
+            MofNCompleteColumn(),
+            console=console,
+            transient=True,
+        ) as bar:
+            task = bar.add_task("Syncing", total=None)
 
             def show(p: SyncProgress) -> None:
-                label = _PHASES.get(p.phase, p.phase)
-                if p.phase == PREPARING and p.total:
-                    label = f"Preparing {p.total:,} changes to send"
-                elif p.total:
-                    label = f"{label} {p.done:,} of {p.total:,}"
-                status.update(label)
+                if p.phase == PREPARING:
+                    bar.update(
+                        task,
+                        description=f"Preparing {p.total:,} changes to send"
+                        if p.total
+                        else _progress_label(p),
+                        completed=0,
+                        total=None,
+                    )
+                    return
+                bar.update(
+                    task,
+                    description=_progress_label(p),
+                    completed=p.done,
+                    total=p.total,
+                )
 
             report = c.sync_svc.sync(show)
         _describe(report)
@@ -457,17 +485,30 @@ def fetch() -> None:
             console.print(" ".join(parts))
             return
         with Progress(
-            TextColumn("Downloading files"),
+            TextColumn("{task.description}"),
             BarColumn(),
             MofNCompleteColumn(),
             console=console,
             transient=True,
         ) as bar:
-            task = bar.add_task("files", total=total)
-            try:
-                report = c.sync_svc.fetch_files(
-                    progress=lambda done: bar.update(task, completed=done)
+            task = bar.add_task("Downloading files", total=total)
+            arrived = [0]
+
+            def count(done: int) -> None:
+                bar.update(
+                    task,
+                    completed=done,
+                    description=f"Downloading files  ({_size(arrived[0])})",
                 )
+
+            def bytes_in(n: int) -> None:
+                arrived[0] += n
+                bar.update(
+                    task, description=f"Downloading files  ({_size(arrived[0])})"
+                )
+
+            try:
+                report = c.sync_svc.fetch_files(progress=count, on_bytes=bytes_in)
             except KeyboardInterrupt:
                 console.print("Stopped; what arrived is kept.")
                 return

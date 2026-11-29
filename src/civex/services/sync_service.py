@@ -1519,20 +1519,27 @@ class SyncService:
 
     # -- pull -------------------------------------------------------------
 
-    def _say(self, phase: str, done: int, total: int | None) -> None:
+    def _say(
+        self, phase: str, done: int, total: int | None, bytes_done: int = 0
+    ) -> None:
         """Tell whoever listens (the app's status, the command line) what the
-        sync is on, when it is going to take a while."""
+        sync is on, when it is going to take a while. `bytes_done`: what has
+        arrived over the wire, when the pull is."""
         if self._sync_progress is not None:
-            self._sync_progress(SyncProgress(phase, done, total))
+            self._sync_progress(SyncProgress(phase, done, total, bytes_done=bytes_done))
 
     def _pull(self, transport: SyncTransport) -> int:
         long: list[int] = []  # the size of a pull that said how far it was
-        applied = self._pull_pages(transport, long)
+        began = _received(transport)
+        applied = self._pull_pages(transport, long, began)
         if long:
-            self._say(PULLING, long[0], long[0])  # (however the pull ended)
+            # (however the pull ended)
+            self._say(PULLING, long[0], long[0], _received(transport) - began)
         return applied
 
-    def _pull_pages(self, transport: SyncTransport, long: list[int]) -> int:
+    def _pull_pages(
+        self, transport: SyncTransport, long: list[int], began: int = 0
+    ) -> int:
         self._at_head = False
         dirty = self._catch_up()
         cursor = self._repo.meta().cursor
@@ -1552,7 +1559,12 @@ class SyncService:
                 said = True
                 size = max(0, page.head_seq - start)
                 long[:] = [size]
-                self._say(PULLING, min(max(0, cursor - start), size), size)
+                self._say(
+                    PULLING,
+                    min(max(0, cursor - start), size),
+                    size,
+                    _received(transport) - began,
+                )
             # The trailing run of one action, when the page may end inside it.
             tail = len(entries)
             if page.more and entries and entries[-1].op:
@@ -3105,6 +3117,7 @@ class SyncService:
         the feed past it) and, by kind, the ids it holds."""
         total = sum(hello.counts.get(k, 0) for k in ENTITY_ORDER) or None
         done = 0
+        began = _received(transport)
         head: int | None = None
         held: dict[str, set[str]] = {}
         size = [
@@ -3128,7 +3141,11 @@ class SyncService:
                         # Things made while copying can take it past the count.
                         progress(
                             SyncProgress(
-                                COPYING, done, total and max(total, done), kind
+                                COPYING,
+                                done,
+                                total and max(total, done),
+                                kind,
+                                bytes_done=_received(transport) - began,
                             )
                         )
             if waiting:
@@ -4516,6 +4533,13 @@ class _NotYet(Exception):
 class _Local(str):
     """Why a file could not be sent that is about this computer's copy, not the
     authority's answer (the answer for a file is None, or a reason from it)."""
+
+
+def _received(transport: object) -> int:
+    """Bytes the transport has read off the wire so far (0 for one that does
+    not count)."""
+    n = getattr(transport, "bytes_received", 0)
+    return n if isinstance(n, int) else 0
 
 
 class _Counting:

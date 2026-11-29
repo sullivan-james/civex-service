@@ -4362,10 +4362,16 @@ class RecordService:
         self,
         ids: list[str] | None = None,
         query: RecordQuery | None = None,
+        progress: Progress | None = None,
     ) -> tuple[int, int]:
         """What a delete of these records (`ids`, or everything `query` lists)
         would take, without doing it: (chosen, total), the live records chosen
-        and all that go, with everything beneath them."""
+        and all that go, with everything beneath them. `progress` hears the
+        stages: finding the records (of the ids, when they are named), then the
+        records beneath them counted a level at a time (no total: it isn't
+        known until the walk ends)."""
+        if progress:
+            progress.phase("Finding the records", len(ids) if ids is not None else 0)
         if ids is not None:
             full: list[uuid.UUID] = []
             for rid in ids:
@@ -4382,7 +4388,15 @@ class RecordService:
             chosen = self._records.list_ids(self.resolve(query))
         else:
             raise ValidationError("Choose the records: 'ids' or a query.")
-        levels = self._records.subtree_levels(chosen, deleted=False) if chosen else []
+        if progress:
+            progress.phase("Counting what goes with them")
+        levels = (
+            self._records.subtree_levels(
+                chosen, deleted=False, on_level=progress.advance if progress else None
+            )
+            if chosen
+            else []
+        )
         return len(set(chosen)), sum(len(level) for level in levels)
 
     def delete_matching(self, query: RecordQuery, force: bool = False) -> int:
@@ -4417,6 +4431,7 @@ class RecordService:
         *,
         force: bool = False,
         dry_run: bool = False,
+        progress: Progress | None = None,
     ) -> RecordChangesResultDTO:
         """The one way a set of record changes is applied, whatever its size:
         bulk delete, bulk edit's undo, restore and the undo of any bulk action
@@ -4439,7 +4454,9 @@ class RecordService:
 
         with nullcontext():
             if changes.restore:
-                done = self.restore_set(changes.restore, dry_run=dry_run)
+                done = self.restore_set(
+                    changes.restore, dry_run=dry_run, progress=progress
+                )
                 out.restored, out.came_back = done.restored, done.came_back
                 self._note_absent(
                     [uuid.UUID(r) for r in done.absent], out, leave, "already back"
@@ -4534,7 +4551,11 @@ class RecordService:
         are in one batch, with one stamp, so the result is what one request
         would have written. What is refused (a permission, a record something
         else still points at) is refused before anything is written."""
-        levels = self._records.subtree_levels(ids, deleted=False)
+        if progress:
+            progress.phase("Counting what goes with them")
+        levels = self._records.subtree_levels(
+            ids, deleted=False, on_level=progress.advance if progress else None
+        )
         if not levels:
             return
         every = [rid for level in levels for rid in level]
@@ -6067,6 +6088,7 @@ class RecordService:
         covered_collections: frozenset[str] | set[str] = frozenset(),
         covered_schemas: frozenset[str] | set[str] = frozenset(),
         exact: bool = False,
+        progress: Progress | None = None,
     ) -> RestoreSetDTO:
         """Which of these deleted records can come back, and what comes back
         with them, for all of them at once and however many there are: only the
@@ -6082,7 +6104,12 @@ class RecordService:
         them count as coming. What was deleted with a record (the records under
         it stamped the same) comes with it; a group that holds a record that
         can't come back, for a clash of unique values, stays whole, deleted.
-        With `exact` nothing comes with a record: just these."""
+        With `exact` nothing comes with a record: just these. `progress` hears
+        the stages: reading the records (of how many are asked about), the
+        records beneath them (as many as reached, no total), and the decision
+        (of how many records it is made for)."""
+        if progress:
+            progress.phase("Reading the records", len(ids))
         wanted: list[uuid.UUID] = []
         for raw in ids:
             try:
@@ -6131,7 +6158,11 @@ class RecordService:
                 for parent_id, child_id in inside:
                     children.setdefault(parent_id, []).append(child_id)
                 level = []
+        if progress and level:
+            progress.phase("Finding what came back with them")
         while level:
+            if progress:
+                progress.advance(len(seen))
             below = self._records.deleted_with(level)
             for child_id, parent_id in below:
                 children.setdefault(parent_id, []).append(child_id)
@@ -6146,7 +6177,11 @@ class RecordService:
             [rows[i] for i in chosen], covered_collections, covered_schemas
         )
         coming: dict[uuid.UUID, None] = {}
-        for rid in _parents_first_ids(chosen, rows):
+        if progress:
+            progress.phase("Deciding what can come back", len(chosen))
+        for number, rid in enumerate(_parents_first_ids(chosen, rows), 1):
+            if progress and number % 1000 == 0:
+                progress.advance(number)
             row = rows[rid]
             if rid in coming:
                 plan.restored += 1  # comes back with a record above it
@@ -6169,6 +6204,8 @@ class RecordService:
                 if member not in coming:
                     coming[member] = None
                     queue.extend(children.get(member, ()))
+        if progress:
+            progress.advance(len(chosen))
         plan.coming = list(coming)
         plan.rows = {rid: rows[rid] for rid in coming}
         return plan
@@ -6230,14 +6267,18 @@ class RecordService:
         return tainted
 
     def restore_set(
-        self, ids: Iterable[str | uuid.UUID], *, dry_run: bool = False
+        self,
+        ids: Iterable[str | uuid.UUID],
+        *,
+        dry_run: bool = False,
+        progress: Progress | None = None,
     ) -> RestoreSetResultDTO:
         """Restore every one of these deleted records that nothing deleted holds
         back, each with what was deleted with it, as one action in history:
         the update and the history entries are written a chunk at a time, so it
         is a few dozen statements however many records there are. Those held
         back are returned in `left`."""
-        plan = self.plan_restore_set([str(i) for i in ids])
+        plan = self.plan_restore_set([str(i) for i in ids], progress=progress)
         if plan.coming and dry_run:
             self._require_restore(plan.coming, plan.rows)
             return RestoreSetResultDTO(
@@ -6246,7 +6287,11 @@ class RecordService:
                 left=[str(i) for i in plan.blocked],
                 absent=[str(i) for i in plan.absent],
             )
-        won = self._restore_write(plan.coming, plan.rows) if plan.coming else set()
+        won = (
+            self._restore_write(plan.coming, plan.rows, progress)
+            if plan.coming
+            else set()
+        )
         # Counted from what this write brought back: a record someone else
         # restored first is theirs, and is not counted twice.
         lost = len([i for i in plan.coming if i not in won])
@@ -6261,11 +6306,12 @@ class RecordService:
         self,
         ids: list[uuid.UUID],
         rows: dict[uuid.UUID, RestoreRow],
+        progress: Progress | None = None,
     ) -> set[uuid.UUID]:
         """Bring back these deleted records (`_restore_chunks`, all in the
         caller's transaction). The one place a record is brought back."""
         won: set[uuid.UUID] = set()
-        for got in self._restore_chunks(ids, rows):
+        for got in self._restore_chunks(ids, rows, progress):
             won |= got
         return won
 
@@ -6393,7 +6439,9 @@ class RecordService:
                     if r.id not in everything
                 }
                 everything |= frontier
-        plan = self.plan_restore_set([str(i) for i in everything], exact=True)
+        plan = self.plan_restore_set(
+            [str(i) for i in everything], exact=True, progress=progress
+        )
         left = [str(i) for i in plan.blocked if i in chosen]
         if not plan.coming:
             yield RestoreSetResultDTO(restored=0, came_back=0, left=left)

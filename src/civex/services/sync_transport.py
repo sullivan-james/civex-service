@@ -189,6 +189,9 @@ class HttpSyncTransport:
         # One keep-alive client for everything this transport says (and the
         # presigned storage URLs it is sent to, which never get the session).
         self._wire = Wire()
+        # Bytes of JSON answers read so far (feed and snapshot pages among
+        # them), so a pull or copy can say how much has arrived.
+        self.bytes_received = 0
         self._session: SessionGrant | None = None
         # Uploads run on several threads: signing in, and dropping a session the
         # server refused, are one at a time.
@@ -958,6 +961,7 @@ class HttpSyncTransport:
                 extra=extra,
                 idempotent=idempotent,
             )
+            self.bytes_received += len(reply.body)
             # 204 (a removal) has no body.
             return dict(reply.json())
 

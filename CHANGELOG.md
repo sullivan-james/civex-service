@@ -8,6 +8,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Getting changes shows how much has arrived.** A pull or a copy of a project
+  says how many changes and how many bytes have come, in the app and on the
+  command line (`civex sync now` and `civex sync fetch` draw a bar, a moving
+  one with a running count where the total isn't known). Working out what a
+  bulk delete would take, or what a restore of everything would bring back,
+  shows a bar while it counts, and restoring everything shows its progress too.
+
 - **Program steps are safer and fairer to share.** An image must be a plain
   reference; output files that are links or lead outside `out/` are refused; a
   cmd template never re-reads values put into it; a host with no step runner
