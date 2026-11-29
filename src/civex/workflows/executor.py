@@ -26,6 +26,7 @@ from civex.workflows.conditions import (
 from civex.workflows.contract_validation import validate_workflow_contracts
 from civex.workflows.definition import StepDef, WorkflowDef, effective_run, size_bytes
 from civex.workflows import jobs as jobs_mod
+from civex.workflows.artifacts import ARTIFACTS_FOLDER
 from civex.workflows.progress import RUNS
 
 log = logging.getLogger(__name__)
@@ -276,9 +277,25 @@ def run(
     finally:
         if job_id is not None:
             RUNS.finished(job_id)
+        _keep_artifacts(ctx)
         if made is not None:
             shutil.rmtree(made, ignore_errors=True)
             ctx.run_dir = None
+
+
+def _keep_artifacts(ctx: WorkflowContext) -> None:
+    """Hand the run's artifacts to the host's keeper; a failure to keep them is a
+    log line, not the run's failure."""
+    keep = getattr(ctx, "keep_artifacts", None)
+    run_dir = getattr(ctx, "run_dir", None)
+    store = (run_dir / ARTIFACTS_FOLDER) if run_dir is not None else None
+    if keep is None or store is None or not store.is_dir():
+        return
+    try:
+        if any(store.iterdir()):
+            keep(store)
+    except Exception:  # noqa: BLE001 - whatever the keeper hit
+        log.exception("could not keep the run's artifacts")
 
 
 #: How many records' resolved context/lookups a program step's output keeps.

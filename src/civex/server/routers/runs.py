@@ -69,7 +69,7 @@ def get_run(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
         found = hosted.get_run(run_id)
         if found is None:
             raise HTTPException(404, detail=f"Run '{run_id}' not found")
-        return WorkflowRunResponse.from_host(found.run, found.log)
+        return WorkflowRunResponse.from_host(found.run, found.log, found.artifacts)
     try:
         job = ctx.job_svc.get_job(uuid.UUID(run_id))
     except ValueError:

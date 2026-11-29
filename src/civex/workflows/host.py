@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from civex.workflows.definition import WorkflowDef, effective_run, parse_workflow
 from civex.workflows.hosted_runs import (
+    HostArtifact,
     HostedRuns,
     HostRun,
     HostRunDetail,
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "Definition",
+    "HostArtifact",
     "HostRun",
     "HostRunDetail",
     "HostedRuns",

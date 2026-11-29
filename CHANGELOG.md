@@ -8,6 +8,17 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A job can keep files with its run: artifacts.** `civex artifact upload NAME
+  PATH...` (or a plain `$CIVEX_ARTIFACTS/NAME/...` folder) keeps files, with a
+  manifest (name, size, each file's path, size and sha256); `civex artifact get
+  NAME [DEST]` reads one back in the same job or in a later job of the same run
+  (checked against the manifest), and a failed job keeps what it uploaded. A
+  run on this device keeps them beside its record, listed on the run's page and
+  downloadable as a zip (`GET /jobs/{id}/artifacts[/{name}]`); deleting the run
+  deletes them. For a host that makes the runs itself, `HostRunDetail` gains an
+  optional `artifacts` (`HostArtifact`: name, size, url), listed with download
+  links on its run page; the host chooses where they are kept and for how long.
+
 - **Command steps read records and say what they change with a `civex` command.**
   A command or script step gets `CIVEX_RECORDS` (a `records.jsonl`),
   `CIVEX_RECORD_ID`, `CIVEX_RECORD_COUNT`, `CIVEX_INPUT_DIR`, `CIVEX_PARAMS` and

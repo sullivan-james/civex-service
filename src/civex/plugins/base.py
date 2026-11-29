@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from civex.domain.dtos import DatasetDTO, FieldDTO, FileRef, RecordDTO, SchemaDTO
@@ -103,6 +104,10 @@ class WorkflowContext:
     # ends): files a plugin asks for, and values too large to send inline, are
     # kept here for every step of the run.
     run_dir: Path | None = None
+    # Asked, when the run ends and before its folder goes, to keep the artifacts the
+    # run's jobs left (`workflows.artifacts`): given the store folder, only when
+    # it holds any. None: they go with the run folder.
+    keep_artifacts: Callable[[Path], None] | None = None
     # Every record of a batch run (`batch: true` workflows), the anchor
     # `record` first; None for a run of one record.
     batch: list[RecordDTO] | None = None

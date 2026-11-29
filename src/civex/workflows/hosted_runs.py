@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
-__all__ = ["HostRun", "HostRunDetail", "HostedRuns", "RunRequest"]
+__all__ = ["HostArtifact", "HostRun", "HostRunDetail", "HostedRuns", "RunRequest"]
 
 
 @dataclass(frozen=True)
@@ -58,9 +58,23 @@ class HostRun:
 
 
 @dataclass(frozen=True)
+class HostArtifact:
+    """A file set a run's jobs kept (`workflows.artifacts`), where the host
+    serves it."""
+
+    name: str
+    size: int
+    # Where to download it (an address the signed-in person's browser can fetch,
+    # as the host serves it), as one zip.
+    url: str
+
+
+@dataclass(frozen=True)
 class HostRunDetail:
     run: HostRun
     log: list[str] = field(default_factory=list)
+    # The run's artifacts, when the host keeps them; None: it has none to show.
+    artifacts: list[HostArtifact] | None = None
 
 
 @runtime_checkable

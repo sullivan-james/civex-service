@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useParams } from 'react-router'
 import { runsApi } from '../api/workflows'
 import { Badge, Page, ProgressBar } from '../components/ui'
+import RunArtifacts from '../components/jobs/RunArtifacts'
 import { ErrorState, LoadingState } from '../components/ui/States'
 import {
   elapsedMs,
@@ -77,6 +78,7 @@ export default function HostedRunDetailPage() {
         </div>
       )}
       {run.error && <p className="mb-3 text-sm text-danger">{run.error}</p>}
+      <RunArtifacts runId={run.id} artifacts={run.artifacts ?? []} />
       <pre
         aria-label="Log"
         className="max-h-[60vh] overflow-auto rounded border border-border bg-canvas-inset p-3 font-mono text-xs"

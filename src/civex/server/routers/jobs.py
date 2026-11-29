@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 
 from civex.context import AppContext, context_factory
 from civex.domain.exceptions import NotFoundError
 from civex.server.background import run_pending_jobs
 from civex.server.deps import get_ctx, reads_whole_project
 from civex.domain.run_filters import RUN_FIELDS
+from civex.workflows import artifacts
 from civex.server.models import (
+    ArtifactResponse,
     AutomationStatusResponse,
     DeleteJobsRequest,
     DeleteJobsResponse,
@@ -270,6 +275,7 @@ def delete_jobs(body: DeleteJobsRequest, ctx: AppContext = Depends(get_ctx)):
         ids = ctx.job_svc.run_ids(body.filter, limit=None, search=body.search)
     deleted = ctx.job_svc.delete_runs(ids)
     ctx.commit()
+    artifacts.drop_local(ctx.config.civex_dir, ids)
     return DeleteJobsResponse(deleted=deleted)
 
 
@@ -283,6 +289,7 @@ def delete_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
     if not ctx.job_svc.delete_runs([run]):
         raise HTTPException(404, detail=f"Job '{job_id}' not found")
     ctx.commit()
+    artifacts.drop_local(ctx.config.civex_dir, [run])
 
 
 @router.post("/{job_id}/rerun", response_model=WorkflowJobResponse, status_code=202)
@@ -312,6 +319,42 @@ def rerun_job(
     ctx.commit()
     background_tasks.add_task(run_pending_jobs, context_factory(ctx.project))
     return WorkflowJobResponse.from_dto(job)
+
+
+def _artifact_store(ctx: AppContext, job_id: str) -> Path:
+    try:
+        run = uuid.UUID(job_id)
+    except ValueError:
+        raise HTTPException(400, detail="Invalid job ID")
+    if ctx.job_svc.get_job(run) is None:
+        raise HTTPException(404, detail=f"Job '{job_id}' not found")
+    return artifacts.local_root(ctx.config.civex_dir, str(run))
+
+
+@router.get("/{job_id}/artifacts", response_model=list[ArtifactResponse])
+def list_job_artifacts(job_id: str, ctx: AppContext = Depends(get_ctx)):
+    """What the run kept with `civex artifact upload` (empty when nothing, or
+    when a host's runner kept it elsewhere)."""
+    store = _artifact_store(ctx, job_id)
+    return [
+        ArtifactResponse(name=m["name"], size=m["size"], files=len(m["files"]))
+        for m in artifacts.list_artifacts(store)
+    ]
+
+
+@router.get("/{job_id}/artifacts/{name}")
+def download_job_artifact(job_id: str, name: str, ctx: AppContext = Depends(get_ctx)):
+    """One artifact as a zip, its files under their paths."""
+    store = _artifact_store(ctx, job_id)
+    zipped = artifacts.open_zip(store, name)
+    if zipped is None:
+        raise HTTPException(404, detail=f"Run '{job_id}' kept no artifact '{name}'")
+    return FileResponse(
+        zipped,
+        media_type="application/zip",
+        filename=f"{name}.zip",
+        background=BackgroundTask(zipped.unlink, missing_ok=True),
+    )
 
 
 @router.get("/{job_id}", response_model=WorkflowJobResponse)

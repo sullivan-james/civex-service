@@ -34,6 +34,14 @@ workflow's own account. The answer is made of:
   not a record id is the step's scratch space and is ignored.
 - ``files/``: where ``civex file put`` keeps what it attaches.
 
+Artifacts are files the job keeps for people (a report, a build), not changes
+to records. ``CIVEX_ARTIFACTS`` is the job's folder for them: ``civex artifact
+upload NAME PATH...`` copies files there, and a plain ``$CIVEX_ARTIFACTS/NAME/...``
+folder is the same thing. ``civex artifact get NAME [DEST]`` copies one back,
+from this job or (``CIVEX_ARTIFACTS_IN``) from an earlier job of the same run.
+The host keeps each artifact as ``NAME/manifest.json`` (`artifact_manifest`) and
+``NAME/files/...``.
+
 A step after another sees the earlier step's ``set`` and attached files in
 ``civex records`` and ``civex file get`` (they read ``CIVEX_PRIOR_OUT`` too);
 ``CIVEX_RECORDS`` itself is the file as the job began. Records a step creates
@@ -56,6 +64,9 @@ CHANGES = "changes.jsonl"
 SET_FILE = "set.json"
 FILES_DIR = "files"
 RECORDS_FILE = "_records.jsonl"  # where a host stages CIVEX_RECORDS, under in/
+ARTIFACTS_IN = "_artifacts"  # where a host stages earlier artifacts, under in/
+ARTIFACT_MANIFEST = "manifest.json"  # in a kept artifact's folder
+ARTIFACT_FILES = "files"  # in a kept artifact's folder
 
 MAX_CHANGES_BYTES = 64 * 1024 * 1024  # of changes.jsonl a step may leave
 MAX_LINE_BYTES = 8 * 1024 * 1024  # of one line
@@ -67,6 +78,7 @@ RESERVED_OUTPUTS = frozenset(
 )
 _OUTPUT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _ANSWER_KEYS = ("set", "create", "files", "log", "output")
+_ARTIFACT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
 class ChangesError(ValueError):
@@ -179,6 +191,55 @@ def read_out(out: Path, given: set[str] | None = None) -> dict[str, Any]:
         except ChangesError as e:
             raise ChangesError(f"{CHANGES} line {n}: {e}") from e
     return answer
+
+
+# -- artifacts (host and CLI share this) -------------------------------------------------
+
+
+def valid_artifact_name(name: Any) -> bool:
+    """Letters, digits, `.`, `_` and `-`, starting with a letter or digit, at most 100."""
+    return (
+        isinstance(name, str)
+        and bool(_ARTIFACT_NAME.match(name))
+        and not name.endswith(".")
+    )
+
+
+def artifact_files(folder: Path) -> Iterator[Path]:
+    """The regular files under `folder`, sorted, links and special files left out."""
+    if folder.is_symlink() or not folder.is_dir():
+        return
+    for base, dirs, names in os.walk(folder, followlinks=False):
+        dirs.sort()
+        for n in sorted(names):
+            path = Path(base) / n
+            if path.is_file() and not path.is_symlink():
+                yield path
+
+
+def file_sha256(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def artifact_manifest(name: str, folder: Path) -> dict[str, Any]:
+    """The manifest of the artifact whose files are under `folder`:
+    ``{"name", "size", "files": [{"path", "size", "sha256"}]}`` (paths relative
+    to `folder`, ``/``-separated, sorted)."""
+    files = [
+        {
+            "path": p.relative_to(folder).as_posix(),
+            "size": p.stat().st_size,
+            "sha256": file_sha256(p),
+        }
+        for p in artifact_files(folder)
+    ]
+    return {"name": name, "size": sum(f["size"] for f in files), "files": files}
 
 
 # -- the commands ---------------------------------------------------------------------------
@@ -377,6 +438,95 @@ def _cmd_output(a: argparse.Namespace) -> None:
     _append({"output": out})
 
 
+def _artifacts() -> Path:
+    return Path(_env("CIVEX_ARTIFACTS"))
+
+
+def _artifact_name(name: str) -> str:
+    if not valid_artifact_name(name):
+        raise _Fail(
+            f"'{name}' isn't an artifact name: letters, digits, '.', '_' and '-' "
+            "(at most 100), starting with a letter or digit"
+        )
+    return name
+
+
+def _cmd_artifact(a: argparse.Namespace) -> None:
+    if a.action == "upload":
+        name = _artifact_name(a.name)
+        dest = _artifacts() / name
+        count = 0
+        for item in a.paths:
+            src = Path(item)
+            if src.is_symlink() or not src.exists():
+                raise _Fail(f"{item} isn't a file or folder")
+            if src.is_dir():
+                found = [
+                    (p, Path(src.name) / p.relative_to(src))
+                    for p in artifact_files(src)
+                ]
+            elif src.is_file():
+                found = [(src, Path(src.name))]
+            else:
+                raise _Fail(f"{item} isn't a file or folder")
+            for path, rel in found:
+                target = dest / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)
+                count += 1
+        if not count:
+            raise _Fail("nothing to upload: no files in " + " ".join(a.paths))
+        print(f"{name}: {count} file(s)")
+        return
+    if a.action == "list":
+        for root in (_artifacts(), _artifacts_in()):
+            if root is None or not root.is_dir():
+                continue
+            for d in sorted(p for p in root.iterdir() if p.is_dir()):
+                print(d.name)
+        return
+    name = _artifact_name(a.name)
+    src, manifest = _find_artifact(name)
+    dest = Path(a.dest) if a.dest else Path(name)
+    if manifest is not None:
+        for f in manifest["files"]:
+            path = src / f["path"]
+            if not path.is_file() or file_sha256(path) != f["sha256"]:
+                raise _Fail(
+                    f"artifact '{name}': {f['path']} doesn't match its manifest"
+                )
+    count = 0
+    for path in artifact_files(src):
+        target = dest / path.relative_to(src)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+        count += 1
+    print(f"{dest}: {count} file(s)")
+
+
+def _artifacts_in() -> Path | None:
+    given = os.environ.get("CIVEX_ARTIFACTS_IN")
+    return Path(given) if given else None
+
+
+def _find_artifact(name: str) -> tuple[Path, dict[str, Any] | None]:
+    """Where artifact `name`'s files are: this job's own folder first (plain
+    files), else an earlier job's, kept by the host (with its manifest)."""
+    own = _artifacts() / name
+    if own.is_dir() and not own.is_symlink():
+        return own, None
+    root = _artifacts_in()
+    if root is not None:
+        kept = root / name
+        try:
+            manifest = json.loads((kept / ARTIFACT_MANIFEST).read_text("utf-8"))
+        except (OSError, json.JSONDecodeError):
+            manifest = None
+        if isinstance(manifest, dict) and (kept / ARTIFACT_FILES).is_dir():
+            return kept / ARTIFACT_FILES, manifest
+    raise _Fail(f"no artifact '{name}' (an earlier job's, or this job's own)")
+
+
 def _cmd_log(a: argparse.Namespace) -> None:
     # The step's log is its stderr (live on a host), so this is only a line there.
     print(" ".join(a.message), file=sys.stderr, flush=True)
@@ -418,6 +568,16 @@ def parser() -> argparse.ArgumentParser:
     fp.add_argument("path")
     fp.add_argument("--name", help="the filename to store (default: the file's own)")
     fl.set_defaults(run=_cmd_file)
+    ar = sub.add_parser("artifact", help="keep files with the run, or get one back")
+    asub = ar.add_subparsers(dest="action", required=True)
+    au = asub.add_parser("upload", help="keep files or folders as artifact NAME")
+    au.add_argument("name")
+    au.add_argument("paths", nargs="+")
+    ag = asub.add_parser("get", help="copy artifact NAME to DEST (default ./NAME)")
+    ag.add_argument("name")
+    ag.add_argument("dest", nargs="?")
+    asub.add_parser("list", help="the names of the artifacts you can get")
+    ar.set_defaults(run=_cmd_artifact)
     lg = sub.add_parser("log", help="add a line to the step's log")
     lg.add_argument("message", nargs="+")
     lg.set_defaults(run=_cmd_log)

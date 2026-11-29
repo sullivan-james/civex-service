@@ -198,6 +198,7 @@ A command or script step is told where its records are by environment variables:
 | `CIVEX_INPUT_DIR` | the staged files, `<record id>/<field>/<filename>` |
 | `CIVEX_PARAMS` | the step's `params` as JSON |
 | `CIVEX_OUT` | a folder of this step's own: what it leaves there is its answer |
+| `CIVEX_ARTIFACTS` | the job's folder for [artifacts](#artifacts) |
 
 and has a `civex` command on its `PATH` (standard library Python, so the image
 needs `python3`; a step with no Python can use the plain files below):
@@ -209,6 +210,7 @@ civex records create SCHEMA field=value ... [--collection C] [--parent ID]
 civex file get ID FIELD [--to PATH]         civex file put ID FIELD PATH [--name N]
 civex output name=value                     civex output get NAME
 civex log MESSAGE...
+civex artifact upload NAME PATH...          civex artifact get NAME [DEST]
 ```
 
 The command never talks to a server: it reads the files above and appends to
@@ -238,6 +240,28 @@ created have no id yet, so they are not shown). `civex output name=value` is rea
 by a later step in the job with `civex output get NAME`, and by steps in later
 jobs as `<step>.<name>` in `if:` and `inputs:`.
 
+### Artifacts
+
+Files a run should keep for people (a report, a build, a log bundle) are
+*artifacts*, not changes to records. `civex artifact upload NAME PATH...` copies
+files and folders (a folder keeps its own name) into `$CIVEX_ARTIFACTS/NAME/`;
+writing there yourself does the same. Names are letters, digits, `.`, `_` and
+`-`, at most 100. Each artifact gets a manifest: its name, size, and each file's
+path, size and sha256 (`civex.workflows.step_cli.artifact_manifest`).
+
+`civex artifact get NAME [DEST]` copies an artifact back (default `./NAME`), from
+the same job or from an earlier job of the same run: a step after an `if:` or a
+plugin step starts a new job, and is given what the jobs before it kept. A file
+that no longer matches its manifest is refused. `civex artifact list` names what
+can be had. A job that fails keeps what it uploaded.
+
+On a device the run keeps its artifacts beside its record
+(`_civex/run-artifacts/<run id>/`), listed on the run's page with a download (a
+zip), `GET /jobs/{id}/artifacts` and `GET /jobs/{id}/artifacts/{name}`; deleting
+the run deletes them. A host that makes the runs itself keeps them its own way
+and shows them in the run it reports (`HostRunDetail.artifacts`: name, size and
+a download address each), which civex lists on the same page.
+
 ```yaml
 name: transcribe-recordings
 image: ghcr.io/example/audio-tools@sha256:...
@@ -258,6 +282,8 @@ steps:
       done
   - id: check
     run: civex records list --ids | wc -l     # sees the transcripts step one set
+  - id: bundle
+    run: civex artifact upload transcripts "$CIVEX_OUT"/*.txt   # kept with the run
 ```
 
 The same command and variables are there when a device runs the workflow

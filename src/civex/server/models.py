@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
-from civex.workflows.hosted_runs import HostRun
+from civex.workflows.hosted_runs import HostArtifact, HostRun
 from civex.domain.table_import import ColumnChoice, ImportSpec
 from civex.domain.dtos import (
     POINTS_DEFAULT_LIMIT,
@@ -2369,6 +2369,23 @@ class WorkflowRunStepResponse(BaseModel):
     duration_seconds: float
 
 
+class ArtifactResponse(BaseModel):
+    """A set of files a run kept (`civex artifact upload`): downloaded as a zip."""
+
+    name: str
+    size: int = Field(description="Bytes in all its files.")
+    files: int | None = Field(default=None, description="How many files, when known.")
+    url: str | None = Field(
+        default=None,
+        description="Where to download it, when the host serves it elsewhere than "
+        "`GET /jobs/{id}/artifacts/{name}`.",
+    )
+
+    @classmethod
+    def from_host(cls, a: HostArtifact) -> ArtifactResponse:
+        return cls(name=a.name, size=a.size, url=a.url)
+
+
 class WorkflowRunResponse(BaseModel):
     """One run of a workflow, as a host reads it (`GET /runs`): the stable,
     small form of a job. `log` and `steps` are only in the single-run read."""
@@ -2410,10 +2427,16 @@ class WorkflowRunResponse(BaseModel):
     )
     steps_done: int | None = None
     steps_total: int | None = None
+    artifacts: list[ArtifactResponse] | None = Field(
+        default=None, description="What the run kept, when the host shows it."
+    )
 
     @classmethod
     def from_host(
-        cls, run: HostRun, log: list[str] | None = None
+        cls,
+        run: HostRun,
+        log: list[str] | None = None,
+        artifacts: list[HostArtifact] | None = None,
     ) -> WorkflowRunResponse:
         now = datetime.now(UTC)
         created = run.created_at or run.started_at or now
@@ -2442,6 +2465,9 @@ class WorkflowRunResponse(BaseModel):
             total=run.total,
             steps_done=run.steps_done,
             steps_total=run.steps_total,
+            artifacts=[ArtifactResponse.from_host(a) for a in artifacts]
+            if artifacts is not None
+            else None,
         )
 
     @classmethod

@@ -12,8 +12,10 @@ through that project.
 from __future__ import annotations
 
 import logging
+import shutil
 import uuid
 from collections.abc import Callable, Collection, Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from civex.domain.dtos import ErrorEnvelope, WorkflowJobDTO
@@ -66,6 +68,18 @@ def prepare_context(ctx: AppContext, job: WorkflowJobDTO) -> WorkflowContext:
     )
 
 
+def _local_keeper(ctx: AppContext, run_id: str) -> Callable[[Path], None]:
+    from civex.workflows.artifacts import local_root
+
+    def keep(store: Path) -> None:
+        dest = local_root(ctx.config.civex_dir, run_id)
+        shutil.rmtree(dest, ignore_errors=True)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(store, dest)
+
+    return keep
+
+
 def _with_nothing_kept(log_text: str, wf_ctx: WorkflowContext | None) -> str | None:
     """A failed run's log, saying that what it changed was undone."""
     if wf_ctx is not None and wf_ctx.affected_records:
@@ -106,6 +120,10 @@ def process_job(
                 )
             wf_ctx = prepare_context(ctx, job)
             wf_ctx.place = place
+            if wf_ctx.step_runner is None and ctx.project.step_runner is None:
+                # Run here: what its jobs leave as artifacts stays here, beside
+                # this run's record. (A host's own runner keeps its own.)
+                wf_ctx.keep_artifacts = _local_keeper(ctx, str(job.id))
             # Whatever the run writes is one event in history, and is kept
             # only if the run gets to the end.
             with (

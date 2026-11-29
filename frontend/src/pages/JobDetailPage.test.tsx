@@ -75,6 +75,7 @@ beforeEach(() => {
       const url = new URL(String(input), 'http://x')
       const p = url.pathname
       if (p === `/api/jobs/${RUN}`) return json(run)
+      if (p === `/api/jobs/${RUN}/artifacts`) return json([])
       if (p === `/api/records/${ORIGIN}`) return json(origin)
       if (p === '/api/collections/d1')
         return json({

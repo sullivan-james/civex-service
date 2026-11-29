@@ -6,12 +6,14 @@ import {
   useRerunJob,
   useWorkflows,
 } from '../hooks/useWorkflows'
+import { useQuery } from '@tanstack/react-query'
+import RunArtifacts from '../components/jobs/RunArtifacts'
 import { useCollection } from '../hooks/useCollections'
 import { usePlugins } from '../hooks/usePlugins'
 import { useRecord } from '../hooks/useRecords'
 import { runProblems } from '../utils/runNarrative'
 import { recordTrail } from '../utils/recordTrail'
-import { type WorkflowJob } from '../api/workflows'
+import { jobsApi, type WorkflowJob } from '../api/workflows'
 import {
   Badge,
   Button,
@@ -53,6 +55,12 @@ export default function JobDetailPage() {
   const rerun = useRerunJob()
   const cancel = useCancelJob()
   const { data: workflows } = useWorkflows()
+  const { data: artifacts } = useQuery({
+    queryKey: ['job-artifacts', id, job?.status],
+    queryFn: () => jobsApi.artifacts(id ?? ''),
+    enabled:
+      !!id && !!job && job.status !== 'pending' && job.status !== 'running',
+  })
   const [view, setView] = useState<'list' | 'diagram'>('list')
   const [tab, setTab] = useTabParam(RUN_TABS, 'summary')
 
@@ -229,6 +237,7 @@ export default function JobDetailPage() {
             )}
           </dl>
         </div>
+        <RunArtifacts runId={job.id} artifacts={artifacts ?? []} />
       </TabPanel>
 
       <TabPanel id="steps" value={tab}>

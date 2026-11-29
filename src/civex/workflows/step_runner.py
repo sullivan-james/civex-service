@@ -382,6 +382,7 @@ class LocalStepRunner:
         (work / request["context"].get("out", "out") / out_name).mkdir(
             parents=True, exist_ok=True
         )
+        (work / "artifacts").mkdir(exist_ok=True)
         if spec.image is not None and self._can_use_containers():
             sdk = self._sdk_folder(scratch)
             name = f"civex-step-{uuid.uuid4().hex}"
@@ -507,7 +508,7 @@ class LocalStepRunner:
         `CIVEX_RECORD_COUNT`, `CIVEX_INPUT_DIR`, `CIVEX_PARAMS`, `CIVEX_OUT` and
         `CIVEX_PRIOR_OUT` (the job's earlier steps' folders). Paths as the step sees
         them: under /work in a container, else under `work`."""
-        from civex.workflows.step_cli import RECORDS_FILE
+        from civex.workflows.step_cli import ARTIFACTS_IN, RECORDS_FILE
 
         c = request["context"]
         base = "/work" if container else str(work)
@@ -517,7 +518,10 @@ class LocalStepRunner:
             "CIVEX_OUT": f"{out_root}/{out_name}" if out_name else out_root,
             "CIVEX_RECORD_COUNT": str(len(request["records"])),
             "CIVEX_PARAMS": json.dumps(request.get("params") or {}),
+            "CIVEX_ARTIFACTS": f"{base}/artifacts",
         }
+        if (work / "in" / ARTIFACTS_IN).is_dir():
+            env["CIVEX_ARTIFACTS_IN"] = f"{base}/in/{ARTIFACTS_IN}"
         if (work / "in" / RECORDS_FILE).is_file():
             env["CIVEX_RECORDS"] = f"{base}/in/{RECORDS_FILE}"
         if len(request["records"]) == 1:
@@ -587,6 +591,8 @@ class LocalStepRunner:
         argv += ["--volume", f"{work / 'in'}:/work/in:ro"]
         out = request["context"].get("out", "out")
         argv += ["--volume", f"{work / out}:/work/out"]
+        (work / "artifacts").mkdir(exist_ok=True)
+        argv += ["--volume", f"{work / 'artifacts'}:/work/artifacts"]
         argv += self._cache_mounts(spec, request["context"])
         return argv
 

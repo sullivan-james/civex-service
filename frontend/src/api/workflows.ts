@@ -1,4 +1,4 @@
-import { api } from './client'
+import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import { apiUrl, hostFetch } from '../utils/host'
 
@@ -354,6 +354,15 @@ export interface HostedRun {
 export const isHostedRun = (r: unknown): r is HostedRun =>
   typeof r === 'object' && r !== null && 'record_count' in r
 
+/** A set of files a run kept with `civex artifact upload`. `url` is where the
+ * host serves it as a zip; without one it is `/jobs/{id}/artifacts/{name}`. */
+export interface RunArtifact {
+  name: string
+  size: number
+  files?: number | null
+  url?: string | null
+}
+
 /** One run in `GET /runs`: the host's own runs where it makes them. */
 export interface RunRow {
   id: string
@@ -374,6 +383,26 @@ export interface RunRow {
   total?: number | null
   steps_done?: number | null
   steps_total?: number | null
+  artifacts?: RunArtifact[] | null
+}
+
+/** Download one artifact: fetched (so the host's sign-in goes with it) and
+ * handed to the browser as `<name>.zip`. */
+export async function downloadArtifact(
+  a: RunArtifact,
+  jobId: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const target =
+    a.url ??
+    apiUrl(
+      `/jobs/${encodeURIComponent(jobId)}/artifacts/${encodeURIComponent(a.name)}`,
+    )
+  const res = await hostFetch(target)
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new ApiError(body.detail ?? 'Download failed', res.status, body)
+  }
+  return { blob: await res.blob(), filename: `${a.name}.zip` }
 }
 
 export const runsApi = {
@@ -418,6 +447,8 @@ export const jobsApi = {
     return api.get<{ total: number }>(`/jobs/count${qs ? `?${qs}` : ''}`)
   },
   get: (id: string) => api.get<WorkflowJob>(`/jobs/${id}`),
+  artifacts: (id: string) =>
+    api.get<RunArtifact[]>(`/jobs/${encodeURIComponent(id)}/artifacts`),
   rerun: (id: string) => api.post<WorkflowJob>(`/jobs/${id}/rerun`, {}),
   cancel: (id: string) => api.post<WorkflowJob>(`/jobs/${id}/cancel`, {}),
   /** Repeat several runs in one request. */

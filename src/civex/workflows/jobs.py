@@ -39,6 +39,8 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from civex.workflows import artifacts
+
 from civex.workflows.definition import JobCache, StepDef, WorkflowDef, effective_run
 
 
@@ -187,7 +189,12 @@ class JobRunner:
                 else None
             ),
         }
+        run_dir = getattr(self._ctx, "run_dir", None)
+        if run_dir is not None:  # what earlier jobs of this run kept
+            artifacts.stage(run_dir / artifacts.ARTIFACTS_FOLDER, work)
         self.result = self._runner.run_job(job, request, work, timeout)
+        if run_dir is not None:  # kept whether or not a step failed
+            artifacts.keep_for_run(run_dir, work)
         if self._ctx is not None:
             self._apply(request, work)
         return {"log": []}
