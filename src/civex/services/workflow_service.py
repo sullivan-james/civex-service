@@ -170,6 +170,39 @@ class WorkflowService:
             )
         return self.check(content)
 
+    def _script_file(self, path: str) -> Path:
+        from civex.domain.library import SCRIPT, name_problem
+
+        problem = name_problem(SCRIPT, path)
+        if problem:
+            raise ValidationError(problem)
+        base = self._dir.parent.resolve()
+        target = (base / path).resolve()
+        if not target.is_relative_to(base) or target.is_relative_to(base / "workflows"):
+            raise ValidationError(f"'{path}' isn't a place for a step script")
+        return target
+
+    def read_script(self, path: str) -> str | None:
+        """The text of a step script under `_civex/`, or None when there is none."""
+        target = self._script_file(path)
+        if not target.is_file():
+            return None
+        try:
+            return target.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            raise ValidationError(f"'{path}' is not a text file")
+
+    def write_script(self, path: str, content: str) -> None:
+        """Save a step script (a file a workflow's `run.script` names)."""
+        from civex.domain.library import SCRIPT, content_problem
+
+        problem = content_problem(SCRIPT, path, content)
+        if problem:
+            raise ValidationError(problem)
+        target = self._script_file(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
     def lookup_errors(self, wf: WorkflowDef) -> list[ContractError]:
         """The lookups of `wf` in a collection that isn't there, or that the
         person saving (or installing) may not read."""

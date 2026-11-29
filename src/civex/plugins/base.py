@@ -110,6 +110,9 @@ class WorkflowContext:
     # Where this run is: "server" for a host. A run on a server never falls back
     # to running program steps on the machine it happens to be in.
     place: str = "device"
+    # Step scripts being tried that are not saved yet (`{path under _civex:
+    # text}`), which win over the files and the library.
+    script_overrides: dict[str, str] = field(default_factory=dict)
     _affected_at: dict[str, int] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -206,6 +209,23 @@ class WorkflowContext:
             new += stored
         self.progress(len(paths), len(paths), "")
         return {"files": refs, "stored": new, "already_stored": len(refs) - new}
+
+    def step_script(self, path: str) -> str | None:
+        """The text of a `run.script` step's file, for a runner with no project
+        folder: a script being tried, else the file under `_civex/` here, else
+        the newest one published to the project's library; None when there is
+        none (a local runner then finds the file itself, or says it is missing)."""
+        if path in self.script_overrides:
+            return self.script_overrides[path]
+        base = self._app_ctx.config.civex_dir.resolve()
+        local = (base / path).resolve()
+        if local.is_relative_to(base) and local.is_file():
+            try:
+                return local.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                return None
+        found = self._app_ctx.library_svc.script_text(path)
+        return found[0] if found else None
 
     def copy_file(self, sha256: str, dest: Path) -> None:
         """Write a stored file's bytes to `dest`, a chunk at a time."""

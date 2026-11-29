@@ -291,8 +291,11 @@ def build_request(
     only_files: list[str] | None = None,
     extras: dict[str, dict[str, Any]] | None = None,
     out_folder: str = "out",
+    script: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """The request for `records`, their files staged under `work/in/<id>/`."""
+    """The request for `records`, their files staged under `work/in/<id>/`.
+    `script` ({path, sha256, text}) is the step's own file, for a runner with
+    no project folder to find it in."""
     out: list[dict[str, Any]] = []
     for rec in records:
         files: dict[str, str] = {}
@@ -315,7 +318,7 @@ def build_request(
             }
         )
     (work / out_folder).mkdir(parents=True, exist_ok=True)
-    return {
+    request = {
         "contract": CONTRACT_VERSION,
         "records": out,
         "params": params,
@@ -328,7 +331,34 @@ def build_request(
             "root": str(work),
             "out": out_folder,
             "network": network,
+            # Where this host keeps the step's cache, so two projects never
+            # share one (`Project.cache_scope`); None: the runner's own.
+            "cache_scope": getattr(
+                getattr(getattr(ctx, "_app_ctx", None), "project", None),
+                "cache_scope",
+                None,
+            ),
         },
+    }
+    if script is not None:
+        request["script"] = script
+    return request
+
+
+def script_of(ctx: Any, spec: Any) -> dict[str, str] | None:
+    """`{path, sha256, text}` for a `script` step whose text the context can
+    give (see `WorkflowContext.step_script`); None otherwise."""
+    if spec.script is None:
+        return None
+    text = getattr(ctx, "step_script", lambda _p: None)(spec.script)
+    if text is None:
+        return None
+    import hashlib
+
+    return {
+        "path": spec.script,
+        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "text": text,
     }
 
 
@@ -399,6 +429,7 @@ def _propose(
             only_files=spec.files,
             extras=extras,
             out_folder=out,
+            script=script_of(ctx, spec),
         )
         _check_scratch(root, scratch_bytes)  # what was staged counts too
         left = deadline - time.monotonic()

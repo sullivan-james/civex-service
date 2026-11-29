@@ -77,7 +77,12 @@ class Definition:
         }
 
 
-def _summary(name: str, text: str, version: int | None) -> Definition:
+def _summary(
+    name: str,
+    text: str,
+    version: int | None,
+    scripts: Mapping[str, tuple[str, int]] | None = None,
+) -> Definition:
     wf = parse_workflow(text)
     schedule = wf.triggers.schedule if wf.triggers else None
     steps: list[dict[str, Any]] = []
@@ -86,12 +91,27 @@ def _summary(name: str, text: str, version: int | None) -> Definition:
             steps.append({"id": s.id, "kind": "plugin", "plugin": s.plugin})
             continue
         r = s.run
+        published = (scripts or {}).get(r.script or "")
         steps.append(
             {
                 "id": s.id,
                 "kind": "image" if r.image else "script",
                 "image": r.image,
                 "script": r.script,
+                # The step's file as published with the workflow, so a host
+                # with no project folder can hand it to its runner:
+                # {path, sha256, text, version}; None when none was published
+                # (or the step is an image).
+                "script_file": (
+                    {
+                        "path": r.script,
+                        "sha256": hashlib.sha256(published[0].encode()).hexdigest(),
+                        "text": published[0],
+                        "version": published[1],
+                    }
+                    if published and r.script
+                    else None
+                ),
                 "setup": r.setup,
                 "setup_hash": r.setup_hash(),
                 "group_by": r.group_by,
@@ -114,16 +134,22 @@ def _summary(name: str, text: str, version: int | None) -> Definition:
 
 def list_definitions(
     source: Project | Mapping[str, str],
+    scripts: Mapping[str, str] | None = None,
 ) -> tuple[list[Definition], dict[str, str]]:
     """`(definitions, problems)`: every workflow of `source` (a `Project`, whose
     library is read, or `{name: yaml text}`), and `{name: why}` for those that
-    don't parse or a newer civex is needed for."""
+    don't parse or a newer civex is needed for. A step's `script_file` is the
+    script published with the workflow (a project's library), or for a mapping
+    source the text in `scripts` ({path under _civex: text})."""
     items: list[tuple[str, str, int | None]] = []
+    published: dict[str, tuple[str, int]] = {
+        p: (t, 1) for p, t in (scripts or {}).items()
+    }
     if isinstance(source, Mapping):
         items = [(n, t, None) for n, t in source.items()]
     else:
         from civex.context import build_context
-        from civex.domain.library import WORKFLOW
+        from civex.domain.library import SCRIPT, WORKFLOW
 
         ctx = build_context(source, read_only=True)
         try:
@@ -131,13 +157,17 @@ def list_definitions(
                 if it.kind == WORKFLOW:
                     full = ctx.library_svc.item(WORKFLOW, it.name)
                     items.append((it.name, full.content or "", full.version))
+                elif it.kind == SCRIPT:
+                    got = ctx.library_svc.script_text(it.name)
+                    if got:
+                        published[it.name] = got
         finally:
             ctx.close()
     found: list[Definition] = []
     problems: dict[str, str] = {}
     for name, text, version in sorted(items):
         try:
-            found.append(_summary(name, text, version))
+            found.append(_summary(name, text, version, published))
         except Exception as e:  # reported, never fatal to the others
             problems[name] = str(e)
     return found, problems

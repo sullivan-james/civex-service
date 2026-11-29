@@ -8,6 +8,18 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A script step can run on a host with no project folder.** Publishing a
+  workflow to the library now publishes the files its `run.script` steps run
+  (stored as text, versioned and hashed like the workflow; code, so a server
+  must take plugins); `list_definitions` gives each step a `script_file`
+  (`path`, `sha256`, `text`, `version`); and a step's request carries the script
+  as `script: {path, sha256, text}` for a runner to write out and run. A project
+  that has the file runs it from the file. Installing a workflow writes its
+  scripts where none is. A host can set `Project.cache_scope` (or give a
+  `LocalStepRunner` a `cache_scope`) to name step caches per project; it is also
+  in the request as `context.cache_scope`. The workflow editor shows each
+  script beside the YAML, and the preview runs what is typed before it is saved.
+
 - **The workflow editor completes names and shows what a step is given.** In
   the YAML, `record_schema`, trigger `schema`, `lookup` `from`/`schema`/`file`
   and `where` keys, `context` values (`kind.field`), `group_by` and `{context.}`,

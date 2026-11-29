@@ -49,6 +49,9 @@ interface Props {
   /** Whether it is finished enough to try; `waiting` says what is missing. */
   ready?: boolean
   waiting?: string
+  /** Step scripts being edited, not saved yet ({path: text}): tried in place
+   * of the saved ones. */
+  scripts?: Record<string, string>
   /** Called when the server refuses the YAML itself, with its problems
    * (they are listed here too). */
   onInvalid?: (issues: WorkflowValidationIssue[]) => void
@@ -371,6 +374,7 @@ export function TrialPanel({
   plugins,
   ready = true,
   waiting,
+  scripts,
   onInvalid,
   after,
 }: Props) {
@@ -387,6 +391,7 @@ export function TrialPanel({
   )
   // Typing in the builder asks once it pauses, not on every key.
   const asked = useDebouncedValue(content, 600)
+  const askedScripts = useDebouncedValue(JSON.stringify(scripts ?? {}), 600)
   const ids = chosen ?? []
   // Only what is on screen is tried: `ready` describes it, not the YAML of a
   // moment ago that the pause is still holding.
@@ -394,9 +399,16 @@ export function TrialPanel({
     !!schema &&
     ready &&
     asked === content &&
+    askedScripts === JSON.stringify(scripts ?? {}) &&
     filesGiven &&
     (chosen === null || chosen.length > 0)
-  const preview = useWorkflowPreview(asked, ids, files, enabled)
+  const preview = useWorkflowPreview(
+    asked,
+    ids,
+    files,
+    enabled,
+    JSON.parse(askedScripts),
+  )
   const changed = useChangedSince(preview.data)
   const invalid =
     preview.error instanceof ApiError && Array.isArray(preview.error.detail)

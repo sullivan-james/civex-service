@@ -2160,11 +2160,28 @@ class WorkflowEnabledRequest(BaseModel):
     enabled: bool = Field(description="On: its triggers start runs. Off: they don't.")
 
 
+class WorkflowScriptResponse(BaseModel):
+    path: str = Field(description="Under _civex, as a step's `script:` names it.")
+    content: str | None = Field(
+        description="The file's text; null when there is no such file yet."
+    )
+
+
+class WorkflowScriptSave(BaseModel):
+    content: str
+
+
 class WorkflowTrialRequest(BaseModel):
     content: str = Field(
         description="The workflow's YAML: what is on screen, saved or not."
     )
     record_id: str = Field(description="The record to try it on (an id or prefix).")
+    scripts: dict[str, str] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="Step scripts being edited and not saved yet ({path under "
+        "_civex: text}); the trial runs these in place of the saved ones.",
+    )
 
 
 class WorkflowTrialManyRequest(BaseModel):
@@ -2179,6 +2196,12 @@ class WorkflowTrialManyRequest(BaseModel):
     )
     sample: int = Field(
         5, ge=1, le=10, description="How many records to take when none are named."
+    )
+    scripts: dict[str, str] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="Step scripts being edited and not saved yet ({path under "
+        "_civex: text}); the trial runs these in place of the saved ones.",
     )
 
 
