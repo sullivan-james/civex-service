@@ -1,0 +1,281 @@
+"""The step contract: how a step that is a program, not a built-in, is called.
+
+Language-neutral JSON, so a step can be written in anything that reads stdin
+and writes stdout (Python with `civex_plugin_sdk.step`, R, Julia, Go, a shell
+script, an image such as sox or ffmpeg).
+
+Request (one JSON document on stdin)::
+
+    {"contract": 1,
+     "records": [{"id": "...", "schema": "sample",
+                  "fields": {"name": "x", "audio": {"filename": "a.wav", ...}},
+                  "files": {"audio": "in/<id>/a.wav"}}],
+     "params": {...}, "inputs": {...},
+     "context": {"workflow": "w", "step": "s", "run_id": "..." | null,
+                 "trigger": "...", "root": "/where/the/work/folder/is",
+                 "network": "none" | [hosts]}}
+
+File paths are relative to `context.root`; the step may read `in/` and write
+only under `out/`. Response (one JSON document on stdout; stderr is a log)::
+
+    {"set":    {"<record id>": {"<field>": value}},
+     "create": [{"schema": "...", "collection": "..." | null,
+                 "fields": {...}, "parent": "<record id>" | null}],
+     "files":  [{"record": "<id>", "field": "<file field>",
+                 "path": "<relative to out/>", "filename": "..." | null}],
+     "log":    ["..."]}
+
+Pure data in and out; `civex.workflows.step_runner` runs a step, and
+`execute_step` here stages the files, asks a `StepRunner` and applies (or, for
+a preview, only returns) what came back.
+"""
+
+from __future__ import annotations
+
+import shutil
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from civex.domain.exceptions import PluginContractError
+
+CONTRACT_VERSION = 1
+
+
+class StepRunner(Protocol):
+    """Runs one non-built-in step. A host supplies its own through
+    `Project.step_runner` (to run it somewhere else, under other limits);
+    civex's default is `step_runner.LocalStepRunner`.
+
+    `request` is the JSON-able request above. Its file paths are relative to
+    `work`, the folder holding `in/` (staged inputs) and `out/` (where the step
+    writes); the runner sets `context.root` to where `work` is as the step sees
+    it. `spec` is the step's `run:` block (`workflows.definition.StepRun`).
+    Returns the parsed response; raises `PluginExecutionError` (or a subclass,
+    `PluginTimeoutError` for a step that outran `timeout`) on failure.
+    """
+
+    def run(
+        self, spec: Any, request: dict[str, Any], work: Path, timeout: float
+    ) -> dict[str, Any]: ...
+
+
+@dataclass
+class StepChanges:
+    """What a step asks to change, checked. Nothing is applied by creating one."""
+
+    set: dict[str, dict[str, Any]] = field(default_factory=dict)
+    create: list[dict[str, Any]] = field(default_factory=list)
+    files: list[dict[str, Any]] = field(default_factory=list)
+    log: list[str] = field(default_factory=list)
+    duration_seconds: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "set": self.set,
+            "create": self.create,
+            "files": self.files,
+            "log": self.log,
+            "duration_seconds": self.duration_seconds,
+        }
+
+    def counts(self) -> dict[str, int]:
+        return {
+            "records_set": len(self.set),
+            "records_created": len(self.create),
+            "files": len(self.files),
+        }
+
+
+def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
+    """The response as `StepChanges`, or PluginContractError saying what is
+    wrong. A step may only name records it was given."""
+    if not isinstance(raw, dict):
+        raise PluginContractError("the step's answer must be a JSON object")
+    unknown = set(raw) - {"set", "create", "files", "log", "contract"}
+    if unknown:
+        raise PluginContractError(
+            f"the step answered with unknown keys: {sorted(unknown)}"
+        )
+    given = {r["id"] for r in request["records"]}
+    changes = StepChanges()
+    sets = raw.get("set") or {}
+    if not isinstance(sets, dict):
+        raise PluginContractError("'set' must map record ids to fields")
+    for rid, fields in sets.items():
+        if rid not in given:
+            raise PluginContractError(f"'set' names record {rid}, which wasn't given")
+        if not isinstance(fields, dict):
+            raise PluginContractError(f"'set' for record {rid} must be an object")
+    changes.set = sets
+    creates = raw.get("create") or []
+    for c in creates:
+        if not isinstance(c, dict) or not isinstance(c.get("schema"), str):
+            raise PluginContractError("each 'create' needs a 'schema'")
+        if not isinstance(c.get("fields", {}), dict):
+            raise PluginContractError("'create' fields must be an object")
+        if c.get("parent") is not None and c["parent"] not in given:
+            raise PluginContractError(f"'create' names parent {c['parent']}, not given")
+    changes.create = creates
+    for f in raw.get("files") or []:
+        if not isinstance(f, dict) or f.get("record") not in given:
+            raise PluginContractError("each 'files' entry must name a given record")
+        if not isinstance(f.get("field"), str) or not isinstance(f.get("path"), str):
+            raise PluginContractError("each 'files' entry needs 'field' and 'path'")
+        p = Path(f["path"])
+        if p.is_absolute() or ".." in p.parts:
+            raise PluginContractError(f"output path '{f['path']}' leaves out/")
+        changes.files.append(f)
+    log = raw.get("log") or []
+    if not isinstance(log, list):
+        raise PluginContractError("'log' must be a list")
+    changes.log = [str(x) for x in log]
+    return changes
+
+
+def _is_file_ref(v: Any) -> bool:
+    return isinstance(v, dict) and "sha256" in v and "filename" in v
+
+
+def build_request(
+    ctx: Any,
+    records: list[Any],
+    work: Path,
+    *,
+    workflow: str,
+    step: str,
+    params: dict[str, Any],
+    inputs: dict[str, Any],
+    network: Any = "none",
+    only_files: list[str] | None = None,
+) -> dict[str, Any]:
+    """The request for `records`, their files staged under `work/in/<id>/`."""
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        files: dict[str, str] = {}
+        for name, value in rec.data.items():
+            if not _is_file_ref(value) or (only_files and name not in only_files):
+                continue
+            rel = Path("in") / str(rec.id) / Path(value["filename"]).name
+            dest = work / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            ctx.copy_file(value["sha256"], dest)
+            files[name] = rel.as_posix()
+        out.append(
+            {
+                "id": str(rec.id),
+                "schema": rec.schema_name,
+                "fields": rec.data,
+                "files": files,
+            }
+        )
+    (work / "out").mkdir(exist_ok=True)
+    return {
+        "contract": CONTRACT_VERSION,
+        "records": out,
+        "params": params,
+        "inputs": inputs,
+        "context": {
+            "workflow": workflow,
+            "step": step,
+            "run_id": getattr(ctx, "job_id", None),
+            "trigger": None,
+            "root": str(work),
+            "network": network,
+        },
+    }
+
+
+def preview_step(
+    ctx: Any,
+    runner: StepRunner,
+    spec: Any,
+    records: list[Any],
+    *,
+    workflow: str = "preview",
+    step: str = "step",
+    params: dict[str, Any] | None = None,
+    inputs: dict[str, Any] | None = None,
+    network: Any = "none",
+    timeout: float = 60.0,
+    work: Path | None = None,
+) -> tuple[StepChanges, dict[str, Any]]:
+    """Run a step on `records` and return what it proposes, committing nothing
+    (dry run): the changes, and the request that was sent. Files the step
+    wrote stay under `work` only until the caller is done with it."""
+    from civex.plugins.runtime import new_run_dir
+
+    own = work is None
+    root = work or new_run_dir()
+    try:
+        request = build_request(
+            ctx,
+            records,
+            root,
+            workflow=workflow,
+            step=step,
+            params=params or {},
+            inputs=inputs or {},
+            network=network,
+            only_files=spec.files,
+        )
+        t = time.perf_counter()
+        raw = runner.run(spec, request, root, timeout)
+        changes = parse_response(raw, request)
+        changes.duration_seconds = time.perf_counter() - t
+        return changes, request
+    finally:
+        if own:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+def execute_step(
+    ctx: Any,
+    runner: StepRunner,
+    spec: Any,
+    records: list[Any],
+    **kw: Any,
+) -> StepChanges:
+    """Run a step and apply its changes through the run's context (so
+    validation, history and triggers all apply), returning them."""
+    from civex.plugins.runtime import new_run_dir
+
+    work = new_run_dir()
+    try:
+        changes, _ = preview_step(ctx, runner, spec, records, work=work, **kw)
+        apply_changes(ctx, changes, work / "out", records)
+        return changes
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def apply_changes(
+    ctx: Any, changes: StepChanges, out_dir: Path, records: list[Any]
+) -> None:
+    by_id = {str(r.id): r for r in records}
+    patches: dict[str, dict[str, Any]] = {
+        rid: dict(f) for rid, f in changes.set.items()
+    }
+    for f in changes.files:
+        path = out_dir / f["path"]
+        if not path.is_file():
+            raise PluginContractError(
+                f"the step named output file '{f['path']}' but didn't write it"
+            )
+        name = f.get("filename") or path.name
+        ref = ctx.store_path(path, name)
+        patches.setdefault(f["record"], {})[f["field"]] = ref.to_dict()
+    for rid, fields in patches.items():
+        ctx.patch_record(rid, fields)
+    for c in changes.create:
+        dataset = c.get("collection")
+        parent = c.get("parent")
+        if dataset is None:
+            anchor = by_id.get(parent) if parent else next(iter(by_id.values()), None)
+            dataset = (anchor.dataset_name if anchor else None) or (
+                ctx.dataset.name if ctx.dataset else None
+            )
+        if dataset is None:
+            raise PluginContractError("'create' needs a 'collection' here")
+        ctx.create_record(dataset, c["schema"], c.get("fields", {}), parent)

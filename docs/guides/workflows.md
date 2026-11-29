@@ -97,6 +97,43 @@ wherever civex runs the steps; `network`, `secrets`, `cpu` and `memory` are
 requests that only a host that confines runs can honour. civex never starts a
 schedule itself: a host asks `workflows.schedule.parse_cron(...).next_after(t)`.
 
+## Steps that are programs
+
+A step may be a program instead of a built-in plugin: `run:` in place of
+`plugin:`. It is called with a batch of records and answers with the changes it
+wants; civex applies them (validation, history and triggers as for any write).
+
+```yaml
+steps:
+  - id: tidy
+    run: {script: steps/tidy.py}          # Python, run by uv, under _civex/
+  - id: lowrate
+    run:
+      image: ghcr.io/example/sox@sha256:...   # an existing program
+      cmd: [sox, "{in.audio}", "{out.low}", rate, "{param.hz}"]
+      outputs: {low: wav}                 # saved to the record's `low` field
+      params: {hz: 16000}
+```
+
+In Python, `civex_plugin_sdk.step` hides the JSON:
+
+```python
+from civex_plugin_sdk.step import step
+
+@step
+def run(rec):
+    rec.name = rec.name.strip()
+```
+
+Any language can speak the contract: one JSON request on stdin (`records` with
+`fields` and `files` paths, `params`, `inputs`, `context`), one JSON answer on
+stdout (`set`, `create`, `files`, `log`); stderr is added to the log. See
+`civex.workflows.step_contract`. A host may run steps itself by giving the
+project a `step_runner`; civex's own runs them on this machine (a container
+step needs `docker`, and has no network unless `needs.network` lists hosts).
+`workflows.step_contract.preview_step` runs a step and returns what it
+proposes without writing anything.
+
 ## Manual runs and inputs
 
 ```yaml

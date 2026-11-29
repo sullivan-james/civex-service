@@ -102,6 +102,18 @@ def validate_workflow_contracts(
     workflow_input_names = set(wf.inputs or {})
 
     for step in wf.steps:
+        if step.run is not None:
+            # A program step has no plugin contract to check against; its
+            # inputs and `if` still have to name real steps.
+            errors.extend(
+                _check_input_references(
+                    step, plugins, steps_by_id, workflow_input_names
+                )
+            )
+            errors.extend(
+                _check_condition(step, plugins, steps_by_id, workflow_input_names)
+            )
+            continue
         registration = plugins.get(step.plugin)
         if registration is None:
             errors.append(
