@@ -9,7 +9,7 @@ import typer
 from civex.config import Config, load_config
 from civex.console import console
 from civex.domain.dtos import ErrorEnvelope, WorkflowJobDTO
-from civex.domain.exceptions import ConfigError, JobCancelled, NotFoundError
+from civex.domain.exceptions import ConfigError, JobCancelled
 
 if TYPE_CHECKING:
     from civex.context import AppContext
@@ -159,8 +159,8 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list
     import logging as _logging
 
     from civex.plugins import registry as plugin_registry
-    from civex.plugins.base import WorkflowContext
     from civex.workflows import executor
+    from civex.workflows.run import prepare_context
 
     config = cli_load_config()
 
@@ -169,18 +169,6 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list
         raise ValueError(
             f"Workflow '{job.workflow_name}' not found in _civex/workflows/"
         )
-
-    try:
-        record = ctx.record_svc.get(str(job.record_id))
-    except NotFoundError:
-        raise ValueError(
-            f"The record this run was for ({str(job.record_id)[:8]}…) is deleted "
-            "or no longer exists, so the run can't start."
-        ) from None
-    try:
-        dataset = ctx.dataset_svc.get_by_id(record.dataset_id)
-    except NotFoundError:
-        raise ValueError(f"Dataset for record '{job.record_id}' not found") from None
 
     _NOISY = (
         "sqlalchemy",
@@ -222,14 +210,7 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list
             plugins = plugin_registry.all_plugins()
             # job_depth is what ends a chain of workflows that keep triggering
             # each other; without it every hop here would start again at 0.
-            wf_ctx = WorkflowContext(
-                record=record,
-                dataset=dataset,
-                _app_ctx=ctx,
-                job_depth=job.depth,
-                job_id=str(job.id),
-                workflow_name=job.workflow_name,
-            )
+            wf_ctx = prepare_context(ctx, job)
             try:
                 # Whatever the run writes is one event in history, and is
                 # kept only if the run gets to the end.

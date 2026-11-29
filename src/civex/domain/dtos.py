@@ -1815,6 +1815,28 @@ class WorkflowJobDTO:
     # or one that predates this field.
     trigger_detail: dict[str, Any] | None = None
 
+    @property
+    def duration_seconds(self) -> float | None:
+        """How long the run took, from its start to its end; None until it has
+        both."""
+        if self.started_at is None or self.finished_at is None:
+            return None
+        return max(0.0, (self.finished_at - self.started_at).total_seconds())
+
+    @property
+    def records_touched(self) -> int | None:
+        """How many records the run created, updated or deleted; None until it
+        has finished."""
+        if self.affected_records is None:
+            return None
+        return len(self.affected_records)
+
+    @property
+    def batch_size(self) -> int:
+        """How many records the run was started for: more than one only for a
+        batch run."""
+        return len((self.trigger_detail or {}).get("record_ids") or [None])
+
 
 @dataclass
 class AiUsageEventDTO:

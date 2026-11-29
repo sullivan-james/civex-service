@@ -15,6 +15,7 @@ from civex.server.app_page import render_app_page
 from civex.server.deps import requires
 from civex.server.errors import RequestContextMiddleware, register_error_handlers
 from civex.server.routers import (
+    runs,
     me,
     logs,
     server_control,
@@ -452,6 +453,7 @@ def api_routers(
         (workflows.router, features_.LOCAL_WORKFLOWS),
         (jobs.router, features_.LOCAL_WORKFLOWS),
         (jobs.automation_router, features_.LOCAL_WORKFLOWS),
+        (runs.router, features_.WORKFLOW_RUNS),
         (audit.router, None),
         (retention.router, None),
         (store.router, features_.VOLUMES),
