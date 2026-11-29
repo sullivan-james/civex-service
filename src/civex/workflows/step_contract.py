@@ -32,6 +32,7 @@ a preview, only returns) what came back.
 
 from __future__ import annotations
 
+import json
 import shutil
 import time
 from dataclasses import asdict, dataclass, field
@@ -53,6 +54,10 @@ class StepRecord:
     schema: str
     fields: dict[str, Any]
     files: dict[str, str] = field(default_factory=dict)
+    # Fields of records above this one (the step's `context`), and the files of
+    # its `lookup`s, as paths relative to `context.root`.
+    context: dict[str, Any] = field(default_factory=dict)
+    lookup: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -102,6 +107,8 @@ REQUEST_SCHEMA: dict[str, Any] = {
                     "schema": _STR,
                     "fields": _OBJ,
                     "files": {"type": "object", "additionalProperties": _STR},
+                    "context": _OBJ,
+                    "lookup": {"type": "object", "additionalProperties": _STR},
                 },
             },
         },
@@ -194,6 +201,9 @@ class StepChanges:
     files: list[dict[str, Any]] = field(default_factory=list)
     log: list[str] = field(default_factory=list)
     duration_seconds: float = 0.0
+    # What each record was given beyond its own fields: {id: {context, lookup}}
+    # (or `skipped`: why a record was left out), for a dry run to show.
+    resolved: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -202,6 +212,7 @@ class StepChanges:
             "files": self.files,
             "log": self.log,
             "duration_seconds": self.duration_seconds,
+            "resolved": self.resolved,
         }
 
     def counts(self) -> dict[str, int]:
@@ -273,6 +284,7 @@ def build_request(
     inputs: dict[str, Any],
     network: Any = "none",
     only_files: list[str] | None = None,
+    extras: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The request for `records`, their files staged under `work/in/<id>/`."""
     out: list[dict[str, Any]] = []
@@ -292,6 +304,8 @@ def build_request(
                 "schema": rec.schema_name,
                 "fields": rec.data,
                 "files": files,
+                "context": (extras or {}).get(str(rec.id), {}).get("context", {}),
+                "lookup": (extras or {}).get(str(rec.id), {}).get("lookup", {}),
             }
         )
     (work / "out").mkdir(exist_ok=True)
@@ -315,6 +329,88 @@ def _folder_size(root: Path) -> int:
     return sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
 
 
+def _groups(
+    spec: Any, records: list[Any], contexts: dict[str, dict[str, Any]]
+) -> list[list[Any]]:
+    """The batch split by `group_by` (in first-seen order); one group when
+    there is none."""
+    if spec.group_by is None:
+        return [records]
+    name = spec.group_by.split(".", 1)[1]
+    groups: dict[str, list[Any]] = {}
+    for r in records:
+        key = json.dumps(contexts[str(r.id)].get(name), sort_keys=True, default=str)
+        groups.setdefault(key, []).append(r)
+    return list(groups.values())
+
+
+def _propose(
+    ctx: Any,
+    runner: StepRunner,
+    spec: Any,
+    records: list[Any],
+    root: Path,
+    *,
+    workflow: str,
+    step: str,
+    params: dict[str, Any],
+    inputs: dict[str, Any],
+    network: Any,
+    timeout: float,
+    scratch_bytes: int | None,
+) -> tuple[StepChanges, list[dict[str, Any]]]:
+    from civex.workflows.step_context import resolve_context, resolve_lookups
+
+    contexts = resolve_context(ctx, records, spec)
+    cache: dict[str, Any] = {}
+    total = StepChanges()
+    requests: list[dict[str, Any]] = []
+    for group in _groups(spec, records, contexts):
+        lookups, skipped = resolve_lookups(ctx, group, contexts, spec, root, cache)
+        for rid, why in skipped.items():
+            total.resolved[rid] = {"context": contexts[rid], "skipped": why}
+            total.log.append(f"skipped {rid[:8]}: {why}")
+        kept = [r for r in group if str(r.id) not in skipped]
+        if not kept:
+            continue
+        extras = {
+            str(r.id): {"context": contexts[str(r.id)], "lookup": lookups[str(r.id)]}
+            for r in kept
+        }
+        request = build_request(
+            ctx,
+            kept,
+            root,
+            workflow=workflow,
+            step=step,
+            params=params,
+            inputs=inputs,
+            network=network,
+            only_files=spec.files,
+            extras=extras,
+        )
+        t = time.perf_counter()
+        raw = runner.run(spec, request, root, timeout)
+        if scratch_bytes is not None:
+            used = _folder_size(root)
+            if used > scratch_bytes:
+                raise PluginExecutionError(
+                    f"the step used {used} bytes of scratch space; "
+                    f"`needs.resources.scratch` allows {scratch_bytes}",
+                    kind="scratch_exceeded",
+                )
+        part = parse_response(raw, request)
+        total.duration_seconds += time.perf_counter() - t
+        total.set.update(part.set)
+        total.create += part.create
+        total.files += part.files
+        total.log += part.log
+        for r in request["records"]:
+            total.resolved[r["id"]] = {"context": r["context"], "lookup": r["lookup"]}
+        requests.append(request)
+    return total, requests
+
+
 def preview_step(
     ctx: Any,
     runner: StepRunner,
@@ -329,17 +425,20 @@ def preview_step(
     timeout: float = 60.0,
     work: Path | None = None,
     scratch_bytes: int | None = None,
-) -> tuple[StepChanges, dict[str, Any]]:
+) -> tuple[StepChanges, list[dict[str, Any]]]:
     """Run a step on `records` and return what it proposes, committing nothing
-    (dry run): the changes, and the request that was sent. Files the step
+    (dry run): the changes (with `resolved`: each record's context and lookups)
+    and the requests that were sent, one per `group_by` group. Files the step
     wrote stay under `work` only until the caller is done with it."""
     from civex.plugins.runtime import new_run_dir
 
     own = work is None
     root = work or new_run_dir()
     try:
-        request = build_request(
+        return _propose(
             ctx,
+            runner,
+            spec,
             records,
             root,
             workflow=workflow,
@@ -347,21 +446,9 @@ def preview_step(
             params=params or {},
             inputs=inputs or {},
             network=network,
-            only_files=spec.files,
+            timeout=timeout,
+            scratch_bytes=scratch_bytes,
         )
-        t = time.perf_counter()
-        raw = runner.run(spec, request, root, timeout)
-        if scratch_bytes is not None:
-            used = _folder_size(root)
-            if used > scratch_bytes:
-                raise PluginExecutionError(
-                    f"the step used {used} bytes of scratch space; "
-                    f"`needs.resources.scratch` allows {scratch_bytes}",
-                    kind="scratch_exceeded",
-                )
-        changes = parse_response(raw, request)
-        changes.duration_seconds = time.perf_counter() - t
-        return changes, request
     finally:
         if own:
             shutil.rmtree(root, ignore_errors=True)

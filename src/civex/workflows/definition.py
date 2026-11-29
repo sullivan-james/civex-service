@@ -4,7 +4,7 @@ import copy
 import re
 from pathlib import Path
 
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -43,6 +43,29 @@ class StepCache(BaseModel):
         return v
 
 
+class Lookup(BaseModel):
+    """A file fetched from another collection, keyed on a value: `from` the
+    collection, the record whose fields equal `where` (a value may be
+    `"{context.name}"`, a value the step's `context` gives), and its `file`
+    field. Each distinct key is resolved once per run; the file is staged under
+    `in/lookup/<name>/<key>/`. With nothing matching, the record fails
+    (`missing: fail`) or is left out of the step (`missing: skip`)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    from_: str = Field(alias="from")
+    where: dict[str, Any]
+    file: str
+    # The kind of record to find, when more than one kind in the collection has
+    # the `where` fields and the `file` field.
+    schema_name: str | None = Field(default=None, alias="schema")
+    missing: Literal["fail", "skip"] = "fail"
+
+
+_PLACEHOLDER = re.compile(r"\{context\.([A-Za-z_][\w-]*)\}")
+_PATH = re.compile(r"^[A-Za-z_][\w-]*\.[A-Za-z_][\w-]*$")
+
+
 class StepRun(BaseModel):
     """A step that is a program speaking the step contract. Exactly one of
     `script` (a file, relative to `_civex/`, run by uv: Python with
@@ -69,6 +92,15 @@ class StepRun(BaseModel):
     # somewhere else is the host's business; here civex builds it with docker.
     setup: list[str] = []
     cache: StepCache | None = None
+    # Fields of the records above the input, one `name: schema.field` each
+    # (`location: encounter.location`): every record the step gets carries
+    # `context.location`, looked up for the whole batch (one query per level of
+    # the tree, never one per record).
+    context: dict[str, str] = {}
+    lookup: dict[str, Lookup] = {}
+    # `context.<name>`: split a batch into groups sharing that value, the step
+    # run once per group (so a lookup's file is loaded once for its group).
+    group_by: str | None = None
 
     @model_validator(mode="after")
     def _one_kind(self) -> "StepRun":
@@ -78,6 +110,27 @@ class StepRun(BaseModel):
             raise ValueError("`cmd` goes with `image`")
         if self.outputs and self.cmd is None:
             raise ValueError("`outputs` goes with `cmd`")
+        for name, path in self.context.items():
+            if not _PATH.match(path):
+                raise ValueError(
+                    f"context '{name}': '{path}' should look like schema.field"
+                )
+        for name, lk in self.lookup.items():
+            for value in lk.where.values():
+                for ref in (
+                    _PLACEHOLDER.findall(value) if isinstance(value, str) else []
+                ):
+                    if ref not in self.context:
+                        raise ValueError(
+                            f"lookup '{name}' uses {{context.{ref}}}, which `context` doesn't give"
+                        )
+        if self.group_by is not None:
+            if not self.group_by.startswith("context.") or (
+                self.group_by[len("context.") :] not in self.context
+            ):
+                raise ValueError(
+                    "`group_by` must be `context.<name>` of a `context` entry"
+                )
         if self.setup and self.image is None:
             raise ValueError("`setup` goes with `image` (a script has uv's own)")
         return self

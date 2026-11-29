@@ -399,6 +399,24 @@ def local_context() -> AppContext:
     return build_local_context(load_config())
 
 
+def _lookup_checker(dataset_svc: Any, may: Permissions) -> Callable[[str], str | None]:
+    """Why a workflow can't look files up in a collection: it is missing, or the
+    person saving the workflow may not read it (a run uses their permissions)."""
+    from civex.domain import permissions as perms
+    from civex.domain.exceptions import NotFoundError
+
+    def check(name: str) -> str | None:
+        try:
+            dataset = dataset_svc.get(name)
+        except NotFoundError:
+            return f"there is no collection '{name}' (or you can't read it)"
+        if not may.can(perms.READ, dataset.id):
+            return f"there is no collection '{name}' (or you can't read it)"
+        return None
+
+    return check
+
+
 def context_factory(project: Project) -> ContextFactory:
     """A factory opening fresh contexts on `project`, for work that outlives
     the request that asked for it (a run drained in the background)."""
@@ -704,6 +722,7 @@ def build_context(
         config.civex_dir,
         plugins_provider=_plugins_provider(config.civex_dir),
         active_job_counter=job_svc.count_active_for_workflow,
+        lookup_checker=_lookup_checker(dataset_svc, may),
     )
     plugin_svc = PluginService(
         config.civex_dir, workflows_provider=workflow_svc.list_defs

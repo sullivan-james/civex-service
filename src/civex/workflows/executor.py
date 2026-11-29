@@ -279,6 +279,10 @@ def run(
             ctx.run_dir = None
 
 
+#: How many records' resolved context/lookups a program step's output keeps.
+_RESOLVED_SHOWN = 50
+
+
 def runner_for(ctx: WorkflowContext) -> Any:
     """Who runs the program steps of this run: what the context carries, else
     the project's `step_runner`, else this machine's."""
@@ -325,7 +329,14 @@ def _run_program_step(
     for line in changes.log:
         log.info("  [%s] %s", step.id, line)
     return StepResult(
-        outputs={**changes.counts(), "log": changes.log}, logs=changes.log
+        outputs={
+            **changes.counts(),
+            "log": changes.log,
+            # What the records were given (context, lookups); a long batch
+            # shows its first records.
+            "resolved": dict(list(changes.resolved.items())[:_RESOLVED_SHOWN]),
+        },
+        logs=changes.log,
     )
 
 

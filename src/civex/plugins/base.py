@@ -296,6 +296,10 @@ class WorkflowContext:
     def get_record(self, record_id: str) -> RecordDTO:
         return self._app_ctx.record_svc.get(record_id)
 
+    def get_records(self, record_ids: list[str]) -> list[RecordDTO]:
+        """These live records, in a fixed number of queries."""
+        return self._app_ctx.record_svc.get_many(record_ids)
+
     def find_records(
         self,
         dataset_name: str,

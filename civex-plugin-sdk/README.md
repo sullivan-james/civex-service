@@ -15,9 +15,9 @@ from civex_plugin_sdk import Ctx, Plugin as PluginBase, serve
 
 
 class Plugin(PluginBase):
-    id = "my_project.compute_duration"   # must be unique; use a namespace prefix
+    id = "my_project.compute_duration"  # must be unique; use a namespace prefix
     name = "Compute Duration"
-    category = "transforms"              # informational only
+    category = "transforms"  # informational only
     capabilities = ["get_context_record"]  # every ctx.* method this plugin calls
 
     class Config(BaseModel):
