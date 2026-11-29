@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import subprocess
 import tempfile
 import threading
@@ -215,6 +216,7 @@ class LocalStepRunner:
                 *self._env_args(
                     {
                         **self._step_env(spec, request, _WS),
+                        **self._io_env(request, work, container=True),
                         "PYTHONPATH": f"{_SDK}:{_WS}",
                     }
                 ),
@@ -256,6 +258,7 @@ class LocalStepRunner:
             env = {
                 **sr.sandboxed_env(),
                 **self._step_env(spec, request, str(ws)),
+                **self._io_env(request, work, container=False),
                 "PYTHONPATH": str(ws),
             }
             out, err = _exec(
@@ -299,9 +302,15 @@ class LocalStepRunner:
         deadline = time.monotonic() + timeout
         try:
             ws, _ = self._workspace(request, scratch)
+            done: list[str] = []  # the folders of the steps that ran
             for item in job["steps"]:
                 spec = StepRun.model_validate(item["spec"])
-                req = {**request, "context": {**request["context"], "step": item["id"]}}
+                req = {
+                    **request,
+                    "context": {**request["context"], "step": item["id"]},
+                    "params": item.get("params") or {},
+                }
+                out_name = str(item.get("out") or "")
                 left = min(float(item["timeout"]), deadline - time.monotonic())
                 started = time.monotonic()
                 try:
@@ -309,7 +318,17 @@ class LocalStepRunner:
                         raise PluginTimeoutError(
                             f"the job used its {timeout:.0f}s before step '{item['id']}'"
                         )
-                    answer = self._shell_in(spec, req, work, left, scratch, ws)
+                    answer = self._shell_in(
+                        spec,
+                        req,
+                        work,
+                        left,
+                        scratch,
+                        ws,
+                        out_name=out_name,
+                        prior=tuple(done),
+                    )
+                    done.append(out_name)
                     results.append(
                         {
                             "id": item["id"],
@@ -335,9 +354,19 @@ class LocalStepRunner:
         return {"steps": results, "log": []}
 
     def _shell_in(
-        self, spec, request, work, timeout, scratch: Path, ws: Path
+        self,
+        spec,
+        request,
+        work,
+        timeout,
+        scratch: Path,
+        ws: Path,
+        out_name: str = "",
+        prior: tuple[str, ...] = (),
     ) -> dict[str, Any]:
-        """One shell step in an existing workspace `ws` (under `scratch`)."""
+        """One shell step in an existing workspace `ws` (under `scratch`). It
+        leaves its answer in its own out folder (`out_name` under `out/`; a job's
+        steps each have one), where `prior` are the earlier steps' folders."""
         label = request["context"].get("step") or "run"
         cwd = ws.joinpath(*(spec.working_directory or "").split("/"))
         if not cwd.is_dir():
@@ -350,6 +379,9 @@ class LocalStepRunner:
         run_dir.mkdir()
         (run_dir / "step").write_text(spec.command, encoding="utf-8")
         words = shell_words(spec.shell)
+        (work / request["context"].get("out", "out") / out_name).mkdir(
+            parents=True, exist_ok=True
+        )
         if spec.image is not None and self._can_use_containers():
             sdk = self._sdk_folder(scratch)
             name = f"civex-step-{uuid.uuid4().hex}"
@@ -370,11 +402,22 @@ class LocalStepRunner:
                 *self._env_args(
                     {
                         **self._step_env(spec, request, _WS),
+                        **self._io_env(
+                            request,
+                            work,
+                            container=True,
+                            out_name=out_name,
+                            prior=prior,
+                        ),
                         "PYTHONPATH": f"{_SDK}:{_WS}",
                     }
                 ),
                 "--",
                 self._image(spec),
+                "sh",
+                "-c",
+                f'PATH="{_SDK}/bin:$PATH"; export PATH; exec "$@"',
+                "sh",
                 *words,
                 "/work/run/step",
             ]
@@ -385,9 +428,15 @@ class LocalStepRunner:
             from civex.plugins import subprocess_runtime as sr
 
             argv = [*words, str(run_dir / "step")]
+            bare = sr.sandboxed_env()
+            sdk = self._sdk_folder(scratch, sys.executable)
             env = {
-                **sr.sandboxed_env(),
+                **bare,
                 **self._step_env(spec, request, str(ws)),
+                **self._io_env(
+                    request, work, container=False, out_name=out_name, prior=prior
+                ),
+                "PATH": f"{sdk / 'bin'}{os.pathsep}{bare.get('PATH', os.defpath)}",
                 "PYTHONPATH": str(ws),
             }
             kill = _kill_group
@@ -416,15 +465,19 @@ class LocalStepRunner:
         return ws, doc.get("script")
 
     @staticmethod
-    def _sdk_folder(scratch: Path) -> Path:
-        """The step SDK (`workflows.step_sdk`) as a folder to put on PYTHONPATH."""
-        from civex.workflows.step_sdk import sdk_files
+    def _sdk_folder(scratch: Path, python: str | None = None) -> Path:
+        """The step SDK (`workflows.step_sdk`) as a folder to put on PYTHONPATH,
+        its `bin/` (the `civex` step command) to put on PATH. `python`: the
+        interpreter the command starts with (this machine's, outside a container)."""
+        from civex.workflows.step_sdk import CLI_PATH, cli_source, sdk_files
 
         root = scratch / "sdk"
         for rel, data in sdk_files().items():
             target = root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+            target.write_bytes(cli_source(python) if rel == CLI_PATH else data)
+            if rel == CLI_PATH:
+                target.chmod(0o755)
         return root
 
     @staticmethod
@@ -438,6 +491,39 @@ class LocalStepRunner:
                 env[name] = str(c[key])
         if c.get("run_id"):
             env["CIVEX_RUN_ID"] = str(c["run_id"])
+        return env
+
+    @staticmethod
+    def _io_env(
+        request: dict[str, Any],
+        work: Path,
+        *,
+        container: bool,
+        out_name: str = "",
+        prior: tuple[str, ...] = (),
+    ) -> dict[str, str]:
+        """Where a step finds its records and leaves its answer (`workflows.step_cli`
+        defines them): `CIVEX_RECORDS`, `CIVEX_RECORD_ID` (one record),
+        `CIVEX_RECORD_COUNT`, `CIVEX_INPUT_DIR`, `CIVEX_PARAMS`, `CIVEX_OUT` and
+        `CIVEX_PRIOR_OUT` (the job's earlier steps' folders). Paths as the step sees
+        them: under /work in a container, else under `work`."""
+        from civex.workflows.step_cli import RECORDS_FILE
+
+        c = request["context"]
+        base = "/work" if container else str(work)
+        out_root = f"{base}/{c.get('out', 'out')}"
+        env = {
+            "CIVEX_INPUT_DIR": f"{base}/in",
+            "CIVEX_OUT": f"{out_root}/{out_name}" if out_name else out_root,
+            "CIVEX_RECORD_COUNT": str(len(request["records"])),
+            "CIVEX_PARAMS": json.dumps(request.get("params") or {}),
+        }
+        if (work / "in" / RECORDS_FILE).is_file():
+            env["CIVEX_RECORDS"] = f"{base}/in/{RECORDS_FILE}"
+        if len(request["records"]) == 1:
+            env["CIVEX_RECORD_ID"] = str(request["records"][0]["id"])
+        if prior:
+            env["CIVEX_PRIOR_OUT"] = ":".join(f"{out_root}/{p}" for p in prior)
         return env
 
     @staticmethod
@@ -655,9 +741,9 @@ def shell_words(shell: str | None) -> list[str]:
 
 
 def _shell_answer(log_text: str) -> dict[str, Any]:
-    """What a shell step answers: its log (the last `_MAX_LOG_LINES` lines).
-    Seam for the step CLI (a later phase): where the changes the commands asked
-    for (a `changes.jsonl` the step's tools wrote) are read and returned as `set`/`create`/`files`."""
+    """What a shell step answers here: its log (the last `_MAX_LOG_LINES` lines).
+    What it changes is not in this answer: it is in the step's out folder
+    (`workflows.step_cli`), which the caller reads (`step_contract`, `jobs`)."""
     lines = [ln for ln in log_text.splitlines() if ln.strip()]
     return {"log": lines[-_MAX_LOG_LINES:]}
 

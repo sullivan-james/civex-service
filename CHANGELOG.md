@@ -8,6 +8,21 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Command steps read records and say what they change with a `civex` command.**
+  A command or script step gets `CIVEX_RECORDS` (a `records.jsonl`),
+  `CIVEX_RECORD_ID`, `CIVEX_RECORD_COUNT`, `CIVEX_INPUT_DIR`, `CIVEX_PARAMS` and
+  `CIVEX_OUT`, and a command steps can use: `civex records list|get|set|create`,
+  `civex file get|put`, `civex output name=value`, `civex log`. It reads the
+  staged files and appends to `$CIVEX_OUT/changes.jsonl` (one change per line, the
+  step contract's answer); plain files work with no tool (`set.json`,
+  `<record id>/<field>.<ext>`). A step's changes are applied after it through the
+  run's context (validation, history, triggers), in step order; a step after
+  another in a job sees what it set. Named outputs are readable by later steps
+  as `<step>.<name>`. The format is `civex.workflows.step_cli`; a host stages the
+  command with the SDK (`sdk_files()`, `bin/civex`, which it makes executable
+  and puts on `PATH`) and gives each job step its own out folder
+  (`JobStep.out`, `out/step-<n>`).
+
 - **Commands share one sandbox, and a workflow can name an image and a cache.**
   Consecutive `run:` command steps are one job: on a host that runs steps in
   sandboxes they run in order in one sandbox and one workspace (files a step

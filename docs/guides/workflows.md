@@ -181,9 +181,87 @@ with the same image, with no `group_by`, that don't read each other through
 `inputs:` or `if:` (civex needs a step's outcome before the step that reads it).
 A plugin step, a script or image step, or a different image ends the job; the
 next commands start from the workflow's files in a new sandbox. A job's steps are
-given the records as they were when it began, and what they ask to change is
-applied after, in step order. A host's `StepRunner` opts in with
-`run_job(job, request, work, timeout)`; one without it runs the steps one by one.
+given the records as they were when it began (`$CIVEX_RECORDS`, below), and what
+they ask to change is applied after the job, in step order. A host's `StepRunner`
+opts in with `run_job(job, request, work, timeout)`; one without it runs the
+steps one by one.
+
+### Records in, changes out: the `civex` command
+
+A command or script step is told where its records are by environment variables:
+
+| Variable | What it is |
+|---|---|
+| `CIVEX_RECORDS` | `records.jsonl`: one `{"id", "schema", "fields"}` per line, as they were when the job began |
+| `CIVEX_RECORD_ID` | the record's id, when the step has exactly one record |
+| `CIVEX_RECORD_COUNT` | how many records |
+| `CIVEX_INPUT_DIR` | the staged files, `<record id>/<field>/<filename>` |
+| `CIVEX_PARAMS` | the step's `params` as JSON |
+| `CIVEX_OUT` | a folder of this step's own: what it leaves there is its answer |
+
+and has a `civex` command on its `PATH` (standard library Python, so the image
+needs `python3`; a step with no Python can use the plain files below):
+
+```text
+civex records list [--schema S] [--ids]     civex records get ID [--field F]
+civex records set ID field=text field:=json field@=file
+civex records create SCHEMA field=value ... [--collection C] [--parent ID]
+civex file get ID FIELD [--to PATH]         civex file put ID FIELD PATH [--name N]
+civex output name=value                     civex output get NAME
+civex log MESSAGE...
+```
+
+The command never talks to a server: it reads the files above and appends to
+`$CIVEX_OUT/changes.jsonl` and `$CIVEX_OUT/files/`. After the step, civex reads
+them and applies them through the run's own account, like any step's changes:
+validation, history and triggers all apply, and a change it refuses (a field
+that isn't there, text for a number) fails that step with the reason, and later
+steps are not applied. A step that fails applies nothing. The changed count of a
+run counts what was applied.
+
+A tool with no `civex` needs only files. In `$CIVEX_OUT`:
+
+- `set.json`: `{"<record id>": {"field": value}}`.
+- `<record id>/<field>.<ext>`: attaches the file to that field of that record.
+- `changes.jsonl`: one change per line, each a piece of the step contract's answer
+  (`{"set": {...}}`, `{"create": [...]}`, `{"files": [...]}`) or
+  `{"output": {"name": "text"}}`; what `civex` writes.
+
+Anything else in `$CIVEX_OUT` (loose files, other folders) is the step's scratch
+space and is ignored. A script step may use these too: what it leaves in
+`$CIVEX_OUT` is added to the JSON answer it prints.
+
+A step after another in a job sees what the earlier step asked for: `civex
+records get` and `civex file get` lay the earlier steps' changes over the records
+file (`$CIVEX_RECORDS` itself stays as the job began, and records an earlier step
+created have no id yet, so they are not shown). `civex output name=value` is read
+by a later step in the job with `civex output get NAME`, and by steps in later
+jobs as `<step>.<name>` in `if:` and `inputs:`.
+
+```yaml
+name: transcribe-recordings
+image: ghcr.io/example/audio-tools@sha256:...
+needs:
+  network: [pypi.org, files.pythonhosted.org]
+env:
+  MODEL: small
+steps:
+  - id: deps
+    run: pip install -r requirements.txt
+  - id: transcribe
+    run: |
+      for id in $(civex records list --schema recording --ids); do
+        audio=$(civex file get "$id" audio)
+        python tools/transcribe.py "$audio" --model "$MODEL" > "$CIVEX_OUT/$id.txt"
+        civex records set "$id" transcript@="$CIVEX_OUT/$id.txt" status=transcribed
+        civex file put "$id" transcript_file "$CIVEX_OUT/$id.txt"
+      done
+  - id: check
+    run: civex records list --ids | wc -l     # sees the transcripts step one set
+```
+
+The same command and variables are there when a device runs the workflow
+(`civex workflow run`, Try), so the steps behave the same on a laptop.
 
 ### The step SDK
 

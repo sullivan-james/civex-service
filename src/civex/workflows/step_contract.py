@@ -27,9 +27,12 @@ only under `out/`. Response (one JSON document on stdout; stderr is a log)::
                  "path": "<relative to out/>", "filename": "..." | null}],
      "log":    ["..."]}
 
-A step with `run` commands (a shell step) answers with `{"log": [...]}` only:
-the commands' output, pass or fail by exit code. A shell or script step's
-request also carries `workspace` ({files, script}, `civex.workflows.workspace`):
+A step with `run` commands (a shell step) answers with its log: the commands'
+output, pass or fail by exit code. What it changes it says with the `civex`
+command or plain files in `$CIVEX_OUT` (`workflows.step_cli` defines them): the
+host reads them after the step as the same answer (`{"output": {name: value}}`
+too: text for later steps), merged with this document's for a script step. A
+shell or script step's request also carries `workspace` ({files, script}, `civex.workflows.workspace`):
 the workflow's own files for the runner to check out into the step's working
 directory.
 
@@ -49,6 +52,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from civex.domain.exceptions import PluginContractError, PluginExecutionError
+from civex.workflows import step_cli
 from civex.workflows.step_files import folder_size, is_safe_output
 
 CONTRACT_VERSION = 1
@@ -214,6 +218,8 @@ class StepChanges:
     create: list[dict[str, Any]] = field(default_factory=list)
     files: list[dict[str, Any]] = field(default_factory=list)
     log: list[str] = field(default_factory=list)
+    # Named values the step leaves for later steps (`civex output name=value`).
+    outputs: dict[str, str] = field(default_factory=dict)
     duration_seconds: float = 0.0
     # What each record was given beyond its own fields: {id: {context, lookup}}
     # (or `skipped`: why a record was left out), for a dry run to show.
@@ -225,9 +231,19 @@ class StepChanges:
             "create": self.create,
             "files": self.files,
             "log": self.log,
+            "outputs": self.outputs,
             "duration_seconds": self.duration_seconds,
             "resolved": self.resolved,
         }
+
+    def absorb(self, other: StepChanges) -> None:
+        """`other`'s changes after this one's (a field set twice keeps the later)."""
+        for rid, fields in other.set.items():
+            self.set.setdefault(rid, {}).update(fields)
+        self.create += other.create
+        self.files += other.files
+        self.log += other.log
+        self.outputs.update(other.outputs)
 
     def counts(self) -> dict[str, int]:
         return {
@@ -242,7 +258,7 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
     wrong. A step may only name records it was given."""
     if not isinstance(raw, dict):
         raise PluginContractError("the step's answer must be a JSON object")
-    unknown = set(raw) - {"set", "create", "files", "log", "contract"}
+    unknown = set(raw) - {"set", "create", "files", "log", "contract", "output"}
     if unknown:
         raise PluginContractError(
             f"the step answered with unknown keys: {sorted(unknown)}"
@@ -280,7 +296,26 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
     if not isinstance(log, list):
         raise PluginContractError("'log' must be a list")
     changes.log = [str(x)[:_MAX_LOG_LINE] for x in log[:_MAX_LOG_LINES]]
+    outputs = raw.get("output") or {}
+    if not isinstance(outputs, dict):
+        raise PluginContractError("'output' must map names to text")
+    for name, value in outputs.items():
+        try:
+            step_cli.check_output(name, value)
+        except step_cli.ChangesError as e:
+            raise PluginContractError(str(e)) from e
+    changes.outputs = dict(outputs)
     return changes
+
+
+def read_step_out(out: Path, request: dict[str, Any]) -> dict[str, Any]:
+    """What a step left in its output folder `out` (`civex` command, `set.json`,
+    plain files: `workflows.step_cli`), as an answer for `parse_response`. Only
+    what concerns the request's records can be attached to."""
+    try:
+        return step_cli.read_out(out, {r["id"] for r in request["records"]})
+    except step_cli.ChangesError as e:
+        raise PluginContractError(str(e)) from e
 
 
 def _is_file_ref(v: Any) -> bool:
@@ -303,8 +338,10 @@ def build_request(
     out_folder: str = "out",
     script: dict[str, str] | None = None,
     workspace: dict[str, Any] | None = None,
+    records_file: bool = False,
 ) -> dict[str, Any]:
     """The request for `records`, their files staged under `work/in/<id>/`.
+    `records_file`: also `in/_records.jsonl`, one record per line (`$CIVEX_RECORDS`).
     `script` ({path, sha256, text}) is the step's own file, for a runner with
     no project folder to find it in. `workspace` is the workflow's own files
     to check out into the step's working directory (`workflows.workspace`)."""
@@ -330,6 +367,16 @@ def build_request(
             }
         )
     (work / out_folder).mkdir(parents=True, exist_ok=True)
+    if records_file:
+        (work / "in").mkdir(parents=True, exist_ok=True)
+        with (work / "in").joinpath(step_cli.RECORDS_FILE).open("w") as f:
+            for r in out:
+                f.write(
+                    json.dumps(
+                        {k: r[k] for k in ("id", "schema", "fields")}, default=str
+                    )
+                    + "\n"
+                )
     request = {
         "contract": CONTRACT_VERSION,
         "records": out,
@@ -472,6 +519,7 @@ def _propose(
             out_folder=out,
             script=script,
             workspace=workspace,
+            records_file=spec.command is not None or spec.script is not None,
         )
         _check_scratch(root, scratch_bytes)  # what was staged counts too
         left = deadline - time.monotonic()
@@ -486,7 +534,16 @@ def _propose(
         with idle() if idle else nullcontext():
             raw = runner.run(spec, request, root, left)
         _check_scratch(root, scratch_bytes)
+        if spec.command is not None or spec.script is not None:
+            # What the step said with `civex` or plain files in its out folder
+            # joins what it answered (a shell step answers only its log).
+            # (A job's steps each have a folder of their own: `JobRunner`.)
+            said = parse_response(read_step_out(root / out, request), request)
+        else:
+            said = None
         part = parse_response(raw, request)
+        if said is not None:
+            part.absorb(said)
         prefix = out[len("out/") :] + "/" if out != "out" else ""
         if prefix:
             for f in part.files:
@@ -496,6 +553,7 @@ def _propose(
         total.create += part.create
         total.files += part.files
         total.log += part.log
+        total.outputs.update(part.outputs)
         for r in request["records"]:
             total.resolved[r["id"]] = {"context": r["context"], "lookup": r["lookup"]}
         # What a preview shows of the request: not the script's text, which can

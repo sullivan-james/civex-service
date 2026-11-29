@@ -278,7 +278,11 @@ def test_with_docker_the_commands_run_in_the_image_in_the_workspace(
     assert out["log"] == ["ran in a container"]
     argv = json.loads(log.read_text())
     i = argv.index(IMAGE)
-    assert argv[i + 1 :] == ["bash", "-e", "/work/run/step"]
+    # run through a small `sh` that puts the `civex` step command on PATH
+    assert argv[i + 1 : i + 3] == ["sh", "-c"] and "/work/sdk/bin" in argv[i + 3]
+    assert argv[i + 4 :] == ["sh", "bash", "-e", "/work/run/step"]
+    assert "CIVEX_OUT=/work/out" in argv and "CIVEX_INPUT_DIR=/work/in" in argv
+    assert "CIVEX_RECORD_COUNT=0" in argv
     assert argv[argv.index("--workdir") + 1] == "/work/workspace/tools"
     assert "A=b" in argv and "PYTHONPATH=/work/sdk:/work/workspace" in argv
     assert any(a.endswith(":/work/sdk:ro") for a in argv)

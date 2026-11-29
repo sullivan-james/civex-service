@@ -442,7 +442,7 @@ def _run_segment(
     try:
         records = ctx.batch or ([ctx.record] if ctx.record is not None else [])
         job_steps: list[jobs_mod.JobStep] = []
-        for step in live:
+        for n, step in enumerate(live):
             assert step.run is not None
             spec = effective_run(wf, step.run)
             timeout = (
@@ -461,6 +461,7 @@ def _run_segment(
                     continue_on_error=spec.continue_on_error,
                     params=resolve_from_fields(spec.params, ctx),
                     inputs=_json_safe(step_inputs),
+                    out=jobs_mod.out_name(n),
                 )
             )
         total = sum(js.timeout for js in job_steps)
@@ -468,7 +469,7 @@ def _run_segment(
             total = min(total, left)
         lead_spec = effective_run(wf, lead.run)  # type: ignore[arg-type]
         adapter = jobs_mod.JobRunner(
-            runner_for(ctx), job_steps, lead_spec.image, wf.cache
+            runner_for(ctx), job_steps, lead_spec.image, wf.cache, ctx, records
         )
         execute_step(
             ctx,
@@ -520,7 +521,11 @@ def _run_segment(
         lines = [str(x) for x in (r or {}).get("log") or []]
         took = float((r or {}).get("seconds") or 0.0)
         failed = r is not None and r.get("status") != "success"
-        tolerated = step.run is not None and step.run.continue_on_error
+        tolerated = (
+            step.run is not None
+            and step.run.continue_on_error
+            and not (r or {}).get("fatal")
+        )
         if failed:
             err = str((r or {}).get("error") or "the step failed")
             exc = PluginExecutionError(f"step '{step.id}': {err}")
@@ -547,7 +552,15 @@ def _run_segment(
             raise exc
         for line in lines:
             log.info("  [%s] %s", step.id, line)
-        outputs = {**StepChanges().counts(), "log": lines, "resolved": {}}
+        changes = adapter.applied.get(step.id, StepChanges())
+        # What the step said with `civex output` is read by later steps as
+        # `<step>.<name>` (`if:`, `inputs:`), beside the keys every step has.
+        outputs = {
+            **changes.outputs,
+            **changes.counts(),
+            "log": lines,
+            "resolved": {},
+        }
         step_outputs[step.id] = outputs
         log.info("  [%s] ✓ %.3fs", step.id, took)
         step_executions.append(

@@ -20,9 +20,16 @@ its steps in order in one workspace; one without runs them one by one, as
 before. Either way the steps run in order, a failing step stops the run unless
 it says `continue-on-error: true`.
 
-The request for a segment is built before it runs, so its steps all see the
-records as they were when the segment began; what they ask to change is applied
-after, in step order.
+The request for a segment is built before it runs: `$CIVEX_RECORDS` is the records
+as they were when the segment began. What a step asks to change (the `civex`
+command and plain files, `workflows.step_cli`) it leaves in an out folder of its
+own, `out/step-<n>/`, and is applied after the segment, in step order, through
+the run's context (validation, history, triggers). A step sees what the steps
+before it asked for without waiting for that: the `civex` command lays their
+changes over `$CIVEX_RECORDS` (`$CIVEX_PRIOR_OUT` names their folders). This
+costs nothing to restage and holds no records in memory; the file itself, read
+by something else than `civex`, is still the records at the start. A step that
+failed applies nothing.
 """
 
 from __future__ import annotations
@@ -118,6 +125,8 @@ class JobStep:
     continue_on_error: bool = False
     params: dict[str, Any] | None = None
     inputs: dict[str, Any] | None = None
+    #: The step's out folder under `out/` (`out_name`).
+    out: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -127,7 +136,13 @@ class JobStep:
             "continue_on_error": self.continue_on_error,
             "params": self.params or {},
             "inputs": self.inputs or {},
+            "out": self.out,
         }
+
+
+def out_name(index: int) -> str:
+    """The out folder (under `out/`) of the job's `index`th step."""
+    return f"step-{index}"
 
 
 class JobRunner:
@@ -141,6 +156,8 @@ class JobRunner:
         steps: list[JobStep],
         image: str | None,
         cache: JobCache | None,
+        ctx: Any = None,
+        records: list[Any] | None = None,
     ):
         self._runner, self._steps, self._image, self._cache = (
             runner,
@@ -148,7 +165,10 @@ class JobRunner:
             image,
             cache,
         )
+        self._ctx, self._records = ctx, records or []
         self.result: dict[str, Any] | None = None
+        #: What each step that passed changed, applied (by step id).
+        self.applied: dict[str, Any] = {}
 
     def run(
         self, spec: Any, request: dict[str, Any], work: Any, timeout: float
@@ -168,4 +188,36 @@ class JobRunner:
             ),
         }
         self.result = self._runner.run_job(job, request, work, timeout)
+        if self._ctx is not None:
+            self._apply(request, work)
         return {"log": []}
+
+    def _apply(self, request: dict[str, Any], work: Any) -> None:
+        """Each step that passed, in order: read what it left in its out folder and
+        apply it through the context. The first that can't be applied (what it
+        asked is invalid) is marked failed with the reason, `fatal` (even under
+        `continue-on-error`), and the steps after it are dropped, unapplied."""
+        from civex.workflows.step_contract import (
+            apply_changes,
+            parse_response,
+            read_step_out,
+        )
+
+        by_id = {s.id: s for s in self._steps}
+        results = (self.result or {}).get("steps") or []
+        out_root = work / request["context"].get("out", "out")
+        for i, r in enumerate(results):
+            step = by_id.get(r.get("id"))
+            if step is None or r.get("status") != "success":
+                continue
+            out = out_root / step.out
+            try:
+                changes = parse_response(read_step_out(out, request), request)
+                apply_changes(self._ctx, changes, out, self._records)
+            except Exception as e:  # noqa: BLE001 - whatever was wrong with the change
+                r["status"] = "failed"
+                r["error"] = f"what the step changed was refused: {e}"
+                r["fatal"] = True
+                del results[i + 1 :]
+                return
+            self.applied[step.id] = changes
