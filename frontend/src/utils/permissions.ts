@@ -5,6 +5,7 @@ export type Action =
   | 'read'
   | 'write_records'
   | 'change_structure'
+  | 'edit_workflows'
   | 'add_files'
   | 'delete_files'
   | 'delete'
@@ -23,6 +24,7 @@ export const ACTIONS: Record<Action, string> = {
   write_records:
     'add, change and restore records, and save filters and exports',
   change_structure: 'change kinds of record, their fields and collections',
+  edit_workflows: 'write, switch on and try workflows and their scripts',
   add_files: 'add files',
   delete_files: 'delete files',
   delete: 'delete records, collections and kinds of record',
