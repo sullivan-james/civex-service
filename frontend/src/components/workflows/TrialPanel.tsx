@@ -270,6 +270,16 @@ function Outcome({
           </ol>
         </Disclosure>
       )}
+      {result.log && (
+        <Disclosure summary="Log" defaultOpen={!!failure}>
+          <pre
+            aria-label="Log"
+            className="max-h-64 overflow-auto whitespace-pre-wrap p-3 font-mono text-xs"
+          >
+            {result.log}
+          </pre>
+        </Disclosure>
+      )}
     </div>
   )
 }

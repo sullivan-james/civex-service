@@ -126,6 +126,7 @@ class WorkflowContext:
     # text}`), which win over the files and the library.
     script_overrides: dict[str, str] = field(default_factory=dict)
     _affected_at: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    _folder: str | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         # However the record was built, a workflow sees a file's identity, not
@@ -258,8 +259,17 @@ class WorkflowContext:
                     return local.read_text(encoding="utf-8")
                 except (OSError, UnicodeDecodeError):
                     return None
-        found = self._app_ctx.library_svc.script_text(path, self.workflow_name)
+        found = self._app_ctx.library_svc.script_text(path, self.workflow_folder)
         return found[0] if found else None
+
+    @property
+    def workflow_folder(self) -> str | None:
+        """The workflow as its files are kept: its file stem, which names its folder
+        (`steps/<stem>/`) and its library item. A run knows the workflow by its
+        `name:`, which need not be the stem."""
+        if self._folder is None and self.workflow_name:
+            self._folder = self._app_ctx.workflow_svc.stem_of(self.workflow_name)
+        return self._folder
 
     def workspace_files(self) -> dict[str, str]:
         """The workflow's own files, `{path under _civex: text}`: those of its
@@ -271,7 +281,7 @@ class WorkflowContext:
         from civex.domain.library import workflow_folder
         from civex.workflows.workspace import read_folder
 
-        name = self.workflow_name
+        name = self.workflow_folder
         files: dict[str, str] = {}
         if name:
             if workflows_in_library(self._app_ctx.project.features):
