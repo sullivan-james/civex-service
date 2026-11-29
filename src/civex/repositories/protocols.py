@@ -622,7 +622,7 @@ class WorkflowJobRepository(Protocol):
     def enqueue(
         self,
         workflow_name: str,
-        record_id: uuid.UUID,
+        record_id: uuid.UUID | None,
         trigger: str,
         input_data: dict | None = None,
         depth: int = 0,

@@ -152,7 +152,7 @@ class LocalWorkflowJobRepository:
     def enqueue(
         self,
         workflow_name: str,
-        record_id: uuid.UUID,
+        record_id: uuid.UUID | None,
         trigger: str,
         input_data: dict | None = None,
         depth: int = 0,
@@ -764,7 +764,7 @@ def _to_dto(row: WorkflowJob) -> WorkflowJobDTO:
         id=row.id,
         workflow_name=row.workflow_name,
         record_id=row.record_id,
-        schema_name=row.record.schema.name,
+        schema_name=row.record.schema.name if row.record else "",
         trigger=row.trigger,
         status=row.status,
         error=row.error,

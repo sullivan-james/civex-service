@@ -630,6 +630,7 @@ def build_context(
         audit_repo,
         permissions=may,
     )
+    job_svc._records = lambda query, limit: record_svc.query_records(query, limit=limit)
     schema_svc.use_chart_check(record_svc.check_chart)
     note_svc = NoteService(
         LocalNoteRepository(session),
