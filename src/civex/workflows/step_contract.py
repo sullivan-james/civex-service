@@ -34,13 +34,137 @@ from __future__ import annotations
 
 import shutil
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
 from civex.domain.exceptions import PluginContractError
 
 CONTRACT_VERSION = 1
+
+
+@dataclass
+class StepRecord:
+    """One record handed to a step: its fields as stored (a file field holds
+    `{sha256, filename, size, ...}`) and, for each file field staged, the path
+    of the file relative to `context.root`."""
+
+    id: str
+    schema: str
+    fields: dict[str, Any]
+    files: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class StepContext:
+    """Where and what the step runs for. `root` is the work folder as the
+    step sees it (`in/` read-only inputs, `out/` for output files); `network`
+    is "none" or the hosts the step may reach."""
+
+    workflow: str
+    step: str
+    root: str
+    run_id: str | None = None
+    trigger: str | None = None
+    network: str | list[str] = "none"
+
+
+@dataclass
+class StepRequest:
+    records: list[StepRecord]
+    context: StepContext
+    params: dict[str, Any] = field(default_factory=dict)
+    inputs: dict[str, Any] = field(default_factory=dict)
+    contract: int = CONTRACT_VERSION
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+_STR = {"type": "string"}
+_OBJ = {"type": "object"}
+
+#: JSON Schema (draft 2020-12) of the request a step reads from stdin.
+REQUEST_SCHEMA: dict[str, Any] = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "civex step request",
+    "type": "object",
+    "required": ["contract", "records", "params", "inputs", "context"],
+    "properties": {
+        "contract": {"const": CONTRACT_VERSION},
+        "records": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["id", "schema", "fields", "files"],
+                "properties": {
+                    "id": _STR,
+                    "schema": _STR,
+                    "fields": _OBJ,
+                    "files": {"type": "object", "additionalProperties": _STR},
+                },
+            },
+        },
+        "params": _OBJ,
+        "inputs": _OBJ,
+        "context": {
+            "type": "object",
+            "required": ["workflow", "step", "root"],
+            "properties": {
+                "workflow": _STR,
+                "step": _STR,
+                "root": _STR,
+                "run_id": {"type": ["string", "null"]},
+                "trigger": {"type": ["string", "null"]},
+                "network": {
+                    "oneOf": [
+                        {"const": "none"},
+                        {"type": "array", "items": _STR},
+                    ]
+                },
+            },
+        },
+    },
+}
+
+#: JSON Schema of the answer a step writes to stdout.
+RESPONSE_SCHEMA: dict[str, Any] = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "civex step response",
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "contract": {"const": CONTRACT_VERSION},
+        "set": {"type": "object", "additionalProperties": _OBJ},
+        "create": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["schema"],
+                "properties": {
+                    "schema": _STR,
+                    "collection": {"type": ["string", "null"]},
+                    "fields": _OBJ,
+                    "parent": {"type": ["string", "null"]},
+                },
+            },
+        },
+        "files": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["record", "field", "path"],
+                "properties": {
+                    "record": _STR,
+                    "field": _STR,
+                    "path": {**_STR, "description": "relative to out/"},
+                    "filename": {"type": ["string", "null"]},
+                },
+            },
+        },
+        "log": {"type": "array", "items": _STR},
+    },
+}
 
 
 class StepRunner(Protocol):
