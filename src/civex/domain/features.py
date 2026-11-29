@@ -31,6 +31,7 @@ SERVER_PATH_IMPORT = "server_path_import"
 PLUGIN_INSTALL = "plugin_install"
 REMOTE_DIAL = "remote_dial"
 RELEASES = "releases"
+WORKFLOW_RUNS = "workflow_runs"
 SETTINGS = "settings"
 SETTINGS_APPEARANCE = "settings_appearance"
 SETTINGS_RETENTION = "settings_retention"
@@ -60,6 +61,7 @@ FEATURES: dict[str, str] = {
     SERVER_PATH_IMPORT: "reading files from a folder on the server's machine",
     PLUGIN_INSTALL: "installing plugins and workflows from a bundle onto the server",
     REMOTE_DIAL: "connecting out from the server to another civex",
+    WORKFLOW_RUNS: "reading the runs of workflows: when, how long, what they touched, their logs",
     RELEASES: "releases: permanent, citable versions of the data, published on a host",
     SETTINGS: "the Settings area",
     SETTINGS_APPEARANCE: "appearance settings",
@@ -94,6 +96,7 @@ LOCAL_FEATURES: frozenset[str] = frozenset(
         VOLUMES,
         STORE_ADMIN,
         LOCAL_WORKFLOWS,
+        WORKFLOW_RUNS,
         PLUGIN_EDITOR,
         TERMINAL,
         DB_ADMIN,

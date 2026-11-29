@@ -337,6 +337,43 @@ class WorkflowJobService:
             input_data=input_data,
         )
 
+    def enqueue_run(
+        self,
+        wf: WorkflowDef,
+        records: list[RecordDTO],
+        trigger: str = "manual",
+        *,
+        place: str = "device",
+        depth: int = 0,
+        input_data: dict | None = None,
+    ) -> WorkflowJobDTO:
+        """Queue one run of `wf` over `records` (one run holding them all when
+        there are several: the first is its anchor, the rest in
+        `trigger_detail["record_ids"]`). For a host that decides itself what to
+        run (an API call, a schedule's tick) rather than waiting for a record
+        trigger; the run executes later through `workflows.run.run_pending`.
+        Refused for a paused project, an empty selection, or a workflow that
+        runs in another place."""
+        if self.is_paused():
+            raise ValidationError(PAUSED_MESSAGE)
+        if not records:
+            raise ValidationError("A run needs at least one record.")
+        if wf.runs_on != place:
+            raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
+        if depth >= MAX_JOB_DEPTH:
+            raise ValidationError("Too many runs started by runs in a chain.")
+        detail = (
+            {"record_ids": [str(r.id) for r in records]} if len(records) > 1 else None
+        )
+        return self._repo.enqueue(
+            wf.name,
+            records[0].id,
+            trigger,
+            depth=depth,
+            input_data=input_data,
+            trigger_detail=detail,
+        )
+
     def claim_pending(self) -> WorkflowJobDTO | None:
         """The next waiting run, marked running; None when there is none or
         automation is paused. Every drain loop (server and terminal) takes its

@@ -8,6 +8,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A host can run workflows for a project, and read their runs.**
+  `workflows.run.run_pending(project, workflows=..., place=...)` drains a
+  project's waiting runs with the project's actor and permissions, needing
+  neither a folder of workflows nor the local workflows feature;
+  `WorkflowJobService.enqueue_run` queues a run over chosen records. Runs now
+  report their duration and records touched, and `GET /runs` and
+  `GET /runs/{id}` (feature `workflow_runs`) give a small, stable read of them
+  with steps and log.
+
 - **A workflow step can be a program.** `run:` takes a Python `script` (with
   `civex_plugin_sdk.step`'s `@step`) or a container `image`, optionally with a
   `cmd` template that runs an existing program (sox, ffmpeg) on each record's
