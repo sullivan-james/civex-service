@@ -10,6 +10,7 @@ from sqlalchemy.exc import OperationalError
 from civex.config import load_config
 from civex.context import AppContext, build_context
 from civex.domain import features as features_
+from civex.domain.permissions import CHANGE_STRUCTURE
 from civex.domain.exceptions import (
     ConfigError,
     DatabaseUnavailableError,
@@ -225,6 +226,21 @@ def allows(action: str):  # noqa: ANN201 - a FastAPI dependency marker
 
     def check(request: Request) -> None:
         current_project(request).permissions.require(action)
+
+    return Depends(check)
+
+
+def edits_workflows():  # noqa: ANN201 - a FastAPI dependency marker
+    """On a route that writes a workflow or a step script, or tries one: where
+    they are kept in the project's library (`features.WORKFLOW_LIBRARY`), 403
+    unless the caller may change the project's structure, the permission that
+    already covers its schemas and, with it, what runs on it. On a machine
+    (`LOCAL_WORKFLOWS`) the person at it may, as ever."""
+
+    def check(request: Request) -> None:
+        project = current_project(request)
+        if features_.workflows_in_library(project.features):
+            project.permissions.require(CHANGE_STRUCTURE)
 
     return Depends(check)
 

@@ -434,7 +434,7 @@ def api_routers(
     is wholly part of (None: part of every civex). The one list, so
     `create_app`, `create_sync_app` and a host serving many projects can't
     disagree about what the API is."""
-    routers: list[tuple[APIRouter, str | None]] = [
+    routers: list[tuple[APIRouter, str | tuple[str, ...] | None]] = [
         (ai.router, features_.AI),
         (server_control.router, features_.DESKTOP),
         (logs.router, features_.LOGS),
@@ -450,7 +450,9 @@ def api_routers(
         (imports.router, None),
         (file_access.router, None),
         (files.router, None),
-        (workflows.router, features_.LOCAL_WORKFLOWS),
+        # Edited in `_civex/` on a machine, or in the library on a host; the
+        # routes that run things on this machine ask for LOCAL_WORKFLOWS alone.
+        (workflows.router, (features_.LOCAL_WORKFLOWS, features_.WORKFLOW_LIBRARY)),
         (jobs.router, features_.LOCAL_WORKFLOWS),
         (jobs.automation_router, features_.LOCAL_WORKFLOWS),
         (runs.router, features_.WORKFLOW_RUNS),
@@ -475,7 +477,16 @@ def api_routers(
         (views.all_views_router, None),
         (dashboard.router, None),
     ]
-    return [(r, f) for r, f in routers if f is None or f in features]
+    out: list[tuple[APIRouter, str | None]] = []
+    for router, wanted in routers:
+        if wanted is None or isinstance(wanted, str):
+            if wanted is None or wanted in features:
+                out.append((router, wanted))
+        else:  # any one of them: the route then asks for the one that is on
+            on = next((w for w in wanted if w in features), None)
+            if on is not None:
+                out.append((router, on))
+    return out
 
 
 def create_app(features: frozenset[str] = LOCAL_FEATURES) -> FastAPI:

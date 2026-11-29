@@ -27,7 +27,8 @@ from civex.domain.exceptions import (
     WorkflowValidationError,
 )
 from civex.server.background import run_pending_jobs
-from civex.server.deps import get_ctx, reads_whole_project
+from civex.domain.features import LOCAL_WORKFLOWS
+from civex.server.deps import edits_workflows, get_ctx, reads_whole_project, requires
 from civex.server.models import (
     RunManyRequest,
     RunManyResponse,
@@ -163,7 +164,11 @@ def schema_types(
         raise HTTPException(422, detail=str(e))
 
 
-@router.get("/{stem}/tests", response_model=WorkflowTestsResponse)
+@router.get(
+    "/{stem}/tests",
+    response_model=WorkflowTestsResponse,
+    dependencies=[requires(LOCAL_WORKFLOWS)],
+)
 def get_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
     from civex.workflows.authoring import tests_path
 
@@ -173,7 +178,11 @@ def get_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
     )
 
 
-@router.put("/{stem}/tests", response_model=WorkflowTestsResponse)
+@router.put(
+    "/{stem}/tests",
+    response_model=WorkflowTestsResponse,
+    dependencies=[requires(LOCAL_WORKFLOWS)],
+)
 def save_tests(
     stem: str, body: WorkflowTestsRequest, ctx: AppContext = Depends(get_ctx)
 ):
@@ -194,7 +203,7 @@ def save_tests(
 @router.post(
     "/{stem}/tests/run",
     response_model=list[WorkflowTestCaseResultResponse],
-    dependencies=[reads_whole_project()],
+    dependencies=[requires(LOCAL_WORKFLOWS), reads_whole_project()],
 )
 def run_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
     """Run the saved test cases on the saved workflow. Each makes a record,
@@ -226,7 +235,11 @@ def get_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
         raise HTTPException(422, detail=str(e))
 
 
-@router.put("/scripts/{path:path}", response_model=WorkflowScriptResponse)
+@router.put(
+    "/scripts/{path:path}",
+    response_model=WorkflowScriptResponse,
+    dependencies=[edits_workflows()],
+)
 def save_step_script(
     path: str, body: WorkflowScriptSave, ctx: AppContext = Depends(get_ctx)
 ):
@@ -234,6 +247,7 @@ def save_step_script(
         ctx.workflow_svc.write_script(path, body.content)
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
+    ctx.commit()  # (a library version on a host; nothing on a machine)
     return WorkflowScriptResponse(path=path, content=body.content)
 
 
@@ -248,7 +262,9 @@ def get_workflow(stem: str, ctx: AppContext = Depends(get_ctx)):
     return _detail(path.stem, path.name, wf, content)
 
 
-@router.put("/{stem}", response_model=WorkflowDetailResponse)
+@router.put(
+    "/{stem}", response_model=WorkflowDetailResponse, dependencies=[edits_workflows()]
+)
 def save_workflow(
     stem: str, body: WorkflowSaveRequest, ctx: AppContext = Depends(get_ctx)
 ):
@@ -258,10 +274,13 @@ def save_workflow(
         raise HTTPException(422, detail=e.errors)
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
+    ctx.commit()
     return _detail(stem, path.name, wf, body.content)
 
 
-@router.patch("/{stem}", response_model=WorkflowDetailResponse)
+@router.patch(
+    "/{stem}", response_model=WorkflowDetailResponse, dependencies=[edits_workflows()]
+)
 def set_workflow_enabled(
     stem: str, body: WorkflowEnabledRequest, ctx: AppContext = Depends(get_ctx)
 ):
@@ -276,10 +295,11 @@ def set_workflow_enabled(
         raise HTTPException(422, detail=e.errors)
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
+    ctx.commit()
     return _detail(stem, path.name, wf, content)
 
 
-@router.delete("/{stem}", status_code=204)
+@router.delete("/{stem}", status_code=204, dependencies=[edits_workflows()])
 def delete_workflow(stem: str, force: bool = False, ctx: AppContext = Depends(get_ctx)):
     # ValidationError (e.g. workflow still has active jobs, force=False)
     # isn't caught here -- see the matching comment on store.remove_volume:
@@ -288,6 +308,7 @@ def delete_workflow(stem: str, force: bool = False, ctx: AppContext = Depends(ge
         ctx.workflow_svc.delete(stem, force=force)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
+    ctx.commit()
 
 
 def _folder_choices(raw: Any, wf_def: WorkflowDef, ctx: AppContext) -> dict[str, Any]:
@@ -367,7 +388,7 @@ async def _form_inputs(
 @router.post(
     "/try",
     response_model=WorkflowTrialResponse,
-    dependencies=[reads_whole_project()],
+    dependencies=[reads_whole_project(), edits_workflows()],
 )
 async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get_ctx)):
     """Try a workflow (saved or not: the YAML is sent) on one record without
@@ -419,7 +440,7 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
 @router.post(
     "/try-many",
     response_model=WorkflowTrialManyResponse,
-    dependencies=[reads_whole_project()],
+    dependencies=[reads_whole_project(), edits_workflows()],
 )
 async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(get_ctx)):
     """Try a workflow on several records at once, keeping nothing: each is
@@ -509,7 +530,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
     "/{name}/run-many",
     response_model=RunManyResponse,
     status_code=202,
-    dependencies=[reads_whole_project()],
+    dependencies=[requires(LOCAL_WORKFLOWS), reads_whole_project()],
 )
 def run_workflow_on_many(
     name: str,
@@ -562,7 +583,7 @@ def run_workflow_on_many(
     "/{name}/run",
     response_model=WorkflowJobResponse,
     status_code=202,
-    dependencies=[reads_whole_project()],
+    dependencies=[requires(LOCAL_WORKFLOWS), reads_whole_project()],
 )
 async def run_workflow(
     name: str,

@@ -8,6 +8,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A host with no project folder can edit workflows in the app.** A host that
+  offers `workflow_library` (and not `local_workflows`) keeps workflows and their
+  step scripts in the project's library: each save, switch on or off and delete
+  is a library operation, nothing is written under `_civex`, and trying one
+  runs built-in steps in process and program steps on the host's step runner (or
+  says there is none). Saving and trying need the `change_structure`
+  permission. The workflow routes that run or test on a machine stay off, and
+  the editor hides Publish and Sharing there.
+
 - **A script step can run on a host with no project folder.** Publishing a
   workflow to the library now publishes the files its `run.script` steps run
   (stored as text, versioned and hashed like the workflow; code, so a server

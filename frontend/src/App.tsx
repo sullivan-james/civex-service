@@ -118,7 +118,7 @@ export default function App() {
             <Route
               path="/workflows"
               element={
-                <Gated feature="local_workflows">
+                <Gated feature="workflows">
                   <WorkflowsPage />
                 </Gated>
               }
@@ -126,7 +126,7 @@ export default function App() {
             <Route
               path="/workflows/new"
               element={
-                <Gated feature="local_workflows">
+                <Gated feature="workflows">
                   <WorkflowEditorPage isNew />
                 </Gated>
               }
@@ -134,7 +134,7 @@ export default function App() {
             <Route
               path="/workflows/:stem"
               element={
-                <Gated feature="local_workflows">
+                <Gated feature="workflows">
                   <WorkflowPage />
                 </Gated>
               }
@@ -142,7 +142,7 @@ export default function App() {
             <Route
               path="/workflows/:stem/edit"
               element={
-                <Gated feature="local_workflows">
+                <Gated feature="workflows">
                   <WorkflowEditorPage />
                 </Gated>
               }

@@ -29,6 +29,8 @@ import {
 import { MoreVertical } from '../ui/icons'
 import { LibraryInstallDialog } from './LibraryInstallDialog'
 import { PublishDialog } from './PublishDialog'
+import { useFeatures } from '../../hooks/useFeatures'
+import { workflowsInLibrary } from '../../utils/features'
 
 interface WorkflowsPanelProps {
   onRun: (workflow: Workflow) => void
@@ -52,7 +54,8 @@ export function WorkflowsPanel({
   const navigate = useNavigate()
   const { data: local, isLoading, error } = useWorkflows()
   const { data: status } = useRemoteStatus()
-  const sharing = !!status && (status.serving || !!status.remote)
+  const inLibrary = workflowsInLibrary(useFeatures())
+  const sharing = !inLibrary && !!status && (status.serving || !!status.remote)
   const { data: library, error: libraryError } = useLibrary()
   const list = useListParams(ns, ['show'])
   const deleteWf = useDeleteWorkflow()
