@@ -51,6 +51,7 @@ def _signature(wf: WorkflowDef, step: StepDef) -> str:
             run.image,
             run.files,
             run.context,
+            {k: v.model_dump() for k, v in run.children.items()},
             {k: v.model_dump() for k, v in run.lookup.items()},
         ],
         sort_keys=True,

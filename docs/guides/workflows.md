@@ -195,6 +195,7 @@ A command or script step is told where its records are by environment variables:
 | `CIVEX_RECORDS` | `records.jsonl`: one `{"id", "schema", "fields"}` per line, as they were when the job began |
 | `CIVEX_RECORD_ID` | the record's id, when the step has exactly one record |
 | `CIVEX_RECORD_COUNT` | how many records |
+| `CIVEX_CHILDREN` | with [`children:`](#children-records-beneath-the-run-records) only: `_children.jsonl`, one `{"id", "schema", "parent", "fields"}` per line; `CIVEX_CHILD_COUNT` is how many |
 | `CIVEX_INPUT_DIR` | the staged files, `<record id>/<field>/<filename>` |
 | `CIVEX_PARAMS` | the step's `params` as JSON |
 | `CIVEX_OUT` | a folder of this step's own: what it leaves there is its answer |
@@ -204,7 +205,8 @@ and has a `civex` command on its `PATH` (standard library Python, so the image
 needs `python3`; a step with no Python can use the plain files below):
 
 ```text
-civex records list [--schema S] [--ids]     civex records get ID [--field F]
+civex records list [--schema S] [--children] [--ids]
+civex records get ID [--field F]
 civex records set ID field=text field:=json field@=file
 civex records create SCHEMA field=value ... [--collection C] [--parent ID]
 civex file get ID FIELD [--to PATH]         civex file put ID FIELD PATH [--name N]
@@ -239,6 +241,40 @@ file (`$CIVEX_RECORDS` itself stays as the job began, and records an earlier ste
 created have no id yet, so they are not shown). `civex output name=value` is read
 by a later step in the job with `civex output get NAME`, and by steps in later
 jobs as `<step>.<name>` in `if:` and `inputs:`.
+
+### Children: records beneath the run's records
+
+A workflow on a recording often needs the selections made on it. `children:`
+names the kinds of record directly beneath the record (or batch) the run is on
+and stages them for the step:
+
+```yaml
+record_schema: recording            # required: children are those of this kind
+children: [selection]               # or, to narrow and to ask for files:
+# children:
+#   selection:
+#     where: {label: whistle}       # field = value, all must hold
+#     files: [table]                # file fields whose bytes are staged (default: none)
+#     limit: 2000                   # more than this is an error (at most 10,000)
+```
+
+A step may carry its own `children:` (it replaces the workflow's for that step;
+steps that differ don't share a sandbox). The children go in `$CIVEX_CHILDREN`
+(`id`, `schema`, `parent`, `fields`), written a page at a time so a run holds
+only their ids. **Their files are staged only for the file fields `files:`
+names**, at `$CIVEX_INPUT_DIR/<child id>/<field>/<filename>` like a record's
+(`civex file get ID FIELD` finds it); with the list form nothing is downloaded.
+Staged child files count toward `needs.resources.scratch` like any staged file.
+A run with more children of a kind than its `limit`, or more than 10,000 in all,
+fails with a message saying so, never a partial set.
+
+`civex records list --children` (or `--schema selection`) lists them; plain
+`list` stays the run's own records. `records get`, `records set`, `records
+create --parent` and `file get|put` take a child's id, and what a step changes
+on a child is applied after it exactly like a record's change (validation,
+history, triggers, as the workflow's account). A step may name only the records
+and children it was given. Saving refuses a `children` schema that isn't directly
+beneath `record_schema`, or a `children` without a `record_schema`.
 
 ### Artifacts
 

@@ -716,7 +716,7 @@ class LibraryService:
             wf = parse_workflow_text(content)
         except Exception:
             return  # not a workflow this civex reads: the other checks say so
-        errors = self._workflows.lookup_errors(wf)
+        errors = self._workflows.lookup_errors(wf) + self._workflows.children_errors(wf)
         if errors:
             raise ValidationError(
                 f"'{name}' can't be installed: " + "; ".join(e.message for e in errors)

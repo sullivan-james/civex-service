@@ -139,6 +139,37 @@ class Lookup(BaseModel):
     missing: Literal["fail", "skip"] = "fail"
 
 
+#: Most child records one run stages for a step (`children:`); more is an error.
+MAX_CHILDREN = 10_000
+
+
+class ChildSpec(BaseModel):
+    """What a step is given of one kind of child record: the records of schema
+    `children:` names that sit directly under the run's records. `where` keeps
+    those whose fields equal the values (`{label: whistle}`), `files` names the
+    file fields whose bytes are staged for the children (default: none, only
+    their fields), `limit` is the most children of this kind one run may stage
+    (at most `MAX_CHILDREN`); more is an error, never a silent cut."""
+
+    where: dict[str, Any] = {}
+    files: list[str] = []
+    limit: int = Field(default=MAX_CHILDREN, ge=1, le=MAX_CHILDREN)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+def check_children(v: Any) -> Any:
+    """`children:` as written: a list of schema names, or a mapping from schema
+    name to its `ChildSpec` (an empty entry is the defaults)."""
+    if isinstance(v, list):
+        if not all(isinstance(n, str) for n in v) or len(set(v)) != len(v):
+            raise ValueError("`children` lists each schema name once")
+        return {n: {} for n in v}
+    if isinstance(v, dict):
+        return {k: ({} if x is None else x) for k, x in v.items()}
+    return v
+
+
 _PLACEHOLDER = re.compile(r"\{context\.([A-Za-z_][\w-]*)\}")
 _PATH = re.compile(r"^[A-Za-z_][\w-]*\.[A-Za-z_][\w-]*$")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -234,11 +265,21 @@ class StepRun(BaseModel):
     # the tree, never one per record).
     context: dict[str, str] = {}
     lookup: dict[str, Lookup] = {}
+    # Child records of the run's records, one schema each (`[selection]`, or a
+    # mapping with `where`, `files`, `limit`): staged in `$CIVEX_CHILDREN`,
+    # and their changes applied like the records'. Needs the workflow's
+    # `record_schema`, and a schema directly beneath it.
+    children: dict[str, ChildSpec] = {}
     # `context.<name>`: split a batch into groups sharing that value, the step
     # run once per group (so a lookup's file is loaded once for its group).
     group_by: str | None = None
 
     model_config = ConfigDict(populate_by_name=True)
+
+    @field_validator("children", mode="before")
+    @classmethod
+    def _children(cls, v: Any) -> Any:
+        return check_children(v)
 
     @field_validator("command")
     @classmethod
@@ -320,6 +361,8 @@ class StepRun(BaseModel):
             raise ValueError(
                 "`cmd` goes with `image` and no `script` (a script is the program)"
             )
+        if self.children and self.cmd is not None:
+            raise ValueError("`children` goes with `run` commands or a `script`")
         if self.outputs and self.cmd is None:
             raise ValueError("`outputs` goes with `cmd`")
         for name, path in self.context.items():
@@ -515,6 +558,9 @@ class WorkflowDef(BaseModel):
     image: str | None = None
     # Folders the job keeps between runs (see `JobCache`).
     cache: JobCache | None = None
+    # `children:` for every `run:` command or script step that sets none of
+    # its own (see `StepRun.children`).
+    children: dict[str, ChildSpec] = {}
     triggers: Triggers | None = None
     record_schema: str | None = (
         None  # schema the anchor record must have; enforced on manual runs
@@ -532,8 +578,20 @@ class WorkflowDef(BaseModel):
     def _image_ref(cls, v: str | None) -> str | None:
         return check_image(v)
 
+    @field_validator("children", mode="before")
+    @classmethod
+    def _children(cls, v: Any) -> Any:
+        return check_children(v)
+
     @model_validator(mode="after")
     def _consistent(self) -> "WorkflowDef":
+        if (self.children or any(s.run and s.run.children for s in self.steps)) and (
+            not self.record_schema
+        ):
+            raise ValueError(
+                "`children` needs `record_schema`: the kind of record whose "
+                "children are staged"
+            )
         if self.cache is not None and not any(
             s.run is not None and s.run.command is not None for s in self.steps
         ):
@@ -567,6 +625,12 @@ def effective_run(wf: WorkflowDef, spec: StepRun) -> StepRun:
         update["image"] = wf.image
     if wf.env and (spec.command is not None or spec.script is not None):
         update["env"] = {**wf.env, **spec.env}
+    if (
+        wf.children
+        and not spec.children
+        and (spec.command is not None or spec.script is not None)
+    ):
+        update["children"] = wf.children
     return spec.model_copy(update=update) if update else spec
 
 

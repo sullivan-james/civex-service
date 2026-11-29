@@ -444,6 +444,26 @@ def _lookup_checker(dataset_svc: Any, may: Permissions) -> Callable[[str], str |
     return check
 
 
+def _children_checker(
+    schema_svc: Any,
+) -> Callable[[str, str], str | None]:
+    """Why a workflow can't stage `child` records under `parent` ones: there is
+    no such schema, or it isn't directly beneath `parent`."""
+    from civex.domain.exceptions import NotFoundError
+
+    def check(parent: str, child: str) -> str | None:
+        try:
+            kind = schema_svc.get(child)
+            above = schema_svc.get(parent)
+        except NotFoundError as e:
+            return str(e)
+        if kind.parent_id != above.id:
+            return f"'{child}' records aren't children of '{parent}' records"
+        return None
+
+    return check
+
+
 def context_factory(project: Project) -> ContextFactory:
     """A factory opening fresh contexts on `project`, for work that outlives
     the request that asked for it (a run drained in the background)."""
@@ -762,6 +782,7 @@ def build_context(
         plugins_provider=_plugins_provider(config.civex_dir),
         active_job_counter=job_svc.count_active_for_workflow,
         lookup_checker=_lookup_checker(dataset_svc, may),
+        children_checker=_children_checker(schema_svc),
         require_step_image=project.require_step_image,
     )
     plugin_svc = PluginService(

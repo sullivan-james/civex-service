@@ -51,6 +51,7 @@ class WorkflowService:
         plugins_provider: PluginsProvider,
         active_job_counter: ActiveJobCounter,
         lookup_checker: Callable[[str], str | None] | None = None,
+        children_checker: Callable[[str, str], str | None] | None = None,
         require_step_image: bool = False,
     ) -> None:
         """`plugins_provider` is called per validation rather than held as a
@@ -69,6 +70,7 @@ class WorkflowService:
         # Why a collection a step looks files up in can't be used by whoever is
         # saving (it isn't there, or they may not read it); None when fine.
         self._lookup_checker = lookup_checker
+        self._children_checker = children_checker
         # The host runs script steps in a container image only (`Project.
         # require_step_image`): a script step must name one.
         self._require_step_image = require_step_image
@@ -233,6 +235,23 @@ class WorkflowService:
                     )
         return errors
 
+    def children_errors(self, wf: WorkflowDef) -> list[ContractError]:
+        """The `children:` that name a schema that is not directly beneath the
+        workflow's `record_schema`."""
+        errors: list[ContractError] = []
+        if self._children_checker is None or not wf.record_schema:
+            return errors
+        places: list[tuple[str | None, list[str]]] = [(None, list(wf.children))]
+        places += [(s.id, list(s.run.children)) for s in wf.steps if s.run]
+        for step, found in places:
+            for name in found:
+                why = self._children_checker(wf.record_schema, name)
+                if why:
+                    errors.append(
+                        ContractError(step=step, message=f"`children` '{name}': {why}")
+                    )
+        return errors
+
     def image_errors(self, wf: WorkflowDef) -> list[ContractError]:
         """The script and shell steps with no `image`, where the host needs one."""
         if not self._require_step_image:
@@ -267,6 +286,7 @@ class WorkflowService:
 
         errors = validate_workflow_contracts(wf, self._plugins_provider())
         errors += self.lookup_errors(wf)
+        errors += self.children_errors(wf)
         errors += self.image_errors(wf)
 
         try:

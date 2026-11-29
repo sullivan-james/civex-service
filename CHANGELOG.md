@@ -8,6 +8,19 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A workflow can ask for the child records of the records it runs on:
+  `children:`.** `children: [selection]` (on the workflow or a step; with
+  `record_schema`) stages the selections beneath each run record in
+  `$CIVEX_CHILDREN` (`id`, `schema`, `parent`, `fields`), streamed, never held
+  in memory. `children: {selection: {where: {...}, files: [table], limit: N}}`
+  narrows them and names the file fields whose files are staged (none by default;
+  they are at `$CIVEX_INPUT_DIR/<id>/<field>/<name>` and count toward
+  `needs.resources.scratch`). More than `limit` (at most 10,000) is an error.
+  `civex records list --children`, `records get|set|create --parent` and `file
+  get|put` work on child ids, and changes are applied as the workflow's account
+  with history. Saving refuses a schema that isn't directly beneath
+  `record_schema`. Works the same in a local run, Try and on a host.
+
 - **A job can keep files with its run: artifacts.** `civex artifact upload NAME
   PATH...` (or a plain `$CIVEX_ARTIFACTS/NAME/...` folder) keeps files, with a
   manifest (name, size, each file's path, size and sha256); `civex artifact get

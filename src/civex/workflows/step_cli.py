@@ -9,6 +9,12 @@ A step is told where things are by environment variables:
 
 - ``CIVEX_RECORDS``: path of ``records.jsonl``, one record per line
   (``{"id", "schema", "fields"}``) as they were when the job began.
+- ``CIVEX_CHILDREN`` (only for a step with `children:`): path of the child
+  records the same way, one per line (``{"id", "schema", "parent", "fields"}``);
+  ``CIVEX_CHILD_COUNT``. Their files are under ``CIVEX_INPUT_DIR`` like a
+  record's, for the file fields `children:` lists. ``civex records list
+  --children`` lists them; ``records get/set`` and ``file get/put`` take a
+  child's id like a record's.
 - ``CIVEX_RECORD_ID`` (set when the step has exactly one record) and
   ``CIVEX_RECORD_COUNT``.
 - ``CIVEX_INPUT_DIR``: the staged files, ``<id>/<field>/<filename>``.
@@ -51,6 +57,7 @@ have no id yet, so a later step does not see them.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import re
@@ -64,6 +71,7 @@ CHANGES = "changes.jsonl"
 SET_FILE = "set.json"
 FILES_DIR = "files"
 RECORDS_FILE = "_records.jsonl"  # where a host stages CIVEX_RECORDS, under in/
+CHILDREN_FILE = "_children.jsonl"  # where a host stages CIVEX_CHILDREN, under in/
 ARTIFACTS_IN = "_artifacts"  # where a host stages earlier artifacts, under in/
 ARTIFACT_MANIFEST = "manifest.json"  # in a kept artifact's folder
 ARTIFACT_FILES = "files"  # in a kept artifact's folder
@@ -292,13 +300,29 @@ def _records() -> Iterator[dict[str, Any]]:
                 yield json.loads(raw)
 
 
-def _seen(pending: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    """The records as the job began with earlier changes laid over them."""
+def _children() -> Iterator[dict[str, Any]]:
+    """The child records staged for the step (`children:`), as they were when
+    the job began (none when the step has no `children:`)."""
+    given = os.environ.get("CIVEX_CHILDREN")
+    if not given or not Path(given).is_file():
+        return
+    with Path(given).open("rb") as f:
+        for raw in f:
+            if raw.strip():
+                yield json.loads(raw)
+
+
+def _seen(
+    pending: dict[str, Any], children: bool | None = False
+) -> Iterator[dict[str, Any]]:
+    """The records as the job began with earlier changes laid over them
+    (`children`: True the child records only, None both)."""
     sets = pending["set"]
     attached: dict[str, dict[str, str]] = {}
     for (rid, field), path in pending["_files"].items():
         attached.setdefault(rid, {})[field] = path
-    for rec in _records():
+    both = [] if children is True else _records()
+    for rec in itertools.chain(both, _children() if children is not False else ()):
         fields = {**rec["fields"], **sets.get(rec["id"], {})}
         for field, path in attached.get(rec["id"], {}).items():
             fields[field] = {"filename": Path(path).name, "pending": True}
@@ -306,7 +330,7 @@ def _seen(pending: dict[str, Any]) -> Iterator[dict[str, Any]]:
 
 
 def _known(rid: str) -> None:
-    if not any(r["id"] == rid for r in _records()):
+    if not any(r["id"] == rid for r in itertools.chain(_records(), _children())):
         raise _Fail(f"no record {rid} in this step's records")
 
 
@@ -340,12 +364,16 @@ def _pairs(items: list[str]) -> dict[str, Any]:
 
 def _cmd_records(a: argparse.Namespace) -> None:
     if a.action == "list":
-        for rec in _seen(_pending()):
+        # Children are listed when asked for (`--children`, or `--schema` naming
+        # their kind); otherwise only the records the run is about.
+        for rec in _seen(_pending(), True if a.children else None):
             if a.schema and rec["schema"] != a.schema:
+                continue
+            if not (a.children or a.schema) and "parent" in rec:
                 continue
             print(rec["id"] if a.ids else json.dumps(rec, default=str))
     elif a.action == "get":
-        for rec in _seen(_pending()):
+        for rec in _seen(_pending(), None):
             if rec["id"] == a.id:
                 if a.field:
                     value = rec["fields"].get(a.field)
@@ -543,6 +571,11 @@ def parser() -> argparse.ArgumentParser:
     rs = rec.add_subparsers(dest="action", required=True)
     ls = rs.add_parser("list", help="the records, one JSON line each")
     ls.add_argument("--schema")
+    ls.add_argument(
+        "--children",
+        action="store_true",
+        help="only the child records the step asked for (`children:`)",
+    )
     ls.add_argument("--ids", action="store_true", help="only the ids")
     gt = rs.add_parser("get", help="one record as JSON")
     gt.add_argument("id")

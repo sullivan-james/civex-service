@@ -402,6 +402,26 @@ class WorkflowContext:
             offset=offset,
         )
 
+    def stream_children(
+        self,
+        parent_id: str,
+        schema_name: str,
+        filter_tree: dict[str, Any] | None = None,
+        page_size: int = 500,
+    ) -> Iterator[list[RecordDTO]]:
+        """The records of `schema_name` directly under a record, a page at a
+        time (never all in memory)."""
+        from civex.domain.query import RecordQuery
+
+        return self._app_ctx.record_svc.stream_records(
+            RecordQuery(
+                schema=schema_name,
+                parent_record_id=parent_id,
+                filter_tree=filter_tree,
+            ),
+            page_size=page_size,
+        )
+
     def delete_record(self, record_id: str) -> None:
         dto = self._app_ctx.record_svc.get(record_id)
         self._app_ctx.record_svc.delete(record_id)

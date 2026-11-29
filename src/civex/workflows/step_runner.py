@@ -505,10 +505,10 @@ class LocalStepRunner:
     ) -> dict[str, str]:
         """Where a step finds its records and leaves its answer (`workflows.step_cli`
         defines them): `CIVEX_RECORDS`, `CIVEX_RECORD_ID` (one record),
-        `CIVEX_RECORD_COUNT`, `CIVEX_INPUT_DIR`, `CIVEX_PARAMS`, `CIVEX_OUT` and
+        `CIVEX_RECORD_COUNT`, `CIVEX_CHILDREN` and `CIVEX_CHILD_COUNT` (a step with `children:`), `CIVEX_INPUT_DIR`, `CIVEX_PARAMS`, `CIVEX_OUT` and
         `CIVEX_PRIOR_OUT` (the job's earlier steps' folders). Paths as the step sees
         them: under /work in a container, else under `work`."""
-        from civex.workflows.step_cli import ARTIFACTS_IN, RECORDS_FILE
+        from civex.workflows.step_cli import ARTIFACTS_IN, CHILDREN_FILE, RECORDS_FILE
 
         c = request["context"]
         base = "/work" if container else str(work)
@@ -524,6 +524,9 @@ class LocalStepRunner:
             env["CIVEX_ARTIFACTS_IN"] = f"{base}/in/{ARTIFACTS_IN}"
         if (work / "in" / RECORDS_FILE).is_file():
             env["CIVEX_RECORDS"] = f"{base}/in/{RECORDS_FILE}"
+        if (work / "in" / CHILDREN_FILE).is_file():
+            env["CIVEX_CHILDREN"] = f"{base}/in/{CHILDREN_FILE}"
+            env["CIVEX_CHILD_COUNT"] = str(len(request.get("child_ids") or []))
         if len(request["records"]) == 1:
             env["CIVEX_RECORD_ID"] = str(request["records"][0]["id"])
         if prior:

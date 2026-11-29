@@ -253,6 +253,12 @@ class StepChanges:
         }
 
 
+def given_ids(request: dict[str, Any]) -> set[str]:
+    """The ids a step may name: its records, and the children staged for it
+    (`request["child_ids"]`, set by `stage_children`)."""
+    return {r["id"] for r in request["records"]} | set(request.get("child_ids") or [])
+
+
 def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
     """The response as `StepChanges`, or PluginContractError saying what is
     wrong. A step may only name records it was given."""
@@ -263,7 +269,7 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
         raise PluginContractError(
             f"the step answered with unknown keys: {sorted(unknown)}"
         )
-    given = {r["id"] for r in request["records"]}
+    given = given_ids(request)
     changes = StepChanges()
     sets = raw.get("set") or {}
     if not isinstance(sets, dict):
@@ -313,7 +319,7 @@ def read_step_out(out: Path, request: dict[str, Any]) -> dict[str, Any]:
     plain files: `workflows.step_cli`), as an answer for `parse_response`. Only
     what concerns the request's records can be attached to."""
     try:
-        return step_cli.read_out(out, {r["id"] for r in request["records"]})
+        return step_cli.read_out(out, given_ids(request))
     except step_cli.ChangesError as e:
         raise PluginContractError(str(e)) from e
 
@@ -477,7 +483,11 @@ def _propose(
     scratch_bytes: int | None,
 ) -> tuple[StepChanges, list[dict[str, Any]]]:
     from civex.domain.exceptions import PluginTimeoutError
-    from civex.workflows.step_context import resolve_context, resolve_lookups
+    from civex.workflows.step_context import (
+        resolve_context,
+        resolve_lookups,
+        stage_children,
+    )
 
     # One time budget for the step: every record and every group draws on it.
     deadline = time.monotonic() + timeout
@@ -521,6 +531,13 @@ def _propose(
             workspace=workspace,
             records_file=spec.command is not None or spec.script is not None,
         )
+        if spec.children:
+            budget = (
+                None
+                if scratch_bytes is None
+                else max(0, scratch_bytes - folder_size(root))
+            )
+            request["child_ids"] = stage_children(ctx, kept, spec, root, budget)
         _check_scratch(root, scratch_bytes)  # what was staged counts too
         left = deadline - time.monotonic()
         if left <= 0:
@@ -559,7 +576,11 @@ def _propose(
         # What a preview shows of the request: not the script's text, which can
         # be large and is not part of what the step was asked about.
         requests.append(
-            {k: v for k, v in request.items() if k not in ("script", "workspace")}
+            {
+                k: v
+                for k, v in request.items()
+                if k not in ("script", "workspace", "child_ids")
+            }
         )
     return total, requests
 
@@ -664,7 +685,11 @@ def apply_changes(
         dataset = c.get("collection")
         parent = c.get("parent")
         if dataset is None:
-            anchor = by_id.get(parent) if parent else next(iter(by_id.values()), None)
+            anchor = (
+                (by_id.get(parent) or ctx.get_record(parent))
+                if parent
+                else next(iter(by_id.values()), None)
+            )
             dataset = (anchor.dataset_name if anchor else None) or (
                 ctx.dataset.name if ctx.dataset else None
             )
