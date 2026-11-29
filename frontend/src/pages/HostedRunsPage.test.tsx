@@ -239,10 +239,11 @@ describe('HostedRunDetailPage with what the host offers', () => {
   })
 
   it('runs again on the failed records, fresh when asked', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
-      String(input).endsWith('/rerun')
-        ? json({ ...finished, id: 'b', status: 'pending' })
-        : json(finished),
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, _init?: RequestInit) =>
+        String(input).endsWith('/rerun')
+          ? json({ ...finished, id: 'b', status: 'pending' })
+          : json(finished),
     )
     vi.stubGlobal('fetch', fetchMock)
     page()
