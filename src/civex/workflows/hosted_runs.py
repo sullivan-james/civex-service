@@ -28,6 +28,11 @@ __all__ = [
     "RerunOptions",
     "RerunsRuns",
     "RunRequest",
+    "TRIAL_FINISHED",
+    "HostTrial",
+    "HostTrialRecord",
+    "TriesWorkflows",
+    "TrialRequest",
 ]
 
 
@@ -178,4 +183,77 @@ class RerunsRuns(Protocol):
     def rerun(self, run_id: str, options: RerunOptions) -> HostRun:
         """A new run like `run_id`, as `options` ask. Raise
         `ValidationError`/`NotAllowedError` to refuse."""
+        ...
+
+
+# What a trial's `HostRun.status` is once it has an answer to give.
+TRIAL_FINISHED = ("completed", "failed", "cancelled")
+
+
+@dataclass(frozen=True)
+class TrialRequest:
+    """One ask to try a workflow, as the editor has it on screen, on records:
+    the host runs it as it would a real run and keeps and applies nothing."""
+
+    # The workflow's name, and its YAML as on screen (saved or not).
+    workflow: str
+    content: str
+    record_ids: tuple[str, ...]
+    # Step scripts being edited and not saved yet ({path under _civex: text}).
+    scripts: dict[str, str] = field(default_factory=dict)
+    inputs: dict[str, Any] = field(default_factory=dict)
+    # Who asked, as the project names them (`Project.actor`).
+    actor: str | None = None
+
+
+@dataclass(frozen=True)
+class HostTrialRecord:
+    """What a trial came to on one record. The fields are those of
+    `civex.workflows.trial.TrialResult.to_dict()`: `steps` as a run records
+    them, `changes` (each record it would create, change or delete, with the
+    values before and after), `would_start` (runs its saves would start, by
+    workflow) and `error`/`log`. `problem` is set instead when the host could
+    not try it on this record."""
+
+    record_id: str
+    name: str | None = None
+    ok: bool = True
+    steps: list[dict[str, Any]] = field(default_factory=list)
+    changes: list[dict[str, Any]] = field(default_factory=list)
+    would_start: dict[str, int] = field(default_factory=dict)
+    error: dict[str, Any] | None = None
+    log: str | None = None
+    problem: str | None = None
+
+
+@dataclass(frozen=True)
+class HostTrial:
+    """A trial: its run (pending, running, completed, failed or cancelled;
+    `run.error` says why it failed as a whole, e.g. it took too long) and the
+    records it has an answer for, in the order asked."""
+
+    run: HostRun
+    records: list[HostTrialRecord] = field(default_factory=list)
+
+
+@runtime_checkable
+class TriesWorkflows(Protocol):
+    """What a host adds to `HostedRuns` to let the editor's Try run on its
+    runner. A trial is not a run: it is not listed with them, applies nothing,
+    keeps no artifacts and saves no cache, and the host limits how long it may
+    take."""
+
+    def start_trial(self, request: TrialRequest) -> HostRun:
+        """Start the trial and answer at once; civex polls `get_trial`. Raise
+        `ValidationError`/`NotAllowedError` to refuse."""
+        ...
+
+    def get_trial(self, trial_id: str) -> HostTrial | None:
+        """The trial as it stands; None when there is no such trial. Raise
+        `NotAllowedError` when the caller may not see it."""
+        ...
+
+    def cancel_trial(self, trial_id: str) -> None:
+        """Stop a trial nobody is waiting for any more (a finished one is left
+        as it is). Raise `NotAllowedError` to refuse."""
         ...

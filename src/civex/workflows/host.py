@@ -12,6 +12,11 @@ One module, so a host never reaches into civex's internals:
   `enqueue_scheduled`).
 - `Project.hosted_runs` (`HostedRuns`): where a host makes the runs itself
   (starts them, lists them, shows one); offered with `features.HOSTED_RUNS`.
+- `TriesWorkflows` (`Project.hosted_runs` too): where the editor's Try runs on
+  the host's runner. `try_for_host(project, content, record_ids, ...)` is what
+  the host's worker calls: civex's own trial (rolled back, nothing kept) with
+  `project.step_runner` running the program steps, answered per record as
+  `HostTrialRecord`.
 - `sdk_files()`: the `civex` step command as `{path: bytes}`, for a host to
   stage into a sandbox and put `bin/` on `PATH`.
 - Artifacts (`workflows.artifacts`): a runner leaves a job's under
@@ -33,7 +38,7 @@ it), read by `list_definitions`. A host that keeps them elsewhere passes
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -55,9 +60,14 @@ from civex.workflows.hosted_runs import (
     HostRun,
     HostRunDetail,
     HostStep,
+    HostTrial,
+    HostTrialRecord,
     RerunOptions,
     RerunsRuns,
     RunRequest,
+    TriesWorkflows,
+    TrialRequest,
+    TRIAL_FINISHED,
 )
 from civex.workflows.artifacts import (
     keep as keep_artifacts,
@@ -90,13 +100,19 @@ __all__ = [
     "HostRun",
     "HostRunDetail",
     "HostStep",
+    "HostTrial",
+    "HostTrialRecord",
     "HostedRuns",
     "RerunOptions",
     "RerunsRuns",
     "RunRequest",
     "StepRunner",
+    "TRIAL_FINISHED",
+    "TriesWorkflows",
+    "TrialRequest",
     "TriggerMatch",
     "TriggerScan",
+    "try_for_host",
     "list_definitions",
     "match_triggers",
     "feed_head",
@@ -354,3 +370,68 @@ def next_fire(cron: str, after: datetime) -> datetime:
     """The first minute strictly after `after` (UTC) that the cron expression
     names; ValueError for an expression that is wrong or never comes due."""
     return parse_cron(cron).next_after(after)
+
+
+def try_for_host(
+    project: Project,
+    content: str,
+    record_ids: Iterable[str],
+    *,
+    inputs: dict[str, Any] | None = None,
+    scripts: Mapping[str, str] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_record: Callable[[HostTrialRecord], None] | None = None,
+) -> list[HostTrialRecord]:
+    """Try the workflow `content` (as on screen, saved or not) on each record,
+    one after the other, as `POST /workflows/try` does on a machine: it runs as
+    a real run would, program steps through `project.step_runner`, inside a
+    transaction that is always rolled back, and each answer says what it would
+    have done. A record it can't run on is answered with `problem`. `should_stop`
+    is asked before each record and each step; once it says yes the records
+    not yet tried are left out. `on_record` is told each answer as it comes.
+    Raises `WorkflowValidationError` when `content` does not pass its checks."""
+    from civex.context import build_context
+    from civex.domain.exceptions import NotFoundError, ValidationError
+    from civex.workflows.trial import try_workflow
+
+    stop = should_stop or (lambda: False)
+    answers: list[HostTrialRecord] = []
+
+    def answer(item: HostTrialRecord) -> None:
+        answers.append(item)
+        if on_record is not None:
+            on_record(item)
+
+    ctx = build_context(project)
+    try:
+        wf_def = ctx.workflow_svc.check(content)
+        for record_id in record_ids:
+            if stop():
+                break
+            try:
+                result = try_workflow(
+                    ctx, wf_def, record_id, inputs, dict(scripts or {}), should_stop
+                )
+                name = ctx.record_svc.get(record_id).natural_name
+            except (ValidationError, NotFoundError) as e:
+                answer(HostTrialRecord(record_id=record_id, ok=False, problem=str(e)))
+                continue
+            finally:
+                ctx.rollback()
+            got = result.to_dict()
+            answer(
+                HostTrialRecord(
+                    record_id=record_id,
+                    name=name,
+                    ok=got["ok"],
+                    steps=got["steps"],
+                    changes=got["changes"],
+                    would_start=got["would_start"],
+                    error=got["error"],
+                    log=got["log"],
+                )
+            )
+    finally:
+        ctx.rollback()
+        ctx.close()
+    return answers

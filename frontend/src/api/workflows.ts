@@ -207,6 +207,45 @@ export const workflowsApi = {
     return api.upload<TrialMany>('/workflows/try-many', form)
   },
 
+  /** Try it where the host runs workflows: ask the host for a trial (it runs on
+   * the host's runner, nothing is applied or kept), then poll it until it has
+   * finished. Each request is short; `signal` stops the wait and tells the host
+   * nobody is waiting any more. */
+  tryOnHost: async (
+    content: string,
+    recordIds: string[],
+    sample = 5,
+    scripts: Record<string, string> = {},
+    signal?: AbortSignal,
+    pollMs = TRIAL_POLL_MS,
+  ): Promise<TrialMany> => {
+    const started = await api.post<HostedTrial>('/workflows/trials', {
+      content,
+      record_ids: recordIds,
+      sample,
+      ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
+    })
+    const done = (t: HostedTrial) => TRIAL_FINISHED.includes(t.status)
+    if (!started.id || done(started))
+      return { trials: started.trials, sampled: started.sampled }
+    const id = encodeURIComponent(started.id)
+    for (;;) {
+      if (signal?.aborted) {
+        api.delete<void>(`/workflows/trials/${id}`).catch(() => undefined)
+        throw new DOMException('Cancelled', 'AbortError')
+      }
+      const now = await api.get<HostedTrial>(`/workflows/trials/${id}`)
+      if (done(now)) {
+        if (now.error) throw new Error(now.error)
+        return {
+          trials: [...started.trials, ...now.trials],
+          sampled: started.sampled,
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollMs))
+    }
+  },
+
   /** A step script (`run.script`) under `_civex/`; `content` is null when
    * there is no such file yet. */
   getScript: (path: string) =>
@@ -255,6 +294,21 @@ export const workflowsApi = {
     }
     return res.json()
   },
+}
+
+/** How often a hosted trial is asked after, and when it is over. */
+export const TRIAL_POLL_MS = 1000
+const TRIAL_FINISHED = ['completed', 'failed', 'cancelled']
+
+/** A trial the host runs on its runner (`POST /workflows/trials`). */
+export interface HostedTrial {
+  id: string
+  workflow: string
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled'
+  /** Why the trial as a whole failed (took too long, no runner free). */
+  error: string | null
+  trials: TrialOnRecord[]
+  sampled: boolean
 }
 
 /** One value a trial run would change. */

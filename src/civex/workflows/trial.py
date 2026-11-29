@@ -16,6 +16,7 @@ next clean-up to remove.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -98,6 +99,7 @@ def try_workflow(
     record_id: str,
     input_data: dict[str, dict[str, Any]] | None = None,
     scripts: dict[str, str] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> TrialResult:
     """Run `wf` on the record `record_id` and undo it, reporting what it did.
 
@@ -155,6 +157,7 @@ def try_workflow(
                     plugins,
                     initial_outputs=input_data or None,
                     default_timeout_seconds=ctx.config.workflows.step_timeout,
+                    should_stop=should_stop,
                 )
             except Exception as e:
                 steps = getattr(e, "step_executions", None) or []

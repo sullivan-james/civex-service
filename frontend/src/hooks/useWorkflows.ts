@@ -85,15 +85,27 @@ export function useWorkflowPreview(
   files: Record<string, File[]>,
   enabled: boolean,
   scripts: Record<string, string> = {},
+  onHost = false,
 ) {
   const fileKey = Object.entries(files).map(([k, list]) => [
     k,
     list.map((f) => `${f.name}:${f.size}:${f.lastModified}`),
   ])
   return useQuery({
-    queryKey: ['workflow-preview', content, recordIds, fileKey, scripts],
-    queryFn: () =>
-      workflowsApi.tryMany(content, recordIds, files, undefined, scripts),
+    queryKey: [
+      'workflow-preview',
+      content,
+      recordIds,
+      fileKey,
+      scripts,
+      onHost,
+    ],
+    // Where a host runs the workflows the trial runs there and is polled; a
+    // newer ask (or leaving) stops the wait and the host's trial.
+    queryFn: ({ signal }) =>
+      onHost
+        ? workflowsApi.tryOnHost(content, recordIds, undefined, scripts, signal)
+        : workflowsApi.tryMany(content, recordIds, files, undefined, scripts),
     enabled,
     placeholderData: keepPreviousData,
     retry: false,

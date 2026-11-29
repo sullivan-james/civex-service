@@ -25,6 +25,19 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   "failures by plugin" are "failures by step". Built-in steps are plain
   in-process calls with the run's `WorkflowContext`. A host that lists
   definitions no longer gets `script`/`script_file` per step.
+- **Try works where a host runs the workflows.** A host that makes the runs
+  (`Project.hosted_runs`) and also has `start_trial`, `get_trial` and
+  `cancel_trial` (`TriesWorkflows`) is asked for a trial instead of civex trying
+  the workflow in the server's own process, where a step that runs a program has
+  no runner. `POST /workflows/trials` takes what `/try-many` takes (the YAML and
+  scripts on screen, saved or not; the records, or the latest of the kind) and
+  answers at once (202) with the trial's id; `GET /workflows/trials/{id}` gives
+  its status and, per record, the steps, the changes it would make, `would_start`
+  and the log, and `DELETE` stops one nobody waits for. The Try panel starts a
+  trial and polls it, showing the result as it does on a machine. A host's
+  trial applies nothing, keeps no artifacts and is limited in time (the host's
+  rule). `host.try_for_host` is what a host's worker calls to run one. Try on a
+  machine is as before.
 
 - **One run page where a host makes the runs, and a record's runs read there
   too.** A host's runs (`Project.hosted_runs`) may now say what a run came to
