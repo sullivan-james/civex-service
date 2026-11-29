@@ -2654,17 +2654,25 @@ class SyncService:
                     pack_bytes = 0
                 else:
                     send_pack()
-            if flying:
-                pending_uploads = {f for _, f, _ in flying}
-                while pending_uploads:
-                    _done, pending_uploads = wait(pending_uploads, timeout=0.25)
+            # Each one is kept as it finishes, not when the last does: small
+            # files that are done are not held up by a big one still going.
+            while flying:
+                done = [e for e in flying if e[1].done()]
+                for entry in done:
+                    flying.remove(entry)
+                    try:
+                        keep(entry[0], entry[1].result())
+                    except BaseException as e:
+                        error = error or e
+                if done:
+                    record()
+                if flying:
+                    wait(
+                        [e[1] for e in flying],
+                        timeout=0.25,
+                        return_when=FIRST_COMPLETED,
+                    )
                     say()  # bytes move while the small files go
-            for shas, fut, _big in flying:
-                try:
-                    keep(shas, fut.result())
-                except BaseException as e:
-                    error = error or e
-            flying.clear()
             failed.clear()
             inflight = 0  # the group is settled (or failed): nothing in flight
             record()
