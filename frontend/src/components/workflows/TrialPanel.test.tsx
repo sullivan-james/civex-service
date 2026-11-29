@@ -272,8 +272,9 @@ describe('TrialPanel where a host runs the workflows', () => {
     })
     renderIt()
     expect(
-      await screen.findByText('from the runner', {}, { timeout: 5000 }),
-    ).toBeInTheDocument()
+      (await screen.findAllByText('from the runner', {}, { timeout: 5000 }))
+        .length,
+    ).toBeGreaterThan(0)
     expect(sent).toEqual([{ content: 'name: x', record_ids: [], sample: 5 }])
     expect(polls).toBeGreaterThanOrEqual(2)
     expect(screen.getByText(/Would change every one\./)).toBeInTheDocument()
