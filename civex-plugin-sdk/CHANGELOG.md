@@ -14,6 +14,9 @@ fixes that change neither. A change to the wire protocol itself also bumps
 
 ## Unreleased
 
+- A step writes to the folder its request names (`context.out`), so a request
+  split into groups keeps each group's outputs apart.
+
 - `Record.context` and `Record.lookup`: the fields of records above the record
   and the files its `lookup:` fetched, for a step that declares them.
 
