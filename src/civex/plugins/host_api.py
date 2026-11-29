@@ -32,7 +32,7 @@ from civex_plugin_sdk.protocol import decode_binary, encode_binary
 
 from civex.domain.exceptions import CapabilityDeniedError, PluginExecutionError
 from civex.domain.permissions import DELETE, MANAGE_FILES, READ, WRITE_RECORDS
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 
 #: The permission actions a plugin may be granted. Changing the project's
 #: structure or its members is not something a workflow step does.

@@ -3,17 +3,16 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from civex_plugin_sdk import Ctx
-from civex_plugin_sdk import Plugin as PluginBase
-from civex_plugin_sdk.plugin_base import IOSpec
+from civex.workflows.builtins.base import BuiltinStep, IOSpec
+from civex.workflows.workflow_context import WorkflowContext
 from pydantic import BaseModel, ConfigDict, Field
 
-from civex.plugins.hints import advanced, hint, says
+from civex.workflows.builtins.hints import advanced, hint, says
 
 log = logging.getLogger(__name__)
 
 
-class Plugin(PluginBase):
+class Step(BuiltinStep):
     id = "civex.set_fields@1"
     name = "Set fields on this record"
     description = (
@@ -57,7 +56,7 @@ class Plugin(PluginBase):
         )
 
     def invoke(
-        self, inputs: dict[str, Any], config: Config, ctx: Ctx
+        self, inputs: dict[str, Any], config: Config, ctx: WorkflowContext
     ) -> dict[str, Any]:
         changes: dict[str, Any] = dict(config.fields)
         # Values from earlier steps: empty ones are left alone, so a missing
@@ -71,7 +70,7 @@ class Plugin(PluginBase):
             changes[config.field] = inputs["value"]
         # Only these fields change; the others are read as they are now, not as
         # they were when the workflow started.
-        record_id = ctx.get_context_record()["id"]
+        record_id = str(ctx.get_context_record().id)
         log.info(
             "Setting %d field(s) on record %s: %s",
             len(changes),

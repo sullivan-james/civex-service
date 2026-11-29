@@ -20,9 +20,11 @@ import logging
 import re
 from typing import Any
 
-from civex_plugin_sdk import Ctx, RpcError
+from civex.domain.exceptions import CivexError
+from civex.workflows.builtins._host import context_dataset_name, schema_dict
+from civex.workflows.workflow_context import WorkflowContext
 
-from civex.plugins.builtins._refusals import GONE, refused
+from civex.workflows.builtins._refusals import GONE, refused
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +52,7 @@ def _with_file(current: Any, ref: dict[str, Any]) -> list[Any]:
 
 
 def save_files(
-    ctx: Ctx,
+    ctx: WorkflowContext,
     files: list[dict[str, Any]],
     *,
     schema_name: str,
@@ -61,8 +63,8 @@ def save_files(
     pattern: str,
     key_field: str,
 ) -> dict[str, Any]:
-    dataset_name = dataset or ctx.get_context_dataset()["name"]
-    parent_id = parent_record_id or ctx.get_context_record()["id"]
+    dataset_name = dataset or context_dataset_name(ctx)
+    parent_id = parent_record_id or str(ctx.get_context_record().id)
 
     pat = None
     if pattern:
@@ -93,7 +95,7 @@ def save_files(
     field_type = next(
         (
             f["dtype"]
-            for f in ctx.get_schema(schema_name)["fields"]
+            for f in schema_dict(ctx, schema_name)["fields"]
             if f["name"] == file_field
         ),
         None,
@@ -130,8 +132,8 @@ def save_files(
         try:
             child = ctx.create_record(
                 dataset_name, schema_name, data, context_record_id=parent_id
-            )
-        except RpcError as e:
+            ).to_dict()
+        except CivexError as e:
             if not refused(e):
                 raise
             log.warning("  x cannot create %s from '%s': %s", schema_name, name, e)
@@ -167,13 +169,16 @@ def save_files(
             )
             continue
 
-        existing = ctx.find_records(
-            dataset_name,
-            schema_name=schema_name,
-            parent_record_id=parent_id,
-            filters=[f"{key_field}={key_value}"],
-            limit=1,
-        )
+        existing = [
+            r.to_dict()
+            for r in ctx.find_records(
+                dataset_name,
+                schema_name=schema_name,
+                parent_record_id=parent_id,
+                filters=[f"{key_field}={key_value}"],
+                limit=1,
+            )
+        ]
         if not existing:
             created += create(ref, key_value)
             continue
@@ -189,12 +194,12 @@ def save_files(
             value: Any = ref
             if as_list:
                 value = _with_file(child["data"].get(file_field), ref)
-            after = ctx.patch_record(child["id"], {file_field: value})
+            after = ctx.patch_record(child["id"], {file_field: value}).to_dict()
             if after.get("updated_at") == child.get("updated_at"):
                 unchanged += 1
             else:
                 updated += 1
-        except RpcError as e:
+        except CivexError as e:
             # A schema restriction violation, or the matched record being
             # deleted concurrently, reports this one file rather than aborting
             # the whole job.

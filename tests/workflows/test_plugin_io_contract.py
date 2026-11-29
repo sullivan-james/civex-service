@@ -19,7 +19,7 @@ import yaml
 from pydantic import BaseModel
 
 from civex.domain.exceptions import PluginContractError
-from civex.plugins.base import PluginTier, StepResult, WorkflowContext
+from civex.workflows.workflow_context import PluginTier, StepResult, WorkflowContext
 from civex.plugins.registry import (
     PluginRegistration,
     all_plugins,

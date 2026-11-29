@@ -1,4 +1,4 @@
-import type { PluginInfo } from '../../../api/plugins'
+import type { StepInfo } from '../../../api/steps'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
 import { displayLabel } from '../../../utils/naming'
 import { describePattern } from '../../../utils/patternFromExample'
@@ -66,7 +66,7 @@ export function StepSays({
   index: number
   steps: DraftStep[]
   inputs: DraftInput[]
-  plugins: PluginInfo[]
+  plugins: StepInfo[]
   ctx: SettingContext
 }) {
   const plugin = plugins.find((p) => p.id === step.plugin)

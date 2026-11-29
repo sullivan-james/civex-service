@@ -239,7 +239,7 @@ def test_offline_location_tells_unplugged_from_missing(
 def test_workflows_see_a_files_identity_not_where_it_is_stored(
     ctx: AppContext, docs, make_record
 ) -> None:
-    from civex.plugins.base import WorkflowContext
+    from civex.workflows.workflow_context import WorkflowContext
 
     ref = ctx.file_svc.store_bytes(b"scan", "scan.png")
     record = _record(ctx, make_record, scan=ref.to_dict(), extras=[ref.to_dict()])

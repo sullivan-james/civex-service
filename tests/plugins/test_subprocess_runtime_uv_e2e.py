@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from civex.plugins.base import PluginTier
+from civex.workflows.workflow_context import PluginTier
 from civex.plugins.registry import discover_user_plugins, get_plugin
 
 pytestmark = pytest.mark.skipif(

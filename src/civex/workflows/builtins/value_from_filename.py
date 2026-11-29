@@ -3,16 +3,15 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from civex_plugin_sdk.plugin_base import IOSpec
+from civex.workflows.builtins.base import BuiltinStep, IOSpec
+from civex.workflows.workflow_context import WorkflowContext
 from pydantic import BaseModel, ConfigDict, Field
 
 from civex.domain import filename_extract
-from civex_plugin_sdk import Ctx
-from civex_plugin_sdk import Plugin as PluginBase
-from civex.plugins.hints import choices, hint, says
+from civex.workflows.builtins.hints import choices, hint, says
 
 
-class Plugin(PluginBase):
+class Step(BuiltinStep):
     id = "civex.value_from_filename@1"
     name = "Value from the file name"
     description = (
@@ -85,9 +84,9 @@ class Plugin(PluginBase):
         )
 
     def invoke(
-        self, inputs: dict[str, Any], config: Config, ctx: Ctx
+        self, inputs: dict[str, Any], config: Config, ctx: WorkflowContext
     ) -> dict[str, Any]:
-        raw_value = ctx.get_context_record()["data"].get(config.field)
+        raw_value = ctx.get_context_record().data.get(config.field)
         if raw_value is None:
             raise ValueError(f"Field '{config.field}' not found on record")
 

@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from civex_plugin_sdk.io_convert import to_invoke_form
+from civex.workflows.io_convert import to_invoke_form
 
 from civex.domain import permissions
 from civex.domain.exceptions import (
@@ -48,10 +48,10 @@ from civex.domain.table_import import (
     derive_key,
     infer_dtype,
 )
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.plugins.registry import get_plugin
-from civex.plugins.builtins.table import detect_delimiter
-from civex.plugins.runtime import new_run_dir, runs_folder
+from civex.workflows.builtins.table import detect_delimiter
+from civex.workflows.run_folder import new_run_dir, runs_folder
 
 if TYPE_CHECKING:
     from civex.context import AppContext

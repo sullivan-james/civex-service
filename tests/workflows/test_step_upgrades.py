@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.plugins.registry import all_plugins
 from civex.workflows import executor
 from civex.workflows.contract_validation import validate_workflow_contracts
@@ -861,7 +861,7 @@ steps:
 
 
 def test_a_non_builtin_plugin_cannot_name_its_way_to_reading_a_folder() -> None:
-    from civex.plugins.base import PluginTier
+    from civex.workflows.workflow_context import PluginTier
     from civex.plugins.launchers import Launcher
     from civex.plugins.registry import _registration
     from civex_plugin_sdk.protocol import DescribeResult

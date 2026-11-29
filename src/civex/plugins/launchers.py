@@ -10,33 +10,28 @@ WASM) is one class here.
 - `CommandLauncher`: any command speaking the protocol on stdin/stdout, in
   the same sandbox (what `UvLauncher` is, with uv's command line).
 - `DockerLauncher`: an image, one container per request (`docker run -i`).
-- `InProcessLauncher`: a built-in `Plugin` class, served by the SDK's own
-  `serve_loop` on a thread in this process over in-memory frame streams.
 """
 
 from __future__ import annotations
 
 import hashlib
 import logging
-import queue
 import shutil
 import subprocess
 import tempfile
-import threading
 import uuid
-from collections.abc import Callable, Hashable, Iterator
+from collections.abc import Callable, Hashable
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO, cast
 
 from civex_plugin_sdk.io import FrameReader, FrameWriter
 from civex_plugin_sdk.protocol import DescribeResult
-from civex_plugin_sdk.serve import serve_loop
 
-from civex.plugins.base import PluginTier
+from civex.workflows.workflow_context import PluginTier
 from civex.plugins.runtime import Connection, Launcher
 
 if TYPE_CHECKING:
-    from civex_plugin_sdk.plugin import Plugin
+    pass
 
 log = logging.getLogger(__name__)
 
@@ -238,105 +233,3 @@ class DockerLauncher(Launcher):
         return ProcessConnection(
             proc, scratch_dir, kill=lambda: cr._kill_container(proc, name)
         )
-
-
-# -- a thread in this process ----------------------------------------------------
-
-_END = object()
-
-
-class _Channel:
-    """One direction of an in-memory frame stream: lines in a queue, ending
-    when `end()` is called."""
-
-    def __init__(self) -> None:
-        self._q: queue.Queue = queue.Queue()
-
-    def write(self, line: str) -> None:
-        self._q.put(line)
-
-    def end(self) -> None:
-        self._q.put(_END)
-
-    def lines(self) -> Iterator[str]:
-        while True:
-            line = self._q.get()
-            if line is _END:
-                return
-            yield line
-
-
-class InProcessConnection(Connection):
-    """The SDK's `serve_loop` for a `Plugin` class, on a thread of its own,
-    over two in-memory streams. Frames are still JSON text, so a built-in
-    sees exactly what a plugin in a process would. It can't be stopped (a
-    thread can't be killed): `stop()` only ends the host's side, and the
-    thread finishes when it next asks the host for something or returns."""
-
-    def __init__(self, plugin_cls: type[Plugin]) -> None:
-        self.scratch_dir = None  # everything inline, as built-ins always were
-        self._to_plugin = _Channel()
-        self._to_host = _Channel()
-        self.writer = FrameWriter(self._to_plugin.write)
-        self.reader = FrameReader(self._to_host.lines())
-        self._failure: BaseException | None = None
-        self._thread = threading.Thread(
-            target=self._serve,
-            args=(plugin_cls,),
-            name=f"civex-plugin-{plugin_cls.id}",
-            daemon=True,
-        )
-        self._thread.start()
-
-    def _serve(self, plugin_cls: type[Plugin]) -> None:
-        try:
-            serve_loop(
-                plugin_cls,
-                FrameReader(self._to_plugin.lines()),
-                FrameWriter(self._to_host.write),
-                scratch_dir=None,
-            )
-        except BaseException as e:  # noqa: BLE001 -- reported as death_message
-            self._failure = e
-        finally:
-            self._to_host.end()
-
-    def alive(self) -> bool:
-        return self._thread.is_alive()
-
-    def stop(self) -> None:
-        self._to_plugin.end()
-        self._to_host.end()
-
-    def close(self) -> None:
-        self._to_plugin.end()
-        self._thread.join(timeout=2.0)
-
-    def death_message(self) -> str:
-        if self._failure is not None:
-            return f"built-in plugin stopped: {self._failure!r}"
-        return "built-in plugin stopped without a response"
-
-
-class InProcessLauncher(Launcher):
-    """A built-in: trusted code that ships with civex, run in this process
-    through the same protocol, host functions and checks as any plugin. It
-    isn't stopped by a step's timeout (a thread can't be killed), as
-    built-ins never were."""
-
-    tier = PluginTier.BUILTIN
-    bounded = False
-
-    def __init__(self, plugin_cls: type[Plugin]) -> None:
-        self.plugin_cls = plugin_cls
-
-    @property
-    def key(self) -> Hashable:
-        return ("builtin", self.plugin_cls.__module__, self.plugin_cls.__qualname__)
-
-    @property
-    def label(self) -> str:
-        return self.plugin_cls.id
-
-    def start(self, mode: str, run_dir: Path | None = None) -> Connection:
-        return InProcessConnection(self.plugin_cls)

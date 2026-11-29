@@ -11,9 +11,8 @@ import pytest
 from civex.domain import permissions as p
 from civex.domain.exceptions import PluginExecutionError
 from civex.domain.permissions import Permissions
-from civex.plugins.base import WorkflowContext
-from civex.workflows import executor
-from civex.workflows.definition import StepRun, WorkflowDef
+from civex.workflows.workflow_context import WorkflowContext
+from civex.workflows.definition import StepRun
 from civex.workflows.step_contract import preview_step
 from civex.workflows.step_runner import LocalStepRunner
 

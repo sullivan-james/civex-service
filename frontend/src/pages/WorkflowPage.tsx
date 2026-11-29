@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { usePlugins } from '../hooks/usePlugins'
+import { useSteps } from '../hooks/useSteps'
 import { useLibrary, useLibraryItem, useRemoteStatus } from '../hooks/useRemote'
 import {
   useDeleteWorkflow,
@@ -54,7 +54,7 @@ export default function WorkflowPage() {
   const inLibrary = workflowsInLibrary(useFeatures())
   const sharing = !inLibrary && !!status && (status.serving || !!status.remote)
   const { data: library = [] } = useLibrary()
-  const { data: plugins = [] } = usePlugins()
+  const { data: plugins = [] } = useSteps()
   const deleteWf = useDeleteWorkflow()
   const setEnabled = useSetWorkflowEnabled()
   const { data: detail } = useWorkflow(tab === 'try' ? stem : '')

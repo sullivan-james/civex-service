@@ -9,7 +9,7 @@ import {
   summarizeRun,
 } from './runNarrative'
 import type { StepExecution, WorkflowJob } from '../api/workflows'
-import type { PluginInfo } from '../api/plugins'
+import type { StepInfo } from '../api/steps'
 
 function makeJob(overrides: Partial<WorkflowJob> = {}): WorkflowJob {
   return {
@@ -254,7 +254,7 @@ describe('explainFailure', () => {
 
 describe('pluginDisplayName', () => {
   it('resolves a display name from the plugin list', () => {
-    const plugins: PluginInfo[] = [
+    const plugins: StepInfo[] = [
       {
         id: 'civex.parse_table',
         name: 'Parse Table',

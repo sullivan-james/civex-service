@@ -26,20 +26,16 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 import shutil
-import sys
-import tempfile
 import threading
-import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Hashable, Iterator
 from pathlib import Path
 from typing import Any
 
 from civex_plugin_sdk.io import FrameReader, FrameWriter
-from civex_plugin_sdk.io_convert import convert_outputs
-from civex_plugin_sdk.plugin_base import IOSpec
+from civex.workflows.io_convert import convert_outputs
+from civex.workflows.builtins.base import IOSpec
 from civex_plugin_sdk.protocol import (
     PROTOCOL_VERSION,
     DescribeRequest,
@@ -58,7 +54,8 @@ from civex_plugin_sdk.protocol import (
 from civex.domain.dtos import ErrorEnvelope
 from civex.domain.exceptions import PluginExecutionError, PluginTimeoutError
 from civex.plugins import host_api, workers
-from civex.plugins.base import PluginTier, StepResult, WorkflowContext
+from civex.workflows.run_folder import new_run_dir, runs_folder, STALE_RUN_SECONDS  # noqa: F401
+from civex.workflows.workflow_context import PluginTier, StepResult, WorkflowContext
 
 #: Where a plugin's own output goes: its print()s and its stderr, one log
 #: line each, into whatever log the run is captured in.
@@ -68,41 +65,6 @@ plugin_output = logging.getLogger("civex.plugins.output")
 #: own. A newer one only adds what a plugin *may* send (2: `progress`), so a
 #: plugin built on an older SDK still runs.
 PROTOCOL_MIN = 1
-
-
-def runs_folder() -> Path:
-    """Where run folders are made: `CIVEX_RUNS_DIR`, else civex's folder in
-    the user's cache (on disk: files a plugin asks for can be large, and
-    `/tmp` is often memory), never the project."""
-    if override := os.environ.get("CIVEX_RUNS_DIR"):
-        return Path(override)
-    if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Caches"
-    else:
-        base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    return base / "civex" / "runs"
-
-
-#: A run folder left by a process that died is removed by the next one made
-#: after this long.
-STALE_RUN_SECONDS = 24 * 3600
-
-
-def new_run_dir() -> Path:
-    """A new, empty run folder (`runs_folder`). Folders left there by a
-    process that crashed are removed once a day old."""
-    root = runs_folder()
-    root.mkdir(parents=True, exist_ok=True)
-    cutoff = time.time() - STALE_RUN_SECONDS
-    for old in root.iterdir():
-        try:
-            if old.stat().st_mtime < cutoff:
-                shutil.rmtree(old, ignore_errors=True)
-        except OSError:
-            pass
-    return Path(tempfile.mkdtemp(prefix="run-", dir=root))
 
 
 class Connection(ABC):

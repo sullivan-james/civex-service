@@ -11,7 +11,7 @@ from pathlib import Path
 
 from civex_plugin_sdk.plugin_base import IO_TYPES
 
-from civex.plugins.base import PluginTier, StepResult
+from civex.workflows.workflow_context import PluginTier, StepResult
 from civex.plugins.registry import all_plugins, discover_user_plugins, get_plugin
 
 # Declared step-wiring contract per built-in (CIVEX-141), as
@@ -123,8 +123,7 @@ def test_builtin_invoke_returns_step_result_wrapping_outputs():
     ref = {"sha256": "s" * 64, "filename": "f.txt", "size": 1}
 
     class _FakeRecord:
-        def to_dict(self) -> dict:
-            return {"id": "r1", "data": {"anything": [ref]}}
+        data = {"anything": [ref]}
 
     class _FakeCtx:
         def get_context_record(self) -> _FakeRecord:

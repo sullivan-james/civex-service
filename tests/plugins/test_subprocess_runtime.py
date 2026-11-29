@@ -100,7 +100,7 @@ def _dto_now() -> datetime:
 
 
 class _FakeWorkflowContext:
-    """Stands in for civex.plugins.base.WorkflowContext -- same method
+    """Stands in for civex.workflows.workflow_context.WorkflowContext -- same method
     surface, canned DTO responses, so dispatcher tests don't need a real
     AppContext/DB."""
 
@@ -429,7 +429,7 @@ def test_kill_process_group_terminates_child(tmp_path: Path) -> None:
 def test_dispatcher_against_real_workflow_context(
     ctx, make_collection, make_schema, make_record
 ) -> None:
-    from civex.plugins.base import WorkflowContext
+    from civex.workflows.workflow_context import WorkflowContext
 
     dataset = make_collection("study")
     make_schema("subject", fields=[("name", "string")])

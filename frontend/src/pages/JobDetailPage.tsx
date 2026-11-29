@@ -9,7 +9,7 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import RunArtifacts from '../components/jobs/RunArtifacts'
 import { useCollection } from '../hooks/useCollections'
-import { usePlugins } from '../hooks/usePlugins'
+import { useSteps } from '../hooks/useSteps'
 import { useRecord } from '../hooks/useRecords'
 import { runProblems } from '../utils/runNarrative'
 import { recordTrail } from '../utils/recordTrail'
@@ -51,7 +51,7 @@ export default function JobDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { data: job, isLoading, error } = useJob(id ?? '')
-  const { data: plugins } = usePlugins()
+  const { data: plugins } = useSteps()
   const rerun = useRerunJob()
   const cancel = useCancelJob()
   const { data: workflows } = useWorkflows()

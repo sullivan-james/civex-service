@@ -1,4 +1,4 @@
-import type { PluginInfo } from '../../../api/plugins'
+import type { StepInfo } from '../../../api/steps'
 import type { Schema } from '../../../api/schemas'
 import type { Collection } from '../../../api/collections'
 import {
@@ -26,7 +26,7 @@ import { StepCard } from './StepCard'
 interface Props {
   draft: WorkflowDraft
   onChange: (draft: WorkflowDraft) => void
-  plugins: PluginInfo[]
+  plugins: StepInfo[]
   schemas: Schema[]
   collections: Collection[]
   /** What the server said is wrong, by step id ('' for the workflow). */
@@ -57,7 +57,7 @@ function wireFrom(
   steps: DraftStep[],
   start: number,
   draft: WorkflowDraft,
-  plugins: PluginInfo[],
+  plugins: StepInfo[],
 ): DraftStep[] {
   const out = [...steps]
   for (let i = start; i < out.length; i++) {

@@ -6,7 +6,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.plugins.registry import get_plugin
 
 

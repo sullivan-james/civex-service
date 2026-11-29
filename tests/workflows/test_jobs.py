@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from civex.domain.exceptions import PluginExecutionError, WorkflowValidationError
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.services.workflow_service import WorkflowService
 from civex.workflows import executor
 from civex.workflows.definition import (

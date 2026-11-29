@@ -10,7 +10,7 @@ import {
   useWorkflow,
   useWorkflows,
 } from '../hooks/useWorkflows'
-import { usePlugins } from '../hooks/usePlugins'
+import { useSteps } from '../hooks/useSteps'
 import { useSchemas } from '../hooks/useSchemas'
 import { useCollections } from '../hooks/useCollections'
 import { useCloseOrBack } from '../hooks/useCloseOrBack'
@@ -49,7 +49,7 @@ import {
 } from '../utils/workflowModel'
 import { WORKFLOW_TEMPLATES } from '../utils/workflowTemplates'
 import { missingSettings } from '../utils/pluginSettings'
-import type { PluginInfo } from '../api/plugins'
+import type { StepInfo } from '../api/steps'
 import type { WorkflowInput } from '../api/workflows'
 import { ApiError } from '../api/client'
 import { useTheme } from '../hooks/useTheme'
@@ -58,7 +58,7 @@ type Mode = 'builder' | 'yaml'
 
 /** What is still to choose before it can be saved, counted the way the
  * builder marks it. */
-function unfinished(draft: WorkflowDraft, plugins: PluginInfo[]): number {
+function unfinished(draft: WorkflowDraft, plugins: StepInfo[]): number {
   let n = draft.name.trim() ? 0 : 1
   if (!draft.schema) n++
   for (const step of draft.steps) {
@@ -94,7 +94,7 @@ function YamlEditor({
 }: {
   content: string
   onChange: (value: string) => void
-  plugins: PluginInfo[]
+  plugins: StepInfo[]
   names: ProjectNames
   viewRef: React.RefObject<EditorView | null>
 }) {
@@ -254,7 +254,7 @@ export default function WorkflowEditorPage({
   const viewRef = useRef<EditorView | null>(null)
   const closeOrBack = useCloseOrBack('/workflows')
 
-  const { data: plugins = [] } = usePlugins()
+  const { data: plugins = [] } = useSteps()
   const { data: schemas = [] } = useSchemas()
   const { data: collections = [] } = useCollections()
   const names = useMemo<ProjectNames>(

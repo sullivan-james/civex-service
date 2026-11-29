@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from civex.domain.exceptions import PluginExecutionError
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows import executor, step_cli
 from civex.workflows.definition import StepRun, WorkflowDef
 from civex.workflows.step_contract import parse_response, preview_step

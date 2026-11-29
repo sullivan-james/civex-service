@@ -11,7 +11,7 @@ import pytest
 
 from civex.domain.exceptions import NotAllowedError, ValidationError
 from civex.domain.library import SCRIPT, WORKFLOW, name_problem
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.project import Project
 from civex.testing.peers import connect, device
 from civex.workflows.definition import StepRun

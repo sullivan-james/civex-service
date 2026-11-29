@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import Any
 
 from civex.domain.exceptions import PluginExecutionError, PluginTimeoutError
+from civex.processes import new_group_kwargs, no_window_kwargs, terminate_tree  # noqa: F401
+from civex.workflows.run_folder import kill_process_group
 from civex.workflows.step_files import is_safe_output
 
 _ERR_TAIL = 2000
@@ -62,7 +64,6 @@ def _exec(
     costs disk (bounded by the scratch limit and its timeout), not RAM.
     `log_only`: stdout and stderr are one stream, the step's log (a shell step
     answers with nothing else); the last part of it is returned as stderr."""
-    from civex.processes import new_group_kwargs
 
     with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
         err_out = out_f if log_only else err_f  # one stream for both, or two
@@ -109,10 +110,8 @@ def _exec(
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
-    from civex.plugins.subprocess_runtime import _kill_process_group
-
     proc._civex_timed_out = True  # type: ignore[attr-defined]
-    _kill_process_group(proc)
+    kill_process_group(proc)
 
 
 def _answer(stdout: str, stderr: str, label: str) -> dict[str, Any]:

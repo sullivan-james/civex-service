@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from civex.config import StoreConfig, VolumeConfig
 from civex.db.migrate import ensure_schema_current
-from civex.db.models import Dataset, FileReference, Record, Schema, StoredObject
+from civex.db.models import Dataset, FileReference, Record, Schema
 from civex.domain.filters import SortKey
 from civex.domain.query import ResolvedQuery
 from civex.repositories.local.file_ref_repo import LocalFileReferenceRepository

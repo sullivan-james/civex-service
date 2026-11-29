@@ -18,7 +18,7 @@ from civex.workflows import step_cli
 from civex.workflows.definition import _PLACEHOLDER, MAX_CHILDREN
 
 if TYPE_CHECKING:
-    from civex.plugins.base import WorkflowContext
+    from civex.workflows.workflow_context import WorkflowContext
     from civex.workflows.definition import Lookup, StepRun
 
 _MAX_DEPTH = 12

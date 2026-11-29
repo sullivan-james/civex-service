@@ -1,26 +1,23 @@
 from __future__ import annotations
 
 import hashlib
-import importlib
 import json
 import logging
 import os
-import pkgutil
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from civex_plugin_sdk.plugin import Plugin
-from civex_plugin_sdk.plugin_base import IOSpec
-from civex_plugin_sdk.serve import describe_result
 from civex_plugin_sdk.protocol import DescribeResult
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from civex.plugins import runtime
-from civex.plugins.base import PluginTier, StepResult, WorkflowContext
-from civex.plugins.launchers import InProcessLauncher, Launcher, UvLauncher
+from civex.workflows.builtins import BUILTINS, run_builtin
+from civex.workflows.builtins.base import BuiltinStep, IOSpec
+from civex.workflows.workflow_context import PluginTier, StepResult, WorkflowContext
+from civex.plugins.launchers import Launcher, UvLauncher
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +97,14 @@ class _PassthroughConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+def _specs(declared: Any) -> list[IOSpec] | None:
+    """A plugin's declared inputs/outputs (as its `describe` sent them) as
+    civex's own IOSpec; None stays None (no contract declared)."""
+    if declared is None:
+        return None
+    return [IOSpec(s.name, s.type, s.required, s.description) for s in declared]
+
+
 def _registration(launcher: Launcher, describe_result: Any) -> PluginRegistration:
     """One plugin of any tier, behind one `invoke()`: `runtime.run` with its
     launcher. `describe_result` was obtained once (at discovery, or read off
@@ -124,9 +129,7 @@ def _registration(launcher: Launcher, describe_result: Any) -> PluginRegistratio
             describe_result.id,
             ", ".join(unknown),
         )
-    input_specs = (
-        None if describe_result.inputs is None else list(describe_result.inputs)
-    )
+    input_specs = _specs(describe_result.inputs)
 
     def invoke(
         inputs: dict[str, Any], config: Any, ctx: WorkflowContext, timeout: float
@@ -152,9 +155,7 @@ def _registration(launcher: Launcher, describe_result: Any) -> PluginRegistratio
         capabilities=capabilities,
         description=describe_result.description,
         inputs=input_specs,
-        outputs=(
-            None if describe_result.outputs is None else list(describe_result.outputs)
-        ),
+        outputs=_specs(describe_result.outputs),
         config_model=_PassthroughConfig,
         module_name=launcher.label,
         invoke=invoke,
@@ -168,31 +169,25 @@ def _registration_for_subprocess(
     return _registration(UvLauncher(plugin_path), describe_result)
 
 
-def register_plugin(plugin_cls: type[Plugin]) -> None:
-    """Register a built-in: run in this process through the protocol like
-    any plugin (`InProcessLauncher`), described from its own declarations
-    without starting it."""
-    if not hasattr(plugin_cls, "id") or not plugin_cls.id:
-        raise ValueError(f"Plugin {plugin_cls.__name__} must define an id")
-    if plugin_cls.id in REGISTRY:
-        return
-    REGISTRY[plugin_cls.id] = _registration(
-        InProcessLauncher(plugin_cls), describe_result(plugin_cls)
+def _builtin_registration(step: BuiltinStep) -> PluginRegistration:
+    def invoke(
+        inputs: dict[str, Any], config: Any, ctx: WorkflowContext, timeout: float
+    ) -> StepResult:
+        return StepResult(outputs=run_builtin(step, inputs, config, ctx))
+
+    return PluginRegistration(
+        id=step.id,
+        name=step.name,
+        category=step.category,
+        tier=PluginTier.BUILTIN,
+        capabilities=list(step.capabilities),
+        description=step.description,
+        inputs=None if step.inputs is None else list(step.inputs),
+        outputs=None if step.outputs is None else list(step.outputs),
+        config_model=step.Config,
+        module_name=type(step).__module__,
+        invoke=invoke,
     )
-
-
-def discover_plugins(package) -> None:
-    """Scan a package recursively and register any module that defines a Plugin class."""
-    package_path = Path(package.__file__).parent
-    for _, module_name, is_pkg in pkgutil.walk_packages(
-        path=[str(package_path)],
-        prefix=f"{package.__name__}.",
-    ):
-        if module_name.endswith(".__init__"):
-            continue
-        module = importlib.import_module(module_name)
-        if hasattr(module, "Plugin"):
-            register_plugin(module.Plugin)
 
 
 def discover_user_plugins(plugins_dir: Path) -> None:
@@ -399,7 +394,5 @@ def unregister_plugin(plugin_id: str) -> None:
         _SUBPROCESS_DESCRIBED.pop(path, None)
 
 
-# Auto-register built-ins on import.
-from civex.plugins import builtins as _builtins_pkg  # noqa: E402
-
-discover_plugins(_builtins_pkg)
+for _step in BUILTINS.values():
+    REGISTRY[_step.id] = _builtin_registration(_step)

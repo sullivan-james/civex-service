@@ -44,7 +44,8 @@ src/civex/
     protocols.py # Protocol interfaces
     local/       # SQLAlchemy implementations; s3/ for the bucket store
   db/            # models.py (SQLAlchemy 2.0 ORM), engine/session, migrations
-  plugins/       # runtime, launchers, host_api, registry, builtins/
+  plugins/       # runtime, launchers, host_api, registry (custom plugins)
+  workflows/builtins/  # civex's own steps: plain `invoke(inputs, config, ctx: WorkflowContext)`; `BUILTINS` is the fixed mapping
   workflows/     # definition.py (YAML models), executor.py (Kahn's topological sort)
   server/        # FastAPI app factory, routers/ (one per resource)
   testing/       # shipped test harness (Projects, sync peers, scenarios, FakeS3); no pytest import
@@ -204,7 +205,7 @@ A `formula` field is **worked out when read, never stored**: nothing in `records
 
 - `executor.run()` commits nothing; both drains run it inside `AppContext.all_or_nothing()` and commit once, so a failed run keeps none of its writes.
 - **What a plugin may ask of civex is one table**, `plugins/host_api.HOST_API`; a new host function is an entry there plus the SDK `Ctx` method (`test_host_api` holds the docs table to it).
-- Every plugin, built-in or not, runs over the SDK wire protocol; a tier is only a `Launcher`. Built-ins get an SDK `Ctx`, never a `WorkflowContext`. Custom plugins live in `_civex/plugins/*.py`, define `class Plugin(civex_plugin_sdk.Plugin)`, and declare their contract in the PEP 723 header (`[tool.civex]`).
+- Built-in steps (`workflows/builtins/`) are plain in-process calls that get the run's `WorkflowContext` (`BUILTINS`, run by `run_builtin`); a custom plugin runs over the SDK wire protocol, a tier being only a `Launcher`. Custom plugins live in `_civex/plugins/*.py`, define `class Plugin(civex_plugin_sdk.Plugin)`, and declare their contract in the PEP 723 header (`[tool.civex]`).
 - Files go by path in one run folder outside the project; `host_api.inside_run` refuses paths outside it.
 - Triggers: `trigger_for_record()`. On create, `record_updated` fires only with non-null fields in `changed_fields`. `changed` is computed from stored values, never the response form (derived `resolved_filename` once made a file-watching workflow re-trigger itself on every save).
 - Manual inputs: `initial_outputs["__input__"]`. A Files step set to `source: run` is asked for by its step id: the executor fills its optional `provided` input from `__input__.<step id>` (uploaded `FileRef`s, or `{folder, glob, subfolders}` read by the step through the explicit-only `store_folder` host function, gated by `features.SERVER_PATH_IMPORT`, off on a hub). `workflows.definition.run_inputs(wf)` is what a run asks for.
@@ -215,7 +216,7 @@ A `formula` field is **worked out when read, never stored**: nothing in `records
 - `civex.save_records` (files) refuses to guess: clashing keys are skipped and listed as `ambiguous`.
 - `utils/runNarrative.runProblems` (frontend) is the one rule for "finished with problems"; a new plugin output meaning "left something undone" belongs there.
 
-Built-in steps (`plugins/builtins/`, auto-discovered), in the app's three groups: Bring in: `civex.files@1`, `civex.table@1`; Work out: `civex.value_from_filename@1`; Save: `civex.save_records@1`, `civex.set_fields@1`.
+Built-in steps (`workflows/builtins/`, listed in `BUILTINS`; `GET /steps`), in the app's three groups: Bring in: `civex.files@1`, `civex.table@1`; Work out: `civex.value_from_filename@1`; Save: `civex.save_records@1`, `civex.set_fields@1`.
 
 ## Frontend
 
@@ -241,7 +242,7 @@ React + TypeScript (Vite), React Router, TanStack Query v5. `api/` typed fetch w
 | Add a CLI command | `src/civex/cli/<group>.py` + register in `src/civex/main.py` |
 | Add business logic | `src/civex/services/<name>_service.py` |
 | Add a DB table | `src/civex/db/models.py` + `repositories/protocols.py` + `repositories/local/` + a migration |
-| Add a built-in plugin | `src/civex/plugins/builtins/<name>.py` + `docs/_prose/plugins/<slug>.md` |
+| Add a built-in plugin | `src/civex/workflows/builtins/<name>.py` + `docs/_prose/plugins/<slug>.md` |
 | Add a container-tier plugin starter | `plugin-templates/<language>/` (see `plugin-templates/r/`) |
 | Add an API endpoint | `src/civex/server/routers/<resource>.py` |
 | New domain types | `src/civex/domain/dtos.py` or `domain/exceptions.py` |

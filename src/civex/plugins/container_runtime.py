@@ -31,7 +31,7 @@ from civex_plugin_sdk.protocol import DescribeResult
 
 from civex.domain.exceptions import ConfigError
 from civex.plugins import runtime
-from civex.plugins.base import StepResult, WorkflowContext
+from civex.workflows.workflow_context import StepResult, WorkflowContext
 from civex.processes import no_window_kwargs
 
 # -- docker resolution ---------------------------------------------------

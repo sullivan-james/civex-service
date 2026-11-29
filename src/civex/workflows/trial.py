@@ -106,7 +106,7 @@ def try_workflow(
     fails part way is not an error here: the result says which step and why,
     with what the steps before it did."""
     from civex.plugins import registry as plugin_registry
-    from civex.plugins.base import WorkflowContext
+    from civex.workflows.workflow_context import WorkflowContext
     from civex.workflows import executor
     from civex.workflows.logs import capture_output
 

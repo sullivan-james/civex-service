@@ -6,7 +6,6 @@ import os
 import stat
 import sys
 import textwrap
-from pathlib import Path
 
 import pytest
 
@@ -15,7 +14,7 @@ from civex.domain.exceptions import (
     PluginExecutionError,
     PluginTimeoutError,
 )
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows import executor
 from civex.workflows.definition import StepRun, WorkflowDef, parse_workflow
 from civex.workflows.step_contract import (

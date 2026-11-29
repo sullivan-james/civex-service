@@ -2,20 +2,19 @@ from __future__ import annotations
 
 from typing import Any
 
-from civex_plugin_sdk import Ctx
-from civex_plugin_sdk import Plugin as PluginBase
-from civex_plugin_sdk.plugin_base import IOSpec
+from civex.workflows.builtins.base import BuiltinStep, IOSpec
+from civex.workflows.workflow_context import WorkflowContext
 from pydantic import BaseModel, ConfigDict, Field
 
 from civex.domain.exceptions import ValidationError
-from civex.plugins.builtins._file_rows import save_files
-from civex.plugins.builtins._table_rows import save_rows
-from civex.plugins.hints import advanced, choices, hint, says
+from civex.workflows.builtins._file_rows import save_files
+from civex.workflows.builtins._table_rows import save_rows
+from civex.workflows.builtins.hints import advanced, choices, hint, says
 
 IF_EXISTS = ("update", "skip", "add_new")
 
 
-class Plugin(PluginBase):
+class Step(BuiltinStep):
     id = "civex.save_records@1"
     name = "Save as records"
     description = (
@@ -183,7 +182,7 @@ class Plugin(PluginBase):
         )
 
     def invoke(
-        self, inputs: dict[str, Any], config: Config, ctx: Ctx
+        self, inputs: dict[str, Any], config: Config, ctx: WorkflowContext
     ) -> dict[str, Any]:
         if config.if_exists not in IF_EXISTS:
             raise ValidationError(

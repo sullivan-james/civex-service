@@ -1,5 +1,5 @@
 import { type StepExecution } from '../../api/workflows'
-import { type PluginInfo } from '../../api/plugins'
+import { type StepInfo } from '../../api/steps'
 import { Badge, Disclosure } from '../ui'
 import { Check, XCircle, SkipForward } from '../ui/icons'
 import { pluginDisplayName, stepStory } from '../../utils/runNarrative'
@@ -56,7 +56,7 @@ export default function StepExecutionCard({
   plugins,
 }: {
   step: StepExecution
-  plugins?: PluginInfo[]
+  plugins?: StepInfo[]
 }) {
   const hasInputs = step.inputs && Object.keys(step.inputs).length > 0
   const hasOutputs = step.outputs && Object.keys(step.outputs).length > 0

@@ -20,7 +20,7 @@ from civex.domain import permissions as p
 from civex.domain.exceptions import NotAllowedError
 from civex.domain.library import SCRIPT, WORKFLOW, name_problem
 from civex.domain.permissions import Permissions
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.project import Project
 from civex.server.app import create_app
 from civex.services import progress as progress_module

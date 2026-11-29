@@ -434,7 +434,7 @@ def test_run_revalidates_before_executing_any_step(
     """A workflow saved when its plugin's contract fit can still be wrong by
     the time it runs -- the plugin may have been edited since. Failing before
     step one means no half-finished record writes to unpick."""
-    from civex.plugins.base import WorkflowContext
+    from civex.workflows.workflow_context import WorkflowContext
     from civex.workflows import executor
 
     dataset = make_collection("study")

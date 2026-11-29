@@ -20,11 +20,13 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from civex_plugin_sdk import Ctx, RpcError
+from civex.domain.exceptions import CivexError
+from civex.workflows.builtins._host import context_dataset_name, schema_dict
+from civex.workflows.workflow_context import WorkflowContext
 
 from civex.domain.table_import import coerce_cell
 from civex.domain.uniqueness import UNIQUE_DTYPES, is_blank
-from civex.plugins.builtins._refusals import GONE, refused
+from civex.workflows.builtins._refusals import GONE, refused
 
 log = logging.getLogger(__name__)
 
@@ -59,12 +61,14 @@ class Outcome:
         }
 
 
-def match_key(ctx: Ctx, schema_name: str, match_on: list[str]) -> dict[str, str]:
+def match_key(
+    ctx: WorkflowContext, schema_name: str, match_on: list[str]
+) -> dict[str, str]:
     """The fields rows are matched by, with their types: `match_on` when given
     (each must be a field of the kind's own, of a type that compares as one
     value), else the kind's first unique key, else none (every row makes a
     new record)."""
-    schema = ctx.get_schema(schema_name)
+    schema = schema_dict(ctx, schema_name)
     own = {
         f["name"]: f
         for f in schema.get("fields", [])
@@ -163,7 +167,7 @@ _PAGE = 1000
 
 
 def _found(
-    ctx: Ctx,
+    ctx: WorkflowContext,
     dataset: str,
     schema_name: str,
     parent_id: str,
@@ -196,19 +200,17 @@ def _found(
             }
         offset = 0
         while True:
-            # `Ctx.find_records` doesn't send a filter tree yet in the released
-            # SDK, so the host function is asked for directly.
-            page = ctx._call_tool(
-                "find_records",
-                {
-                    "dataset_name": dataset,
-                    "schema_name": schema_name,
-                    "parent_record_id": parent_id,
-                    "filter_tree": tree,
-                    "limit": _PAGE,
-                    "offset": offset,
-                },
-            )["records"]
+            page = [
+                r.to_dict()
+                for r in ctx.find_records(
+                    dataset,
+                    schema_name=schema_name,
+                    parent_record_id=parent_id,
+                    filter_tree=tree,
+                    limit=_PAGE,
+                    offset=offset,
+                )
+            ]
             for record in page:
                 data = record.get("data", {})
                 marker = tuple(_same(data.get(n)) for n in names)
@@ -220,7 +222,7 @@ def _found(
 
 
 def save_rows(
-    ctx: Ctx,
+    ctx: WorkflowContext,
     df: Any,
     *,
     schema_name: str,
@@ -240,13 +242,13 @@ def save_rows(
     a table read later starts higher), and `earlier` is the rows before them
     (same columns), whose keys count when a repeated one is looked for: a table
     saved in parts skips a repeated key the way one saved whole does."""
-    dataset_name = dataset or ctx.get_context_dataset()["name"]
-    schema = ctx.get_schema(schema_name)
+    dataset_name = dataset or context_dataset_name(ctx)
+    schema = schema_dict(ctx, schema_name)
     key = {} if if_exists == "add_new" else match_key(ctx, schema_name, match_on)
     # A kind with no parent is at the top of its collection: there is no
     # record to match within or save inside.
     if parent_record_id or schema.get("parent_id"):
-        parent_id = parent_record_id or ctx.get_context_record()["id"]
+        parent_id = parent_record_id or str(ctx.get_context_record().id)
     else:
         parent_id = ""
     types = {f["name"]: f["dtype"] for f in schema.get("fields", []) if "dtype" in f}
@@ -345,12 +347,12 @@ def save_rows(
                 )
                 continue
             before = found[0]
-            after = ctx.patch_record(before["id"], data)
+            after = ctx.patch_record(before["id"], data).to_dict()
             if after.get("updated_at") == before.get("updated_at"):
                 out.unchanged += 1
             else:
                 out.updated += 1
-        except RpcError as e:
+        except CivexError as e:
             # GONE too: a matched record can be deleted between finding and
             # saving it (another step, a person); the row is skipped like any
             # refused one rather than ending the run.

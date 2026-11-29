@@ -19,7 +19,7 @@ from civex.domain.exceptions import (
     PluginTimeoutError,
     ValidationError,
 )
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.plugins.registry import all_plugins
 from civex.workflows import executor
 from civex.workflows.definition import WorkflowDef

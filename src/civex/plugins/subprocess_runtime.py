@@ -29,9 +29,10 @@ from civex_plugin_sdk.protocol import DescribeResult
 
 from civex.domain.exceptions import ConfigError
 from civex.plugins import runtime
-from civex.plugins.base import StepResult, WorkflowContext
+from civex.workflows.workflow_context import StepResult, WorkflowContext
 from civex.plugins.runtime import plugin_output
-from civex.processes import new_group_kwargs, no_window_kwargs, terminate_tree
+from civex.workflows.run_folder import kill_process_group
+from civex.processes import new_group_kwargs, no_window_kwargs
 
 # -- uv / SDK resolution ------------------------------------------------------
 
@@ -322,8 +323,7 @@ _TAILS: weakref.WeakKeyDictionary[subprocess.Popen, _StderrTail] = (
 )
 
 
-def _kill_process_group(proc: subprocess.Popen, grace_seconds: float = 2.0) -> None:
-    terminate_tree(proc, grace_seconds)
+_kill_process_group = kill_process_group
 
 
 def _ensure_terminated(

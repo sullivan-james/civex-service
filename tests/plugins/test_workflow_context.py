@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 
 from civex.domain.exceptions import NotFoundError
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 
 
 def _wf_ctx(app_ctx, record, dataset) -> WorkflowContext:

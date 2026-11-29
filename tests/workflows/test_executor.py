@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel
 
-from civex.plugins.base import PluginTier, StepResult
+from civex.workflows.workflow_context import PluginTier, StepResult
 from civex.plugins.registry import PluginRegistration
 from civex.workflows import executor
 from civex.workflows.conditions import SKIPPED

@@ -617,7 +617,7 @@ def preview_step(
     (dry run): the changes (with `resolved`: each record's context and lookups)
     and the requests that were sent, one per `group_by` group. Files the step
     wrote stay under `work` only until the caller is done with it."""
-    from civex.plugins.runtime import new_run_dir
+    from civex.workflows.run_folder import new_run_dir
 
     own = work is None
     root = work or new_run_dir()
@@ -651,7 +651,7 @@ def execute_step(
 ) -> StepChanges:
     """Run a step and apply its changes through the run's context (so
     validation, history and triggers all apply), returning them."""
-    from civex.plugins.runtime import new_run_dir
+    from civex.workflows.run_folder import new_run_dir
 
     work = new_run_dir()
     try:

@@ -16,6 +16,7 @@ import ast
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 
 from civex.domain.exceptions import NotFoundError, ValidationError
@@ -38,7 +39,7 @@ def _io_dicts(specs: list | None) -> list[dict] | None:
     that declares no inputs/outputs contract is a different thing from one
     that declares it has none, and consumers need to keep telling them
     apart (see civex_plugin_sdk.PluginBase.inputs)."""
-    return None if specs is None else [spec.model_dump() for spec in specs]
+    return None if specs is None else [asdict(spec) for spec in specs]
 
 
 class PluginService:

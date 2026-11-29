@@ -37,7 +37,7 @@ import { OpenChart } from '../components/charts/ChartBoard'
 import { useAnalyticsFilters } from '../hooks/useAnalyticsFilters'
 import type { AnalyticsFiltersState } from '../utils/analyticsFilters'
 import { useWorkflows } from '../hooks/useWorkflows'
-import { usePlugins } from '../hooks/usePlugins'
+import { useSteps } from '../hooks/useSteps'
 import { useCollections } from '../hooks/useCollections'
 import { useSchemas } from '../hooks/useSchemas'
 import { useFieldTypes } from '../hooks/useFieldTypes'
@@ -114,7 +114,7 @@ const FOR_PARAM = 'for'
 export default function AnalyticsPage() {
   const { filters, setFilters, resetFilters } = useAnalyticsFilters()
   const { data: workflows } = useWorkflows()
-  const { data: plugins } = usePlugins()
+  const { data: plugins } = useSteps()
   const { data: collections } = useCollections()
   const { data: schemas } = useSchemas()
   const types = useFieldTypes()

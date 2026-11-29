@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from civex.domain.dtos import ErrorEnvelope, WorkflowJobDTO
 from civex.domain.exceptions import JobCancelled, NotFoundError
-from civex.plugins.base import PluginTier, WorkflowContext
+from civex.workflows.workflow_context import PluginTier, WorkflowContext
 from civex.workflows.definition import WorkflowDef
 from civex.workflows.logs import capture_output
 

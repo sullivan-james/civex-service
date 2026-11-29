@@ -15,9 +15,9 @@ from civex.domain.exceptions import (
     PluginContractError,
     PluginTimeoutError,
 )
-from civex.plugins.base import StepResult, WorkflowContext
+from civex.workflows.workflow_context import StepResult, WorkflowContext
 from civex.plugins.registry import PluginRegistration
-from civex.plugins.runtime import new_run_dir
+from civex.workflows.run_folder import new_run_dir
 from civex.workflows.conditions import (
     SKIPPED_OUTPUTS,
     condition_refs,

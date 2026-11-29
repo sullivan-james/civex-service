@@ -35,6 +35,7 @@ from civex.server.routers import (
     jobs,
     legal,
     plugins,
+    steps,
     record_files,
     notes,
     records,
@@ -194,6 +195,10 @@ _OPENAPI_TAGS = [
             "Clean up by age: deleted items, change history and finished "
             "workflow runs older than the retention settings or a given date."
         ),
+    },
+    {
+        "name": "steps",
+        "description": "The built-in steps a workflow can use, with their declared inputs, outputs and settings.",
     },
     {
         "name": "plugins",
@@ -442,6 +447,14 @@ def api_routers(
         (datasets.router, None),
         (bundle.router, None),
         (plugins.router, features_.PLUGIN_EDITOR),
+        (
+            steps.router,
+            (
+                features_.WORKFLOW_LIBRARY,
+                features_.WORKFLOW_RUNS,
+                features_.LOCAL_WORKFLOWS,
+            ),
+        ),
         (notes.router, None),
         (releases.router, features_.RELEASES),
         (records.router, None),

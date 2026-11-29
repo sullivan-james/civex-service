@@ -3,14 +3,14 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from civex_plugin_sdk.plugin_base import IOSpec
+from civex.workflows.builtins._host import file_path
+from civex.workflows.builtins.base import BuiltinStep, IOSpec
+from civex.workflows.workflow_context import WorkflowContext
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from civex.domain.dtos import FileRef
 from civex.domain.exceptions import ValidationError
-from civex_plugin_sdk import Ctx
-from civex_plugin_sdk import Plugin as PluginBase
-from civex.plugins.hints import advanced, choices, hint, says
+from civex.workflows.builtins.hints import advanced, choices, hint, says
 
 log = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ def detect_delimiter(text: str, candidates: list[str]) -> str:
     return best[1] if score(best)[1] > 0 else candidates[0]
 
 
-class Plugin(PluginBase):
+class Step(BuiltinStep):
     id = "civex.table@1"
     name = "Table"
     description = (
@@ -203,7 +203,7 @@ class Plugin(PluginBase):
             return value
 
     def invoke(
-        self, inputs: dict[str, Any], config: Config, ctx: Ctx
+        self, inputs: dict[str, Any], config: Config, ctx: WorkflowContext
     ) -> dict[str, Any]:
         try:
             import pandas as pd
@@ -226,7 +226,9 @@ class Plugin(PluginBase):
         return {"table": df}
 
 
-def _files_to_read(inputs: dict[str, Any], config: Any, ctx: Ctx) -> list[FileRef]:
+def _files_to_read(
+    inputs: dict[str, Any], config: Any, ctx: WorkflowContext
+) -> list[FileRef]:
     given = inputs.get("files")
     if given is None:
         if not config.field:
@@ -234,7 +236,7 @@ def _files_to_read(inputs: dict[str, Any], config: Any, ctx: Ctx) -> list[FileRe
                 "Say where the table is: connect a Files step, or choose the "
                 "field holding the file."
             )
-        raw = ctx.get_context_record()["data"].get(config.field)
+        raw = ctx.get_context_record().data.get(config.field)
         if raw is None:
             raise ValueError(f"Field '{config.field}' has no file on this record")
         given = raw
@@ -306,12 +308,12 @@ def _sample_text(path: Any, encoding: str) -> str:
         return f.read(65536)
 
 
-def _read_one(pd: Any, ctx: Ctx, ref: FileRef, config: Any) -> Any:
+def _read_one(pd: Any, ctx: WorkflowContext, ref: FileRef, config: Any) -> Any:
     filename = ref.filename
     try:
         # Read from the file where it is kept, not from a copy in memory: a
         # large table is read in pieces by pandas.
-        path = ctx.file_path(ref.sha256)
+        path = file_path(ctx, ref.sha256)
         opts = _options(pd, config)
         if filename.lower().endswith(_EXCEL):
             try:

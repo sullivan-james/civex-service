@@ -1,6 +1,6 @@
 import { useWorkflow } from '../../hooks/useWorkflows'
 import { useSchemas } from '../../hooks/useSchemas'
-import type { PluginInfo } from '../../api/plugins'
+import type { StepInfo } from '../../api/steps'
 import type { WorkflowDetail } from '../../api/workflows'
 import type { Schema } from '../../api/schemas'
 import { displayLabel } from '../../utils/naming'
@@ -54,7 +54,7 @@ export function WorkflowSummary({
   plugins,
 }: {
   stem: string
-  plugins: PluginInfo[]
+  plugins: StepInfo[]
 }) {
   const { data: detail, isLoading } = useWorkflow(stem)
   const { data: schemas = [] } = useSchemas()

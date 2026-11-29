@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows import artifacts, executor, step_cli
 from civex.workflows.definition import WorkflowDef
 from civex.workflows.step_runner import LocalStepRunner

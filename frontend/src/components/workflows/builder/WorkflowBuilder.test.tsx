@@ -4,12 +4,12 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { useState } from 'react'
-import type { PluginInfo } from '../../../api/plugins'
+import type { StepInfo } from '../../../api/steps'
 import type { Schema } from '../../../api/schemas'
 import { emptyDraft, type WorkflowDraft } from '../../../utils/workflowModel'
 import { WorkflowBuilder } from './WorkflowBuilder'
 
-const plugin = (over: Partial<PluginInfo>): PluginInfo => ({
+const plugin = (over: Partial<StepInfo>): StepInfo => ({
   id: 'x',
   name: 'X',
   description: '',
@@ -23,7 +23,7 @@ const plugin = (over: Partial<PluginInfo>): PluginInfo => ({
   ...over,
 })
 
-const PLUGINS: PluginInfo[] = [
+const PLUGINS: StepInfo[] = [
   plugin({
     id: 'civex.load_file',
     name: 'Read a file',

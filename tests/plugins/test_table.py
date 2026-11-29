@@ -4,19 +4,19 @@ several the file may use."""
 from __future__ import annotations
 
 import pytest
-from civex_plugin_sdk.io_convert import to_invoke_form
+from civex.workflows.io_convert import to_invoke_form
 from pydantic import ValidationError as PydanticValidationError
 
 from civex.domain.exceptions import PluginExecutionError
-from civex.plugins.builtins.table import (
-    Plugin,
+from civex.workflows.builtins.table import (
+    Step,
     detect_delimiter,
     resolve_delimiter,
 )
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.plugins.registry import get_plugin
 
-Config = Plugin.Config
+Config = Step.Config
 
 
 @pytest.fixture()

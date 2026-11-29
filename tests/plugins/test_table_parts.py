@@ -6,9 +6,9 @@ from __future__ import annotations
 import io
 
 import pytest
-from civex_plugin_sdk.io_convert import to_invoke_form
+from civex.workflows.io_convert import to_invoke_form
 
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.plugins.registry import get_plugin
 
 

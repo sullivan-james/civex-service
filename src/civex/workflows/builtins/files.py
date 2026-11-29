@@ -3,14 +3,13 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from civex_plugin_sdk import Ctx
-from civex_plugin_sdk import Plugin as PluginBase
-from civex_plugin_sdk.plugin_base import IOSpec
+from civex.workflows.builtins.base import BuiltinStep, IOSpec
+from civex.workflows.workflow_context import WorkflowContext
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from civex.domain.exceptions import ValidationError
 from civex.domain.features import SERVER_PATH_IMPORT
-from civex.plugins.hints import hint, says, when
+from civex.workflows.builtins.hints import hint, says, when
 
 log = logging.getLogger(__name__)
 
@@ -20,7 +19,7 @@ log = logging.getLogger(__name__)
 PROVIDED = "provided"
 
 
-class Plugin(PluginBase):
+class Step(BuiltinStep):
     id = "civex.files@1"
     name = "Files"
     description = (
@@ -104,7 +103,7 @@ class Plugin(PluginBase):
         )
 
         @model_validator(mode="after")
-        def _what_each_source_needs(self) -> "Plugin.Config":
+        def _what_each_source_needs(self) -> "Step.Config":
             if self.source not in ("run", "folder", "field"):
                 raise ValueError("source must be run, folder or field")
             if self.source == "folder" and not self.folder:
@@ -114,7 +113,7 @@ class Plugin(PluginBase):
             return self
 
     def invoke(
-        self, inputs: dict[str, Any], config: Config, ctx: Ctx
+        self, inputs: dict[str, Any], config: Config, ctx: WorkflowContext
     ) -> dict[str, Any]:
         if config.source == "field":
             return {"files": _field_files(ctx, str(config.field))}
@@ -138,8 +137,8 @@ class Plugin(PluginBase):
         return {"files": list(provided)}
 
 
-def _field_files(ctx: Ctx, field: str) -> list[dict[str, Any]]:
-    raw = ctx.get_context_record()["data"].get(field)
+def _field_files(ctx: WorkflowContext, field: str) -> list[dict[str, Any]]:
+    raw = ctx.get_context_record().data.get(field)
     if not raw:
         log.warning("Field '%s' is empty or missing: no files to process", field)
         return []
@@ -151,7 +150,7 @@ def _field_files(ctx: Ctx, field: str) -> list[dict[str, Any]]:
 
 
 def _folder_files(
-    ctx: Ctx,
+    ctx: WorkflowContext,
     folder: str,
     config: Any = None,
     *,
@@ -160,9 +159,7 @@ def _folder_files(
 ) -> list[dict[str, Any]]:
     if config is not None:
         glob, subfolders = config.glob, config.subfolders
-    result = ctx._call_tool(
-        "store_folder", {"folder": folder, "pattern": glob, "subfolders": subfolders}
-    )
+    result = ctx.store_folder(folder, glob, subfolders)
     log.info(
         "Read %d file(s) from %s (%d already stored)",
         len(result["files"]),

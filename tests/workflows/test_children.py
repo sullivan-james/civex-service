@@ -12,7 +12,7 @@ import pytest
 
 from civex.context import _children_checker
 from civex.domain.exceptions import PluginExecutionError, WorkflowValidationError
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.services.workflow_service import WorkflowService
 from civex.workflows import executor
 from civex.workflows.definition import WorkflowDef, effective_run, parse_workflow

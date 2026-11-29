@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from civex.domain.exceptions import PluginContractError, PluginExecutionError
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows import executor
 from civex.workflows.definition import StepRun, WorkflowDef
 from civex.workflows.step_contract import StepChanges, parse_response, preview_step

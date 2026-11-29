@@ -11,12 +11,9 @@ from pathlib import Path
 from typing import Any
 
 import mkdocs_gen_files
-from civex_plugin_sdk.plugin_base import IOSpec
 
-from civex.plugins import builtins, registry
 from civex.plugins.registry import PluginRegistration
-
-registry.discover_plugins(builtins)
+from civex.workflows.builtins.base import IOSpec
 
 PROSE_DIR = Path("docs/_prose/plugins")
 MARKER = "<!-- civex:tables -->"
