@@ -141,6 +141,29 @@ run's staged and written files may use.
 `workflows.step_contract.preview_step` runs a step and returns what it
 proposes without writing anything.
 
+## Trying, testing and starting points
+
+- `civex workflow run NAME --sample 20 --dry-run` tries the workflow on the 20
+  most recently changed records it is for and prints what it would change; with
+  no `--dry-run` it runs on them for real. `civex workflow try` does one record.
+- Saved test cases live in `_civex/workflow-tests/<name>.yaml`:
+
+  ```yaml
+  - name: trims the title
+    fields: {title: "  hello "}
+    expect: {title: hello}
+  ```
+
+  `civex workflow test` makes each record, runs the workflow on it, checks the
+  record against `expect` and keeps nothing. The workflow page has the same
+  Test cases panel.
+- `civex workflow templates` lists starting points (clean a field, compute a
+  field, validate, webhook, nightly summary, run sox on attached audio) and
+  `civex workflow templates clean-text --schema sample --field title` writes
+  one, with its step script, into the project.
+- `GET /workflows/types/{schema}` gives a TypedDict (or `?language=typescript`
+  interface) for a schema, for completion while writing step code.
+
 ## Manual runs and inputs
 
 ```yaml
