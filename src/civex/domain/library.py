@@ -25,7 +25,11 @@ from typing import Any
 
 WORKFLOW = "workflow"
 PLUGIN = "plugin"
-KINDS = (WORKFLOW, PLUGIN)
+# A file a workflow's `run.script` step runs, by its path under `_civex/`
+# (`scripts/clean.py`). Published with the workflow so a host with no project
+# folder can run the step; code, like a plugin.
+SCRIPT = "script"
+KINDS = (WORKFLOW, PLUGIN, SCRIPT)
 
 # What an authority takes from devices (`[sync] library`).
 OFF, WORKFLOWS, ALL = "off", "workflows", "all"
@@ -36,6 +40,7 @@ _NAMES = {
     WORKFLOW: re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$"),
     PLUGIN: re.compile(r"^[a-z][a-z0-9_]{0,99}$"),
 }
+_SCRIPT_PATH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,99}$")
 _PLUGIN_ID = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}$")
 BUILTIN_PREFIX = "civex."
 
@@ -56,6 +61,8 @@ def sha256_of(content: str) -> str:
 
 
 def filename(kind: str, name: str) -> str:
+    if kind == SCRIPT:
+        return name
     return f"{name}.yaml" if kind == WORKFLOW else f"{name}.py"
 
 
@@ -66,6 +73,16 @@ def is_builtin(plugin_id: str) -> bool:
 def name_problem(kind: str, name: str) -> str | None:
     if kind not in KINDS:
         return f"'{kind}' is not something the library holds (workflow or plugin)"
+    if kind == SCRIPT:
+        parts = (name or "").split("/")
+        if not _SCRIPT_PATH.match(name or "") or any(
+            p in ("", ".", "..") or p.startswith(".") for p in parts
+        ):
+            return (
+                f"'{name}' can't be a script's path: letters, digits, '-', '_' "
+                "and '.' in folders under _civex, no '..'"
+            )
+        return None
     if not _NAMES[kind].match(name or ""):
         if kind == WORKFLOW:
             return (

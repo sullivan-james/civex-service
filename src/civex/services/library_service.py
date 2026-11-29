@@ -54,6 +54,7 @@ from civex.domain.library import (
     MAX_VERSIONS,
     OFF,
     PLUGIN,
+    SCRIPT,
     SAME,
     WORKFLOW,
     InstallPlan,
@@ -197,6 +198,7 @@ class LibraryService:
         read = [self._read(i) for i in items]
         plugins = [i for i in read if i.kind == PLUGIN]
         workflows = [i for i in read if i.kind == WORKFLOW]
+        scripts = [i for i in read if i.kind == SCRIPT]
 
         offered = {i.provides: i.name for i in plugins}
         if len(offered) != len(plugins):
@@ -244,6 +246,9 @@ class LibraryService:
             versions[plugin.provides] = saved.version
             if new:
                 warnings += self._pinned_elsewhere(plugin, saved.version)
+        for script in scripts:
+            script.published_by = by
+            stored.append(self._repo.add(script)[0])
         for wf in workflows:
             wf.published_by = by
             wf.pins = {
@@ -331,7 +336,7 @@ class LibraryService:
                 f"The device '{who.name}' may not publish to this server's library: "
                 "its admin can allow it (civex sync device allow-publish)"
             )
-        if mode != ALL and any(i.kind == PLUGIN for i in items):
+        if mode != ALL and any(i.kind in (PLUGIN, SCRIPT) for i in items):
             raise NotAllowedError(
                 "This server takes shared workflows but not plugins (code): its "
                 "admin can allow them (civex sync authority library all)"
@@ -364,6 +369,8 @@ class LibraryService:
         if item.kind == PLUGIN:
             out.provides = item.provides
             out.contract = item.contract
+        elif item.kind == SCRIPT:
+            pass  # text: nothing to read from it, and nothing runs here
         else:
             wf = parse_workflow(item.name, content)
             out.title = wf.name[:200]
@@ -413,7 +420,8 @@ class LibraryService:
     def browse(self) -> list[LibraryItemDTO]:
         """The newest version of everything in the library, with where each
         stands here (which version this computer has, if any)."""
-        items = self._library().listing()
+        # A script is part of the workflow that runs it, not an item to pick.
+        items = [i for i in self._library().listing() if i.kind != SCRIPT]
         registered = self._registered() if any(i.needs for i in items) else set()
         provided = {i.provides for i in items if i.kind == PLUGIN}
         for i in items:
@@ -452,6 +460,7 @@ class LibraryService:
             wf = self._workflows.validate(name, content)  # it works here first
             content = strip_enabled_text(content)
             items = [LibraryItemDTO.of(WORKFLOW, name, content)]
+            items += self._local_scripts(wf)
             needs = _needs(wf)
             if with_plugins and needs:
                 files = {pid: f for f, pid in by_file.items()}
@@ -464,6 +473,32 @@ class LibraryService:
                         )
                     items.append(self._local_plugin(file[:-3], by_file))
         return self._library().publish(items)
+
+    def _local_scripts(self, wf: WorkflowDef) -> list[LibraryItemDTO]:
+        """The files the workflow's `run.script` steps run, as library items
+        (each path once), read from this project's `_civex/`."""
+        items: list[LibraryItemDTO] = []
+        for path in dict.fromkeys(
+            s.run.script for s in wf.steps if s.run and s.run.script
+        ):
+            problem = name_problem(SCRIPT, path)
+            if problem:
+                raise ValidationError(problem)
+            text = self._local_text(SCRIPT, path)
+            if text is None:
+                raise ValidationError(
+                    f"The step script '{path}' isn't a text file in _civex here, "
+                    "so it can't be published with the workflow"
+                )
+            items.append(LibraryItemDTO.of(SCRIPT, path, text))
+        return items
+
+    def script_text(self, path: str) -> tuple[str, int] | None:
+        """`(text, version)` of the newest script published to this project's
+        own library at `path`, or None: what a host with no project folder
+        runs a `run.script` step from."""
+        found = self._repo.get(SCRIPT, path)
+        return (found.content or "", found.version) if found else None
 
     def unpublish(
         self, kind: str, name: str, version: int | None = None, force: bool = False
@@ -528,7 +563,35 @@ class LibraryService:
                     self._workflows.save(item.name, content)
                 if old is not None and old.suffix == ".yml":
                     old.unlink()  # replaced by the .yaml just written
+                self._install_scripts(content, replace)
         return plan
+
+    def _install_scripts(self, content: str, replace: bool) -> None:
+        """The step scripts a workflow was published with, written under
+        `_civex/` where they are not already (a script here is the person's:
+        kept unless `replace`)."""
+        try:
+            wf = parse_workflow_text(content)
+        except Exception:
+            return
+        base = self._plugins.directory.parent.resolve()
+        for path in dict.fromkeys(
+            s.run.script for s in wf.steps if s.run and s.run.script
+        ):
+            try:
+                found = self._library().item(SCRIPT, path)
+            except NotFoundError:
+                found = None
+            target = (base / path).resolve()
+            if (
+                found is None
+                or name_problem(SCRIPT, path)
+                or not target.is_relative_to(base)
+                or (target.exists() and not replace)
+            ):
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(found.content or "", encoding="utf-8")
 
     def _check_lookups(self, name: str, content: str) -> None:
         try:
@@ -721,7 +784,13 @@ class LibraryService:
         return f"_civex/{folder}/{item.filename}"
 
     def _local_text(self, kind: str, name: str) -> str | None:
-        if kind == WORKFLOW:
+        path: Path | None
+        if kind == SCRIPT:
+            base = self._plugins.directory.parent.resolve()
+            path = (base / name).resolve()
+            if not path.is_relative_to(base):
+                return None
+        elif kind == WORKFLOW:
             path = self._workflows.find_path(name)
         else:
             path = self._plugins.directory / f"{name}.py"

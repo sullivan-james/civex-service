@@ -70,6 +70,10 @@ class Project:
     # StepRunner`): a host that runs them elsewhere or under limits supplies
     # one; None runs them on this machine (`workflows.step_runner`).
     step_runner: Any = None
+    # Names this project's step caches (`workflows.step_runner.cache_key`), so
+    # a host sharing one cache store between projects keeps them apart: its
+    # project id. None: the project's folder.
+    cache_scope: str | None = None
 
     @classmethod
     def local(cls, config: Config) -> Project:

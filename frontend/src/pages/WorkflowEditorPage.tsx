@@ -25,6 +25,8 @@ import { AutocompleteMenu } from '../components/workflows/YamlAutocomplete'
 import { WorkflowBuilder } from '../components/workflows/builder/WorkflowBuilder'
 import { TemplatePicker } from '../components/workflows/builder/TemplatePicker'
 import { TrialPanel } from '../components/workflows/TrialPanel'
+import { StepScripts } from '../components/workflows/StepScripts'
+import { saveScripts } from '../utils/stepScripts'
 import { WorkflowTestsPanel } from '../components/workflows/WorkflowTestsPanel'
 import {
   getAutocompleteContext,
@@ -268,6 +270,7 @@ export default function WorkflowEditorPage({
   const { data: existing = [] } = useWorkflows()
   const { data: detail, isLoading } = useWorkflow(isNew ? '' : initialStem)
   const save = useSaveWorkflow()
+  const [scripts, setScripts] = useState<Record<string, string>>({})
 
   const template = WORKFLOW_TEMPLATES.find(
     (t) => t.id === params.get('template'),
@@ -308,6 +311,7 @@ export default function WorkflowEditorPage({
     }
     setIssues(null)
     try {
+      await saveScripts(scripts)
       const saved = await save.mutateAsync({ stem: stem.trim(), content })
       if (isNew)
         navigate(`/workflows/${encodeURIComponent(saved.stem)}`, {
@@ -507,6 +511,11 @@ export default function WorkflowEditorPage({
                   names={names}
                   viewRef={viewRef}
                 />
+                <StepScripts
+                  content={content ?? ''}
+                  scripts={scripts}
+                  onChange={setScripts}
+                />
                 {issues && (
                   <div className="max-h-40 space-y-2 overflow-auto rounded-md border border-danger-subtle-border bg-danger-subtle p-2 text-xs">
                     {groupWorkflowValidationErrors(issues).map(
@@ -547,6 +556,7 @@ export default function WorkflowEditorPage({
               schema={draft?.schema ?? ''}
               inputs={inputs}
               plugins={plugins}
+              scripts={scripts}
               ready={!!draft && toFinish === 0}
               waiting={
                 draft

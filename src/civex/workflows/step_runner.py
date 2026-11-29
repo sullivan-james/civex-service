@@ -131,8 +131,12 @@ class LocalStepRunner:
         civex_dir: Path | None = None,
         script_argv: Callable[[Path], list[str]] | None = None,
         docker_bin: str | None = None,
+        cache_scope: str | None = None,
     ) -> None:
         self.civex_dir = civex_dir
+        # Names the step caches; a request's `context.cache_scope` (the
+        # project's) is used when this is None.
+        self.cache_scope = cache_scope
         self._script_argv = script_argv
         self._docker_bin = docker_bin
 
@@ -150,22 +154,15 @@ class LocalStepRunner:
     def _script(self, spec, request, work, timeout) -> dict[str, Any]:
         from civex.plugins import subprocess_runtime as sr
 
-        if self.civex_dir is None:
-            raise PluginExecutionError("no project folder to find the step script in")
-        base = self.civex_dir.resolve()
-        path = (base / spec.script).resolve()
-        if not path.is_relative_to(base) or not path.is_file():
-            raise PluginExecutionError(
-                f"step script '{spec.script}' isn't a file inside the project's _civex folder"
-            )
-        argv = (
-            self._script_argv(path)
-            if self._script_argv
-            else sr._build_command(sr.find_uv_binary(), path)
-        )
-        request["context"]["root"] = str(work)
         scratch = Path(tempfile.mkdtemp(prefix="civex-step-"))
         try:
+            path = self._script_path(spec, request, scratch)
+            argv = (
+                self._script_argv(path)
+                if self._script_argv
+                else sr._build_command(sr.find_uv_binary(), path)
+            )
+            request["context"]["root"] = str(work)
             out, err = _exec(
                 argv,
                 json.dumps(request),
@@ -178,6 +175,38 @@ class LocalStepRunner:
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         return _answer(out, err, spec.script)
+
+    def _script_path(self, spec, request, scratch: Path) -> Path:
+        """Where the step's script is: the file under the project's `_civex/`,
+        else the text the request carries (checked against its hash) written
+        into `scratch`, for a project with no folder."""
+        if self.civex_dir is not None:
+            base = self.civex_dir.resolve()
+            path = (base / spec.script).resolve()
+            if path.is_relative_to(base) and path.is_file():
+                return path
+        sent = request.get("script")
+        if (
+            isinstance(sent, dict)
+            and sent.get("path") == spec.script
+            and isinstance(sent.get("text"), str)
+        ):
+            import hashlib
+
+            text = sent["text"]
+            if hashlib.sha256(text.encode("utf-8")).hexdigest() != sent.get("sha256"):
+                raise PluginExecutionError(
+                    f"step script '{spec.script}' arrived damaged (its hash "
+                    "doesn't match)"
+                )
+            path = scratch / "step-script" / Path(spec.script).name
+            path.parent.mkdir()
+            path.write_text(text, encoding="utf-8")
+            return path
+        raise PluginExecutionError(
+            f"step script '{spec.script}' isn't a file inside the project's "
+            "_civex folder, and none was published with the workflow"
+        )
 
     # -- containers
 
@@ -194,7 +223,7 @@ class LocalStepRunner:
         argv += ["--volume", f"{work / 'in'}:/work/in:ro"]
         out = request["context"].get("out", "out")
         argv += ["--volume", f"{work / out}:/work/out"]
-        argv += self._cache_mounts(spec)
+        argv += self._cache_mounts(spec, request["context"].get("cache_scope"))
         return argv
 
     def _killer(self, name: str) -> Callable[[subprocess.Popen], None]:
@@ -246,11 +275,11 @@ class LocalStepRunner:
                 )
         return tag
 
-    def _cache_mounts(self, spec: Any) -> list[str]:
+    def _cache_mounts(self, spec: Any, scope: str | None = None) -> list[str]:
         cache = spec.cache
         if cache is None:
             return []
-        key = cache_key(spec, self.civex_dir)
+        key = cache_key(spec, self.civex_dir, self.cache_scope or scope)
         base = Path.home() / ".cache" / "civex" / "step-cache" / key
         argv: list[str] = []
         for i, d in enumerate(cache.dirs):

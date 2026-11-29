@@ -96,6 +96,7 @@ def try_workflow(
     wf: WorkflowDef,
     record_id: str,
     input_data: dict[str, dict[str, Any]] | None = None,
+    scripts: dict[str, str] | None = None,
 ) -> TrialResult:
     """Run `wf` on the record `record_id` and undo it, reporting what it did.
 
@@ -137,6 +138,7 @@ def try_workflow(
                 # A server workflow tried here runs its built-in steps; its
                 # program steps wait for a host's runner (see `runner_for`).
                 place=wf.runs_on,
+                script_overrides=dict(scripts or {}),
             )
             try:
                 steps = executor.run(
