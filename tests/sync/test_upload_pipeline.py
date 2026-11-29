@@ -482,17 +482,26 @@ def test_a_slow_big_file_does_not_hold_up_the_small_ones_behind_it(
     from civex.services.file_service import FileService
 
     real_put = FileService.put_part
+    small_kept = threading.Event()
+    hold: dict[str, str] = {}
 
     async def slow(self, sha256, number, chunks):
+        # The big file's parts wait (up to 10 s) until a small file has been
+        # kept: if the big file held up the small ones, this times out and the
+        # assertion below fails, whatever the runner's speed.
         import asyncio
 
-        await asyncio.sleep(0.15)
+        if sha256 == hold.get("big"):
+            deadline = time.monotonic() + 10
+            while not small_kept.is_set() and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
         await real_put(self, sha256, number, chunks)
 
     monkeypatch.setattr(FileService, "put_part", slow)
     sizes = [30_001] + [1000 + i for i in range(12)]
     laptop, shas = _laptop(project, server, sizes)
     big = shas[0]
+    hold["big"] = big
     events: list[tuple[str, frozenset[str]]] = []
     repo = type(laptop.sync_repo)
     real_confirm = repo.confirm_on_server
@@ -500,6 +509,8 @@ def test_a_slow_big_file_does_not_hold_up_the_small_ones_behind_it(
     def confirm(self_, got):
         got = list(got)
         events.append(("confirm", frozenset(got)))
+        if any(s != big for s in got):
+            small_kept.set()
         return real_confirm(self_, got)
 
     monkeypatch.setattr(repo, "confirm_on_server", confirm)
