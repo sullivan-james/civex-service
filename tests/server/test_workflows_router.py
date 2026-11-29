@@ -77,6 +77,7 @@ steps:
             "config": {"field": "subject"},
             "inputs": {},
             "condition": None,
+            "run": None,
         },
         {
             "id": "save",
@@ -84,6 +85,7 @@ steps:
             "config": {"field": "title"},
             "inputs": {"value": "read.value"},
             "condition": None,
+            "run": None,
         },
     ]
     assert body["triggers"] == {
