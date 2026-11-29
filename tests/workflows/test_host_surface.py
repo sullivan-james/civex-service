@@ -7,11 +7,11 @@ from datetime import datetime, timezone
 import pytest
 
 from civex.config import FileConfigStore, load_config_at
-from civex.context import build_context
 from civex.domain import permissions as p
 from civex.domain.permissions import Permissions
 from civex.project import Project
 from civex.workflows.host import (
+    feed_head,
     list_definitions,
     match_triggers,
     next_fire,
@@ -124,3 +124,39 @@ def test_a_recordless_run_executes(project) -> None:
     ctx.commit()
     (run,) = run_pending(proj, workflows={"n": wf}, place="server")
     assert run.record_id is None and run.status in ("completed", "failed")
+
+
+def test_an_edit_to_a_named_field_matches_record_updated(
+    ctx, make_schema, make_collection
+) -> None:
+    """Records keep values under field ids and an edit travels as a delta; a
+    trigger names fields. The edit of `title` starts the workflow, an edit of
+    another field does not."""
+    make_schema("note", fields=[("title", "string"), ("body", "string")])
+    make_collection("n")
+    proj = Project(
+        config=load_config_at(ctx.config.project_root),
+        config_store=FileConfigStore(ctx.config.project_root),
+        actor="bot",
+        permissions=Permissions.of(p.READ, p.WRITE_RECORDS),
+    )
+    defs, _ = list_definitions(
+        {
+            "t": "name: t\nruns_on: server\ntriggers:\n  record_updated: {schema: note, fields: [title]}\n"
+            "steps:\n  - id: s\n    run: {image: img:1}\n"
+        }
+    )
+    rec = ctx.record_svc.add("n", "note", {"title": "a", "body": "x"})
+    ctx.commit()
+    start = feed_head(proj)
+    ctx.record_svc.update(str(rec.id), {"title": "a", "body": "y"})
+    ctx.commit()
+    after_body = match_triggers(proj, defs, after=start)
+    assert after_body.matches == []
+    mid = feed_head(proj)
+    ctx.record_svc.update(str(rec.id), {"title": "b", "body": "y"})
+    ctx.commit()
+    scan = match_triggers(proj, defs, after=mid)
+    assert [(m.workflow, m.event, m.record_ids) for m in scan.matches] == [
+        ("t", "record_updated", [str(rec.id)])
+    ]

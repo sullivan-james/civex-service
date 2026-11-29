@@ -222,7 +222,10 @@ def match_triggers(
     seen = 0
     more = False
     try:
-        names = {str(s.id): s.name for s in ctx.schema_svc.list_all()}
+        schemas = ctx.schema_svc.list_all()
+        names = {str(s.id): s.name for s in schemas}
+        # Records keep values under field ids; a trigger names fields.
+        field_names = {str(f.id): f.name for s in schemas for f in s.fields}
         while seen < max_entries:
             page = ctx.authority_svc.feed(last, min(500, max_entries - seen))
             for e in page.entries:
@@ -232,7 +235,7 @@ def match_triggers(
                 last = seq
                 seen += 1
                 if e.entity_type == "record" and e.actor not in ignored:
-                    _match_entry(e, names, wfs, matches)
+                    _match_entry(e, names, field_names, wfs, matches)
             if not page.entries and page.through and page.through > last:
                 last = page.through  # a hidden stretch was looked past
             if not page.more:
@@ -247,6 +250,7 @@ def match_triggers(
 def _match_entry(
     e: Any,
     names: dict[str, str],
+    field_names: dict[str, str],
     wfs: list[WorkflowDef],
     out: dict[tuple[str, str], TriggerMatch],
 ) -> None:
@@ -258,10 +262,15 @@ def _match_entry(
     new = e.new_data.get("data") or {}
     old = (e.old_data or {}).get("data") or {}
     if e.action == "create":
-        changed = {k for k, v in new.items() if v not in (None, "")}
+        keys = {k for k, v in new.items() if v not in (None, "")}
+    elif e.delta is not None:  # an edit travels as what changed: "data.<field id>"
+        keys = {k[5:] for k in e.delta if k.startswith("data.")}
+    else:
+        keys = {k for k in {*new, *old} if new.get(k) != old.get(k)}
+    changed = {field_names.get(k, k) for k in keys}
+    if e.action == "create":
         events = [("record_created", None), ("record_updated", changed)]
     else:
-        changed = {k for k in {*new, *old} if new.get(k) != old.get(k)}
         events = [("record_updated", changed)] if changed else []
     for wf in wfs:
         assert wf.triggers is not None
