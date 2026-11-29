@@ -8,6 +8,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A program step can read fields from records above its input and files from
+  another collection.** `context: {location: encounter.location}` gives every
+  record the field of its ancestor (one query per level for the whole batch);
+  `lookup:` fetches a file from another collection keyed on such a value, once
+  per distinct value, failing or skipping a record with no match; `group_by:`
+  runs the step once per value. Saving refuses a lookup in a collection the
+  saver can't read, and the dry run shows what each record was given.
+
 - **Writing workflows is easier.** `civex workflow run --sample N --dry-run`
   tries a workflow on recent records and keeps nothing; saved test cases
   (`civex workflow test`, and a Test cases panel on the workflow page) check

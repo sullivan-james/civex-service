@@ -138,6 +138,33 @@ base image), and `cache: {dirs: [/root/.cache/pip], key: [requirements.txt]}`
 for directories kept between runs, named by the key files' contents (never
 shared between projects). `needs.resources.scratch` (e.g. `5g`) caps the disk a
 run's staged and written files may use.
+A step often needs something from outside its own records. `context` pulls
+fields from records above them (Selection, in a Recording, in an Encounter),
+and `lookup` fetches a file from another collection by a value; `group_by`
+runs the step once per value so the file is loaded once:
+
+```yaml
+steps:
+  - id: classify
+    run:
+      script: steps/classify.py
+      context: {location: encounter.location}   # on every record: context.location
+      lookup:
+        model:
+          from: classifiers                      # another collection
+          where: {location: "{context.location}"}
+          file: model_file
+          missing: skip                          # or fail (the default)
+      group_by: context.location
+```
+
+Context is looked up for the whole batch, one query per level of the tree, and
+each distinct lookup is fetched once (the file is at `rec.lookup["model"]` in the
+Python SDK, and `lookup.model` in the request). A record with no match fails
+with "no classifiers record where location = X", or is left out with `missing:
+skip`. Saving refuses a lookup in a collection you can't read, and a run reads
+with the permissions of whoever runs it. A dry run (`preview_step`, the workflow
+page's preview) shows each record's resolved context and lookups.
 `workflows.step_contract.preview_step` runs a step and returns what it
 proposes without writing anything.
 
