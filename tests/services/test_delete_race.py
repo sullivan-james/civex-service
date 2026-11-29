@@ -42,7 +42,7 @@ def _stale(ctx: AppContext, monkeypatch) -> None:
     monkeypatch.setattr(
         real,
         "subtree_levels",
-        lambda ids, deleted=False: [list(dict.fromkeys(ids))],
+        lambda ids, deleted=False, on_level=None: [list(dict.fromkeys(ids))],
         raising=True,
     )
 
