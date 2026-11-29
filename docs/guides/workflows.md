@@ -145,6 +145,46 @@ not kept. A script shared by several workflows stays where it was
 workspace and imports its workflow's helpers from the workspace
 (`PYTHONPATH` includes it).
 
+### Jobs: one sandbox for the commands
+
+On a host that runs steps in sandboxes, consecutive `run:` command steps are one
+job: they run in order in one sandbox and one workspace, so a file a step writes
+is there for the next, and `env` is what the workflow and each step declare. The
+first step that fails stops the job and the run, unless it says
+`continue-on-error: true` (it is then reported as failed and the next step runs).
+
+```yaml
+name: transcribe
+image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+needs: {network: [pypi.org, files.pythonhosted.org]}
+cache:
+  paths: [.cache/pip]               # folders in the workspace, kept between runs
+  key: [requirements.txt]           # files of the workflow's own folder: change one, start empty
+steps:
+  - id: deps
+    run: pip install -r requirements.txt   # XDG_CACHE_HOME is .cache, so pip caches in .cache/pip
+  - id: lint
+    run: ruff check .
+    continue-on-error: true
+  - id: build
+    run: python tools/transcribe.py
+```
+
+`image:` at the top is the image for every command or script step that names no
+`image` of its own (a step's own wins); a host that requires a step image is
+satisfied by either. `cache:` is restored before the first step and saved after
+the job's steps passed; where it is kept, how much and for how long is the host's
+(a device keeps none). Only regular files and folders are kept, not links.
+
+What shares a sandbox: a run of consecutive command steps (in the order they run)
+with the same image, with no `group_by`, that don't read each other through
+`inputs:` or `if:` (civex needs a step's outcome before the step that reads it).
+A plugin step, a script or image step, or a different image ends the job; the
+next commands start from the workflow's files in a new sandbox. A job's steps are
+given the records as they were when it began, and what they ask to change is
+applied after, in step order. A host's `StepRunner` opts in with
+`run_job(job, request, work, timeout)`; one without it runs the steps one by one.
+
 ### The step SDK
 
 `civex_plugin_sdk.step` needs only the standard library, so a script step runs

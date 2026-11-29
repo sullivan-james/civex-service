@@ -8,6 +8,20 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Commands share one sandbox, and a workflow can name an image and a cache.**
+  Consecutive `run:` command steps are one job: on a host that runs steps in
+  sandboxes they run in order in one sandbox and one workspace (files a step
+  writes are there for the next), and the first failing step stops the run unless
+  it says `continue-on-error: true`. `image:` at the top of the workflow is the
+  image of every command or script step that names none (the step's own wins,
+  and either satisfies a host that requires one). `cache: {paths: [...], key:
+  [...]}` names workspace folders a host keeps between runs, found again by the
+  contents of the `key` files. A host opts in to jobs with `StepRunner.run_job`
+  (`civex.workflows.jobs` says which steps share one); `civex.workflows.host`
+  summaries carry the resolved `image`, `continue_on_error` and the workflow's
+  `image` and `cache`. The local runner runs a job in one workspace and keeps no
+  cache.
+
 - **Steps can be shell commands, run in the workflow's own files.** `run: |`
   with the commands (and `shell:`, `env:`, `working-directory:`, `image:`,
   `setup:` beside it, as in a CI file; `run:` as a block takes `command:`) runs

@@ -243,7 +243,7 @@ class WorkflowService:
                 message=(
                     f"Step '{step.id}' runs "
                     f"{'commands' if step.run.command is not None else 'a script'}"
-                    " but names no image: add `image:` to the step, pinned with "
+                    " but names no image: add `image:` to the step (or the workflow), pinned with "
                     "a digest (for example "
                     "`image: python:3.12-slim@sha256:<64 hex digits>`)"
                 ),
@@ -252,6 +252,7 @@ class WorkflowService:
             if step.run is not None
             and (step.run.script or step.run.command is not None)
             and not step.run.image
+            and not wf.image
         ]
 
     def check(self, content: str) -> WorkflowDef:

@@ -279,74 +279,129 @@ class LocalStepRunner:
         inside it). In the step's `image` under docker when docker is here, else
         on this machine. stdout and stderr are the log; exit 0 is a pass."""
         scratch = Path(tempfile.mkdtemp(prefix="civex-step-"))
-        label = request["context"].get("step") or "run"
         try:
             ws, _ = self._workspace(request, scratch)
-            cwd = ws.joinpath(*(spec.working_directory or "").split("/"))
-            if not cwd.is_dir():
-                raise PluginExecutionError(
-                    f"working-directory '{spec.working_directory}' isn't a folder "
-                    "in the workflow's files",
-                    kind="setup_failed",
-                )
-            run_dir = scratch / "run"
-            run_dir.mkdir()
-            (run_dir / "step").write_text(spec.command, encoding="utf-8")
-            words = shell_words(spec.shell)
-            if spec.image is not None and self._can_use_containers():
-                sdk = self._sdk_folder(scratch)
-                name = f"civex-step-{uuid.uuid4().hex}"
-                inside = (
-                    f"{_WS}/{spec.working_directory}" if spec.working_directory else _WS
-                )
-                argv = [
-                    *self._docker_argv(spec, request, work, name),
-                    *self._user_args(),
-                    "--volume",
-                    f"{ws}:{_WS}",
-                    "--volume",
-                    f"{sdk}:{_SDK}:ro",
-                    "--volume",
-                    f"{run_dir}:/work/run:ro",
-                    "--workdir",
-                    inside,
-                    *self._env_args(
-                        {
-                            **self._step_env(spec, request, _WS),
-                            "PYTHONPATH": f"{_SDK}:{_WS}",
-                        }
-                    ),
-                    "--",
-                    self._image(spec),
-                    *words,
-                    "/work/run/step",
-                ]
-                env = None
-                kill = self._killer(name)
-                run_cwd = work
-            else:
-                from civex.plugins import subprocess_runtime as sr
-
-                argv = [*words, str(run_dir / "step")]
-                env = {
-                    **sr.sandboxed_env(),
-                    **self._step_env(spec, request, str(ws)),
-                    "PYTHONPATH": str(ws),
-                }
-                kill = _kill_group
-                run_cwd = cwd
-            _, log = _exec(
-                argv,
-                "",
-                timeout,
-                cwd=run_cwd,
-                env=env,
-                kill=kill,
-                label=label,
-                log_only=True,
-            )
+            return self._shell_in(spec, request, work, timeout, scratch, ws)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
+
+    def run_job(
+        self, job: dict[str, Any], request: dict[str, Any], work: Path, timeout: float
+    ) -> dict[str, Any]:
+        """A job (`workflows.jobs`): its steps in order in one workspace, the
+        files one step writes there are the next step's. Answers each step it
+        ran: `{id, status, error, seconds, log}`; the first failing step ends
+        the job unless it says `continue-on-error`. (A device keeps no `cache`.)"""
+        from civex.workflows.definition import StepRun
+
+        scratch = Path(tempfile.mkdtemp(prefix="civex-job-"))
+        results: list[dict[str, Any]] = []
+        deadline = time.monotonic() + timeout
+        try:
+            ws, _ = self._workspace(request, scratch)
+            for item in job["steps"]:
+                spec = StepRun.model_validate(item["spec"])
+                req = {**request, "context": {**request["context"], "step": item["id"]}}
+                left = min(float(item["timeout"]), deadline - time.monotonic())
+                started = time.monotonic()
+                try:
+                    if left <= 0:
+                        raise PluginTimeoutError(
+                            f"the job used its {timeout:.0f}s before step '{item['id']}'"
+                        )
+                    answer = self._shell_in(spec, req, work, left, scratch, ws)
+                    results.append(
+                        {
+                            "id": item["id"],
+                            "status": "success",
+                            "seconds": time.monotonic() - started,
+                            "log": answer.get("log", []),
+                        }
+                    )
+                except PluginExecutionError as e:
+                    results.append(
+                        {
+                            "id": item["id"],
+                            "status": "failed",
+                            "error": str(e),
+                            "seconds": time.monotonic() - started,
+                            "log": [],
+                        }
+                    )
+                    if not item.get("continue_on_error"):
+                        break
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return {"steps": results, "log": []}
+
+    def _shell_in(
+        self, spec, request, work, timeout, scratch: Path, ws: Path
+    ) -> dict[str, Any]:
+        """One shell step in an existing workspace `ws` (under `scratch`)."""
+        label = request["context"].get("step") or "run"
+        cwd = ws.joinpath(*(spec.working_directory or "").split("/"))
+        if not cwd.is_dir():
+            raise PluginExecutionError(
+                f"working-directory '{spec.working_directory}' isn't a folder "
+                "in the workflow's files",
+                kind="setup_failed",
+            )
+        run_dir = scratch / f"run-{uuid.uuid4().hex[:8]}"
+        run_dir.mkdir()
+        (run_dir / "step").write_text(spec.command, encoding="utf-8")
+        words = shell_words(spec.shell)
+        if spec.image is not None and self._can_use_containers():
+            sdk = self._sdk_folder(scratch)
+            name = f"civex-step-{uuid.uuid4().hex}"
+            inside = (
+                f"{_WS}/{spec.working_directory}" if spec.working_directory else _WS
+            )
+            argv = [
+                *self._docker_argv(spec, request, work, name),
+                *self._user_args(),
+                "--volume",
+                f"{ws}:{_WS}",
+                "--volume",
+                f"{sdk}:{_SDK}:ro",
+                "--volume",
+                f"{run_dir}:/work/run:ro",
+                "--workdir",
+                inside,
+                *self._env_args(
+                    {
+                        **self._step_env(spec, request, _WS),
+                        "PYTHONPATH": f"{_SDK}:{_WS}",
+                    }
+                ),
+                "--",
+                self._image(spec),
+                *words,
+                "/work/run/step",
+            ]
+            env = None
+            kill = self._killer(name)
+            run_cwd = work
+        else:
+            from civex.plugins import subprocess_runtime as sr
+
+            argv = [*words, str(run_dir / "step")]
+            env = {
+                **sr.sandboxed_env(),
+                **self._step_env(spec, request, str(ws)),
+                "PYTHONPATH": str(ws),
+            }
+            kill = _kill_group
+            run_cwd = cwd
+        _, log = _exec(
+            argv,
+            "",
+            timeout,
+            cwd=run_cwd,
+            env=env,
+            kill=kill,
+            label=label,
+            log_only=True,
+        )
         return _shell_answer(log)
 
     def _workspace(self, request, scratch: Path) -> tuple[Path, str | None]:

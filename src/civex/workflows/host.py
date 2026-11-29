@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from civex.workflows.definition import WorkflowDef, parse_workflow
+from civex.workflows.definition import WorkflowDef, effective_run, parse_workflow
 from civex.workflows.hosted_runs import (
     HostedRuns,
     HostRun,
@@ -82,6 +82,10 @@ class Definition:
     batch: bool = False
     needs: dict[str, Any] = field(default_factory=dict)
     steps: list[dict[str, Any]] = field(default_factory=list)
+    image: str | None = (
+        None  # the workflow's `image` (steps without their own run in it)
+    )
+    cache: dict[str, Any] | None = None  # the workflow's `cache`: {paths, key}
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -93,6 +97,8 @@ class Definition:
             "batch": self.batch,
             "needs": self.needs,
             "steps": self.steps,
+            "image": self.image,
+            "cache": self.cache,
         }
 
 
@@ -109,7 +115,7 @@ def _summary(
         if s.run is None:
             steps.append({"id": s.id, "kind": "plugin", "plugin": s.plugin})
             continue
-        r = s.run
+        r = effective_run(wf, s.run)
         published = (scripts or {}).get(r.script or "")
         steps.append(
             {
@@ -122,8 +128,9 @@ def _summary(
                     else "image"
                 ),
                 "image": r.image,
+                "continue_on_error": r.continue_on_error,
                 "shell": r.shell if r.command is not None else None,
-                "env": {**wf.env, **r.env},
+                "env": r.env,
                 "working_directory": r.working_directory,
                 "script": r.script,
                 # The step's file as published with the workflow, so a host
@@ -157,6 +164,8 @@ def _summary(
         batch=wf.batch,
         needs=wf.needs.model_dump(),
         steps=steps,
+        image=wf.image,
+        cache=wf.cache.model_dump() if wf.cache else None,
     )
 
 

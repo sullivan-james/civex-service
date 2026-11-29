@@ -65,6 +65,61 @@ class StepCache(BaseModel):
         return v
 
 
+#: Most folders and most key files one job cache names.
+MAX_CACHE_PATHS = 10
+
+
+class JobCache(BaseModel):
+    """What the workflow keeps between runs: folders (`paths`, relative to the
+    workspace, e.g. `.cache/pip` or `node_modules`) restored before the first
+    `run:` step and saved after the job's steps passed, found again by `key`
+    (files of the workflow's own folder, e.g. `requirements.txt`; the cache
+    starts empty when one changes). The job sets `XDG_CACHE_HOME` to
+    `.cache` in the workspace, so a tool that honours it (pip, uv, go) caches
+    in `.cache/<tool>` with no further setting. Only regular files and folders
+    are kept (links are not). Where the cache lives, how much of it and for
+    how long is the host's decision; a device keeps none."""
+
+    paths: list[str]
+    key: list[str] = []
+
+    @field_validator("paths")
+    @classmethod
+    def _paths(cls, v: list[str]) -> list[str]:
+        if not v or len(v) > MAX_CACHE_PATHS:
+            raise ValueError(f"`cache.paths` names 1 to {MAX_CACHE_PATHS} folders")
+        for d in v:
+            parts = d.split("/")
+            if (
+                not _WORKDIR.match(d)
+                or d.startswith("/")
+                or any(p in ("", ".", "..") for p in parts)
+            ):
+                raise ValueError(
+                    f"cache path '{d}' must be a folder inside the workspace "
+                    "(no leading '/', no '..'; for example `.cache/pip`)"
+                )
+        return v
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: list[str]) -> list[str]:
+        if len(v) > MAX_CACHE_PATHS:
+            raise ValueError(f"`cache.key` names at most {MAX_CACHE_PATHS} files")
+        for k in v:
+            parts = k.split("/")
+            if (
+                not k
+                or k.startswith("/")
+                or "\\" in k
+                or any(p in ("", ".", "..") for p in parts)
+            ):
+                raise ValueError(
+                    f"cache key file '{k}' must be a file of the workflow's own folder"
+                )
+        return v
+
+
 class Lookup(BaseModel):
     """A file fetched from another collection, keyed on a value: `from` the
     collection, the record whose fields equal `where` (a value may be
@@ -95,6 +150,15 @@ MAX_COMMAND_CHARS = 64 * 1024
 MAX_ENV_VALUE = 8 * 1024
 #: Most variables one `env:` may set.
 MAX_ENV_VARS = 100
+
+
+def check_image(v: str | None) -> str | None:
+    """An image reference as written in a workflow, or ValueError."""
+    if v is not None and not _IMAGE.match(v):
+        raise ValueError(
+            f"'{v}' isn't an image reference (no spaces, and it can't start with '-')"
+        )
+    return v
 
 
 def check_env(env: dict[str, Any]) -> dict[str, str]:
@@ -149,6 +213,9 @@ class StepRun(BaseModel):
     shell: str | None = None
     working_directory: str | None = Field(default=None, alias="working-directory")
     env: dict[str, str] = {}
+    # `continue-on-error: true` (commands only): the step failing does not stop
+    # the job or the run; it is reported as failed and the next step runs.
+    continue_on_error: bool = Field(default=False, alias="continue-on-error")
     params: dict = {}
     outputs: dict[str, str] = {}
     # Which file fields are staged for the step: only these (default: all of
@@ -221,12 +288,7 @@ class StepRun(BaseModel):
     @field_validator("image")
     @classmethod
     def _image_ref(cls, v: str | None) -> str | None:
-        if v is not None and not _IMAGE.match(v):
-            raise ValueError(
-                f"'{v}' isn't an image reference (no spaces, and it can't "
-                "start with '-')"
-            )
-        return v
+        return check_image(v)
 
     @field_validator("setup")
     @classmethod
@@ -250,6 +312,8 @@ class StepRun(BaseModel):
                 "a step needs `run` commands, a `script`, an `image`, or an `image` "
                 "and a `script`"
             )
+        if self.continue_on_error and self.command is None:
+            raise ValueError("`continue-on-error` goes with `run` commands")
         if self.env and self.command is None and self.script is None:
             raise ValueError("`env` goes with `run` commands or a `script`")
         if self.cmd is not None and (self.image is None or self.script is not None):
@@ -446,6 +510,11 @@ class WorkflowDef(BaseModel):
     # Variables every `run:` step with commands or a script starts with (a
     # step's own `env` wins).
     env: dict[str, str] = {}
+    # The container image `run:` and `script` steps run in when they name none
+    # of their own (a step's `image` wins): one image for the whole job.
+    image: str | None = None
+    # Folders the job keeps between runs (see `JobCache`).
+    cache: JobCache | None = None
     triggers: Triggers | None = None
     record_schema: str | None = (
         None  # schema the anchor record must have; enforced on manual runs
@@ -458,8 +527,17 @@ class WorkflowDef(BaseModel):
     def _env(cls, v: Any) -> Any:
         return check_env(v) if isinstance(v, dict) else v
 
+    @field_validator("image")
+    @classmethod
+    def _image_ref(cls, v: str | None) -> str | None:
+        return check_image(v)
+
     @model_validator(mode="after")
     def _consistent(self) -> "WorkflowDef":
+        if self.cache is not None and not any(
+            s.run is not None and s.run.command is not None for s in self.steps
+        ):
+            raise ValueError("`cache` goes with a workflow that has `run:` commands")
         t = self.triggers
         if t is not None and t.schedule is not None and self.runs_on != "server":
             raise ValueError(
@@ -474,6 +552,22 @@ class WorkflowDef(BaseModel):
         if self.needs.secrets and self.runs_on != "server":
             raise ValueError("secrets are only available to `runs_on: server`")
         return self
+
+
+def effective_run(wf: WorkflowDef, spec: StepRun) -> StepRun:
+    """The step's `run:` as it is run: the workflow's `image` for a commands or
+    script step that names none, and the workflow's `env` under the step's own.
+    The one place a host and the executor read these from."""
+    update: dict[str, Any] = {}
+    if (
+        spec.image is None
+        and wf.image
+        and (spec.command is not None or spec.script is not None)
+    ):
+        update["image"] = wf.image
+    if wf.env and (spec.command is not None or spec.script is not None):
+        update["env"] = {**wf.env, **spec.env}
+    return spec.model_copy(update=update) if update else spec
 
 
 def run_inputs(wf: WorkflowDef) -> dict[str, WorkflowInput]:
