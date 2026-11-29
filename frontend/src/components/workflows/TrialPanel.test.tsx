@@ -184,4 +184,40 @@ describe('TrialPanel (the live preview)', () => {
     await new Promise((r) => setTimeout(r, 800))
     expect(sent).toEqual([])
   })
+
+  it('shows the context values and lookup files a program step is given', async () => {
+    const result: TrialResult = {
+      ...ok('x'),
+      steps: [
+        {
+          step_id: 'calibrate',
+          plugin: 'run',
+          status: 'success',
+          inputs: {},
+          outputs: {
+            resolved: {
+              r1: {
+                context: { site: 'north' },
+                lookup: { cal: 'in/lookup/cal/ab12/calibration.csv' },
+              },
+              r2: {
+                context: { site: 'south' },
+                skipped: 'no cal record where site = south',
+              },
+            },
+          },
+          duration_seconds: 0,
+          error: null,
+          depends_on: [],
+        },
+      ],
+    }
+    answer = () => ({ body: trials(on('r1', result)) })
+    renderIt()
+    expect(await screen.findByText(/site: north/)).toBeTruthy()
+    expect(screen.getByText(/cal: calibration\.csv/)).toBeTruthy()
+    expect(
+      screen.getByText(/Left out: no cal record where site = south/),
+    ).toBeTruthy()
+  })
 })
