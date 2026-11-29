@@ -47,6 +47,14 @@ class HostRun:
     error: str | None = None
     # Where to see the run (the host's own page for it), when it has one.
     url: str | None = None
+    # Progress, all optional: a host that cannot tell leaves them None and the
+    # page shows the status alone. `step` is the id of the step it is on;
+    # `done` and `total` count records; `steps_done` and `steps_total` count steps.
+    step: str | None = None
+    done: int | None = None
+    total: int | None = None
+    steps_done: int | None = None
+    steps_total: int | None = None
 
 
 @dataclass(frozen=True)

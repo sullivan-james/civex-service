@@ -362,9 +362,16 @@ export interface RunRow {
   error: string | null
   log: string | null
   url: string | null
+  /** Progress, when the host knows it. */
+  step?: string | null
+  done?: number | null
+  total?: number | null
+  steps_done?: number | null
+  steps_total?: number | null
 }
 
 export const runsApi = {
+  get: (id: string) => api.get<RunRow>(`/runs/${encodeURIComponent(id)}`),
   list: (workflow?: string) =>
     api.get<RunRow[]>(
       `/runs${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`,

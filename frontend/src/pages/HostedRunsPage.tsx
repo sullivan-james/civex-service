@@ -1,10 +1,20 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { runsApi, type RunRow } from '../api/workflows'
-import { Badge, Page } from '../components/ui'
+import { Badge, Page, ProgressBar } from '../components/ui'
 import { LoadingState } from '../components/ui/States'
 import { formatDuration } from '../utils/dbFormat'
 import { formatDateTime } from '../utils/dates'
+import {
+  FAST_MS,
+  SLOW_MS,
+  elapsedMs,
+  formatElapsed,
+  fraction,
+  isActive,
+  useNow,
+} from './hostedRuns'
 
 const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
   completed: 'success',
@@ -12,12 +22,61 @@ const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
   running: 'accent',
 }
 
-function Row({ run }: { run: RunRow }) {
+type Filter = 'all' | 'active' | 'completed' | 'failed'
+
+const FILTERS: { id: Filter; label: string; match: (r: RunRow) => boolean }[] =
+  [
+    { id: 'all', label: 'All', match: () => true },
+    { id: 'active', label: 'In progress', match: isActive },
+    {
+      id: 'completed',
+      label: 'Completed',
+      match: (r) => r.status === 'completed',
+    },
+    { id: 'failed', label: 'Failed', match: (r) => r.status === 'failed' },
+  ]
+
+function Progress({ run, now }: { run: RunRow; now: number }) {
+  const f = fraction(run)
   return (
-    <tr className="border-t border-border">
-      <td className="px-3 py-2 font-mono text-sm">{run.workflow}</td>
+    <div className="flex flex-col gap-1">
+      <span className="text-xs text-fg-muted">
+        {run.step ? `Step ${run.step}` : 'Waiting to start'}
+        {run.steps_total
+          ? ` (${run.steps_done ?? 0} of ${run.steps_total})`
+          : ''}
+        {run.status === 'running'
+          ? ` · ${formatElapsed(elapsedMs(run, now))}`
+          : ''}
+      </span>
+      {f != null && (
+        <div className="flex items-center gap-2">
+          <ProgressBar
+            fraction={f}
+            label={`${run.workflow} progress`}
+            className="w-32"
+            thin
+          />
+          <span className="text-xs text-fg-muted">
+            {run.done?.toLocaleString()} of {run.total?.toLocaleString()}
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Row({ run, now }: { run: RunRow; now: number }) {
+  return (
+    <tr className="border-t border-border align-top">
+      <td className="px-3 py-2 font-mono text-sm">
+        <Link to={`/runs/${run.id}`} className="text-accent hover:underline">
+          {run.workflow}
+        </Link>
+      </td>
       <td className="px-3 py-2">
         <Badge variant={VARIANT[run.status] ?? 'default'}>{run.status}</Badge>
+        {isActive(run) && <Progress run={run} now={now} />}
       </td>
       <td className="px-3 py-2 text-sm text-fg-muted">{run.trigger}</td>
       <td className="px-3 py-2 text-sm text-fg-muted">
@@ -45,49 +104,77 @@ function Row({ run }: { run: RunRow }) {
   )
 }
 
-/** The Runs page where the host makes the runs: its list, newest first, each
- * run linking to the host's page for it. */
+/** The Runs page where the host makes the runs: its list, newest first, with
+ * what is in progress shown live. */
 export default function HostedRunsPage() {
   const [params] = useSearchParams()
   const workflow = params.get('workflow') ?? undefined
+  const [filter, setFilter] = useState<Filter>('all')
   const { data, isLoading, error } = useQuery({
     queryKey: ['hosted-runs', workflow],
     queryFn: () => runsApi.list(workflow),
-    refetchInterval: 5000,
+    refetchInterval: (q) => (q.state.data?.some(isActive) ? FAST_MS : SLOW_MS),
   })
+  const runs = data ?? []
+  const anyActive = runs.some(isActive)
+  const now = useNow(anyActive)
+  const shown = runs.filter(FILTERS.find((f) => f.id === filter)!.match)
   return (
     <Page
       title="Runs"
       loading={isLoading ? <LoadingState /> : undefined}
       error={error instanceof Error ? error.message : undefined}
     >
-      {data && data.length === 0 ? (
+      {runs.length === 0 ? (
         <p className="text-sm text-fg-muted">No runs yet.</p>
       ) : (
-        <table className="w-full text-left">
-          <thead className="text-xs text-fg-muted">
-            <tr>
-              {[
-                'Workflow',
-                'Status',
-                'Started by',
-                'Records',
-                'Started',
-                'Took',
-                '',
-              ].map((h) => (
-                <th key={h} className="px-3 py-2 font-medium">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {(data ?? []).map((r) => (
-              <Row key={r.id} run={r} />
+        <>
+          <div className="mb-3 flex gap-2" role="group" aria-label="Show runs">
+            {FILTERS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={filter === f.id}
+                onClick={() => setFilter(f.id)}
+                className={`rounded-full border px-3 py-1 text-sm ${
+                  filter === f.id
+                    ? 'border-accent bg-accent-subtle text-fg'
+                    : 'border-border text-fg-muted hover:text-fg'
+                }`}
+              >
+                {f.label} ({runs.filter(f.match).length})
+              </button>
             ))}
-          </tbody>
-        </table>
+          </div>
+          {shown.length === 0 ? (
+            <p className="text-sm text-fg-muted">Nothing here.</p>
+          ) : (
+            <table className="w-full text-left">
+              <thead className="text-xs text-fg-muted">
+                <tr>
+                  {[
+                    'Workflow',
+                    'Status',
+                    'Started by',
+                    'Records',
+                    'Started',
+                    'Took',
+                    '',
+                  ].map((h) => (
+                    <th key={h} className="px-3 py-2 font-medium">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((r) => (
+                  <Row key={r.id} run={r} now={now} />
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
       )}
     </Page>
   )

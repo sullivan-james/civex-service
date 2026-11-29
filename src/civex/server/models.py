@@ -2388,6 +2388,17 @@ class WorkflowRunResponse(BaseModel):
         description="Where the host that made the run shows it; null for a run "
         "made here.",
     )
+    step: str | None = Field(
+        default=None, description="The step a running run is on, when known."
+    )
+    done: int | None = Field(
+        default=None, description="Records done so far, when the host knows."
+    )
+    total: int | None = Field(
+        default=None, description="Records to do in all, when the host knows."
+    )
+    steps_done: int | None = None
+    steps_total: int | None = None
 
     @classmethod
     def from_host(
@@ -2415,6 +2426,11 @@ class WorkflowRunResponse(BaseModel):
             error=run.error,
             log="\n".join(log) if log is not None else None,
             url=run.url,
+            step=run.step,
+            done=run.done,
+            total=run.total,
+            steps_done=run.steps_done,
+            steps_total=run.steps_total,
         )
 
     @classmethod

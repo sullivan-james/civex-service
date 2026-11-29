@@ -26,6 +26,7 @@ const WorkflowEditorPage = lazy(() => import('./pages/WorkflowEditorPage'))
 const WorkflowPage = lazy(() => import('./pages/WorkflowPage'))
 const JobsPage = lazy(() => import('./pages/JobsPage'))
 const HostedRunsPage = lazy(() => import('./pages/HostedRunsPage'))
+const HostedRunDetailPage = lazy(() => import('./pages/HostedRunDetailPage'))
 const HealthPage = lazy(() => import('./pages/HealthPage'))
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'))
 /** The old Recently Deleted address: history showing what is deleted. */
@@ -85,7 +86,7 @@ const LegalPage = lazy(() => import('./pages/LegalPage'))
 function RunsRoute({ detail }: { detail?: boolean }) {
   const has = useHasFeature()
   if (has('hosted_runs') && !has('local_workflows'))
-    return detail ? <Navigate to="/runs" replace /> : <HostedRunsPage />
+    return detail ? <HostedRunDetailPage /> : <HostedRunsPage />
   return (
     <Gated feature="local_workflows">
       {detail ? <JobDetailPage /> : <JobsPage />}

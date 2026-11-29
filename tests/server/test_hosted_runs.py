@@ -121,6 +121,19 @@ def test_runs_list_and_detail_come_from_the_host(setup) -> None:
     assert c.get("/api/runs/zz").status_code == 404
 
 
+def test_progress_fields_pass_through_and_default_to_none(setup) -> None:
+    c, host, _ = setup
+    assert c.get("/api/runs").json()[0]["total"] is None
+    base = host._run()
+    live = dataclasses.replace(
+        base, status="running", step="s", done=2, total=5, steps_done=1, steps_total=3
+    )
+    host.list_runs = lambda workflow, limit: [live]
+    got = c.get("/api/runs").json()[0]
+    assert (got["step"], got["done"], got["total"]) == ("s", 2, 5)
+    assert (got["steps_done"], got["steps_total"]) == (1, 3)
+
+
 def test_without_the_hook_runs_are_unchanged(project_dir: Path) -> None:
     c = _client(project_dir, FakeHost(), HOSTED - {f.HOSTED_RUNS})
     r = c.post("/api/workflows/w/run", json={"record_id": "x"})
