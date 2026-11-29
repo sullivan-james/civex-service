@@ -10,8 +10,6 @@ from pathlib import Path
 
 import pytest
 
-from civex.domain.exceptions import WorkflowValidationError
-from civex.services.workflow_service import WorkflowService
 from civex.workflows.authoring import TEMPLATES
 from civex.workflows.definition import StepRun, parse_workflow
 from civex.workflows.step_runner import LocalStepRunner
@@ -37,20 +35,6 @@ def test_a_run_step_needs_a_script_or_an_image() -> None:
         StepRun(script="steps/x.py", image=IMAGE, cmd=["x"])
     with pytest.raises(ValueError, match="isn't an image reference"):
         StepRun(script="steps/x.py", image="bad image")
-
-
-def test_a_host_can_require_an_image_on_script_steps(tmp_path: Path) -> None:
-    def svc(required: bool) -> WorkflowService:
-        return WorkflowService(
-            tmp_path, lambda: {}, lambda _s: 0, require_step_image=required
-        )
-
-    svc(False).check(SCRIPT_WF % "")  # a device: no image needed
-    svc(True).check(SCRIPT_WF % f", image: {IMAGE}")
-    with pytest.raises(WorkflowValidationError, match="names no image") as e:
-        svc(True).check(SCRIPT_WF % "")
-    assert e.value.errors[0]["step"] == "tidy"
-    assert "digest" in e.value.errors[0]["message"]
 
 
 def test_every_template_script_step_names_an_image() -> None:

@@ -38,7 +38,7 @@ def _recording_registration(seen_timeouts: list[float]) -> PluginRegistration:
         return StepResult(outputs={"ok": True})
 
     return PluginRegistration(
-        id="test.plugin",
+        id="civex.test_plugin",
         name="Test",
         category="general",
         tier=PluginTier.SUBPROCESS,
@@ -56,12 +56,12 @@ def test_step_uses_default_timeout_seconds_when_not_overridden() -> None:
     seen: list[float] = []
     wf = WorkflowDef(
         name="wf",
-        steps=[StepDef(id="s1", plugin="test.plugin")],
+        steps=[StepDef(id="s1", plugin="civex.test_plugin")],
     )
     executor.run(
         wf,
         _FakeCtx(),
-        {"test.plugin": _recording_registration(seen)},
+        {"civex.test_plugin": _recording_registration(seen)},
         default_timeout_seconds=45.0,
     )
     assert seen == [45.0]
@@ -71,12 +71,12 @@ def test_step_timeout_overrides_default() -> None:
     seen: list[float] = []
     wf = WorkflowDef(
         name="wf",
-        steps=[StepDef(id="s1", plugin="test.plugin", timeout=5)],
+        steps=[StepDef(id="s1", plugin="civex.test_plugin", timeout=5)],
     )
     executor.run(
         wf,
         _FakeCtx(),
-        {"test.plugin": _recording_registration(seen)},
+        {"civex.test_plugin": _recording_registration(seen)},
         default_timeout_seconds=45.0,
     )
     assert seen == [5]
@@ -84,8 +84,8 @@ def test_step_timeout_overrides_default() -> None:
 
 def test_default_timeout_seconds_falls_back_to_sixty() -> None:
     seen: list[float] = []
-    wf = WorkflowDef(name="wf", steps=[StepDef(id="s1", plugin="test.plugin")])
-    executor.run(wf, _FakeCtx(), {"test.plugin": _recording_registration(seen)})
+    wf = WorkflowDef(name="wf", steps=[StepDef(id="s1", plugin="civex.test_plugin")])
+    executor.run(wf, _FakeCtx(), {"civex.test_plugin": _recording_registration(seen)})
     assert seen == [60.0]
 
 
@@ -93,9 +93,9 @@ def test_step_with_falsy_if_is_not_invoked() -> None:
     seen: list[float] = []
     wf = WorkflowDef(
         name="wf",
-        steps=[StepDef(id="s1", plugin="test.plugin", **{"if": "1 == 2"})],
+        steps=[StepDef(id="s1", plugin="civex.test_plugin", **{"if": "1 == 2"})],
     )
-    executor.run(wf, _FakeCtx(), {"test.plugin": _recording_registration(seen)})
+    executor.run(wf, _FakeCtx(), {"civex.test_plugin": _recording_registration(seen)})
     assert seen == []
 
 
@@ -103,9 +103,9 @@ def test_step_with_truthy_if_is_invoked() -> None:
     seen: list[float] = []
     wf = WorkflowDef(
         name="wf",
-        steps=[StepDef(id="s1", plugin="test.plugin", **{"if": "1 == 1"})],
+        steps=[StepDef(id="s1", plugin="civex.test_plugin", **{"if": "1 == 1"})],
     )
-    executor.run(wf, _FakeCtx(), {"test.plugin": _recording_registration(seen)})
+    executor.run(wf, _FakeCtx(), {"civex.test_plugin": _recording_registration(seen)})
     assert seen == [60.0]
 
 
@@ -118,9 +118,9 @@ def test_downstream_step_sees_skipped_marker_for_a_skipped_step() -> None:
         return StepResult(outputs={})
 
     registrations = {
-        "test.plugin": _recording_registration(seen),
-        "test.capture": PluginRegistration(
-            id="test.capture",
+        "civex.test_plugin": _recording_registration(seen),
+        "civex.test_capture": PluginRegistration(
+            id="civex.test_capture",
             name="Capture",
             category="general",
             tier=PluginTier.SUBPROCESS,
@@ -136,10 +136,10 @@ def test_downstream_step_sees_skipped_marker_for_a_skipped_step() -> None:
     wf = WorkflowDef(
         name="wf",
         steps=[
-            StepDef(id="s1", plugin="test.plugin", **{"if": "1 == 2"}),
+            StepDef(id="s1", plugin="civex.test_plugin", **{"if": "1 == 2"}),
             StepDef(
                 id="s2",
-                plugin="test.capture",
+                plugin="civex.test_capture",
                 inputs={"value": "s1.ok"},
             ),
         ],
@@ -152,10 +152,10 @@ def test_downstream_step_sees_skipped_marker_for_a_skipped_step() -> None:
 def test_step_if_referencing_unrun_step_raises() -> None:
     wf = WorkflowDef(
         name="wf",
-        steps=[StepDef(id="s1", plugin="test.plugin", **{"if": "nope.value"})],
+        steps=[StepDef(id="s1", plugin="civex.test_plugin", **{"if": "nope.value"})],
     )
     with pytest.raises(ValueError, match="unknown step 'nope'"):
-        executor.run(wf, _FakeCtx(), {"test.plugin": _recording_registration([])})
+        executor.run(wf, _FakeCtx(), {"civex.test_plugin": _recording_registration([])})
 
 
 # -- stopping a run (the kill switch) ---------------------------------------------
@@ -168,9 +168,9 @@ def test_a_run_told_to_stop_ends_before_its_next_step() -> None:
     wf = WorkflowDef(
         name="wf",
         steps=[
-            StepDef(id="s1", plugin="test.plugin"),
-            StepDef(id="s2", plugin="test.plugin", inputs={"x": "s1.ok"}),
-            StepDef(id="s3", plugin="test.plugin", inputs={"x": "s2.ok"}),
+            StepDef(id="s1", plugin="civex.test_plugin"),
+            StepDef(id="s2", plugin="civex.test_plugin", inputs={"x": "s1.ok"}),
+            StepDef(id="s3", plugin="civex.test_plugin", inputs={"x": "s2.ok"}),
         ],
     )
     asked: list[int] = []
@@ -183,7 +183,7 @@ def test_a_run_told_to_stop_ends_before_its_next_step() -> None:
         executor.run(
             wf,
             _FakeCtx(),
-            {"test.plugin": _recording_registration(seen)},
+            {"civex.test_plugin": _recording_registration(seen)},
             should_stop=stop_after_the_first_step,
         )
 
@@ -199,14 +199,14 @@ def test_a_run_that_is_not_told_to_stop_runs_to_the_end() -> None:
     wf = WorkflowDef(
         name="wf",
         steps=[
-            StepDef(id="s1", plugin="test.plugin"),
-            StepDef(id="s2", plugin="test.plugin", inputs={"x": "s1.ok"}),
+            StepDef(id="s1", plugin="civex.test_plugin"),
+            StepDef(id="s2", plugin="civex.test_plugin", inputs={"x": "s1.ok"}),
         ],
     )
     executor.run(
         wf,
         _FakeCtx(),
-        {"test.plugin": _recording_registration(seen)},
+        {"civex.test_plugin": _recording_registration(seen)},
         should_stop=lambda: False,
     )
     assert len(seen) == 2
@@ -225,9 +225,11 @@ def test_a_steps_refused_writes_are_added_to_its_outputs() -> None:
             taken, self.pending = self.pending, []
             return taken
 
-    wf = WorkflowDef(name="wf", steps=[StepDef(id="s1", plugin="test.plugin")])
+    wf = WorkflowDef(name="wf", steps=[StepDef(id="s1", plugin="civex.test_plugin")])
     ctx = Ctx()
-    executions = executor.run(wf, ctx, {"test.plugin": _recording_registration([])})
+    executions = executor.run(
+        wf, ctx, {"civex.test_plugin": _recording_registration([])}
+    )
     assert executions[0]["outputs"]["duplicates"][0]["existing_record_id"] == "abc"
 
 
@@ -248,8 +250,8 @@ def test_a_run_says_which_step_it_is_on_and_forgets_it_when_done() -> None:
 
     registration = _recording_registration([])
     registration.invoke = invoke
-    wf = WorkflowDef(name="wf", steps=[StepDef(id="s1", plugin="test.plugin")])
-    executor.run(wf, ctx, {"test.plugin": registration})
+    wf = WorkflowDef(name="wf", steps=[StepDef(id="s1", plugin="civex.test_plugin")])
+    executor.run(wf, ctx, {"civex.test_plugin": registration})
 
     assert [(p.workflow, p.step, p.done, p.total, p.message) for p in seen] == [
         ("wf", "s1", 2, 5, "halfway")
@@ -268,9 +270,9 @@ def test_a_failed_run_is_forgotten_too() -> None:
 
     registration = _recording_registration([])
     registration.invoke = invoke
-    wf = WorkflowDef(name="wf", steps=[StepDef(id="s1", plugin="test.plugin")])
+    wf = WorkflowDef(name="wf", steps=[StepDef(id="s1", plugin="civex.test_plugin")])
     with pytest.raises(RuntimeError):
-        executor.run(wf, ctx, {"test.plugin": registration})
+        executor.run(wf, ctx, {"civex.test_plugin": registration})
     assert RUNS.of(["job-2"]) == []
 
 
@@ -281,9 +283,9 @@ def test_run_time_budget_caps_each_step_and_stops_the_run() -> None:
     wf = WorkflowDef(
         name="wf",
         needs={"resources": {"timeout": 5}},
-        steps=[StepDef(id="s1", plugin="test.plugin", timeout=100)],
+        steps=[StepDef(id="s1", plugin="civex.test_plugin", timeout=100)],
     )
-    plugins = {"test.plugin": _recording_registration(seen)}
+    plugins = {"civex.test_plugin": _recording_registration(seen)}
     executor.run(wf, _FakeCtx(), plugins)  # type: ignore[arg-type]
     assert 0 < seen[0] <= 5
 

@@ -174,7 +174,7 @@ def test_saving_refuses_a_lookup_the_actor_cannot_read(tree, ctx) -> None:
         steps:
           - id: s
             run:
-              script: steps/c.py
+              command: "true"
               context: {location: encounter.location}
               lookup: {model: {from: %s, where: {location: "{context.location}"}, file: model_file}}
         """

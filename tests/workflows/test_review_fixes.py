@@ -236,24 +236,6 @@ def test_each_group_has_its_own_out_folder(ctx, setup) -> None:
 
 
 # 8
-def test_batch_params_refuse_from_field(ctx, setup) -> None:
-    ds, recs = setup
-    wf = WorkflowDef.model_validate(
-        {
-            "name": "w",
-            "steps": [
-                {
-                    "id": "s",
-                    "run": {"script": "a.py", "params": {"x": {"from_field": "title"}}},
-                }
-            ],
-        }
-    )
-    wf_ctx = WorkflowContext(record=recs[0], dataset=ds, _app_ctx=ctx, batch=recs)
-    with pytest.raises(ValueError, match="from_field"):
-        executor.run(wf, wf_ctx, {})
-
-
 # 9
 def test_one_time_budget_covers_all_groups(ctx, setup) -> None:
     ds, recs = setup

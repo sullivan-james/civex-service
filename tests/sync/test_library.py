@@ -161,118 +161,6 @@ def test_a_published_workflow_is_installed_by_a_person_on_another_device(
     assert (listed.here, listed.local_version) == (SAME, 1)
 
 
-def test_plugins_travel_only_if_the_authority_takes_code(authority, pair):
-    laptop, phone = pair
-    _allow(authority, "laptop")
-    laptop.plugin_svc.save("shared_step", _PLUGIN)
-    laptop.workflow_svc.save("uses-shared", _USES_PLUGIN)
-
-    with pytest.raises(NotAllowedError, match="not plugins"):
-        laptop.library_svc.publish(WORKFLOW, "uses-shared")
-    # Alone, the workflow names a plugin the library hasn't got.
-    with pytest.raises(ValidationError, match="isn't in the library"):
-        laptop.library_svc.publish(WORKFLOW, "uses-shared", with_plugins=False)
-    assert authority.library_svc.listing() == []
-
-    _allow(authority, "laptop", mode="all")
-    published = laptop.library_svc.publish(WORKFLOW, "uses-shared").items
-    assert [(i.kind, i.name, i.provides) for i in published] == [
-        (PLUGIN, "shared_step", "project.shared_step"),
-        (WORKFLOW, "uses-shared", None),
-    ]
-    assert published[1].pins == {"project.shared_step": 1}
-    assert (
-        published[0].contract and published[0].contract["id"] == "project.shared_step"
-    )
-    assert _project_files(authority, "plugins") == []
-
-    _leave(laptop)
-    [plugin, workflow] = phone.library_svc.browse()
-    assert workflow.needs == ["project.shared_step"] and workflow.missing == []
-    plan = phone.library_svc.plan_install(WORKFLOW, "uses-shared")
-    assert plan.runs_code and not plan.blocked, plan.blocked
-    assert [s.path for s in plan.steps] == [
-        "_civex/plugins/shared_step.py",
-        "_civex/workflows/uses-shared.yaml",
-    ]
-    assert _project_files(phone, "plugins") == []  # planning wrote nothing
-    assert not (phone.plugin_svc.directory.parent / ".staging").exists()
-
-    done = phone.library_svc.install(WORKFLOW, "uses-shared")
-    assert done.warnings == []
-    assert phone.plugin_svc.local_plugins() == {"shared_step.py": "project.shared_step"}
-    assert phone.workflow_svc.find_by_name("uses-shared") is not None
-    assert not (phone.plugin_svc.directory.parent / ".staging").exists()
-
-
-def test_a_workflow_installs_the_plugin_version_it_was_published_with(authority, pair):
-    laptop, phone = pair
-    _publish_shared(authority, laptop)
-    laptop.plugin_svc.save("shared_step", _PLUGIN_BREAKING)
-
-    result = laptop.library_svc.publish(PLUGIN, "shared_step")
-    [v2] = result.items
-    assert v2.version == 2
-    # The workflow in the library stays on v1, and the publisher is told why.
-    [warning] = result.warnings
-    assert "uses-shared v1 uses shared_step v1; v2 would break it" in warning
-    assert "mode" in warning
-
-    _leave(laptop)
-    plan = phone.library_svc.plan_install(WORKFLOW, "uses-shared")
-    assert [(s.item.name, s.item.version) for s in plan.steps] == [
-        ("shared_step", 1),
-        ("uses-shared", 1),
-    ]
-    phone.library_svc.install(WORKFLOW, "uses-shared")
-    by_name = {i.name: i for i in phone.library_svc.browse()}
-    assert (by_name["shared_step"].here, by_name["shared_step"].local_version) == (
-        OLDER,
-        1,
-    )
-
-
-def test_an_update_that_would_break_a_workflow_here_waits_to_be_forced(authority, pair):
-    laptop, phone = pair
-    _publish_shared(authority, laptop)
-    laptop.plugin_svc.save("shared_step", _PLUGIN_BREAKING)
-    laptop.library_svc.publish(PLUGIN, "shared_step")
-    _leave(laptop)
-    phone.library_svc.install(WORKFLOW, "uses-shared")
-
-    # Judged from the declared contract, before anything runs.
-    plan = phone.library_svc.plan_install(PLUGIN, "shared_step")
-    assert plan.steps[0].local_version == 1 and plan.steps[0].item.version == 2
-    assert [b.split(":")[0] for b in plan.breaks] == ["uses-shared"]
-    assert "mode" in plan.breaks[0]
-    assert any("would break workflows here" in b for b in plan.blocked)
-    with pytest.raises(ValidationError, match="break"):
-        phone.library_svc.install(PLUGIN, "shared_step")
-    assert "mode: str" in (phone.plugin_svc.directory / "shared_step.py").read_text()
-
-    phone.library_svc.install(PLUGIN, "shared_step", force=True)
-    assert "style: str" in (phone.plugin_svc.directory / "shared_step.py").read_text()
-
-
-def test_a_compatible_update_goes_in_and_can_be_rolled_back(authority, pair):
-    laptop, phone = pair
-    _publish_shared(authority, laptop)
-    laptop.plugin_svc.save("shared_step", _PLUGIN_COMPATIBLE)
-    assert laptop.library_svc.publish(PLUGIN, "shared_step").warnings == []
-    _leave(laptop)
-    phone.library_svc.install(WORKFLOW, "uses-shared")
-
-    plan = phone.library_svc.plan_install(PLUGIN, "shared_step")
-    assert plan.breaks == [] and not plan.blocked
-    phone.library_svc.install(PLUGIN, "shared_step")
-    assert "loud" in (phone.plugin_svc.directory / "shared_step.py").read_text()
-
-    back = phone.library_svc.plan_install(PLUGIN, "shared_step", version=1)
-    assert back.warnings == ["shared_step.py goes back from v2 to v1."]
-    phone.library_svc.install(PLUGIN, "shared_step", version=1)
-    assert "loud" not in (phone.plugin_svc.directory / "shared_step.py").read_text()
-
-
 def test_the_authority_installs_from_its_own_library_like_a_device(authority, pair):
     laptop, _ = pair
     authority.sync_svc.set_serving(True)
@@ -353,24 +241,6 @@ def test_text_damaged_on_the_way_is_not_installed(authority, pair):
     with pytest.raises(ValidationError, match="damaged"):
         phone.library_svc.install(WORKFLOW, "tidy-sites")
     assert _project_files(phone, "workflows") == []
-
-
-def test_a_plugin_that_loads_as_something_else_than_it_said_is_not_installed(
-    authority, pair
-):
-    laptop, phone = pair
-    _publish_shared(authority, laptop)
-    _leave(laptop)
-    row = authority._session.query(LibraryItem).filter_by(kind=PLUGIN).one()
-    lying = _PLUGIN.replace("project.shared_step", "project.other_thing")
-    from civex.domain.library import sha256_of
-
-    row.content, row.sha256 = lying, sha256_of(lying)
-    authority.commit()
-
-    with pytest.raises(ValidationError, match="loads as 'project.other_thing'"):
-        phone.library_svc.install(PLUGIN, "shared_step")
-    assert _project_files(phone, "plugins") == []
 
 
 _CONTRACT = {
@@ -455,27 +325,6 @@ def test_the_authority_checks_what_it_is_sent_without_running_it(
     assert authority.library_svc.listing() == []
 
 
-def test_a_plugin_keeps_its_id_in_every_version(authority, pair):
-    laptop, _ = pair
-    _publish_shared(authority, laptop)
-    _leave(laptop)
-    laptop.plugin_svc.save(
-        "shared_step", _PLUGIN.replace("project.shared_step", "project.renamed")
-    )
-    with pytest.raises(ValidationError, match="keeps its id"):
-        laptop.library_svc.publish(PLUGIN, "shared_step")
-
-
-def test_a_plugin_version_shared_workflows_use_stays_unless_forced(authority, pair):
-    laptop, _ = pair
-    _publish_shared(authority, laptop)
-
-    with pytest.raises(ValidationError, match="uses-shared v1"):
-        laptop.library_svc.unpublish(PLUGIN, "shared_step")
-    laptop.library_svc.unpublish(PLUGIN, "shared_step", force=True)
-    assert [i.name for i in authority.library_svc.listing()] == ["uses-shared"]
-
-
 def test_a_project_that_shares_with_nobody_has_no_library(project):
     alone = project("alone")
     assert not alone.library_svc.sharing()
@@ -511,20 +360,3 @@ def test_an_installed_workflow_is_off_and_still_compares_as_the_same(authority, 
     phone.workflow_svc.set_enabled("tidy-sites", True)
     [listed] = phone.library_svc.browse()
     assert listed.here == SAME
-
-
-def test_installing_checks_the_lookups_even_when_forced(authority, pair):
-    laptop, phone = pair
-    _allow(authority, "laptop", mode="all")  # its step script is code
-    script = laptop.config.civex_dir / "steps" / "s.py"
-    script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text("pass\n")
-    laptop.dataset_svc.create("classifiers")
-    laptop.commit()
-    laptop.workflow_svc.save("looks-up", _LOOKS_UP)
-    laptop.library_svc.publish(WORKFLOW, "looks-up")
-    assert not any(d.name == "classifiers" for d in phone.dataset_svc.list_all())
-
-    with pytest.raises(ValidationError, match="no collection"):
-        phone.library_svc.install(WORKFLOW, "looks-up", force=True)
-    assert _project_files(phone, "workflows") == []

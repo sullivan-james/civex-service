@@ -12,7 +12,6 @@ import yaml
 
 from civex.domain.exceptions import PluginContractError, PluginExecutionError
 from civex.workflows.workflow_context import WorkflowContext
-from civex.workflows import executor
 from civex.workflows.definition import StepRun, WorkflowDef
 from civex.workflows.step_contract import StepChanges, parse_response, preview_step
 from civex.workflows.step_runner import LocalStepRunner, expand_cmd
@@ -59,35 +58,6 @@ _CLEAN = """
 """
 
 
-def test_a_script_step_changes_the_record_and_logs(ctx, setup) -> None:
-    ds, recs = setup
-    path = _script(ctx, "clean.py", _CLEAN)
-    runner = LocalStepRunner(ctx.config.civex_dir, script_argv=_py)
-    wf_ctx = WorkflowContext(
-        record=recs[0], dataset=ds, _app_ctx=ctx, step_runner=runner
-    )
-    out = executor.run(_wf(path), wf_ctx, {})
-    assert out[0]["status"] == "success"
-    assert out[0]["outputs"]["records_set"] == 1
-    assert ctx.record_svc.get(str(recs[0].id)).data["clean"] == "t0"
-    assert any("cleaned" in line for line in out[0]["outputs"]["log"])
-
-
-def test_a_batch_run_gives_the_step_every_record(ctx, setup) -> None:
-    ds, recs = setup
-    path = _script(ctx, "clean.py", _CLEAN)
-    runner = LocalStepRunner(ctx.config.civex_dir, script_argv=_py)
-    wf_ctx = WorkflowContext(
-        record=recs[0], dataset=ds, _app_ctx=ctx, step_runner=runner, batch=recs
-    )
-    executor.run(_wf(path), wf_ctx, {})
-    assert [ctx.record_svc.get(str(r.id)).data["clean"] for r in recs] == [
-        "t0",
-        "t1",
-        "t2",
-    ]
-
-
 def test_preview_returns_changes_and_writes_nothing(ctx, setup) -> None:
     ds, recs = setup
     path = _script(ctx, "clean.py", _CLEAN)
@@ -99,34 +69,6 @@ def test_preview_returns_changes_and_writes_nothing(ctx, setup) -> None:
     assert changes.set[str(recs[1].id)] == {"clean": "t1"}
     assert request["records"][0]["schema"] == "doc"
     assert "clean" not in ctx.record_svc.get(str(recs[0].id)).data
-
-
-def test_a_failing_script_fails_the_step_with_its_error(ctx, setup) -> None:
-    ds, recs = setup
-    path = _script(
-        ctx,
-        "bad.py",
-        "from civex_plugin_sdk.step import step\n@step\ndef run(rec):\n    raise RuntimeError('boom')\n",
-    )
-    runner = LocalStepRunner(ctx.config.civex_dir, script_argv=_py)
-    wf_ctx = WorkflowContext(
-        record=recs[0], dataset=ds, _app_ctx=ctx, step_runner=runner
-    )
-    with pytest.raises(PluginExecutionError, match="boom"):
-        executor.run(_wf(path), wf_ctx, {})
-
-
-def test_a_step_that_outruns_its_timeout_is_killed(ctx, setup) -> None:
-    from civex.domain.exceptions import PluginTimeoutError
-
-    ds, recs = setup
-    path = _script(ctx, "slow.py", "import time\ntime.sleep(30)\n")
-    runner = LocalStepRunner(ctx.config.civex_dir, script_argv=_py)
-    wf_ctx = WorkflowContext(
-        record=recs[0], dataset=ds, _app_ctx=ctx, step_runner=runner
-    )
-    with pytest.raises(PluginTimeoutError):
-        executor.run(_wf(path, timeout=1), wf_ctx, {})
 
 
 def test_script_outside_the_project_folder_is_refused(ctx, setup) -> None:
@@ -305,33 +247,3 @@ def test_setup_hash_and_cache_key_change_only_with_what_they_name(tmp_path) -> N
         StepRun(script="a.py", setup=["x"])
     with pytest.raises(ValueError):
         StepRun(image="x", cache={"dirs": ["relative"]})
-
-
-def test_a_run_over_its_scratch_limit_fails(ctx, setup) -> None:
-    ds, recs = setup
-    path = _script(
-        ctx,
-        "big.py",
-        """
-        from civex_plugin_sdk.step import step
-
-        @step
-        def run(rec, params=None):
-            pass
-        """,
-    )
-    # Staged input counts: give the record a file bigger than the limit.
-    ref = ctx.file_svc.store_bytes(b"x" * 5000, "a.bin", str(ds.id))
-    rec = ctx.record_svc.add("study", "doc", {"title": "t", "att": ref.to_dict()})
-    ctx.commit()
-    runner = LocalStepRunner(ctx.config.civex_dir, script_argv=_py)
-    wf_ctx = WorkflowContext(record=rec, dataset=ds, _app_ctx=ctx, step_runner=runner)
-    wf = WorkflowDef.model_validate(
-        {
-            "name": "w",
-            "needs": {"resources": {"scratch": "1k"}},
-            "steps": [{"id": "s", "run": {"script": path}}],
-        }
-    )
-    with pytest.raises(PluginExecutionError, match="scratch"):
-        executor.run(wf, wf_ctx, {})

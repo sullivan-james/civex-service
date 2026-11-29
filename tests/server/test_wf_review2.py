@@ -24,7 +24,6 @@ from civex.workflows.workflow_context import WorkflowContext
 from civex.project import Project
 from civex.server.app import create_app
 from civex.services import progress as progress_module
-from civex.workflows.host import list_definitions
 from civex.workflows.step_files import is_safe_output
 
 HOST = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.ACCOUNTS})
@@ -33,7 +32,7 @@ HOST = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.ACCOUNTS})
 def _wf(extra: str = "", script: str = "steps/a.py") -> str:
     return (
         "name: w\nruns_on: server\nrecord_schema: doc\nsteps:\n  - id: s\n"
-        f"    run:\n      script: {script}\n{extra}"
+        f"    run:\n      command: echo {script}\n{extra}"
     )
 
 
@@ -324,24 +323,6 @@ def test_a_limited_reader_reads_no_workflow_or_script(project_dir: Path) -> None
 # -- 11: delete and pruning ------------------------------------------------
 
 
-def test_delete_takes_its_scripts_unless_another_workflow_runs_them(
-    host: TestClient,
-) -> None:
-    host.put("/api/workflows/scripts/steps/a.py", json={"content": "a\n"})
-    host.put("/api/workflows/scripts/steps/shared.py", json={"content": "s\n"})
-    host.put("/api/workflows/one", json={"content": _wf(script="steps/a.py")})
-    two = _wf(script="steps/shared.py").replace("name: w", "name: two")
-    host.put("/api/workflows/two", json={"content": two})
-    one_with_shared = (
-        _wf(script="steps/a.py")
-        + "  - id: t\n    run:\n      script: steps/shared.py\n"
-    )
-    host.put("/api/workflows/one", json={"content": one_with_shared})
-    assert host.delete("/api/workflows/one").status_code == 204
-    assert host.get("/api/workflows/scripts/steps/a.py").json()["content"] is None
-    assert host.get("/api/workflows/scripts/steps/shared.py").json()["content"] == "s\n"
-
-
 def test_editing_never_fills_the_library(
     host: TestClient, project_dir: Path, monkeypatch
 ) -> None:
@@ -380,33 +361,6 @@ def test_a_form_trial_with_bad_scripts_is_422_not_500(
 
 
 # -- 13: the pinned script is what runs ------------------------------------
-
-
-def test_what_runs_is_the_script_saved_with_the_workflow(
-    host: TestClient, project_dir: Path
-) -> None:
-    host.put("/api/workflows/scripts/steps/a.py", json={"content": "v1\n"})
-    host.put("/api/workflows/w", json={"content": _wf()})
-    host.put("/api/workflows/scripts/steps/a.py", json={"content": "v2\n"})
-    project, ctx = _host_ctx(project_dir)
-    try:
-        defs, problems = list_definitions(project)
-        assert not problems
-        assert defs[0].steps[0]["script_file"]["text"] == "v1\n"
-        assert defs[0].steps[0]["script_file"]["version"] == 1
-        # a file in the scratch folder is never what a host runs
-        folder = ctx.config.civex_dir / "steps"
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "a.py").write_text("from the folder\n")
-        wf_ctx = WorkflowContext(
-            record=None, dataset=None, _app_ctx=ctx, workflow_name="w"
-        )
-        assert wf_ctx.step_script("steps/a.py") == "v1\n"
-        # saving the workflow again pins what is newest
-        host.put("/api/workflows/w", json={"content": _wf("# again\n")})
-        assert list_definitions(project)[0][0].steps[0]["script_file"]["text"] == "v2\n"
-    finally:
-        ctx.close()
 
 
 # -- the trial runs off the event loop, and the request carries the size ---

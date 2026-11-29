@@ -115,6 +115,7 @@ nav:
           - Exports: guides/exports.md
       - Automation:
           - Workflows: guides/workflows.md
+          - Steps: guides/steps.md
           - Runs & automation: guides/automation.md
       - Running civex:
           - Server & web UI: guides/server-and-web-ui.md
