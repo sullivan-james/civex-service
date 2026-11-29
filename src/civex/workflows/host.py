@@ -1,0 +1,256 @@
+"""What a host (a service running workflows for many projects) imports.
+
+One module, so a host never reaches into civex's internals:
+
+- `run_pending(project, workflows=, place="server")`: run a project's waiting runs.
+- `list_definitions(project_or_texts)`: the workflows of a project, summarised,
+  each with a stable hash.
+- `match_triggers(project, definitions, after, through=)`: which workflows a
+  range of the project's feed starts, and on which records.
+- `next_fire(cron, after)`: when a schedule next comes due.
+- `enqueue`-side helpers live on `AppContext.job_svc` (`enqueue_run`,
+  `enqueue_scheduled`).
+- `Project.step_runner` (`civex.project.Project`): who runs program steps; the
+  `StepRunner` protocol is re-exported here. A host runs program steps only
+  through a runner it supplies.
+
+Where a host's definitions live: workflows published to the project's library
+(`library_svc`, kept as text in the project's own database and so carried with
+it), read by `list_definitions`. A host that keeps them elsewhere passes
+`{name: yaml text}` instead.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from civex.workflows.definition import WorkflowDef, parse_workflow
+from civex.workflows.run import run_pending
+from civex.workflows.schedule import parse_cron
+from civex.workflows.step_contract import StepRunner
+
+if TYPE_CHECKING:
+    from civex.project import Project
+
+__all__ = [
+    "Definition",
+    "StepRunner",
+    "TriggerMatch",
+    "TriggerScan",
+    "list_definitions",
+    "match_triggers",
+    "next_fire",
+    "run_pending",
+]
+
+#: Most record ids kept for one workflow in one scan; `TriggerMatch.truncated`
+#: says when more matched.
+MAX_IDS_PER_MATCH = 10_000
+
+
+@dataclass
+class Definition:
+    name: str
+    sha256: str  # of the definition's text: changes when and only when it does
+    workflow: WorkflowDef
+    version: int | None = None
+    runs_on: str = "device"
+    schedule: str | None = None  # the cron expression
+    batch: bool = False
+    needs: dict[str, Any] = field(default_factory=dict)
+    steps: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "sha256": self.sha256,
+            "version": self.version,
+            "runs_on": self.runs_on,
+            "schedule": self.schedule,
+            "batch": self.batch,
+            "needs": self.needs,
+            "steps": self.steps,
+        }
+
+
+def _summary(name: str, text: str, version: int | None) -> Definition:
+    wf = parse_workflow(text)
+    schedule = wf.triggers.schedule if wf.triggers else None
+    steps: list[dict[str, Any]] = []
+    for s in wf.steps:
+        if s.run is None:
+            steps.append({"id": s.id, "kind": "plugin", "plugin": s.plugin})
+            continue
+        r = s.run
+        steps.append(
+            {
+                "id": s.id,
+                "kind": "image" if r.image else "script",
+                "image": r.image,
+                "script": r.script,
+                "setup": r.setup,
+                "setup_hash": r.setup_hash(),
+                "group_by": r.group_by,
+                "files": r.files,
+                "lookups": sorted(r.lookup),
+            }
+        )
+    return Definition(
+        name=wf.name or name,
+        sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        workflow=wf,
+        version=version,
+        runs_on=wf.runs_on,
+        schedule=schedule.cron if schedule else None,
+        batch=wf.batch,
+        needs=wf.needs.model_dump(),
+        steps=steps,
+    )
+
+
+def list_definitions(
+    source: Project | Mapping[str, str],
+) -> tuple[list[Definition], dict[str, str]]:
+    """`(definitions, problems)`: every workflow of `source` (a `Project`, whose
+    library is read, or `{name: yaml text}`), and `{name: why}` for those that
+    don't parse or a newer civex is needed for."""
+    items: list[tuple[str, str, int | None]] = []
+    if isinstance(source, Mapping):
+        items = [(n, t, None) for n, t in source.items()]
+    else:
+        from civex.context import build_context
+        from civex.domain.library import WORKFLOW
+
+        ctx = build_context(source, read_only=True)
+        try:
+            for it in ctx.library_svc.listing():
+                if it.kind == WORKFLOW:
+                    full = ctx.library_svc.item(WORKFLOW, it.name)
+                    items.append((it.name, full.content or "", full.version))
+        finally:
+            ctx.close()
+    found: list[Definition] = []
+    problems: dict[str, str] = {}
+    for name, text, version in sorted(items):
+        try:
+            found.append(_summary(name, text, version))
+        except Exception as e:  # reported, never fatal to the others
+            problems[name] = str(e)
+    return found, problems
+
+
+@dataclass
+class TriggerMatch:
+    workflow: str
+    event: str  # record_created | record_updated
+    record_ids: list[str] = field(default_factory=list)
+    truncated: bool = False
+    _seen: set[str] = field(default_factory=set, repr=False)
+
+
+@dataclass
+class TriggerScan:
+    matches: list[TriggerMatch]
+    through: int  # the last feed number looked at: continue from here
+    more: bool  # the range wasn't finished (`max_entries` reached)
+
+
+def match_triggers(
+    project: Project,
+    definitions: Iterable[Definition],
+    after: int,
+    through: int | None = None,
+    *,
+    max_entries: int = 5000,
+    place: str = "server",
+    ignore_actors: Iterable[str] = (),
+) -> TriggerScan:
+    """Which workflows the project's feed entries numbered `after` < n <=
+    `through` (to the head when None) start, and on which records. Reads the
+    feed in pages and the schema names once, so it costs queries per page, not
+    per record; stops after `max_entries` entries (`more` says so; call again
+    from `through`). Only enabled workflows that run in `place`. Entries made
+    by an actor in `ignore_actors` (the host's own bot) are skipped, so a run's
+    writes don't start itself again."""
+    from civex.context import build_context
+
+    ignored = set(ignore_actors)
+    wfs = [d.workflow for d in definitions if d.workflow.runs_on == place]
+    wfs = [w for w in wfs if w.enabled and w.triggers]
+    matches: dict[tuple[str, str], TriggerMatch] = {}
+    ctx = build_context(project, read_only=True)
+    last = after
+    seen = 0
+    more = False
+    try:
+        names = {str(s.id): s.name for s in ctx.schema_svc.list_all()}
+        while seen < max_entries:
+            page = ctx.authority_svc.feed(last, min(500, max_entries - seen))
+            for e in page.entries:
+                seq = e.hub_seq or last
+                if through is not None and seq > through:
+                    return TriggerScan(list(matches.values()), last, False)
+                last = seq
+                seen += 1
+                if e.entity_type == "record" and e.actor not in ignored:
+                    _match_entry(e, names, wfs, matches)
+            if not page.entries and page.through and page.through > last:
+                last = page.through  # a hidden stretch was looked past
+            if not page.more:
+                break
+        else:
+            more = True
+    finally:
+        ctx.close()
+    return TriggerScan(list(matches.values()), last, more)
+
+
+def _match_entry(
+    e: Any,
+    names: dict[str, str],
+    wfs: list[WorkflowDef],
+    out: dict[tuple[str, str], TriggerMatch],
+) -> None:
+    if e.action not in ("create", "update") or not e.new_data:
+        return
+    schema = names.get(str(e.new_data.get("schema_id")))
+    if schema is None:
+        return
+    new = e.new_data.get("data") or {}
+    old = (e.old_data or {}).get("data") or {}
+    if e.action == "create":
+        changed = {k for k, v in new.items() if v not in (None, "")}
+        events = [("record_created", None), ("record_updated", changed)]
+    else:
+        changed = {k for k in {*new, *old} if new.get(k) != old.get(k)}
+        events = [("record_updated", changed)] if changed else []
+    for wf in wfs:
+        assert wf.triggers is not None
+        for event, fields in events:
+            trig = getattr(wf.triggers, event, None)
+            if trig is None or trig.schema_name != schema:
+                continue
+            if fields is not None:
+                if not fields:
+                    continue
+                if trig.fields and not (set(trig.fields) & fields):
+                    continue
+            m = out.setdefault((wf.name, event), TriggerMatch(wf.name, event))
+            rid = str(e.entity_id)
+            if rid in m._seen:
+                continue
+            m._seen.add(rid)
+            if len(m.record_ids) >= MAX_IDS_PER_MATCH:
+                m.truncated = True
+            else:
+                m.record_ids.append(rid)
+
+
+def next_fire(cron: str, after: datetime) -> datetime:
+    """The first minute strictly after `after` (UTC) that the cron expression
+    names; ValueError for an expression that is wrong or never comes due."""
+    return parse_cron(cron).next_after(after)

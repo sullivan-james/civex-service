@@ -33,6 +33,15 @@ def prepare_context(ctx: AppContext, job: WorkflowJobDTO) -> WorkflowContext:
     """The context a claimed job runs in: its record (the first of a batch
     run's, with the rest in `batch`) and collection. ValueError, in words a
     person can read, when they are gone."""
+    if job.record_id is None:  # a scheduled run that is about no record
+        return WorkflowContext(
+            record=None,
+            dataset=None,
+            _app_ctx=ctx,
+            job_depth=job.depth,
+            job_id=str(job.id),
+            workflow_name=job.workflow_name,
+        )
     ids = (job.trigger_detail or {}).get("record_ids") or [str(job.record_id)]
     records = []
     for rid in ids:

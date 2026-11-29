@@ -372,7 +372,7 @@ def _run(
     log.info(
         "▶ workflow '%s' | record %s | %d step(s)",
         wf.name,
-        str(ctx.record.id)[:8],  # type: ignore[union-attr]  # a run is of a record
+        str(ctx.record.id)[:8] if ctx.record else "-",
         len(order),
     )
     wf_start = time.perf_counter()

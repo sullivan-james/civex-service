@@ -188,6 +188,15 @@ class ScheduleTrigger(BaseModel):
     ticks and starts the run. A device never does."""
 
     cron: str
+    # The records a fired run is about: those of this kind (and matching
+    # `where`, a filter tree), at most `limit`. Without `schema` the run is
+    # about no record. One run holds them all when the workflow is `batch`,
+    # else there is one run each. With `schema` and nothing matching, nothing runs.
+    schema_name: str | None = Field(default=None, alias="schema")
+    where: dict | None = None
+    limit: int = Field(default=1000, ge=1, le=100_000)
+
+    model_config = ConfigDict(populate_by_name=True)
 
     @field_validator("cron")
     @classmethod
