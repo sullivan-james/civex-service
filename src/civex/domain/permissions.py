@@ -35,6 +35,11 @@ VIEWS = "views"
 MANAGE_MEMBERS = "manage_members"
 MANAGE_DEVICES = "manage_devices"
 RELEASE = "release"
+# Writing, enabling and trying a workflow or its scripts on a host: running code
+# with the host's access (and the secrets a workflow declares), so it is its
+# own action, never implied by `CHANGE_STRUCTURE`. A project in a folder
+# grants it as it grants everything (`Permissions.everything`).
+EDIT_WORKFLOWS = "edit_workflows"
 
 # Every action, with what it lets a person do, in plain words (the detail of
 # the 403 when it is refused, and what the app explains beside a control).
@@ -50,6 +55,7 @@ ACTIONS: dict[str, str] = {
     MANAGE_MEMBERS: "decide who may do what",
     MANAGE_DEVICES: "invite, approve and revoke the devices that sync",
     RELEASE: "make, correct, withdraw and yank releases",
+    EDIT_WORKFLOWS: "write, switch on and try workflows and their scripts",
 }
 
 # A name that stands for several actions: granting, denying or asking it is
@@ -244,8 +250,9 @@ class Permissions:
             return
         allowed = dict(self.allowed)
         # A release bundles the whole structure and every record: the same
-        # reach, so it is withheld too, granted or derived.
-        for action in (CHANGE_STRUCTURE, RELEASE):
+        # reach, so it is withheld too, granted or derived; a workflow runs
+        # over whatever records it is given.
+        for action in (CHANGE_STRUCTURE, RELEASE, EDIT_WORKFLOWS):
             if action in allowed:
                 allowed[action] = frozenset()
         object.__setattr__(self, "allowed", allowed)

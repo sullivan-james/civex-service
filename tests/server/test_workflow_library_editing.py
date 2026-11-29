@@ -173,7 +173,7 @@ def test_try_runs_builtin_steps_in_process_and_program_steps_need_a_runner(
     assert "step runner" in prog.json()["error"]["message"]
 
 
-def test_saving_and_trying_need_change_structure_and_reading_does_not(
+def test_saving_and_trying_need_edit_workflows_and_reading_does_not(
     project_dir: Path,
 ) -> None:
     owner = _app_client(project_dir, HOST)
@@ -194,8 +194,27 @@ def test_saving_and_trying_need_change_structure_and_reading_does_not(
         ).status_code
         == 403
     )
-    editor = _app_client(project_dir, HOST, Permissions.of(p.READ, p.CHANGE_STRUCTURE))
+    # Changing the structure is not enough: running code is its own permission.
+    schema_only = _app_client(
+        project_dir, HOST, Permissions.of(p.READ, p.CHANGE_STRUCTURE)
+    )
+    assert (
+        schema_only.put("/api/workflows/cs", json={"content": _WF}).status_code == 403
+    )
+    assert (
+        schema_only.post(
+            "/api/workflows/try", json={"content": _WF, "record_id": "x"}
+        ).status_code
+        == 403
+    )
+    editor = _app_client(project_dir, HOST, Permissions.of(p.READ, p.EDIT_WORKFLOWS))
     assert editor.put("/api/workflows/cs", json={"content": _WF}).status_code == 200
+    assert (
+        editor.put("/api/workflows/scripts/a.py", json={"content": ""}).status_code
+        == 200
+    )
+    # ...and a project in a folder (everything) has it.
+    assert p.EDIT_WORKFLOWS in p.Permissions.everything().allowed
 
 
 def test_a_machine_still_edits_files(client: TestClient, project_dir: Path) -> None:
