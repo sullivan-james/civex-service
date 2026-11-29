@@ -234,12 +234,13 @@ def _records() -> Iterator[dict[str, Any]]:
 def _seen(pending: dict[str, Any]) -> Iterator[dict[str, Any]]:
     """The records as the job began with earlier changes laid over them."""
     sets = pending["set"]
-    files = pending["_files"]
+    attached: dict[str, dict[str, str]] = {}
+    for (rid, field), path in pending["_files"].items():
+        attached.setdefault(rid, {})[field] = path
     for rec in _records():
         fields = {**rec["fields"], **sets.get(rec["id"], {})}
-        for (rid, field), path in files.items():
-            if rid == rec["id"]:
-                fields[field] = {"filename": Path(path).name, "pending": True}
+        for field, path in attached.get(rec["id"], {}).items():
+            fields[field] = {"filename": Path(path).name, "pending": True}
         yield {**rec, "fields": fields}
 
 
