@@ -529,10 +529,14 @@ class RecordRepository(Protocol):
     def restore(self, id: uuid.UUID) -> RecordDTO: ...
     def purge(self, id: uuid.UUID) -> None: ...
     def subtree_levels(
-        self, root_ids: list[uuid.UUID], deleted: bool | None = None
+        self,
+        root_ids: list[uuid.UUID],
+        deleted: bool | None = None,
+        on_level: Callable[[int], None] | None = None,
     ) -> list[list[uuid.UUID]]:
         """Records under `root_ids` a level at a time (roots first), one query
-        per level. `deleted`: False = live only, True = deleted only."""
+        per level. `deleted`: False = live only, True = deleted only.
+        `on_level` hears how many records have been reached after each level."""
         ...
 
     def purgeable_deleted(

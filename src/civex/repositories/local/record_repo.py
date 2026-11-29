@@ -5,7 +5,7 @@ import math
 import sqlite3
 import uuid
 from datetime import datetime, timezone
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from typing import Any
 
 from sqlalchemy import (
@@ -1390,7 +1390,10 @@ class LocalRecordRepository:
         )
 
     def subtree_levels(
-        self, root_ids: list[uuid.UUID], deleted: bool | None = None
+        self,
+        root_ids: list[uuid.UUID],
+        deleted: bool | None = None,
+        on_level: Callable[[int], None] | None = None,
     ) -> list[list[uuid.UUID]]:
         """The records under `root_ids`, a level at a time: level 0 is the
         roots that exist (and match `deleted`), level 1 their children, and so
@@ -1398,7 +1401,8 @@ class LocalRecordRepository:
 
         `deleted`: False follows live records only, True deleted ones only,
         None either. A record appearing at a deeper level than 0 is also a
-        descendant of another root."""
+        descendant of another root. `on_level` is told how many records the
+        levels hold so far, after each (progress for a long walk)."""
 
         def matching(*extra):
             q = select(Record.id).where(*extra)
@@ -1418,6 +1422,8 @@ class LocalRecordRepository:
         while frontier:
             levels.append(frontier)
             seen.update(frontier)
+            if on_level is not None:
+                on_level(len(seen))
             frontier = [
                 rid
                 for chunk in _chunks(frontier)

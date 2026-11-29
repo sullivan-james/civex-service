@@ -109,6 +109,8 @@ class Loopback:
         self._credentials = credentials
         self._token: str | None = None
         self.calls: list[str] = []
+        # JSON bytes answered so far, as the HTTP transport counts them.
+        self.bytes_received = 0
 
     def join(self, invite):
         self.calls.append("join")
@@ -177,7 +179,9 @@ class Loopback:
 
     def _done(self, value):
         self._authority.commit()
-        return wire(value)
+        carried = json.dumps(value)
+        self.bytes_received += len(carried)
+        return json.loads(carried)
 
     def hello(self):
         from civex.domain.sync import Hello

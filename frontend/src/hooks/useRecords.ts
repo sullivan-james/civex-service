@@ -472,10 +472,13 @@ export function useMovePlan(body: MoveRecordsRequest | null) {
 }
 
 /** What deleting a selection would take and how to confirm it (null waits). */
-export function useDeletePreview(body: RecordSelectionBody | null) {
+export function useDeletePreview(
+  body: RecordSelectionBody | null,
+  progressId?: string,
+) {
   return useQuery({
     queryKey: ['record-delete-preview', body],
-    queryFn: () => recordsApi.deletePreview(body!),
+    queryFn: () => recordsApi.deletePreview(body!, progressId),
     enabled: body !== null,
   })
 }

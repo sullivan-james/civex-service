@@ -22,6 +22,7 @@ export { MonoId } from './MonoId'
 export { Skeleton } from './Skeleton'
 export { Spinner } from './Spinner'
 export { ProgressBar } from './ProgressBar'
+export { StagingProgress } from './StagingProgress'
 export {
   Status,
   StatusDot,

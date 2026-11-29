@@ -766,13 +766,17 @@ def bulk_delete_records(
 
 @router.post("/records/delete-preview", response_model=RecordDeletePreviewResponse)
 def preview_delete_records(
-    body: RecordSelectionRequest, ctx: AppContext = Depends(get_read_ctx)
+    body: RecordSelectionRequest,
+    ctx: AppContext = Depends(get_read_ctx),
+    progress: Progress | None = Depends(report_progress),
 ):
     """What deleting these records would take (each with everything beneath
     it) and the confirmation to ask for: `plain`, or `type` for a large delete.
-    Nothing is changed."""
+    Nothing is changed. Tag the request with `X-Civex-Progress` to follow it."""
     try:
-        chosen, total = ctx.record_svc.delete_preview(**_selection(body, "delete"))
+        chosen, total = ctx.record_svc.delete_preview(
+            progress=progress, **_selection(body, "delete")
+        )
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:

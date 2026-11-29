@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { AuditEvent } from '../../api/audit'
 import { useAuditEvents, useAuditFilterFields } from '../../hooks/useAudit'
 import { useRestoreAll, useRestoreAllPlan } from '../../hooks/useRestore'
+import { useProgressId, useProgressWatch } from '../../hooks/useStagingProgress'
 import type { RestoreTarget } from '../../api/restore'
 import { useCollections } from '../../hooks/useCollections'
 import { useSchemas } from '../../hooks/useSchemas'
@@ -24,6 +25,7 @@ import {
   DataTable,
   ListToolbar,
   Pagination,
+  StagingProgress,
 } from '../ui'
 import { RestoreBatchDialog } from '../trash/RestoreBatchDialog'
 import { UndoEditDialog } from './UndoEditDialog'
@@ -143,11 +145,20 @@ export function ActivityFeed({
     filter: withScope(scope, filter),
     search: list.q || undefined,
   }
-  const { data: plan } = useRestoreAllPlan(query, deletedOn)
-  const restoreAll = useRestoreAll(() => setConfirmAll(false))
+  const planId = useProgressId(JSON.stringify(query))
+  const { data: plan, isLoading: planning } = useRestoreAllPlan(
+    query,
+    deletedOn,
+    planId,
+  )
+  const planStage = useProgressWatch(planId, deletedOn && planning)
+  const doId = useProgressId(confirmAll)
+  const restoreAll = useRestoreAll(() => setConfirmAll(false), doId)
+  const doStage = useProgressWatch(doId, restoreAll.isPending)
 
   return (
     <div aria-busy={isFetching} className="space-y-3">
+      {deletedOn && planning && <StagingProgress progress={planStage} />}
       <div className="flex flex-wrap items-center gap-2">
         <ListToolbar
           search={{
@@ -357,6 +368,9 @@ export function ActivityFeed({
                   belong to is deleted and is not in this list, or a field's
                   name has since been taken.
                 </p>
+              )}
+              {restoreAll.isPending && (
+                <StagingProgress progress={doStage} fallback="Restoring" />
               )}
             </div>
           }
