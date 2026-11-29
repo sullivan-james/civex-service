@@ -14,6 +14,9 @@ fixes that change neither. A change to the wire protocol itself also bumps
 
 ## Unreleased
 
+- `Record.context` and `Record.lookup`: the fields of records above the record
+  and the files its `lookup:` fetched, for a step that declares them.
+
 - `civex_plugin_sdk.step`: `@step` and `handle` for a workflow program step
   (the step contract: a JSON request on stdin, one JSON answer on stdout).
 
