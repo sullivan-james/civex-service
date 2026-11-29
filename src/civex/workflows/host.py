@@ -12,6 +12,9 @@ One module, so a host never reaches into civex's internals:
   `enqueue_scheduled`).
 - `Project.hosted_runs` (`HostedRuns`): where a host makes the runs itself
   (starts them, lists them, shows one); offered with `features.HOSTED_RUNS`.
+- `sdk_files()`: the step SDK (`civex_plugin_sdk.step`, standard library
+  only) as `{path: bytes}`, for a host to stage into a sandbox and put on
+  `PYTHONPATH`, so a script step runs in a bare Python image.
 - `Project.step_runner` (`civex.project.Project`): who runs program steps; the
   `StepRunner` protocol is re-exported here. A host runs program steps only
   through a runner it supplies.
@@ -40,6 +43,7 @@ from civex.workflows.hosted_runs import (
 from civex.workflows.run import run_job, run_pending
 from civex.workflows.schedule import parse_cron
 from civex.workflows.step_contract import StepRunner
+from civex.workflows.step_sdk import sdk_files
 
 if TYPE_CHECKING:
     from civex.project import Project
@@ -59,6 +63,7 @@ __all__ = [
     "next_fire",
     "run_job",
     "run_pending",
+    "sdk_files",
 ]
 
 #: Most record ids kept for one workflow in one scan; `TriggerMatch.truncated`
