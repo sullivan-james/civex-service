@@ -8,6 +8,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A host can make workflow runs itself.** A host that supplies
+  `Project.hosted_runs` (`civex.workflows.host.HostedRuns`: `submit`,
+  `list_runs`, `get_run`) and offers `hosted_runs` gets "Run workflow" on chosen
+  records handed to it: `/workflows/{name}/run` and `/run-many` answer 202 with
+  the host's run (`id`, `status`, `url`) instead of running on this machine, and
+  the host can refuse with a `ValidationError`. `GET /runs` lists the host's runs
+  (`url` is new on a run), and the Runs page shows them with a "View run" link.
+  Without the hook nothing changes.
+
 - **Workflows on a host: review fixes.** A script's path is one rule (a script
   file in `_civex/steps`) for publishing, installing and saving; a device
   publishing or withdrawing a workflow or script on a host needs

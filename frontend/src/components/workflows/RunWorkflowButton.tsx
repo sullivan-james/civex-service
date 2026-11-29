@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Workflow } from '../../api/workflows'
+import { isHostedRun, type Workflow } from '../../api/workflows'
 import { useRunWorkflow } from '../../hooks/useWorkflows'
 import { Button, Menu, useToast } from '../ui'
 import { ChevronDown, Play } from '../ui/icons'
@@ -29,7 +29,23 @@ export function RunWorkflowButton({
 
   if (workflows.length === 0) return null
 
-  function started(wf: Workflow) {
+  function started(wf: Workflow, result?: unknown) {
+    // A run the host makes is seen at the host's own address, if it has one.
+    if (isHostedRun(result)) {
+      const url = result.url
+      toast.success(
+        'Run started.',
+        url
+          ? {
+              action: {
+                label: 'View run',
+                onClick: () => window.open(url, '_blank', 'noopener'),
+              },
+            }
+          : undefined,
+      )
+      return
+    }
     toast.success(`Started ${wf.name}.`, {
       action: { label: 'View run', onClick: onStarted },
     })
@@ -43,7 +59,7 @@ export function RunWorkflowButton({
     run.mutate(
       { name: wf.name, recordId },
       {
-        onSuccess: () => started(wf),
+        onSuccess: (result) => started(wf, result),
         onError: (err) =>
           toast.error(
             `Couldn't start ${wf.name}: ${err instanceof Error ? err.message : 'something went wrong'}`,

@@ -5,7 +5,7 @@ DTOs (domain/dtos.py) stay as plain dataclasses throughout the service layer.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
+from civex.workflows.hosted_runs import HostRun
 from civex.domain.table_import import ColumnChoice, ImportSpec
 from civex.domain.dtos import (
     POINTS_DEFAULT_LIMIT,
@@ -2382,6 +2383,39 @@ class WorkflowRunResponse(BaseModel):
     error: str | None = None
     steps: list[WorkflowRunStepResponse] | None = None
     log: str | None = None
+    url: str | None = Field(
+        default=None,
+        description="Where the host that made the run shows it; null for a run "
+        "made here.",
+    )
+
+    @classmethod
+    def from_host(
+        cls, run: HostRun, log: list[str] | None = None
+    ) -> WorkflowRunResponse:
+        now = datetime.now(UTC)
+        created = run.created_at or run.started_at or now
+        duration = (
+            (run.finished_at - run.started_at).total_seconds()
+            if run.finished_at and run.started_at
+            else None
+        )
+        return cls(
+            id=run.id,
+            workflow=run.workflow,
+            status=run.status,
+            trigger=run.trigger,
+            record_id=None,
+            batch_size=run.record_count,
+            created_at=created,
+            started_at=run.started_at,
+            finished_at=run.finished_at,
+            duration_seconds=duration,
+            records_touched=None,
+            error=run.error,
+            log="\n".join(log) if log is not None else None,
+            url=run.url,
+        )
 
     @classmethod
     def from_dto(cls, dto: WorkflowJobDTO, detail: bool = False) -> WorkflowRunResponse:
@@ -2484,13 +2518,32 @@ class RunManyRequest(BaseModel):
     )
 
 
+class HostedRunResponse(BaseModel):
+    """A run the host started in place of running it here (202)."""
+
+    id: str
+    workflow: str
+    status: str = Field(description="pending, running, completed, failed or cancelled.")
+    url: str | None = Field(
+        default=None, description="Where to see the run, when the host has a page."
+    )
+    record_count: int = 0
+
+
 class RunManyResponse(BaseModel):
     started: list[WorkflowJobResponse] = Field(
-        description="The runs that were queued, in the order asked."
+        default_factory=list,
+        description="The runs that were queued, in the order asked.",
+    )
+    hosted: HostedRunResponse | None = Field(
+        default=None,
+        description="Set instead of `started` when the host makes the runs "
+        "itself: one run for all the records.",
     )
     skipped: list[SkippedJob] = Field(
+        default_factory=list,
         description="Records the workflow was not run on, each with why: not "
-        "found, or not the schema the workflow is for."
+        "found, or not the schema the workflow is for.",
     )
 
 

@@ -153,6 +153,21 @@ def requires(feature: str):  # noqa: ANN201 - a FastAPI dependency marker
     return Depends(check)
 
 
+def requires_any(*wanted: str):  # noqa: ANN201 - a FastAPI dependency marker
+    """Like `requires`, for a route that does its work in more than one way:
+    501 only when the host offers none of `wanted`."""
+
+    def check(request: Request) -> None:
+        try:
+            project = current_project(request)
+        except ConfigError:
+            return
+        if all(features_.lacks(project.features, w) for w in wanted):
+            raise FeatureUnavailableError(wanted[0])
+
+    return Depends(check)
+
+
 def get_ctx(request: Request) -> Generator[AppContext, None, None]:
     project = current_project(request)
     ctx = _build_context_with_recovery(project)

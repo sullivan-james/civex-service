@@ -31,10 +31,17 @@ from civex.server.background import run_pending_jobs
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
-from civex.domain.features import LOCAL_WORKFLOWS
-from civex.server.deps import edits_workflows, get_ctx, reads_whole_project, requires
+from civex.domain.features import HOSTED_RUNS, LOCAL_WORKFLOWS
+from civex.server.deps import (
+    edits_workflows,
+    get_ctx,
+    reads_whole_project,
+    requires,
+    requires_any,
+)
 from civex.server.models import (
     RunManyRequest,
+    HostedRunResponse,
     RunManyResponse,
     SkippedJob,
     WorkflowDetailResponse,
@@ -58,6 +65,7 @@ from civex.server.models import (
     WorkflowTypesResponse,
     WorkflowTriggerResponse,
 )
+from civex.workflows.hosted_runs import HostedRuns, RunRequest
 from civex.workflows.definition import WorkflowDef, run_inputs, trigger_summaries
 from civex.workflows.trial import try_workflow
 
@@ -582,11 +590,46 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
     return WorkflowTrialManyResponse(trials=trials, sampled=sampled)
 
 
+def _hosted(ctx: AppContext) -> HostedRuns | None:
+    """The host's way of making runs, when it makes them in place of this
+    machine (`workflows.hosted_runs`)."""
+    project = ctx.project
+    if HOSTED_RUNS in project.features and project.hosted_runs is not None:
+        return project.hosted_runs
+    if LOCAL_WORKFLOWS not in project.features:
+        raise FeatureUnavailableError(LOCAL_WORKFLOWS)
+    return None
+
+
+def _hand_over(
+    hosted: HostedRuns,
+    ctx: AppContext,
+    name: str,
+    record_ids: list[str],
+    inputs: dict[str, Any],
+) -> HostedRunResponse:
+    run = hosted.submit(
+        RunRequest(
+            workflow=name,
+            record_ids=tuple(record_ids),
+            inputs=inputs,
+            actor=ctx.project.actor,
+        )
+    )
+    return HostedRunResponse(
+        id=run.id,
+        workflow=run.workflow,
+        status=run.status,
+        url=run.url,
+        record_count=run.record_count or len(record_ids),
+    )
+
+
 @router.post(
     "/{name}/run-many",
     response_model=RunManyResponse,
     status_code=202,
-    dependencies=[requires(LOCAL_WORKFLOWS), reads_whole_project()],
+    dependencies=[requires_any(LOCAL_WORKFLOWS, HOSTED_RUNS), reads_whole_project()],
 )
 def run_workflow_on_many(
     name: str,
@@ -609,8 +652,10 @@ def run_workflow_on_many(
             detail=f"Workflow '{name}' needs files for each run, so it can't be "
             "run on several records at once.",
         )
+    hosted = _hosted(ctx)
     started = []
     skipped = []
+    valid: list[str] = []
     for raw in dict.fromkeys(body.record_ids):
         try:
             record = ctx.record_svc.get(raw)
@@ -626,7 +671,16 @@ def run_workflow_on_many(
                 )
             )
             continue
+        if hosted is not None:
+            valid.append(raw)
+            continue
         started.append(ctx.job_svc.enqueue_manual(name, record))
+    if hosted is not None:
+        if not valid:
+            return RunManyResponse(skipped=skipped)
+        return RunManyResponse(
+            hosted=_hand_over(hosted, ctx, name, valid, {}), skipped=skipped
+        )
     ctx.commit()
     if started:
         background_tasks.add_task(run_pending_jobs, context_factory(ctx.project))
@@ -637,9 +691,9 @@ def run_workflow_on_many(
 
 @router.post(
     "/{name}/run",
-    response_model=WorkflowJobResponse,
+    response_model=WorkflowJobResponse | HostedRunResponse,
     status_code=202,
-    dependencies=[requires(LOCAL_WORKFLOWS), reads_whole_project()],
+    dependencies=[requires_any(LOCAL_WORKFLOWS, HOSTED_RUNS), reads_whole_project()],
 )
 async def run_workflow(
     name: str,
@@ -650,6 +704,7 @@ async def run_workflow(
     wf_def = ctx.workflow_svc.find_by_name(name)
     if wf_def is None:
         raise HTTPException(404, detail=f"Workflow '{name}' not found")
+    hosted = _hosted(ctx)
 
     # Accept both JSON (simple run) and multipart/form-data (batch run with files).
     content_type = request.headers.get("content-type", "")
@@ -661,16 +716,27 @@ async def run_workflow(
     ):
         form = await request.form()
         record_id = str(form.get("record_id", ""))
-        input_data = await _form_inputs(form, wf_def, record_id, ctx)
+        if hosted is not None:
+            if any(isinstance(v, UploadFile) for v in form.values()):
+                raise ValidationError(
+                    "This host can't take files with a run; run it without them."
+                )
+            input_data = {k: str(v) for k, v in form.items() if k != "record_id"}
+        else:
+            input_data = await _form_inputs(form, wf_def, record_id, ctx)
     else:
         try:
             body = await request.json()
         except json.JSONDecodeError as e:
             raise HTTPException(422, detail=f"Invalid JSON body: {e}")
         record_id = body.get("record_id", "")
-        folders = _folder_choices(body.get("folders"), wf_def, ctx)
-        if folders:
-            input_data = {"__input__": folders}
+        if hosted is not None:
+            given = body.get("inputs")
+            input_data = given if isinstance(given, dict) else {}
+        else:
+            folders = _folder_choices(body.get("folders"), wf_def, ctx)
+            if folders:
+                input_data = {"__input__": folders}
 
     if not record_id:
         raise HTTPException(422, detail="record_id is required")
@@ -687,6 +753,10 @@ async def run_workflow(
             f"got {record.schema_name}",
         )
 
+    if hosted is not None:
+        return await run_in_threadpool(
+            _hand_over, hosted, ctx, name, [str(record_id)], input_data or {}
+        )
     job = ctx.job_svc.enqueue_manual(name, record, input_data=input_data)
     ctx.commit()
     background_tasks.add_task(run_pending_jobs, context_factory(ctx.project))

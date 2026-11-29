@@ -64,6 +64,9 @@ export function featureOn(features: FeatureSet, feature: Feature): boolean {
   // Workflows are there to read and edit in a folder or in the library.
   if (feature === 'workflows')
     return features.has('local_workflows') || features.has('workflow_library')
+  // Runs are listed from this machine, or from the host that makes them.
+  if (feature === 'runs')
+    return features.has('local_workflows') || features.has('hosted_runs')
   if (SETTINGS_SECTIONS.includes(feature) && !features.has('settings'))
     return false
   return features.has(feature)

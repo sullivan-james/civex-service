@@ -12,10 +12,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from civex.context import AppContext
 from civex.server.deps import get_read_ctx, reads_whole_project
+from civex.domain.features import HOSTED_RUNS
 from civex.server.models import WorkflowRunResponse
+from civex.workflows.hosted_runs import HostedRuns
 
 # A run's log holds the records it was about: for someone who can see everything.
 router = APIRouter(prefix="/runs", tags=["jobs"], dependencies=[reads_whole_project()])
+
+
+def _hosted(ctx: AppContext) -> HostedRuns | None:
+    """The host's own runs, when it makes them (`workflows.hosted_runs`): then
+    this machine has none to list."""
+    project = ctx.project
+    if HOSTED_RUNS in project.features and project.hosted_runs is not None:
+        return project.hosted_runs
+    return None
 
 
 @router.get("", response_model=list[WorkflowRunResponse])
@@ -31,7 +42,15 @@ def list_runs(
     limit: int = Query(default=50, ge=1, le=500),
     ctx: AppContext = Depends(get_read_ctx),
 ):
-    """Newest first."""
+    """Newest first. Where the host makes the runs, they are the host's, listed
+    by workflow and status only (the others name records the host may not
+    track)."""
+    hosted = _hosted(ctx)
+    if hosted is not None:
+        runs = hosted.list_runs(workflow, offset + limit)
+        if status:
+            runs = [r for r in runs if r.status == status]
+        return [WorkflowRunResponse.from_host(r) for r in runs[offset : offset + limit]]
     jobs = ctx.job_svc.list_jobs(
         workflow=workflow,
         status=status,
@@ -45,6 +64,12 @@ def list_runs(
 @router.get("/{run_id}", response_model=WorkflowRunResponse)
 def get_run(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
     """One run with its steps (what each did, how long) and its log."""
+    hosted = _hosted(ctx)
+    if hosted is not None:
+        found = hosted.get_run(run_id)
+        if found is None:
+            raise HTTPException(404, detail=f"Run '{run_id}' not found")
+        return WorkflowRunResponse.from_host(found.run, found.log)
     try:
         job = ctx.job_svc.get_job(uuid.UUID(run_id))
     except ValueError:

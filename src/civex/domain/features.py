@@ -33,6 +33,7 @@ PLUGIN_INSTALL = "plugin_install"
 REMOTE_DIAL = "remote_dial"
 RELEASES = "releases"
 WORKFLOW_RUNS = "workflow_runs"
+HOSTED_RUNS = "hosted_runs"
 SETTINGS = "settings"
 SETTINGS_APPEARANCE = "settings_appearance"
 SETTINGS_RETENTION = "settings_retention"
@@ -65,6 +66,7 @@ FEATURES: dict[str, str] = {
     PLUGIN_INSTALL: "installing plugins and workflows from a bundle onto the server",
     REMOTE_DIAL: "connecting out from the server to another civex",
     WORKFLOW_RUNS: "reading the runs of workflows: when, how long, what they touched, their logs",
+    HOSTED_RUNS: "starting workflow runs and listing them through the host, which runs them",
     RELEASES: "releases: permanent, citable versions of the data, published on a host",
     SETTINGS: "the Settings area",
     SETTINGS_APPEARANCE: "appearance settings",

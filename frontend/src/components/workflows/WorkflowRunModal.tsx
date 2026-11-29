@@ -17,7 +17,11 @@ import {
   ModalFooter,
   ModalHeader,
 } from '../ui'
-import type { FolderChoice, Workflow } from '../../api/workflows'
+import {
+  isHostedRun,
+  type FolderChoice,
+  type Workflow,
+} from '../../api/workflows'
 
 interface Props {
   workflow: Workflow
@@ -62,6 +66,7 @@ export function WorkflowRunModal({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
+    let hostedRun: unknown
     try {
       if (hasFileInputs) {
         await runFiles.mutateAsync({
@@ -71,14 +76,14 @@ export function WorkflowRunModal({
           folders,
         })
       } else {
-        await runPlain.mutateAsync({
+        hostedRun = await runPlain.mutateAsync({
           name: workflow.name,
           recordId: recordId.trim(),
         })
       }
       onStarted?.()
       onClose()
-      if (!prefilled) navigate('/jobs')
+      if (!prefilled && !isHostedRun(hostedRun)) navigate('/jobs')
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to enqueue workflow',

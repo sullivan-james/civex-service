@@ -23,6 +23,7 @@ import type { FilterTreeWire } from '../utils/filterTree'
  * 15 seconds, long enough for a bulk start to go unseen). */
 function refreshRuns(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ['jobs'] })
+  qc.invalidateQueries({ queryKey: ['hosted-runs'] })
   qc.invalidateQueries({ queryKey: ['automation'] })
 }
 

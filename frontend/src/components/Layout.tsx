@@ -163,7 +163,7 @@ const navGroups: NavGroupDef[] = [
         to: '/runs',
         label: 'Runs',
         icon: ListChecks,
-        feature: 'local_workflows',
+        feature: 'runs',
       },
     ],
   },

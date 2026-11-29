@@ -10,6 +10,8 @@ One module, so a host never reaches into civex's internals:
 - `next_fire(cron, after)`: when a schedule next comes due.
 - `enqueue`-side helpers live on `AppContext.job_svc` (`enqueue_run`,
   `enqueue_scheduled`).
+- `Project.hosted_runs` (`HostedRuns`): where a host makes the runs itself
+  (starts them, lists them, shows one); offered with `features.HOSTED_RUNS`.
 - `Project.step_runner` (`civex.project.Project`): who runs program steps; the
   `StepRunner` protocol is re-exported here. A host runs program steps only
   through a runner it supplies.
@@ -29,6 +31,12 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from civex.workflows.definition import WorkflowDef, parse_workflow
+from civex.workflows.hosted_runs import (
+    HostedRuns,
+    HostRun,
+    HostRunDetail,
+    RunRequest,
+)
 from civex.workflows.run import run_job, run_pending
 from civex.workflows.schedule import parse_cron
 from civex.workflows.step_contract import StepRunner
@@ -38,6 +46,10 @@ if TYPE_CHECKING:
 
 __all__ = [
     "Definition",
+    "HostRun",
+    "HostRunDetail",
+    "HostedRuns",
+    "RunRequest",
     "StepRunner",
     "TriggerMatch",
     "TriggerScan",

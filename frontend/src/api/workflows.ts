@@ -169,9 +169,12 @@ export const workflowsApi = {
       record_ids,
     }),
   run: (name: string, record_id: string) =>
-    api.post<WorkflowJob>(`/workflows/${encodeURIComponent(name)}/run`, {
-      record_id,
-    }),
+    api.post<WorkflowJob | HostedRun>(
+      `/workflows/${encodeURIComponent(name)}/run`,
+      {
+        record_id,
+      },
+    ),
 
   setEnabled: (stem: string, enabled: boolean) =>
     api.patch<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`, {
@@ -328,6 +331,44 @@ export interface DeleteRunsResult {
 export interface RerunResult {
   started: WorkflowJob[]
   skipped: { id: string; reason: string }[]
+  /** Set instead of `started` where the host makes the runs itself. */
+  hosted?: HostedRun | null
+}
+
+/** A run the host started in place of this machine (answered 202). */
+export interface HostedRun {
+  id: string
+  workflow: string
+  status: string
+  /** Where the host shows the run. */
+  url: string | null
+  record_count: number
+}
+
+export const isHostedRun = (r: unknown): r is HostedRun =>
+  typeof r === 'object' && r !== null && 'record_count' in r
+
+/** One run in `GET /runs`: the host's own runs where it makes them. */
+export interface RunRow {
+  id: string
+  workflow: string
+  status: string
+  trigger: string
+  batch_size: number
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  duration_seconds: number | null
+  error: string | null
+  log: string | null
+  url: string | null
+}
+
+export const runsApi = {
+  list: (workflow?: string) =>
+    api.get<RunRow[]>(
+      `/runs${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`,
+    ),
 }
 
 export const jobsApi = {
