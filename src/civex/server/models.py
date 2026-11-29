@@ -2229,7 +2229,7 @@ class WorkflowTrialResponse(BaseModel):
 class WorkflowJobResponse(BaseModel):
     id: str
     workflow_name: str
-    record_id: str
+    record_id: str | None
     schema_name: str
     trigger: str
     status: str
@@ -2272,7 +2272,7 @@ class WorkflowJobResponse(BaseModel):
         return cls(
             id=str(dto.id),
             workflow_name=dto.workflow_name,
-            record_id=str(dto.record_id),
+            record_id=str(dto.record_id) if dto.record_id else None,
             schema_name=dto.schema_name,
             trigger=dto.trigger,
             status=dto.status,
@@ -2304,7 +2304,7 @@ class WorkflowRunResponse(BaseModel):
     workflow: str
     status: str = Field(description="pending, running, completed, failed or cancelled.")
     trigger: str
-    record_id: str
+    record_id: str | None
     batch_size: int = Field(
         description="Records the run was started for (more than 1 for a batch run)."
     )
@@ -2330,7 +2330,7 @@ class WorkflowRunResponse(BaseModel):
             workflow=dto.workflow_name,
             status=dto.status,
             trigger=dto.trigger,
-            record_id=str(dto.record_id),
+            record_id=str(dto.record_id) if dto.record_id else None,
             batch_size=dto.batch_size,
             created_at=dto.created_at,
             started_at=dto.started_at,

@@ -8,6 +8,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A host has one module for running workflows.** `civex.workflows.host` lists
+  a project's workflow definitions with a stable hash, says which workflows a
+  range of the project's changes starts and on which records, gives the next
+  time a schedule comes due, and runs waiting runs. A scheduled run can now be
+  about the records a schedule's `schema`/`where` selects, or about none (a run
+  no longer has to be about a record).
+
 - **A program step can read fields from records above its input and files from
   another collection.** `context: {location: encounter.location}` gives every
   record the field of its ancestor (one query per level for the whole batch);

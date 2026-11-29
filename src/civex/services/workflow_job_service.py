@@ -4,6 +4,7 @@ import json
 import logging
 import uuid
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from civex.config import ConfigStore
@@ -68,6 +69,8 @@ class WorkflowJobService:
         # Where the kill switch is kept (config.toml locally), asked fresh each
         # time so a Stop in another process is seen at once.
         self._config_store = config_store
+        # Reads the records a schedule is about: (query, limit) -> records.
+        self._records: Callable[[Any, int], list[RecordDTO]] | None = None
         self._loaded: tuple[tuple, list[WorkflowDef]] | None = None
 
     def _load_workflows(self) -> list[WorkflowDef]:
@@ -373,6 +376,38 @@ class WorkflowJobService:
             input_data=input_data,
             trigger_detail=detail,
         )
+
+    def enqueue_scheduled(
+        self, wf: WorkflowDef, place: str = "server"
+    ) -> list[WorkflowJobDTO]:
+        """Queue the run(s) a workflow's schedule asks for now (the host's tick
+        decides *when*, see `workflows.schedule`). With the schedule's `schema`
+        the run is about the records of that kind that match its `where`, at most
+        its `limit`: one run holding them all for a `batch` workflow, else one
+        each; nothing matching, nothing runs. Without `schema` there is one run
+        about no record. Paused automation queues nothing."""
+        from civex.domain.query import RecordQuery
+
+        schedule = wf.triggers.schedule if wf.triggers else None
+        if schedule is None:
+            raise ValidationError(f"'{wf.name}' has no schedule.")
+        if self.is_paused() or not wf.enabled:
+            return []
+        if wf.runs_on != place:
+            raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
+        if schedule.schema_name is None:
+            return [self._repo.enqueue(wf.name, None, "schedule")]
+        if self._records is None:
+            raise ValidationError("This service can't read records.")
+        records = self._records(
+            RecordQuery(schema=schedule.schema_name, filter_tree=schedule.where),
+            schedule.limit,
+        )
+        if not records:
+            return []
+        if wf.batch:
+            return [self.enqueue_run(wf, records, "schedule", place=place)]
+        return [self.enqueue_run(wf, [r], "schedule", place=place) for r in records]
 
     def claim_pending(self) -> WorkflowJobDTO | None:
         """The next waiting run, marked running; None when there is none or

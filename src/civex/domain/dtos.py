@@ -1788,7 +1788,7 @@ class StepExecution:
 class WorkflowJobDTO:
     id: uuid.UUID
     workflow_name: str
-    record_id: uuid.UUID
+    record_id: uuid.UUID | None  # None: a run that isn't about a record
     schema_name: str  # resolved via record_id -> schemas.name, not stored (CIVEX-171)
     trigger: str  # record_created | record_updated | manual
     status: str  # pending | running | completed | failed

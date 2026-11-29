@@ -705,8 +705,9 @@ class WorkflowJob(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
     workflow_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    record_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("records.id"), nullable=False
+    # None for a run that isn't about a record (a scheduled one).
+    record_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("records.id"), nullable=True
     )
     # No schema_name column here (CIVEX-171): it was a copy of
     # records.schema_id -> schemas.name that went stale on rename. record_id
