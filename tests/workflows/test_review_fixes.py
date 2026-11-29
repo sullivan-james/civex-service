@@ -124,7 +124,7 @@ def test_a_server_run_without_a_runner_refuses_program_steps(ctx, setup) -> None
         {
             "name": "w",
             "runs_on": "server",
-            "steps": [{"id": "s", "run": {"image": "x"}}],
+            "steps": [{"id": "s", "run": "true"}],
         }
     )
     wf_ctx = WorkflowContext(record=recs[0], dataset=ds, _app_ctx=ctx, place="server")
@@ -316,7 +316,7 @@ def test_trying_a_server_workflow_runs_builtins_but_not_programs(ctx, setup) -> 
 
     ds, recs = setup
     prog = parse_workflow(
-        "name: p\nruns_on: server\nsteps:\n  - id: s\n    run: {image: x}\n"
+        "name: p\nruns_on: server\nsteps:\n  - id: s\n    run: echo ok\n"
     )
     result = try_workflow(ctx, prog, str(recs[0].id))
     assert not result.ok and "no step runner" in (result.error or {}).get("message", "")

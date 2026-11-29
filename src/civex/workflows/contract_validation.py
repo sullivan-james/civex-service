@@ -93,13 +93,13 @@ REFUSED_PLUGIN_MESSAGE = (
 
 def custom_code_refusal(step: "StepDef") -> str | None:
     """Why `step` is refused, or None: custom code is `run:` command steps
-    only, so a plugin that isn't one of civex's own, and a `script:` or
-    `cmd:` step, are not accepted."""
+    only, so a plugin that isn't one of civex's own, and a step that is not
+    `run` commands (`script:`, `cmd:`, an image alone), are not accepted."""
     if step.run is None:
         if not step.plugin.startswith("civex."):
             return f"Step '{step.id}' uses plugin '{step.plugin}': {REFUSED_PLUGIN_MESSAGE}"
-    elif step.run.script is not None or step.run.cmd is not None:
-        kind = "script" if step.run.script is not None else "cmd"
+    elif step.run.command is None or step.run.script is not None:
+        kind = "script" if step.run.script is not None else "image or cmd"
         return f"Step '{step.id}' is a `{kind}:` step: {REFUSED_PLUGIN_MESSAGE}"
     return None
 
