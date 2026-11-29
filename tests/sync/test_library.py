@@ -515,7 +515,10 @@ def test_an_installed_workflow_is_off_and_still_compares_as_the_same(authority, 
 
 def test_installing_checks_the_lookups_even_when_forced(authority, pair):
     laptop, phone = pair
-    _allow(authority, "laptop")
+    _allow(authority, "laptop", mode="all")  # its step script is code
+    script = laptop.config.civex_dir / "steps" / "s.py"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("pass\n")
     laptop.dataset_svc.create("classifiers")
     laptop.commit()
     laptop.workflow_svc.save("looks-up", _LOOKS_UP)

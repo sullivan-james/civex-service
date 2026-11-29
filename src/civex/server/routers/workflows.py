@@ -35,6 +35,8 @@ from civex.server.models import (
     WorkflowDetailResponse,
     WorkflowInputResponse,
     WorkflowJobResponse,
+    WorkflowScriptResponse,
+    WorkflowScriptSave,
     WorkflowResponse,
     WorkflowEnabledRequest,
     WorkflowSaveRequest,
@@ -213,6 +215,28 @@ def run_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
     return [WorkflowTestCaseResultResponse(**r.to_dict()) for r in results]
 
 
+@router.get("/scripts/{path:path}", response_model=WorkflowScriptResponse)
+def get_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
+    """A step script (`run.script: steps/clean.py`) as the editor shows it."""
+    try:
+        return WorkflowScriptResponse(
+            path=path, content=ctx.workflow_svc.read_script(path)
+        )
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+
+
+@router.put("/scripts/{path:path}", response_model=WorkflowScriptResponse)
+def save_step_script(
+    path: str, body: WorkflowScriptSave, ctx: AppContext = Depends(get_ctx)
+):
+    try:
+        ctx.workflow_svc.write_script(path, body.content)
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+    return WorkflowScriptResponse(path=path, content=body.content)
+
+
 @router.get("/{stem}", response_model=WorkflowDetailResponse)
 def get_workflow(stem: str, ctx: AppContext = Depends(get_ctx)):
     try:
@@ -288,6 +312,18 @@ def _folder_choices(raw: Any, wf_def: WorkflowDef, ctx: AppContext) -> dict[str,
     return chosen
 
 
+def _scripts(given: dict[str, str]) -> dict[str, str]:
+    """The step scripts a trial was sent (unsaved text), checked as a publish
+    would: a path under _civex and a bounded text."""
+    from civex.domain.library import SCRIPT, content_problem, name_problem
+
+    for path, text in given.items():
+        problem = name_problem(SCRIPT, path) or content_problem(SCRIPT, path, text)
+        if problem:
+            raise HTTPException(422, detail=problem)
+    return given
+
+
 async def _form_inputs(
     form: Any, wf_def: WorkflowDef, record_id: str, ctx: AppContext
 ) -> dict[str, Any] | None:
@@ -345,16 +381,22 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
     that fails is not an error but `ok: false` with `error`."""
     content_type = request.headers.get("content-type", "")
     form = None
+    body_scripts: dict[str, str] = {}
     if "multipart/form-data" in content_type:
         form = await request.form()
         content = str(form.get("content", ""))
         record_id = str(form.get("record_id", ""))
+        try:
+            body_scripts = json.loads(str(form.get("scripts") or "{}"))
+        except json.JSONDecodeError:
+            raise HTTPException(422, detail="`scripts` must be a JSON object")
     else:
         try:
             body = WorkflowTrialRequest.model_validate(await request.json())
         except (json.JSONDecodeError, PydanticValidationError) as e:
             raise HTTPException(422, detail=f"Invalid request: {e}")
         content, record_id = body.content, body.record_id
+        body_scripts = body.scripts
     if not record_id:
         raise HTTPException(422, detail="Choose a record to try it on.")
     try:
@@ -365,7 +407,9 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
         await _form_inputs(form, wf_def, record_id, ctx) if form is not None else None
     )
     try:
-        result = try_workflow(ctx, wf_def, record_id, input_data)
+        result = try_workflow(
+            ctx, wf_def, record_id, input_data, _scripts(body_scripts)
+        )
     finally:
         # Nothing of a trial stays, not even the files it was given.
         ctx.rollback()
@@ -394,6 +438,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
             "content": str(form.get("content", "")),
             "record_ids": [str(v) for v in form.getlist("record_ids") if v],
             "sample": int(str(form.get("sample") or 5)),
+            "scripts": json.loads(str(form.get("scripts") or "{}")),
         }
     else:
         try:
@@ -436,7 +481,9 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                 )
                 continue
             try:
-                result = try_workflow(ctx, wf_def, str(record.id), input_data)
+                result = try_workflow(
+                    ctx, wf_def, str(record.id), input_data, _scripts(body.scripts)
+                )
             except (ValidationError, NotFoundError) as e:
                 trials.append(
                     TrialOnRecord(

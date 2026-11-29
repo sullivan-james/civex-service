@@ -182,6 +182,7 @@ export const workflowsApi = {
     recordIds: string[],
     fileInputs: Record<string, File[]> = {},
     sample = 5,
+    scripts: Record<string, string> = {},
   ) => {
     const files = Object.entries(fileInputs).filter(([, f]) => f.length > 0)
     if (files.length === 0)
@@ -189,14 +190,28 @@ export const workflowsApi = {
         content,
         record_ids: recordIds,
         sample,
+        scripts,
       })
     const form = new FormData()
     form.append('content', content)
+    form.append('scripts', JSON.stringify(scripts))
     form.append('sample', String(sample))
     for (const id of recordIds) form.append('record_ids', id)
     for (const [name, list] of files) for (const f of list) form.append(name, f)
     return api.upload<TrialMany>('/workflows/try-many', form)
   },
+
+  /** A step script (`run.script`) under `_civex/`; `content` is null when
+   * there is no such file yet. */
+  getScript: (path: string) =>
+    api.get<{ path: string; content: string | null }>(
+      `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
+    ),
+  saveScript: (path: string, content: string) =>
+    api.put<{ path: string; content: string }>(
+      `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
+      { content },
+    ),
 
   runWithFiles: async (
     name: string,
