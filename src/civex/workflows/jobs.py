@@ -209,6 +209,7 @@ class JobRunner:
             apply_changes,
             parse_response,
             read_step_out,
+            read_step_tables,
         )
 
         by_id = {s.id: s for s in self._steps}
@@ -221,6 +222,9 @@ class JobRunner:
             out = out_root / step.out
             try:
                 changes = parse_response(read_step_out(out, request), request)
+                changes.tables = read_step_tables(
+                    out, getattr(self._ctx, "run_dir", None)
+                )
                 apply_changes(self._ctx, changes, out, self._records)
             except Exception as e:  # noqa: BLE001 - whatever was wrong with the change
                 r["status"] = "failed"

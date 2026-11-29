@@ -15,6 +15,11 @@ class _Called:
         self.config_model = step.Config
         self.inputs = step.inputs
         self.outputs = step.outputs
+        self.id = step.id
+        self.name = step.name
+        self.description = step.description
+        self.category = step.category
+        self.capabilities = step.capabilities
 
     def invoke(self, inputs: dict, config: Any, ctx: Any, timeout: float = 60.0):
         return StepResult(outputs=run_builtin(self._step, inputs, config, ctx))

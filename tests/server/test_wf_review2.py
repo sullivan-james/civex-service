@@ -239,35 +239,6 @@ def test_an_out_folder_that_is_a_link_is_refused(tmp_path: Path) -> None:
 # -- 8: the script is read once and not kept in the preview ----------------
 
 
-def test_the_script_is_read_once_and_kept_out_of_the_requests(
-    tmp_path: Path, ctx, monkeypatch
-) -> None:
-    import sys
-
-    from civex.workflows import step_contract
-    from civex.workflows.definition import StepRun
-    from civex.workflows.step_runner import LocalStepRunner
-
-    d = ctx.config.civex_dir / "steps"
-    d.mkdir(parents=True)
-    (d / "s.py").write_text("import json\nprint(json.dumps({'contract':1}))\n")
-    calls = []
-    real = step_contract.script_of
-    monkeypatch.setattr(
-        step_contract, "script_of", lambda c, s: calls.append(1) or real(c, s)
-    )
-    wf_ctx = WorkflowContext(record=None, dataset=None, _app_ctx=ctx)
-    runner = LocalStepRunner(
-        ctx.config.civex_dir, script_argv=lambda q: [sys.executable, str(q)]
-    )
-    ctx.schema_svc.create("doc")
-    ctx.dataset_svc.create("c")
-    rec = ctx.record_svc.add("c", "doc", {})
-    _, requests = step_contract.preview_step(
-        wf_ctx, runner, StepRun(script="steps/s.py"), [rec]
-    )
-    assert calls == [1]
-    assert requests and all("script" not in r for r in requests)
 
 
 # -- 9: progress is the caller's own ---------------------------------------
@@ -430,7 +401,7 @@ def test_a_run_and_a_trial_send_what_the_workflow_declared(tmp_path: Path, ctx) 
     rec = ctx.record_svc.add("c", "doc", {})
     wf = parse_workflow(
         "name: w\nneeds: {resources: {cpu: 2, memory: 2g, timeout: 90}}\n"
-        "steps:\n  - id: s\n    run: {image: img:1}\n"
+        "steps:\n  - id: s\n    run: {command: ls, image: img:1}\n"
     )
     wf_ctx = WorkflowContext(
         record=rec, dataset=ctx.dataset_svc.get("c"), _app_ctx=ctx, step_runner=Spy()

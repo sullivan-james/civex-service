@@ -63,14 +63,12 @@ def test_a_device_reads_the_library_and_publishes_only_when_allowed(serving, ctx
         == 404
     )
 
-    # Plugins are code: not taken until the admin says so.
-    plugin = _item(
-        "plugin", "step", "class Plugin:\n    pass\n", provides="project.step"
-    )
+    # Plugins no longer exist: refused.
+    plugin = _item("plugin", "step", "class Plugin:\n    pass\n")
     reply = client.post(
         "/api/sync/v1/library", json={"items": [plugin]}, headers=headers
     )
-    assert reply.status_code == 403
+    assert reply.status_code in (403, 422)
 
     damaged = _item() | {"sha256": "0" * 64}
     reply = client.post(
@@ -122,4 +120,4 @@ def test_the_authority_publishes_and_installs_through_the_app(serving, client, c
     assert listed["here"] == "same" and listed["filename"] == "tidy.yaml"
 
     plan = client.get("/api/remote/library/workflow/tidy/install").json()
-    assert plan["blocked"] == [] and plan["runs_code"] is False
+    assert plan["blocked"] == []

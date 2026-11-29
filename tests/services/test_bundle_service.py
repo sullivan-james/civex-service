@@ -325,34 +325,30 @@ def test_an_import_is_one_event_in_history(
     assert events[0].count == 3
 
 
-def test_workflows_and_plugins_travel_as_files(
+def test_workflows_travel_as_files(
     ctx: AppContext, other: AppContext, project_dir: Path, tmp_path: Path
 ) -> None:
     civex_dir = project_dir / "_civex"
     (civex_dir / "workflows").mkdir(exist_ok=True)
-    (civex_dir / "plugins").mkdir(exist_ok=True)
     (civex_dir / "workflows" / "tidy.yaml").write_text("name: tidy\nsteps: []\n")
-    (civex_dir / "plugins" / "mine.py").write_text("class Plugin: ...\n")
-    (civex_dir / "plugins" / "notes.txt").write_text("not a plugin")
     path = tmp_path / "b.zip"
     plan = ctx.bundle_svc.export(path)
-    assert (plan.workflows, plan.plugins) == (1, 1)
+    assert plan.workflows == 1
     # A member with a path in its name is never written anywhere.
     with zipfile.ZipFile(path, "a") as zf:
-        zf.writestr(spec.PLUGINS_DIR + "../escape.py", "x")
-        zf.writestr(spec.PLUGINS_DIR + ".hidden.py", "x")
+        zf.writestr(spec.WORKFLOWS_DIR + "../escape.yaml", "x")
+        zf.writestr(spec.WORKFLOWS_DIR + ".hidden.yaml", "x")
     result = other.bundle_svc.import_bundle(path)
     other.commit()
-    assert (result.workflows, result.plugins) == (1, 1)
+    assert result.workflows == 1
     assert {s.id for s in result.members_skipped} == {
-        "plugins/../escape.py",
-        "plugins/.hidden.py",
+        "workflows/../escape.yaml",
+        "workflows/.hidden.yaml",
     }
     other_dir = other.config.civex_dir
     assert (
         other_dir / "workflows" / "tidy.yaml"
     ).read_text() == "name: tidy\nsteps: []\n"
-    assert (other_dir / "plugins" / "mine.py").exists()
     assert not (other_dir / "escape.py").exists()
 
 

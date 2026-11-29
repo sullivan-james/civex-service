@@ -61,3 +61,16 @@ What changes from a plugin:
 | `ctx.create_record(...)` | `civex records create SCHEMA field=value` |
 | `{"updates": ...}` into `civex.set_fields@1` | the script sets the fields itself |
 | dependencies in the PEP 723 header | install them in the step (`pip install`) or run it in an `image:` |
+
+## Handing a table to a later step
+
+A `run:` step can hand a table to a later built-in: write
+`$CIVEX_OUT/tables/<name>.csv` (every cell is read as text), and a later step's
+input `<step id>.<name>` receives it, for example `inputs: {rows: make.rows}` on
+a `civex.save_records@1` step. A table name is letters, digits, `_` and `-`.
+
+## Context and lookups
+
+Each line of `$CIVEX_RECORDS` carries the record's `context` (the values `context:`
+asked for) and `lookup`: a name for the path of the file a `lookup:` fetched,
+relative to the folder that holds `$CIVEX_INPUT_DIR`.

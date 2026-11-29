@@ -374,6 +374,8 @@ def _run_program_step(
         log.info("  [%s] %s", step.id, line)
     return StepResult(
         outputs={
+            **changes.outputs,
+            **changes.tables,
             **changes.counts(),
             "log": changes.log,
             # What the records were given (context, lookups); a long batch
@@ -574,6 +576,7 @@ def _run_segment(
         # `<step>.<name>` (`if:`, `inputs:`), beside the keys every step has.
         outputs = {
             **changes.outputs,
+            **changes.tables,
             **changes.counts(),
             "log": lines,
             "resolved": {},

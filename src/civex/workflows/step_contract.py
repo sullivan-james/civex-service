@@ -45,6 +45,7 @@ a preview, only returns) what came back.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from contextlib import nullcontext
 import time
@@ -221,6 +222,9 @@ class StepChanges:
     log: list[str] = field(default_factory=list)
     # Named values the step leaves for later steps (`civex output name=value`).
     outputs: dict[str, str] = field(default_factory=dict)
+    # Tables the step left as `$CIVEX_OUT/tables/<name>.csv`, in the table
+    # envelope a later built-in reads (`workflows.io_convert`).
+    tables: dict[str, Any] = field(default_factory=dict)
     duration_seconds: float = 0.0
     # What each record was given beyond its own fields: {id: {context, lookup}}
     # (or `skipped`: why a record was left out), for a dry run to show.
@@ -245,6 +249,7 @@ class StepChanges:
         self.files += other.files
         self.log += other.log
         self.outputs.update(other.outputs)
+        self.tables.update(other.tables)
 
     def counts(self) -> dict[str, int]:
         return {
@@ -325,6 +330,35 @@ def read_step_out(out: Path, request: dict[str, Any]) -> dict[str, Any]:
         raise StepContractError(str(e)) from e
 
 
+TABLES_FOLDER = "tables"
+_TABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+
+
+def read_step_tables(out: Path, scratch_dir: Path | None) -> dict[str, Any]:
+    """`{name: table}` for each `<out>/tables/<name>.csv` a step left: read as
+    text (every cell a string, as a spreadsheet shows it), in the table form a
+    later built-in takes as an input, named `<step id>.<name>`."""
+    folder = out / TABLES_FOLDER
+    if not folder.is_dir():
+        return {}
+    import pandas as pd
+
+    from civex.workflows.io_convert import to_wire_form
+
+    found: dict[str, Any] = {}
+    for path in sorted(folder.glob("*.csv")):
+        if not _TABLE_NAME.match(path.stem):
+            raise StepContractError(
+                f"tables/{path.name}: a table's name is letters, digits, '_' and '-'"
+            )
+        try:
+            df = pd.read_csv(path, dtype=str, keep_default_na=False)
+        except Exception as e:  # noqa: BLE001 - said in the step's own words
+            raise StepContractError(f"tables/{path.name} isn't a CSV: {e}") from e
+        found[path.stem] = to_wire_form("table", df, scratch_dir)
+    return found
+
+
 def _is_file_ref(v: Any) -> bool:
     return isinstance(v, dict) and "sha256" in v and "filename" in v
 
@@ -347,7 +381,7 @@ def build_request(
     records_file: bool = False,
 ) -> dict[str, Any]:
     """The request for `records`, their files staged under `work/in/<id>/`.
-    `records_file`: also `in/_records.jsonl`, one record per line (`$CIVEX_RECORDS`).
+    `records_file`: also `in/_records.jsonl`, one record per line (`$CIVEX_RECORDS`: `id`, `schema`, `fields`, `context`, and `lookup` as paths relative to the folder holding `in/`).
     `workspace` is the workflow's own files
     to check out into the step's working directory (`workflows.workspace`)."""
     out: list[dict[str, Any]] = []
@@ -378,7 +412,11 @@ def build_request(
             for r in out:
                 f.write(
                     json.dumps(
-                        {k: r[k] for k in ("id", "schema", "fields")}, default=str
+                        {
+                            k: r[k]
+                            for k in ("id", "schema", "fields", "context", "lookup")
+                        },
+                        default=str,
                     )
                     + "\n"
                 )
@@ -548,6 +586,7 @@ def _propose(
         total.files += part.files
         total.log += part.log
         total.outputs.update(part.outputs)
+        total.tables.update(read_step_tables(root / out, getattr(ctx, "run_dir", None)))
         for r in request["records"]:
             total.resolved[r["id"]] = {"context": r["context"], "lookup": r["lookup"]}
         # What a preview shows of the request: not the script's text, which can

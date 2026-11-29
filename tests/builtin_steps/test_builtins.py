@@ -54,7 +54,14 @@ def _enforce_declared_contract(monkeypatch):
             )
             return result
 
-        return dataclasses.replace(registration, invoke=invoke)
+        class _Checked:
+            def __getattr__(self, name):
+                return getattr(registration, name)
+
+            def invoke(self, *args):
+                return invoke(*args)
+
+        return _Checked()
 
     monkeypatch.setattr(sys.modules[__name__], "get_plugin", checked_get_plugin)
 
