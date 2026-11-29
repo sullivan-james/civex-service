@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
@@ -2150,14 +2150,25 @@ class WorkflowDetailResponse(BaseModel):
         description="Whether its triggers start runs. Off, it runs only when "
         "someone starts or tries it.",
     )
+    version: int | None = Field(
+        None, description="On a host: the library version this is."
+    )
 
 
 class WorkflowSaveRequest(BaseModel):
     content: str  # raw YAML
+    base_version: int | None = Field(
+        None,
+        description="On a host (workflows in the library): the version this "
+        "edit started from. Refused (409) when a newer one has been saved.",
+    )
 
 
 class WorkflowEnabledRequest(BaseModel):
     enabled: bool = Field(description="On: its triggers start runs. Off: they don't.")
+    base_version: int | None = Field(
+        None, description="As for a save: refused (409) when it is not the newest."
+    )
 
 
 class WorkflowScriptResponse(BaseModel):
@@ -2165,10 +2176,27 @@ class WorkflowScriptResponse(BaseModel):
     content: str | None = Field(
         description="The file's text; null when there is no such file yet."
     )
+    version: int | None = Field(
+        None, description="On a host: the library version this is (0: none yet)."
+    )
 
 
 class WorkflowScriptSave(BaseModel):
     content: str
+    base_version: int | None = Field(
+        None, description="As for a save: refused (409) when it is not the newest."
+    )
+
+
+def _checked_scripts(given: dict[str, str]) -> dict[str, str]:
+    """Step scripts sent with a trial: the paths and sizes a publish allows."""
+    from civex.domain.library import SCRIPT, content_problem, name_problem
+
+    for path, text in given.items():
+        problem = name_problem(SCRIPT, path) or content_problem(SCRIPT, path, text)
+        if problem:
+            raise ValueError(problem)
+    return given
 
 
 class WorkflowTrialRequest(BaseModel):
@@ -2182,6 +2210,11 @@ class WorkflowTrialRequest(BaseModel):
         description="Step scripts being edited and not saved yet ({path under "
         "_civex: text}); the trial runs these in place of the saved ones.",
     )
+
+    @field_validator("scripts")
+    @classmethod
+    def _scripts_ok(cls, v: dict[str, str]) -> dict[str, str]:
+        return _checked_scripts(v)
 
 
 class WorkflowTrialManyRequest(BaseModel):
@@ -2203,6 +2236,11 @@ class WorkflowTrialManyRequest(BaseModel):
         description="Step scripts being edited and not saved yet ({path under "
         "_civex: text}); the trial runs these in place of the saved ones.",
     )
+
+    @field_validator("scripts")
+    @classmethod
+    def _scripts_ok(cls, v: dict[str, str]) -> dict[str, str]:
+        return _checked_scripts(v)
 
 
 class TrialFieldChange(BaseModel):

@@ -177,14 +177,10 @@ class LocalStepRunner:
         return _answer(out, err, spec.script)
 
     def _script_path(self, spec, request, scratch: Path) -> Path:
-        """Where the step's script is: the file under the project's `_civex/`,
-        else the text the request carries (checked against its hash) written
-        into `scratch`, for a project with no folder."""
-        if self.civex_dir is not None:
-            base = self.civex_dir.resolve()
-            path = (base / spec.script).resolve()
-            if path.is_relative_to(base) and path.is_file():
-                return path
+        """Where the step's script is. The text the request carries wins (it is
+        what the caller meant to run: an unsaved edit, or the version a host
+        pinned), checked against its hash and written into `scratch`; without
+        one, the file under the project's `_civex/`."""
         sent = request.get("script")
         if (
             isinstance(sent, dict)
@@ -203,6 +199,11 @@ class LocalStepRunner:
             path.parent.mkdir()
             path.write_text(text, encoding="utf-8")
             return path
+        if self.civex_dir is not None:
+            base = self.civex_dir.resolve()
+            path = (base / spec.script).resolve()
+            if path.is_relative_to(base) and path.is_file():
+                return path
         raise PluginExecutionError(
             f"step script '{spec.script}' isn't a file inside the project's "
             "_civex folder, and none was published with the workflow"
@@ -223,7 +224,7 @@ class LocalStepRunner:
         argv += ["--volume", f"{work / 'in'}:/work/in:ro"]
         out = request["context"].get("out", "out")
         argv += ["--volume", f"{work / out}:/work/out"]
-        argv += self._cache_mounts(spec, request["context"].get("cache_scope"))
+        argv += self._cache_mounts(spec, request["context"])
         return argv
 
     def _killer(self, name: str) -> Callable[[subprocess.Popen], None]:
@@ -275,11 +276,22 @@ class LocalStepRunner:
                 )
         return tag
 
-    def _cache_mounts(self, spec: Any, scope: str | None = None) -> list[str]:
+    def _cache_mounts(
+        self, spec: Any, context: dict[str, Any] | None = None
+    ) -> list[str]:
+        """Mounts for the step's cache. The scope the request carries (the
+        project's) wins over the runner's own, so a runner serving several
+        projects keeps them apart. With no scope at all and no real project
+        folder (a host: `context.project_folder` false) there is nothing to
+        tell projects apart by, so no cache is kept."""
         cache = spec.cache
         if cache is None:
             return []
-        key = cache_key(spec, self.civex_dir, self.cache_scope or scope)
+        context = context or {}
+        scope = context.get("cache_scope") or self.cache_scope
+        if scope is None and context.get("project_folder") is False:
+            return []
+        key = cache_key(spec, self.civex_dir, scope)
         base = Path.home() / ".cache" / "civex" / "step-cache" / key
         argv: list[str] = []
         for i, d in enumerate(cache.dirs):

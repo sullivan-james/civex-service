@@ -212,19 +212,26 @@ class WorkflowContext:
 
     def step_script(self, path: str) -> str | None:
         """The text of a `run.script` step's file, for a runner with no project
-        folder: a script being tried, else the file under `_civex/` here, else
-        the newest one published to the project's library; None when there is
+        folder: a script being tried, else (on a machine) the file under
+        `_civex/steps` here, else the one published to the project's library
+        with this workflow (its pinned version); None when there is
         none (a local runner then finds the file itself, or says it is missing)."""
         if path in self.script_overrides:
             return self.script_overrides[path]
-        base = self._app_ctx.config.civex_dir.resolve()
-        local = (base / path).resolve()
-        if local.is_relative_to(base) and local.is_file():
-            try:
-                return local.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                return None
-        found = self._app_ctx.library_svc.script_text(path)
+        from civex.domain.features import workflows_in_library
+
+        # A host with no project folder never reads one (its `_civex` is a
+        # scratch place, shared by nothing it should run); the version the
+        # workflow was saved with is the one it runs.
+        if not workflows_in_library(self._app_ctx.project.features):
+            base = self._app_ctx.config.civex_dir.resolve()
+            local = (base / path).resolve()
+            if local.is_relative_to(base / "steps") and local.is_file():
+                try:
+                    return local.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
+                    return None
+        found = self._app_ctx.library_svc.script_text(path, self.workflow_name)
         return found[0] if found else None
 
     def copy_file(self, sha256: str, dest: Path) -> None:

@@ -21,6 +21,9 @@ from civex.domain.rates import RateWindow, eta_seconds
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _KEEP_FINISHED_SECONDS = 120
 _KEEP_UNTOUCHED_SECONDS = 3600
+# Most progress entries held at once, whatever starts them: the oldest finished
+# (then the least recently touched) go first.
+_MAX_STATES = 2000
 
 
 @dataclass
@@ -107,22 +110,29 @@ class Progress:
 class ProgressRegistry:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._states: dict[str, _State] = {}
+        # Keyed on who asked (project and person) and the id they chose, so one
+        # caller can neither read nor stop another's.
+        self._states: dict[tuple[str, str], _State] = {}
 
     @staticmethod
     def valid(progress_id: str | None) -> bool:
         return bool(progress_id and _ID_RE.match(progress_id))
 
-    def start(self, progress_id: str) -> Progress:
-        """Begin reporting under `progress_id` (which must be `valid`)."""
+    def start(self, progress_id: str, owner: str = "") -> Progress:
+        """Begin reporting under `progress_id` (which must be `valid`) for
+        `owner` (the project and person: `server.routers.file_access`)."""
         with self._lock:
             self._forget_old()
-            state = self._states[progress_id] = _State(touched=time.monotonic())
+            state = self._states[(owner, progress_id)] = _State(
+                touched=time.monotonic()
+            )
+            self._cap()
         return Progress(state, self._lock)
 
-    def get(self, progress_id: str) -> dict[str, Any] | None:
+    def get(self, progress_id: str, owner: str = "") -> dict[str, Any] | None:
         with self._lock:
-            state = self._states.get(progress_id)
+            self._forget_old()
+            state = self._states.get((owner, progress_id))
             if state is None:
                 return None
             return {
@@ -137,15 +147,27 @@ class ProgressRegistry:
                 "eta": state.eta,
             }
 
-    def cancel(self, progress_id: str) -> bool:
+    def cancel(self, progress_id: str, owner: str = "") -> bool:
         """Ask the work reporting under this id to stop. False when nothing
         is (it hasn't begun, or ended a while ago)."""
         with self._lock:
-            state = self._states.get(progress_id)
+            state = self._states.get((owner, progress_id))
             if state is None or state.finished:
                 return False
             state.cancelled = True
             return True
+
+    def _cap(self) -> None:
+        """Keep at most `_MAX_STATES`: finished ones first, then the least
+        recently touched."""
+        extra = len(self._states) - _MAX_STATES
+        if extra <= 0:
+            return
+        order = sorted(
+            self._states.items(), key=lambda kv: (not kv[1].finished, kv[1].touched)
+        )
+        for key, _ in order[:extra]:
+            del self._states[key]
 
     def _forget_old(self) -> None:
         now = time.monotonic()
@@ -155,6 +177,7 @@ class ProgressRegistry:
                 age > _KEEP_UNTOUCHED_SECONDS
             ):
                 del self._states[pid]
+        self._cap()
 
 
 registry = ProgressRegistry()

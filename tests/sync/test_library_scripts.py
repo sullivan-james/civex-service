@@ -150,7 +150,9 @@ def test_the_request_carries_the_script_and_a_folderless_runner_runs_it(tmp_path
         runner.run(spec, request, tmp_path, 30)
 
 
-def test_a_local_file_wins_over_what_the_request_carries(tmp_path, ctx):
+def test_the_request_text_wins_over_a_local_file_and_without_it_the_file_runs(
+    tmp_path, ctx
+):
     _write_script(
         ctx, "import json\nprint(json.dumps({'contract':1,'set':{'local':{}}}))\n"
     )
@@ -158,31 +160,43 @@ def test_a_local_file_wins_over_what_the_request_carries(tmp_path, ctx):
     runner = LocalStepRunner(
         ctx.config.civex_dir, script_argv=lambda p: [sys.executable, str(p)]
     )
+    text = "import json\nprint(json.dumps({'contract':1,'set':{'sent':{}}}))\n"
     request = {
         "contract": 1,
         "records": [],
         "context": {"out": "out"},
         "script": {
             "path": "steps/clean.py",
-            "sha256": "0",
-            "text": "raise SystemExit(3)",
+            "sha256": hashlib.sha256(text.encode()).hexdigest(),
+            "text": text,
         },
     }
+    # an unsaved edit (what the request carries) is what runs
+    assert runner.run(spec, request, tmp_path, 30)["set"] == {"sent": {}}
+    del request["script"]
     assert runner.run(spec, request, tmp_path, 30)["set"] == {"local": {}}
 
 
-def test_the_cache_scope_names_the_cache(tmp_path: Path) -> None:
+def test_the_request_scope_wins_and_no_scope_on_a_host_keeps_no_cache(
+    tmp_path: Path,
+) -> None:
     spec = StepRun.model_validate(
         {"image": "img:1", "cache": {"dirs": ["/c"], "key": []}}
     )
     a = cache_key(spec, tmp_path, "project-a")
     assert a == cache_key(spec, tmp_path / "other", "project-a")
     assert a != cache_key(spec, tmp_path, "project-b")
-    # the runner takes its own scope, else the request's (the project's)
-    mounts = LocalStepRunner(tmp_path, cache_scope="project-a")._cache_mounts(spec)
+    runner = LocalStepRunner(tmp_path, cache_scope="runner-scope")
+    # the project's scope (in the request) wins over the runner's own
+    mounts = runner._cache_mounts(spec, {"cache_scope": "project-a"})
     assert mounts[1].split(":")[0].endswith(f"{a}/0")
-    other = LocalStepRunner(tmp_path)._cache_mounts(spec, "project-b")
-    assert cache_key(spec, tmp_path, "project-b") in other[1]
+    assert runner._cache_mounts(spec, {}) != mounts  # the runner's scope
+    # a host with no project folder and no scope has nothing to tell projects
+    # apart by: no cache
+    assert (
+        LocalStepRunner(tmp_path)._cache_mounts(spec, {"project_folder": False}) == []
+    )
+    assert LocalStepRunner(tmp_path)._cache_mounts(spec, {"project_folder": True})
 
 
 def test_the_project_scope_reaches_the_request(tmp_path, ctx) -> None:

@@ -26,7 +26,9 @@ import { WorkflowBuilder } from '../components/workflows/builder/WorkflowBuilder
 import { TemplatePicker } from '../components/workflows/builder/TemplatePicker'
 import { TrialPanel } from '../components/workflows/TrialPanel'
 import { StepScripts } from '../components/workflows/StepScripts'
-import { saveScripts } from '../utils/stepScripts'
+import { saveScripts, runsOn, defaultToServer } from '../utils/stepScripts'
+import { useFeatures } from '../hooks/useFeatures'
+import { workflowsInLibrary } from '../utils/features'
 import { WorkflowTestsPanel } from '../components/workflows/WorkflowTestsPanel'
 import {
   getAutocompleteContext,
@@ -270,6 +272,7 @@ export default function WorkflowEditorPage({
   const { data: existing = [] } = useWorkflows()
   const { data: detail, isLoading } = useWorkflow(isNew ? '' : initialStem)
   const save = useSaveWorkflow()
+  const inLibrary = workflowsInLibrary(useFeatures())
   const [scripts, setScripts] = useState<Record<string, string>>({})
 
   const template = WORKFLOW_TEMPLATES.find(
@@ -312,7 +315,13 @@ export default function WorkflowEditorPage({
     setIssues(null)
     try {
       await saveScripts(scripts)
-      const saved = await save.mutateAsync({ stem: stem.trim(), content })
+      // A workflow made on a host runs there, unless it says otherwise.
+      const toSave = isNew && inLibrary ? defaultToServer(content) : content
+      const saved = await save.mutateAsync({
+        stem: stem.trim(),
+        content: toSave,
+        baseVersion: isNew ? undefined : detail?.version,
+      })
       if (isNew)
         navigate(`/workflows/${encodeURIComponent(saved.stem)}`, {
           replace: true,
@@ -511,6 +520,12 @@ export default function WorkflowEditorPage({
                   names={names}
                   viewRef={viewRef}
                 />
+                {inLibrary && runsOn(content ?? '') === 'device' && !isNew && (
+                  <p className="text-sm text-attention">
+                    This workflow runs on a device, so it won’t run here. Add
+                    runs_on: server to the YAML.
+                  </p>
+                )}
                 <StepScripts
                   content={content ?? ''}
                   scripts={scripts}

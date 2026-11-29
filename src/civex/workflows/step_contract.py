@@ -13,7 +13,9 @@ Request (one JSON document on stdin)::
      "params": {...}, "inputs": {...},
      "context": {"workflow": "w", "step": "s", "run_id": "..." | null,
                  "trigger": "...", "root": "/where/the/work/folder/is",
-                 "network": "none" | [hosts]}}
+                 "network": "none" | [hosts],
+                 "resources": {"cpu": 2, "memory": "2g", "timeout": 600,
+                               "scratch": "5g"}}}   # only what the workflow set
 
 File paths are relative to `context.root`; the step may read `in/` and write
 only under `out/`. Response (one JSON document on stdout; stderr is a log)::
@@ -288,6 +290,7 @@ def build_request(
     params: dict[str, Any],
     inputs: dict[str, Any],
     network: Any = "none",
+    resources: dict[str, Any] | None = None,
     only_files: list[str] | None = None,
     extras: dict[str, dict[str, Any]] | None = None,
     out_folder: str = "out",
@@ -331,18 +334,26 @@ def build_request(
             "root": str(work),
             "out": out_folder,
             "network": network,
+            # The workflow's declared `needs.resources` (`cpu`, `memory`,
+            # `timeout`, `scratch`; only those it set): the size a host that
+            # confines a run applies instead of its default.
+            "resources": dict(resources or {}),
             # Where this host keeps the step's cache, so two projects never
             # share one (`Project.cache_scope`); None: the runner's own.
-            "cache_scope": getattr(
-                getattr(getattr(ctx, "_app_ctx", None), "project", None),
-                "cache_scope",
-                None,
-            ),
+            "cache_scope": getattr(_project_of(ctx), "cache_scope", None),
+            # False on a host with no project folder: a cache then needs a
+            # scope (`cache_scope`) or it is not kept.
+            "project_folder": "local_workflows"
+            in getattr(_project_of(ctx), "features", {"local_workflows"}),
         },
     }
     if script is not None:
         request["script"] = script
     return request
+
+
+def _project_of(ctx: Any) -> Any:
+    return getattr(getattr(ctx, "_app_ctx", None), "project", None)
 
 
 def script_of(ctx: Any, spec: Any) -> dict[str, str] | None:
@@ -389,6 +400,7 @@ def _propose(
     params: dict[str, Any],
     inputs: dict[str, Any],
     network: Any,
+    resources: dict[str, Any] | None,
     timeout: float,
     scratch_bytes: int | None,
 ) -> tuple[StepChanges, list[dict[str, Any]]]:
@@ -402,6 +414,8 @@ def _propose(
     total = StepChanges()
     requests: list[dict[str, Any]] = []
     groups = _groups(spec, records, contexts)
+    # Read once for every group (and never kept: see `requests` below).
+    script = script_of(ctx, spec)
     for n, group in enumerate(groups):
         lookups, skipped = resolve_lookups(ctx, group, contexts, spec, root, cache)
         for rid, why in skipped.items():
@@ -426,10 +440,11 @@ def _propose(
             params=params,
             inputs=inputs,
             network=network,
+            resources=resources,
             only_files=spec.files,
             extras=extras,
             out_folder=out,
-            script=script_of(ctx, spec),
+            script=script,
         )
         _check_scratch(root, scratch_bytes)  # what was staged counts too
         left = deadline - time.monotonic()
@@ -452,7 +467,9 @@ def _propose(
         total.log += part.log
         for r in request["records"]:
             total.resolved[r["id"]] = {"context": r["context"], "lookup": r["lookup"]}
-        requests.append(request)
+        # What a preview shows of the request: not the script's text, which can
+        # be large and is not part of what the step was asked about.
+        requests.append({k: v for k, v in request.items() if k != "script"})
     return total, requests
 
 
@@ -479,6 +496,7 @@ def preview_step(
     params: dict[str, Any] | None = None,
     inputs: dict[str, Any] | None = None,
     network: Any = "none",
+    resources: dict[str, Any] | None = None,
     timeout: float = 60.0,
     work: Path | None = None,
     scratch_bytes: int | None = None,
@@ -503,6 +521,7 @@ def preview_step(
             params=params or {},
             inputs=inputs or {},
             network=network,
+            resources=resources,
             timeout=timeout,
             scratch_bytes=scratch_bytes,
         )

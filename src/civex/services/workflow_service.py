@@ -171,14 +171,14 @@ class WorkflowService:
         return self.check(content)
 
     def _script_file(self, path: str) -> Path:
-        from civex.domain.library import SCRIPT, name_problem
+        from civex.domain.library import SCRIPT, SCRIPT_FOLDER, name_problem
 
         problem = name_problem(SCRIPT, path)
         if problem:
             raise ValidationError(problem)
         base = self._dir.parent.resolve()
         target = (base / path).resolve()
-        if not target.is_relative_to(base) or target.is_relative_to(base / "workflows"):
+        if not target.is_relative_to(base / SCRIPT_FOLDER):
             raise ValidationError(f"'{path}' isn't a place for a step script")
         return target
 
@@ -192,7 +192,9 @@ class WorkflowService:
         except UnicodeDecodeError:
             raise ValidationError(f"'{path}' is not a text file")
 
-    def write_script(self, path: str, content: str) -> None:
+    def write_script(
+        self, path: str, content: str, base_version: int | None = None
+    ) -> None:
         """Save a step script (a file a workflow's `run.script` names)."""
         from civex.domain.library import SCRIPT, content_problem
 
@@ -249,14 +251,25 @@ class WorkflowService:
             )
         return wf
 
-    def save(self, stem: str, content: str) -> tuple[Path, WorkflowDef]:
+    def version_of(self, stem: str) -> int | None:
+        """The library version a workflow is (a host); None for a file."""
+        return None
+
+    def script_version_of(self, path: str) -> int | None:
+        return None
+
+    def save(
+        self, stem: str, content: str, base_version: int | None = None
+    ) -> tuple[Path, WorkflowDef]:
         wf = self.validate(stem, content)
         path = self._dir / f"{stem}.yaml"
         # Written for older steps: saved as the steps it now uses.
         path.write_text(upgrade_text(content)[0], encoding="utf-8")
         return path, wf
 
-    def set_enabled(self, stem: str, enabled: bool) -> tuple[Path, WorkflowDef, str]:
+    def set_enabled(
+        self, stem: str, enabled: bool, base_version: int | None = None
+    ) -> tuple[Path, WorkflowDef, str]:
         """Switch a workflow's triggers on or off, changing only its `enabled:`
         line (`definition.set_enabled_text`). Checked like any save, so a
         workflow that no longer matches its plugins can't be switched on."""

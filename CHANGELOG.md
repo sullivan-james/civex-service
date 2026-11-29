@@ -8,6 +8,18 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Workflows on a host: review fixes.** A script's path is one rule (a script
+  file in `_civex/steps`) for publishing, installing and saving; a device
+  publishing or withdrawing a workflow or script on a host needs
+  `edit_workflows` and its workflow is stored off; an editor save is always the
+  newest version, a stale save answers 409 and old editor versions are pruned;
+  a workflow runs the script versions it was saved with, and the text a request
+  carries wins over a file. A step's request carries the workflow's declared
+  `needs.resources` as `context.resources`, and `context.project_folder`; the
+  project's cache scope wins over the runner's, and a host with no scope keeps no
+  cache. Trials run off the event loop; deleting a workflow deletes its scripts;
+  reading workflows needs the whole project.
+
 - **A host with no project folder can edit workflows in the app.** A host that
   offers `workflow_library` (and not `local_workflows`) keeps workflows and their
   step scripts in the project's library: each save, switch on or off and delete

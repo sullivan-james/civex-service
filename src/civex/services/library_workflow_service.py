@@ -17,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from civex.domain.exceptions import NotFoundError, ValidationError
+from civex.domain.exceptions import NotFoundError, StaleVersionError, ValidationError
 from civex.domain.library import SCRIPT, WORKFLOW, LibraryItemDTO, content_problem
 from civex.domain.library import name_problem
 from civex.services.workflow_service import WorkflowService
@@ -83,23 +83,51 @@ class LibraryWorkflowService(WorkflowService):
             for stem in self._stems()
         ]
 
-    def _store(self, stem: str, content: str) -> None:
-        self.library.accept(None, [LibraryItemDTO.of(WORKFLOW, stem, content)])
+    def version_of(self, stem: str) -> int | None:
+        try:
+            return self.library.item(WORKFLOW, stem).version
+        except NotFoundError:
+            return None
 
-    def save(self, stem: str, content: str) -> tuple[Path, WorkflowDef]:
+    def script_version_of(self, path: str) -> int | None:
+        found = self.library.script_text(path)
+        return found[1] if found else None
+
+    @staticmethod
+    def _expect(what: str, newest: int | None, base_version: int | None) -> None:
+        """A save made from `base_version` is refused when something newer has
+        been saved since (0 stands for "there was none")."""
+        if base_version is not None and (newest or 0) != base_version:
+            raise StaleVersionError(
+                f"{what} was saved again (version {newest or 0}) since you opened "
+                f"it (version {base_version}). Reload it, then make your change "
+                "again."
+            )
+
+    def _store(self, stem: str, content: str, base_version: int | None = None) -> None:
+        self._expect(f"'{stem}'", self.version_of(stem), base_version)
+        self.library.accept(
+            None, [LibraryItemDTO.of(WORKFLOW, stem, content)], latest=True
+        )
+
+    def save(
+        self, stem: str, content: str, base_version: int | None = None
+    ) -> tuple[Path, WorkflowDef]:
         wf = self.validate(stem, content)
-        self._store(stem, upgrade_text(content)[0])
+        self._store(stem, upgrade_text(content)[0], base_version)
         return self._named(stem), wf
 
-    def set_enabled(self, stem: str, enabled: bool) -> tuple[Path, WorkflowDef, str]:
+    def set_enabled(
+        self, stem: str, enabled: bool, base_version: int | None = None
+    ) -> tuple[Path, WorkflowDef, str]:
         path, _, content = self.get(stem)
         changed = set_enabled_text(content, enabled)
         wf = self.check(changed)
-        self._store(stem, changed)
+        self._store(stem, changed, base_version)
         return path, wf, changed
 
     def delete(self, stem: str, force: bool = False) -> None:
-        path, wf, _ = self.get(stem)
+        path, wf, text = self.get(stem)
         if not force:
             active = self._active_job_counter(wf.name)
             if active:
@@ -108,7 +136,18 @@ class LibraryWorkflowService(WorkflowService):
                     "Wait for them to finish, or use force=true to delete anyway "
                     "(those jobs will fail when they run)."
                 )
+        # Every version of the workflow goes, and so does each script that no
+        # other workflow runs: nothing is left in the library to find or fill
+        # it. (A script another workflow uses stays, for that workflow.)
+        from civex.services.library_service import _script_paths
+
         self.library.withdraw(None, WORKFLOW, stem)
+        still_used = {
+            p for other in self._stems() for p in _script_paths(self._text(other) or "")
+        }
+        for script in _script_paths(text):
+            if script not in still_used and self.library.script_text(script):
+                self.library.withdraw(None, SCRIPT, script)
 
     def read_script(self, path: str) -> str | None:
         problem = name_problem(SCRIPT, path)
@@ -117,8 +156,13 @@ class LibraryWorkflowService(WorkflowService):
         found = self.library.script_text(path)
         return found[0] if found else None
 
-    def write_script(self, path: str, content: str) -> None:
+    def write_script(
+        self, path: str, content: str, base_version: int | None = None
+    ) -> None:
         problem = name_problem(SCRIPT, path) or content_problem(SCRIPT, path, content)
         if problem:
             raise ValidationError(problem)
-        self.library.accept(None, [LibraryItemDTO.of(SCRIPT, path, content)])
+        self._expect(f"'{path}'", self.script_version_of(path), base_version)
+        self.library.accept(
+            None, [LibraryItemDTO.of(SCRIPT, path, content)], latest=True
+        )
