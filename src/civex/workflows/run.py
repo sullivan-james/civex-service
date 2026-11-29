@@ -12,7 +12,8 @@ through that project.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+import uuid
+from collections.abc import Callable, Collection, Mapping
 from typing import TYPE_CHECKING
 
 from civex.domain.dtos import ErrorEnvelope, WorkflowJobDTO
@@ -178,6 +179,7 @@ def run_pending(
     workflows: Mapping[str, WorkflowDef] | None = None,
     place: str = "device",
     max_jobs: int | None = None,
+    job_ids: Collection[str | uuid.UUID] | None = None,
 ) -> list[WorkflowJobDTO]:
     """Drain the waiting runs of `project` and return them as finished.
 
@@ -187,9 +189,13 @@ def run_pending(
     plugins, as the local drain does); only runs of workflows that run in
     `place` (`runs_on`) are executed. A paused project (`[automation] paused`)
     runs nothing. `max_jobs` bounds one call so a host can interleave
-    projects.
+    projects. With `job_ids`, only those runs are claimed, whatever else is
+    waiting (a host runs exactly what it queued, with this project's
+    `step_runner`); a name filter can't take another run's job.
     """
     from civex.context import build_context
+
+    wanted = None if job_ids is None else [uuid.UUID(str(j)) for j in job_ids]
 
     ctx = build_context(project)
     names: list[str] | None = None  # None: the project's own folder decides
@@ -216,7 +222,7 @@ def run_pending(
 
             plugins = builtin_plugins
         while max_jobs is None or len(done) < max_jobs:
-            job = ctx.job_svc.claim_pending(place, names)
+            job = ctx.job_svc.claim_pending(place, names, wanted)
             if job is None:
                 break
             ctx.commit()  # the claim: other drainers must see it as running
@@ -227,3 +233,18 @@ def run_pending(
     finally:
         ctx.close()
     return done
+
+
+def run_job(
+    project: Project,
+    job_id: str | uuid.UUID,
+    *,
+    workflows: Mapping[str, WorkflowDef] | None = None,
+    place: str = "server",
+) -> WorkflowJobDTO | None:
+    """Run exactly the run `job_id` (if it is waiting) and return it finished;
+    None when it was not waiting (already taken, cancelled, or paused)."""
+    done = run_pending(
+        project, workflows=workflows, place=place, max_jobs=1, job_ids=[job_id]
+    )
+    return done[0] if done else None

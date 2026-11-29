@@ -152,3 +152,44 @@ def test_runs_are_readable_through_the_api(
     assert one["log"] == "hello" and one["steps"][0]["duration_seconds"] == 0.5
     assert one["duration_seconds"] is not None and one["workflow"] == "w"
     assert client.get("/api/runs/not-an-id").status_code == 400
+
+
+def test_a_host_runs_exactly_the_job_it_queued(host) -> None:
+    from civex.workflows.host import run_job
+
+    owner, recs, project, _ = host
+    wf = WorkflowDef.model_validate(_WF)
+    perms = Permissions.of(p.READ, p.WRITE_RECORDS)
+    ctx = build_context(project(perms))
+    other = ctx.job_svc.enqueue_run(wf, recs[:1], place="server")
+    mine = ctx.job_svc.enqueue_run(wf, recs[1:], place="server")
+    ctx.commit()
+    ctx.close()
+
+    done = run_job(project(perms), mine.id, workflows={"tag": wf})
+    assert done is not None and done.id == mine.id and done.status == "completed"
+    check = build_context(project(perms))
+    try:
+        # the other run of the same workflow was not claimed
+        assert check.job_svc.get_job(other.id).status == "pending"
+        assert check.job_svc.get_job(mine.id).status == "completed"
+    finally:
+        check.close()
+    # a job already taken is None, and a drain by ids takes only those
+    assert run_job(project(perms), mine.id, workflows={"tag": wf}) is None
+    ids = run_pending(
+        project(perms), workflows={"tag": wf}, place="server", job_ids=[str(other.id)]
+    )
+    assert [j.id for j in ids] == [other.id]
+
+
+def test_feed_head_is_the_newest_feed_entry_number(host) -> None:
+    from civex.workflows.host import feed_head
+
+    owner, recs, project, _ = host
+    perms = Permissions.of(p.READ, p.WRITE_RECORDS)
+    before = feed_head(project(perms))
+    assert before > 0
+    owner.record_svc.add("c", "sample", {"label": "new"})
+    owner.commit()
+    assert feed_head(project(perms)) > before
