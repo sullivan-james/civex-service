@@ -1555,17 +1555,25 @@ class LocalRecordRepository:
         return [str(r.id) for r in rows]
 
     def restore_rows(
-        self, ids: list[uuid.UUID], deleted_only: bool = False
+        self,
+        ids: list[uuid.UUID],
+        deleted_only: bool = False,
+        on_chunk: Callable[[int], None] | None = None,
     ) -> list[RestoreRow]:
         """The columns a restore is decided from, for these records (those that
         exist; only the deleted ones with `deleted_only`): a statement per
-        chunk of `_bulk_chunk`, and no values loaded."""
+        chunk of `_bulk_chunk`, and no values loaded. `on_chunk` hears how many
+        of the ids are done."""
         out: list[RestoreRow] = []
+        done = 0
         for chunk in _bulk_chunks(self._s, list(dict.fromkeys(ids))):
             q = select(*_RESTORE_COLUMNS).where(Record.id.in_(chunk))
             if deleted_only:
                 q = q.where(Record.deleted_at.is_not(None))
             out.extend(RestoreRow(*row) for row in self._s.execute(q))
+            done += len(chunk)
+            if on_chunk:
+                on_chunk(done)
         return out
 
     def parent_links(self, ids: list[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID | None]:
@@ -1590,23 +1598,33 @@ class LocalRecordRepository:
             )
         }
 
-    def count_deleted_with(self, parent_ids: list[uuid.UUID]) -> int:
+    def count_deleted_with(
+        self,
+        parent_ids: list[uuid.UUID],
+        on_chunk: Callable[[int], None] | None = None,
+    ) -> int:
         """How many records sit directly under these and were deleted with them
-        (`deleted_with`), counted in the database: no rows come back."""
+        (`deleted_with`), counted in the database: no rows come back. `on_chunk`
+        hears how many of the parents are done."""
         above = aliased(Record)
-        return sum(
-            self._s.scalar(
-                select(func.count(Record.id))
-                .join(above, above.id == Record.parent_record_id)
-                .where(
-                    Record.parent_record_id.in_(chunk),
-                    Record.deleted_at.is_not(None),
-                    Record.deleted_at == above.deleted_at,
+        total = done = 0
+        for chunk in _bulk_chunks(self._s, parent_ids):
+            total += (
+                self._s.scalar(
+                    select(func.count(Record.id))
+                    .join(above, above.id == Record.parent_record_id)
+                    .where(
+                        Record.parent_record_id.in_(chunk),
+                        Record.deleted_at.is_not(None),
+                        Record.deleted_at == above.deleted_at,
+                    )
                 )
+                or 0
             )
-            or 0
-            for chunk in _bulk_chunks(self._s, parent_ids)
-        )
+            done += len(chunk)
+            if on_chunk:
+                on_chunk(done)
+        return total
 
     def deleted_with(
         self, parent_ids: list[uuid.UUID]

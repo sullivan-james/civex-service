@@ -241,7 +241,9 @@ def restore_all(
     counted as blocked. Tag the request with `X-Civex-Progress` to follow it
     (one action: it can be followed, not stopped)."""
     try:
-        result = ctx.history_svc.restore_all(body.filter, body.q, body.batch, progress)
+        result = ctx.history_svc.restore_all(
+            body.filter, body.q, body.batch, progress, body.plan_key
+        )
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
     ctx.commit()

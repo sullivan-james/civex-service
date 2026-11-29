@@ -6106,7 +6106,8 @@ class RecordService:
         can't come back, for a clash of unique values, stays whole, deleted.
         With `exact` nothing comes with a record: just these. `progress` hears
         the stages: reading the records (of how many are asked about), the
-        records beneath them (as many as reached, no total), and the decision
+        records deleted with them (of how many are checked; then, if some were
+        not chosen, as many as reached with no total), and the decision
         (of how many records it is made for)."""
         if progress:
             progress.phase("Reading the records", len(ids))
@@ -6117,7 +6118,11 @@ class RecordService:
             except ValueError:
                 continue
         wanted = list(dict.fromkeys(wanted))
-        found = self._records.restore_rows(wanted, deleted_only=True)
+        found = self._records.restore_rows(
+            wanted,
+            deleted_only=True,
+            on_chunk=progress.advance if progress else None,
+        )
         plan = RestoreSetDTO()
         if len(found) < len(wanted):
             there = {r.id for r in found}
@@ -6154,7 +6159,11 @@ class RecordService:
                 if r.parent_record_id in seen
                 and rows[r.parent_record_id].deleted_at == r.deleted_at
             ]
-            if self._records.count_deleted_with(level) == len(inside):
+            if progress:
+                progress.phase("Checking what was deleted with them", len(level))
+            if self._records.count_deleted_with(
+                level, on_chunk=progress.advance if progress else None
+            ) == len(inside):
                 for parent_id, child_id in inside:
                     children.setdefault(parent_id, []).append(child_id)
                 level = []

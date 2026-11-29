@@ -194,13 +194,20 @@ export const auditApi = {
   },
 
   /** Restore every deleted thing the filter matches, as one event in history. */
-  restoreAll: (query: AuditEventQuery, progressId?: string) =>
+  restoreAll: (
+    query: AuditEventQuery,
+    progressId?: string,
+    planKey?: string | null,
+  ) =>
     api.post<RestoreAllResult>(
       '/audit/restore-all',
       {
         filter: query.filter ?? null,
         q: query.search ?? null,
         batch: query.batch ?? null,
+        // The plan just shown: restoring reuses what it found, unless
+        // history has moved since.
+        plan_key: planKey ?? null,
       },
       progressHeaders(progressId),
     ),
@@ -251,6 +258,8 @@ export interface RestoreAllPlan {
   restores: number
   /** Matched, but under something deleted that is not in the set. */
   blocked: number
+  /** Send back on restoring, to reuse what this plan found. */
+  key?: string | null
 }
 
 export interface RestoreAllResult {

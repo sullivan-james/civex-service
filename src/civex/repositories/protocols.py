@@ -561,7 +561,10 @@ class RecordRepository(Protocol):
         ...
 
     def restore_rows(
-        self, ids: list[uuid.UUID], deleted_only: bool = False
+        self,
+        ids: list[uuid.UUID],
+        deleted_only: bool = False,
+        on_chunk: Callable[[int], None] | None = None,
     ) -> list[RestoreRow]:
         """The columns a restore is decided from (no values), chunked."""
         ...
@@ -574,7 +577,11 @@ class RecordRepository(Protocol):
         """When each of these records that exists was deleted (None if live)."""
         ...
 
-    def count_deleted_with(self, parent_ids: list[uuid.UUID]) -> int:
+    def count_deleted_with(
+        self,
+        parent_ids: list[uuid.UUID],
+        on_chunk: Callable[[int], None] | None = None,
+    ) -> int:
         """How many records sit directly under these and were deleted with
         them, counted without reading them."""
         ...
@@ -819,6 +826,8 @@ class AuditRepository(Protocol):
     def entities(
         self, f: AuditFilter, limit: int | None = None
     ) -> tuple[list[tuple[str, uuid.UUID]], bool]: ...
+    def history_head(self) -> int: ...
+    def scope(self) -> str: ...
     def log_changes(
         self,
         action: str,

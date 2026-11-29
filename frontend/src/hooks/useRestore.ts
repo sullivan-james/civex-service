@@ -171,8 +171,13 @@ export function useRestoreAll(onDone?: () => void, progressId?: string) {
   const qc = useQueryClient()
   const toast = useToast()
   return useMutation({
-    mutationFn: (query: AuditEventQuery) =>
-      auditApi.restoreAll(query, progressId),
+    mutationFn: ({
+      query,
+      planKey,
+    }: {
+      query: AuditEventQuery
+      planKey?: string | null
+    }) => auditApi.restoreAll(query, progressId, planKey),
     onSuccess: (result) => {
       const n = (c: number, w: string) =>
         `${c.toLocaleString()} ${w}${c === 1 ? '' : 's'}`

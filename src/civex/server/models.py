@@ -2910,6 +2910,11 @@ class RevertFieldResponse(BaseModel):
 
 
 class RestoreAllRequest(BaseModel):
+    plan_key: str | None = Field(
+        default=None,
+        description="The `key` of the plan made for this same filter: what it "
+        "found is reused if history has not moved since, else it is found again.",
+    )
     filter: dict[str, Any] | None = Field(
         default=None,
         description="The history filter tree whose matches are restored (the one "
@@ -2936,6 +2941,12 @@ class RestoreAllPlanResponse(BaseModel):
     blocked: int = Field(
         description="Matched, but under something deleted that is not in the set "
         "(for a field, also one whose name has since been taken)."
+    )
+    key: str | None = Field(
+        default=None,
+        description="Send this as `plan_key` to restore with what was found here "
+        "instead of searching again (used only while history has not moved, "
+        "and for a short while).",
     )
 
     @classmethod

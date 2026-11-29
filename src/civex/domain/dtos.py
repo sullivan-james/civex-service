@@ -1483,6 +1483,9 @@ class RestoreAllPlanDTO:
     restores: int  # records that would come back in all, with what went with them
     blocked: int  # matched, but something above is deleted and not in the set
     fields: int = 0  # deleted fields matched
+    # Ask to restore with this and what was found here is not searched for again
+    # (while history has not moved); None when it was too big to keep.
+    key: str | None = None
 
     @property
     def things(self) -> int:
@@ -1497,6 +1500,7 @@ class RestoreAllPlanDTO:
             "restores": self.restores,
             "blocked": self.blocked,
             "things": self.things,
+            "key": self.key,
         }
 
 

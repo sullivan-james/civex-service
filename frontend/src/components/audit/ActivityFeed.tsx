@@ -376,7 +376,7 @@ export function ActivityFeed({
           }
           confirmLabel="Restore all"
           isPending={restoreAll.isPending}
-          onConfirm={() => restoreAll.mutate(query)}
+          onConfirm={() => restoreAll.mutate({ query, planKey: plan?.key })}
           onClose={() => setConfirmAll(false)}
         />
       )}
