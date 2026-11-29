@@ -243,3 +243,38 @@ def test_an_image_command_step_stores_the_output_file(ctx, setup, tmp_path) -> N
     assert (
         changes.files[0]["field"] == "att" and changes.files[0]["filename"] == "a.wav"
     )
+
+
+def test_requests_and_responses_match_the_published_json_schemas(ctx, setup) -> None:
+    from jsonschema import Draft202012Validator
+
+    from civex.workflows.step_contract import (
+        REQUEST_SCHEMA,
+        RESPONSE_SCHEMA,
+        StepContext,
+        StepRecord,
+        StepRequest,
+        build_request,
+    )
+
+    ds, recs = setup
+    wf_ctx = WorkflowContext(record=recs[0], dataset=ds, _app_ctx=ctx)
+    work = Path(ctx.config.civex_dir) / "tmp-schema"
+    work.mkdir(exist_ok=True)
+    req = build_request(
+        wf_ctx, recs, work, workflow="w", step="s", params={}, inputs={}
+    )
+    Draft202012Validator(REQUEST_SCHEMA).validate(req)
+    typed = StepRequest(
+        records=[StepRecord("a", "doc", {}, {})], context=StepContext("w", "s", "/w")
+    ).to_dict()
+    Draft202012Validator(REQUEST_SCHEMA).validate(typed)
+    Draft202012Validator(RESPONSE_SCHEMA).validate(
+        {
+            "set": {"a": {"x": 1}},
+            "files": [{"record": "a", "field": "f", "path": "p"}],
+            "log": [],
+        }
+    )
+    with pytest.raises(Exception):
+        Draft202012Validator(RESPONSE_SCHEMA).validate({"bogus": 1})
