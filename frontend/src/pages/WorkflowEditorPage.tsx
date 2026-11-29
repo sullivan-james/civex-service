@@ -25,6 +25,7 @@ import { AutocompleteMenu } from '../components/workflows/YamlAutocomplete'
 import { WorkflowBuilder } from '../components/workflows/builder/WorkflowBuilder'
 import { TemplatePicker } from '../components/workflows/builder/TemplatePicker'
 import { TrialPanel } from '../components/workflows/TrialPanel'
+import { WorkflowTestsPanel } from '../components/workflows/WorkflowTestsPanel'
 import {
   getAutocompleteContext,
   getSuggestions,
@@ -544,6 +545,7 @@ export default function WorkflowEditorPage({
                 ) : null
               }
             />
+            {routeStem && <WorkflowTestsPanel stem={routeStem} />}
             {draft && triggered && (
               <p className="text-xs text-fg-muted">
                 {draft.enabled

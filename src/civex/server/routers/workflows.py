@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
+
+import yaml
 
 from pydantic import ValidationError as PydanticValidationError
 from fastapi import (
@@ -41,6 +44,11 @@ from civex.server.models import (
     WorkflowTrialRequest,
     WorkflowTrialResponse,
     WorkflowStepResponse,
+    WorkflowTemplateResponse,
+    WorkflowTestCaseResultResponse,
+    WorkflowTestsRequest,
+    WorkflowTestsResponse,
+    WorkflowTypesResponse,
     WorkflowTriggerResponse,
 )
 from civex.workflows.definition import WorkflowDef, run_inputs, trigger_summaries
@@ -57,6 +65,7 @@ def _step_list(wf: WorkflowDef) -> list[WorkflowStepResponse]:
             config=s.config,
             inputs=s.inputs,
             condition=s.if_,
+            run=s.run.model_dump(exclude_none=True) if s.run else None,
         )
         for s in wf.steps
     ]
@@ -99,6 +108,9 @@ def _detail(stem: str, filename: str, wf: WorkflowDef, content: str):
         content=content,
         step_list=_step_list(wf),
         triggers=_triggers(wf),
+        place=wf.runs_on,
+        batch=wf.batch,
+        needs=wf.needs.model_dump(exclude_defaults=True) or None,
     )
 
 
@@ -118,6 +130,87 @@ def list_workflows(ctx: AppContext = Depends(get_ctx)):
         )
         for path, wf in ctx.workflow_svc.list_defs()
     ]
+
+
+@router.get("/templates", response_model=list[WorkflowTemplateResponse])
+def list_templates():
+    """Starting points: a workflow (and the step script it uses) to begin from."""
+    from civex.workflows.authoring import TEMPLATES
+
+    return [WorkflowTemplateResponse(**t.__dict__) for t in TEMPLATES]
+
+
+@router.get("/types/{schema}", response_model=WorkflowTypesResponse)
+def schema_types(
+    schema: str,
+    language: str = "python",
+    ctx: AppContext = Depends(get_ctx),
+):
+    """Source typing a record of `schema` (a TypedDict, or a TypeScript
+    interface), for the editor's completion while writing step code."""
+    from civex.workflows import authoring
+
+    try:
+        return WorkflowTypesResponse(
+            language=language,
+            source=authoring.schema_types(ctx, schema, language),
+        )
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+
+
+@router.get("/{stem}/tests", response_model=WorkflowTestsResponse)
+def get_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
+    from civex.workflows.authoring import tests_path
+
+    path = tests_path(ctx.config.civex_dir, Path(stem).name)
+    return WorkflowTestsResponse(
+        content=path.read_text(encoding="utf-8") if path.is_file() else ""
+    )
+
+
+@router.put("/{stem}/tests", response_model=WorkflowTestsResponse)
+def save_tests(
+    stem: str, body: WorkflowTestsRequest, ctx: AppContext = Depends(get_ctx)
+):
+    """Save a workflow's test cases (a YAML list of `{name, fields, expect}`);
+    refused when they don't parse."""
+    from civex.workflows.authoring import parse_cases, tests_path
+
+    try:
+        parse_cases(body.content)
+    except (ValidationError, yaml.YAMLError) as e:
+        raise HTTPException(422, detail=str(e))
+    path = tests_path(ctx.config.civex_dir, Path(stem).name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body.content, encoding="utf-8")
+    return WorkflowTestsResponse(content=body.content)
+
+
+@router.post(
+    "/{stem}/tests/run",
+    response_model=list[WorkflowTestCaseResultResponse],
+    dependencies=[reads_whole_project()],
+)
+def run_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
+    """Run the saved test cases on the saved workflow. Each makes a record,
+    tries the workflow on it and checks the result; nothing is kept."""
+    from civex.workflows.authoring import parse_cases, run_cases, tests_path
+
+    try:
+        _, wf, _ = ctx.workflow_svc.get(stem)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    path = tests_path(ctx.config.civex_dir, Path(stem).name)
+    if not path.is_file():
+        return []
+    try:
+        results = run_cases(ctx, wf, parse_cases(path.read_text(encoding="utf-8")))
+    finally:
+        ctx.rollback()
+    return [WorkflowTestCaseResultResponse(**r.to_dict()) for r in results]
 
 
 @router.get("/{stem}", response_model=WorkflowDetailResponse)
