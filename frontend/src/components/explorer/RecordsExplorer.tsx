@@ -10,6 +10,7 @@ import {
   useRecordSummary,
 } from '../../hooks/useRecords'
 import { queryBody, selectionBody } from '../../api/records'
+import { useProgressId, useProgressWatch } from '../../hooks/useStagingProgress'
 import {
   useCreateView,
   useDeleteView,
@@ -24,6 +25,7 @@ import {
   Input,
   Pagination,
   Menu,
+  StagingProgress,
   PinButton,
   type MenuEntry,
   type MenuItem,
@@ -514,6 +516,7 @@ export function RecordsExplorer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recentKey, recentLabel])
 
+  const deleteStageId = useProgressId(confirmDelete)
   const deletePreview = useDeletePreview(
     confirmDelete && dataset
       ? selectionBody(
@@ -522,6 +525,11 @@ export function RecordsExplorer({
             : { ids: [...selected] },
         )
       : null,
+    deleteStageId,
+  )
+  const deleteStage = useProgressWatch(
+    deleteStageId,
+    confirmDelete && deletePreview.isLoading,
   )
 
   function confirmBulkDelete() {
@@ -1338,6 +1346,11 @@ export function RecordsExplorer({
           body={
             <>
               They move to Recently Deleted and can be restored.
+              {deletePreview.isLoading && (
+                <span className="mt-2 block">
+                  <StagingProgress progress={deleteStage} />
+                </span>
+              )}
               {deletePreview.data && deletePreview.data.cascading > 0 && (
                 <>
                   {' '}

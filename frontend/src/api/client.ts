@@ -66,7 +66,8 @@ export const NOT_THE_API =
   'version of civex than this page. Restart civex, then reload the page.'
 
 export const api = {
-  get: <T>(path: string) => request<T>(path),
+  get: <T>(path: string, headers?: Record<string, string>) =>
+    request<T>(path, headers ? { headers } : undefined),
   post: <T>(path: string, body: unknown, headers?: Record<string, string>) =>
     request<T>(path, { method: 'POST', body: JSON.stringify(body), headers }),
   put: <T>(path: string, body: unknown) =>

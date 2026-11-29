@@ -1,11 +1,12 @@
 import { useRestoreAll, useRestoreAllPlan } from '../../hooks/useRestore'
+import { useProgressId, useProgressWatch } from '../../hooks/useStagingProgress'
 import {
   Button,
   Modal,
   ModalBody,
   ModalFooter,
   ModalHeader,
-  Spinner,
+  StagingProgress,
 } from '../ui'
 
 const n = (count: number, word: string) =>
@@ -25,12 +26,16 @@ export function RestoreBatchDialog({
    * of all of them. */
   onChoose?: () => void
 }) {
+  const planId = useProgressId(batchId)
   const {
     data: plan,
     error,
     isLoading,
-  } = useRestoreAllPlan({ batch: batchId }, true)
-  const restore = useRestoreAll(onClose)
+  } = useRestoreAllPlan({ batch: batchId }, true, planId)
+  const planStage = useProgressWatch(planId, isLoading)
+  const doId = useProgressId('restore')
+  const restore = useRestoreAll(onClose, doId)
+  const doStage = useProgressWatch(doId, restore.isPending)
   const nothing = !!plan && plan.things === 0
 
   return (
@@ -44,7 +49,7 @@ export function RestoreBatchDialog({
             Could not check what would come back.
           </p>
         ) : isLoading || !plan ? (
-          <Spinner />
+          <StagingProgress progress={planStage} />
         ) : nothing ? (
           <p className="text-sm text-fg">
             Nothing from this delete is still deleted.
@@ -64,16 +69,7 @@ export function RestoreBatchDialog({
               first so everything lands where it was.
             </p>
             {restore.isPending && (
-              <div
-                role="status"
-                className="flex items-center gap-2 text-sm text-fg-muted"
-              >
-                <Spinner />
-                <span>
-                  Restoring {n(plan.restores, 'record')} in one step. A big
-                  delete takes a few seconds; keep this open until it is done.
-                </span>
-              </div>
+              <StagingProgress progress={doStage} fallback="Restoring" />
             )}
             {plan.blocked > 0 && (
               <p className="text-sm text-fg-muted">

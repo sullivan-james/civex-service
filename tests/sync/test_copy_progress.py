@@ -171,3 +171,38 @@ class _Unclosed:
 
     def close(self) -> None:
         pass
+
+
+def test_a_join_and_a_pull_say_how_many_bytes_have_arrived(project, authority, study):
+    phone = device(project, authority, "phone")
+    copied = []
+    phone.sync_svc.connect(
+        "https://authority.test", phone._invite, progress=copied.append
+    )
+    sizes = [p.bytes_done for p in copied]
+    assert sizes == sorted(sizes) and sizes[-1] > sizes[0] > 0
+
+    for i in range(12):
+        study.record_svc.add("study", "encounter", {"site": f"n{i}", "depth": 2.0})
+    study.commit()
+    study.sync_svc.sync()
+    from civex.domain.sync import PULLING
+
+    seen = []
+    phone.sync_svc.sync(seen.append)
+    pulled = [p for p in seen if p.phase == PULLING]
+    assert pulled and pulled[-1].done == pulled[-1].total
+    assert pulled[-1].bytes_done > 0
+    assert [p.bytes_done for p in pulled] == sorted(p.bytes_done for p in pulled)
+
+
+def test_the_command_line_names_the_bytes_that_have_arrived():
+    from civex.cli.sync import _progress_label
+    from civex.domain.sync import PULLING, SyncProgress
+
+    assert _progress_label(SyncProgress(PULLING, 5, 10)) == (
+        "Getting changes from the server"
+    )
+    assert "(2.0 MB)" in _progress_label(
+        SyncProgress(PULLING, 5, None, bytes_done=2 * 1024 * 1024)
+    )
