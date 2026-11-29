@@ -52,14 +52,9 @@ export function ActionSelect({
   id?: string
 }) {
   const groups = new Map<string, StepInfo[]>()
-  const ordered = [...plugins].sort(
-    (a, b) =>
-      Number(b.builtin) - Number(a.builtin) || a.name.localeCompare(b.name),
-  )
+  const ordered = [...plugins].sort((a, b) => a.name.localeCompare(b.name))
   for (const p of ordered) {
-    const group = p.builtin
-      ? (CATEGORY_LABELS[p.category] ?? 'Other')
-      : 'Your plugins'
+    const group = CATEGORY_LABELS[p.category] ?? 'Other'
     groups.set(group, [...(groups.get(group) ?? []), p])
   }
   return (

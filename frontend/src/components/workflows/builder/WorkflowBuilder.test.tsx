@@ -13,13 +13,11 @@ const plugin = (over: Partial<StepInfo>): StepInfo => ({
   id: 'x',
   name: 'X',
   description: '',
-  builtin: true,
   category: 'data-sources',
   capabilities: [],
   inputs: [],
   outputs: [],
   config_schema: { properties: {} },
-  filename: null,
   ...over,
 })
 

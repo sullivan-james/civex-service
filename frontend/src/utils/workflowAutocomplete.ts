@@ -486,10 +486,7 @@ function pluginIdSuggestions(
 ): Suggestion[] {
   return plugins
     .filter((p) => p.id.toLowerCase().startsWith(prefix.toLowerCase()))
-    .sort(
-      (a, b) =>
-        Number(b.builtin) - Number(a.builtin) || a.id.localeCompare(b.id),
-    )
+    .sort((a, b) => a.id.localeCompare(b.id))
     .map((p) => ({ insertText: p.id, label: p.id, detail: p.description }))
 }
 

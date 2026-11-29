@@ -259,13 +259,11 @@ describe('pluginDisplayName', () => {
         id: 'civex.parse_table',
         name: 'Parse Table',
         description: '',
-        builtin: true,
         category: 'inputs',
         capabilities: [],
         inputs: null,
         outputs: null,
         config_schema: {},
-        filename: null,
       },
     ]
     expect(pluginDisplayName('civex.parse_table', plugins)).toBe('Parse Table')
