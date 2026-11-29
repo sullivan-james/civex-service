@@ -13,7 +13,7 @@ from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.filters import FilterNode
 from civex.domain.run_filters import parse_run_filter
 from civex.repositories.protocols import WorkflowJobRepository
-from civex.workflows.definition import WorkflowDef, load_workflow
+from civex.workflows.definition import MAX_RUN_RECORDS, WorkflowDef, load_workflow
 from civex.workflows.progress import RUNS
 
 log = logging.getLogger(__name__)
@@ -272,16 +272,18 @@ class WorkflowJobService:
             for wf in self.triggered_by(schema_name, event, place=place):
                 started[wf.name] = wf
                 if wf.batch:
-                    self._repo.enqueue(
-                        wf.name,
-                        group[0].id,
-                        event,
-                        depth=depth,
-                        trigger_detail={
-                            "record_ids": [str(r.id) for r in group],
-                            "caused_by": cause,
-                        },
-                    )
+                    for i in range(0, len(group), MAX_RUN_RECORDS):
+                        part = group[i : i + MAX_RUN_RECORDS]
+                        self._repo.enqueue(
+                            wf.name,
+                            part[0].id,
+                            event,
+                            depth=depth,
+                            trigger_detail={
+                                "record_ids": [str(r.id) for r in part],
+                                "caused_by": cause,
+                            },
+                        )
                 else:
                     for r in group:
                         self._repo.enqueue(
@@ -365,6 +367,10 @@ class WorkflowJobService:
             raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
         if depth >= MAX_JOB_DEPTH:
             raise ValidationError("Too many runs started by runs in a chain.")
+        if len(records) > MAX_RUN_RECORDS:
+            raise ValidationError(
+                f"A run holds at most {MAX_RUN_RECORDS} records; this has {len(records)}."
+            )
         detail = (
             {"record_ids": [str(r.id) for r in records]} if len(records) > 1 else None
         )
@@ -406,16 +412,29 @@ class WorkflowJobService:
         if not records:
             return []
         if wf.batch:
-            return [self.enqueue_run(wf, records, "schedule", place=place)]
+            return [
+                self.enqueue_run(
+                    wf, records[i : i + MAX_RUN_RECORDS], "schedule", place=place
+                )
+                for i in range(0, len(records), MAX_RUN_RECORDS)
+            ]
         return [self.enqueue_run(wf, [r], "schedule", place=place) for r in records]
 
-    def claim_pending(self) -> WorkflowJobDTO | None:
+    def claim_pending(
+        self, place: str = "device", names: list[str] | None = None
+    ) -> WorkflowJobDTO | None:
         """The next waiting run, marked running; None when there is none or
         automation is paused. Every drain loop (server and terminal) takes its
         work from here, so pausing stops them all at once."""
         if self.is_paused():
             return None
-        return self._repo.claim_pending()
+        if names is not None:
+            return self._repo.claim_pending(only=names)
+        # The project's own workflows: never take a run of one that runs
+        # somewhere else (a server drain doesn't take device runs, nor the
+        # reverse).
+        elsewhere = [w.name for w in self._load_workflows() if w.runs_on != place]
+        return self._repo.claim_pending(skip=elsewhere)
 
     def mark_cancelled(
         self,

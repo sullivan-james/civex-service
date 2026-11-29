@@ -43,15 +43,13 @@ def prepare_context(ctx: AppContext, job: WorkflowJobDTO) -> WorkflowContext:
             workflow_name=job.workflow_name,
         )
     ids = (job.trigger_detail or {}).get("record_ids") or [str(job.record_id)]
-    records = []
-    for rid in ids:
-        try:
-            records.append(ctx.record_svc.get(rid))
-        except NotFoundError:
-            raise ValueError(
-                f"The record this run was for ({str(rid)[:8]}…) is deleted or no "
-                "longer exists, so the run can't start."
-            ) from None
+    # One bulk read; a record deleted since the run was queued is left out.
+    records = ctx.record_svc.get_many(ids)
+    if not records:
+        raise ValueError(
+            f"The record this run was for ({str(ids[0])[:8]}…) is deleted or no "
+            "longer exists, so the run can't start."
+        )
     try:
         dataset = ctx.dataset_svc.get_by_id(records[0].dataset_id)
     except NotFoundError:
@@ -106,6 +104,7 @@ def process_job(
                     f"'{wf_def.name}' runs on a {wf_def.runs_on}, not here."
                 )
             wf_ctx = prepare_context(ctx, job)
+            wf_ctx.place = place
             # Whatever the run writes is one event in history, and is kept
             # only if the run gets to the end.
             with (
@@ -193,6 +192,7 @@ def run_pending(
     from civex.context import build_context
 
     ctx = build_context(project)
+    names: list[str] | None = None  # None: the project's own folder decides
     done: list[WorkflowJobDTO] = []
     try:
         if workflows is None:
@@ -207,14 +207,16 @@ def run_pending(
                 return registry.all_plugins()
 
         else:
-            known = dict(workflows)
+            known = {**workflows, **{wf.name: wf for wf in workflows.values()}}
+            # Only runs of the workflows this host was given, that run here.
+            names = [wf.name for wf in known.values() if wf.runs_on == place]
 
             def find(name: str) -> WorkflowDef | None:
                 return known.get(name)
 
             plugins = builtin_plugins
         while max_jobs is None or len(done) < max_jobs:
-            job = ctx.job_svc.claim_pending()
+            job = ctx.job_svc.claim_pending(place, names)
             if job is None:
                 break
             ctx.commit()  # the claim: other drainers must see it as running

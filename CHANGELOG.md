@@ -8,6 +8,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Program steps are safer and fairer to share.** An image must be a plain
+  reference; output files that are links or lead outside `out/` are refused; a
+  cmd template never re-reads values put into it; a host with no step runner
+  refuses program steps rather than running them on its own machine; a server
+  drain and a device drain take only their own workflows' runs; groups write to
+  their own folders and share one time budget; a lookup matches exactly one
+  record; an installed workflow starts off, and its lookups are checked.
+
 - **A host has one module for running workflows.** `civex.workflows.host` lists
   a project's workflow definitions with a stable hash, says which workflows a
   range of the project's changes starts and on which records, gives the next

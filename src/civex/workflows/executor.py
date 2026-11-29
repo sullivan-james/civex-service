@@ -11,6 +11,7 @@ from typing import Any, Callable
 from civex.domain.dtos import ErrorEnvelope, StepExecution
 from civex.domain.exceptions import (
     JobCancelled,
+    PluginExecutionError,
     PluginContractError,
     PluginTimeoutError,
 )
@@ -287,11 +288,26 @@ def runner_for(ctx: WorkflowContext) -> Any:
     """Who runs the program steps of this run: what the context carries, else
     the project's `step_runner`, else this machine's."""
     runner = ctx.step_runner or getattr(ctx._app_ctx.project, "step_runner", None)
+    if runner is None and ctx.place == "server":
+        raise PluginExecutionError(
+            "This host supplied no step runner, so program steps can't run here "
+            "(to try the workflow on this device, change `runs_on` to device)."
+        )
     if runner is None:
         from civex.workflows.step_runner import LocalStepRunner
 
         runner = LocalStepRunner(ctx._app_ctx.config.civex_dir)
     return runner
+
+
+def _has_from_field(value: Any) -> bool:
+    if _is_from_field(value):
+        return True
+    if isinstance(value, dict):
+        return any(_has_from_field(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_from_field(v) for v in value)
+    return False
 
 
 def _run_program_step(
@@ -309,6 +325,12 @@ def _run_program_step(
     records = ctx.batch or ([ctx.record] if ctx.record is not None else [])
     spec = step.run
     assert spec is not None
+    if ctx.batch and _has_from_field(spec.params):
+        # `{from_field: x}` is one record's field; a batch has many.
+        raise ValueError(
+            f"step '{step.id}': `from_field` in params needs one record, and this "
+            f"run holds {len(ctx.batch)}. Use `context:` or read the field in the step."
+        )
     changes = execute_step(
         ctx,
         runner_for(ctx),

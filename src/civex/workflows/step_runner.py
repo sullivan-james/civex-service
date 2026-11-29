@@ -11,18 +11,28 @@ per record, mapping the record's files in and the files it writes back.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from civex.domain.exceptions import PluginExecutionError, PluginTimeoutError
+from civex.workflows.step_files import is_safe_output
 
 _ERR_TAIL = 2000
+_MAX_LOG_LINES = 200
+_INSPECT_SECONDS = 30.0
+_BUILD_SECONDS = 900.0
+
+
+_MAX_ANSWER = 16 * 1024 * 1024  # most a step may answer with
+_MAX_ERR = 64 * 1024  # most of its stderr kept
 
 
 def _exec(
@@ -35,35 +45,50 @@ def _exec(
     kill: Callable[[subprocess.Popen], None],
     label: str,
 ) -> tuple[str, str]:
+    """Run `argv`, feeding it `stdin_text`. Output goes to temporary files, not
+    memory, and only a bounded part is read back: a step that prints without end
+    costs disk (bounded by the scratch limit and its timeout), not RAM."""
     from civex.processes import new_group_kwargs
 
-    try:
-        proc = subprocess.Popen(
-            argv,
-            cwd=str(cwd),
-            env=env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            **new_group_kwargs(),
-        )
-    except FileNotFoundError as e:
-        raise PluginExecutionError(f"can't start '{label}': {e}") from e
-    timer = threading.Timer(timeout, kill, args=(proc,))
-    timer.start()
-    try:
-        stdout, stderr = proc.communicate(stdin_text)
-    finally:
-        timer.cancel()
-    if getattr(proc, "_civex_timed_out", False):
-        raise PluginTimeoutError(f"step '{label}' exceeded {timeout}s timeout")
-    if proc.returncode != 0:
-        raise PluginExecutionError(
-            f"step '{label}' exited with {proc.returncode}: {stderr[-_ERR_TAIL:].strip()}",
-            kind="process_exit",
-        )
-    return stdout, stderr
+    with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
+        try:
+            proc = subprocess.Popen(
+                argv,
+                cwd=str(cwd),
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=out_f,
+                stderr=err_f,
+                text=True,
+                **new_group_kwargs(),
+            )
+        except FileNotFoundError as e:
+            raise PluginExecutionError(f"can't start '{label}': {e}") from e
+        timer = threading.Timer(timeout, kill, args=(proc,))
+        timer.start()
+        try:
+            proc.communicate(stdin_text)
+        finally:
+            timer.cancel()
+        if getattr(proc, "_civex_timed_out", False):
+            raise PluginTimeoutError(f"step '{label}' exceeded {timeout:.0f}s timeout")
+        err_f.seek(0, 2)
+        err_f.seek(max(0, err_f.tell() - _MAX_ERR))
+        stderr = err_f.read().decode("utf-8", "replace")
+        if proc.returncode != 0:
+            raise PluginExecutionError(
+                f"step '{label}' exited with {proc.returncode}: "
+                f"{stderr[-_ERR_TAIL:].strip()}",
+                kind="process_exit",
+            )
+        size = out_f.seek(0, 2)
+        if size > _MAX_ANSWER:
+            raise PluginExecutionError(
+                f"step '{label}' answered with {size} bytes: the most is {_MAX_ANSWER}",
+                kind="protocol_error",
+            )
+        out_f.seek(0)
+        return out_f.read().decode("utf-8", "replace"), stderr
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
@@ -91,7 +116,7 @@ def _answer(stdout: str, stderr: str, label: str) -> dict[str, Any]:
         ) from e
     if isinstance(answer, dict):
         log = list(answer.get("log") or [])
-        log += [line for line in stderr.splitlines() if line.strip()]
+        log += [line for line in stderr.splitlines() if line.strip()][-_MAX_LOG_LINES:]
         answer["log"] = log
     return answer
 
@@ -167,7 +192,8 @@ class LocalStepRunner:
         if net == "none":
             argv += ["--network", "none"]
         argv += ["--volume", f"{work / 'in'}:/work/in:ro"]
-        argv += ["--volume", f"{work / 'out'}:/work/out"]
+        out = request["context"].get("out", "out")
+        argv += ["--volume", f"{work / out}:/work/out"]
         argv += self._cache_mounts(spec)
         return argv
 
@@ -188,19 +214,31 @@ class LocalStepRunner:
             return spec.image
         tag = f"civex-step:{digest[:24]}"
         docker = self._docker()
-        have = subprocess.run(
-            [docker, "image", "inspect", tag], capture_output=True, text=True
-        )
+        try:
+            have = subprocess.run(
+                [docker, "image", "inspect", tag],
+                capture_output=True,
+                text=True,
+                timeout=_INSPECT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise PluginTimeoutError("docker didn't answer in time") from e
         if have.returncode != 0:
             dockerfile = "\n".join(
                 [f"FROM {spec.image}", *(f"RUN {line}" for line in spec.setup)]
             )
-            built = subprocess.run(
-                [docker, "build", "-t", tag, "-"],
-                input=dockerfile,
-                capture_output=True,
-                text=True,
-            )
+            try:
+                built = subprocess.run(
+                    [docker, "build", "-t", tag, "-"],
+                    input=dockerfile,
+                    capture_output=True,
+                    text=True,
+                    timeout=_BUILD_SECONDS,
+                )
+            except subprocess.TimeoutExpired as e:
+                raise PluginTimeoutError(
+                    f"building the step image took over {_BUILD_SECONDS}s"
+                ) from e
             if built.returncode != 0:
                 raise PluginExecutionError(
                     f"building the step image failed: {built.stderr[-_ERR_TAIL:].strip()}",
@@ -224,7 +262,11 @@ class LocalStepRunner:
     def _image_contract(self, spec, request, work, timeout) -> dict[str, Any]:
         request["context"]["root"] = "/work"
         name = f"civex-step-{uuid.uuid4().hex}"
-        argv = [*self._docker_argv(spec, request, work, name), self._image(spec)]
+        argv = [
+            *self._docker_argv(spec, request, work, name),
+            "--",
+            self._image(spec),
+        ]
         out, err = _exec(
             argv,
             json.dumps(request),
@@ -239,12 +281,21 @@ class LocalStepRunner:
     def _cmd(self, spec, request, work, timeout) -> dict[str, Any]:
         files: list[dict[str, Any]] = []
         log: list[str] = []
+        deadline = time.monotonic() + timeout  # one budget for every record
+        out_dir = work / request["context"].get("out", "out")
         for rec in request["records"]:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise PluginTimeoutError(
+                    f"step '{spec.image}' used its {timeout:.0f}s before record "
+                    f"{rec['id'][:8]}"
+                )
             argv, outs = expand_cmd(spec, rec, request["params"])
             name = f"civex-step-{uuid.uuid4().hex}"
             # The program's own command line: root is /work inside.
             docker = [
                 *self._docker_argv(spec, request, work, name),
+                "--",
                 self._image(spec),
                 *argv,
             ]
@@ -252,7 +303,7 @@ class LocalStepRunner:
             _, err = _exec(
                 docker,
                 "",
-                timeout,
+                left,
                 cwd=work,
                 env=None,
                 kill=self._killer(name),
@@ -261,7 +312,7 @@ class LocalStepRunner:
             log += [ln for ln in err.splitlines() if ln.strip()][-20:]
             stem = _stem(rec)
             for field, rel in outs.items():
-                if (work / "out" / rel).is_file():
+                if is_safe_output(out_dir, rel):
                     files.append(
                         {
                             "record": rec["id"],
@@ -287,55 +338,56 @@ def expand_cmd(
     (field -> path under out/). A template naming a file the record doesn't
     have is an error saying which."""
     outs: dict[str, str] = {}
-    argv: list[str] = []
 
-    def fill(arg: str) -> str:
-        out = arg
-        while "{" in out:
-            start = out.index("{")
-            end = out.index("}", start)
-            key = out[start + 1 : end]
-            kind, _, name = key.partition(".")
-            if key == "id":
-                val = rec["id"]
-            elif kind == "in":
-                if name not in rec["files"]:
-                    raise PluginExecutionError(
-                        f"record {rec['id'][:8]} has no file in '{name}' for the command"
-                    )
-                val = "/work/" + rec["files"][name]
-            elif kind == "out":
-                ext = spec.outputs.get(name)
-                if ext is None:
-                    raise PluginExecutionError(f"'{key}' isn't listed in `outputs`")
-                rel = f"{rec['id']}-{name}.{ext.lstrip('.')}"
-                outs[name] = rel
-                val = f"/work/out/{rel}"
-            elif kind == "param":
-                if name not in params:
-                    raise PluginExecutionError(f"'{key}' isn't in `params`")
-                val = str(params[name])
-            else:
-                raise PluginExecutionError(f"unknown placeholder '{{{key}}}' in cmd")
-            out = out[:start] + val + out[end + 1 :]
-        return out
+    def value(match: re.Match[str]) -> str:
+        key = match.group(1)
+        kind, _, name = key.partition(".")
+        if key == "id":
+            return rec["id"]
+        if kind == "in":
+            if name not in rec["files"]:
+                raise PluginExecutionError(
+                    f"record {rec['id'][:8]} has no file in '{name}' for the command"
+                )
+            return "/work/" + rec["files"][name]
+        if kind == "out":
+            ext = spec.outputs.get(name)
+            if ext is None:
+                raise PluginExecutionError(f"'{key}' isn't listed in `outputs`")
+            rel = f"{rec['id']}-{name}.{ext.lstrip('.')}"
+            outs[name] = rel
+            return f"/work/out/{rel}"
+        if name not in params:
+            raise PluginExecutionError(f"'{key}' isn't in `params`")
+        return str(params[name])
 
-    for arg in spec.cmd:
-        argv.append(fill(arg))
+    # One pass: what is put in is never read again, so braces in a value stay
+    # as they are; a brace that isn't one of ours is just text.
+    argv = [_PLACEHOLDER.sub(value, arg) for arg in spec.cmd]
     return argv, outs
 
 
-def cache_key(spec: Any, civex_dir: Path | None) -> str:
+_PLACEHOLDER = re.compile(r"\{(id|(?:in|out|param)\.[A-Za-z0-9_-]+)\}")
+
+
+def cache_key(spec: Any, civex_dir: Path | None, scope: str | None = None) -> str:
     """What a step's cache is named by: the contents of its `cache.key` files
     (relative to `_civex/`) and its setup. Pure, so a host can compute the same
-    key for its own storage. A missing key file counts as empty."""
+    key for its own storage. A missing key file counts as empty. `scope` names
+    the project (a host passes its project id; by default the project's folder),
+    so no two projects share a cache."""
     import hashlib
 
     h = hashlib.sha256()
+    h.update((scope or (str(civex_dir.resolve()) if civex_dir else "")).encode())
+    h.update(b"\0")
     h.update((spec.setup_hash() or spec.image or spec.script or "").encode())
     for rel in spec.cache.key:
-        path = (civex_dir / rel) if civex_dir else Path(rel)
         h.update(b"\0" + rel.encode() + b"\0")
-        if path.is_file():
+        if civex_dir is None:
+            continue
+        base = civex_dir.resolve()
+        path = (base / rel).resolve()
+        if path.is_relative_to(base) and path.is_file():
             h.update(path.read_bytes())
     return h.hexdigest()[:32]

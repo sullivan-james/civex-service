@@ -163,7 +163,7 @@ def handle(
     What `@step` does with stdin/stdout, here for tests and other hosts.
     """
     root = Path(request["context"]["root"])
-    changes = Changes(root / "out")
+    changes = Changes(root / request["context"].get("out", "out"))
     ctx = Ctx(changes, request)
     records = [Record(r, root, changes) for r in request["records"]]
     takes_params = len(inspect.signature(fn).parameters) > 1
