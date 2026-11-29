@@ -24,7 +24,7 @@ from civex.workflows.hosted_runs import (
 )
 
 HOSTED = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.HOSTED_RUNS, f.ACCOUNTS})
-WF = "name: w\nrecord_schema: doc\nsteps:\n  - id: s\n    run:\n      script: steps/a.py\n"
+WF = "name: w\nrecord_schema: doc\nsteps:\n  - id: s\n    run: {command: python a.py, image: img:1}\n"
 
 
 class TrialHost:

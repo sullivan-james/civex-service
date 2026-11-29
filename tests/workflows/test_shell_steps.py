@@ -253,3 +253,53 @@ def _bare_python(code: str, path: str, cwd: Path) -> subprocess.CompletedProcess
         capture_output=True,
         text=True,
     )
+
+
+# -- a workflow whose name is not its file's stem
+
+_NAMED = (
+    "name: Build Things\nsteps:\n  - id: s\n    run: pip install -r requirements.txt\n"
+)
+
+
+def _workspace_paths(app_ctx) -> list[str]:
+    from civex.workflows.step_contract import workspace_of
+
+    wf_ctx = WorkflowContext(
+        record=None, dataset=None, _app_ctx=app_ctx, workflow_name="Build Things"
+    )
+    ws = workspace_of(wf_ctx, StepRun(command="pip install -r requirements.txt"))
+    assert ws is not None
+    return [f["path"] for f in ws["files"]]
+
+
+def test_the_workspace_is_the_folder_of_the_file_not_of_the_name(ctx) -> None:
+    folder = ctx.config.civex_dir / "steps" / "build"
+    folder.mkdir(parents=True)
+    (folder / "requirements.txt").write_text("rich\n")
+    ctx.workflow_svc.save("build", _NAMED)
+    assert _workspace_paths(ctx) == ["requirements.txt"]
+
+
+def test_on_a_host_the_workspace_is_the_folder_of_the_file_not_of_the_name(
+    project_dir: Path,
+) -> None:
+    import dataclasses
+
+    from civex.config import load_config
+    from civex.context import build_context
+    from civex.domain import features as f
+    from civex.project import Project
+
+    project = dataclasses.replace(
+        Project.local(load_config()),
+        features=frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS}),
+    )
+    host = build_context(project)
+    try:
+        host.workflow_svc.save("build", _NAMED)
+        host.workflow_svc.write_script("steps/build/requirements.txt", "rich\n")
+        host.commit()
+        assert _workspace_paths(host) == ["requirements.txt"]
+    finally:
+        host.close()

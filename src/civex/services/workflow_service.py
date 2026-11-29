@@ -98,6 +98,15 @@ class WorkflowService:
                 return None
         return None
 
+    def stem_of(self, name: str) -> str:
+        """The file stem of the workflow called `name` (by stem or by its `name:`),
+        which names its own folder (`steps/<stem>/`); `name` itself when no saved
+        workflow has it (one being tried before it is saved)."""
+        defs = self.list_defs()
+        if any(path.stem == name for path, _ in defs):
+            return name
+        return next((path.stem for path, wf in defs if wf.name == name), name)
+
     def find_path(self, stem: str) -> Path | None:
         for ext in ("yaml", "yml"):
             p = self._dir / f"{stem}.{ext}"

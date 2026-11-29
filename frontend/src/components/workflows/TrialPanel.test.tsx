@@ -325,6 +325,42 @@ describe('TrialPanel where a host runs the workflows', () => {
     ).toBeInTheDocument()
   })
 
+  it('shows what a failed step printed', async () => {
+    startedTrial = () => ({
+      id: 't1',
+      workflow: 'x',
+      status: 'pending',
+      error: null,
+      sampled: false,
+      trials: [],
+    })
+    polled = () => ({
+      id: 't1',
+      workflow: 'x',
+      status: 'completed',
+      error: null,
+      sampled: false,
+      trials: [
+        on('r1', {
+          ...ok('unused'),
+          ok: false,
+          changes: [],
+          error: {
+            kind: 'plugin_error',
+            message: "step 'go': the commands exited with 1",
+            retryable: false,
+            step: 'go',
+          },
+          log: '  [go] ERROR: Could not open requirements file\n  [go] ✗ the commands exited with 1\n',
+        }),
+      ],
+    })
+    renderIt()
+    expect((await screen.findByLabelText('Log')).textContent).toContain(
+      '[go] ERROR: Could not open requirements file',
+    )
+  })
+
   it('stops the host trial when the workflow changes under it', async () => {
     startedTrial = () => ({
       id: 't1',

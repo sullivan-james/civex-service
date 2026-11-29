@@ -19,7 +19,7 @@ steps:
     plugin: civex.set_fields@1
     config: {fields: {title: changed}}
   - id: go
-    run: {image: img:1}
+    run: {command: 'true', image: img:1}
 """
 
 
@@ -106,3 +106,55 @@ def test_stopping_leaves_out_the_records_not_yet_tried(ctx) -> None:
         build_context(_project(ctx, Runner())).record_svc.get(str(a.id)).data["title"]
         == "old"
     )
+
+
+_SHELL = """
+name: w
+runs_on: server
+record_schema: doc
+steps:
+  - id: go
+    image: img:1
+    run: python go.py
+"""
+
+
+def test_a_failed_job_step_says_what_it_printed(ctx) -> None:
+    a, _, _ = _setup(ctx)
+
+    class JobRunner:
+        def run(self, spec, request, work, timeout):
+            raise AssertionError("a shell step goes as a job")
+
+        def run_job(self, job, request, work, timeout):
+            return {
+                "steps": [
+                    {
+                        "id": "go",
+                        "status": "failed",
+                        "error": "the commands exited with 1",
+                        "log": ["ERROR: no such file 'requirements.txt'"],
+                    },
+                ]
+            }
+
+    got = host.try_for_host(_project(ctx, JobRunner()), _SHELL, [str(a.id)])
+    assert not got[0].ok
+    assert "[go] ERROR: no such file 'requirements.txt'" in (got[0].log or "")
+
+
+def test_a_step_whose_runner_raised_says_what_it_printed(ctx) -> None:
+    a, _, _ = _setup(ctx)
+
+    class Broken:
+        def run(self, spec, request, work, timeout):
+            from civex.domain.exceptions import StepExecutionError
+
+            e = StepExecutionError("the commands exited with 1")
+            e.log = ["Traceback (most recent call last):", "KeyError: 'x'"]  # type: ignore[attr-defined]
+            raise e
+
+    got = host.try_for_host(_project(ctx, Broken()), _WF, [str(a.id)])
+    log = got[0].log or ""
+    assert "[go] Traceback (most recent call last):" in log
+    assert log.index("KeyError: 'x'") < log.index("the commands exited with 1")

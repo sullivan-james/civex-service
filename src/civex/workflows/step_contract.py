@@ -462,11 +462,12 @@ def workspace_of(ctx: Any, spec: Any) -> dict[str, Any] | None:
     if spec.command is None:
         return None
     files = getattr(ctx, "workspace_files", None)
-    if files is None or not getattr(ctx, "workflow_name", None):
+    folder = getattr(ctx, "workflow_folder", None)
+    if files is None or not folder:
         return None
     from civex.workflows.workspace import manifest
 
-    return manifest(ctx.workflow_name, files())
+    return manifest(folder, files())
 
 
 def _groups(

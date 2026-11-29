@@ -397,6 +397,20 @@ def _out_of_time(
     return e
 
 
+def _log_printed(step_id: str, lines: Any) -> None:
+    """What a failed step printed, into the run's log before why it failed: a
+    runner's answer for the step (`log`), or the same on the error a runner
+    raised for it (a runner that keeps the step's output may set `log`)."""
+    if not isinstance(lines, (list, tuple)):
+        return
+    for line in lines[-_MAX_FAILED_LINES:]:
+        log.info("  [%s] %s", step_id, line)
+
+
+#: The most of a failed step's printed lines that go into the run's log.
+_MAX_FAILED_LINES = 200
+
+
 def _failed_outputs(e: Exception, log_lines: list[str] | None = None) -> dict[str, Any]:
     """What a step that failed under `continue-on-error` leaves for the steps after it."""
     return {
@@ -510,6 +524,7 @@ def _run_segment(
         )
     except Exception as e:
         e.envelope = ErrorEnvelope.from_exception(e, step=lead.id)  # type: ignore[attr-defined]
+        _log_printed(lead.id, getattr(e, "log", None))
         log.error("  [%s] ✗ %s: %s", lead.id, type(e).__name__, e)
         step_executions.append(
             StepExecution(
@@ -549,6 +564,7 @@ def _run_segment(
             err = str((r or {}).get("error") or "the step failed")
             exc = StepExecutionError(f"step '{step.id}': {err}")
             exc.envelope = ErrorEnvelope.from_exception(exc, step=step.id)  # type: ignore[attr-defined]
+            _log_printed(step.id, lines)
             log.error("  [%s] ✗ %s", step.id, err)
             outputs = _failed_outputs(exc, lines)
             outputs["exit_code"] = (r or {}).get("exit_code")
@@ -732,6 +748,7 @@ def _run(
             # step was running, and a job error that doesn't name the failing
             # step is close to useless in a multi-step workflow (CIVEX-143).
             e.envelope = ErrorEnvelope.from_exception(e, step=step.id)  # type: ignore[attr-defined]
+            _log_printed(step.id, getattr(e, "log", None))
             log.error(
                 "  [%s] ✗ %s (%s): %s",
                 step.id,
