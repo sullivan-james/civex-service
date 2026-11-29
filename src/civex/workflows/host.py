@@ -29,7 +29,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from civex.workflows.definition import WorkflowDef, parse_workflow
-from civex.workflows.run import run_pending
+from civex.workflows.run import run_job, run_pending
 from civex.workflows.schedule import parse_cron
 from civex.workflows.step_contract import StepRunner
 
@@ -43,7 +43,9 @@ __all__ = [
     "TriggerScan",
     "list_definitions",
     "match_triggers",
+    "feed_head",
     "next_fire",
+    "run_job",
     "run_pending",
 ]
 
@@ -281,6 +283,20 @@ def _match_entry(
                 m.truncated = True
             else:
                 m.record_ids.append(rid)
+
+
+def feed_head(project: Project) -> int:
+    """The project's change-feed head: the number of the newest entry, in one
+    cheap read (no paging), for a host to start its trigger cursor from."""
+    from civex.context import build_context
+
+    ctx = build_context(project)
+    try:
+        head = int(ctx.authority_svc.head())
+        ctx.commit()  # (numbering the project's own changes, when there were any)
+        return head
+    finally:
+        ctx.close()
 
 
 def next_fire(cron: str, after: datetime) -> datetime:

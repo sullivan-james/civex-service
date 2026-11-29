@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -110,6 +112,11 @@ class WorkflowContext:
     # Where this run is: "server" for a host. A run on a server never falls back
     # to running program steps on the machine it happens to be in.
     place: str = "device"
+    # A trial's scope (`AppContext.validation_scope`), and whether the run has
+    # written anything yet (a record, a file): with nothing written, a step that
+    # waits on something outside lets the transaction go meanwhile.
+    trial_scope: Any = None
+    wrote: bool = False
     # Step scripts being tried that are not saved yet (`{path under _civex:
     # text}`), which win over the files and the library.
     script_overrides: dict[str, str] = field(default_factory=dict)
@@ -123,7 +130,19 @@ class WorkflowContext:
                 self.record, data=without_file_locations(self.record.data)
             )
 
+    @contextmanager
+    def idle_connection(self) -> Iterator[None]:
+        """Around a step's wait on something outside civex (a host's step
+        runner): in a trial that has written nothing, no transaction is open
+        during it; otherwise nothing changes."""
+        if self.trial_scope is None or self.wrote:
+            yield
+            return
+        with self.trial_scope.paused():
+            yield
+
     def _note_affected(self, dto: RecordDTO, action: str) -> None:
+        self.wrote = True
         # Only the record's id and schema, never its name: a name is worked out
         # from the record when someone looks (`RecordService.labels`), so a
         # rename or a change of name template shows in old runs too, instead of
@@ -158,11 +177,13 @@ class WorkflowContext:
         return self._app_ctx.file_svc.retrieve(sha256)
 
     def store_file(self, data: bytes, filename: str) -> FileRef:
+        self.wrote = True
         return self._app_ctx.file_svc.store_bytes(
             data, filename, str(self.get_context_dataset().id)
         )
 
     def store_path(self, path: Path, filename: str) -> FileRef:
+        self.wrote = True
         """Store the file at `path` (read in chunks, never whole) in the run's
         collection, named `filename`."""
         return self._app_ctx.file_svc.store(
@@ -172,6 +193,7 @@ class WorkflowContext:
     def store_folder(
         self, folder: str, pattern: str = "*", subfolders: bool = False
     ) -> dict[str, Any]:
+        self.wrote = True
         """Store the files of a folder on this computer in the run's collection,
         the host reading them from disk itself (nothing is uploaded). A file
         whose content is already stored is not copied again. Says how far it

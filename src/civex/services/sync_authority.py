@@ -300,6 +300,13 @@ class SyncAuthorityService:
             kind, page, more, head, snapshot_cursor(page[-1]) if more else None
         )
 
+    def head(self) -> int:
+        """The feed's head: the newest entry's number, after numbering this
+        instance's own changes (one existence check when there are none). For a
+        host that starts a trigger cursor (`workflows.host.feed_head`)."""
+        with self._unscoped():
+            return self._head()
+
     def _head(self) -> int:
         """The latest number, after numbering anything changed on this instance
         itself (its own edits join the feed in the order they were made)."""

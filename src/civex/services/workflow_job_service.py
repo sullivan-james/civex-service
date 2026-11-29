@@ -421,20 +421,24 @@ class WorkflowJobService:
         return [self.enqueue_run(wf, [r], "schedule", place=place) for r in records]
 
     def claim_pending(
-        self, place: str = "device", names: list[str] | None = None
+        self,
+        place: str = "device",
+        names: list[str] | None = None,
+        job_ids: list[uuid.UUID] | None = None,
     ) -> WorkflowJobDTO | None:
         """The next waiting run, marked running; None when there is none or
         automation is paused. Every drain loop (server and terminal) takes its
-        work from here, so pausing stops them all at once."""
+        work from here, so pausing stops them all at once. With `job_ids`, only
+        those runs can be claimed (a host running exactly the run it queued)."""
         if self.is_paused():
             return None
         if names is not None:
-            return self._repo.claim_pending(only=names)
+            return self._repo.claim_pending(only=names, job_ids=job_ids)
         # The project's own workflows: never take a run of one that runs
         # somewhere else (a server drain doesn't take device runs, nor the
         # reverse).
         elsewhere = [w.name for w in self._load_workflows() if w.runs_on != place]
-        return self._repo.claim_pending(skip=elsewhere)
+        return self._repo.claim_pending(skip=elsewhere, job_ids=job_ids)
 
     def mark_cancelled(
         self,

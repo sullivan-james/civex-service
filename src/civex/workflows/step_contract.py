@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from contextlib import nullcontext
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -453,7 +454,11 @@ def _propose(
                 f"step '{step}' used its {timeout:.0f}s before all its records were done"
             )
         t = time.perf_counter()
-        raw = runner.run(spec, request, root, left)
+        # (in a trial that has written nothing, no transaction is held while a
+        # remote step runs: `WorkflowContext.idle_connection`)
+        idle = getattr(ctx, "idle_connection", None)
+        with idle() if idle else nullcontext():
+            raw = runner.run(spec, request, root, left)
         _check_scratch(root, scratch_bytes)
         part = parse_response(raw, request)
         prefix = out[len("out/") :] + "/" if out != "out" else ""

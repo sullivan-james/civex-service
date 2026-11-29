@@ -172,7 +172,10 @@ class LocalWorkflowJobRepository:
         return _to_dto(row)
 
     def claim_pending(
-        self, only: list[str] | None = None, skip: list[str] | None = None
+        self,
+        only: list[str] | None = None,
+        skip: list[str] | None = None,
+        job_ids: list[uuid.UUID] | None = None,
     ) -> WorkflowJobDTO | None:
         """Claim the oldest pending job by marking it running. The claim is a
         conditional UPDATE, so two workers (the server starts a drain per
@@ -184,6 +187,8 @@ class LocalWorkflowJobRepository:
                 q = q.filter(WorkflowJob.workflow_name.in_(only))
             if skip:
                 q = q.filter(WorkflowJob.workflow_name.not_in(skip))
+            if job_ids is not None:
+                q = q.filter(WorkflowJob.id.in_(job_ids))
             row = q.order_by(WorkflowJob.created_at).first()
             if row is None:
                 return None
