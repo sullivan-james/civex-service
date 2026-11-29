@@ -2248,6 +2248,71 @@ class WorkflowJobResponse(BaseModel):
         )
 
 
+class WorkflowRunStepResponse(BaseModel):
+    step_id: str
+    plugin: str
+    status: str
+    duration_seconds: float
+
+
+class WorkflowRunResponse(BaseModel):
+    """One run of a workflow, as a host reads it (`GET /runs`): the stable,
+    small form of a job. `log` and `steps` are only in the single-run read."""
+
+    id: str
+    workflow: str
+    status: str = Field(description="pending, running, completed, failed or cancelled.")
+    trigger: str
+    record_id: str
+    batch_size: int = Field(
+        description="Records the run was started for (more than 1 for a batch run)."
+    )
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    duration_seconds: float | None = Field(
+        description="Null until the run has finished."
+    )
+    records_touched: int | None = Field(
+        description="Records it created, updated or deleted. Null until finished."
+    )
+    steps_run: int = 0
+    error: str | None = None
+    steps: list[WorkflowRunStepResponse] | None = None
+    log: str | None = None
+
+    @classmethod
+    def from_dto(cls, dto: WorkflowJobDTO, detail: bool = False) -> WorkflowRunResponse:
+        steps = dto.step_executions or []
+        return cls(
+            id=str(dto.id),
+            workflow=dto.workflow_name,
+            status=dto.status,
+            trigger=dto.trigger,
+            record_id=str(dto.record_id),
+            batch_size=dto.batch_size,
+            created_at=dto.created_at,
+            started_at=dto.started_at,
+            finished_at=dto.finished_at,
+            duration_seconds=dto.duration_seconds,
+            records_touched=dto.records_touched,
+            steps_run=sum(1 for x in steps if x.get("status") != "skipped"),
+            error=dto.error,
+            steps=[
+                WorkflowRunStepResponse(
+                    step_id=x["step_id"],
+                    plugin=x["plugin"],
+                    status=x["status"],
+                    duration_seconds=x.get("duration_seconds") or 0.0,
+                )
+                for x in steps
+            ]
+            if detail
+            else None,
+            log=dto.log if detail else None,
+        )
+
+
 class RerunJobsRequest(BaseModel):
     ids: list[str] | None = Field(
         default=None,
