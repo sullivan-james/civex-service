@@ -23,7 +23,7 @@ from civex.workflows.conditions import (
     evaluate_condition,
 )
 from civex.workflows.contract_validation import validate_workflow_contracts
-from civex.workflows.definition import StepDef, WorkflowDef
+from civex.workflows.definition import StepDef, WorkflowDef, size_bytes
 from civex.workflows.progress import RUNS
 
 log = logging.getLogger(__name__)
@@ -316,6 +316,11 @@ def _run_program_step(
         inputs=inputs,
         network=wf.needs.network,
         timeout=timeout,
+        scratch_bytes=(
+            size_bytes(wf.needs.resources.scratch)
+            if wf.needs.resources.scratch
+            else None
+        ),
     )
     for line in changes.log:
         log.info("  [%s] %s", step.id, line)

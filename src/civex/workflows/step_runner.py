@@ -168,6 +168,7 @@ class LocalStepRunner:
             argv += ["--network", "none"]
         argv += ["--volume", f"{work / 'in'}:/work/in:ro"]
         argv += ["--volume", f"{work / 'out'}:/work/out"]
+        argv += self._cache_mounts(spec)
         return argv
 
     def _killer(self, name: str) -> Callable[[subprocess.Popen], None]:
@@ -179,10 +180,51 @@ class LocalStepRunner:
 
         return kill
 
+    def _image(self, spec: Any) -> str:
+        """The image to run: the base, or, with `setup`, the image built from it
+        once (tagged by `setup_hash`, so an unchanged setup is never rebuilt)."""
+        digest = spec.setup_hash()
+        if digest is None:
+            return spec.image
+        tag = f"civex-step:{digest[:24]}"
+        docker = self._docker()
+        have = subprocess.run(
+            [docker, "image", "inspect", tag], capture_output=True, text=True
+        )
+        if have.returncode != 0:
+            dockerfile = "\n".join(
+                [f"FROM {spec.image}", *(f"RUN {line}" for line in spec.setup)]
+            )
+            built = subprocess.run(
+                [docker, "build", "-t", tag, "-"],
+                input=dockerfile,
+                capture_output=True,
+                text=True,
+            )
+            if built.returncode != 0:
+                raise PluginExecutionError(
+                    f"building the step image failed: {built.stderr[-_ERR_TAIL:].strip()}",
+                    kind="setup_failed",
+                )
+        return tag
+
+    def _cache_mounts(self, spec: Any) -> list[str]:
+        cache = spec.cache
+        if cache is None:
+            return []
+        key = cache_key(spec, self.civex_dir)
+        base = Path.home() / ".cache" / "civex" / "step-cache" / key
+        argv: list[str] = []
+        for i, d in enumerate(cache.dirs):
+            host = base / str(i)
+            host.mkdir(parents=True, exist_ok=True)
+            argv += ["--volume", f"{host}:{d}"]
+        return argv
+
     def _image_contract(self, spec, request, work, timeout) -> dict[str, Any]:
         request["context"]["root"] = "/work"
         name = f"civex-step-{uuid.uuid4().hex}"
-        argv = [*self._docker_argv(spec, request, work, name), spec.image]
+        argv = [*self._docker_argv(spec, request, work, name), self._image(spec)]
         out, err = _exec(
             argv,
             json.dumps(request),
@@ -201,7 +243,11 @@ class LocalStepRunner:
             argv, outs = expand_cmd(spec, rec, request["params"])
             name = f"civex-step-{uuid.uuid4().hex}"
             # The program's own command line: root is /work inside.
-            docker = [*self._docker_argv(spec, request, work, name), spec.image, *argv]
+            docker = [
+                *self._docker_argv(spec, request, work, name),
+                self._image(spec),
+                *argv,
+            ]
             # "-i" with no stdin to give is harmless; the program gets EOF.
             _, err = _exec(
                 docker,
@@ -277,3 +323,19 @@ def expand_cmd(
     for arg in spec.cmd:
         argv.append(fill(arg))
     return argv, outs
+
+
+def cache_key(spec: Any, civex_dir: Path | None) -> str:
+    """What a step's cache is named by: the contents of its `cache.key` files
+    (relative to `_civex/`) and its setup. Pure, so a host can compute the same
+    key for its own storage. A missing key file counts as empty."""
+    import hashlib
+
+    h = hashlib.sha256()
+    h.update((spec.setup_hash() or spec.image or spec.script or "").encode())
+    for rel in spec.cache.key:
+        path = (civex_dir / rel) if civex_dir else Path(rel)
+        h.update(b"\0" + rel.encode() + b"\0")
+        if path.is_file():
+            h.update(path.read_bytes())
+    return h.hexdigest()[:32]

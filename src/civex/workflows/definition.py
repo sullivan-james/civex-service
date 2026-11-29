@@ -18,6 +18,31 @@ from civex.workflows.schedule import parse_cron
 RUN_STEP_PLUGIN = "civex.step"
 
 
+def size_bytes(text: str) -> int:
+    """ "512m" -> bytes (k, m, g; a bare number is bytes)."""
+    unit = {"k": 1024, "m": 1024**2, "g": 1024**3}.get(text[-1], 1)
+    return int(text[:-1] if text[-1] in "kmg" else text) * unit
+
+
+class StepCache(BaseModel):
+    """Directories a step keeps between runs (a package cache), keyed by the
+    contents of `key` files (a lockfile, `requirements.txt`, relative to
+    `_civex/`) and the step's setup: change the lockfile and the cache starts
+    empty. Never shared between projects. civex mounts it for a container step
+    on this machine; a host stores and evicts it as it sees fit."""
+
+    dirs: list[str]
+    key: list[str] = []
+
+    @field_validator("dirs")
+    @classmethod
+    def _absolute(cls, v: list[str]) -> list[str]:
+        for d in v:
+            if not d.startswith("/") or ".." in d.split("/"):
+                raise ValueError(f"cache dir '{d}' must be an absolute path")
+        return v
+
+
 class StepRun(BaseModel):
     """A step that is a program speaking the step contract. Exactly one of
     `script` (a file, relative to `_civex/`, run by uv: Python with
@@ -34,8 +59,16 @@ class StepRun(BaseModel):
     cmd: list[str] | None = None
     params: dict = {}
     outputs: dict[str, str] = {}
-    # Which file fields are staged for the step (default: all of them).
+    # Which file fields are staged for the step: only these (default: all of
+    # them). Name them, so a step that needs one audio field is not given every
+    # large file on the record.
     files: list[str] | None = None
+    # Lines run once on top of `image` (`pip install librosa`): the result is
+    # kept, found again by `setup_hash()` (the lines and the base image), so a
+    # change to either builds it again and nothing else does. Building it
+    # somewhere else is the host's business; here civex builds it with docker.
+    setup: list[str] = []
+    cache: StepCache | None = None
 
     @model_validator(mode="after")
     def _one_kind(self) -> "StepRun":
@@ -45,7 +78,20 @@ class StepRun(BaseModel):
             raise ValueError("`cmd` goes with `image`")
         if self.outputs and self.cmd is None:
             raise ValueError("`outputs` goes with `cmd`")
+        if self.setup and self.image is None:
+            raise ValueError("`setup` goes with `image` (a script has uv's own)")
         return self
+
+    def setup_hash(self) -> str | None:
+        """What names the image built by `setup`: a hash of the base image and
+        the lines; None when there is no setup (the image runs as it is)."""
+        if not self.setup:
+            return None
+        import hashlib
+        import json
+
+        data = json.dumps([self.image, self.setup], separators=(",", ":"))
+        return hashlib.sha256(data.encode()).hexdigest()
 
 
 class StepDef(BaseModel):
@@ -123,6 +169,9 @@ class Resources(BaseModel):
     cpu: float | None = Field(default=None, gt=0)
     memory: str | None = Field(default=None, pattern=r"^[1-9][0-9]*[kmg]?$")
     timeout: int | None = Field(default=None, gt=0)
+    # Most disk a run's work folder (files staged in, files written out) may
+    # hold, e.g. "5g": a run that goes over fails.
+    scratch: str | None = Field(default=None, pattern=r"^[1-9][0-9]*[kmg]?$")
 
 
 class Needs(BaseModel):

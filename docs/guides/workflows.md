@@ -131,6 +131,13 @@ stdout (`set`, `create`, `files`, `log`); stderr is added to the log. See
 `civex.workflows.step_contract`. A host may run steps itself by giving the
 project a `step_runner`; civex's own runs them on this machine (a container
 step needs `docker`, and has no network unless `needs.network` lists hosts).
+A step names only the file fields it reads (`files: [audio]`) and writes files
+under `out/`. An image step may have `setup:` lines (`pip install librosa`) run
+once on top of the image and kept, named by `setup_hash()` (the lines and the
+base image), and `cache: {dirs: [/root/.cache/pip], key: [requirements.txt]}`
+for directories kept between runs, named by the key files' contents (never
+shared between projects). `needs.resources.scratch` (e.g. `5g`) caps the disk a
+run's staged and written files may use.
 `workflows.step_contract.preview_step` runs a step and returns what it
 proposes without writing anything.
 
