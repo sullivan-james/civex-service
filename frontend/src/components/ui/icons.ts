@@ -55,6 +55,7 @@ export {
   Clock,
   FileCode,
   Puzzle,
+  HeartPulse,
   History,
   Trash2,
   Loader2,

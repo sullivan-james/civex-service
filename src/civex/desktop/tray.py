@@ -469,9 +469,11 @@ def _launch_project(path: Path) -> dict:
             if failure is not None:
                 # The server still starts without a current database (the
                 # Health page is reachable then), so offer the page.
+                _window.load_html(_error_page(failure))
                 thread = _server.start(port, errors)
-                up = _wait_for_server(url, timeout=10.0, running=thread)
-                _window.load_html(_error_page(failure, f"{url}/health" if up else None))
+                if _wait_for_server(url, timeout=10.0, running=thread):
+                    if _window is not None:
+                        _window.load_html(_error_page(failure, f"{url}/health"))
                 return
             thread = _server.start(port, errors)
             if _wait_for_server(url, running=thread):
