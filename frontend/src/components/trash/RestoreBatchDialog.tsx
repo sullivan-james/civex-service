@@ -93,7 +93,9 @@ export function RestoreBatchDialog({
           <Button
             variant="primary"
             disabled={!plan || restore.isPending}
-            onClick={() => restore.mutate({ batch: batchId })}
+            onClick={() =>
+              restore.mutate({ query: { batch: batchId }, planKey: plan?.key })
+            }
           >
             {restore.isPending ? 'Restoring…' : 'Restore all'}
           </Button>
