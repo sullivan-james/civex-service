@@ -134,6 +134,9 @@ def try_workflow(
                 dataset=dataset,
                 _app_ctx=ctx,
                 workflow_name=wf.name,
+                # A server workflow tried here runs its built-in steps; its
+                # program steps wait for a host's runner (see `runner_for`).
+                place=wf.runs_on,
             )
             try:
                 steps = executor.run(

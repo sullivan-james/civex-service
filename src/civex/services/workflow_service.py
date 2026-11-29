@@ -170,6 +170,24 @@ class WorkflowService:
             )
         return self.check(content)
 
+    def lookup_errors(self, wf: WorkflowDef) -> list[ContractError]:
+        """The lookups of `wf` in a collection that isn't there, or that the
+        person saving (or installing) may not read."""
+        errors: list[ContractError] = []
+        if self._lookup_checker is None:
+            return errors
+        for step in wf.steps:
+            for name, lk in (step.run.lookup if step.run else {}).items():
+                why = self._lookup_checker(lk.from_)
+                if why:
+                    errors.append(
+                        ContractError(
+                            step=step.id,
+                            message=f"Step '{step.id}' lookup '{name}': {why}",
+                        )
+                    )
+        return errors
+
     def check(self, content: str) -> WorkflowDef:
         """Everything `validate` checks but the file name: what a workflow that
         isn't saved yet must pass before it is tried."""
@@ -181,17 +199,7 @@ class WorkflowService:
             raise ValidationError(f"Invalid workflow YAML: {e}")
 
         errors = validate_workflow_contracts(wf, self._plugins_provider())
-        if self._lookup_checker is not None:
-            for step in wf.steps:
-                for name, lk in (step.run.lookup if step.run else {}).items():
-                    why = self._lookup_checker(lk.from_)
-                    if why:
-                        errors.append(
-                            ContractError(
-                                step=step.id,
-                                message=f"Step '{step.id}' lookup '{name}': {why}",
-                            )
-                        )
+        errors += self.lookup_errors(wf)
 
         try:
             topological_sort(wf.steps, virtual_ids={INPUT_STEP_ID})

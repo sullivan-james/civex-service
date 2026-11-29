@@ -136,7 +136,7 @@ under `out/`. An image step may have `setup:` lines (`pip install librosa`) run
 once on top of the image and kept, named by `setup_hash()` (the lines and the
 base image), and `cache: {dirs: [/root/.cache/pip], key: [requirements.txt]}`
 for directories kept between runs, named by the key files' contents (never
-shared between projects). `needs.resources.scratch` (e.g. `5g`) caps the disk a
+shared between projects). Installed workflows start off until you turn them on. `needs.resources.timeout` and a step's `timeout` are one budget for all of a step's records and groups. `needs.resources.scratch` (e.g. `5g`) caps the disk a
 run's staged and written files may use.
 A step often needs something from outside its own records. `context` pulls
 fields from records above them (Selection, in a Recording, in an Encounter),
@@ -158,7 +158,7 @@ steps:
       group_by: context.location
 ```
 
-Context is looked up for the whole batch, one query per level of the tree, and
+A lookup must match exactly one record (two matches is an error, not a pick). Staged input files are at `in/<record id>/<field>/<name>`, a lookup's at `in/lookup/<name>/<key hash>/<name>`, and with `group_by` each group writes to its own `out/g<n>/`. Context is looked up for the whole batch, one query per level of the tree, and
 each distinct lookup is fetched once (the file is at `rec.lookup["model"]` in the
 Python SDK, and `lookup.model` in the request). A record with no match fails
 with "no classifiers record where location = X", or is left out with `missing:

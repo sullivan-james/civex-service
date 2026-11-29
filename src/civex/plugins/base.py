@@ -107,6 +107,9 @@ class WorkflowContext:
     # Who runs the steps that are programs (`workflows.step_contract`); None:
     # the project's `step_runner`, else a `LocalStepRunner`.
     step_runner: Any = None
+    # Where this run is: "server" for a host. A run on a server never falls back
+    # to running program steps on the machine it happens to be in.
+    place: str = "device"
     _affected_at: dict[str, int] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
