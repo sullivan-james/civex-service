@@ -146,9 +146,7 @@ describe('Workflows list', () => {
     const dialog = await screen.findByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: 'Publish' }))
     await waitFor(() =>
-      expect(publishes).toEqual([
-        { kind: 'workflow', name: 'tidy-sites', with_plugins: true },
-      ]),
+      expect(publishes).toEqual([{ kind: 'workflow', name: 'tidy-sites' }]),
     )
     expect(
       await within(dialog).findByText(/tidy-sites.yaml \(v1\)/),
