@@ -4,10 +4,13 @@ import copy
 import re
 from pathlib import Path
 
+from typing import Literal
+
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from civex.workflows import upgrades
+from civex.workflows.schedule import parse_cron
 
 
 class StepDef(BaseModel):
@@ -35,9 +38,24 @@ class RecordEventTrigger(BaseModel):
     )
 
 
+class ScheduleTrigger(BaseModel):
+    """Starts the workflow on a clock, in UTC (`workflows.schedule`). Only a
+    host that runs workflows for a project (`runs_on: server`) acts on it: it
+    ticks and starts the run. A device never does."""
+
+    cron: str
+
+    @field_validator("cron")
+    @classmethod
+    def _cron(cls, v: str) -> str:
+        parse_cron(v)  # ValueError becomes a validation error
+        return v
+
+
 class Triggers(BaseModel):
     record_created: RecordEventTrigger | None = None
     record_updated: RecordEventTrigger | None = None
+    schedule: ScheduleTrigger | None = None
 
 
 class WorkflowInput(BaseModel):
@@ -52,6 +70,33 @@ class WorkflowInput(BaseModel):
     description: str | None = None
 
 
+class Resources(BaseModel):
+    """Caps a run asks for. `timeout` (seconds) is enforced by civex wherever
+    it runs steps; `cpu` (cores) and `memory` (e.g. "512m", "2g") are for a
+    host that confines a run, and ignored by a device."""
+
+    cpu: float | None = Field(default=None, gt=0)
+    memory: str | None = Field(default=None, pattern=r"^[1-9][0-9]*[kmg]?$")
+    timeout: int | None = Field(default=None, gt=0)
+
+
+class Needs(BaseModel):
+    """What the workflow declares it needs, so whoever runs it can grant
+    exactly that and refuse the rest.
+
+    `capabilities`: when given, the most any of its plugins may ask of the data
+    (`read`, `write_records`, ...); civex refuses a workflow whose plugin asks
+    for more. Left out, nothing is checked. `network`: "none" (the default) or
+    the hosts it may reach; civex can't confine a device, so this is for a host
+    that can. `secrets`: names of values the host injects; a device has none,
+    so only `runs_on: server` may name any."""
+
+    capabilities: list[str] | None = None
+    network: Literal["none"] | list[str] = "none"
+    secrets: list[str] = []
+    resources: Resources = Resources()
+
+
 class WorkflowDef(BaseModel):
     name: str
     description: str | None = None
@@ -60,12 +105,37 @@ class WorkflowDef(BaseModel):
     # data is one someone chose, after trying it. A file without the key is
     # on, as every workflow was before the key existed.
     enabled: bool = True
+    # Where it runs: on a person's device (the default: what a workflow has
+    # always done), or on a server that runs workflows for the project. In
+    # exactly one place: the other leaves it alone, and refuses to run it.
+    runs_on: Literal["device", "server"] = "device"
+    # A trigger that matches many records at once (a push, an import, a bulk
+    # edit) starts one run holding all of them, not one run per record.
+    batch: bool = False
+    needs: Needs = Needs()
     triggers: Triggers | None = None
     record_schema: str | None = (
         None  # schema the anchor record must have; enforced on manual runs
     )
     inputs: dict[str, WorkflowInput] | None = None
     steps: list[StepDef]
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "WorkflowDef":
+        t = self.triggers
+        if t is not None and t.schedule is not None and self.runs_on != "server":
+            raise ValueError(
+                "a schedule needs `runs_on: server`: a device has no clock to "
+                "start it by"
+            )
+        if self.batch and (t is None or not (t.record_created or t.record_updated)):
+            raise ValueError(
+                "`batch: true` groups the records a record_created or "
+                "record_updated trigger matches, and this workflow has none"
+            )
+        if self.needs.secrets and self.runs_on != "server":
+            raise ValueError("secrets are only available to `runs_on: server`")
+        return self
 
 
 def run_inputs(wf: WorkflowDef) -> dict[str, WorkflowInput]:
@@ -88,6 +158,8 @@ def trigger_summaries(wf: WorkflowDef) -> list[str]:
     """What starts a workflow by itself, one line per trigger ("record_created
     on sample (site, depth)"): what the list and the library show."""
     out = []
+    if wf.triggers is not None and wf.triggers.schedule is not None:
+        out.append(f"schedule {wf.triggers.schedule.cron}")
     for event in ("record_created", "record_updated"):
         trigger = getattr(wf.triggers, event, None) if wf.triggers else None
         if trigger is None:

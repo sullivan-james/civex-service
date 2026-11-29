@@ -246,17 +246,67 @@ class WorkflowJobService:
             jobs.append(job)
         return jobs
 
+    def trigger_for_batch(
+        self,
+        records: list[RecordDTO],
+        event: str,
+        depth: int = 0,
+        place: str = "device",
+        cause: dict | None = None,
+    ) -> list[WorkflowDef]:
+        """Enqueue the runs for many records that changed together (a push,
+        an import, a bulk edit): a `batch: true` workflow gets one run holding
+        every matching record (`trigger_detail["record_ids"]`, the first as its
+        anchor), any other one run per record, as `trigger_for_record`. Returns
+        the workflows that were started."""
+        if self.is_paused() or depth >= MAX_JOB_DEPTH or not records:
+            return []
+        started: dict[str, WorkflowDef] = {}
+        by_schema: dict[str, list[RecordDTO]] = {}
+        for r in records:
+            by_schema.setdefault(r.schema_name, []).append(r)
+        for schema_name, group in by_schema.items():
+            for wf in self.triggered_by(schema_name, event, place=place):
+                started[wf.name] = wf
+                if wf.batch:
+                    self._repo.enqueue(
+                        wf.name,
+                        group[0].id,
+                        event,
+                        depth=depth,
+                        trigger_detail={
+                            "record_ids": [str(r.id) for r in group],
+                            "caused_by": cause,
+                        },
+                    )
+                else:
+                    for r in group:
+                        self._repo.enqueue(
+                            wf.name,
+                            r.id,
+                            event,
+                            depth=depth,
+                            trigger_detail={"caused_by": cause},
+                        )
+        return list(started.values())
+
     def triggered_by(
-        self, schema_name: str, event: str, changed_fields: set[str] | None = None
+        self,
+        schema_name: str,
+        event: str,
+        changed_fields: set[str] | None = None,
+        place: str = "device",
     ) -> list[WorkflowDef]:
         """The enabled workflows `event` on a record of `schema_name` starts,
         with `changed_fields` (for `record_updated`) held to a trigger's
         `fields:` list. The one matching rule: `trigger_for_record` enqueues a
         run for each, and a plan (a bulk edit's) counts them without enqueuing.
+        Only workflows that run in `place` (`runs_on`: "device" here, "server"
+        for a host that runs those) are matched.
         Pausing and the chain depth are the caller's to ask."""
         matched: list[WorkflowDef] = []
         for wf in self._load_workflows():
-            if wf.triggers is None or not wf.enabled:
+            if wf.triggers is None or not wf.enabled or wf.runs_on != place:
                 continue
             trigger_def = getattr(wf.triggers, event, None)
             if trigger_def is None or trigger_def.schema_name != schema_name:
@@ -275,6 +325,11 @@ class WorkflowJobService:
     ) -> WorkflowJobDTO:
         if self.is_paused():
             raise ValidationError(PAUSED_MESSAGE)
+        wf = self.find_workflow(workflow_name)
+        if wf is not None and wf.runs_on != "device":
+            raise ValidationError(
+                f"'{wf.name}' runs on a {wf.runs_on}, not on this device."
+            )
         return self._repo.enqueue(
             workflow_name,
             record.id,

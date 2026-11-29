@@ -9,7 +9,11 @@ from pathlib import Path
 from typing import Any, Callable
 
 from civex.domain.dtos import ErrorEnvelope, StepExecution
-from civex.domain.exceptions import JobCancelled, PluginContractError
+from civex.domain.exceptions import (
+    JobCancelled,
+    PluginContractError,
+    PluginTimeoutError,
+)
 from civex.plugins.base import WorkflowContext
 from civex.plugins.registry import PluginRegistration
 from civex.plugins.runtime import new_run_dir
@@ -275,6 +279,17 @@ def run(
             ctx.run_dir = None
 
 
+def _out_of_time(
+    step: StepDef, budget: int, step_executions: list[dict[str, Any]]
+) -> PluginTimeoutError:
+    e = PluginTimeoutError(
+        f"The workflow used its {budget} s time budget before step '{step.id}'."
+    )
+    e.envelope = ErrorEnvelope.from_exception(e, step=step.id)  # type: ignore[attr-defined]
+    e.step_executions = step_executions  # type: ignore[attr-defined]
+    return e
+
+
 def _run(
     wf: WorkflowDef,
     ctx: WorkflowContext,
@@ -332,6 +347,14 @@ def _run(
             RUNS.step_started(job_id, wf.name, step.id, step.plugin)
         t = time.perf_counter()
         timeout = step.timeout if step.timeout is not None else default_timeout_seconds
+        budget = wf.needs.resources.timeout
+        if budget is not None:
+            # `needs.resources.timeout` is the whole run's wall-clock budget:
+            # no step gets more than what is left of it.
+            left = budget - (time.perf_counter() - wf_start)
+            if left <= 0:
+                raise _out_of_time(step, budget, step_executions)
+            timeout = min(timeout, left)
         inputs: dict[str, Any] = {}
         try:
             config = registration.config_model(**resolve_from_fields(step.config, ctx))
