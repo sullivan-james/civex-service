@@ -20,25 +20,20 @@ from civex.workflows.definition import WorkflowDef
 from civex.workflows.run import run_pending
 from civex.workflows.step_runner import LocalStepRunner
 
+_CODE = (
+    "import json, os\n"
+    "ids = [json.loads(l)['id'] for l in open(os.environ['CIVEX_RECORDS'])]\n"
+    "out = os.path.join(os.environ['CIVEX_OUT'], 'set.json')\n"
+    "json.dump({i: {'label': 'seen'} for i in ids}, open(out, 'w'))\n"
+)
+
 _WF = {
     "name": "tag",
     "runs_on": "server",
     "triggers": {"record_created": {"schema": "sample"}},
     "batch": True,
-    "steps": [{"id": "s", "run": {"script": "steps/tag.py"}}],
+    "steps": [{"id": "s", "run": f"{sys.executable} - <<'PY'\n{_CODE}PY\n"}],
 }
-
-_SCRIPT = """
-from civex_plugin_sdk.step import step
-
-@step
-def run(rec):
-    rec.label = "seen"
-"""
-
-
-def _py(path):
-    return [sys.executable, str(path)]
 
 
 @pytest.fixture()
@@ -51,8 +46,6 @@ def host(tmp_path: Path):
     owner.dataset_svc.create("c")
     recs = [owner.record_svc.add("c", "sample", {"label": str(i)}) for i in range(3)]
     owner.commit()
-    (root / "_civex" / "steps").mkdir(parents=True, exist_ok=True)
-    (root / "_civex" / "steps" / "tag.py").write_text(_SCRIPT)
 
     def project(perms: Permissions, actor: str = "bot") -> Project:
         return Project(
@@ -61,7 +54,7 @@ def host(tmp_path: Path):
             actor=actor,
             permissions=perms,
             features=frozenset({features.WORKFLOW_RUNS}),  # no LOCAL_WORKFLOWS
-            step_runner=LocalStepRunner(root / "_civex", script_argv=_py),
+            step_runner=LocalStepRunner(root / "_civex"),
         )
 
     yield owner, recs, project, root

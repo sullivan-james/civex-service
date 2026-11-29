@@ -268,28 +268,3 @@ def test_delete_plugin_missing_file(client: TestClient) -> None:
 def test_delete_plugin_rejects_non_py_filename(client: TestClient) -> None:
     resp = client.delete("/api/plugins/notes.txt")
     assert resp.status_code == 400
-
-
-def test_delete_plugin_refuses_a_plugin_still_used_by_a_workflow(
-    client: TestClient,
-) -> None:
-    client.post("/api/plugins", json={"name": "my_plugin", "code": _VALID_CODE})
-    workflow_yaml = """\
-name: wf1
-steps:
-  - id: step1
-    plugin: project.my_plugin
-"""
-    save_resp = client.put("/api/workflows/wf1", json={"content": workflow_yaml})
-    assert save_resp.status_code == 200
-
-    resp = client.delete("/api/plugins/my_plugin.py")
-    assert resp.status_code == 409
-    assert "wf1" in resp.json()["detail"]
-
-    # Still registered -- the delete never happened.
-    list_resp = client.get("/api/plugins")
-    assert any(p["id"] == "project.my_plugin" for p in list_resp.json())
-
-    force_resp = client.delete("/api/plugins/my_plugin.py?force=true")
-    assert force_resp.status_code == 204

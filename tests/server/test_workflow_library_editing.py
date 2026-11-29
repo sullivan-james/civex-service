@@ -39,7 +39,7 @@ runs_on: server
 steps:
   - id: s
     run:
-      script: steps/clean.py
+      command: "true"
 """
 HOST = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.ACCOUNTS})
 

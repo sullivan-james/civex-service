@@ -85,6 +85,25 @@ def _check_needs(
     ]
 
 
+REFUSED_PLUGIN_MESSAGE = (
+    "custom plugins were removed; write this as a `run:` step "
+    "(docs/guides/steps.md#from-a-plugin)"
+)
+
+
+def custom_code_refusal(step: "StepDef") -> str | None:
+    """Why `step` is refused, or None: custom code is `run:` command steps
+    only, so a plugin that isn't one of civex's own, and a `script:` or
+    `cmd:` step, are not accepted."""
+    if step.run is None:
+        if not step.plugin.startswith("civex."):
+            return f"Step '{step.id}' uses plugin '{step.plugin}': {REFUSED_PLUGIN_MESSAGE}"
+    elif step.run.script is not None or step.run.cmd is not None:
+        kind = "script" if step.run.script is not None else "cmd"
+        return f"Step '{step.id}' is a `{kind}:` step: {REFUSED_PLUGIN_MESSAGE}"
+    return None
+
+
 def validate_workflow_contracts(
     wf: "WorkflowDef", plugins: Mapping[str, "PluginRegistration"]
 ) -> list[ContractError]:
@@ -102,6 +121,10 @@ def validate_workflow_contracts(
     workflow_input_names = set(wf.inputs or {})
 
     for step in wf.steps:
+        refusal = custom_code_refusal(step)
+        if refusal:
+            errors.append(ContractError(step=step.id, message=refusal))
+            continue
         if step.run is not None:
             # A program step has no plugin contract to check against; its
             # inputs and `if` still have to name real steps.

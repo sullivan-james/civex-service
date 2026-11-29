@@ -479,22 +479,6 @@ def test_a_preview_shows_what_a_shell_step_would_change(world) -> None:
     assert "note" not in _data(ctx, recs[0])
 
 
-def test_a_script_step_gets_the_env_and_may_leave_plain_files(world, tmp_path) -> None:
-    go, recs, ctx = world
-    d = ctx.config.civex_dir / "steps"
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "s.py").write_text(
-        "import json, os, sys\n"
-        "req = json.load(sys.stdin)\n"
-        "p = os.path.join(os.environ['CIVEX_OUT'], 'set.json')\n"
-        "json.dump({os.environ['CIVEX_RECORD_ID']: {'note': 'via file'}}, open(p, 'w'))\n"
-        "print(json.dumps({'set': {req['records'][0]['id']: {'title': 'via answer'}}}))\n"
-    )
-    out, _ = _run_script(ctx, recs, world)
-    assert _data(ctx, recs[0])["note"] == "via file"
-    assert _data(ctx, recs[0])["title"] == "via answer"
-
-
 def _run_script(ctx, recs, world):
     wf = WorkflowDef.model_validate(
         {"name": "w", "steps": [{"id": "s", "run": {"script": "steps/s.py"}}]}

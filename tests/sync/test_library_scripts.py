@@ -9,13 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from civex.domain.exceptions import NotAllowedError, ValidationError
 from civex.domain.library import SCRIPT, WORKFLOW, name_problem
 from civex.workflows.workflow_context import WorkflowContext
-from civex.project import Project
 from civex.testing.peers import connect, device
 from civex.workflows.definition import StepRun
-from civex.workflows.host import list_definitions
 from civex.workflows.step_contract import build_request, script_of
 from civex.workflows.step_runner import LocalStepRunner, cache_key
 
@@ -50,73 +47,6 @@ def test_script_paths_are_checked_like_a_publish() -> None:
     assert name_problem(SCRIPT, "steps/clean.py") is None
     for bad in ("../x.py", "/etc/x", "a//b", ".hidden/x.py", "a/../b", ""):
         assert name_problem(SCRIPT, bad), bad
-
-
-def test_publishing_a_workflow_publishes_its_script_with_it(authority, laptop):
-    _write_script(laptop)
-    laptop.workflow_svc.save("clean", _WF)
-    result = laptop.library_svc.publish(WORKFLOW, "clean")
-    kinds = sorted((i.kind, i.name) for i in result.items)
-    assert kinds == [(SCRIPT, "steps/clean.py"), (WORKFLOW, "clean")]
-    (script,) = [i for i in result.items if i.kind == SCRIPT]
-    assert script.sha256 == hashlib.sha256(_SCRIPT.encode()).hexdigest()
-    # a new text is a new version
-    _write_script(laptop, "print('two')\n")
-    laptop.library_svc.publish(WORKFLOW, "clean")
-    assert authority.library_svc.script_text("steps/clean.py") == ("print('two')\n", 2)
-    # scripts are not something to browse and install by themselves
-    assert [i.kind for i in laptop.library_svc.browse()] == [WORKFLOW]
-
-
-def test_a_missing_script_stops_the_publish(authority, laptop):
-    laptop.workflow_svc.save("clean", _WF)
-    with pytest.raises(ValidationError, match="steps/clean.py"):
-        laptop.library_svc.publish(WORKFLOW, "clean")
-
-
-def test_scripts_are_code_so_a_server_that_takes_none_refuses_them(authority, laptop):
-    authority.sync_svc.set_library("workflows")
-    authority.commit()
-    _write_script(laptop)
-    laptop.workflow_svc.save("clean", _WF)
-    with pytest.raises(NotAllowedError, match="code"):
-        laptop.library_svc.publish(WORKFLOW, "clean")
-
-
-def test_list_definitions_exposes_the_published_script(authority, laptop):
-    _write_script(laptop)
-    laptop.workflow_svc.save("clean", _WF)
-    laptop.library_svc.publish(WORKFLOW, "clean")
-    proj = Project.local(authority.config)
-    defs, problems = list_definitions(proj)
-    assert not problems
-    (step,) = defs[0].steps
-    assert step["script_file"] == {
-        "path": "steps/clean.py",
-        "sha256": hashlib.sha256(_SCRIPT.encode()).hexdigest(),
-        "text": _SCRIPT,
-        "version": 1,
-    }
-    # a mapping source takes the scripts directly
-    bare, _ = list_definitions({"clean": _WF}, scripts={"steps/clean.py": "x = 1\n"})
-    assert bare[0].steps[0]["script_file"]["text"] == "x = 1\n"
-    assert list_definitions({"clean": _WF})[0][0].steps[0]["script_file"] is None
-
-
-def test_installing_a_workflow_writes_its_script_unless_one_is_there(
-    authority, laptop, project
-):
-    _write_script(laptop)
-    laptop.workflow_svc.save("clean", _WF)
-    laptop.library_svc.publish(WORKFLOW, "clean")
-    phone = device(project, authority, "phone")
-    connect(phone)
-    phone.library_svc.install(WORKFLOW, "clean")
-    mine = phone.config.civex_dir / "steps" / "clean.py"
-    assert mine.read_text() == _SCRIPT
-    mine.write_text("# mine\n")
-    phone.library_svc.install(WORKFLOW, "clean", replace=True)
-    assert mine.read_text() == "# mine\n"  # same workflow: nothing to change
 
 
 def test_the_request_carries_the_script_and_a_folderless_runner_runs_it(tmp_path, ctx):

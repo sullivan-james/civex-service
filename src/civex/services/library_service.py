@@ -76,7 +76,11 @@ from civex.domain.sync import Principal, SyncError, SyncTransport
 from civex.repositories.protocols import LibraryRepository, SyncRepository
 from civex.services.plugin_service import PluginService
 from civex.services.workflow_service import WorkflowService
-from civex.workflows.contract_validation import validate_workflow_contracts
+from civex.workflows.contract_validation import (
+    REFUSED_PLUGIN_MESSAGE,
+    custom_code_refusal,
+    validate_workflow_contracts,
+)
 from civex.workflows.definition import (
     WorkflowDef,
     set_enabled_text,
@@ -630,10 +634,21 @@ class LibraryService:
         pinned to) into this project. New plugin code is described from a
         staging copy first, which runs it, and the workflows here are checked
         against what it really declares; only then is anything written."""
+        if kind == PLUGIN:
+            raise ValidationError(REFUSED_PLUGIN_MESSAGE)
         plan, texts = self._plan(kind, name, version, with_plugins, replace, force)
         if plan.blocked:
             raise ValidationError(" ".join(plan.blocked))
         changing = [s for s in plan.steps if s.here != SAME]
+        for step in changing:
+            # Whatever `force` says: custom code is not installed.
+            if step.item.kind == PLUGIN:
+                raise ValidationError(REFUSED_PLUGIN_MESSAGE)
+            if step.item.kind == WORKFLOW:
+                wf = parse_workflow(step.item.name, texts[(WORKFLOW, step.item.name)])
+                for refused in map(custom_code_refusal, wf.steps):
+                    if refused:
+                        raise ValidationError(refused)
         staged = self._stage([s.item for s in changing if s.item.kind == PLUGIN], texts)
         if not force:
             breaks = self._breaks(

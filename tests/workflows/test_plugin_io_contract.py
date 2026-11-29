@@ -11,19 +11,13 @@ raised as PluginContractError.
 
 from __future__ import annotations
 
-import shutil
-from pathlib import Path
 
-import pytest
 import yaml
 from pydantic import BaseModel
 
-from civex.domain.exceptions import PluginContractError
-from civex.workflows.workflow_context import PluginTier, StepResult, WorkflowContext
+from civex.workflows.workflow_context import StepResult, WorkflowContext
 from civex.plugins.registry import (
-    PluginRegistration,
     all_plugins,
-    discover_user_plugins,
 )
 from civex.workflows import executor
 from civex.workflows.definition import WorkflowDef
@@ -122,121 +116,9 @@ if __name__ == "__main__":
 """
 
 
-@pytest.mark.skipif(shutil.which("uv") is None, reason="uv is not installed on PATH")
-def test_a_table_crosses_from_a_builtin_step_into_a_real_subprocess_step(
-    ctx, make_collection, make_schema, make_record, tmp_path: Path
-):
-    """Regression: civex.table (BUILTIN) -> a real Tier 1 `uv run`
-    plugin -> civex.save_records (BUILTIN).
-
-    The crossing is the whole point. A BUILTIN step's raw pandas DataFrame
-    used to be threaded straight into the subprocess step's RunRequest, where
-    json.dumps raised `Object of type DataFrame is not JSON serializable` --
-    a failure that could only ever show up at a tier boundary, which is
-    exactly what the builtin-to-builtin test above cannot catch.
-    """
-    dataset = make_collection("study")
-    make_schema("trigger", fields=[])
-    trigger = make_record("study", "trigger", {})
-    make_schema("item", fields=[("label", "string"), ("age", "integer")])
-    wf_ctx = WorkflowContext(record=trigger, dataset=dataset, _app_ctx=ctx)
-
-    plugins_dir = tmp_path / "plugins"
-    plugins_dir.mkdir()
-    (plugins_dir / "rename_columns.py").write_text(_TABLE_PLUGIN_CODE)
-    discover_user_plugins(plugins_dir)
-
-    wf = WorkflowDef.model_validate(
-        yaml.safe_load("""
-name: csv-through-a-subprocess
-steps:
-  - id: csv
-    plugin: civex.files@1
-    config: {source: run}
-  - id: parse
-    plugin: civex.table@1
-    inputs: {files: csv.files}
-  - id: rename
-    plugin: project.rename_columns
-    inputs: {table: parse.table}
-  - id: upsert
-    plugin: civex.save_records@1
-    config: {schema: item, match_on: [label]}
-    inputs: {rows: rename.table}
-""")
-    )
-
-    csv = ctx.file_svc.store_bytes(b"name,age\nAlice,30\nBob,25\n", "t.csv")
-    step_executions = executor.run(
-        wf,
-        wf_ctx,
-        all_plugins(),
-        initial_outputs={"__input__": {"csv": [csv.to_dict()]}},
-        default_timeout_seconds=120.0,
-    )
-
-    assert [s["status"] for s in step_executions] == ["success"] * 4
-    assert step_executions[3]["outputs"] == {
-        "created": 2,
-        "updated": 0,
-        "unchanged": 0,
-        "skipped": 0,
-        "skipped_rows": [],
-    }
-
-    created = ctx.record_svc.find("study", schema_name="item")
-    assert {r.data["label"] for r in created} == {"Alice", "Bob"}
-    assert {r.data["age"] for r in created} == {30, 25}
-
-
 class _BadConfig(BaseModel):
     pass
 
 
 def _bad_invoke(inputs, config, ctx, timeout):
     return StepResult(outputs={"bad": {1, 2, 3}})  # a set: not JSON-serializable
-
-
-def test_a_non_serializable_output_raises_a_plugin_contract_error(
-    ctx, make_collection, make_schema, make_record
-):
-    """Not every non-serializable shape is covered by the table/bytes sugar
-    layer -- this is the backstop that keeps BUILTIN-tier steps from
-    silently getting away with returning something a subprocess/
-    container-tier plugin never could."""
-    dataset = make_collection("study")
-    make_schema("trigger", fields=[])
-    trigger = make_record("study", "trigger", {})
-    wf_ctx = WorkflowContext(record=trigger, dataset=dataset, _app_ctx=ctx)
-
-    bad_plugin = PluginRegistration(
-        id="test.bad",
-        name="Bad",
-        category="test",
-        tier=PluginTier.BUILTIN,
-        capabilities=[],
-        description="",
-        inputs=None,
-        outputs=None,
-        config_model=_BadConfig,
-        module_name=__name__,
-        invoke=_bad_invoke,
-    )
-
-    wf = WorkflowDef.model_validate(
-        yaml.safe_load("""
-name: bad
-steps:
-  - id: step1
-    plugin: test.bad
-""")
-    )
-
-    try:
-        executor.run(wf, wf_ctx, {"test.bad": bad_plugin})
-        assert False, "expected a PluginContractError"
-    except PluginContractError as e:
-        assert e.kind == "plugin_contract_error"
-        assert "step1" in str(e)
-        assert e.step_executions[0]["step_id"] == "step1"  # type: ignore[attr-defined]
-        assert e.step_executions[0]["status"] == "failed"  # type: ignore[attr-defined]
