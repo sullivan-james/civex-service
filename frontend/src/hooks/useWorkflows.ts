@@ -42,8 +42,15 @@ export function useSaveWorkflow() {
   const qc = useQueryClient()
   const toast = useToast()
   return useMutation({
-    mutationFn: ({ stem, content }: { stem: string; content: string }) =>
-      workflowsApi.save(stem, content),
+    mutationFn: ({
+      stem,
+      content,
+      baseVersion,
+    }: {
+      stem: string
+      content: string
+      baseVersion?: number | null
+    }) => workflowsApi.save(stem, content, baseVersion),
     onSuccess: (saved) => {
       qc.invalidateQueries({ queryKey: ['workflows'] })
       toast.success(`Workflow "${saved.name}" saved`)

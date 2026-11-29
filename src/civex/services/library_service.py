@@ -55,6 +55,7 @@ from civex.domain.library import (
     OFF,
     PLUGIN,
     SCRIPT,
+    SCRIPT_FOLDER,
     SAME,
     WORKFLOW,
     InstallPlan,
@@ -114,6 +115,18 @@ def parse_workflow(name: str, content: str) -> WorkflowDef:
         raise
     except Exception as e:
         raise ValidationError(f"{name}.yaml is not a workflow: {e}")
+
+
+KEEP_EDITED = 50  # versions of one item an editor's saves leave in the library
+
+
+def _script_paths(content: str) -> list[str]:
+    """The `run.script` paths a workflow's text names (none if it doesn't parse)."""
+    try:
+        wf = parse_workflow_text(content)
+    except Exception:
+        return []
+    return list(dict.fromkeys(s.run.script for s in wf.steps if s.run and s.run.script))
 
 
 def _needs(wf: WorkflowDef) -> list[str]:
@@ -179,11 +192,17 @@ class LibraryService:
         return found
 
     def accept(
-        self, who: Principal | None, items: list[LibraryItemDTO]
+        self,
+        who: Principal | None,
+        items: list[LibraryItemDTO],
+        latest: bool = False,
     ) -> PublishResult:
         """Take a publish: every item, or none of them. `who` is the device
         that sent it, or None for this computer (the authority's own person,
-        who may always publish)."""
+        who may always publish). `latest`: a save in the editor, where text
+        equal to an older version is still the newest save, and the oldest
+        versions of what is saved are dropped so editing never fills the
+        library (`KEEP_EDITED`)."""
         if who is not None:
             self._may_publish(who, items)
         if not items:
@@ -230,6 +249,14 @@ class LibraryService:
                         f"The workflow '{wf.name}' uses the plugin '{plugin_id}', which "
                         "isn't in the library: publish it with the workflow"
                     )
+        if latest:
+            for i in read:
+                self._repo.prune(
+                    i.kind,
+                    i.name,
+                    KEEP_EDITED - 1,
+                    self._repo.pinned_scripts(i.name) if i.kind == SCRIPT else set(),
+                )
         if self._repo.count() + len(read) > MAX_VERSIONS:
             raise ValidationError(f"The library is full ({MAX_VERSIONS} versions)")
 
@@ -240,22 +267,34 @@ class LibraryService:
         # Plugins first: a workflow pins the versions they become.
         for plugin in plugins:
             plugin.published_by = by
-            saved, new = self._repo.add(plugin)
+            saved, new = self._repo.add(plugin, latest)
             stored.append(saved)
             assert plugin.provides is not None
             versions[plugin.provides] = saved.version
             if new:
                 warnings += self._pinned_elsewhere(plugin, saved.version)
+        script_versions: dict[str, int] = {}
         for script in scripts:
             script.published_by = by
-            stored.append(self._repo.add(script)[0])
+            saved_script = self._repo.add(script, latest)[0]
+            script_versions[script.name] = saved_script.version
+            stored.append(saved_script)
         for wf in workflows:
             wf.published_by = by
             wf.pins = {
                 plugin_id: versions.get(plugin_id) or self._newest_version(plugin_id)
                 for plugin_id in wf.needs
             }
-            stored.append(self._repo.add(wf)[0])
+            # The script versions it was published with, so what runs is what
+            # was saved together with it (`script:<path>`).
+            for path in _script_paths(wf.content or ""):
+                version = script_versions.get(path)
+                if version is None:
+                    newest = self._repo.get(SCRIPT, path)
+                    version = newest.version if newest else None
+                if version is not None:
+                    wf.pins[f"script:{path}"] = version
+            stored.append(self._repo.add(wf, latest)[0])
         return PublishResult(stored, warnings)
 
     def withdraw(
@@ -493,11 +532,20 @@ class LibraryService:
             items.append(LibraryItemDTO.of(SCRIPT, path, text))
         return items
 
-    def script_text(self, path: str) -> tuple[str, int] | None:
-        """`(text, version)` of the newest script published to this project's
-        own library at `path`, or None: what a host with no project folder
-        runs a `run.script` step from."""
-        found = self._repo.get(SCRIPT, path)
+    def script_text(
+        self, path: str, workflow: str | None = None
+    ) -> tuple[str, int] | None:
+        """`(text, version)` of the script published to this project's own
+        library at `path`, or None: what a host with no project folder runs a
+        `run.script` step from. With `workflow`, the version that workflow's
+        newest version was saved with (its pin), else the newest script."""
+        pinned = None
+        if workflow:
+            wf = self._repo.get(WORKFLOW, workflow)
+            pinned = (wf.pins or {}).get(f"script:{path}") if wf else None
+        found = (self._repo.get(SCRIPT, path, pinned) if pinned else None) or (
+            self._repo.get(SCRIPT, path)
+        )
         return (found.content or "", found.version) if found else None
 
     def unpublish(
@@ -563,10 +611,12 @@ class LibraryService:
                     self._workflows.save(item.name, content)
                 if old is not None and old.suffix == ".yml":
                     old.unlink()  # replaced by the .yaml just written
-                self._install_scripts(content, replace)
+                self._install_scripts(content, replace, item.pins)
         return plan
 
-    def _install_scripts(self, content: str, replace: bool) -> None:
+    def _install_scripts(
+        self, content: str, replace: bool, pins: dict[str, int] | None = None
+    ) -> None:
         """The step scripts a workflow was published with, written under
         `_civex/` where they are not already (a script here is the person's:
         kept unless `replace`)."""
@@ -578,15 +628,19 @@ class LibraryService:
         for path in dict.fromkeys(
             s.run.script for s in wf.steps if s.run and s.run.script
         ):
+            if name_problem(SCRIPT, path):
+                continue  # the one rule for a script's path: not a place to write
             try:
-                found = self._library().item(SCRIPT, path)
+                found = self._library().item(
+                    SCRIPT, path, (pins or {}).get(f"script:{path}")
+                )
             except NotFoundError:
                 found = None
             target = (base / path).resolve()
             if (
                 found is None
                 or name_problem(SCRIPT, path)
-                or not target.is_relative_to(base)
+                or not target.is_relative_to(base / SCRIPT_FOLDER)
                 or (target.exists() and not replace)
             ):
                 continue
@@ -788,7 +842,9 @@ class LibraryService:
         if kind == SCRIPT:
             base = self._plugins.directory.parent.resolve()
             path = (base / name).resolve()
-            if not path.is_relative_to(base):
+            if name_problem(SCRIPT, name) or not path.is_relative_to(
+                base / SCRIPT_FOLDER
+            ):
                 return None
         elif kind == WORKFLOW:
             path = self._workflows.find_path(name)

@@ -142,14 +142,15 @@ def list_definitions(
     script published with the workflow (a project's library), or for a mapping
     source the text in `scripts` ({path under _civex: text})."""
     items: list[tuple[str, str, int | None]] = []
-    published: dict[str, tuple[str, int]] = {
-        p: (t, 1) for p, t in (scripts or {}).items()
-    }
+    shared: dict[str, tuple[str, int]] = {p: (t, 1) for p, t in (scripts or {}).items()}
+    # A library's scripts are those the workflow was published with (pinned).
+    per_workflow: dict[str, dict[str, tuple[str, int]]] = {}
     if isinstance(source, Mapping):
         items = [(n, t, None) for n, t in source.items()]
     else:
         from civex.context import build_context
-        from civex.domain.library import SCRIPT, WORKFLOW
+        from civex.domain.library import WORKFLOW
+        from civex.services.library_service import _script_paths
 
         ctx = build_context(source, read_only=True)
         try:
@@ -157,17 +158,19 @@ def list_definitions(
                 if it.kind == WORKFLOW:
                     full = ctx.library_svc.item(WORKFLOW, it.name)
                     items.append((it.name, full.content or "", full.version))
-                elif it.kind == SCRIPT:
-                    got = ctx.library_svc.script_text(it.name)
-                    if got:
-                        published[it.name] = got
+                    paths = _script_paths(full.content or "")
+                    per_workflow[it.name] = {
+                        p: got
+                        for p in paths
+                        if (got := ctx.library_svc.script_text(p, it.name))
+                    }
         finally:
             ctx.close()
     found: list[Definition] = []
     problems: dict[str, str] = {}
     for name, text, version in sorted(items):
         try:
-            found.append(_summary(name, text, version, published))
+            found.append(_summary(name, text, version, per_workflow.get(name, shared)))
         except Exception as e:  # reported, never fatal to the others
             problems[name] = str(e)
     return found, problems
