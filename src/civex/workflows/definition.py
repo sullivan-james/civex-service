@@ -13,11 +13,48 @@ from civex.workflows import upgrades
 from civex.workflows.schedule import parse_cron
 
 
+#: The plugin id of a step that is a program (`StepDef.run`), run through a
+#: `StepRunner` (`workflows.step_contract`) rather than a plugin.
+RUN_STEP_PLUGIN = "civex.step"
+
+
+class StepRun(BaseModel):
+    """A step that is a program speaking the step contract. Exactly one of
+    `script` (a file, relative to `_civex/`, run by uv: Python with
+    `civex_plugin_sdk.step`) or `image` (a container image, ideally pinned by
+    digest). An image with no `cmd` speaks the contract itself; with `cmd` it
+    is an existing program run once per record: `{in.<field>}` is that
+    record's file in a file field, `{out.<name>}` an output file, whose
+    extension `outputs` gives (`outputs: {audio: wav}`) and which is saved to
+    the record's field of that name, `{param.<name>}` a parameter, `{id}`
+    the record id."""
+
+    script: str | None = None
+    image: str | None = None
+    cmd: list[str] | None = None
+    params: dict = {}
+    outputs: dict[str, str] = {}
+    # Which file fields are staged for the step (default: all of them).
+    files: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> "StepRun":
+        if (self.script is None) == (self.image is None):
+            raise ValueError("a `run` step needs exactly one of `script` or `image`")
+        if self.cmd is not None and self.image is None:
+            raise ValueError("`cmd` goes with `image`")
+        if self.outputs and self.cmd is None:
+            raise ValueError("`outputs` goes with `cmd`")
+        return self
+
+
 class StepDef(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     id: str
-    plugin: str
+    plugin: str = RUN_STEP_PLUGIN
+    # Set: the step is a program (see StepRun), not a plugin.
+    run: StepRun | None = None
     config: dict = {}
     inputs: dict[str, str] = {}  # input_name → "step_id.output_name"
     # Wall-clock budget in seconds for this step's plugin run; overrides
@@ -28,6 +65,14 @@ class StepDef(BaseModel):
     # whether the executor dispatches this step at all. "if" is a Python
     # keyword, hence the alias.
     if_: str | None = Field(default=None, alias="if")
+
+    @model_validator(mode="after")
+    def _run_or_plugin(self) -> "StepDef":
+        if (self.run is not None) != (self.plugin == RUN_STEP_PLUGIN):
+            raise ValueError(
+                f"step '{self.id}': give either `plugin` or `run`, not both or neither"
+            )
+        return self
 
 
 class RecordEventTrigger(BaseModel):

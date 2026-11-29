@@ -13,7 +13,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from civex.config import Config, ConfigStore, FileConfigStore
 from civex.domain.accounts import Account
@@ -66,6 +66,10 @@ class Project:
     # attribute and count pushes (who sent them, how much) without reading its
     # own responses. A failure in it is logged and never fails the push.
     push_accepted: Callable[[PushAccepted], None] | None = None
+    # Runs the steps of a workflow that are programs (`workflows.step_contract.
+    # StepRunner`): a host that runs them elsewhere or under limits supplies
+    # one; None runs them on this machine (`workflows.step_runner`).
+    step_runner: Any = None
 
     @classmethod
     def local(cls, config: Config) -> Project:
