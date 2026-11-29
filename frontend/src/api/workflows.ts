@@ -190,7 +190,7 @@ export const workflowsApi = {
         content,
         record_ids: recordIds,
         sample,
-        scripts,
+        ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
       })
     const form = new FormData()
     form.append('content', content)
