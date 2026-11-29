@@ -4,11 +4,11 @@ import { workflowsApi } from '../api/workflows'
  * line reading `script: steps/clean.py` (quotes optional). */
 export function scriptPaths(yaml: string): string[] {
   const found: string[] = []
+  const re = /(?:^|[{,\s])script:\s*["']?([^\s"',}#]+)/g
   for (const line of yaml.split('\n')) {
-    const m = /^\s*(?:-\s+)?script:\s*["']?([^\s"'#]+)["']?\s*(?:#.*)?$/.exec(
-      line,
-    )
-    if (m && !found.includes(m[1])) found.push(m[1])
+    if (/^\s*#/.test(line)) continue
+    for (const m of line.matchAll(re))
+      if (!found.includes(m[1])) found.push(m[1])
   }
   return found
 }
@@ -22,7 +22,7 @@ export async function saveScripts(scripts: Record<string, string>) {
 /** Where a workflow's YAML says it runs: `runs_on: server`, else a device (the
  * default, as civex reads it). */
 export function runsOn(yaml: string): 'device' | 'server' {
-  const m = /^runs_on:\s*["']?(\w+)/m.exec(yaml)
+  const m = /(?:^|[{,])\s*runs_on:\s*["']?(\w+)/m.exec(yaml)
   return m?.[1] === 'server' ? 'server' : 'device'
 }
 

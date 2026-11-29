@@ -38,3 +38,16 @@ describe('where a workflow runs', () => {
     )
   })
 })
+
+describe('flow style', () => {
+  it('finds scripts inside braces', () => {
+    expect(
+      scriptPaths(
+        'steps:\n  - id: a\n    run: {script: steps/x.py}\n  - {id: b, run: {script: "steps/y.py", x: 1}}\n  # script: steps/no.py',
+      ),
+    ).toEqual(['steps/x.py', 'steps/y.py'])
+  })
+  it('reads a flow-style runs_on', () => {
+    expect(runsOn('{name: a, runs_on: server}')).toBe('server')
+  })
+})
