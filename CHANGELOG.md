@@ -13,7 +13,7 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   step scripts in the project's library: each save, switch on or off and delete
   is a library operation, nothing is written under `_civex`, and trying one
   runs built-in steps in process and program steps on the host's step runner (or
-  says there is none). Saving and trying need the `change_structure`
+  says there is none). Saving and trying need the `edit_workflows`
   permission. The workflow routes that run or test on a machine stay off, and
   the editor hides Publish and Sharing there.
 
