@@ -150,11 +150,11 @@ def test_response_may_only_name_records_it_was_given() -> None:
             parse_response(bad, req)
 
 
-def test_format_requires_exactly_one_kind() -> None:
+def test_format_requires_a_script_or_an_image() -> None:
     for bad in (
         {"id": "s"},
         {"id": "s", "plugin": "civex.set_fields@1", "run": {"script": "a.py"}},
-        {"id": "s", "run": {"script": "a.py", "image": "x"}},
+        {"id": "s", "run": {"script": "a.py", "image": "x", "cmd": ["x"]}},
         {"id": "s", "run": {"script": "a.py", "cmd": ["x"]}},
     ):
         with pytest.raises(ValueError):

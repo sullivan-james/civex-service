@@ -8,6 +8,16 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A script step can name the image it runs in.** `run: {script: steps/x.py,
+  image: python:3.12-slim@sha256:...}` is allowed (a step still needs a script,
+  an image, or both; `cmd` stays with an image alone). The image is in the step
+  a host receives. On this machine a script with an image runs in that image
+  when docker is found, with the image's own `python` (it must provide what the
+  script imports; add it with `setup:`), and runs under uv as before when not.
+  A host that runs steps in containers sets `Project.require_step_image`: saving
+  or trying a workflow whose script step has no `image` is then refused, naming
+  the step. The workflow templates carry a pinned image on their script steps.
+
 - **A host can make workflow runs itself.** A host that supplies
   `Project.hosted_runs` (`civex.workflows.host.HostedRuns`: `submit`,
   `list_runs`, `get_run`) and offers `hosted_runs` gets "Run workflow" on chosen

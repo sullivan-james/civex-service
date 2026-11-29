@@ -78,6 +78,11 @@ class Project:
     # a host sharing one cache store between projects keeps them apart: its
     # project id. None: the project's folder.
     cache_scope: str | None = None
+    # A host that runs steps in containers of its own sets this: a workflow
+    # whose `run.script` step names no `image` is then refused when saved or
+    # tried (`WorkflowService.check`), since the host has no environment to run
+    # the script in. False: a script runs under uv on this machine.
+    require_step_image: bool = False
 
     @classmethod
     def local(cls, config: Config) -> Project:

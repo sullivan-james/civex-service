@@ -202,7 +202,7 @@ triggers:
   record_updated: {schema: SCHEMA, fields: [FIELD]}
 steps:
   - id: clean
-    run: {script: steps/clean-text.py, params: {field: FIELD}}
+    run: {script: steps/clean-text.py, image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016, params: {field: FIELD}}
 """,
         """# /// script
 # dependencies = ["civex-plugin-sdk"]
@@ -227,7 +227,7 @@ triggers:
   record_created: {schema: SCHEMA}
 steps:
   - id: compute
-    run: {script: steps/compute-field.py}
+    run: {script: steps/compute-field.py, image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016}
 """,
         """# /// script
 # dependencies = ["civex-plugin-sdk"]
@@ -250,7 +250,7 @@ triggers:
   record_updated: {schema: SCHEMA}
 steps:
   - id: check
-    run: {script: steps/validate-rules.py}
+    run: {script: steps/validate-rules.py, image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016}
 """,
         """# /// script
 # dependencies = ["civex-plugin-sdk"]
@@ -277,7 +277,7 @@ triggers:
   record_created: {schema: SCHEMA}
 steps:
   - id: post
-    run: {script: steps/call-webhook.py, params: {url: "https://example.org/hook"}}
+    run: {script: steps/call-webhook.py, image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016, params: {url: "https://example.org/hook"}}
 """,
         """# /// script
 # dependencies = ["civex-plugin-sdk"]
@@ -307,7 +307,7 @@ triggers:
 batch: true
 steps:
   - id: summarise
-    run: {script: steps/nightly-export.py}
+    run: {script: steps/nightly-export.py, image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016}
 """,
         """# /// script
 # dependencies = ["civex-plugin-sdk"]
@@ -352,6 +352,7 @@ steps:
   - id: classify
     run:
       script: steps/classify-with-a-model.py
+      image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
       context: {location: encounter.location}
       lookup:
         model:
@@ -386,7 +387,7 @@ triggers:
   schedule: {cron: "0 6 * * *"}
 steps:
   - id: summarise
-    run: {script: steps/summarise-collection.py}
+    run: {script: steps/summarise-collection.py, image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016}
 """,
         """# /// script
 # dependencies = ["civex-plugin-sdk"]

@@ -51,6 +51,7 @@ class WorkflowService:
         plugins_provider: PluginsProvider,
         active_job_counter: ActiveJobCounter,
         lookup_checker: Callable[[str], str | None] | None = None,
+        require_step_image: bool = False,
     ) -> None:
         """`plugins_provider` is called per validation rather than held as a
         snapshot: a plugin edited (or added) since this service was built has
@@ -68,6 +69,9 @@ class WorkflowService:
         # Why a collection a step looks files up in can't be used by whoever is
         # saving (it isn't there, or they may not read it); None when fine.
         self._lookup_checker = lookup_checker
+        # The host runs script steps in a container image only (`Project.
+        # require_step_image`): a script step must name one.
+        self._require_step_image = require_step_image
 
     def list_defs(self) -> list[tuple[Path, WorkflowDef]]:
         """Every parseable workflow file as (path, parsed def). Files that
@@ -223,6 +227,23 @@ class WorkflowService:
                     )
         return errors
 
+    def image_errors(self, wf: WorkflowDef) -> list[ContractError]:
+        """The script steps with no `image`, where the host needs one."""
+        if not self._require_step_image:
+            return []
+        return [
+            ContractError(
+                step=step.id,
+                message=(
+                    f"Step '{step.id}' runs a script but names no image: add "
+                    "`image:` to its `run:` block, pinned with a digest (for "
+                    "example `image: python:3.12-slim@sha256:<64 hex digits>`)"
+                ),
+            )
+            for step in wf.steps
+            if step.run is not None and step.run.script and not step.run.image
+        ]
+
     def check(self, content: str) -> WorkflowDef:
         """Everything `validate` checks but the file name: what a workflow that
         isn't saved yet must pass before it is tried."""
@@ -235,6 +256,7 @@ class WorkflowService:
 
         errors = validate_workflow_contracts(wf, self._plugins_provider())
         errors += self.lookup_errors(wf)
+        errors += self.image_errors(wf)
 
         try:
             topological_sort(wf.steps, virtual_ids={INPUT_STEP_ID})

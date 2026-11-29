@@ -109,7 +109,7 @@ def _summary(
         steps.append(
             {
                 "id": s.id,
-                "kind": "image" if r.image else "script",
+                "kind": "script" if r.script else "image",
                 "image": r.image,
                 "script": r.script,
                 # The step's file as published with the workflow, so a host

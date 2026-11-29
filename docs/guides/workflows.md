@@ -106,7 +106,9 @@ wants; civex applies them (validation, history and triggers as for any write).
 ```yaml
 steps:
   - id: tidy
-    run: {script: steps/tidy.py}          # Python, run by uv, under _civex/
+    run:
+      script: steps/tidy.py               # Python, under _civex/
+      image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
   - id: lowrate
     run:
       image: ghcr.io/example/sox@sha256:...   # an existing program
@@ -114,6 +116,14 @@ steps:
       outputs: {low: wav}                 # saved to the record's `low` field
       params: {hz: 16000}
 ```
+
+A script may name the `image` it runs in, pinned by digest: the environment the
+script needs. Where steps run in containers (a host's runner, or this machine
+when docker is found) the script is run with that image's `python`, so the image
+must provide what it imports (`setup: [pip install civex-plugin-sdk]` adds the
+SDK). Without docker, a script runs under uv as it does with no image. A host
+that runs scripts only in containers may require the image: a script step
+without one is then refused when the workflow is saved or tried.
 
 In Python, `civex_plugin_sdk.step` hides the JSON:
 

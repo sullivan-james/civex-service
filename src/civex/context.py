@@ -762,6 +762,7 @@ def build_context(
         plugins_provider=_plugins_provider(config.civex_dir),
         active_job_counter=job_svc.count_active_for_workflow,
         lookup_checker=_lookup_checker(dataset_svc, may),
+        require_step_image=project.require_step_image,
     )
     plugin_svc = PluginService(
         config.civex_dir, workflows_provider=workflow_svc.list_defs

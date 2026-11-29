@@ -89,10 +89,12 @@ _PATH = re.compile(r"^[A-Za-z_][\w-]*\.[A-Za-z_][\w-]*$")
 
 
 class StepRun(BaseModel):
-    """A step that is a program speaking the step contract. Exactly one of
-    `script` (a file, relative to `_civex/`, run by uv: Python with
-    `civex_plugin_sdk.step`) or `image` (a container image, ideally pinned by
-    digest). An image with no `cmd` speaks the contract itself; with `cmd` it
+    """A step that is a program speaking the step contract: a `script` (a file,
+    relative to `_civex/`: Python with `civex_plugin_sdk.step`), an `image` (a
+    container image, ideally pinned by digest), or both. A script with an image
+    runs in that image (the environment it needs); where steps don't run in
+    containers the image is not used and the script runs under uv. An image
+    with no `script` and no `cmd` speaks the contract itself; with `cmd` it
     is an existing program run once per record: `{in.<field>}` is that
     record's file in a file field, `{out.<name>}` an output file, whose
     extension `outputs` gives (`outputs: {audio: wav}`) and which is saved to
@@ -143,10 +145,12 @@ class StepRun(BaseModel):
 
     @model_validator(mode="after")
     def _one_kind(self) -> "StepRun":
-        if (self.script is None) == (self.image is None):
-            raise ValueError("a `run` step needs exactly one of `script` or `image`")
-        if self.cmd is not None and self.image is None:
-            raise ValueError("`cmd` goes with `image`")
+        if self.script is None and self.image is None:
+            raise ValueError("a `run` step needs a `script`, an `image`, or both")
+        if self.cmd is not None and (self.image is None or self.script is not None):
+            raise ValueError(
+                "`cmd` goes with `image` and no `script` (a script is the program)"
+            )
         if self.outputs and self.cmd is None:
             raise ValueError("`outputs` goes with `cmd`")
         for name, path in self.context.items():
@@ -171,7 +175,7 @@ class StepRun(BaseModel):
                     "`group_by` must be `context.<name>` of a `context` entry"
                 )
         if self.setup and self.image is None:
-            raise ValueError("`setup` goes with `image` (a script has uv's own)")
+            raise ValueError("`setup` goes with `image`")
         return self
 
     def setup_hash(self) -> str | None:

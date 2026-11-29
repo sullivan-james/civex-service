@@ -144,12 +144,55 @@ class LocalStepRunner:
         self, spec: Any, request: dict[str, Any], work: Path, timeout: float
     ) -> dict[str, Any]:
         if spec.script is not None:
+            if spec.image is not None and self._can_use_containers():
+                return self._script_in_image(spec, request, work, timeout)
             return self._script(spec, request, work, timeout)
         if spec.cmd is not None:
             return self._cmd(spec, request, work, timeout)
         return self._image_contract(spec, request, work, timeout)
 
     # -- a script
+
+    def _can_use_containers(self) -> bool:
+        """Whether this machine runs steps in containers (docker is found): a
+        script that names an `image` then runs in it; without docker the image
+        is not used and the script runs under uv, as one with no image does."""
+        try:
+            self._docker()
+        except Exception:  # noqa: BLE001 - no docker here
+            return False
+        return True
+
+    def _script_in_image(self, spec, request, work, timeout) -> dict[str, Any]:
+        """A script step with an `image`: the same script, run with the image's
+        own `python`, the script's folder mounted read-only at /work/script. The
+        image supplies everything the script imports (add it with `setup:`)."""
+        scratch = Path(tempfile.mkdtemp(prefix="civex-step-"))
+        try:
+            path = self._script_path(spec, request, scratch)
+            request["context"]["root"] = "/work"
+            name = f"civex-step-{uuid.uuid4().hex}"
+            argv = [
+                *self._docker_argv(spec, request, work, name),
+                "--volume",
+                f"{path.parent}:/work/script:ro",
+                "--",
+                self._image(spec),
+                "python",
+                f"/work/script/{path.name}",
+            ]
+            out, err = _exec(
+                argv,
+                json.dumps(request),
+                timeout,
+                cwd=work,
+                env=None,
+                kill=self._killer(name),
+                label=spec.script,
+            )
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return _answer(out, err, spec.script)
 
     def _script(self, spec, request, work, timeout) -> dict[str, Any]:
         from civex.plugins import subprocess_runtime as sr
