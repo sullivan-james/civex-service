@@ -4163,6 +4163,31 @@ class WorkflowTrialManyResponse(BaseModel):
     )
 
 
+class HostedTrialResponse(BaseModel):
+    """A trial the host runs on its runner in place of running it here: asked
+    for with `POST /workflows/trials` (202), then polled with
+    `GET /workflows/trials/{id}` until `status` is completed, failed or cancelled."""
+
+    id: str = Field(description="The trial's id; empty when nothing was started.")
+    workflow: str
+    status: str = Field(description="pending, running, completed, failed or cancelled.")
+    error: str | None = Field(
+        default=None,
+        description="Why the trial as a whole failed (it took too long, no runner "
+        "was free); a step that fails is `ok: false` on its record instead.",
+    )
+    trials: list[TrialOnRecord] = Field(
+        default_factory=list,
+        description="One per record the host has an answer for, in the order "
+        "asked; on the first answer, the records it can't be tried on.",
+    )
+    sampled: bool = Field(
+        default=False,
+        description="On the first answer: the records were picked here, the most "
+        "recently changed of the kind it runs on.",
+    )
+
+
 class FieldIndexResponse(BaseModel):
     """A field's index in this computer's database."""
 

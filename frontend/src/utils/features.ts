@@ -58,6 +58,12 @@ export function workflowsInLibrary(features: FeatureSet): boolean {
   return features.has('workflow_library') && !features.has('local_workflows')
 }
 
+/** Whether Try runs on the host (its runner) rather than on this machine: the
+ * host makes the runs and there is no local workflow runner. */
+export function triesOnHost(features: FeatureSet): boolean {
+  return features.has('hosted_runs') && !features.has('local_workflows')
+}
+
 /** One feature on a server: a settings section is off whenever the `settings`
  * umbrella is (`domain/features.py` `enabled`, the same rule). */
 export function featureOn(features: FeatureSet, feature: Feature): boolean {

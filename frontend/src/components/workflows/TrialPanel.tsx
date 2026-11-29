@@ -12,6 +12,8 @@ import type { PluginInfo } from '../../api/plugins'
 import { ApiError } from '../../api/client'
 import { useWorkflowPreview } from '../../hooks/useWorkflows'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
+import { useFeatures, useFeaturesSettled } from '../../hooks/useFeatures'
+import { triesOnHost } from '../../utils/features'
 import { useSchemas } from '../../hooks/useSchemas'
 import { displayLabel } from '../../utils/naming'
 import {
@@ -380,6 +382,9 @@ export function TrialPanel({
 }: Props) {
   const [chosen, setChosen] = useState<string[] | null>(null)
   const [files, setFiles] = useState<Record<string, File[]>>({})
+  const onHost = triesOnHost(useFeatures())
+  // Where it runs (here or on the host) is known only once the server has said.
+  const knowsWhere = useFeaturesSettled()
   const { data: schemas = [] } = useSchemas()
   const kind = schemas.find((s) => s.name === schema)
   const label = kind ? displayLabel(kind.name, kind.label) : schema
@@ -396,6 +401,7 @@ export function TrialPanel({
   // Only what is on screen is tried: `ready` describes it, not the YAML of a
   // moment ago that the pause is still holding.
   const enabled =
+    knowsWhere &&
     !!schema &&
     ready &&
     asked === content &&
@@ -408,6 +414,7 @@ export function TrialPanel({
     files,
     enabled,
     JSON.parse(askedScripts),
+    onHost,
   )
   const changed = useChangedSince(preview.data)
   const invalid =
