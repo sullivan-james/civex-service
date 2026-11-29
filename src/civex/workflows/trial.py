@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from civex.domain.dtos import ErrorEnvelope, RecordDTO
 from civex.domain.exceptions import NotFoundError, ValidationError
+from civex.domain.features import LOCAL_WORKFLOWS
 from civex.domain.file_refs import without_file_locations
 
 if TYPE_CHECKING:
@@ -137,7 +138,11 @@ def try_workflow(
                 workflow_name=wf.name,
                 # A server workflow tried here runs its built-in steps; its
                 # program steps wait for a host's runner (see `runner_for`).
-                place=wf.runs_on,
+                # (a host that runs nothing on its own machine never falls
+                # back to it, whatever `runs_on` says).
+                place=wf.runs_on
+                if LOCAL_WORKFLOWS in ctx.project.features
+                else "server",
                 script_overrides=dict(scripts or {}),
             )
             try:

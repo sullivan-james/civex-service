@@ -29,3 +29,20 @@ describe('offered', () => {
     expect(offered(withUmbrella, { feature: 'settings_retention' })).toBe(false)
   })
 })
+
+describe('workflows kept in the library', () => {
+  it('shows workflows on a machine or a host, and says which', async () => {
+    const { featureOn, workflowsInLibrary } = await import('./features')
+    const machine = new Set(['local_workflows'])
+    const host = new Set(['workflow_library'])
+    expect(
+      featureOn(machine, 'workflows') && featureOn(host, 'workflows'),
+    ).toBe(true)
+    expect(featureOn(new Set(['accounts']), 'workflows')).toBe(false)
+    expect(workflowsInLibrary(host)).toBe(true)
+    expect(workflowsInLibrary(machine)).toBe(false)
+    expect(
+      workflowsInLibrary(new Set(['workflow_library', 'local_workflows'])),
+    ).toBe(false)
+  })
+})

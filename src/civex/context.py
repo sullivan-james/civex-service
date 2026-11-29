@@ -719,7 +719,18 @@ def build_context(
     analytics_svc = AnalyticsService(
         record_repo, job_repo, audit_repo, ai_usage_svc, schema_svc, dataset_svc
     )
-    workflow_svc = WorkflowService(
+    from civex.domain.features import workflows_in_library
+
+    # A host with no project folder keeps workflows in the library, never in
+    # `_civex/` (`domain/features.WORKFLOW_LIBRARY`).
+    in_library = workflows_in_library(project.features)
+    if in_library:
+        from civex.services.library_workflow_service import LibraryWorkflowService
+
+        workflow_cls: type[WorkflowService] = LibraryWorkflowService
+    else:
+        workflow_cls = WorkflowService
+    workflow_svc = workflow_cls(
         config.civex_dir,
         plugins_provider=_plugins_provider(config.civex_dir),
         active_job_counter=job_svc.count_active_for_workflow,
@@ -914,6 +925,9 @@ def build_context(
         transport=lambda: _sync().transport(),
         author=lambda: project.actor,
     )
+
+    if in_library:
+        workflow_svc.library = library_svc  # type: ignore[attr-defined]
 
     ctx: AppContext = AppContext(
         schema_svc=schema_svc,

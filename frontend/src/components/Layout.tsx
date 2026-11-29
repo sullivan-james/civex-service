@@ -157,7 +157,7 @@ const navGroups: NavGroupDef[] = [
         to: '/workflows',
         label: 'Workflows',
         icon: Workflow,
-        feature: 'local_workflows',
+        feature: 'workflows',
       },
       {
         to: '/runs',

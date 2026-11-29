@@ -15,6 +15,7 @@ from __future__ import annotations
 VOLUMES = "volumes"
 STORE_ADMIN = "store_admin"
 LOCAL_WORKFLOWS = "local_workflows"
+WORKFLOW_LIBRARY = "workflow_library"
 PLUGIN_EDITOR = "plugin_editor"
 TERMINAL = "terminal"
 DB_ADMIN = "db_admin"
@@ -46,6 +47,8 @@ FEATURES: dict[str, str] = {
     VOLUMES: "storage drives, where files are kept, moving and cleaning them up",
     STORE_ADMIN: "choosing where the project's files are kept: drives or a bucket",
     LOCAL_WORKFLOWS: "workflows and runs on this machine",
+    WORKFLOW_LIBRARY: "writing workflows and their scripts in the project's library "
+    "(a host with no project folder)",
     PLUGIN_EDITOR: "editing plugins on this machine",
     TERMINAL: "a terminal on this machine",
     DB_ADMIN: "the project's database: moving it, migrating it, Docker",
@@ -112,6 +115,13 @@ LOCAL_FEATURES: frozenset[str] = frozenset(
     }
     | SETTINGS_FEATURES
 )
+
+
+def workflows_in_library(features: frozenset[str] | set[str]) -> bool:
+    """Whether workflows are kept in the project's library rather than in
+    `_civex/workflows` on this machine: a host that offers `WORKFLOW_LIBRARY` and
+    not `LOCAL_WORKFLOWS` (a machine's files win where both are on)."""
+    return WORKFLOW_LIBRARY in features and LOCAL_WORKFLOWS not in features
 
 
 def lacks(features: frozenset[str] | set[str], feature: str) -> str | None:

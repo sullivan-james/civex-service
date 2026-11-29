@@ -32,6 +32,8 @@ import { WorkflowSharing } from '../components/workflows/WorkflowSharing'
 import { WorkflowSummary } from '../components/workflows/WorkflowSummary'
 import { TrialPanel } from '../components/workflows/TrialPanel'
 import { Slot } from '../components/host/Slot'
+import { useFeatures } from '../hooks/useFeatures'
+import { workflowsInLibrary } from '../utils/features'
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -49,7 +51,8 @@ export default function WorkflowPage() {
   const [tab, setTab] = useTabParam<TabId>(TABS, 'overview')
   const { data: local, isLoading, error } = useWorkflows()
   const { data: status } = useRemoteStatus()
-  const sharing = !!status && (status.serving || !!status.remote)
+  const inLibrary = workflowsInLibrary(useFeatures())
+  const sharing = !inLibrary && !!status && (status.serving || !!status.remote)
   const { data: library = [] } = useLibrary()
   const { data: plugins = [] } = usePlugins()
   const deleteWf = useDeleteWorkflow()
@@ -159,7 +162,12 @@ export default function WorkflowPage() {
       }
       secondaryActions={secondary}
     >
-      <TabNav label="Workflow" tabs={[...TABS]} value={tab} onChange={setTab} />
+      <TabNav
+        label="Workflow"
+        tabs={TABS.filter((t) => !inLibrary || t.id !== 'sharing')}
+        value={tab}
+        onChange={setTab}
+      />
       <TabPanel id="overview" value={tab}>
         {row.local ? (
           <WorkflowSummary stem={stem} plugins={plugins} />
