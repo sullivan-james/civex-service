@@ -8,6 +8,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Program steps can name the files they read, set up their image, keep a
+  cache and cap their disk.** `files:` lists the file fields a step is given,
+  `setup:` lines are built once on the image and found again by a hash of the
+  lines and the image, `cache:` directories are kept per lockfile hash, and
+  `needs.resources.scratch` fails a run that uses more disk than it said.
+
 - **A host can run workflows for a project, and read their runs.**
   `workflows.run.run_pending(project, workflows=..., place=...)` drains a
   project's waiting runs with the project's actor and permissions, needing
