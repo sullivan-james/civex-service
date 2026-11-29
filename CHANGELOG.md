@@ -8,6 +8,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **The workflow editor completes names and shows what a step is given.** In
+  the YAML, `record_schema`, trigger `schema`, `lookup` `from`/`schema`/`file`
+  and `where` keys, `context` values (`kind.field`), `group_by` and `{context.}`,
+  `{param.}`, `{out.}` and `{in.}` placeholders complete from the project's
+  collections, kinds and fields. Trying a workflow shows, for a program step,
+  the `context` values and `lookup` files each record is given, and why a record
+  is left out.
+
 - **Getting changes shows how much has arrived.** A pull or a copy of a project
   says how many changes and how many bytes have come, in the app and on the
   command line (`civex sync now` and `civex sync fetch` draw a bar, a moving
