@@ -341,6 +341,7 @@ def _run_program_step(
         params=resolve_from_fields(spec.params, ctx),
         inputs=inputs,
         network=wf.needs.network,
+        resources=wf.needs.resources.model_dump(exclude_none=True),
         timeout=timeout,
         scratch_bytes=(
             size_bytes(wf.needs.resources.scratch)

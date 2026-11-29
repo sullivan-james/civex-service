@@ -85,11 +85,38 @@ class LocalLibraryRepository:
                 out.append(f"{row.name} v{row.version}")
         return out
 
-    def add(self, item: LibraryItemDTO) -> tuple[LibraryItemDTO, bool]:
+    def newest_sha(self, kind: str, name: str) -> str | None:
+        row = (
+            self._s.query(LibraryItem.sha256)
+            .filter_by(kind=kind, name=name)
+            .order_by(LibraryItem.version.desc())
+            .first()
+        )
+        return row[0] if row else None
+
+    def add(
+        self, item: LibraryItemDTO, latest: bool = False
+    ) -> tuple[LibraryItemDTO, bool]:
         """Store a published version. Text that is already one of its versions
         is answered with that version (False: nothing new); new text is the
-        next version (True)."""
-        same = self.version_of(item.kind, item.name, item.sha256)
+        next version (True). With `latest` (a save in the editor) a text that
+        matches only an older version is still a new version, so what was saved
+        last is what is served; only the newest being the same is nothing new."""
+        if latest:
+            same = (
+                self.version_of(item.kind, item.name, item.sha256)
+                if self.newest_sha(item.kind, item.name) == item.sha256
+                else None
+            )
+            if same is not None:
+                newest_row = (
+                    self._s.query(func.max(LibraryItem.version))
+                    .filter_by(kind=item.kind, name=item.name)
+                    .scalar()
+                )
+                same = newest_row
+        else:
+            same = self.version_of(item.kind, item.name, item.sha256)
         version = same
         if version is None:
             newest = (
@@ -122,6 +149,32 @@ class LocalLibraryRepository:
         assert found is not None
         found.content = None
         return found, same is None
+
+    def prune(self, kind: str, name: str, keep: int, protected: set[int]) -> int:
+        """Drop the oldest versions of one item beyond the newest `keep`, except
+        those in `protected` (a version a workflow is pinned to)."""
+        rows = (
+            self._s.query(LibraryItem.id, LibraryItem.version)
+            .filter_by(kind=kind, name=name)
+            .order_by(LibraryItem.version.desc())
+            .all()
+        )
+        old = [i for i, v in rows[keep:] if v not in protected]
+        if old:
+            self._s.query(LibraryItem).filter(LibraryItem.id.in_(old)).delete(
+                synchronize_session=False
+            )
+            self._s.flush()
+        return len(old)
+
+    def pinned_scripts(self, path: str) -> set[int]:
+        """The versions of script `path` that some workflow version pins."""
+        key = f"script:{path}"
+        return {
+            int(row.pins[key])
+            for row in self._rows(kind=WORKFLOW)
+            if key in (row.pins or {})
+        }
 
     def remove(self, kind: str, name: str, version: int | None = None) -> int:
         """Remove one version, or every version. How many went."""

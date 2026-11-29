@@ -23,7 +23,7 @@ from civex.domain.naming import safe_filename
 from civex.domain.query import RecordQuery
 from civex.domain.sync import SyncError
 from civex.domain.tables import TableSpec
-from civex.server.deps import get_ctx, requires
+from civex.server.deps import current_project, get_ctx, requires
 from civex.server.downloads import new_temp_dir, serve, temp_paths
 from civex.server.models import (
     FileExportRequest,
@@ -92,6 +92,13 @@ router = APIRouter(
 PROGRESS_HEADER = "X-Civex-Progress"
 
 
+def _progress_owner(request: Request) -> str:
+    """Whose progress this is: the project and the person asking, so an id
+    chosen by one caller can't be read or stopped by another."""
+    project = current_project(request)
+    return f"{project.config.project_root}|{project.cache_scope or ''}|{project.actor}"
+
+
 def report_progress(request: Request):
     """Report how far this request has got, if the client asked to be told: it
     tags the request with `X-Civex-Progress: <id>` and polls
@@ -101,33 +108,35 @@ def report_progress(request: Request):
     if not progress_registry.valid(progress_id):
         yield None
         return
-    progress = progress_registry.start(progress_id or "")
+    progress = progress_registry.start(progress_id or "", _progress_owner(request))
     try:
         yield progress
     except BaseException as e:
-        progress.finish(str(e) or type(e).__name__)
+        # What a client is told: that it failed, not the text of the error
+        # (which can name files, paths or other people's records).
+        progress.finish(f"failed ({type(e).__name__})")
         raise
     else:
         progress.finish()
 
 
 @router.get("/progress/{progress_id}")
-def get_progress(progress_id: str):
+def get_progress(progress_id: str, request: Request):
     """How far a request tagged with this id has got: the stage it is in, how many
     steps it has done of how many (0 when that isn't known yet), and whether it has
     finished. 404 until the request has begun, and again a little after it ends."""
-    state = progress_registry.get(progress_id)
+    state = progress_registry.get(progress_id, _progress_owner(request))
     if state is None:
         raise HTTPException(404, detail="Nothing is reporting under that id.")
     return state
 
 
 @router.post("/progress/{progress_id}/cancel", status_code=204)
-def cancel_progress(progress_id: str):
+def cancel_progress(progress_id: str, request: Request):
     """Ask the request tagged with this id to stop. Work done a chunk at a time
     (a bulk edit) stops before its next chunk and keeps what it has done; other
     work carries on to its end. 404 when nothing is reporting under the id."""
-    if not progress_registry.cancel(progress_id):
+    if not progress_registry.cancel(progress_id, _progress_owner(request)):
         raise HTTPException(404, detail="Nothing is reporting under that id.")
 
 

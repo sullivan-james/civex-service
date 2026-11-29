@@ -46,6 +46,8 @@ export interface WorkflowDetail extends Workflow {
   content: string
   step_list: WorkflowStep[]
   triggers: Record<string, WorkflowTrigger> | null
+  /** On a host: the library version this is, sent back as `base_version`. */
+  version?: number | null
 }
 
 export interface StepExecution {
@@ -152,9 +154,10 @@ export const workflowsApi = {
   list: () => api.get<Workflow[]>('/workflows'),
   get: (stem: string) =>
     api.get<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`),
-  save: (stem: string, content: string) =>
+  save: (stem: string, content: string, baseVersion?: number | null) =>
     api.put<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`, {
       content,
+      base_version: baseVersion ?? null,
     }),
   delete: (stem: string, force = false) =>
     api.delete<void>(

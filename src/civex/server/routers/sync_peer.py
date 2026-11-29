@@ -47,7 +47,13 @@ from civex.domain.exceptions import (
     ValidationError,
     VolumeUnavailableError,
 )
-from civex.domain.library import MAX_BUNDLE, MAX_BYTES, LibraryItemDTO
+from civex.domain.library import (
+    MAX_BUNDLE,
+    MAX_BYTES,
+    SCRIPT,
+    WORKFLOW,
+    LibraryItemDTO,
+)
 from civex.domain.sync import (
     SNAPSHOT_PAGE_MAX,
     DIRECT_FILES,
@@ -1169,6 +1175,49 @@ def library_item(
     ).to_dict()
 
 
+_CODE_KINDS = (WORKFLOW, SCRIPT)
+
+
+def _require_edit_workflows(call: Peer) -> None:
+    """On a host that keeps workflows in its library (`WORKFLOW_LIBRARY`), what
+    a device publishes or withdraws changes what the host runs: the person the
+    device acts for needs `EDIT_WORKFLOWS`, as saving in the editor does."""
+    from civex.domain.features import workflows_in_library
+    from civex.domain.permissions import EDIT_WORKFLOWS
+
+    if workflows_in_library(call.ctx.project.features):
+        call.ctx.project.permissions.require(EDIT_WORKFLOWS)
+
+
+def _hosted_library_items(
+    call: Peer, items: list[LibraryItemDTO]
+) -> list[LibraryItemDTO]:
+    """On such a host: refuse workflows and scripts without `EDIT_WORKFLOWS`,
+    and store a published workflow switched off, for a person there to turn on."""
+    from civex.domain.features import workflows_in_library
+    from civex.workflows.definition import set_enabled_text
+
+    if not any(i.kind in _CODE_KINDS for i in items):
+        return items
+    _require_edit_workflows(call)
+    if not workflows_in_library(call.ctx.project.features):
+        return items
+    out = []
+    for i in items:
+        if i.kind == WORKFLOW and isinstance(i.content, str):
+            try:
+                off = LibraryItemDTO.of(
+                    WORKFLOW, i.name, set_enabled_text(i.content, False)
+                )
+            except Exception:
+                out.append(i)  # the library says why it can't be read
+                continue
+            out.append(off)
+        else:
+            out.append(i)
+    return out
+
+
 @router.post("/library", response_model=LibraryPublishResponse)
 def publish(body: LibraryPublishRequest, call: Peer = Depends(peer)):
     """Publish to the library. Refused (403) unless the admin allowed this
@@ -1187,6 +1236,7 @@ def publish(body: LibraryPublishRequest, call: Peer = Depends(peer)):
         )
         for i in body.items
     ]
+    items = _hosted_library_items(call, items)
     result = _library_call(lambda: call.ctx.library_svc.accept(call.who, items))
     return LibraryPublishResponse(**result.to_dict())
 
@@ -1205,6 +1255,8 @@ def unpublish(
     call: Peer = Depends(peer),
 ):
     """Take something out of the library. Copies already installed stay."""
+    if kind in _CODE_KINDS:
+        _require_edit_workflows(call)
     _library_call(
         lambda: call.ctx.library_svc.withdraw(call.who, kind, name, version, force)
     )

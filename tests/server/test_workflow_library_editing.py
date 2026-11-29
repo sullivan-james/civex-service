@@ -210,7 +210,9 @@ def test_saving_and_trying_need_edit_workflows_and_reading_does_not(
     editor = _app_client(project_dir, HOST, Permissions.of(p.READ, p.EDIT_WORKFLOWS))
     assert editor.put("/api/workflows/cs", json={"content": _WF}).status_code == 200
     assert (
-        editor.put("/api/workflows/scripts/a.py", json={"content": ""}).status_code
+        editor.put(
+            "/api/workflows/scripts/steps/a.py", json={"content": ""}
+        ).status_code
         == 200
     )
     # ...and a project in a folder (everything) has it.
