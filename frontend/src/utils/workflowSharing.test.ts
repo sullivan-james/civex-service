@@ -32,8 +32,6 @@ const shared = (
   version: 3,
   title: `Title of ${name}`,
   description: null,
-  provides: null,
-  needs: [],
   pins: {},
   triggers: ['record_created on encounter'],
   published_by: 'laptop',
@@ -41,7 +39,6 @@ const shared = (
   history: [],
   here: 'absent',
   local_version: null,
-  missing: [],
   content: null,
   ...over,
 })
@@ -54,7 +51,6 @@ describe('workflow sharing', () => {
       shared('behind', { here: 'older', local_version: 1 }),
       shared('edited', { here: 'different' }),
       shared('theirs'),
-      { ...shared('a_plugin'), kind: 'plugin' },
     ],
   )
   const by = Object.fromEntries(rows.map((r) => [r.stem, r]))

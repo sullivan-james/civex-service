@@ -46,16 +46,6 @@ plugins:
         - docs/_gen/cli_reference.py
   - neoteroi.mkdocsoad:
       use_pymdownx: true
-  - mkdocstrings:
-      handlers:
-        python:
-          paths: [civex-plugin-sdk/src]
-          options:
-            docstring_style: google
-            show_source: false
-            show_root_heading: true
-            members_order: source
-            filters: ["!^_"]
 
 # Block scalar — every line is a literal gitignore-style pattern. Do not add
 # trailing `#` comments here; they become part of the pattern and match nothing.
@@ -124,11 +114,6 @@ nav:
           - Syncing between machines: guides/sync.md
           - PostgreSQL: guides/postgresql.md
           - Logging & telemetry: guides/logging-and-telemetry.md
-  - Extending:
-      - Writing a plugin: extending/writing-a-plugin.md
-      - Container plugins: extending/container-plugins.md
-      - Wire protocol: extending/wire-protocol.md
-      - SDK reference: extending/sdk-reference.md
   - Reference:
       - HTTP API: reference/http-api.md
       - CLI:
@@ -144,7 +129,6 @@ nav:
           - civex files: reference/cli/files.md
           - civex history: reference/cli/history.md
           - civex logs: reference/cli/logs.md
-          - civex plugin: reference/cli/plugin.md
           - civex policy: reference/cli/policy.md
           - civex record: reference/cli/record.md
           - civex retention: reference/cli/retention.md

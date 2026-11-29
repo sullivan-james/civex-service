@@ -5,18 +5,20 @@ import logging
 import shutil
 import time
 from collections import deque
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
 
 from civex.domain.dtos import ErrorEnvelope, StepExecution
 from civex.domain.exceptions import (
     JobCancelled,
-    PluginExecutionError,
-    PluginContractError,
-    PluginTimeoutError,
+    StepExecutionError,
+    StepContractError,
+    StepTimeoutError,
 )
 from civex.workflows.workflow_context import StepResult, WorkflowContext
-from civex.plugins.registry import PluginRegistration
+from civex.workflows.builtins import run_builtin
+from civex.workflows.builtins.base import BuiltinStep
 from civex.workflows.run_folder import new_run_dir
 from civex.workflows.conditions import (
     SKIPPED_OUTPUTS,
@@ -203,15 +205,13 @@ def _assert_json_safe_outputs(
     try:
         json.dumps(outputs)
     except TypeError as e:
-        raise PluginContractError(
+        raise StepContractError(
             f"step '{step_id}' ({plugin_id}) returned outputs that aren't "
             f"JSON-serializable: {e}"
         ) from e
 
 
-def _validate_contracts(
-    wf: WorkflowDef, plugins: dict[str, PluginRegistration]
-) -> None:
+def _validate_contracts(wf: WorkflowDef, plugins: Mapping[str, BuiltinStep]) -> None:
     """Re-check the workflow against its plugins' declared contracts before
     running a single step (CIVEX-142).
 
@@ -240,7 +240,7 @@ def _take_duplicates(ctx: Any) -> list[dict[str, Any]]:
 def run(
     wf: WorkflowDef,
     ctx: WorkflowContext,
-    plugins: dict[str, PluginRegistration],
+    plugins: Mapping[str, BuiltinStep],
     initial_outputs: dict[str, dict[str, Any]] | None = None,
     default_timeout_seconds: float = 60.0,
     should_stop: Callable[[], bool] | None = None,
@@ -307,7 +307,7 @@ def runner_for(ctx: WorkflowContext) -> Any:
     the project's `step_runner`, else this machine's."""
     runner = ctx.step_runner or getattr(ctx._app_ctx.project, "step_runner", None)
     if runner is None and ctx.place == "server":
-        raise PluginExecutionError(
+        raise StepExecutionError(
             "This host supplied no step runner, so program steps can't run here "
             "(to try the workflow on this device, change `runs_on` to device)."
         )
@@ -386,8 +386,8 @@ def _run_program_step(
 
 def _out_of_time(
     step: StepDef, budget: int, step_executions: list[dict[str, Any]]
-) -> PluginTimeoutError:
-    e = PluginTimeoutError(
+) -> StepTimeoutError:
+    e = StepTimeoutError(
         f"The workflow used its {budget} s time budget before step '{step.id}'."
     )
     e.envelope = ErrorEnvelope.from_exception(e, step=step.id)  # type: ignore[attr-defined]
@@ -545,7 +545,7 @@ def _run_segment(
         )
         if failed:
             err = str((r or {}).get("error") or "the step failed")
-            exc = PluginExecutionError(f"step '{step.id}': {err}")
+            exc = StepExecutionError(f"step '{step.id}': {err}")
             exc.envelope = ErrorEnvelope.from_exception(exc, step=step.id)  # type: ignore[attr-defined]
             log.error("  [%s] ✗ %s", step.id, err)
             outputs = _failed_outputs(exc, lines)
@@ -596,7 +596,7 @@ def _run_segment(
 def _run(
     wf: WorkflowDef,
     ctx: WorkflowContext,
-    plugins: dict[str, PluginRegistration],
+    plugins: Mapping[str, BuiltinStep],
     initial_outputs: dict[str, dict[str, Any]] | None,
     default_timeout_seconds: float,
     should_stop: Callable[[], bool] | None,
@@ -715,7 +715,7 @@ def _run(
                 spec.name == RUN_CHOICE_INPUT for spec in registration.inputs or []
             ):
                 inputs[RUN_CHOICE_INPUT] = chosen
-            result = registration.invoke(inputs, config, ctx, timeout)
+            result = StepResult(outputs=run_builtin(registration, inputs, config, ctx))
             refused = _take_duplicates(ctx)
             if refused:
                 # A step that skips a row a uniqueness policy refused and
@@ -739,7 +739,7 @@ def _run(
             if (
                 step.run is not None
                 and step.run.continue_on_error
-                and isinstance(e, PluginExecutionError)
+                and isinstance(e, StepExecutionError)
             ):
                 # `continue-on-error`: reported as failed, the run goes on.
                 step_outputs[step.id] = _failed_outputs(e)

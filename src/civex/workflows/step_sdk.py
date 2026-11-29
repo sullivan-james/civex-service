@@ -1,21 +1,12 @@
-"""The step SDK as a folder of files a host can put in a sandbox.
+"""The `civex` step command as a folder of files a host can put in a sandbox.
 
-`civex_plugin_sdk.step` is standard library only, so a script step runs in a
-bare Python image once this folder is on its `PYTHONPATH`. `sdk_files()` gives
-the files of that folder: a package `civex_plugin_sdk` that holds just the step
-module (the plugin classes, which need pydantic, are not part of it).
+`sdk_files()` gives the files of that folder: the `civex` command (`bin/civex`,
+which goes on the step's `PATH`; `workflows.step_cli`).
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-
-#: The folder name a host stages `sdk_files()` under; on `PYTHONPATH` it makes
-#: `from civex_plugin_sdk.step import step` work.
-SDK_FOLDER = "civex_plugin_sdk"
-
-_INIT = '"""civex step SDK (the standard-library part: `civex_plugin_sdk.step`)."""\n'
-
 
 #: Where the `civex` step command is in the staged folder, to put on `PATH`
 #: (`bin` is its folder). A host marks it executable (a tar from a host that
@@ -36,14 +27,6 @@ def cli_source(python: str | None = None) -> bytes:
 
 
 def sdk_files() -> dict[str, bytes]:
-    """`{path: bytes}` of the SDK's step module as a package, paths relative to
-    the folder that goes on `PYTHONPATH` (`civex_plugin_sdk/step.py`, ...), and
-    the `civex` step command (`bin/civex`, which goes on `PATH`)."""
-    import civex_plugin_sdk.step as step_module
-
-    source = Path(step_module.__file__ or "").read_bytes()
-    return {
-        f"{SDK_FOLDER}/__init__.py": _INIT.encode(),
-        f"{SDK_FOLDER}/step.py": source,
-        CLI_PATH: cli_source(),
-    }
+    """`{path: bytes}` of the folder a step's sandbox gets: the `civex` step
+    command (`bin/civex`, which goes on `PATH`)."""
+    return {CLI_PATH: cli_source()}

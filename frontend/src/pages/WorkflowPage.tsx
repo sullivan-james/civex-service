@@ -199,7 +199,7 @@ export default function WorkflowPage() {
         )}
       </TabPanel>
       <TabPanel id="sharing" value={tab}>
-        <WorkflowSharing row={row} sharing={sharing} library={library} />
+        <WorkflowSharing row={row} sharing={sharing} />
       </TabPanel>
 
       {running && row.local && (

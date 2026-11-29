@@ -34,7 +34,6 @@ from civex.server.routers import (
     files,
     jobs,
     legal,
-    plugins,
     steps,
     record_files,
     notes,
@@ -169,7 +168,7 @@ _OPENAPI_TAGS = [
     {
         "name": "workflows",
         "description": (
-            "Author and manage YAML workflow definitions: chains of plugin "
+            "Author and manage YAML workflow definitions: chains of "
             "steps, triggered automatically on record create/update or run "
             "manually, that read and write record fields."
         ),
@@ -199,14 +198,6 @@ _OPENAPI_TAGS = [
     {
         "name": "steps",
         "description": "The built-in steps a workflow can use, with their declared inputs, outputs and settings.",
-    },
-    {
-        "name": "plugins",
-        "description": (
-            "Discover the built-in and project-defined plugins available to "
-            "use as workflow steps, along with their declared inputs and "
-            "outputs. Also handles uploading container-tier (Tier 2) plugins."
-        ),
     },
     {
         "name": "ai",
@@ -252,7 +243,7 @@ _OPENAPI_TAGS = [
         "description": (
             "A project's data as one file another civex can read: schemas, "
             "collections, records (ids kept), the files they cite (optional) "
-            "and the project's workflows and plugins. Export one, say what "
+            "and the project's workflows. Export one, say what "
             "one holds, or read one into this project."
         ),
     },
@@ -297,7 +288,7 @@ _OPENAPI_TAGS = [
         "name": "settings",
         "description": (
             "Per-project UI preferences, such as whether the Advanced "
-            "navigation section (terminal, YAML editing, plugin editors) "
+            "navigation section (terminal, YAML editing) "
             "is shown by default."
         ),
     },
@@ -390,9 +381,6 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         sync_jobs.shutdown()
         history_jobs.shutdown()
         index_jobs.shutdown()
-        from civex.plugins.workers import POOL
-
-        POOL.close()  # the plugin processes kept warm between runs
 
 
 def _base_app(**kwargs) -> FastAPI:
@@ -446,7 +434,6 @@ def api_routers(
         (schemas.router, None),
         (datasets.router, None),
         (bundle.router, None),
-        (plugins.router, features_.PLUGIN_EDITOR),
         (
             steps.router,
             (

@@ -17,8 +17,7 @@ export const ACT_TOOL_NAMES = new Set([
   'delete_collection',
 ])
 
-export const isSaveToolName = (name: string) =>
-  name === 'save_workflow' || name === 'save_plugin'
+export const isSaveToolName = (name: string) => name === 'save_workflow'
 
 interface ActRequest {
   method: string
@@ -80,10 +79,6 @@ export async function applyProposal(
       content: parsed?.content,
     })
     return { outcome: 'approved', outcomeLabel: `${stem}.yaml` }
-  }
-  if (entry.name === 'save_plugin') {
-    await apiSend('/api/plugins', 'POST', { name: stem, code: parsed?.code })
-    return { outcome: 'approved', outcomeLabel: `${stem}.py` }
   }
   if (parsed?.request) {
     await apiSend(

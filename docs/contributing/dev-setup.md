@@ -38,11 +38,11 @@ Use `http://localhost:5173` (the Vite dev server) while iterating on the fronten
 ## Makefile targets
 
 ```bash
-make lint          # ruff check --fix src/ civex-plugin-sdk/src/
-make lint-check    # ruff check src/ civex-plugin-sdk/src/ (what CI runs)
+make lint          # ruff check --fix src/
+make lint-check    # ruff check src/ (what CI runs)
 make format        # ruff format src/
 make format-check  # ruff format --check src/ (what CI runs)
-make typecheck     # mypy src/civex civex-plugin-sdk/src/civex_plugin_sdk
+make typecheck     # mypy src/civex
 make test          # uv run pytest tests/ -q -n auto --cov=civex --cov-report=term-missing
 make test-fast     # the same suite without coverage
 make secrets       # gitleaks git --redact -v (requires the gitleaks binary, see above)

@@ -1,6 +1,6 @@
 """ChatProvider ABC + the provider-agnostic event types stream_round() yields.
 
-Mirrors plugins/registry.get_plugin() and sync/transport.get_transport():
+Mirrors sync/transport.get_transport():
 a plain-class-plus-factory, not a Protocol -- lets AnthropicProvider/
 OpenAIProvider share state (self.ai_cfg) and any future helper logic on the
 base class.

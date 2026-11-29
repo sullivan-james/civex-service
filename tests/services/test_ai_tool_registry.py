@@ -20,7 +20,6 @@ def _tool_ctx(ctx: AppContext) -> AiToolContext:
         record_svc=ctx.record_svc,
         job_svc=ctx.job_svc,
         workflow_svc=ctx.workflow_svc,
-        plugin_svc=ctx.plugin_svc,
         _app_ctx=ctx,
     )
 
@@ -37,7 +36,7 @@ def test_all_tools_declare_a_description_and_input_schema() -> None:
         assert isinstance(cls.input_schema, dict)
 
 
-def test_all_tools_covers_the_24_expected_tools() -> None:
+def test_all_tools_covers_the_23_expected_tools() -> None:
     assert set(all_tools()) == {
         "list_schemas",
         "list_collections",
@@ -47,10 +46,9 @@ def test_all_tools_covers_the_24_expected_tools() -> None:
         "list_records",
         "get_job_log",
         "list_workflows",
-        "list_plugins",
+        "list_steps",
         "get_workflow_authoring_guide",
         "save_workflow",
-        "save_plugin",
         "create_record",
         "update_record",
         "delete_record",
@@ -198,47 +196,14 @@ def test_list_workflows_tool_reads_via_workflow_service(ctx: AppContext) -> None
     assert result == [{"filename": "my-wf.yaml", "content": "name: my-wf\nsteps: []\n"}]
 
 
-def test_list_plugins_tool_reads_via_plugin_service(ctx: AppContext) -> None:
-    """list_plugins returns both structured metadata for every registered
-    plugin (built-ins + custom, incl. category/config_schema -- CIVEX-56)
-    and full source for custom plugin files."""
-    code = (
-        "# /// script\n"
-        '# requires-python = ">=3.10"\n'
-        '# dependencies = ["civex-plugin-sdk"]\n'
-        "# ///\n"
-        "from pydantic import BaseModel\n"
-        "from civex_plugin_sdk import Ctx, Plugin as PluginBase, serve\n\n"
-        "class Plugin(PluginBase):\n"
-        '    id = "project.demo"\n'
-        '    name = "Demo"\n\n'
-        "    class Config(BaseModel):\n"
-        "        pass\n\n"
-        "    def invoke(self, inputs, config, ctx: Ctx) -> dict:\n"
-        "        return {}\n\n"
-        'if __name__ == "__main__":\n'
-        "    serve(Plugin)\n"
-    )
-    ctx.plugin_svc.save("demo", code)
-    result = json.loads(dispatch("list_plugins", {}, _tool_ctx(ctx)))
-
-    (source,) = result["custom_source"]
-    assert source["filename"] == "demo.py"
-    # Saved with the header the code describes, the code itself kept.
-    assert "# [tool.civex]" in source["code"]
-    assert source["code"].endswith(code.split("# ///\n", 1)[1])
-
+def test_list_steps_tool_lists_the_builtins(ctx: AppContext) -> None:
+    """list_steps returns structured metadata for every built-in step
+    (category, config_schema)."""
+    result = json.loads(dispatch("list_steps", {}, _tool_ctx(ctx)))
     registered = {p["id"]: p for p in result["registered"]}
-    assert registered["project.demo"]["builtin"] is False
-    assert registered["project.demo"]["category"] == "general"
-    assert registered["project.demo"]["config_schema"] == {
-        "title": "Config",
-        "type": "object",
-        "properties": {},
-    }
-    assert any(pid.startswith("civex.") for pid in registered)
-    builtin = next(p for pid, p in registered.items() if pid.startswith("civex."))
-    assert builtin["builtin"] is True
+    assert registered
+    assert all(pid.startswith("civex.") for pid in registered)
+    builtin = next(iter(registered.values()))
     assert isinstance(builtin["category"], str) and builtin["category"]
     assert "properties" in builtin["config_schema"]
 
@@ -263,30 +228,3 @@ def test_save_workflow_tool_rejects_invalid_yaml(ctx: AppContext) -> None:
     )
     assert result["status"] == "error"
     assert "Invalid workflow YAML" in result["message"]
-
-
-def test_save_plugin_tool_validates_without_writing(ctx: AppContext) -> None:
-    code = (
-        "from pydantic import BaseModel\n"
-        "from civex_plugin_sdk import Ctx, Plugin as PluginBase, serve\n\n"
-        "class Plugin(PluginBase):\n"
-        '    id = "project.demo"\n'
-        '    name = "Demo"\n\n'
-        "    class Config(BaseModel):\n"
-        "        pass\n\n"
-        "    def invoke(self, inputs, config, ctx: Ctx) -> dict:\n"
-        "        return {}\n"
-    )
-    result = json.loads(
-        dispatch("save_plugin", {"name": "demo", "code": code}, _tool_ctx(ctx))
-    )
-    assert result["status"] == "proposed"
-    assert ctx.plugin_svc.list_raw() == []  # nothing written to disk
-
-
-def test_save_plugin_tool_rejects_missing_plugin_class(ctx: AppContext) -> None:
-    result = json.loads(
-        dispatch("save_plugin", {"name": "demo", "code": "x = 1"}, _tool_ctx(ctx))
-    )
-    assert result["status"] == "error"
-    assert "class named 'Plugin'" in result["message"]

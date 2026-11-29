@@ -15,7 +15,7 @@ from civex import fs_open
 from civex.context import AppContext
 from civex.domain.bundle import EXTENSION, BundleError, ExportOptions
 from civex.domain.exceptions import CivexError, NotFoundError
-from civex.domain.features import OPEN_FOLDER, PLUGIN_INSTALL, SERVER_PATH_EXPORT
+from civex.domain.features import LOCAL_WORKFLOWS, OPEN_FOLDER, SERVER_PATH_EXPORT
 from civex.server.deps import get_ctx, reads_whole_project, requires
 from civex.server.downloads import new_temp_path, serve, temp_paths
 from civex.server.routers.file_access import _from_this_machine, report_progress
@@ -32,7 +32,7 @@ _FILES = Query(True, description="Carry the stored files the records cite.")
 _DATA = Query(
     True, description="Carry the records (and so the files); false for structure only."
 )
-_WORKFLOWS = Query(True, description="Carry the project's workflows and plugins.")
+_WORKFLOWS = Query(True, description="Carry the project's workflows.")
 
 
 class BundlePlanResponse(BaseModel):
@@ -49,12 +49,11 @@ class BundlePlanResponse(BaseModel):
         description="Of those, files the server this project follows hasn't got either.",
     )
     workflows: int
-    plugins: int
     include_files: bool = Field(description="Whether the files would be carried.")
 
 
 class SkippedResponse(BaseModel):
-    id: str = Field(description="The record's id, or a workflow/plugin member name.")
+    id: str = Field(description="The record's id, or a workflow member name.")
     reason: str = Field(description="Why it was left out, in plain words.")
 
 
@@ -85,18 +84,10 @@ class BundleImportResponse(BaseModel):
         description="Files in the bundle whose bytes did not hash to their name; not stored."
     )
     workflows: int
-    plugins: int = Field(
-        description="Plugins written to _civex/plugins/. Plugins are code: review them."
-    )
     workflows_dropped: int = Field(
         default=0,
         description="Workflow definitions in the bundle that were not installed "
-        "because this server does not offer plugin_install.",
-    )
-    plugins_dropped: int = Field(
-        default=0,
-        description="Plugins in the bundle that were not installed because this "
-        "server does not offer plugin_install.",
+        "because this server does not run workflows of its own.",
     )
     members_skipped: list[SkippedResponse]
 
@@ -140,7 +131,7 @@ def export_bundle(
 ):
     """Download the project (or the chosen collections) as a bundle: a zip
     holding `bundle.json`, `records.jsonl`, the stored files (unless
-    `files=false`) and the workflows and plugins. Read it into another project
+    `files=false`) and the workflows. Read it into another project
     with `POST /bundle/import` or `civex bundle import`."""
     with temp_paths() as tmp:
         path = new_temp_path(".zip")
@@ -166,9 +157,7 @@ class BundleSaveRequest(BaseModel):
     data: bool = Field(
         default=True, description="Carry the records; false for structure only."
     )
-    workflows: bool = Field(
-        default=True, description="Carry the project's workflows and plugins."
-    )
+    workflows: bool = Field(default=True, description="Carry the project's workflows.")
     folder: str | None = Field(
         default=None,
         description="The folder on this computer to put it in (any folder: an "
@@ -240,12 +229,11 @@ async def import_bundle(
     """Read an uploaded bundle into this project. Schemas and collections are
     matched by name, records by id (one already here is left as it is); each
     record is checked and recorded in history like any other, and the whole
-    import is one event in Activity. Plugins in the bundle are written to
-    `_civex/plugins/`: they are code, so the answer counts them. A server
-    without the `plugin_install` feature installs neither plugins nor workflow
-    definitions: everything else is read in, and `plugins_dropped` /
-    `workflows_dropped` count what was left out."""
-    install = PLUGIN_INSTALL in ctx.features
+    import is one event in Activity. A server that runs no workflows of its
+    own (without `local_workflows`) installs no workflow definitions:
+    everything else is read in, and `workflows_dropped` counts what was left
+    out."""
+    install = LOCAL_WORKFLOWS in ctx.features
     with temp_paths() as tmp:
         path = new_temp_path(".zip")
         tmp.append(path)
@@ -262,10 +250,6 @@ async def import_bundle(
         except BundleError as e:
             raise HTTPException(status_code=400, detail=str(e))
         ctx.commit()
-    if install and result.plugins:
-        from civex.plugins.registry import discover_user_plugins
-
-        discover_user_plugins(ctx.config.civex_dir / "plugins")
     return BundleImportResponse(**result.to_dict())
 
 

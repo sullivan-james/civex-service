@@ -31,7 +31,7 @@ export {
 } from './AnalyticsFilterBar'
 export { WidgetCard, type WidgetCardProps } from './WidgetCard'
 export { JobSuccessRateWidget } from './widgets/JobSuccessRateWidget'
-export { PluginFailuresWidget } from './widgets/PluginFailuresWidget'
+export { StepFailuresWidget } from './widgets/StepFailuresWidget'
 export { DurationDistributionWidget } from './widgets/DurationDistributionWidget'
 export { TriggerBreakdownWidget } from './widgets/TriggerBreakdownWidget'
 export { AuditActivityWidget } from './widgets/AuditActivityWidget'

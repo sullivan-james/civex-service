@@ -65,10 +65,9 @@ def test_referenced_tools_include_the_ones_the_numbered_rules_are_about() -> Non
     for name in [
         "list_workflows",
         "list_schemas",
-        "list_plugins",
+        "list_steps",
         "get_workflow_authoring_guide",
         "save_workflow",
-        "save_plugin",
         "create_schema",
         "add_schema_field",
         "update_schema_field",

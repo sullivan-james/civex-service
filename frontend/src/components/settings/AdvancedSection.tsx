@@ -30,9 +30,6 @@ export default function AdvancedSection() {
       <DesktopShortcut />
 
       <div className="flex gap-2">
-        <Button size="sm" to="/plugins">
-          Plugins
-        </Button>
         <Button size="sm" to="/terminal">
           Terminal
         </Button>

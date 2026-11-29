@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from civex.context import _children_checker
-from civex.domain.exceptions import PluginExecutionError, WorkflowValidationError
+from civex.domain.exceptions import StepExecutionError, WorkflowValidationError
 from civex.workflows.workflow_context import WorkflowContext
 from civex.services.workflow_service import WorkflowService
 from civex.workflows import executor
@@ -46,11 +46,6 @@ def test_children_need_a_record_schema_and_a_program() -> None:
         _wf("children: [selection]\n")
     with pytest.raises(ValueError, match="needs `record_schema`"):
         _wf("", "{id: a, run: {command: ls, children: [selection]}}")
-    with pytest.raises(ValueError, match="goes with `run` commands"):
-        _wf(
-            "record_schema: r\n",
-            "{id: a, run: {image: i, cmd: [x], children: [selection]}}",
-        )
     with pytest.raises(ValueError, match="at most|less than or equal"):
         _wf("record_schema: r\nchildren: {s: {limit: 999999}}\n")
 
@@ -227,7 +222,7 @@ def test_a_set_on_a_child_is_applied_with_history(world) -> None:
 
 def test_a_step_cannot_name_a_record_it_was_not_given(world) -> None:
     go, rec, kids, stray, ctx = world
-    with pytest.raises(PluginExecutionError):
+    with pytest.raises(StepExecutionError):
         go(
             {
                 "children": ["selection"],
@@ -239,13 +234,13 @@ def test_a_step_cannot_name_a_record_it_was_not_given(world) -> None:
 
 def test_without_children_a_child_id_is_unknown(world) -> None:
     go, rec, kids, *_ = world
-    with pytest.raises(PluginExecutionError):
+    with pytest.raises(StepExecutionError):
         go({"steps": _step(f"civex records set {kids[0].id} label=x")})
 
 
 def test_more_children_than_the_limit_is_an_error(world) -> None:
     go, *_ = world
-    with pytest.raises(PluginExecutionError, match="more than 2 'selection' children"):
+    with pytest.raises(StepExecutionError, match="more than 2 'selection' children"):
         go(
             {
                 "children": {"selection": {"limit": 2}},
@@ -256,7 +251,7 @@ def test_more_children_than_the_limit_is_an_error(world) -> None:
 
 def test_the_childrens_files_count_toward_the_scratch_space(world) -> None:
     go, *_ = world
-    with pytest.raises(PluginExecutionError, match="scratch"):
+    with pytest.raises(StepExecutionError, match="scratch"):
         go(
             {
                 "needs": {"resources": {"scratch": "1"}},
@@ -268,7 +263,7 @@ def test_the_childrens_files_count_toward_the_scratch_space(world) -> None:
 
 def test_a_field_the_schema_lacks_is_named(world) -> None:
     go, *_ = world
-    with pytest.raises(PluginExecutionError, match="no field nope"):
+    with pytest.raises(StepExecutionError, match="no field nope"):
         go(
             {
                 "children": {"selection": {"files": ["nope"]}},
@@ -308,7 +303,6 @@ def test_saving_refuses_a_schema_that_is_not_a_child(world, tmp_path: Path) -> N
     _, _, _, _, ctx = world
     svc = WorkflowService(
         tmp_path,
-        lambda: {},
         lambda _s: 0,
         children_checker=_children_checker(ctx.schema_svc),
     )

@@ -23,7 +23,7 @@ import { formatTimestamp } from '../../utils/dates'
 const LIBRARY_MODES: { value: LibraryMode; label: string }[] = [
   { value: 'off', label: 'Nothing' },
   { value: 'workflows', label: 'Workflows' },
-  { value: 'all', label: 'Workflows and plugins' },
+  { value: 'all', label: 'Workflows and their files' },
 ]
 
 function when(iso: string | null): string {
@@ -149,7 +149,7 @@ export function SyncServing() {
         {data.serving && (
           <Field
             label="Devices may share"
-            info="Ticked devices may publish to the library, for others to install. Plugins are code: whoever installs one runs it."
+            info="Ticked devices may publish to the library, for others to install. A workflow's own files are code: whoever installs them runs them."
           >
             <SegmentedControl
               label="What devices may share"

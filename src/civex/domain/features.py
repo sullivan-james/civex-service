@@ -1,6 +1,6 @@
 """What a server does, said once.
 
-Some of civex assumes a machine: drives and file moves, workflows and plugins
+Some of civex assumes a machine: drives and file moves, workflows
 in a `_civex/` folder, a terminal, the database it can move, updating itself.
 A service hosting many projects does none of that; the devices syncing with it
 still do. A `Project` carries the set of features its host offers; a router
@@ -16,7 +16,6 @@ VOLUMES = "volumes"
 STORE_ADMIN = "store_admin"
 LOCAL_WORKFLOWS = "local_workflows"
 WORKFLOW_LIBRARY = "workflow_library"
-PLUGIN_EDITOR = "plugin_editor"
 TERMINAL = "terminal"
 DB_ADMIN = "db_admin"
 UPDATES = "updates"
@@ -29,7 +28,6 @@ ACCOUNTS = "accounts"
 HUB_COMPUTE = "hub_compute"
 SERVER_PATH_EXPORT = "server_path_export"
 SERVER_PATH_IMPORT = "server_path_import"
-PLUGIN_INSTALL = "plugin_install"
 REMOTE_DIAL = "remote_dial"
 RELEASES = "releases"
 WORKFLOW_RUNS = "workflow_runs"
@@ -50,7 +48,6 @@ FEATURES: dict[str, str] = {
     LOCAL_WORKFLOWS: "workflows and runs on this machine",
     WORKFLOW_LIBRARY: "writing workflows and their scripts in the project's library "
     "(a host with no project folder)",
-    PLUGIN_EDITOR: "editing plugins on this machine",
     TERMINAL: "a terminal on this machine",
     DB_ADMIN: "the project's database: moving it, migrating it, Docker",
     UPDATES: "updating civex on this machine",
@@ -63,7 +60,6 @@ FEATURES: dict[str, str] = {
     HUB_COMPUTE: "running workflows on the server's own compute",
     SERVER_PATH_EXPORT: "writing exports to a folder on the server's machine",
     SERVER_PATH_IMPORT: "reading files from a folder on the server's machine",
-    PLUGIN_INSTALL: "installing plugins and workflows from a bundle onto the server",
     REMOTE_DIAL: "connecting out from the server to another civex",
     WORKFLOW_RUNS: "reading the runs of workflows: when, how long, what they touched, their logs",
     HOSTED_RUNS: "starting workflow runs and listing them through the host, which runs them",
@@ -102,7 +98,6 @@ LOCAL_FEATURES: frozenset[str] = frozenset(
         STORE_ADMIN,
         LOCAL_WORKFLOWS,
         WORKFLOW_RUNS,
-        PLUGIN_EDITOR,
         TERMINAL,
         DB_ADMIN,
         UPDATES,
@@ -112,7 +107,6 @@ LOCAL_FEATURES: frozenset[str] = frozenset(
         DESKTOP,
         SERVER_PATH_EXPORT,
         SERVER_PATH_IMPORT,
-        PLUGIN_INSTALL,
         REMOTE_DIAL,
     }
     | SETTINGS_FEATURES

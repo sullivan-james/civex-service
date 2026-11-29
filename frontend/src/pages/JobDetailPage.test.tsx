@@ -86,7 +86,7 @@ beforeEach(() => {
         })
       if (p === '/api/workflows')
         return json([{ name: 'Import contours', stem: 'import_contours' }])
-      if (p === '/api/plugins') return json([])
+      if (p === '/api/steps') return json([])
       if (p === '/api/records/labels') {
         const { ids } = JSON.parse(String(init?.body)) as { ids: string[] }
         return json(

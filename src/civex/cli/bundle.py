@@ -18,7 +18,7 @@ app = typer.Typer(
     help=(
         "Move a project's data to another project as one file: schemas, "
         "collections, records (their ids kept), the files they cite, and the "
-        "project's workflows and plugins."
+        "project's workflows."
     ),
     no_args_is_help=True,
 )
@@ -47,7 +47,6 @@ def _print_plan(plan: BundlePlan, title: str) -> None:
         files += " — not included"
     table.add_row("Files", files)
     table.add_row("Workflows", str(plan.workflows))
-    table.add_row("Plugins", str(plan.plugins))
     console.print(table)
     if plan.include_files and plan.files_unreachable:
         console.print(
@@ -79,7 +78,7 @@ def export(
         False, "--no-data", help="Structure only: no records and no files"
     ),
     no_workflows: bool = typer.Option(
-        False, "--no-workflows", help="Leave workflows and plugins out"
+        False, "--no-workflows", help="Leave workflows out"
     ),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Say what would go in without writing anything"
@@ -89,7 +88,7 @@ def export(
 
     A bundle is a zip holding the schemas, the collections and their records
     with their ids, the stored files those records cite (unless --no-files),
-    and the project's workflows and plugins. Read it into another project with
+    and the project's workflows. Read it into another project with
     `civex bundle import`.
     """
     options = ExportOptions(
@@ -131,7 +130,6 @@ def _print_manifest(manifest: Manifest, path: Path) -> None:
         files += f", {len(manifest.files.missing)} were unreachable when exported"
     table.add_row("Files", files)
     table.add_row("Workflows", str(manifest.workflows))
-    table.add_row("Plugins", str(manifest.plugins))
     console.print(table)
 
 
@@ -176,7 +174,6 @@ def _print_result(result: ImportResult) -> None:
         files += f", {result.files_refused} refused (bytes did not match)"
     table.add_row("Files", files)
     table.add_row("Workflows", str(result.workflows))
-    table.add_row("Plugins", str(result.plugins))
     console.print(table)
     for s in result.skipped:
         console.print(f"  [warning]Record {s.id[:8]} skipped: {s.reason}[/warning]")
@@ -186,11 +183,6 @@ def _print_result(result: ImportResult) -> None:
         )
     for s in result.members_skipped:
         console.print(f"  [warning]{s.id} skipped: {s.reason}[/warning]")
-    if result.plugins:
-        console.print(
-            "  [warning]Plugins are code. Read what was written to _civex/plugins/ "
-            "before running workflows.[/warning]"
-        )
 
 
 @app.command("import")
@@ -217,11 +209,6 @@ def import_(
             console.print(f"[error]{e}[/error]")
             raise typer.Exit(1)
         _print_manifest(manifest, bundle_file)
-        if manifest.plugins:
-            console.print(
-                "[warning]This bundle carries plugins, which are code that runs "
-                "with your workflows.[/warning]"
-            )
         if not yes:
             typer.confirm("Import into this project?", abort=True)
         try:

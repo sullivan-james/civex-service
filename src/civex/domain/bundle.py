@@ -3,8 +3,8 @@
 A bundle is a zip holding `bundle.json` (what is in it: format, version,
 schemas, collections, counts), `records.jsonl` (one record a line, so a
 bundle's size is bounded by disk, not memory), the stored files its records
-cite under `files/<sha256>` (optional), and the project's workflows and
-plugins as the files they are. Record ids are kept, so parents and references
+cite under `files/<sha256>` (optional), and the project's workflows as
+the files they are. Record ids are kept, so parents and references
 mean the same in the project it is read into, and a record already there (by
 id) is left as it is.
 
@@ -30,14 +30,12 @@ MANIFEST = "bundle.json"
 RECORDS = "records.jsonl"
 FILES_DIR = "files/"
 WORKFLOWS_DIR = "workflows/"
-PLUGINS_DIR = "plugins/"
 EXTENSION = ".civex.zip"
 
-# A workflow or plugin member keeps its own name inside the bundle: one plain
+# A workflow member keeps its own name inside the bundle: one plain
 # file name, no folders, no dot-files, the right extension.
 _MEMBER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]*$")
 WORKFLOW_SUFFIXES = (".yaml", ".yml")
-PLUGIN_SUFFIXES = (".py",)
 
 
 class BundleError(ValueError):
@@ -86,7 +84,6 @@ class Manifest:
     records: int
     files: BundleFiles
     workflows: int
-    plugins: int
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -103,7 +100,6 @@ class Manifest:
                 "missing": self.files.missing,
             },
             "workflows": self.workflows,
-            "plugins": self.plugins,
         }
 
     @classmethod
@@ -145,7 +141,6 @@ class Manifest:
                 missing=[str(s) for s in files_raw.get("missing") or []],
             ),
             workflows=int(raw.get("workflows") or 0),
-            plugins=int(raw.get("plugins") or 0),
         )
 
 
@@ -261,7 +256,7 @@ def sort_schemas(schemas: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def member_name_problem(name: str, suffixes: Iterable[str]) -> str | None:
-    """Why a workflow or plugin can't be written under `name` in the project
+    """Why a workflow can't be written under `name` in the project
     (a path, a dot-file, the wrong kind of file), or None when it can."""
     if not _MEMBER_NAME.match(name) or name.startswith("."):
         return "its name is not a plain file name"

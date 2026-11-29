@@ -105,7 +105,7 @@ def try_workflow(
     the workflow isn't for (the same rule as a manual run). A workflow that
     fails part way is not an error here: the result says which step and why,
     with what the steps before it did."""
-    from civex.plugins import registry as plugin_registry
+    from civex.workflows.builtins import BUILTINS
     from civex.workflows.workflow_context import WorkflowContext
     from civex.workflows import executor
     from civex.workflows.logs import capture_output
@@ -127,8 +127,7 @@ def try_workflow(
     after: dict[str, RecordDTO | None] = {}
     would_start: dict[str, int] = {}
     with capture_output() as log_buf:
-        plugin_registry.discover_user_plugins(ctx.config.civex_dir / "plugins")
-        plugins = plugin_registry.all_plugins()
+        plugins = BUILTINS
         with ctx.validation_scope() as scope:
             pending_before = _pending_ids(ctx)
             wf_ctx = WorkflowContext(
@@ -155,7 +154,7 @@ def try_workflow(
                     wf_ctx,
                     plugins,
                     initial_outputs=input_data or None,
-                    default_timeout_seconds=ctx.config.plugins.default_timeout_seconds,
+                    default_timeout_seconds=ctx.config.workflows.step_timeout,
                 )
             except Exception as e:
                 steps = getattr(e, "step_executions", None) or []

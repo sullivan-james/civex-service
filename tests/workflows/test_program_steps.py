@@ -1,24 +1,19 @@
-"""Steps that are programs: the step contract, the local runner, the SDK."""
+"""Steps that are programs: the step contract and the local runner."""
 
 from __future__ import annotations
 
-import stat
 import sys
 import textwrap
 from pathlib import Path
 
 import pytest
-import yaml
 
-from civex.domain.exceptions import PluginContractError, PluginExecutionError
+from civex.domain.exceptions import StepContractError, StepExecutionError
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows import executor
 from civex.workflows.definition import StepRun, WorkflowDef
-from civex.workflows.step_contract import StepChanges, parse_response, preview_step
-from civex.workflows.step_runner import LocalStepRunner, expand_cmd
-
-from civex_plugin_sdk import step as sdk_step_module  # noqa: F401  (import check)
-from civex_plugin_sdk.step import handle
+from civex.workflows.step_contract import StepChanges, parse_response
+from civex.workflows.step_runner import LocalStepRunner
 
 
 def _py(path: Path) -> list[str]:
@@ -59,27 +54,6 @@ _CLEAN = """
 """
 
 
-def test_preview_returns_changes_and_writes_nothing(ctx, setup) -> None:
-    ds, recs = setup
-    path = _script(ctx, "clean.py", _CLEAN)
-    runner = LocalStepRunner(ctx.config.civex_dir, script_argv=_py)
-    wf_ctx = WorkflowContext(record=recs[0], dataset=ds, _app_ctx=ctx)
-    changes, requests = preview_step(wf_ctx, runner, StepRun(script=path), recs)
-    request = requests[0]
-    assert set(changes.set) == {str(r.id) for r in recs}
-    assert changes.set[str(recs[1].id)] == {"clean": "t1"}
-    assert request["records"][0]["schema"] == "doc"
-    assert "clean" not in ctx.record_svc.get(str(recs[0].id)).data
-
-
-def test_script_outside_the_project_folder_is_refused(ctx, setup) -> None:
-    ds, recs = setup
-    runner = LocalStepRunner(ctx.config.civex_dir, script_argv=_py)
-    wf_ctx = WorkflowContext(record=recs[0], dataset=ds, _app_ctx=ctx)
-    with pytest.raises(PluginExecutionError, match="inside"):
-        preview_step(wf_ctx, runner, StepRun(script="../x.py"), recs)
-
-
 def test_response_may_only_name_records_it_was_given() -> None:
     req = {"records": [{"id": "a"}]}
     assert isinstance(parse_response({"set": {"a": {"x": 1}}}, req), StepChanges)
@@ -89,165 +63,36 @@ def test_response_may_only_name_records_it_was_given() -> None:
         {"surprise": 1},
         {"create": [{"fields": {}}]},
     ):
-        with pytest.raises(PluginContractError):
+        with pytest.raises(StepContractError):
             parse_response(bad, req)
-
-
-def test_format_requires_a_script_or_an_image() -> None:
-    for bad in (
-        {"id": "s"},
-        {"id": "s", "plugin": "civex.set_fields@1", "run": {"script": "a.py"}},
-        {"id": "s", "run": {"script": "a.py", "image": "x", "cmd": ["x"]}},
-        {"id": "s", "run": {"script": "a.py", "cmd": ["x"]}},
-    ):
-        with pytest.raises(ValueError):
-            WorkflowDef.model_validate({"name": "w", "steps": [bad]})
-    wf = WorkflowDef.model_validate(
-        yaml.safe_load(
-            "name: w\nsteps:\n  - id: s\n    run: {image: 'sox@sha256:abc', cmd: [sox]}\n"
-        )
-    )
-    assert wf.steps[0].plugin == "civex.step"
-
-
-def test_sdk_handle_per_record_batch_params_and_create(tmp_path) -> None:
-    req = {
-        "contract": 1,
-        "records": [
-            {
-                "id": "a",
-                "schema": "doc",
-                "fields": {"n": 1, "odd name": "x"},
-                "files": {},
-            },
-            {"id": "b", "schema": "doc", "fields": {"n": 2}, "files": {}},
-        ],
-        "params": {"k": 10},
-        "context": {"root": str(tmp_path), "workflow": "w", "step": "s"},
-    }
-
-    def per(rec, params):
-        rec.n = rec.n * params["k"]
-        rec["odd name"] = "y"
-
-    ans = handle(per, req, batch=False)
-    assert ans["set"] == {
-        "a": {"n": 10, "odd name": "y"},
-        "b": {"n": 20, "odd name": "y"},
-    }
-
-    def whole(records):
-        assert len(records) == 2
-
-    assert handle(whole, req, batch=True)["set"] == {}
-
-
-def test_expand_cmd_maps_files_params_and_outputs() -> None:
-    spec = StepRun(
-        image="sox",
-        cmd=["sox", "{in.audio}", "{out.low}", "rate", "{param.hz}"],
-        outputs={"low": "wav"},
-    )
-    rec = {"id": "r1", "files": {"audio": "in/r1/a.wav"}}
-    argv, outs = expand_cmd(spec, rec, {"hz": 16000})
-    assert argv == ["sox", "/work/in/r1/a.wav", "/work/out/r1-low.wav", "rate", "16000"]
-    assert outs == {"low": "r1-low.wav"}
-    with pytest.raises(PluginExecutionError, match="no file"):
-        expand_cmd(spec, {"id": "r2", "files": {}}, {"hz": 1})
-
-
-def test_an_image_command_step_stores_the_output_file(ctx, setup, tmp_path) -> None:
-    """A stand-in for `docker` that runs the command on the mounted folders."""
-    ds, recs = setup
-    ref = ctx.file_svc.store_bytes(b"AUDIO", "a.wav", str(ds.id))
-    rec = ctx.record_svc.add("study", "doc", {"title": "t", "att": ref.to_dict()})
-    ctx.commit()
-    fake = tmp_path / "docker"
-    fake.write_text(
-        textwrap.dedent(
-            f"""\
-            #!{sys.executable}
-            import subprocess, sys
-            a = sys.argv
-            vols = [a[i + 1] for i, x in enumerate(a) if x == "--volume"]
-            i = a.index("fake-image")
-            m = {{v.split(":")[1]: v.split(":")[0] for v in vols}}
-            cmd = [x.replace("/work/in", m["/work/in"]).replace("/work/out", m["/work/out"]) for x in a[i + 1:]]
-            sys.exit(subprocess.call(cmd))
-            """
-        )
-    )
-    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    runner = LocalStepRunner(ctx.config.civex_dir, docker_bin=str(fake))
-    spec = StepRun(
-        image="fake-image", cmd=["cp", "{in.att}", "{out.att}"], outputs={"att": "wav"}
-    )
-    wf_ctx = WorkflowContext(record=rec, dataset=ds, _app_ctx=ctx)
-    changes, _ = preview_step(wf_ctx, runner, spec, [rec], network="none")
-    assert (
-        changes.files[0]["field"] == "att" and changes.files[0]["filename"] == "a.wav"
-    )
-
-
-def test_requests_and_responses_match_the_published_json_schemas(ctx, setup) -> None:
-    from jsonschema import Draft202012Validator
-
-    from civex.workflows.step_contract import (
-        REQUEST_SCHEMA,
-        RESPONSE_SCHEMA,
-        StepContext,
-        StepRecord,
-        StepRequest,
-        build_request,
-    )
-
-    ds, recs = setup
-    wf_ctx = WorkflowContext(record=recs[0], dataset=ds, _app_ctx=ctx)
-    work = Path(ctx.config.civex_dir) / "tmp-schema"
-    work.mkdir(exist_ok=True)
-    req = build_request(
-        wf_ctx, recs, work, workflow="w", step="s", params={}, inputs={}
-    )
-    Draft202012Validator(REQUEST_SCHEMA).validate(req)
-    typed = StepRequest(
-        records=[StepRecord("a", "doc", {}, {})], context=StepContext("w", "s", "/w")
-    ).to_dict()
-    Draft202012Validator(REQUEST_SCHEMA).validate(typed)
-    Draft202012Validator(RESPONSE_SCHEMA).validate(
-        {
-            "set": {"a": {"x": 1}},
-            "files": [{"record": "a", "field": "f", "path": "p"}],
-            "log": [],
-        }
-    )
-    with pytest.raises(Exception):
-        Draft202012Validator(RESPONSE_SCHEMA).validate({"bogus": 1})
 
 
 def test_setup_hash_and_cache_key_change_only_with_what_they_name(tmp_path) -> None:
     from civex.workflows.step_runner import cache_key
 
     a = StepRun(
+        command="true",
         image="x@sha256:1",
         setup=["pip install a"],
         cache={"dirs": ["/root/.cache"], "key": ["req.txt"]},
     )
     same = StepRun(
+        command="true",
         image="x@sha256:1",
         setup=["pip install a"],
         cache={"dirs": ["/other"], "key": ["req.txt"]},
     )
-    other = StepRun(image="x@sha256:1", setup=["pip install b"])
+    other = StepRun(command="true", image="x@sha256:1", setup=["pip install b"])
     assert a.setup_hash() == same.setup_hash() != other.setup_hash()
-    assert StepRun(image="x").setup_hash() is None
+    assert StepRun(command="true", image="x").setup_hash() is None
     (tmp_path / "req.txt").write_text("numpy==1")
     k1 = cache_key(a, tmp_path)
     (tmp_path / "req.txt").write_text("numpy==2")
     assert cache_key(a, tmp_path) != k1
     with pytest.raises(ValueError):
-        StepRun(script="a.py", setup=["x"])
+        StepRun(command="true", setup=["x"])
     with pytest.raises(ValueError):
-        StepRun(image="x", cache={"dirs": ["relative"]})
+        StepRun(command="true", image="x", cache={"dirs": ["relative"]})
 
 
 def test_a_run_step_that_outruns_its_timeout_is_killed(ctx, setup) -> None:
@@ -261,7 +106,7 @@ def test_a_run_step_that_outruns_its_timeout_is_killed(ctx, setup) -> None:
     wf = WorkflowDef.model_validate(
         {"name": "w", "steps": [{"id": "s", "run": "sleep 30", "timeout": 1}]}
     )
-    with pytest.raises(PluginExecutionError, match="timeout"):
+    with pytest.raises(StepExecutionError, match="timeout"):
         executor.run(wf, wf_ctx, {})
 
 
@@ -284,5 +129,5 @@ def test_a_run_step_over_its_scratch_limit_fails(ctx, setup) -> None:
             "steps": [{"id": "s", "run": "true"}],
         }
     )
-    with pytest.raises(PluginExecutionError, match="scratch"):
+    with pytest.raises(StepExecutionError, match="scratch"):
         executor.run(wf, wf_ctx, {})

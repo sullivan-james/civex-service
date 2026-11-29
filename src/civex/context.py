@@ -46,7 +46,6 @@ if TYPE_CHECKING:
     from civex.services.ai_usage_service import AiUsageService
     from civex.services.analytics_service import AnalyticsService
     from civex.services.audit_service import AuditService
-    from civex.services.container_plugin_service import ContainerPluginService
     from civex.services.dataset_service import DatasetService
     from civex.services.file_service import FileService
     from civex.services.gc_service import GCService
@@ -54,7 +53,6 @@ if TYPE_CHECKING:
     from civex.services.import_service import ImportService
     from civex.services.file_info_service import FileInfoService
     from civex.services.transfer_service import TransferService
-    from civex.services.plugin_service import PluginService
     from civex.services.policy_service import PolicyService
     from civex.services.quality_service import QualityService
     from civex.services.record_service import RecordService
@@ -88,20 +86,6 @@ def _get_engine(url: str) -> Engine:
     return enable_sqlite_foreign_keys(create_engine(url))
 
 
-def _plugins_provider(civex_dir: Path):
-    """Every registered plugin, user plugins included, resolved fresh on each
-    call so WorkflowService validates against the contracts that exist *now*
-    rather than the ones present when the context was built."""
-
-    def provider():
-        from civex.plugins.registry import all_plugins, discover_user_plugins
-
-        discover_user_plugins(civex_dir / "plugins")
-        return all_plugins()
-
-    return provider
-
-
 @dataclass
 class AppContext:
     schema_svc: SchemaService
@@ -120,8 +104,6 @@ class AppContext:
     ai_usage_svc: AiUsageService
     analytics_svc: AnalyticsService
     workflow_svc: WorkflowService
-    plugin_svc: PluginService
-    container_plugin_svc: ContainerPluginService
     policy_svc: PolicyService
     view_svc: ViewService
     dashboard_svc: DashboardService
@@ -584,7 +566,6 @@ def build_context(
     from civex.services.ai_usage_service import AiUsageService
     from civex.services.analytics_service import AnalyticsService
     from civex.services.audit_service import AuditService
-    from civex.services.container_plugin_service import ContainerPluginService
     from civex.services.dataset_service import DatasetService
     from civex.services.file_service import FileService
     from civex.services.gc_service import GCService
@@ -593,7 +574,6 @@ def build_context(
     from civex.services.file_info_service import FileInfoService
     from civex.repositories.local.transfer_repo import LocalTransferRepository
     from civex.services.transfer_service import TransferService
-    from civex.services.plugin_service import PluginService
     from civex.services.policy_service import PolicyService
     from civex.services.quality_service import QualityService
     from civex.services.record_service import RecordService
@@ -779,16 +759,11 @@ def build_context(
         workflow_cls = WorkflowService
     workflow_svc = workflow_cls(
         config.civex_dir,
-        plugins_provider=_plugins_provider(config.civex_dir),
         active_job_counter=job_svc.count_active_for_workflow,
         lookup_checker=_lookup_checker(dataset_svc, may),
         children_checker=_children_checker(schema_svc),
         require_step_image=project.require_step_image,
     )
-    plugin_svc = PluginService(
-        config.civex_dir, workflows_provider=workflow_svc.list_defs
-    )
-    container_plugin_svc = ContainerPluginService(config.civex_dir)
     policy_svc = PolicyService(config.civex_dir)
     view_svc = ViewService(
         view_repo, schema_svc, record_svc, audit_repo, permissions=may
@@ -970,7 +945,6 @@ def build_context(
         sync_repo,
         config,
         workflow_svc,
-        plugin_svc,
         transport=lambda: _sync().transport(),
         author=lambda: project.actor,
     )
@@ -1001,8 +975,6 @@ def build_context(
         ai_usage_svc=ai_usage_svc,
         analytics_svc=analytics_svc,
         workflow_svc=workflow_svc,
-        plugin_svc=plugin_svc,
-        container_plugin_svc=container_plugin_svc,
         policy_svc=policy_svc,
         view_svc=view_svc,
         dashboard_svc=DashboardService(

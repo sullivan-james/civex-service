@@ -4,7 +4,6 @@ import dataclasses
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from enum import Enum
 from pathlib import Path
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -18,24 +17,10 @@ if TYPE_CHECKING:
     from civex.context import AppContext
 
 
-class PluginTier(str, Enum):
-    """Which launcher runs a plugin (`civex.plugins.launchers`): BUILTIN in
-    this process, SUBPROCESS by uv, CONTAINER by Docker. Shown to people;
-    nothing branches on it."""
-
-    BUILTIN = "builtin"
-    SUBPROCESS = "subprocess"
-    CONTAINER = "container"
-
-
 @dataclass
 class StepResult:
-    """Uniform return shape for PluginRegistration.invoke(), regardless of
-    tier. `logs`/`error` are unused by tier BUILTIN this story (exceptions
-    still propagate and are logged by the executor exactly as before) — they
-    exist so subprocess/container tiers have somewhere to put out-of-band
-    log lines / structured RPC error envelopes without another interface
-    change."""
+    """What one step produced: its `outputs` by name, any `logs`, and an
+    `error` envelope for a step that reports one instead of raising."""
 
     outputs: dict[str, Any] = field(default_factory=dict)
     logs: list[str] = field(default_factory=list)
@@ -236,30 +221,6 @@ class WorkflowContext:
             new += stored
         self.progress(len(paths), len(paths), "")
         return {"files": refs, "stored": new, "already_stored": len(refs) - new}
-
-    def step_script(self, path: str) -> str | None:
-        """The text of a `run.script` step's file, for a runner with no project
-        folder: a script being tried, else (on a machine) the file under
-        `_civex/steps` here, else the one published to the project's library
-        with this workflow (its pinned version); None when there is
-        none (a local runner then finds the file itself, or says it is missing)."""
-        if path in self.script_overrides:
-            return self.script_overrides[path]
-        from civex.domain.features import workflows_in_library
-
-        # A host with no project folder never reads one (its `_civex` is a
-        # scratch place, shared by nothing it should run); the version the
-        # workflow was saved with is the one it runs.
-        if not workflows_in_library(self._app_ctx.project.features):
-            base = self._app_ctx.config.civex_dir.resolve()
-            local = (base / path).resolve()
-            if local.is_relative_to(base / "steps") and local.is_file():
-                try:
-                    return local.read_text(encoding="utf-8")
-                except (OSError, UnicodeDecodeError):
-                    return None
-        found = self._app_ctx.library_svc.script_text(path, self.workflow_name)
-        return found[0] if found else None
 
     def workspace_files(self) -> dict[str, str]:
         """The workflow's own files, `{path under _civex: text}`: those of its

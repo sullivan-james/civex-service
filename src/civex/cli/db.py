@@ -101,7 +101,6 @@ def _print_project_summary(civex_dir: Path, is_new: bool) -> None:
     if is_new:
         console.print(f"  Objects    {civex_dir / 'objects'}")
         console.print(f"  Workflows  {civex_dir / 'workflows'}")
-        console.print(f"  Plugins    {civex_dir / 'plugins'}")
 
 
 def _ensure_project_dirs(root: Path) -> Path:
@@ -109,7 +108,6 @@ def _ensure_project_dirs(root: Path) -> Path:
     civex_dir.mkdir(parents=True)
     (civex_dir / "objects").mkdir()
     (civex_dir / "workflows").mkdir()
-    (civex_dir / "plugins").mkdir()
     return civex_dir
 
 

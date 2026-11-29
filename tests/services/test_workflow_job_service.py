@@ -55,7 +55,7 @@ def test_mark_failed_persists_partial_affected_records(
     ]
     ctx.job_svc.mark_failed(
         job.id,
-        ErrorEnvelope(kind="plugin_error", message="boom"),
+        ErrorEnvelope(kind="step_error", message="boom"),
         affected_records=affected,
     )
     ctx.commit()
@@ -123,7 +123,7 @@ def test_jobs_are_filterable_by_affected_schema(
     ctx.job_svc.mark_completed(untouched.id, affected_records=[])
     ctx.job_svc.mark_failed(
         failed.id,
-        ErrorEnvelope(kind="plugin_error", message="boom"),
+        ErrorEnvelope(kind="step_error", message="boom"),
         affected_records=[entry],
     )
     ctx.commit()

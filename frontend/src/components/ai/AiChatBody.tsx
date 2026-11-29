@@ -15,7 +15,6 @@ const SUGGESTIONS = [
   'How many records do I have?',
   'What field types does civex support?',
   'Create a workflow that extracts dates from filenames',
-  'Write a plugin that calls an external API',
 ]
 
 interface AiChatBodyProps {

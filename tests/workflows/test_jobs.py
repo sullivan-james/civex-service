@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from civex.domain.exceptions import PluginExecutionError, WorkflowValidationError
+from civex.domain.exceptions import StepExecutionError, WorkflowValidationError
 from civex.workflows.workflow_context import WorkflowContext
 from civex.services.workflow_service import WorkflowService
 from civex.workflows import executor
@@ -66,14 +66,6 @@ def test_a_bad_image_or_cache_is_refused(extra: str, message: str) -> None:
         _wf(extra, "  - {id: a, run: ls}\n")
 
 
-def test_a_cache_needs_commands() -> None:
-    with pytest.raises(ValueError, match="`cache` goes with"):
-        _wf(
-            "cache: {paths: [x]}\n",
-            "  - {id: a, run: {script: x.py, image: py}}\n",
-        )
-
-
 def test_continue_on_error_is_for_commands() -> None:
     wf = _wf("", "  - {id: a, run: ls, continue-on-error: true}\n")
     assert wf.steps[0].run is not None and wf.steps[0].run.continue_on_error
@@ -101,7 +93,7 @@ def test_the_host_summary_shows_the_resolved_image_and_the_cache() -> None:
 
 
 def test_a_workflow_image_satisfies_a_host_requiring_one(tmp_path: Path) -> None:
-    svc = WorkflowService(tmp_path, lambda: {}, lambda _s: 0, require_step_image=True)
+    svc = WorkflowService(tmp_path, lambda _s: 0, require_step_image=True)
     text = "name: w\nsteps:\n  - {id: a, run: ls}\n"
     with pytest.raises(WorkflowValidationError, match="names no image"):
         svc.check(text)
@@ -124,7 +116,6 @@ def test_a_plugin_step_a_script_and_a_different_image_split_the_job() -> None:
         "  - {id: p, plugin: civex.set_fields}\n"
         "  - {id: c, run: ls}\n"
         f"  - {{id: d, run: ls, image: {OTHER}}}\n"
-        "  - {id: s, run: {script: x.py}}\n"
         "  - {id: e, run: ls}\n",
     )
     assert _order(wf) == [["a", "b"], ["c"], ["d"], ["e"]]
@@ -221,7 +212,7 @@ def test_a_later_step_sees_the_files_and_env_of_the_job(run_wf) -> None:
 
 
 def test_the_first_failing_step_stops_the_job(run_wf) -> None:
-    with pytest.raises(PluginExecutionError, match="step 'b'") as raised:
+    with pytest.raises(StepExecutionError, match="step 'b'") as raised:
         run_wf(
             {
                 "steps": [

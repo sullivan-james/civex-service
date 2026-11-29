@@ -1096,31 +1096,23 @@ def download_pack(body: SyncPackAsk, call: Peer = Depends(peer)):
     )
 
 
-# -- the library: workflows and plugins shared through this authority ----------
+# -- the library: workflows shared through this authority ----------
 # Kept as text and never loaded here (`domain/library.py`): a device publishes,
 # a person on another computer installs. Reading needs only being a device;
 # publishing needs the admin's leave and the `[sync] library` setting.
 
 
 class LibraryItemBody(BaseModel):
-    kind: str = Field(description="workflow or plugin.")
+    kind: str = Field(description="workflow.")
     name: str = Field(description="The file's name without its extension.")
     sha256: str = Field(description="The hash of `content`, as UTF-8.")
     size: int = Field(default=0, description="Its size in bytes.")
     content: str = Field(description="The file's text.", max_length=MAX_BYTES)
-    provides: str | None = Field(
-        default=None, description="A plugin: the plugin id it registers as."
-    )
-    contract: dict[str, Any] | None = Field(
-        default=None,
-        description="A plugin: its contract (inputs, outputs, config schema) as "
-        "the publisher's computer described it.",
-    )
 
 
 class LibraryPublishRequest(BaseModel):
     items: list[LibraryItemBody] = Field(
-        description="A workflow and the plugins it uses, or a plugin. Taken whole "
+        description="A workflow with the files of its own folder. Taken whole "
         "or not at all; new text becomes the next version.",
         max_length=MAX_BUNDLE,
     )
@@ -1129,8 +1121,8 @@ class LibraryPublishRequest(BaseModel):
 class LibraryListResponse(BaseModel):
     items: list[dict[str, Any]] = Field(
         description="The newest version of each item, without its text: kind, "
-        "name, sha256, size, version, title, description, provides, needs, "
-        "triggers, pins, contract, published_by, published_at, and its history "
+        "name, sha256, size, version, title, description, "
+        "triggers, pins, published_by, published_at, and its history "
         "(every version)."
     )
 
@@ -1138,8 +1130,7 @@ class LibraryListResponse(BaseModel):
 class LibraryPublishResponse(LibraryListResponse):
     warnings: list[str] = Field(
         default_factory=list,
-        description="What to know: shared workflows still on an older version of "
-        "a plugin that the new version would break.",
+        description="What to know about what was stored.",
     )
 
 
@@ -1156,7 +1147,7 @@ def _library_call(call):
 
 @router.get("/library", response_model=LibraryListResponse)
 def library(call: Peer = Depends(peer)):
-    """The workflows and plugins shared through this server: the newest version
+    """The workflows shared through this server: the newest version
     of each, with its history, without its text."""
     items = call.ctx.library_svc.listing()
     return LibraryListResponse(items=[i.to_dict(with_content=False) for i in items])
@@ -1169,7 +1160,7 @@ def library_item(
     version: int | None = Query(default=None, description="Omit for the newest."),
     call: Peer = Depends(peer),
 ) -> dict[str, Any]:
-    """One version of a shared workflow or plugin, with its text."""
+    """One version of a shared workflow, with its text."""
     return _library_call(
         lambda: call.ctx.library_svc.item(kind, name, version)
     ).to_dict()
@@ -1221,18 +1212,15 @@ def _hosted_library_items(
 @router.post("/library", response_model=LibraryPublishResponse)
 def publish(body: LibraryPublishRequest, call: Peer = Depends(peer)):
     """Publish to the library. Refused (403) unless the admin allowed this
-    device, and for plugins unless the server takes them; checked without being
-    run, and taken whole or not at all. A workflow is pinned to the plugin
-    versions it is published with."""
+    device, and for a workflow's own files unless the server takes them; checked
+    without being run, and taken whole or not at all."""
     items = [
         LibraryItemDTO(
             kind=i.kind,
             name=i.name,
             sha256=i.sha256,
             size=i.size,
-            provides=i.provides,
             content=i.content,
-            contract=i.contract,
         )
         for i in body.items
     ]
@@ -1250,7 +1238,7 @@ def unpublish(
     ),
     force: bool = Query(
         default=False,
-        description="Remove a plugin version even if shared workflows are pinned to it.",
+        description="Kept for the CLI; a version is removed either way.",
     ),
     call: Peer = Depends(peer),
 ):

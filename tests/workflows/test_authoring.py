@@ -1,4 +1,4 @@
-"""Sampling, schema types, saved test cases, templates and the CLI for them."""
+"""Sampling, schema types, saved test cases and the CLI for them."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from typer.testing import CliRunner
 
 from civex.main import app
 from civex.workflows.authoring import (
-    TEMPLATES,
     parse_cases,
     run_cases,
     sample_records,
@@ -72,12 +71,6 @@ def test_saved_cases_pass_and_fail_and_keep_nothing(ctx, docs) -> None:
     assert before is None or ctx.record_svc.count("study") == before
 
 
-def test_every_template_is_a_valid_workflow() -> None:
-    for t in TEMPLATES:
-        parse_workflow(t.workflow.replace("SCHEMA", "s").replace("FIELD", "f"))
-    assert any("sox" in t.workflow for t in TEMPLATES)
-
-
 def test_cli_dry_run_sample_test_and_templates(project_dir, ctx, docs) -> None:
     wf_dir = ctx.config.civex_dir / "workflows"
     wf_dir.mkdir(parents=True, exist_ok=True)
@@ -94,13 +87,6 @@ def test_cli_dry_run_sample_test_and_templates(project_dir, ctx, docs) -> None:
     assert "nothing was kept" in out.output and "2/2" in out.output
     out = runner.invoke(app, ["workflow", "test"])
     assert out.exit_code == 0 and "a" in out.output, out.output
-    out = runner.invoke(
-        app,
-        ["workflow", "templates", "clean-text", "--schema", "doc", "--field", "title"],
-    )
-    assert out.exit_code == 0, out.output
-    assert (wf_dir / "clean-text.yaml").exists()
-    assert (ctx.config.civex_dir / "steps" / "clean-text.py").exists()
     assert runner.invoke(app, ["workflow", "run", "tidy"]).exit_code == 1
 
 
@@ -113,8 +99,6 @@ def test_authoring_api(project_dir, ctx, docs) -> None:
     wf_dir.mkdir(parents=True, exist_ok=True)
     (wf_dir / "tidy.yaml").write_text(_WF)
     client = TestClient(create_app())
-    ids = [t["id"] for t in client.get("/api/workflows/templates").json()]
-    assert "resample-audio" in ids
     types = client.get("/api/workflows/types/doc").json()
     assert "class Doc(TypedDict" in types["source"]
     assert client.get("/api/workflows/types/doc?language=ruby").status_code == 422

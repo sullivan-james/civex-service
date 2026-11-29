@@ -37,12 +37,9 @@ function pinsText(pins: Record<string, number>): string {
 export function WorkflowSharing({
   row,
   sharing,
-  library,
 }: {
   row: WorkflowRow
   sharing: boolean
-  /** Everything in the library, to say how its plugins stand here. */
-  library: LibraryItem[]
 }) {
   const [installing, setInstalling] = useState<number | 'newest' | null>(null)
   const [publishing, setPublishing] = useState(false)
@@ -61,11 +58,6 @@ export function WorkflowSharing({
   const shared = row.shared
   const state = sharingState(row)
   const { label, variant } = sharingLabel(row)
-  const plugins = new Map(
-    library
-      .filter((i) => i.kind === 'plugin' && i.provides)
-      .map((i) => [i.provides!, i]),
-  )
   const here = shared?.local_version ?? null
 
   const columns: DataTableColumn<LibraryVersion>[] = [
@@ -125,41 +117,6 @@ export function WorkflowSharing({
           </Button>
         )}
       </div>
-
-      {shared && shared.needs.length > 0 && (
-        <div>
-          <h3 className="mb-1 text-sm font-semibold text-fg">
-            Plugins v{shared.version} uses
-          </h3>
-          <ul className="space-y-1">
-            {shared.needs.map((id) => {
-              const plugin = plugins.get(id)
-              const pinned = shared.pins[id]
-              const local = plugin?.local_version
-              return (
-                <li key={id} className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono">{id}</span>
-                  <span className="text-fg-muted">
-                    {pinned ? `v${pinned}` : 'any version'}
-                    {plugin && plugin.version !== pinned
-                      ? ` (the library has up to v${plugin.version})`
-                      : ''}
-                  </span>
-                  {local ? (
-                    <Badge variant={local === pinned ? 'success' : 'attention'}>
-                      v{local} here
-                    </Badge>
-                  ) : plugin?.here === 'different' ? (
-                    <Badge variant="attention">Changed here</Badge>
-                  ) : (
-                    <Badge>Not here</Badge>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        </div>
-      )}
 
       {shared && (
         <DataTable

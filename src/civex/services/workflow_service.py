@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 
 from civex.domain.exceptions import (
@@ -31,16 +30,13 @@ from civex.workflows.definition import (
     set_enabled_text,
 )
 from civex.workflows.upgrades import NeedsNewerCivex, WorkflowUpgradeError, upgrade_text
+from civex.workflows.builtins import BUILTINS
 from civex.workflows.executor import topological_sort
-
-if TYPE_CHECKING:
-    from civex.plugins.registry import PluginRegistration
 
 log = logging.getLogger(__name__)
 
 _SAFE_STEM = re.compile(r"^[\w-]+$")
 
-PluginsProvider = Callable[[], Mapping[str, "PluginRegistration"]]
 ActiveJobCounter = Callable[[str], int]
 
 
@@ -48,31 +44,23 @@ class WorkflowService:
     def __init__(
         self,
         civex_dir: Path,
-        plugins_provider: PluginsProvider,
         active_job_counter: ActiveJobCounter,
         lookup_checker: Callable[[str], str | None] | None = None,
         children_checker: Callable[[str, str], str | None] | None = None,
         require_step_image: bool = False,
     ) -> None:
-        """`plugins_provider` is called per validation rather than held as a
-        snapshot: a plugin edited (or added) since this service was built has
-        to be visible to the next save, which is what makes CIVEX-142's
-        revalidation lazy. It's cheap to call -- discovery re-describes only
-        plugin files whose contents actually changed.
-
-        `active_job_counter` is likewise called fresh per delete rather than
+        """`active_job_counter` is called fresh per delete rather than
         held as a snapshot -- it backs the pre-delete "used by" check, which
         needs the job queue's state at delete time, not at service
         construction time."""
         self._dir = civex_dir / "workflows"
-        self._plugins_provider = plugins_provider
         self._active_job_counter = active_job_counter
         # Why a collection a step looks files up in can't be used by whoever is
         # saving (it isn't there, or they may not read it); None when fine.
         self._lookup_checker = lookup_checker
         self._children_checker = children_checker
-        # The host runs script steps in a container image only (`Project.
-        # require_step_image`): a script step must name one.
+        # The host runs steps in a container image only (`Project.
+        # require_step_image`): a step must name one.
         self._require_step_image = require_step_image
 
     def list_defs(self) -> list[tuple[Path, WorkflowDef]]:
@@ -253,23 +241,21 @@ class WorkflowService:
         return errors
 
     def image_errors(self, wf: WorkflowDef) -> list[ContractError]:
-        """The script and shell steps with no `image`, where the host needs one."""
+        """The `run` steps with no `image`, where the host needs one."""
         if not self._require_step_image:
             return []
         return [
             ContractError(
                 step=step.id,
                 message=(
-                    f"Step '{step.id}' runs "
-                    f"{'commands' if step.run.command is not None else 'a script'}"
-                    " but names no image: add `image:` to the step (or the workflow), pinned with "
+                    f"Step '{step.id}' runs commands but names no image: add `image:` to the step (or the workflow), pinned with "
                     "a digest (for example "
                     "`image: python:3.12-slim@sha256:<64 hex digits>`)"
                 ),
             )
             for step in wf.steps
             if step.run is not None
-            and (step.run.script or step.run.command is not None)
+            and step.run.command is not None
             and not step.run.image
             and not wf.image
         ]
@@ -284,7 +270,7 @@ class WorkflowService:
         except Exception as e:
             raise ValidationError(f"Invalid workflow YAML: {e}")
 
-        errors = validate_workflow_contracts(wf, self._plugins_provider())
+        errors = validate_workflow_contracts(wf, BUILTINS)
         errors += self.lookup_errors(wf)
         errors += self.children_errors(wf)
         errors += self.image_errors(wf)

@@ -56,19 +56,13 @@ has every file).
    (`[tool.setuptools.package-data]` includes `server/static/**`), so a
    `pip install civex` gets a working web UI with no separate
    frontend build step.
-3. **Verifies the plugin SDK is published** — `civex` depends on
-   `civex-plugin-sdk` as a normal dependency, so the in-repo SDK version
-   must already be on PyPI (`scripts/check_sdk_sync.py require-published`),
-   and civex's declared range must admit it, and the SDK's source must be unchanged since its tag. See
-   [Releasing civex-plugin-sdk](sdk-release.md).
-4. **Builds the wheel** (`python -m build --wheel`), with the version
-   resolved from the pushed tag via `setuptools-scm` as above (only `v*` tags
-   count; `sdk-v*` tags version the SDK and are ignored here), checks the
+3. **Builds the wheel** (`python -m build --wheel`), with the version
+   resolved from the pushed tag via `setuptools-scm` as above, checks the
    wheel's version is the tag's, and keeps it as a workflow artifact.
 
 **test**, on Linux, macOS and Windows
 
-5. **Installs the wheel the way the install guide says**
+4. **Installs the wheel the way the install guide says**
    (`uv tool install`, with no Python set up: uv fetches one) and **runs it**
    with `scripts/smoke_civex.py`: `civex --version` must be the tag's
    version, then `init`, a schema, `serve`, the API and the bundled web UI.
@@ -174,19 +168,6 @@ Don't use TestPyPI for this: civex's dependencies aren't there, so it only
 works with real PyPI as an extra index, which tests a different resolution
 from the one users get and can pick up a lookalike package from the other
 index.
-
-## The plugin SDK is released separately
-
-`civex-plugin-sdk` is its own PyPI project with its own tag-derived version,
-tag namespace (`sdk-v*`) and workflow (`release-sdk.yml`); pushing a `v*` tag
-releases `civex` only. `civex` depends on it with a compatible-range
-requirement, and `release.yml` refuses to publish unless the in-repo SDK
-version is already on PyPI (this is what prevents a repeat of the v1.0.5
-silent-fallback bug). The full model, guards and procedure are in
-[Releasing civex-plugin-sdk](sdk-release.md).
-
-Before v1.1.0 the SDK was vendored into the `civex` wheel and shipped as a
-prebuilt wheel in package data; both are gone.
 
 ## Local build
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from civex.plugins.registry import all_plugins
+from civex.workflows.builtins import BUILTINS
 from civex.workflows.contract_validation import validate_workflow_contracts
 from civex.workflows.definition import WorkflowDef
 
@@ -21,7 +21,7 @@ def _errors(yaml_text: str) -> list[str]:
     """Message text only -- most of this file cares about wording, not the
     `step` field. See test_*_error_is_tagged_with_its_step below for that."""
     wf = WorkflowDef.model_validate(yaml.safe_load(yaml_text))
-    return [e.message for e in validate_workflow_contracts(wf, all_plugins())]
+    return [e.message for e in validate_workflow_contracts(wf, BUILTINS)]
 
 
 def test_valid_workflow_has_no_contract_errors():
@@ -335,11 +335,9 @@ def test_plugin_declaring_no_input_contract_is_not_input_checked(monkeypatch):
     """A plugin that hasn't declared inputs/outputs (None, the PluginBase
     default) opts out of name checking rather than making every workflow
     using it unsaveable."""
-    import dataclasses
-
-    registration = all_plugins()["civex.value_from_filename@1"]
-    undeclared = dataclasses.replace(registration, inputs=None, outputs=None)
-    plugins = {**all_plugins(), "civex.value_from_filename@1": undeclared}
+    registration = BUILTINS["civex.value_from_filename@1"]
+    undeclared = type("U", (type(registration),), {"inputs": None, "outputs": None})()
+    plugins = {**BUILTINS, "civex.value_from_filename@1": undeclared}
 
     wf = WorkflowDef.model_validate(
         yaml.safe_load("""
@@ -360,10 +358,8 @@ steps:
 def test_undeclared_contract_does_not_exempt_config_validation(monkeypatch):
     """Opting out of input/output declarations is not opting out of config
     validation -- every plugin has a Config model."""
-    import dataclasses
-
-    registration = all_plugins()["civex.value_from_filename@1"]
-    undeclared = dataclasses.replace(registration, inputs=None, outputs=None)
+    registration = BUILTINS["civex.value_from_filename@1"]
+    undeclared = type("U", (type(registration),), {"inputs": None, "outputs": None})()
 
     wf = WorkflowDef.model_validate(
         yaml.safe_load("""
@@ -424,7 +420,7 @@ steps:
     plugin: civex.nope
 """)
     )
-    errors = validate_workflow_contracts(wf, all_plugins())
+    errors = validate_workflow_contracts(wf, BUILTINS)
     assert {e.step for e in errors} == {"one", "two"}
 
 
@@ -453,5 +449,5 @@ steps:
     wf_ctx = WorkflowContext(record=record, dataset=dataset, _app_ctx=ctx)
 
     with pytest.raises(ValueError) as excinfo:
-        executor.run(wf, wf_ctx, all_plugins())
+        executor.run(wf, wf_ctx, BUILTINS)
     assert "no longer matches its plugins' declared contracts" in str(excinfo.value)

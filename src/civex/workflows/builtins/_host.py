@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from civex.domain.exceptions import PluginExecutionError
+from civex.domain.exceptions import StepExecutionError
 
 from civex.workflows.workflow_context import WorkflowContext
 
@@ -30,7 +30,7 @@ def file_path(ctx: WorkflowContext, sha256: str) -> Path:
     run: asked again, the same copy). A copy, never a link: a step writing to
     it must not change what is stored."""
     if ctx.run_dir is None:
-        raise PluginExecutionError(
+        raise StepExecutionError(
             "this run has no folder to put files in", kind="protocol_error"
         )
     dest = Path(ctx.run_dir) / "files" / sha256

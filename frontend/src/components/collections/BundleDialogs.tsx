@@ -64,7 +64,6 @@ export function ExportBundleDialog({ onClose }: { onClose: () => void }) {
               <Row label="Collections" value={p.collections.length} />
               <Row label="Records" value={p.records} />
               <Row label="Workflows" value={p.workflows} />
-              <Row label="Plugins" value={p.plugins} />
             </dl>
           )}
           <CheckRow
@@ -136,7 +135,6 @@ export function BundleImportResultModal({
             value={`${result.files_added} added${and(result.files_missing, 'not in the copy or here')}${and(result.files_refused, 'refused')}`}
           />
           <Row label="Workflows" value={result.workflows} />
-          <Row label="Plugins" value={result.plugins} />
         </dl>
         {result.skipped.length > 0 && (
           <ul className="mt-3 text-sm text-attention space-y-1" role="alert">
@@ -158,12 +156,6 @@ export function BundleImportResultModal({
               </li>
             ))}
           </ul>
-        )}
-        {result.plugins > 0 && (
-          <p className="mt-3 text-sm text-attention">
-            Plugins are code. Read what was added to the project&apos;s plugins
-            before running workflows.
-          </p>
         )}
       </ModalBody>
       <ModalFooter>

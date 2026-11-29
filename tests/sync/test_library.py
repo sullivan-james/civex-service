@@ -16,8 +16,7 @@ import pytest
 
 from civex.db.models import LibraryItem
 from civex.domain.exceptions import NotAllowedError, ValidationError
-from civex.domain.library import ABSENT, DIFFERENT, OLDER, PLUGIN, SAME, WORKFLOW
-from civex.plugins import registry
+from civex.domain.library import ABSENT, DIFFERENT, OLDER, SAME, WORKFLOW
 from civex.workflows.definition import strip_enabled_text
 
 from civex.testing.peers import connect, device
@@ -33,46 +32,6 @@ steps:
     plugin: civex.value_from_filename@1
     config:
       field: site
-"""
-
-
-def _plugin(config_field: str = "mode", extra: str = "") -> str:
-    """A shared plugin whose config has one field; changing the field's name
-    is a breaking change for a workflow that sets it."""
-    return f"""\
-# /// script
-# requires-python = ">=3.10"
-# dependencies = ["civex-plugin-sdk"]
-# ///
-from pydantic import BaseModel
-from civex_plugin_sdk import Ctx, Plugin as PluginBase, serve
-
-class Plugin(PluginBase):
-    id = "project.shared_step"
-    name = "Shared step"
-
-    class Config(BaseModel):
-        {config_field}: str = "a"{extra}
-
-    def invoke(self, inputs, config, ctx: Ctx) -> dict:
-        return {{}}
-
-if __name__ == "__main__":
-    serve(Plugin)
-"""
-
-
-_PLUGIN = _plugin()
-_PLUGIN_COMPATIBLE = _plugin(extra="\n        loud: bool = False")
-_PLUGIN_BREAKING = _plugin("style")
-
-_USES_PLUGIN = """\
-name: uses-shared
-steps:
-  - id: one
-    plugin: project.shared_step
-    config:
-      mode: b
 """
 
 
@@ -95,22 +54,6 @@ def _allow(authority, name: str, mode: str | None = None) -> None:
 def _project_files(ctx, folder: str) -> list[str]:
     root = ctx.sync_svc._config.civex_dir / folder
     return sorted(p.name for p in root.iterdir()) if root.exists() else []
-
-
-def _leave(ctx) -> None:
-    """Take a project's plugins out of this process's registry. The registry
-    is process-wide; here several projects share one process, so the computer
-    a test is acting on must be the one its plugin ids point at."""
-    for file, plugin_id in ctx.plugin_svc.local_plugins().items():
-        registry.unregister_plugin(plugin_id)
-        (ctx.plugin_svc.directory / file).unlink()
-
-
-def _publish_shared(authority, laptop) -> None:
-    _allow(authority, "laptop", mode="all")
-    laptop.plugin_svc.save("shared_step", _PLUGIN)
-    laptop.workflow_svc.save("uses-shared", _USES_PLUGIN)
-    laptop.library_svc.publish(WORKFLOW, "uses-shared")
 
 
 def test_a_device_publishes_only_once_the_admin_allows_it(authority, pair):
@@ -151,7 +94,7 @@ def test_a_published_workflow_is_installed_by_a_person_on_another_device(
     assert listed.here == ABSENT and listed.content is None
 
     plan = phone.library_svc.plan_install(WORKFLOW, "tidy-sites")
-    assert not plan.blocked and not plan.runs_code and not plan.breaks
+    assert not plan.blocked
     assert plan.warnings == ["tidy-sites runs by itself: record_created on encounter."]
 
     phone.library_svc.install(WORKFLOW, "tidy-sites")
@@ -243,73 +186,22 @@ def test_text_damaged_on_the_way_is_not_installed(authority, pair):
     assert _project_files(phone, "workflows") == []
 
 
-_CONTRACT = {
-    "type": "describe_result",
-    "id": "project.x",
-    "name": "X",
-    "description": "",
-    "category": "",
-    "capabilities": [],
-    "inputs": None,
-    "outputs": None,
-    "config_schema": {"type": "object", "properties": {}},
-    "protocol_version": 1,
-}
-
-
 @pytest.mark.parametrize(
-    "kind,name,content,provides,contract,problem",
+    "kind,name,content,problem",
     [
-        (PLUGIN, "no_class", "x = 1\n", "project.x", _CONTRACT, "class named 'Plugin'"),
-        (PLUGIN, "bad_python", "def (:\n", "project.x", _CONTRACT, "not valid Python"),
-        (
-            PLUGIN,
-            "takes_builtin",
-            _PLUGIN,
-            "civex.value_from_filename@1",
-            _CONTRACT,
-            "built-in",
-        ),
-        (PLUGIN, "says_nothing", _PLUGIN, None, _CONTRACT, "which plugin id"),
-        (PLUGIN, "no_contract", _PLUGIN, "project.x", None, "without its contract"),
-        (
-            PLUGIN,
-            "other_contract",
-            _PLUGIN,
-            "project.y",
-            _CONTRACT,
-            "contract is for 'project.x'",
-        ),
-        (
-            PLUGIN,
-            "odd_contract",
-            _PLUGIN,
-            "project.x",
-            {"id": "project.x"},
-            "can't be read",
-        ),
-        (
-            PLUGIN,
-            "../escape",
-            _PLUGIN,
-            "project.x",
-            _CONTRACT,
-            "can't be a plugin's name",
-        ),
-        (WORKFLOW, "not-yaml", "steps: [", None, None, "not a workflow"),
+        ("plugin", "a_plugin", "x = 1\n", "is not something the library holds"),
+        (WORKFLOW, "not-yaml", "steps: [", "not a workflow"),
         (
             WORKFLOW,
             "alias-bomb",
             "a: &a [x, x]\nb: &b [*a, *a]\nname: n\nsteps: []\n",
-            None,
-            None,
             "aliases",
         ),
-        (WORKFLOW, "too-big", "#" * (256 * 1024 + 1), None, None, "the most is"),
+        (WORKFLOW, "too-big", "#" * (256 * 1024 + 1), "the most is"),
     ],
 )
 def test_the_authority_checks_what_it_is_sent_without_running_it(
-    authority, kind, name, content, provides, contract, problem
+    authority, kind, name, content, problem
 ):
     from civex.domain.library import LibraryItemDTO
     from civex.domain.sync import Principal
@@ -318,7 +210,7 @@ def test_the_authority_checks_what_it_is_sent_without_running_it(
     authority.device_keys.allow_publish("laptop", True)
     authority.sync_svc.set_library("all")
     who = Principal(sender.name, sender.id, sender.device_id)
-    item = LibraryItemDTO.of(kind, name, content, provides=provides, contract=contract)
+    item = LibraryItemDTO.of(kind, name, content)
 
     with pytest.raises(ValidationError, match=problem):
         authority.library_svc.accept(who, [item])

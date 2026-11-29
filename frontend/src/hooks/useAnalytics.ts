@@ -30,10 +30,10 @@ export function useJobDurationStats(filters: AnalyticsFiltersState) {
   })
 }
 
-export function usePluginFailureCounts(filters: AnalyticsFiltersState) {
+export function useStepFailureCounts(filters: AnalyticsFiltersState) {
   return useQuery({
-    queryKey: ['analytics', 'jobs', 'failures-by-plugin', filters],
-    queryFn: () => analyticsApi.pluginFailureCounts(filters),
+    queryKey: ['analytics', 'jobs', 'failures-by-step', filters],
+    queryFn: () => analyticsApi.stepFailureCounts(filters),
   })
 }
 

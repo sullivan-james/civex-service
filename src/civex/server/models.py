@@ -45,7 +45,7 @@ from civex.services.analytics_service import (
     AuditEventPoint,
     DurationDistribution,
     JobStatusPoint,
-    PluginFailurePoint,
+    StepFailurePoint,
     RecordCount,
     RecordGrowthPoint,
     TriggerBreakdownPoint,
@@ -2099,18 +2099,6 @@ class WorkflowStepResponse(BaseModel):
     )
 
 
-class WorkflowTemplateResponse(BaseModel):
-    id: str
-    title: str
-    description: str
-    workflow: str = Field(
-        description="The workflow YAML; SCHEMA and FIELD are for the author to fill in."
-    )
-    script: str | None = Field(
-        description="The step script it uses, saved as steps/<id>.py."
-    )
-
-
 class WorkflowTestCaseResultResponse(BaseModel):
     name: str
     ok: bool
@@ -3592,19 +3580,19 @@ class JobDurationStatsResponse(BaseModel):
         )
 
 
-class PluginFailurePointResponse(BaseModel):
+class StepFailurePointResponse(BaseModel):
     bucket: str
     plugin: str
     count: int
 
     @classmethod
-    def from_dto(cls, d: PluginFailurePoint) -> PluginFailurePointResponse:
+    def from_dto(cls, d: StepFailurePoint) -> StepFailurePointResponse:
         return cls(bucket=d.bucket, plugin=d.plugin, count=d.count)
 
 
-class PluginFailureCountsResponse(BaseModel):
+class StepFailureCountsResponse(BaseModel):
     bucket: str
-    items: list[PluginFailurePointResponse]
+    items: list[StepFailurePointResponse]
 
 
 class TriggerBreakdownPointResponse(BaseModel):

@@ -46,12 +46,12 @@ walks through it.
 | `triggers` | | When it runs by itself (below) |
 | `record_schema` | | Manual runs only on records of this schema |
 | `inputs` | | Plain values a manual run asks for (below). Files are asked for by a Files step |
-| `steps` | yes | `id`, `plugin`, `config` (the plugin's settings), `inputs` (other steps' outputs) |
+| `steps` | yes | `id`, `plugin`, `config` (the step's settings), `inputs` (other steps' outputs) |
 
 Steps run in dependency order: a step that takes `extract.value` runs after
-`extract`. Each plugin's settings, inputs and outputs are in the
-[step reference](../reference/plugins/value_from_filename.md), and `civex plugin list`
-shows what's installed here.
+`extract`. Each step's settings, inputs and outputs are in the
+[step reference](../reference/plugins/value_from_filename.md), and `GET /steps`
+lists them.
 
 ## Triggers
 
@@ -86,7 +86,7 @@ triggers:
   record_created: {schema: recording}
   schedule: {cron: "0 2 * * *"}   # UTC; needs runs_on: server
 needs:
-  capabilities: [read, write_records]   # the most its plugins may ask for
+  capabilities: [read, write_records]   # the most its steps may ask for
   network: none                          # or a list of hosts
   secrets: [REPORT_TOKEN]                # server only; the host supplies them
   resources: {cpu: 1, memory: 512m, timeout: 300}
@@ -99,12 +99,12 @@ schedule itself: a host asks `workflows.schedule.parse_cron(...).next_after(t)`.
 
 ## Steps that are programs
 
-A step may be a program instead of a built-in plugin. The simplest is a few
+A step may be a program instead of a built-in step. The simplest is a few
 lines of shell, as in a CI file: `run:` with the commands.
 
 ```yaml
 name: transcribe
-env: {MODEL: small}                 # every command and script step starts with these
+env: {MODEL: small}                 # every command step starts with these
 steps:
   - id: deps
     image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
@@ -132,7 +132,7 @@ changes come to a shell step in a later release: for now it answers with its log
 
 ### The workspace
 
-Each shell or script step starts in a workspace, `$CIVEX_WORKSPACE`, its working
+Each `run:` step starts in a workspace, `$CIVEX_WORKSPACE`, its working
 directory: the workflow's own files, as a tree it may read and write. Those files
 live in the library under the workflow's folder, `_civex/steps/<workflow>/`
 (`steps/transcribe/tools/transcribe.py`, `steps/transcribe/requirements.txt`),
@@ -140,9 +140,7 @@ and the step sees them without that prefix (`tools/transcribe.py`,
 `requirements.txt`). They are text files (`.py .sh .txt .md .json .yaml .toml
 .csv` and the other script types), at most 30 and 1 MB together, published with
 the workflow and checked out fresh for every step; what a step writes there is
-not kept. A script shared by several workflows stays where it was
-(`steps/clean.py`); a script step that names it finds it at that path in the
-workspace and imports its workflow's helpers from the workspace
+not kept. A step imports its workflow's helpers from the workspace
 (`PYTHONPATH` includes it).
 
 ### Jobs: one sandbox for the commands
@@ -170,7 +168,7 @@ steps:
     run: python tools/transcribe.py
 ```
 
-`image:` at the top is the image for every command or script step that names no
+`image:` at the top is the image for every `run:` step that names no
 `image` of its own (a step's own wins); a host that requires a step image is
 satisfied by either. `cache:` is restored before the first step and saved after
 the job's steps passed; where it is kept, how much and for how long is the host's
@@ -179,7 +177,7 @@ the job's steps passed; where it is kept, how much and for how long is the host'
 What shares a sandbox: a run of consecutive command steps (in the order they run)
 with the same image, with no `group_by`, that don't read each other through
 `inputs:` or `if:` (civex needs a step's outcome before the step that reads it).
-A plugin step, a script or image step, or a different image ends the job; the
+A built-in step, or a different image, ends the job; the
 next commands start from the workflow's files in a new sandbox. A job's steps are
 given the records as they were when it began (`$CIVEX_RECORDS`, below), and what
 they ask to change is applied after the job, in step order. A host's `StepRunner`
@@ -188,7 +186,7 @@ steps one by one.
 
 ### Records in, changes out: the `civex` command
 
-A command or script step is told where its records are by environment variables:
+A `run:` step is told where its records are by environment variables:
 
 | Variable | What it is |
 |---|---|
@@ -232,8 +230,7 @@ A tool with no `civex` needs only files. In `$CIVEX_OUT`:
   `{"output": {"name": "text"}}`; what `civex` writes.
 
 Anything else in `$CIVEX_OUT` (loose files, other folders) is the step's scratch
-space and is ignored. A script step may use these too: what it leaves in
-`$CIVEX_OUT` is added to the JSON answer it prints.
+space and is ignored.
 
 A step after another in a job sees what the earlier step asked for: `civex
 records get` and `civex file get` lay the earlier steps' changes over the records
@@ -325,62 +322,22 @@ steps:
 The same command and variables are there when a device runs the workflow
 (`civex workflow run`, Try), so the steps behave the same on a laptop.
 
-### The step SDK
+### Running steps
 
-`civex_plugin_sdk.step` needs only the standard library, so a script step runs
-in a bare Python image: where steps run in containers the host puts the SDK on
-`PYTHONPATH` (`civex.workflows.step_sdk.sdk_files()` gives its files) and
-nothing has to be installed in the image.
+A host may run steps itself by giving the project a `step_runner`; civex's own
+runs them on this machine (a step with an `image` needs `docker`, and has no
+network unless `needs.network` lists hosts). A host that runs steps only in
+containers may require the image: a step without one is then refused when the
+workflow is saved or tried. A step names only the file fields it reads
+(`files: [audio]`). A step with an `image` may have `setup:` lines (`pip install
+librosa`) run once on top of the image and kept, named by `setup_hash()` (the
+lines and the base image), and `cache: {dirs: [/root/.cache/pip], key:
+[requirements.txt]}` for directories kept between runs, named by the key files'
+contents (never shared between projects). Installed workflows start off until
+you turn them on. `needs.resources.timeout` and a step's `timeout` are one
+budget for all of a step's records and groups. `needs.resources.scratch` (e.g.
+`5g`) caps the disk a run's staged and written files may use.
 
-Besides shell, a step may be a script or an image program, called with a batch of
-records, answering with the changes it wants; civex applies them (validation,
-history and triggers as for any write).
-
-```yaml
-steps:
-  - id: tidy
-    run:
-      script: steps/tidy.py               # Python, under _civex/
-      image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
-  - id: lowrate
-    run:
-      image: ghcr.io/example/sox@sha256:...   # an existing program
-      cmd: [sox, "{in.audio}", "{out.low}", rate, "{param.hz}"]
-      outputs: {low: wav}                 # saved to the record's `low` field
-      params: {hz: 16000}
-```
-
-A script may name the `image` it runs in, pinned by digest: the environment the
-script needs. Where steps run in containers (a host's runner, or this machine
-when docker is found) the script is run with that image's `python`, so the image
-must provide what it imports besides the step SDK, which is supplied (add other
-packages with `setup:`). Without docker, a script runs under uv as it does with no image. A host
-that runs steps only in containers may require the image: a script or shell step
-without one is then refused when the workflow is saved or tried.
-
-In Python, `civex_plugin_sdk.step` hides the JSON:
-
-```python
-from civex_plugin_sdk.step import step
-
-@step
-def run(rec):
-    rec.name = rec.name.strip()
-```
-
-Any language can speak the contract: one JSON request on stdin (`records` with
-`fields` and `files` paths, `params`, `inputs`, `context`), one JSON answer on
-stdout (`set`, `create`, `files`, `log`); stderr is added to the log. See
-`civex.workflows.step_contract`. A host may run steps itself by giving the
-project a `step_runner`; civex's own runs them on this machine (a container
-step needs `docker`, and has no network unless `needs.network` lists hosts).
-A step names only the file fields it reads (`files: [audio]`) and writes files
-under `out/`. An image step may have `setup:` lines (`pip install librosa`) run
-once on top of the image and kept, named by `setup_hash()` (the lines and the
-base image), and `cache: {dirs: [/root/.cache/pip], key: [requirements.txt]}`
-for directories kept between runs, named by the key files' contents (never
-shared between projects). Installed workflows start off until you turn them on. `needs.resources.timeout` and a step's `timeout` are one budget for all of a step's records and groups. `needs.resources.scratch` (e.g. `5g`) caps the disk a
-run's staged and written files may use.
 A step often needs something from outside its own records. `context` pulls
 fields from records above them (Selection, in a Recording, in an Encounter),
 and `lookup` fetches a file from another collection by a value; `group_by`
@@ -390,7 +347,7 @@ runs the step once per value so the file is loaded once:
 steps:
   - id: classify
     run:
-      script: steps/classify.py
+      command: python3 tools/classify.py
       context: {location: encounter.location}   # on every record: context.location
       lookup:
         model:
@@ -402,8 +359,7 @@ steps:
 ```
 
 A lookup must match exactly one record (two matches is an error, not a pick). Staged input files are at `in/<record id>/<field>/<name>`, a lookup's at `in/lookup/<name>/<key hash>/<name>`, and with `group_by` each group writes to its own `out/g<n>/`. Context is looked up for the whole batch, one query per level of the tree, and
-each distinct lookup is fetched once (the file is at `rec.lookup["model"]` in the
-Python SDK, and `lookup.model` in the request). A record with no match fails
+each distinct lookup is fetched once. A record with no match fails
 with "no classifiers record where location = X", or is left out with `missing:
 skip`. Saving refuses a lookup in a collection you can't read, and a run reads
 with the permissions of whoever runs it. A dry run (`preview_step`, the workflow
@@ -411,7 +367,7 @@ page's preview) shows each record's resolved context and lookups.
 `workflows.step_contract.preview_step` runs a step and returns what it
 proposes without writing anything.
 
-## Trying, testing and starting points
+## Trying and testing
 
 - `civex workflow run NAME --sample 20 --dry-run` tries the workflow on the 20
   most recently changed records it is for and prints what it would change; with
@@ -427,10 +383,6 @@ proposes without writing anything.
   `civex workflow test` makes each record, runs the workflow on it, checks the
   record against `expect` and keeps nothing. The workflow page has the same
   Test cases panel.
-- `civex workflow templates` lists starting points (clean a field, compute a
-  field, validate, webhook, nightly summary, run sox on attached audio) and
-  `civex workflow templates clean-text --schema sample --field title` writes
-  one, with its step script, into the project.
 - `GET /workflows/types/{schema}` gives a TypedDict (or `?language=typescript`
   interface) for a schema, for completion while writing step code.
 
@@ -520,7 +472,7 @@ touched, until civex is updated.
 
 In the app, **Workflows → New workflow** offers a few starting points (fill a
 field from a file's name, copy a field, put files on matching records, make a
-record for each file, run your own plugin on a file, records from a table, or
+record for each file, records from a table, or
 nothing) and opens the **builder**. The builder is a form:
 
 - **When it runs**: the kind of record it runs on, and whether adding or
@@ -566,7 +518,7 @@ civex workflow try read-sample-time --record 3f2b8c1e
 civex workflow try ./draft.yaml --record 3f2b8c1e --input files='*.csv'
 ```
 
-A plugin of yours that reaches outside civex (a web request, a file of its
+A `run:` step of yours that reaches outside civex (a web request, a file of its
 own) still does that during a try.
 
 ### On and off
@@ -587,5 +539,5 @@ see [Stopping automation](automation.md#stopping-automation).
 Any text editor works too: the app and the builder write the same file, and
 changes take effect on the next run with nothing to register. To share
 workflows with other computers, see
-[the library](sync.md#sharing-workflows-and-plugins). For your own steps, see
-[Writing a plugin](../extending/writing-a-plugin.md).
+[the library](sync.md#sharing-workflows). For your own steps, see
+[Steps](steps.md).

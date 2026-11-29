@@ -56,7 +56,6 @@ import {
   BarChart3,
   SquareTerminal,
   HeartPulse,
-  Puzzle,
   PanelLeftClose,
   PanelLeftOpen,
   Menu,
@@ -170,12 +169,6 @@ const navGroups: NavGroupDef[] = [
   {
     heading: 'Advanced',
     items: [
-      {
-        to: '/plugins',
-        label: 'Plugins',
-        icon: Puzzle,
-        feature: 'plugin_editor',
-      },
       { to: '/health', label: 'Health', icon: HeartPulse },
       {
         to: '/terminal',

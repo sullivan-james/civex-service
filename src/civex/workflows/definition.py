@@ -217,29 +217,28 @@ def check_env(env: dict[str, Any]) -> dict[str, str]:
     return out
 
 
-class StepRun(BaseModel):
-    """A step that is a program speaking the step contract: a `script` (a file,
-    relative to `_civex/`: Python with `civex_plugin_sdk.step`), an `image` (a
-    container image, ideally pinned by digest), or both. A script with an image
-    runs in that image (the environment it needs); where steps don't run in
-    containers the image is not used and the script runs under uv. An image
-    with no `script` and no `cmd` speaks the contract itself; with `cmd` it
-    is an existing program run once per record: `{in.<field>}` is that
-    record's file in a file field, `{out.<name>}` an output file, whose
-    extension `outputs` gives (`outputs: {audio: wav}`) and which is saved to
-    the record's field of that name, `{param.<name>}` a parameter, `{id}`
-    the record id."""
+#: Said to whoever writes a plugin, a `script:` step, a `cmd:` step or an image
+#: with no commands: custom code is `run:` commands only.
+REFUSED_PLUGIN_MESSAGE = (
+    "custom plugins were removed; write this as a `run:` step "
+    "(docs/guides/steps.md#from-a-plugin)"
+)
 
-    script: str | None = None
+
+class StepRun(BaseModel):
+    """A step that is shell commands (`run:`), run by a `StepRunner`: written to
+    a file and run in the workspace, in an `image` (a container image, ideally
+    pinned by digest) when the step names one and the host runs containers.
+    What it changes it says with the `civex` command or files in `$CIVEX_OUT`
+    (`workflows.step_cli`)."""
+
     image: str | None = None
-    cmd: list[str] | None = None
     # Shell commands (`run: |` on the step): written to a file and run with
     # `bash -e` (or `shell`, one more program and its options, the file's path
     # added last) in the workspace, the workflow's own files, as the working
     # directory (or `working-directory` inside it). stdout and stderr go to the
     # log; the step passes when the commands exit 0. `env` adds to the
-    # environment (the workflow's `env` first, the step's over it). A script
-    # takes `env` too.
+    # environment (the workflow's `env` first, the step's over it).
     command: str | None = None
     shell: str | None = None
     working_directory: str | None = Field(default=None, alias="working-directory")
@@ -248,7 +247,6 @@ class StepRun(BaseModel):
     # the job or the run; it is reported as failed and the next step runs.
     continue_on_error: bool = Field(default=False, alias="continue-on-error")
     params: dict = {}
-    outputs: dict[str, str] = {}
     # Which file fields are staged for the step: only these (default: all of
     # them). Name them, so a step that needs one audio field is not given every
     # large file on the record.
@@ -275,6 +273,13 @@ class StepRun(BaseModel):
     group_by: str | None = None
 
     model_config = ConfigDict(populate_by_name=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_removed_kinds(cls, data: Any) -> Any:
+        if isinstance(data, dict) and ("script" in data or "cmd" in data):
+            raise ValueError(REFUSED_PLUGIN_MESSAGE)
+        return data
 
     @field_validator("children", mode="before")
     @classmethod
@@ -340,31 +345,8 @@ class StepRun(BaseModel):
 
     @model_validator(mode="after")
     def _one_kind(self) -> "StepRun":
-        if self.command is not None:
-            if self.script is not None or self.cmd is not None:
-                raise ValueError(
-                    "`run` commands go with neither `script` nor `cmd` (they are "
-                    "the program)"
-                )
-        elif self.shell is not None or self.working_directory is not None:
-            raise ValueError("`shell` and `working-directory` go with `run` commands")
-        elif self.script is None and self.image is None:
-            raise ValueError(
-                "a step needs `run` commands, a `script`, an `image`, or an `image` "
-                "and a `script`"
-            )
-        if self.continue_on_error and self.command is None:
-            raise ValueError("`continue-on-error` goes with `run` commands")
-        if self.env and self.command is None and self.script is None:
-            raise ValueError("`env` goes with `run` commands or a `script`")
-        if self.cmd is not None and (self.image is None or self.script is not None):
-            raise ValueError(
-                "`cmd` goes with `image` and no `script` (a script is the program)"
-            )
-        if self.children and self.cmd is not None:
-            raise ValueError("`children` goes with `run` commands or a `script`")
-        if self.outputs and self.cmd is None:
-            raise ValueError("`outputs` goes with `cmd`")
+        if self.command is None:
+            raise ValueError(REFUSED_PLUGIN_MESSAGE)
         for name, path in self.context.items():
             if not _PATH.match(path):
                 raise ValueError(
@@ -411,9 +393,8 @@ class StepDef(BaseModel):
     run: StepRun | None = None
     config: dict = {}
     inputs: dict[str, str] = {}  # input_name → "step_id.output_name"
-    # Wall-clock budget in seconds for this step's plugin run; overrides
-    # [plugins].default_timeout_seconds from config.toml when set. Only
-    # consulted for subprocess/container-tier plugins.
+    # Wall-clock budget in seconds for this step; overrides
+    # [workflows].step_timeout from config.toml when set.
     timeout: int | None = None
     # Restricted boolean expression (see workflows/conditions.py) gating
     # whether the executor dispatches this step at all. "if" is a Python
@@ -550,15 +531,15 @@ class WorkflowDef(BaseModel):
     # edit) starts one run holding all of them, not one run per record.
     batch: bool = False
     needs: Needs = Needs()
-    # Variables every `run:` step with commands or a script starts with (a
+    # Variables every `run:` step starts with (a
     # step's own `env` wins).
     env: dict[str, str] = {}
-    # The container image `run:` and `script` steps run in when they name none
+    # The container image `run:` steps run in when they name none
     # of their own (a step's `image` wins): one image for the whole job.
     image: str | None = None
     # Folders the job keeps between runs (see `JobCache`).
     cache: JobCache | None = None
-    # `children:` for every `run:` command or script step that sets none of
+    # `children:` for every `run:` step that sets none of
     # its own (see `StepRun.children`).
     children: dict[str, ChildSpec] = {}
     triggers: Triggers | None = None
@@ -613,23 +594,14 @@ class WorkflowDef(BaseModel):
 
 
 def effective_run(wf: WorkflowDef, spec: StepRun) -> StepRun:
-    """The step's `run:` as it is run: the workflow's `image` for a commands or
-    script step that names none, and the workflow's `env` under the step's own.
+    """The step's `run:` as it is run: the workflow's `image` for a step that names none, and the workflow's `env` under the step's own.
     The one place a host and the executor read these from."""
     update: dict[str, Any] = {}
-    if (
-        spec.image is None
-        and wf.image
-        and (spec.command is not None or spec.script is not None)
-    ):
+    if spec.image is None and wf.image:
         update["image"] = wf.image
-    if wf.env and (spec.command is not None or spec.script is not None):
+    if wf.env:
         update["env"] = {**wf.env, **spec.env}
-    if (
-        wf.children
-        and not spec.children
-        and (spec.command is not None or spec.script is not None)
-    ):
+    if wf.children and not spec.children:
         update["children"] = wf.children
     return spec.model_copy(update=update) if update else spec
 

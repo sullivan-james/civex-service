@@ -867,7 +867,7 @@ def authority_enable() -> None:
 @authority_app.command("library")
 def authority_library(
     mode: str = typer.Argument(
-        help="off, workflows, or all (plugins too: code that whoever installs "
+        help="off, workflows, or all (a workflow's own files too: code that whoever installs "
         "them runs)."
     ),
 ) -> None:

@@ -301,7 +301,7 @@ def test_purging_a_record_whose_jobs_have_step_executions(
     ctx.commit()
     ctx.job_svc.mark_failed(
         job.id,
-        ErrorEnvelope(kind="plugin_error", message="boom"),
+        ErrorEnvelope(kind="step_error", message="boom"),
         step_executions=[
             {
                 "step_id": "s",

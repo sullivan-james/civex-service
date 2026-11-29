@@ -3,7 +3,7 @@
 One rule for `civex bundle export|import`, `GET /bundle`, `POST /bundle/import`
 and the app. A bundle (`domain/bundle.py`) is a zip: `bundle.json`,
 `records.jsonl` written a page of records at a time, the stored files its
-records cite (optional), and the project's workflows and plugins.
+records cite (optional), and the project's workflows.
 
 Reading one in: schemas by name (one already here only gains the fields it
 lacks), collections by name (one already here is reused), records by id (one
@@ -78,7 +78,6 @@ class BundlePlan:
     # (the device that added them hasn't uploaded them).
     files_not_on_server: int = 0
     workflows: int = 0
-    plugins: int = 0
     include_files: bool = True
 
     def to_dict(self) -> dict[str, Any]:
@@ -91,14 +90,13 @@ class BundlePlan:
             "files_unreachable": self.files_unreachable,
             "files_not_on_server": self.files_not_on_server,
             "workflows": self.workflows,
-            "plugins": self.plugins,
             "include_files": self.include_files,
         }
 
 
 @dataclass
 class Skipped:
-    """A record (or workflow, plugin) the import left out, and why."""
+    """A record (or workflow) the import left out, and why."""
 
     id: str
     reason: str
@@ -124,12 +122,10 @@ class ImportResult:
     # Files in the bundle whose bytes don't hash to their name: not stored.
     files_refused: int = 0
     workflows: int = 0
-    plugins: int = 0
-    # Workflow definitions and plugins the bundle carried that were not
+    # Workflow definitions the bundle carried that were not
     # installed because the host doesn't allow installing code (`install_code`
     # false): counted, never written.
     workflows_dropped: int = 0
-    plugins_dropped: int = 0
     members_skipped: list[Skipped] = field(default_factory=list)
 
     def note(self, record_id: str, reason: str) -> None:
@@ -151,9 +147,7 @@ class ImportResult:
             "files_missing": self.files_missing,
             "files_refused": self.files_refused,
             "workflows": self.workflows,
-            "plugins": self.plugins,
             "workflows_dropped": self.workflows_dropped,
-            "plugins_dropped": self.plugins_dropped,
             "members_skipped": [s.to_dict() for s in self.members_skipped],
         }
 
@@ -228,7 +222,7 @@ class BundleService:
                         progress.add_bytes(size)
             plan.files_unreachable = len(missing)
             plan.files_not_on_server = len(absent.intersection(missing))
-            workflows = plugins = 0
+            workflows = 0
             if options.include_workflows and self._civex_dir:
                 workflows = self._add_members(
                     zf,
@@ -236,13 +230,7 @@ class BundleService:
                     spec.WORKFLOWS_DIR,
                     spec.WORKFLOW_SUFFIXES,
                 )
-                plugins = self._add_members(
-                    zf,
-                    self._civex_dir / "plugins",
-                    spec.PLUGINS_DIR,
-                    spec.PLUGIN_SUFFIXES,
-                )
-            plan.workflows, plan.plugins = workflows, plugins
+            plan.workflows = workflows
             manifest = Manifest(
                 format=spec.FORMAT,
                 civex_version=__version__,
@@ -257,7 +245,6 @@ class BundleService:
                     missing=missing,
                 ),
                 workflows=workflows,
-                plugins=plugins,
             )
             zf.writestr(spec.MANIFEST, json.dumps(manifest.to_dict(), indent=1))
         return plan
@@ -340,9 +327,6 @@ class BundleService:
         if self._civex_dir and options.include_workflows:
             plan.workflows = len(
                 self._members(self._civex_dir / "workflows", spec.WORKFLOW_SUFFIXES)
-            )
-            plan.plugins = len(
-                self._members(self._civex_dir / "plugins", spec.PLUGIN_SUFFIXES)
             )
         return plan, schemas, collections
 
@@ -524,8 +508,8 @@ class BundleService:
     ) -> ImportResult:
         """Read a bundle into this project. See the module docstring for what
         is new, what is reused and what is left out. With `install_code`
-        false (a host that doesn't offer `features.PLUGIN_INSTALL`) the
-        bundle's workflow definitions and plugins are counted in the result
+        false (a host that runs no workflows of its own) the
+        bundle's workflow definitions are counted in the result
         but never written."""
         result = ImportResult()
         with self._open(path) as zf:
@@ -836,15 +820,14 @@ class BundleService:
     def _import_members(
         self, zf: zipfile.ZipFile, result: ImportResult, install_code: bool = True
     ) -> None:
-        """Workflows and plugins, written into the project as the files they
-        are. A plugin is code: the caller says so to the person. Without
+        """Workflows, written into the project as the files they
+        are. Without
         `install_code` nothing is written: the ones that would have been are
         counted as dropped."""
         if install_code and self._civex_dir is None:
             return
         for prefix, suffixes, folder, counter in (
             (spec.WORKFLOWS_DIR, spec.WORKFLOW_SUFFIXES, "workflows", "workflows"),
-            (spec.PLUGINS_DIR, spec.PLUGIN_SUFFIXES, "plugins", "plugins"),
         ):
             names = [
                 n[len(prefix) :]

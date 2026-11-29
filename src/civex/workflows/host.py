@@ -12,9 +12,8 @@ One module, so a host never reaches into civex's internals:
   `enqueue_scheduled`).
 - `Project.hosted_runs` (`HostedRuns`): where a host makes the runs itself
   (starts them, lists them, shows one); offered with `features.HOSTED_RUNS`.
-- `sdk_files()`: the step SDK (`civex_plugin_sdk.step`, standard library
-  only) as `{path: bytes}`, for a host to stage into a sandbox and put on
-  `PYTHONPATH`, so a script step runs in a bare Python image.
+- `sdk_files()`: the `civex` step command as `{path: bytes}`, for a host to
+  stage into a sandbox and put `bin/` on `PATH`.
 - Artifacts (`workflows.artifacts`): a runner leaves a job's under
   `work/artifacts/<name>/`; `keep_artifacts(produced, store)` checks them and
   keeps each as `<name>/manifest.json` + `<name>/files/...` in `store`
@@ -150,7 +149,6 @@ def _summary(
     name: str,
     text: str,
     version: int | None,
-    scripts: Mapping[str, tuple[str, int]] | None = None,
 ) -> Definition:
     wf = parse_workflow(text)
     schedule = wf.triggers.schedule if wf.triggers else None
@@ -160,37 +158,15 @@ def _summary(
             steps.append({"id": s.id, "kind": "plugin", "plugin": s.plugin})
             continue
         r = effective_run(wf, s.run)
-        published = (scripts or {}).get(r.script or "")
         steps.append(
             {
                 "id": s.id,
-                "kind": (
-                    "shell"
-                    if r.command is not None
-                    else "script"
-                    if r.script
-                    else "image"
-                ),
+                "kind": "shell",
                 "image": r.image,
                 "continue_on_error": r.continue_on_error,
-                "shell": r.shell if r.command is not None else None,
+                "shell": r.shell,
                 "env": r.env,
                 "working_directory": r.working_directory,
-                "script": r.script,
-                # The step's file as published with the workflow, so a host
-                # with no project folder can hand it to its runner:
-                # {path, sha256, text, version}; None when none was published
-                # (or the step is an image).
-                "script_file": (
-                    {
-                        "path": r.script,
-                        "sha256": hashlib.sha256(published[0].encode()).hexdigest(),
-                        "text": published[0],
-                        "version": published[1],
-                    }
-                    if published and r.script
-                    else None
-                ),
                 "setup": r.setup,
                 "setup_hash": r.setup_hash(),
                 "group_by": r.group_by,
@@ -215,23 +191,16 @@ def _summary(
 
 def list_definitions(
     source: Project | Mapping[str, str],
-    scripts: Mapping[str, str] | None = None,
 ) -> tuple[list[Definition], dict[str, str]]:
     """`(definitions, problems)`: every workflow of `source` (a `Project`, whose
     library is read, or `{name: yaml text}`), and `{name: why}` for those that
-    don't parse or a newer civex is needed for. A step's `script_file` is the
-    script published with the workflow (a project's library), or for a mapping
-    source the text in `scripts` ({path under _civex: text})."""
+    don't parse or a newer civex is needed for."""
     items: list[tuple[str, str, int | None]] = []
-    shared: dict[str, tuple[str, int]] = {p: (t, 1) for p, t in (scripts or {}).items()}
-    # A library's scripts are those the workflow was published with (pinned).
-    per_workflow: dict[str, dict[str, tuple[str, int]]] = {}
     if isinstance(source, Mapping):
         items = [(n, t, None) for n, t in source.items()]
     else:
         from civex.context import build_context
         from civex.domain.library import WORKFLOW
-        from civex.services.library_service import _script_paths
 
         ctx = build_context(source, read_only=True)
         try:
@@ -239,19 +208,13 @@ def list_definitions(
                 if it.kind == WORKFLOW:
                     full = ctx.library_svc.item(WORKFLOW, it.name)
                     items.append((it.name, full.content or "", full.version))
-                    paths = _script_paths(full.content or "")
-                    per_workflow[it.name] = {
-                        p: got
-                        for p in paths
-                        if (got := ctx.library_svc.script_text(p, it.name))
-                    }
         finally:
             ctx.close()
     found: list[Definition] = []
     problems: dict[str, str] = {}
     for name, text, version in sorted(items):
         try:
-            found.append(_summary(name, text, version, per_workflow.get(name, shared)))
+            found.append(_summary(name, text, version))
         except Exception as e:  # reported, never fatal to the others
             problems[name] = str(e)
     return found, problems
