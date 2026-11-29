@@ -26,6 +26,7 @@ def _wf(step: dict) -> WorkflowDef:
         {"plugin": "someone.else@2"},
         {"run": {"script": "steps/a.py"}},
         {"run": {"image": "alpine", "cmd": ["true"]}},
+        {"run": {"image": "alpine"}},
     ],
 )
 def test_custom_plugins_script_and_cmd_steps_are_refused(step: dict) -> None:

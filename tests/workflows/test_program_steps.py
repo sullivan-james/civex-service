@@ -12,6 +12,7 @@ import yaml
 
 from civex.domain.exceptions import PluginContractError, PluginExecutionError
 from civex.workflows.workflow_context import WorkflowContext
+from civex.workflows import executor
 from civex.workflows.definition import StepRun, WorkflowDef
 from civex.workflows.step_contract import StepChanges, parse_response, preview_step
 from civex.workflows.step_runner import LocalStepRunner, expand_cmd
@@ -247,3 +248,41 @@ def test_setup_hash_and_cache_key_change_only_with_what_they_name(tmp_path) -> N
         StepRun(script="a.py", setup=["x"])
     with pytest.raises(ValueError):
         StepRun(image="x", cache={"dirs": ["relative"]})
+
+
+def test_a_run_step_that_outruns_its_timeout_is_killed(ctx, setup) -> None:
+    ds, recs = setup
+    wf_ctx = WorkflowContext(
+        record=recs[0],
+        dataset=ds,
+        _app_ctx=ctx,
+        step_runner=LocalStepRunner(ctx.config.civex_dir),
+    )
+    wf = WorkflowDef.model_validate(
+        {"name": "w", "steps": [{"id": "s", "run": "sleep 30", "timeout": 1}]}
+    )
+    with pytest.raises(PluginExecutionError, match="timeout"):
+        executor.run(wf, wf_ctx, {})
+
+
+def test_a_run_step_over_its_scratch_limit_fails(ctx, setup) -> None:
+    ds, recs = setup
+    # Staged input counts: give the record a file bigger than the limit.
+    ref = ctx.file_svc.store_bytes(b"x" * 5000, "a.bin", str(ds.id))
+    rec = ctx.record_svc.add("study", "doc", {"title": "t", "att": ref.to_dict()})
+    ctx.commit()
+    wf_ctx = WorkflowContext(
+        record=rec,
+        dataset=ds,
+        _app_ctx=ctx,
+        step_runner=LocalStepRunner(ctx.config.civex_dir),
+    )
+    wf = WorkflowDef.model_validate(
+        {
+            "name": "w",
+            "needs": {"resources": {"scratch": "1k"}},
+            "steps": [{"id": "s", "run": "true"}],
+        }
+    )
+    with pytest.raises(PluginExecutionError, match="scratch"):
+        executor.run(wf, wf_ctx, {})
