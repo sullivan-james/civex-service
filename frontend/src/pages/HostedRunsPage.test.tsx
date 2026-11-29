@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter as Router, Route, Routes } from 'react-router'
 import HostedRunsPage from './HostedRunsPage'
 import HostedRunDetailPage from './HostedRunDetailPage'
+import { countsText, viewRunUrl } from './hostedRuns'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -168,5 +169,128 @@ describe('HostedRunsPage', () => {
     const done = fetchMock.mock.calls.length
     await act(() => vi.advanceTimersByTimeAsync(30000))
     expect(fetchMock.mock.calls.length).toBe(done)
+  })
+})
+
+describe('countsText and viewRunUrl', () => {
+  it('says what a run was on and changed', () => {
+    expect(countsText({ records: 1, changed: 0 })).toBe('1 record, 0 changed')
+    expect(countsText({ records: 50, changed: 3 })).toBe(
+      '50 records, 3 changed',
+    )
+    expect(countsText({ runs: 2 })).toBe('2 runs')
+    expect(countsText(undefined)).toBe('')
+  })
+
+  it("hides the address when it is this app's own page for the run", () => {
+    expect(viewRunUrl({ id: 'a', url: '/o/n/data/runs/a' })).toBeNull()
+    expect(
+      viewRunUrl({ id: 'a', url: `${window.location.origin}/o/n/data/runs/a` }),
+    ).toBeNull()
+    expect(viewRunUrl({ id: 'a', url: 'https://other.example/runs/a' })).toBe(
+      'https://other.example/runs/a',
+    )
+    expect(viewRunUrl({ id: 'a', url: null })).toBeNull()
+  })
+})
+
+describe('HostedRunDetailPage with what the host offers', () => {
+  const finished = {
+    ...base,
+    id: 'a',
+    workflow: 'tidy',
+    status: 'failed',
+    finished_at: '2026-01-01T00:01:00Z',
+    url: '/o/n/data/runs/a',
+    counts: { records: 3, changed: 1 },
+    can_cancel: true,
+    can_rerun: true,
+    rerun_options: ['only_failed', 'fresh'],
+    failed_records: [{ record_id: 'abcdef123456', error: 'bad wav' }],
+    steps: [{ step_id: 'fit', status: 'failed', duration_seconds: 4 }],
+    log: 'x',
+  }
+  const page = () =>
+    render(
+      wrap(
+        <Routes>
+          <Route path="/runs/:id" element={<HostedRunDetailPage />} />
+          <Route path="/runs/:id/other" element={<p>nope</p>} />
+        </Routes>,
+        '/runs/a',
+      ),
+    )
+
+  it('shows counts, steps and failed records, and no View run for its own page', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json(finished)),
+    )
+    page()
+    expect(await screen.findByText('3 records, 1 changed')).toBeInTheDocument()
+    expect(screen.getByText('fit')).toBeInTheDocument()
+    expect(screen.getByText('bad wav')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'abcdef12' })).toHaveAttribute(
+      'href',
+      '/records/abcdef123456',
+    )
+    expect(screen.queryByRole('link', { name: 'View run' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  })
+
+  it('runs again on the failed records, fresh when asked', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).endsWith('/rerun')
+        ? json({ ...finished, id: 'b', status: 'pending' })
+        : json(finished),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    page()
+    await userEvent.click(await screen.findByLabelText('Run fresh'))
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Run again on failed' }),
+    )
+    const call = fetchMock.mock.calls.find((c) =>
+      String(c[0]).endsWith('/runs/a/rerun'),
+    )!
+    expect(JSON.parse(String(call[1]?.body))).toEqual({
+      only_failed: true,
+      fresh: true,
+    })
+  })
+
+  it('offers only what the host lists, and Stop while it runs', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json({
+          ...finished,
+          status: 'running',
+          finished_at: null,
+          rerun_options: [],
+          failed_records: null,
+        }),
+      ),
+    )
+    page()
+    expect(
+      await screen.findByRole('button', { name: 'Stop' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
+  })
+
+  it('offers no Run again on failed without failed records or the option', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json({ ...finished, failed_records: [], rerun_options: ['fresh'] }),
+      ),
+    )
+    page()
+    await screen.findByRole('button', { name: 'Run again' })
+    expect(
+      screen.queryByRole('button', { name: 'Run again on failed' }),
+    ).toBeNull()
+    expect(screen.getByLabelText('Run fresh')).toBeInTheDocument()
   })
 })

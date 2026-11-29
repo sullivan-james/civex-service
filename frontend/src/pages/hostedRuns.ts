@@ -37,3 +37,38 @@ export function fraction(run: RunRow): number | null {
   if (run.total == null || run.total <= 0 || run.done == null) return null
   return Math.min(1, run.done / run.total)
 }
+
+/** "1 record, 0 changed": what a run was on, and what it created or updated. */
+export function countsText(counts: Record<string, number> | undefined): string {
+  if (!counts) return ''
+  const plural = (n: number, word: string) =>
+    `${n} ${word}${n === 1 ? '' : 's'}`
+  const parts: string[] = []
+  if (counts.records !== undefined) parts.push(plural(counts.records, 'record'))
+  if (counts.changed !== undefined) parts.push(`${counts.changed} changed`)
+  if (
+    counts.records === undefined &&
+    counts.changed === undefined &&
+    counts.runs !== undefined
+  )
+    parts.push(plural(counts.runs, 'run'))
+  return parts.join(', ')
+}
+
+/** Where the host shows the run, unless that is this app's own page for it
+ * (a host that serves civex's pages gives their address): then there is nothing
+ * more to view. */
+export function viewRunUrl(run: Pick<RunRow, 'id' | 'url'>): string | null {
+  if (!run.url) return null
+  try {
+    const target = new URL(run.url, window.location.href)
+    if (
+      target.origin === window.location.origin &&
+      target.pathname.replace(/\/$/, '').endsWith(`/runs/${run.id}`)
+    )
+      return null
+  } catch {
+    // an address that does not parse is shown as given
+  }
+  return run.url
+}

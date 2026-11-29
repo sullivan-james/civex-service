@@ -453,6 +453,8 @@ def api_routers(
         # Edited in `_civex/` on a machine, or in the library on a host; the
         # routes that run things on this machine ask for LOCAL_WORKFLOWS alone.
         (workflows.router, (features_.LOCAL_WORKFLOWS, features_.WORKFLOW_LIBRARY)),
+        # Reading runs is part of any host that makes them; changing them is not.
+        (jobs.read_router, (features_.LOCAL_WORKFLOWS, features_.WORKFLOW_RUNS)),
         (jobs.router, features_.LOCAL_WORKFLOWS),
         (jobs.automation_router, features_.LOCAL_WORKFLOWS),
         (runs.router, features_.WORKFLOW_RUNS),

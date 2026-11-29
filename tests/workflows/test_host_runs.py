@@ -193,3 +193,45 @@ def test_feed_head_is_the_newest_feed_entry_number(host) -> None:
     owner.record_svc.add("c", "sample", {"label": "new"})
     owner.commit()
     assert feed_head(project(perms)) > before
+
+
+def test_a_hosted_run_that_changes_records_is_found_from_each_record(host) -> None:
+    """What a record's "Runs that changed this record" lists: the run's affected
+    records, filled by the host's run like a local one."""
+    owner, recs, project, _ = host
+    wf = WorkflowDef.model_validate(_WF)
+    perms = Permissions.of(p.READ, p.WRITE_RECORDS)
+    ctx = build_context(project(perms))
+    ctx.job_svc.enqueue_run(wf, recs[:2], place="server")
+    ctx.commit()
+    ctx.close()
+    (run,) = run_pending(project(perms), workflows={"tag": wf}, place="server")
+    assert run.status == "completed", run.error
+    assert {a["record_id"] for a in run.affected_records or []} == {
+        str(r.id) for r in recs[:2]
+    }
+    check = build_context(project(perms))
+    try:
+        for r in recs[:2]:
+            (found,) = check.job_svc.list_jobs(affected_record_id=str(r.id))
+            assert found.id == run.id
+        assert check.job_svc.list_jobs(affected_record_id=str(recs[2].id)) == []
+    finally:
+        check.close()
+
+
+def test_a_run_log_starts_with_the_run_not_its_definition_or_the_schema_check(
+    host,
+) -> None:
+    owner, recs, project, _ = host
+    wf = WorkflowDef.model_validate(_WF)
+    perms = Permissions.of(p.READ, p.WRITE_RECORDS)
+    ctx = build_context(project(perms))
+    ctx.job_svc.enqueue_run(wf, recs[:1], place="server")
+    ctx.commit()
+    ctx.close()
+    (run,) = run_pending(project(perms), workflows={"tag": wf}, place="server")
+    assert run.log is not None
+    assert "Context impl" not in run.log and "alembic" not in run.log
+    assert "name='tag'" not in run.log and "WorkflowDef" not in run.log
+    assert "▶ workflow 'tag'" in run.log

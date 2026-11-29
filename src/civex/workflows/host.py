@@ -39,12 +39,25 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from civex.workflows.definition import WorkflowDef, effective_run, parse_workflow
+from civex.workflows.definition import (
+    MAX_RUN_RECORDS,
+    WorkflowDef,
+    effective_run,
+    parse_workflow,
+)
 from civex.workflows.hosted_runs import (
+    MAX_FAILED_RECORDS,
+    RERUN_FRESH,
+    RERUN_ONLY_FAILED,
+    CancelsRuns,
     HostArtifact,
     HostedRuns,
+    HostFailedRecord,
     HostRun,
     HostRunDetail,
+    HostStep,
+    RerunOptions,
+    RerunsRuns,
     RunRequest,
 )
 from civex.workflows.artifacts import (
@@ -67,11 +80,20 @@ if TYPE_CHECKING:
 __all__ = [
     "ARTIFACT_FILES",
     "ARTIFACT_MANIFEST",
+    "MAX_FAILED_RECORDS",
+    "MAX_RUN_RECORDS",
+    "RERUN_FRESH",
+    "RERUN_ONLY_FAILED",
+    "CancelsRuns",
     "Definition",
     "HostArtifact",
+    "HostFailedRecord",
     "HostRun",
     "HostRunDetail",
+    "HostStep",
     "HostedRuns",
+    "RerunOptions",
+    "RerunsRuns",
     "RunRequest",
     "StepRunner",
     "TriggerMatch",

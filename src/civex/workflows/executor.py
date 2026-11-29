@@ -602,10 +602,8 @@ def _run(
     should_stop: Callable[[], bool] | None,
     job_id: str | None,
 ) -> list[dict[str, Any]]:
-    log.info(wf)
     _validate_contracts(wf, plugins)
     virtual_ids = set(initial_outputs.keys()) if initial_outputs else None
-    log.info("Virtual IDs: %s", virtual_ids)
     order = topological_sort(wf.steps, virtual_ids=virtual_ids)
     log.info("Execution order: %s", [s.id for s in order])
     dependency_graph = _build_dependency_graph(wf.steps, virtual_ids=virtual_ids)

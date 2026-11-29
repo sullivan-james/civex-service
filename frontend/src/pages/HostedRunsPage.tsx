@@ -14,6 +14,7 @@ import {
   fraction,
   isActive,
   useNow,
+  viewRunUrl,
 } from './hostedRuns'
 
 const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
@@ -89,9 +90,9 @@ function Row({ run, now }: { run: RunRow; now: number }) {
         {formatDuration(run.duration_seconds)}
       </td>
       <td className="px-3 py-2 text-sm">
-        {run.url && (
+        {viewRunUrl(run) && (
           <a
-            href={run.url}
+            href={viewRunUrl(run)!}
             target="_blank"
             rel="noopener noreferrer"
             className="text-accent hover:underline"

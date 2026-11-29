@@ -15,6 +15,7 @@ from civex.config import FileConfigStore, load_config_at
 from civex.domain import features as f
 from civex.project import Project, scaffold_project
 from civex.server.app import api_routers, create_app
+from civex.server.routers import jobs
 
 MACHINE_TOUCHING = {
     f.SERVER_PATH_EXPORT,
@@ -80,6 +81,11 @@ def test_the_router_list_is_the_one_answer():
     gone = {
         id(r) for r, feature in api_routers(every) if feature and feature not in HOSTED
     }
+    # Reading runs is wanted by a host that makes runs as well as by a machine
+    # that runs them (`WORKFLOW_RUNS` or `LOCAL_WORKFLOWS`): it stays, the rest of
+    # the jobs routes go with LOCAL_WORKFLOWS.
+    gone.discard(id(jobs.read_router))
+    assert id(jobs.read_router) in narrowed and id(jobs.router) not in narrowed
     assert narrowed == everything - gone
     assert all(feature is None or feature in f.FEATURES for _, feature in api_routers())
 

@@ -8,6 +8,22 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **One run page where a host makes the runs, and a record's runs read there
+  too.** A host's runs (`Project.hosted_runs`) may now say what a run came to
+  (`counts`), which steps ran (`steps`), which records it did not get done
+  (`failed_records`) and what the page may do (`can_cancel`, `can_rerun`,
+  `rerun_options` of `only_failed` and `fresh`); a host that also has `cancel` and
+  `rerun` gets `POST /runs/{id}/cancel` and `/rerun`, and the run page shows Stop,
+  Run again, Run again on failed and Run fresh, the counts ("1 record, 0
+  changed"), the steps and the failed records. "View run" is not shown when the
+  address is the page you are on. `GET /runs/{id}` may be given the id of a run
+  (job) the host made, so a record's "Runs that changed this record" reach the
+  host's page. The read-only `/jobs` routes (list, one, count, filter fields,
+  failure groups) are now also mounted where a host makes runs, without each run's
+  log, step inputs/outputs or trigger detail (those stay with the host); stopping,
+  repeating and deleting stay local. A run's log no longer begins with the whole
+  workflow definition or the schema-check lines.
+
 - **A workflow can ask for the child records of the records it runs on:
   `children:`.** `children: [selection]` (on the workflow or a step; with
   `record_schema`) stages the selections beneath each run record in

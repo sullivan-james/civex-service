@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
-from civex.workflows.hosted_runs import HostArtifact, HostRun
+from civex.workflows.hosted_runs import HostArtifact, HostRun, HostRunDetail
 from civex.domain.table_import import ColumnChoice, ImportSpec
 from civex.domain.dtos import (
     POINTS_DEFAULT_LIMIT,
@@ -2386,6 +2386,22 @@ class ArtifactResponse(BaseModel):
         return cls(name=a.name, size=a.size, url=a.url)
 
 
+class RerunRunRequest(BaseModel):
+    only_failed: bool = Field(
+        default=False, description="Run again only on the records it did not get done."
+    )
+    fresh: bool = Field(
+        default=False,
+        description="Without anything the host kept from earlier runs (a cache, "
+        "a warm machine).",
+    )
+
+
+class RunFailedRecordResponse(BaseModel):
+    record_id: str
+    error: str
+
+
 class WorkflowRunResponse(BaseModel):
     """One run of a workflow, as a host reads it (`GET /runs`): the stable,
     small form of a job. `log` and `steps` are only in the single-run read."""
@@ -2430,6 +2446,25 @@ class WorkflowRunResponse(BaseModel):
     artifacts: list[ArtifactResponse] | None = Field(
         default=None, description="What the run kept, when the host shows it."
     )
+    counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="What a host's run came to (`records`, `changed`), when it says.",
+    )
+    can_cancel: bool = Field(
+        default=False, description="Whether `POST /runs/{id}/cancel` may be asked."
+    )
+    can_rerun: bool = Field(
+        default=False, description="Whether `POST /runs/{id}/rerun` may be asked."
+    )
+    rerun_options: list[str] = Field(
+        default_factory=list,
+        description="What a rerun may ask for: `only_failed`, `fresh`.",
+    )
+    failed_records: list[RunFailedRecordResponse] | None = Field(
+        default=None,
+        description="The records a host's run did not get done, and why, when "
+        "the host tracks them (at most 100).",
+    )
 
     @classmethod
     def from_host(
@@ -2437,6 +2472,7 @@ class WorkflowRunResponse(BaseModel):
         run: HostRun,
         log: list[str] | None = None,
         artifacts: list[HostArtifact] | None = None,
+        detail: HostRunDetail | None = None,
     ) -> WorkflowRunResponse:
         now = datetime.now(UTC)
         created = run.created_at or run.started_at or now
@@ -2456,10 +2492,36 @@ class WorkflowRunResponse(BaseModel):
             started_at=run.started_at,
             finished_at=run.finished_at,
             duration_seconds=duration,
-            records_touched=None,
+            records_touched=run.counts.get("changed"),
             error=run.error,
+            steps=[
+                WorkflowRunStepResponse(
+                    step_id=x.id,
+                    plugin="",
+                    status=x.status,
+                    duration_seconds=x.duration_seconds or 0.0,
+                )
+                for x in detail.steps
+            ]
+            if detail is not None and detail.steps is not None
+            else None,
+            steps_run=sum(
+                1
+                for x in (detail.steps or [] if detail is not None else [])
+                if x.status in ("completed", "failed", "running")
+            ),
             log="\n".join(log) if log is not None else None,
             url=run.url,
+            counts=dict(run.counts),
+            can_cancel=detail.can_cancel if detail is not None else False,
+            can_rerun=detail.can_rerun if detail is not None else False,
+            rerun_options=list(detail.rerun_options) if detail is not None else [],
+            failed_records=[
+                RunFailedRecordResponse(record_id=f.record_id, error=f.error)
+                for f in detail.failed_records
+            ]
+            if detail is not None and detail.failed_records is not None
+            else None,
             step=run.step,
             done=run.done,
             total=run.total,

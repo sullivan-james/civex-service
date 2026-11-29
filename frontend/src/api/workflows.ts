@@ -384,6 +384,28 @@ export interface RunRow {
   steps_done?: number | null
   steps_total?: number | null
   artifacts?: RunArtifact[] | null
+  /** What a host's run came to: `records` it ran on, `changed` it wrote. */
+  counts?: Record<string, number>
+  /** What the host lets this page do with the run. */
+  can_cancel?: boolean
+  can_rerun?: boolean
+  /** Which of `only_failed` and `fresh` a rerun may ask for. */
+  rerun_options?: string[]
+  /** The records the run did not get done, and why (at most 100). */
+  failed_records?: RunFailedRecord[] | null
+  /** Each step and how it went, in the single-run read. */
+  steps?: { step_id: string; status: string; duration_seconds: number }[] | null
+}
+
+export interface RunFailedRecord {
+  record_id: string
+  error: string
+}
+
+/** How to run a run again. */
+export interface RerunOptions {
+  only_failed?: boolean
+  fresh?: boolean
 }
 
 /** Download one artifact: fetched (so the host's sign-in goes with it) and
@@ -407,6 +429,10 @@ export async function downloadArtifact(
 
 export const runsApi = {
   get: (id: string) => api.get<RunRow>(`/runs/${encodeURIComponent(id)}`),
+  cancel: (id: string) =>
+    api.post<RunRow>(`/runs/${encodeURIComponent(id)}/cancel`, {}),
+  rerun: (id: string, options: RerunOptions = {}) =>
+    api.post<RunRow>(`/runs/${encodeURIComponent(id)}/rerun`, options),
   list: (workflow?: string) =>
     api.get<RunRow[]>(
       `/runs${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`,

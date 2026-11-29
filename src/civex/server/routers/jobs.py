@@ -9,6 +9,7 @@ from starlette.background import BackgroundTask
 
 from civex.context import AppContext, context_factory
 from civex.domain.exceptions import NotFoundError
+from civex.domain.features import LOCAL_WORKFLOWS
 from civex.server.background import run_pending_jobs
 from civex.server.deps import get_ctx, reads_whole_project
 from civex.domain.run_filters import RUN_FIELDS
@@ -29,7 +30,26 @@ from civex.server.models import (
 # A run's input, output and errors hold the records it was about, whatever
 # collection they are in: only for someone who can see everything.
 router = APIRouter(prefix="/jobs", tags=["jobs"], dependencies=[reads_whole_project()])
+# What only reads (list, one, count, filter fields, failure groups) is also
+# part of every host that makes runs (WORKFLOW_RUNS), so a record can say which
+# runs changed it. Stopping, repeating, deleting and the drain stay with
+# LOCAL_WORKFLOWS (`router`).
+read_router = APIRouter(
+    prefix="/jobs", tags=["jobs"], dependencies=[reads_whole_project()]
+)
 automation_router = APIRouter(prefix="/automation", tags=["jobs"])
+
+
+def _shown(ctx: AppContext, job: WorkflowJobResponse) -> WorkflowJobResponse:
+    """A run as this project shows it. Where the host makes the runs, what the
+    run printed and what each step was given and answered stay with the host
+    (they can echo data the host guards its own way): the rest is the run's
+    outline, which records it changed and when."""
+    if LOCAL_WORKFLOWS not in ctx.project.features:
+        job.log = None
+        job.step_executions = None
+        job.trigger_detail = None
+    return job
 
 
 def _state(ctx: AppContext, cancelled: int = 0) -> AutomationStatusResponse:
@@ -68,7 +88,7 @@ def resume_automation(
     return _state(ctx)
 
 
-@router.get("/filter-fields", response_model=list[RunFieldResponse])
+@read_router.get("/filter-fields", response_model=list[RunFieldResponse])
 def run_filter_fields(ctx: AppContext = Depends(get_ctx)):
     """The fields a run filter may test, with their types and operators."""
     return [
@@ -84,7 +104,7 @@ def run_filter_fields(ctx: AppContext = Depends(get_ctx)):
     ]
 
 
-@router.get("/failure-groups", response_model=list[FailureGroupResponse])
+@read_router.get("/failure-groups", response_model=list[FailureGroupResponse])
 def failure_groups(
     filter: str | None = Query(
         default=None,
@@ -100,7 +120,7 @@ def failure_groups(
     return ctx.job_svc.failure_groups(filter)
 
 
-@router.get("/count")
+@read_router.get("/count")
 def count_jobs(
     status: str | None = None,
     record_id: str | None = None,
@@ -131,7 +151,7 @@ def count_jobs(
     }
 
 
-@router.get("", response_model=list[WorkflowJobResponse])
+@read_router.get("", response_model=list[WorkflowJobResponse])
 def list_jobs(
     status: str | None = None,
     record_id: str | None = None,
@@ -177,7 +197,7 @@ def list_jobs(
         sort=sort,
         where=filter,
     )
-    return [WorkflowJobResponse.from_dto(j) for j in jobs]
+    return [_shown(ctx, WorkflowJobResponse.from_dto(j)) for j in jobs]
 
 
 @router.post("/{job_id}/cancel", response_model=WorkflowJobResponse)
@@ -357,7 +377,7 @@ def download_job_artifact(job_id: str, name: str, ctx: AppContext = Depends(get_
     )
 
 
-@router.get("/{job_id}", response_model=WorkflowJobResponse)
+@read_router.get("/{job_id}", response_model=WorkflowJobResponse)
 def get_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
     try:
         job = ctx.job_svc.get_job(uuid.UUID(job_id))
@@ -365,4 +385,4 @@ def get_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
         raise HTTPException(400, detail="Invalid job ID")
     if job is None:
         raise HTTPException(404, detail=f"Job '{job_id}' not found")
-    return WorkflowJobResponse.from_dto(job)
+    return _shown(ctx, WorkflowJobResponse.from_dto(job))

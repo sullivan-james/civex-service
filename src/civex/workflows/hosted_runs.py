@@ -17,7 +17,22 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
-__all__ = ["HostArtifact", "HostRun", "HostRunDetail", "HostedRuns", "RunRequest"]
+__all__ = [
+    "CancelsRuns",
+    "HostArtifact",
+    "HostFailedRecord",
+    "HostRun",
+    "HostRunDetail",
+    "HostStep",
+    "HostedRuns",
+    "RerunOptions",
+    "RerunsRuns",
+    "RunRequest",
+]
+
+
+# The most failed records a host lists on one run.
+MAX_FAILED_RECORDS = 100
 
 
 @dataclass(frozen=True)
@@ -55,6 +70,44 @@ class HostRun:
     total: int | None = None
     steps_done: int | None = None
     steps_total: int | None = None
+    # What the run came to, as named counts (`records`: what it ran on,
+    # `changed`: what it created or updated); empty until the host knows.
+    counts: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class HostStep:
+    """One step of a run and how it went."""
+
+    id: str
+    # pending, running, completed, failed, cancelled or skipped.
+    status: str
+    duration_seconds: float | None = None
+
+
+@dataclass(frozen=True)
+class HostFailedRecord:
+    """A record the run did not get done, and why."""
+
+    record_id: str
+    error: str
+
+
+@dataclass(frozen=True)
+class RerunOptions:
+    """How to run a finished run again. `only_failed`: only on the records it
+    did not get done (`HostRunDetail.failed_records`). `fresh`: without anything
+    the host kept from earlier runs (a cache, a warm machine)."""
+
+    only_failed: bool = False
+    fresh: bool = False
+    # Who asked, as the project names them (`Project.actor`).
+    actor: str | None = None
+
+
+# What a host may offer to run again: `HostRunDetail.rerun_options`.
+RERUN_ONLY_FAILED = "only_failed"
+RERUN_FRESH = "fresh"
 
 
 @dataclass(frozen=True)
@@ -75,6 +128,17 @@ class HostRunDetail:
     log: list[str] = field(default_factory=list)
     # The run's artifacts, when the host keeps them; None: it has none to show.
     artifacts: list[HostArtifact] | None = None
+    # What the page may offer; each is the host's to decide (who may, and
+    # whether the run is in a state that allows it).
+    can_cancel: bool = False
+    can_rerun: bool = False
+    # Which of `RERUN_ONLY_FAILED` and `RERUN_FRESH` a rerun may ask for.
+    rerun_options: tuple[str, ...] = ()
+    # The steps with their status; None: the host cannot say.
+    steps: list[HostStep] | None = None
+    # The records the run did not get done, newest problem first, at most
+    # `MAX_FAILED_RECORDS`; None: the host does not track them.
+    failed_records: list[HostFailedRecord] | None = None
 
 
 @runtime_checkable
@@ -90,5 +154,28 @@ class HostedRuns(Protocol):
         ...
 
     def get_run(self, run_id: str) -> HostRunDetail | None:
-        """One run with its log lines; None when there is no such run."""
+        """One run with its log lines; None when there is no such run. `run_id`
+        is the host's own id for the run, or the id of a civex run (job) the
+        host made for it: that is how a record's "runs that changed this
+        record" reach the host's page."""
+        ...
+
+
+@runtime_checkable
+class CancelsRuns(Protocol):
+    """What a host adds to `HostedRuns` to let the page stop a run."""
+
+    def cancel(self, run_id: str) -> HostRun:
+        """Stop the run (a finished one is returned as it is). Raise
+        `NotAllowedError` to refuse."""
+        ...
+
+
+@runtime_checkable
+class RerunsRuns(Protocol):
+    """What a host adds to `HostedRuns` to let the page run a run again."""
+
+    def rerun(self, run_id: str, options: RerunOptions) -> HostRun:
+        """A new run like `run_id`, as `options` ask. Raise
+        `ValidationError`/`NotAllowedError` to refuse."""
         ...

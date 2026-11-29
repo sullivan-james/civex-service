@@ -17,6 +17,9 @@ _NOISY_PREFIXES = (
     "urllib3",
     "watchfiles",
     "h11",
+    # The schema being brought current ("Context impl PostgresqlImpl", ...):
+    # not something the run did.
+    "alembic",
 )
 
 
