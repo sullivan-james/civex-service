@@ -129,7 +129,7 @@ def try_workflow(
     with capture_output() as log_buf:
         plugin_registry.discover_user_plugins(ctx.config.civex_dir / "plugins")
         plugins = plugin_registry.all_plugins()
-        with ctx.validation_scope():
+        with ctx.validation_scope() as scope:
             pending_before = _pending_ids(ctx)
             wf_ctx = WorkflowContext(
                 record=record,
@@ -144,6 +144,10 @@ def try_workflow(
                 if LOCAL_WORKFLOWS in ctx.project.features
                 else "server",
                 script_overrides=dict(scripts or {}),
+                trial_scope=scope,
+                # Files the caller stored for the run's inputs are not yet
+                # committed anywhere: the transaction can't be let go of.
+                wrote=bool(input_data),
             )
             try:
                 steps = executor.run(

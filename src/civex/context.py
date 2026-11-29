@@ -345,7 +345,7 @@ class AppContext:
                 nested.commit()
 
     @contextmanager
-    def validation_scope(self) -> Iterator[None]:
+    def validation_scope(self) -> Iterator[ValidationScope]:
         """Run code inside a SQL SAVEPOINT that is always rolled back on exit,
         even on success -- for validating a real service call's side effects
         (existence checks, dtype/restriction rules) without persisting them.
@@ -354,11 +354,38 @@ class AppContext:
         caller (currently AiService's act-tool proposal builders) may reach
         into _session; everywhere else, go through a service.
         """
-        nested = self._session.begin_nested()
+        scope = ValidationScope(self._session)
+        try:
+            yield scope
+        finally:
+            scope.rollback()
+
+
+class ValidationScope:
+    """The SAVEPOINT of `AppContext.validation_scope`. `paused()` lets work that
+    waits on something outside (a remote step) run with no transaction open:
+    only for a scope in which nothing has been written yet (the caller says
+    so), since what a rollback discards could not be seen afterwards."""
+
+    def __init__(self, session: Any) -> None:
+        self._session = session
+        self._nested = session.begin_nested()
+
+    def rollback(self) -> None:
+        if self._nested.is_active:
+            self._nested.rollback()
+
+    @contextmanager
+    def paused(self) -> Iterator[None]:
+        """Roll back and give the connection back (no row locks held, no
+        connection checked out) for the length of the block, then open a new
+        savepoint, so what follows is rolled back as the rest is."""
+        self.rollback()
+        self._session.rollback()
         try:
             yield
         finally:
-            nested.rollback()
+            self._nested = self._session.begin_nested()
 
 
 def _frame_query(
