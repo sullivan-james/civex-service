@@ -8,6 +8,23 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Steps can be shell commands, run in the workflow's own files.** `run: |`
+  with the commands (and `shell:`, `env:`, `working-directory:`, `image:`,
+  `setup:` beside it, as in a CI file; `run:` as a block takes `command:`) runs
+  with `bash -e`; stdout and stderr are the log and exit 0 passes. A workflow
+  and each step may set `env:` (`CIVEX_*` names are reserved; a script step
+  takes it too). Before a shell or script step runs, the workflow's files, the
+  text files under `_civex/steps/<workflow>/`, are checked out into its working
+  directory, `$CIVEX_WORKSPACE`, with that prefix taken off (the request's
+  `workspace` carries them; they are published with the workflow, up to 30 files
+  and 1 MB, and `GET /workflows/{name}/files` lists them). A script a step
+  names keeps its path; a script finds its helpers in the workspace. A host
+  that requires an image requires it on shell steps too. The step SDK
+  (`civex_plugin_sdk.step`, standard library only) now imports without pydantic,
+  and `civex.workflows.step_sdk.sdk_files()` gives its files for a host to stage
+  into a sandbox, so a script step runs in a bare Python image. The workflow
+  editor lists the workflow's files, opens them and adds new ones.
+
 - **A script step can name the image it runs in.** `run: {script: steps/x.py,
   image: python:3.12-slim@sha256:...}` is allowed (a step still needs a script,
   an image, or both; `cmd` stays with an image alone). The image is in the step

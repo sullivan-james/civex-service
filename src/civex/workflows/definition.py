@@ -86,6 +86,40 @@ class Lookup(BaseModel):
 
 _PLACEHOLDER = re.compile(r"\{context\.([A-Za-z_][\w-]*)\}")
 _PATH = re.compile(r"^[A-Za-z_][\w-]*\.[A-Za-z_][\w-]*$")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_SHELL = re.compile(r"^[A-Za-z0-9_./+-]+( [A-Za-z0-9_./=+-]+){0,4}$")
+_WORKDIR = re.compile(r"^[A-Za-z0-9_.@+-][A-Za-z0-9_./@+-]*$")
+#: Most characters one shell step's commands may hold.
+MAX_COMMAND_CHARS = 64 * 1024
+#: Most bytes one environment value may hold.
+MAX_ENV_VALUE = 8 * 1024
+#: Most variables one `env:` may set.
+MAX_ENV_VARS = 100
+
+
+def check_env(env: dict[str, Any]) -> dict[str, str]:
+    """An `env:` mapping as strings (a number or a flag in YAML is its text), its
+    names plain variable names. `CIVEX_*` names are the host's own."""
+    if len(env) > MAX_ENV_VARS:
+        raise ValueError(f"`env` sets {len(env)} variables: the most is {MAX_ENV_VARS}")
+    out: dict[str, str] = {}
+    for name, value in env.items():
+        if not isinstance(name, str) or not _ENV_NAME.match(name):
+            raise ValueError(f"env name '{name}' must be letters, digits and '_'")
+        if name.upper().startswith("CIVEX_"):
+            raise ValueError(f"env '{name}': names starting with CIVEX_ are reserved")
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        elif isinstance(value, (int, float)):
+            value = str(value)
+        if not isinstance(value, str):
+            raise ValueError(f"env '{name}' must be a text, number or true/false")
+        if "\0" in value or len(value.encode("utf-8")) > MAX_ENV_VALUE:
+            raise ValueError(
+                f"env '{name}' holds a NUL or is over {MAX_ENV_VALUE // 1024} KB"
+            )
+        out[name] = value
+    return out
 
 
 class StepRun(BaseModel):
@@ -104,6 +138,17 @@ class StepRun(BaseModel):
     script: str | None = None
     image: str | None = None
     cmd: list[str] | None = None
+    # Shell commands (`run: |` on the step): written to a file and run with
+    # `bash -e` (or `shell`, one more program and its options, the file's path
+    # added last) in the workspace, the workflow's own files, as the working
+    # directory (or `working-directory` inside it). stdout and stderr go to the
+    # log; the step passes when the commands exit 0. `env` adds to the
+    # environment (the workflow's `env` first, the step's over it). A script
+    # takes `env` too.
+    command: str | None = None
+    shell: str | None = None
+    working_directory: str | None = Field(default=None, alias="working-directory")
+    env: dict[str, str] = {}
     params: dict = {}
     outputs: dict[str, str] = {}
     # Which file fields are staged for the step: only these (default: all of
@@ -126,6 +171,53 @@ class StepRun(BaseModel):
     # run once per group (so a lookup's file is loaded once for its group).
     group_by: str | None = None
 
+    model_config = ConfigDict(populate_by_name=True)
+
+    @field_validator("command")
+    @classmethod
+    def _command(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        if not v.strip():
+            raise ValueError("`run` has no commands in it")
+        if "\0" in v or len(v) > MAX_COMMAND_CHARS:
+            raise ValueError(
+                f"`run` holds a NUL or is over {MAX_COMMAND_CHARS // 1024} KB of text"
+            )
+        return v
+
+    @field_validator("shell")
+    @classmethod
+    def _shell(cls, v: str | None) -> str | None:
+        if v is not None and not _SHELL.match(v):
+            raise ValueError(
+                f"shell '{v}' should be a program and a few options "
+                "(`bash`, `sh`, `python`, `bash --noprofile`)"
+            )
+        return v
+
+    @field_validator("working_directory")
+    @classmethod
+    def _workdir(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        parts = v.split("/")
+        if (
+            not _WORKDIR.match(v)
+            or v.startswith("/")
+            or any(p in ("", "..") for p in parts)
+        ):
+            raise ValueError(
+                f"working-directory '{v}' must be a folder inside the workspace "
+                "(no leading '/', no '..')"
+            )
+        return v
+
+    @field_validator("env", mode="before")
+    @classmethod
+    def _env(cls, v: Any) -> Any:
+        return check_env(v) if isinstance(v, dict) else v
+
     @field_validator("image")
     @classmethod
     def _image_ref(cls, v: str | None) -> str | None:
@@ -145,8 +237,21 @@ class StepRun(BaseModel):
 
     @model_validator(mode="after")
     def _one_kind(self) -> "StepRun":
-        if self.script is None and self.image is None:
-            raise ValueError("a `run` step needs a `script`, an `image`, or both")
+        if self.command is not None:
+            if self.script is not None or self.cmd is not None:
+                raise ValueError(
+                    "`run` commands go with neither `script` nor `cmd` (they are "
+                    "the program)"
+                )
+        elif self.shell is not None or self.working_directory is not None:
+            raise ValueError("`shell` and `working-directory` go with `run` commands")
+        elif self.script is None and self.image is None:
+            raise ValueError(
+                "a step needs `run` commands, a `script`, an `image`, or an `image` "
+                "and a `script`"
+            )
+        if self.env and self.command is None and self.script is None:
+            raise ValueError("`env` goes with `run` commands or a `script`")
         if self.cmd is not None and (self.image is None or self.script is not None):
             raise ValueError(
                 "`cmd` goes with `image` and no `script` (a script is the program)"
@@ -207,6 +312,32 @@ class StepDef(BaseModel):
     # whether the executor dispatches this step at all. "if" is a Python
     # keyword, hence the alias.
     if_: str | None = Field(default=None, alias="if")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _shell_form(cls, data: Any) -> Any:
+        """`run: |` with the commands as text: the step's other keys that belong
+        to the program (`image`, `shell`, `env`, `working-directory`, `setup`,
+        `cache`, ...) are the `run:` block's, written beside it as in
+        GitHub's workflow files. `run:` as a mapping stays as it was."""
+        if not isinstance(data, dict) or not isinstance(data.get("run"), str):
+            return data
+        own = {"id", "plugin", "run", "config", "inputs", "timeout", "if"}
+        data = dict(data)
+        block: dict[str, Any] = {"command": data.pop("run")}
+        for key in list(data):
+            if key not in own:
+                block[key] = data.pop(key)
+        known = {f.alias or n for n, f in StepRun.model_fields.items()} | set(
+            StepRun.model_fields
+        )
+        unknown = sorted(set(block) - known)
+        if unknown:
+            raise ValueError(
+                f"step '{data.get('id')}': '{unknown[0]}' isn't a key of a `run:` step"
+            )
+        data["run"] = block
+        return data
 
     @model_validator(mode="after")
     def _run_or_plugin(self) -> "StepDef":
@@ -312,12 +443,20 @@ class WorkflowDef(BaseModel):
     # edit) starts one run holding all of them, not one run per record.
     batch: bool = False
     needs: Needs = Needs()
+    # Variables every `run:` step with commands or a script starts with (a
+    # step's own `env` wins).
+    env: dict[str, str] = {}
     triggers: Triggers | None = None
     record_schema: str | None = (
         None  # schema the anchor record must have; enforced on manual runs
     )
     inputs: dict[str, WorkflowInput] | None = None
     steps: list[StepDef]
+
+    @field_validator("env", mode="before")
+    @classmethod
+    def _env(cls, v: Any) -> Any:
+        return check_env(v) if isinstance(v, dict) else v
 
     @model_validator(mode="after")
     def _consistent(self) -> "WorkflowDef":

@@ -67,8 +67,8 @@ def _host_ctx(project_dir: Path):
         "plugins/x.py",
         "workflows/a.yaml",
         "config.toml",
-        "steps/config.toml",
-        "steps/a.yaml",
+        "steps/a.bin",
+        "steps/Makefile",
         "steps/../plugins/x.py",
         "steps/.hidden.py",
         "a.py",
@@ -83,6 +83,9 @@ def test_a_good_script_path_is_accepted_and_the_editor_refuses_the_others(
     host: TestClient, client: TestClient
 ) -> None:
     assert name_problem(SCRIPT, "steps/sub/fit.R") is None
+    # a workflow's own files may be config and data beside its code
+    assert name_problem(SCRIPT, "steps/w/requirements.txt") is None
+    assert name_problem(SCRIPT, "steps/w/config.toml") is None
     assert (
         host.put(
             "/api/workflows/scripts/plugins/x.py", json={"content": ""}

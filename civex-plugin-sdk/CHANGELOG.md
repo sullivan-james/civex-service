@@ -14,6 +14,10 @@ fixes that change neither. A change to the wire protocol itself also bumps
 
 ## Unreleased
 
+- `import civex_plugin_sdk.step` no longer imports pydantic: the package's
+  names (`Plugin`, `Ctx`, `serve`, ...) load on first use, so a step script
+  runs in a bare Python with nothing installed.
+
 - A step writes to the folder its request names (`context.out`), so a request
   split into groups keeps each group's outputs apart.
 

@@ -2172,6 +2172,17 @@ class WorkflowEnabledRequest(BaseModel):
     )
 
 
+class WorkflowFilesResponse(BaseModel):
+    folder: str = Field(
+        description="The workflow's own folder under _civex (`steps/<name>/`): "
+        "its files are checked out into each step's working directory."
+    )
+    files: list[str] = Field(
+        description="Paths under _civex of the files in it, as `/scripts/{path}` "
+        "reads and saves them."
+    )
+
+
 class WorkflowScriptResponse(BaseModel):
     path: str = Field(description="Under _civex, as a step's `script:` names it.")
     content: str | None = Field(

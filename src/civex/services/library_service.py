@@ -52,6 +52,7 @@ from civex.domain.library import (
     MAX_BUNDLE,
     MAX_CONTRACT_BYTES,
     MAX_VERSIONS,
+    MAX_WORKFLOW_FILES,
     OFF,
     PLUGIN,
     SCRIPT,
@@ -69,6 +70,7 @@ from civex.domain.library import (
     name_problem,
     provides_problem,
     sha256_of,
+    workflow_folder,
 )
 from civex.domain.sync import Principal, SyncError, SyncTransport
 from civex.repositories.protocols import LibraryRepository, SyncRepository
@@ -287,7 +289,10 @@ class LibraryService:
             }
             # The script versions it was published with, so what runs is what
             # was saved together with it (`script:<path>`).
-            for path in _script_paths(wf.content or ""):
+            # (and those of its own folder: its workspace files)
+            for path in dict.fromkeys(
+                [*_script_paths(wf.content or ""), *self.workflow_file_names(wf.name)]
+            ):
                 version = script_versions.get(path)
                 if version is None:
                     newest = self._repo.get(SCRIPT, path)
@@ -500,6 +505,7 @@ class LibraryService:
             content = strip_enabled_text(content)
             items = [LibraryItemDTO.of(WORKFLOW, name, content)]
             items += self._local_scripts(wf)
+            items += self._local_workflow_files(name, items)
             needs = _needs(wf)
             if with_plugins and needs:
                 files = {pid: f for f, pid in by_file.items()}
@@ -532,6 +538,30 @@ class LibraryService:
             items.append(LibraryItemDTO.of(SCRIPT, path, text))
         return items
 
+    def _local_workflow_files(
+        self, name: str, taken: list[LibraryItemDTO]
+    ) -> list[LibraryItemDTO]:
+        """The text files of the workflow's own folder here (`steps/<name>/`),
+        as library items, so a host can check them out for its steps."""
+        from civex.workflows.workspace import read_folder
+
+        have = {i.name for i in taken}
+        found = read_folder(self._plugins.directory.parent, name)
+        if len(found) > MAX_WORKFLOW_FILES:
+            raise ValidationError(
+                f"The workflow's folder holds more than {MAX_WORKFLOW_FILES} files"
+            )
+        items: list[LibraryItemDTO] = []
+        for path, text in found.items():
+            problem = name_problem(SCRIPT, path)
+            if problem:
+                raise ValidationError(
+                    f"The workflow's file '{path}' can't be published: {problem}"
+                )
+            if path not in have:
+                items.append(LibraryItemDTO.of(SCRIPT, path, text))
+        return items
+
     def script_text(
         self, path: str, workflow: str | None = None
     ) -> tuple[str, int] | None:
@@ -547,6 +577,27 @@ class LibraryService:
             self._repo.get(SCRIPT, path)
         )
         return (found.content or "", found.version) if found else None
+
+    def workflow_file_names(self, workflow: str) -> list[str]:
+        """The library paths of the workflow's own files (its folder)."""
+        prefix = workflow_folder(workflow)
+        return sorted(
+            i.name
+            for i in self._repo.latest()
+            if i.kind == SCRIPT and i.name.startswith(prefix)
+        )
+
+    def workflow_files(self, workflow: str) -> dict[str, str]:
+        """`{path under _civex: text}` of the workflow's own files, the newest
+        save of each (what its editor shows): what a host with no project folder
+        checks out for its steps. (A save of one file does not make a new
+        version of the workflow, so a pin could only hold an older file.)"""
+        found: dict[str, str] = {}
+        for path in self.workflow_file_names(workflow):
+            got = self._repo.get(SCRIPT, path)
+            if got is not None:
+                found[path] = got.content or ""
+        return found
 
     def unpublish(
         self, kind: str, name: str, version: int | None = None, force: bool = False
@@ -611,22 +662,35 @@ class LibraryService:
                     self._workflows.save(item.name, content)
                 if old is not None and old.suffix == ".yml":
                     old.unlink()  # replaced by the .yaml just written
-                self._install_scripts(content, replace, item.pins)
+                self._install_scripts(item.name, content, replace, item.pins)
         return plan
 
     def _install_scripts(
-        self, content: str, replace: bool, pins: dict[str, int] | None = None
+        self,
+        name: str,
+        content: str,
+        replace: bool,
+        pins: dict[str, int] | None = None,
     ) -> None:
-        """The step scripts a workflow was published with, written under
-        `_civex/` where they are not already (a script here is the person's:
-        kept unless `replace`)."""
+        """The step scripts a workflow was published with, and the files of its
+        own folder, written under `_civex/` where they are not already (a file
+        here is the person's: kept unless `replace`)."""
         try:
             wf = parse_workflow_text(content)
         except Exception:
             return
         base = self._plugins.directory.parent.resolve()
+        prefix = workflow_folder(name)
+        try:
+            folder = [
+                i.name
+                for i in self._library().listing()
+                if i.kind == SCRIPT and i.name.startswith(prefix)
+            ]
+        except Exception:  # noqa: BLE001 - the named scripts still install
+            folder = []
         for path in dict.fromkeys(
-            s.run.script for s in wf.steps if s.run and s.run.script
+            [*(s.run.script for s in wf.steps if s.run and s.run.script), *folder]
         ):
             if name_problem(SCRIPT, path):
                 continue  # the one rule for a script's path: not a place to write

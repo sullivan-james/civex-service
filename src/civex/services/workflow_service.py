@@ -186,6 +186,12 @@ class WorkflowService:
             raise ValidationError(f"'{path}' isn't a place for a step script")
         return target
 
+    def list_files(self, stem: str) -> list[str]:
+        """The paths under `_civex/` of the workflow's own files (its folder)."""
+        from civex.workflows.workspace import read_folder
+
+        return sorted(read_folder(self._dir.parent, stem))
+
     def read_script(self, path: str) -> str | None:
         """The text of a step script under `_civex/`, or None when there is none."""
         target = self._script_file(path)
@@ -228,20 +234,24 @@ class WorkflowService:
         return errors
 
     def image_errors(self, wf: WorkflowDef) -> list[ContractError]:
-        """The script steps with no `image`, where the host needs one."""
+        """The script and shell steps with no `image`, where the host needs one."""
         if not self._require_step_image:
             return []
         return [
             ContractError(
                 step=step.id,
                 message=(
-                    f"Step '{step.id}' runs a script but names no image: add "
-                    "`image:` to its `run:` block, pinned with a digest (for "
-                    "example `image: python:3.12-slim@sha256:<64 hex digits>`)"
+                    f"Step '{step.id}' runs "
+                    f"{'commands' if step.run.command is not None else 'a script'}"
+                    " but names no image: add `image:` to the step, pinned with "
+                    "a digest (for example "
+                    "`image: python:3.12-slim@sha256:<64 hex digits>`)"
                 ),
             )
             for step in wf.steps
-            if step.run is not None and step.run.script and not step.run.image
+            if step.run is not None
+            and (step.run.script or step.run.command is not None)
+            and not step.run.image
         ]
 
     def check(self, content: str) -> WorkflowDef:

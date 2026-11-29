@@ -99,9 +99,62 @@ schedule itself: a host asks `workflows.schedule.parse_cron(...).next_after(t)`.
 
 ## Steps that are programs
 
-A step may be a program instead of a built-in plugin: `run:` in place of
-`plugin:`. It is called with a batch of records and answers with the changes it
-wants; civex applies them (validation, history and triggers as for any write).
+A step may be a program instead of a built-in plugin. The simplest is a few
+lines of shell, as in a CI file: `run:` with the commands.
+
+```yaml
+name: transcribe
+env: {MODEL: small}                 # every command and script step starts with these
+steps:
+  - id: deps
+    image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+    run: pip install -r requirements.txt
+  - id: build
+    image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+    run: |
+      python tools/transcribe.py --model "$MODEL"
+      echo "$CIVEX_WORKFLOW done"
+    shell: bash                     # optional; `bash -e` is the default
+    env: {MODEL: base}              # over the workflow's `env`
+    working-directory: tools        # optional, inside the workspace
+```
+
+The commands are written to a file and run by `bash -e` (stop at the first
+failing command), or by `shell:` (a program and a few options, the file's path
+added last; `shell: python` runs the text as Python). stdout and stderr are the
+step's log; exit 0 passes and any other code fails the step with the end of the
+log. The whole text sits beside `run:` the way GitHub writes it: `image`,
+`shell`, `env`, `working-directory`, `setup` and `cache` are the step's own
+keys. (`run:` may also be a block, `run: {command: ..., image: ...}`.) A shell
+step starts with `CIVEX_WORKSPACE`, `CIVEX_WORKFLOW`, `CIVEX_STEP` and
+`CIVEX_RUN_ID` set; `env` names starting `CIVEX_` are reserved. Records and
+changes come to a shell step in a later release: for now it answers with its log.
+
+### The workspace
+
+Each shell or script step starts in a workspace, `$CIVEX_WORKSPACE`, its working
+directory: the workflow's own files, as a tree it may read and write. Those files
+live in the library under the workflow's folder, `_civex/steps/<workflow>/`
+(`steps/transcribe/tools/transcribe.py`, `steps/transcribe/requirements.txt`),
+and the step sees them without that prefix (`tools/transcribe.py`,
+`requirements.txt`). They are text files (`.py .sh .txt .md .json .yaml .toml
+.csv` and the other script types), at most 30 and 1 MB together, published with
+the workflow and checked out fresh for every step; what a step writes there is
+not kept. A script shared by several workflows stays where it was
+(`steps/clean.py`); a script step that names it finds it at that path in the
+workspace and imports its workflow's helpers from the workspace
+(`PYTHONPATH` includes it).
+
+### The step SDK
+
+`civex_plugin_sdk.step` needs only the standard library, so a script step runs
+in a bare Python image: where steps run in containers the host puts the SDK on
+`PYTHONPATH` (`civex.workflows.step_sdk.sdk_files()` gives its files) and
+nothing has to be installed in the image.
+
+Besides shell, a step may be a script or an image program, called with a batch of
+records, answering with the changes it wants; civex applies them (validation,
+history and triggers as for any write).
 
 ```yaml
 steps:
@@ -120,9 +173,9 @@ steps:
 A script may name the `image` it runs in, pinned by digest: the environment the
 script needs. Where steps run in containers (a host's runner, or this machine
 when docker is found) the script is run with that image's `python`, so the image
-must provide what it imports (`setup: [pip install civex-plugin-sdk]` adds the
-SDK). Without docker, a script runs under uv as it does with no image. A host
-that runs scripts only in containers may require the image: a script step
+must provide what it imports besides the step SDK, which is supplied (add other
+packages with `setup:`). Without docker, a script runs under uv as it does with no image. A host
+that runs steps only in containers may require the image: a script or shell step
 without one is then refused when the workflow is saved or tried.
 
 In Python, `civex_plugin_sdk.step` hides the JSON:

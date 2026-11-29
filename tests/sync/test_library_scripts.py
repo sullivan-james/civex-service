@@ -206,3 +206,51 @@ def test_the_project_scope_reaches_the_request(tmp_path, ctx) -> None:
         wf_ctx, [], tmp_path, workflow="w", step="s", params={}, inputs={}
     )
     assert request["context"]["cache_scope"] == "proj-42"
+
+
+_SHELL_WF = """\
+name: build
+steps:
+  - id: s
+    run: python tools/make.py
+"""
+
+
+def test_a_workflows_own_files_travel_with_it_and_are_pinned(
+    authority, laptop, monkeypatch
+):
+    folder = laptop.config.civex_dir / "steps" / "build"
+    (folder / "tools").mkdir(parents=True)
+    (folder / "tools" / "make.py").write_text("print('v1')\n")
+    (folder / "requirements.txt").write_text("rich\n")
+    (folder / "blob.bin").write_bytes(b"\xff\xfe")  # not text: left out
+    laptop.workflow_svc.save("build", _SHELL_WF)
+    result = laptop.library_svc.publish(WORKFLOW, "build")
+    assert sorted(i.name for i in result.items) == [
+        "build",
+        "steps/build/requirements.txt",
+        "steps/build/tools/make.py",
+    ]
+    files = authority.library_svc.workflow_files("build")
+    assert files["steps/build/tools/make.py"] == "print('v1')\n"
+    # the workspace a host checks out: the folder's files, prefix taken off
+    spec = StepRun(command="python tools/make.py")
+    from civex.workflows.step_contract import workspace_of
+
+    def paths(app_ctx) -> list[str]:
+        wf_ctx = WorkflowContext(
+            record=None, dataset=None, _app_ctx=app_ctx, workflow_name="build"
+        )
+        ws = workspace_of(wf_ctx, spec)
+        assert ws is not None
+        return [f["path"] for f in ws["files"]]
+
+    assert paths(laptop) == ["requirements.txt", "tools/make.py"]  # the folder here
+    monkeypatch.setattr("civex.domain.features.workflows_in_library", lambda _f: True)
+    assert paths(authority) == ["requirements.txt", "tools/make.py"]  # the library
+    # a later version of a file is a later version; the workflow pins it
+    (folder / "tools" / "make.py").write_text("print('v2')\n")
+    laptop.library_svc.publish(WORKFLOW, "build")
+    assert authority.library_svc.workflow_files("build")[
+        "steps/build/tools/make.py"
+    ] == ("print('v2')\n")

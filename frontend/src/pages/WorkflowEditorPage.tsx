@@ -530,6 +530,7 @@ export default function WorkflowEditorPage({
                   content={content ?? ''}
                   scripts={scripts}
                   onChange={setScripts}
+                  workflow={isNew ? undefined : stem}
                 />
                 {issues && (
                   <div className="max-h-40 space-y-2 overflow-auto rounded-md border border-danger-subtle-border bg-danger-subtle p-2 text-xs">

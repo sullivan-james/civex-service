@@ -325,6 +325,10 @@ def _run_program_step(
     records = ctx.batch or ([ctx.record] if ctx.record is not None else [])
     spec = step.run
     assert spec is not None
+    if wf.env and (spec.command is not None or spec.script is not None):
+        # The workflow's `env` first, the step's own over it: the step spec the
+        # runner receives carries the whole environment.
+        spec = spec.model_copy(update={"env": {**wf.env, **spec.env}})
     if ctx.batch and _has_from_field(spec.params):
         # `{from_field: x}` is one record's field; a batch has many.
         raise ValueError(

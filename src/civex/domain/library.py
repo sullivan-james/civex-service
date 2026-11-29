@@ -25,9 +25,12 @@ from typing import Any
 
 WORKFLOW = "workflow"
 PLUGIN = "plugin"
-# A file a workflow's `run.script` step runs, by its path under `_civex/`
-# (`scripts/clean.py`). Published with the workflow so a host with no project
-# folder can run the step; code, like a plugin.
+# A file of a workflow's own, by its path under `_civex/`: the file a
+# `run.script` step runs (`steps/clean.py`), or a file in the workflow's folder
+# (`steps/<workflow>/tools/clean.py`, `steps/<workflow>/requirements.txt`),
+# which is checked out into every step's working directory. Published with the
+# workflow so a host with no project folder can run its steps; code, like a
+# plugin.
 SCRIPT = "script"
 KINDS = (WORKFLOW, PLUGIN, SCRIPT)
 
@@ -47,7 +50,14 @@ _SCRIPT_PATH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,99}$")
 SCRIPT_FOLDER = "steps"
 SCRIPT_SUFFIXES = frozenset(
     {".py", ".r", ".sh", ".jl", ".js", ".mjs", ".rb", ".pl", ".lua"}
+    # what a workflow's own folder holds beside its code
+    | {".txt", ".md", ".json", ".yaml", ".yml", ".toml", ".cfg", ".ini"}
+    | {".csv", ".tsv", ".sql"}
 )
+# A workflow's files: `steps/<workflow>/...` is checked out into the working
+# directory of each of its steps, with that prefix taken off.
+MAX_WORKFLOW_FILES = 30
+MAX_WORKFLOW_BYTES = 1024 * 1024  # all of them together
 _PLUGIN_ID = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}$")
 BUILTIN_PREFIX = "civex."
 
@@ -61,6 +71,12 @@ ABSENT = "absent"  # not here
 SAME = "same"  # here, exactly this version
 OLDER = "older"  # here as an earlier version from the library (an update waits)
 DIFFERENT = "different"  # here, matching no version: edited here, or not from it
+
+
+def workflow_folder(workflow: str) -> str:
+    """The folder under `_civex/` that holds a workflow's own files, as a path
+    prefix (`steps/<workflow>/`)."""
+    return f"{SCRIPT_FOLDER}/{workflow}/"
 
 
 def sha256_of(content: str) -> str:

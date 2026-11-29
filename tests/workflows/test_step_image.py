@@ -31,7 +31,7 @@ def test_script_with_an_image_is_accepted() -> None:
 
 
 def test_a_run_step_needs_a_script_or_an_image() -> None:
-    with pytest.raises(ValueError, match="a `script`, an `image`, or both"):
+    with pytest.raises(ValueError, match="`run` commands, a `script`"):
         StepRun()
     with pytest.raises(ValueError, match="no `script`"):
         StepRun(script="steps/x.py", image=IMAGE, cmd=["x"])

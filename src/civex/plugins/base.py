@@ -256,6 +256,29 @@ class WorkflowContext:
         found = self._app_ctx.library_svc.script_text(path, self.workflow_name)
         return found[0] if found else None
 
+    def workspace_files(self) -> dict[str, str]:
+        """The workflow's own files, `{path under _civex: text}`: those of its
+        folder (`steps/<workflow>/`), checked out into each step's working
+        directory (`workflows.workspace`). On a machine, what is in that folder
+        here; on a host with no project folder, what the workflow was published
+        with. Steps being tried that are not saved yet win."""
+        from civex.domain.features import workflows_in_library
+        from civex.domain.library import workflow_folder
+        from civex.workflows.workspace import read_folder
+
+        name = self.workflow_name
+        files: dict[str, str] = {}
+        if name:
+            if workflows_in_library(self._app_ctx.project.features):
+                files = self._app_ctx.library_svc.workflow_files(name)
+            else:
+                files = read_folder(self._app_ctx.config.civex_dir, name)
+            prefix = workflow_folder(name)
+            files.update(
+                {p: t for p, t in self.script_overrides.items() if p.startswith(prefix)}
+            )
+        return files
+
     def copy_file(self, sha256: str, dest: Path) -> None:
         """Write a stored file's bytes to `dest`, a chunk at a time."""
         with open(dest, "wb") as out:

@@ -148,6 +148,12 @@ class LibraryWorkflowService(WorkflowService):
         for script in _script_paths(text):
             if script not in still_used and self.library.script_text(script):
                 self.library.withdraw(None, SCRIPT, script)
+        # ... and the files of its own folder, which no other workflow has.
+        for own in self.library.workflow_file_names(stem):
+            self.library.withdraw(None, SCRIPT, own)
+
+    def list_files(self, stem: str) -> list[str]:
+        return self.library.workflow_file_names(stem)
 
     def read_script(self, path: str) -> str | None:
         problem = name_problem(SCRIPT, path)

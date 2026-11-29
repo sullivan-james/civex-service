@@ -109,8 +109,17 @@ def _summary(
         steps.append(
             {
                 "id": s.id,
-                "kind": "script" if r.script else "image",
+                "kind": (
+                    "shell"
+                    if r.command is not None
+                    else "script"
+                    if r.script
+                    else "image"
+                ),
                 "image": r.image,
+                "shell": r.shell if r.command is not None else None,
+                "env": {**wf.env, **r.env},
+                "working_directory": r.working_directory,
                 "script": r.script,
                 # The step's file as published with the workflow, so a host
                 # with no project folder can hand it to its runner:

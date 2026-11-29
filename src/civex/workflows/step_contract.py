@@ -27,6 +27,12 @@ only under `out/`. Response (one JSON document on stdout; stderr is a log)::
                  "path": "<relative to out/>", "filename": "..." | null}],
      "log":    ["..."]}
 
+A step with `run` commands (a shell step) answers with `{"log": [...]}` only:
+the commands' output, pass or fail by exit code. A shell or script step's
+request also carries `workspace` ({files, script}, `civex.workflows.workspace`):
+the workflow's own files for the runner to check out into the step's working
+directory.
+
 Pure data in and out; `civex.workflows.step_runner` runs a step, and
 `execute_step` here stages the files, asks a `StepRunner` and applies (or, for
 a preview, only returns) what came back.
@@ -296,10 +302,12 @@ def build_request(
     extras: dict[str, dict[str, Any]] | None = None,
     out_folder: str = "out",
     script: dict[str, str] | None = None,
+    workspace: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The request for `records`, their files staged under `work/in/<id>/`.
     `script` ({path, sha256, text}) is the step's own file, for a runner with
-    no project folder to find it in."""
+    no project folder to find it in. `workspace` is the workflow's own files
+    to check out into the step's working directory (`workflows.workspace`)."""
     out: list[dict[str, Any]] = []
     for rec in records:
         files: dict[str, str] = {}
@@ -350,6 +358,8 @@ def build_request(
     }
     if script is not None:
         request["script"] = script
+    if workspace is not None:
+        request["workspace"] = workspace
     return request
 
 
@@ -372,6 +382,20 @@ def script_of(ctx: Any, spec: Any) -> dict[str, str] | None:
         "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
         "text": text,
     }
+
+
+def workspace_of(ctx: Any, spec: Any) -> dict[str, Any] | None:
+    """The workflow's own files to check out for a shell or script step (see
+    `workflows.workspace`); None for any other step, or a context with no
+    workflow (a plain preview)."""
+    if spec.command is None and spec.script is None:
+        return None
+    files = getattr(ctx, "workspace_files", None)
+    if files is None or not getattr(ctx, "workflow_name", None):
+        return None
+    from civex.workflows.workspace import manifest
+
+    return manifest(ctx.workflow_name, files(), spec.script)
 
 
 def _groups(
@@ -417,6 +441,7 @@ def _propose(
     groups = _groups(spec, records, contexts)
     # Read once for every group (and never kept: see `requests` below).
     script = script_of(ctx, spec)
+    workspace = workspace_of(ctx, spec)
     for n, group in enumerate(groups):
         lookups, skipped = resolve_lookups(ctx, group, contexts, spec, root, cache)
         for rid, why in skipped.items():
@@ -446,6 +471,7 @@ def _propose(
             extras=extras,
             out_folder=out,
             script=script,
+            workspace=workspace,
         )
         _check_scratch(root, scratch_bytes)  # what was staged counts too
         left = deadline - time.monotonic()
@@ -474,7 +500,9 @@ def _propose(
             total.resolved[r["id"]] = {"context": r["context"], "lookup": r["lookup"]}
         # What a preview shows of the request: not the script's text, which can
         # be large and is not part of what the step was asked about.
-        requests.append({k: v for k, v in request.items() if k != "script"})
+        requests.append(
+            {k: v for k, v in request.items() if k not in ("script", "workspace")}
+        )
     return total, requests
 
 

@@ -213,6 +213,12 @@ export const workflowsApi = {
     api.get<{ path: string; content: string | null }>(
       `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
     ),
+  /** The files of a workflow's own folder (`steps/<stem>/`), which each of
+   * its steps runs beside; paths as `getScript` takes them. */
+  files: (stem: string) =>
+    api.get<{ folder: string; files: string[] }>(
+      `/workflows/${encodeURIComponent(stem)}/files`,
+    ),
   saveScript: (path: string, content: string) =>
     api.put<{ path: string; content: string }>(
       `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,

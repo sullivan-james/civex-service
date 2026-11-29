@@ -47,6 +47,7 @@ from civex.server.models import (
     WorkflowDetailResponse,
     WorkflowInputResponse,
     WorkflowJobResponse,
+    WorkflowFilesResponse,
     WorkflowScriptResponse,
     WorkflowScriptSave,
     WorkflowResponse,
@@ -243,6 +244,23 @@ def run_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
     finally:
         ctx.rollback()
     return [WorkflowTestCaseResultResponse(**r.to_dict()) for r in results]
+
+
+@router.get(
+    "/{stem}/files",
+    response_model=WorkflowFilesResponse,
+    dependencies=[reads_whole_project()],
+)
+def list_workflow_files(stem: str, ctx: AppContext = Depends(get_ctx)):
+    """The files of a workflow's own folder, which each step runs beside."""
+    from civex.domain.library import name_problem, workflow_folder, WORKFLOW
+
+    problem = name_problem(WORKFLOW, stem)
+    if problem:
+        raise HTTPException(422, detail=problem)
+    return WorkflowFilesResponse(
+        folder=workflow_folder(stem), files=ctx.workflow_svc.list_files(stem)
+    )
 
 
 @router.get(

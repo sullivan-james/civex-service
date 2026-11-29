@@ -2,7 +2,12 @@
 
 A `script` step is a file run by uv (the plugin runtime's own command, sandbox
 folder and minimal environment, process group killed on timeout); an `image`
-step is a container run with `docker`. The request goes in on stdin as one
+step is a container run with `docker`. A step with `run` commands is a shell
+script (`bash -e`) run in the workspace, the workflow's own files checked out
+(`workflows.workspace`), in the step's `image` under docker when docker is
+here, else on this machine; its stdout and stderr are the log and it passes
+when it exits 0. A script step runs with the same workspace as its working
+directory. The request goes in on stdin as one
 JSON document, the answer is the one JSON document on stdout, stderr is the
 log. An image with a `cmd` is an existing program (sox, ffmpeg) civex runs once
 per record, mapping the record's files in and the files it writes back.
@@ -11,6 +16,7 @@ per record, mapping the record's files in and the files it writes back.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -31,6 +37,10 @@ _INSPECT_SECONDS = 30.0
 _BUILD_SECONDS = 900.0
 
 
+#: Where a container sees the workspace and the step SDK.
+_WS = "/work/workspace"
+_SDK = "/work/sdk"
+
 _MAX_ANSWER = 16 * 1024 * 1024  # most a step may answer with
 _MAX_ERR = 64 * 1024  # most of its stderr kept
 
@@ -44,13 +54,17 @@ def _exec(
     env: dict[str, str] | None,
     kill: Callable[[subprocess.Popen], None],
     label: str,
+    log_only: bool = False,
 ) -> tuple[str, str]:
     """Run `argv`, feeding it `stdin_text`. Output goes to temporary files, not
     memory, and only a bounded part is read back: a step that prints without end
-    costs disk (bounded by the scratch limit and its timeout), not RAM."""
+    costs disk (bounded by the scratch limit and its timeout), not RAM.
+    `log_only`: stdout and stderr are one stream, the step's log (a shell step
+    answers with nothing else); the last part of it is returned as stderr."""
     from civex.processes import new_group_kwargs
 
     with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
+        err_out = out_f if log_only else err_f  # one stream for both, or two
         try:
             proc = subprocess.Popen(
                 argv,
@@ -58,7 +72,7 @@ def _exec(
                 env=env,
                 stdin=subprocess.PIPE,
                 stdout=out_f,
-                stderr=err_f,
+                stderr=err_out,
                 text=True,
                 **new_group_kwargs(),
             )
@@ -72,15 +86,17 @@ def _exec(
             timer.cancel()
         if getattr(proc, "_civex_timed_out", False):
             raise PluginTimeoutError(f"step '{label}' exceeded {timeout:.0f}s timeout")
-        err_f.seek(0, 2)
-        err_f.seek(max(0, err_f.tell() - _MAX_ERR))
-        stderr = err_f.read().decode("utf-8", "replace")
+        err_out.seek(0, 2)
+        err_out.seek(max(0, err_out.tell() - _MAX_ERR))
+        stderr = err_out.read().decode("utf-8", "replace")
         if proc.returncode != 0:
             raise PluginExecutionError(
                 f"step '{label}' exited with {proc.returncode}: "
                 f"{stderr[-_ERR_TAIL:].strip()}",
                 kind="process_exit",
             )
+        if log_only:
+            return "", stderr
         size = out_f.seek(0, 2)
         if size > _MAX_ANSWER:
             raise PluginExecutionError(
@@ -143,6 +159,8 @@ class LocalStepRunner:
     def run(
         self, spec: Any, request: dict[str, Any], work: Path, timeout: float
     ) -> dict[str, Any]:
+        if spec.command is not None:
+            return self._shell(spec, request, work, timeout)
         if spec.script is not None:
             if spec.image is not None and self._can_use_containers():
                 return self._script_in_image(spec, request, work, timeout)
@@ -165,21 +183,45 @@ class LocalStepRunner:
 
     def _script_in_image(self, spec, request, work, timeout) -> dict[str, Any]:
         """A script step with an `image`: the same script, run with the image's
-        own `python`, the script's folder mounted read-only at /work/script. The
-        image supplies everything the script imports (add it with `setup:`)."""
+        own `python` in the workspace (the workflow's files; a script outside
+        its folder is mounted read-only at /work/script). The step SDK
+        (`civex_plugin_sdk.step`, standard library only) is mounted and on
+        `PYTHONPATH`, so a bare Python image runs a template script; anything
+        else the script imports comes from the image (add it with `setup:`)."""
         scratch = Path(tempfile.mkdtemp(prefix="civex-step-"))
         try:
-            path = self._script_path(spec, request, scratch)
+            ws, placed = self._workspace(request, scratch)
+            sdk = self._sdk_folder(scratch)
             request["context"]["root"] = "/work"
             name = f"civex-step-{uuid.uuid4().hex}"
+            mounts = [
+                "--volume",
+                f"{ws}:{_WS}",
+                "--volume",
+                f"{sdk}:{_SDK}:ro",
+            ]
+            if placed is not None and (ws / placed).is_file():
+                in_container = f"{_WS}/{placed}"
+            else:
+                path = self._script_path(spec, request, scratch)
+                mounts += ["--volume", f"{path.parent}:/work/script:ro"]
+                in_container = f"/work/script/{path.name}"
             argv = [
                 *self._docker_argv(spec, request, work, name),
-                "--volume",
-                f"{path.parent}:/work/script:ro",
+                *self._user_args(),
+                *mounts,
+                "--workdir",
+                _WS,
+                *self._env_args(
+                    {
+                        **self._step_env(spec, request, _WS),
+                        "PYTHONPATH": f"{_SDK}:{_WS}",
+                    }
+                ),
                 "--",
                 self._image(spec),
                 "python",
-                f"/work/script/{path.name}",
+                in_container,
             ]
             out, err = _exec(
                 argv,
@@ -199,25 +241,162 @@ class LocalStepRunner:
 
         scratch = Path(tempfile.mkdtemp(prefix="civex-step-"))
         try:
-            path = self._script_path(spec, request, scratch)
+            ws, placed = self._workspace(request, scratch)
+            path = (
+                ws / placed
+                if placed is not None and (ws / placed).is_file()
+                else self._script_path(spec, request, scratch)
+            )
             argv = (
                 self._script_argv(path)
                 if self._script_argv
                 else sr._build_command(sr.find_uv_binary(), path)
             )
             request["context"]["root"] = str(work)
+            env = {
+                **sr.sandboxed_env(),
+                **self._step_env(spec, request, str(ws)),
+                "PYTHONPATH": str(ws),
+            }
             out, err = _exec(
                 argv,
                 json.dumps(request),
                 timeout,
-                cwd=scratch,
-                env=sr.sandboxed_env(),
+                cwd=ws,
+                env=env,
                 kill=_kill_group,
                 label=spec.script,
             )
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         return _answer(out, err, spec.script)
+
+    # -- shell commands
+
+    def _shell(self, spec, request, work, timeout) -> dict[str, Any]:
+        """A step with `run` commands: the text is written to a file and run by
+        the step's shell (`bash -e`) in the workspace (or its `working-directory`
+        inside it). In the step's `image` under docker when docker is here, else
+        on this machine. stdout and stderr are the log; exit 0 is a pass."""
+        scratch = Path(tempfile.mkdtemp(prefix="civex-step-"))
+        label = request["context"].get("step") or "run"
+        try:
+            ws, _ = self._workspace(request, scratch)
+            cwd = ws.joinpath(*(spec.working_directory or "").split("/"))
+            if not cwd.is_dir():
+                raise PluginExecutionError(
+                    f"working-directory '{spec.working_directory}' isn't a folder "
+                    "in the workflow's files",
+                    kind="setup_failed",
+                )
+            run_dir = scratch / "run"
+            run_dir.mkdir()
+            (run_dir / "step").write_text(spec.command, encoding="utf-8")
+            words = shell_words(spec.shell)
+            if spec.image is not None and self._can_use_containers():
+                sdk = self._sdk_folder(scratch)
+                name = f"civex-step-{uuid.uuid4().hex}"
+                inside = (
+                    f"{_WS}/{spec.working_directory}" if spec.working_directory else _WS
+                )
+                argv = [
+                    *self._docker_argv(spec, request, work, name),
+                    *self._user_args(),
+                    "--volume",
+                    f"{ws}:{_WS}",
+                    "--volume",
+                    f"{sdk}:{_SDK}:ro",
+                    "--volume",
+                    f"{run_dir}:/work/run:ro",
+                    "--workdir",
+                    inside,
+                    *self._env_args(
+                        {
+                            **self._step_env(spec, request, _WS),
+                            "PYTHONPATH": f"{_SDK}:{_WS}",
+                        }
+                    ),
+                    "--",
+                    self._image(spec),
+                    *words,
+                    "/work/run/step",
+                ]
+                env = None
+                kill = self._killer(name)
+                run_cwd = work
+            else:
+                from civex.plugins import subprocess_runtime as sr
+
+                argv = [*words, str(run_dir / "step")]
+                env = {
+                    **sr.sandboxed_env(),
+                    **self._step_env(spec, request, str(ws)),
+                    "PYTHONPATH": str(ws),
+                }
+                kill = _kill_group
+                run_cwd = cwd
+            _, log = _exec(
+                argv,
+                "",
+                timeout,
+                cwd=run_cwd,
+                env=env,
+                kill=kill,
+                label=label,
+                log_only=True,
+            )
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return _shell_answer(log)
+
+    def _workspace(self, request, scratch: Path) -> tuple[Path, str | None]:
+        """The workspace under `scratch`, the workflow's files written into it
+        (`workflows.workspace`), and where the step's own script is in it."""
+        from civex.workflows.workspace import write_files
+
+        ws = scratch / "workspace"
+        ws.mkdir()
+        doc = request.get("workspace") or {}
+        write_files(doc, ws)
+        return ws, doc.get("script")
+
+    @staticmethod
+    def _sdk_folder(scratch: Path) -> Path:
+        """The step SDK (`workflows.step_sdk`) as a folder to put on PYTHONPATH."""
+        from civex.workflows.step_sdk import sdk_files
+
+        root = scratch / "sdk"
+        for rel, data in sdk_files().items():
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        return root
+
+    @staticmethod
+    def _step_env(spec, request, workspace: str) -> dict[str, str]:
+        """What a step with commands or a script starts with: its `env` (the
+        workflow's, then its own) and where it is."""
+        c = request["context"]
+        env = {**spec.env, "CIVEX_WORKSPACE": workspace}
+        for key, name in (("workflow", "CIVEX_WORKFLOW"), ("step", "CIVEX_STEP")):
+            if c.get(key):
+                env[name] = str(c[key])
+        if c.get("run_id"):
+            env["CIVEX_RUN_ID"] = str(c["run_id"])
+        return env
+
+    @staticmethod
+    def _env_args(env: dict[str, str]) -> list[str]:
+        return [a for k, v in env.items() for a in ("--env", f"{k}={v}")]
+
+    @staticmethod
+    def _user_args() -> list[str]:
+        """Run as the person running civex, so what the step writes into its
+        workspace can be removed again; `HOME` is somewhere it may write."""
+        getuid = getattr(os, "getuid", None)
+        if getuid is None:
+            return []
+        return ["--user", f"{getuid()}:{os.getgid()}", "--env", "HOME=/tmp"]
 
     def _script_path(self, spec, request, scratch: Path) -> Path:
         """Where the step's script is. The text the request carries wins (it is
@@ -406,6 +585,26 @@ class LocalStepRunner:
                         }
                     )
         return {"files": files, "log": log}
+
+
+def shell_words(shell: str | None) -> list[str]:
+    """The program and options a shell step runs its file with: `bash -e` by
+    default; `shell: bash` and `shell: sh` are those with `-e` too (stop at the
+    first failing command); any other `shell:` is run as it is written."""
+    import shlex
+
+    words = shlex.split(shell) if shell else ["bash"]
+    if words in (["bash"], ["sh"]):
+        words.append("-e")
+    return words
+
+
+def _shell_answer(log_text: str) -> dict[str, Any]:
+    """What a shell step answers: its log (the last `_MAX_LOG_LINES` lines).
+    Seam for the step CLI (a later phase): where the changes the commands asked
+    for (a `changes.jsonl` the step's tools wrote) are read and returned as `set`/`create`/`files`."""
+    lines = [ln for ln in log_text.splitlines() if ln.strip()]
+    return {"log": lines[-_MAX_LOG_LINES:]}
 
 
 def _stem(rec: dict[str, Any]) -> str:
