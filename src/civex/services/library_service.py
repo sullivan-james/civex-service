@@ -73,7 +73,12 @@ from civex.repositories.protocols import LibraryRepository, SyncRepository
 from civex.services.plugin_service import PluginService
 from civex.services.workflow_service import WorkflowService
 from civex.workflows.contract_validation import validate_workflow_contracts
-from civex.workflows.definition import WorkflowDef, trigger_summaries
+from civex.workflows.definition import (
+    WorkflowDef,
+    set_enabled_text,
+    strip_enabled_text,
+    trigger_summaries,
+)
 from civex.workflows.definition import parse_workflow as parse_workflow_text
 
 if TYPE_CHECKING:
@@ -445,6 +450,7 @@ class LibraryService:
                 raise NotFoundError(f"There is no workflow '{name}' here")
             content = path.read_text(encoding="utf-8")
             wf = self._workflows.validate(name, content)  # it works here first
+            content = strip_enabled_text(content)
             items = [LibraryItemDTO.of(WORKFLOW, name, content)]
             needs = _needs(wf)
             if with_plugins and needs:
@@ -510,6 +516,11 @@ class LibraryService:
             if item.kind == PLUGIN:
                 self._plugins.save(item.name, content)
             else:
+                # Installed off: what someone else published starts nothing by
+                # itself until the person here turns it on. The lookups it makes
+                # are checked against what they may read, force or not.
+                content = set_enabled_text(content, False)
+                self._check_lookups(item.name, content)
                 old = self._workflows.find_path(item.name)
                 if force:
                     self._write_workflow(item.name, content)
@@ -518,6 +529,17 @@ class LibraryService:
                 if old is not None and old.suffix == ".yml":
                     old.unlink()  # replaced by the .yaml just written
         return plan
+
+    def _check_lookups(self, name: str, content: str) -> None:
+        try:
+            wf = parse_workflow_text(content)
+        except Exception:
+            return  # not a workflow this civex reads: the other checks say so
+        errors = self._workflows.lookup_errors(wf)
+        if errors:
+            raise ValidationError(
+                f"'{name}' can't be installed: " + "; ".join(e.message for e in errors)
+            )
 
     def _write_workflow(self, name: str, content: str) -> None:
         """Installed anyway: written as published, though it doesn't check out
@@ -706,9 +728,11 @@ class LibraryService:
         if path is None or not path.is_file():
             return None
         try:
-            return path.read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             return None
+        # Whether it is on is the person's here, not part of what was shared.
+        return strip_enabled_text(text) if kind == WORKFLOW else text
 
     def _local_plugin(self, name: str, by_file: dict[str, str]) -> LibraryItemDTO:
         from civex.plugins.registry import describe_file

@@ -8,8 +8,8 @@ read through the context's services, so the actor's permissions apply.
 
 from __future__ import annotations
 
+import hashlib
 import json
-import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -74,8 +74,11 @@ def _where(lookup: Lookup, context: dict[str, Any]) -> dict[str, Any]:
 
 
 def _slug(where: dict[str, Any]) -> str:
-    text = "-".join(str(v) for v in where.values())
-    return re.sub(r"[^\w.-]+", "_", text)[:80] or "_"
+    """The folder a key's file goes in: a hash of the whole key, so two keys
+    never share one however alike they read ("a/b" and "a_b")."""
+    return hashlib.sha256(
+        json.dumps(where, sort_keys=True, default=str).encode()
+    ).hexdigest()[:16]
 
 
 def _missing(lookup: Lookup, where: dict[str, Any]) -> str:
@@ -106,7 +109,7 @@ def resolve_lookups(
             where = _where(lk, contexts.get(rid, {}))
             key = f"{name}:{json.dumps(where, sort_keys=True, default=str)}"
             if key not in cache:
-                cache[key] = _fetch(ctx, lk, where, name, work)
+                cache[key] = _fetch(ctx, lk, where, name, work, cache)
             found = cache[key]
             if found is None:
                 message = _missing(lk, where)
@@ -145,20 +148,34 @@ def _schema_for(ctx: WorkflowContext, lk: Lookup, fields: list[str]) -> str:
 
 
 def _fetch(
-    ctx: WorkflowContext, lk: Lookup, where: dict[str, Any], name: str, work: Path
+    ctx: WorkflowContext,
+    lk: Lookup,
+    where: dict[str, Any],
+    name: str,
+    work: Path,
+    cache: dict[str, Any],
 ) -> str | None:
     if any(v is None for v in where.values()):
         return None
     nodes = [{"field": f, "op": "eq", "value": v} for f, v in where.items()]
     tree = nodes[0] if len(nodes) == 1 else {"and": nodes}
+    schema_key = f"schema:{name}"
+    if schema_key not in cache:  # once per lookup, not per key
+        cache[schema_key] = _schema_for(ctx, lk, list(where))
+    # Two matches would mean choosing one by luck: refused, so a lookup names
+    # exactly one record.
     found = ctx.find_records(
-        lk.from_,
-        schema_name=_schema_for(ctx, lk, list(where)),
-        filter_tree=tree,
-        limit=1,
+        lk.from_, schema_name=cache[schema_key], filter_tree=tree, limit=2
     )
     if not found:
         return None
+    if len(found) > 1:
+        raise PluginExecutionError(
+            f"more than one {lk.from_} record where "
+            + " and ".join(f"{k} = {v}" for k, v in where.items())
+            + ": a lookup must match exactly one",
+            kind="lookup_ambiguous",
+        )
     ref = found[0].data.get(lk.file)
     if not (isinstance(ref, dict) and "sha256" in ref):
         return None

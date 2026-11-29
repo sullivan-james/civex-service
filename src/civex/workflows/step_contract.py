@@ -40,8 +40,11 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from civex.domain.exceptions import PluginContractError, PluginExecutionError
+from civex.workflows.step_files import folder_size, is_safe_output
 
 CONTRACT_VERSION = 1
+_MAX_LOG_LINES = 1000  # of a step's log kept
+_MAX_LOG_LINE = 2000  # characters of each
 
 
 @dataclass
@@ -69,6 +72,7 @@ class StepContext:
     workflow: str
     step: str
     root: str
+    out: str = "out"  # the folder (under root) this request writes to
     run_id: str | None = None
     trigger: str | None = None
     network: str | list[str] = "none"
@@ -121,6 +125,7 @@ REQUEST_SCHEMA: dict[str, Any] = {
                 "workflow": _STR,
                 "step": _STR,
                 "root": _STR,
+                "out": _STR,
                 "run_id": {"type": ["string", "null"]},
                 "trigger": {"type": ["string", "null"]},
                 "network": {
@@ -265,7 +270,7 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
     log = raw.get("log") or []
     if not isinstance(log, list):
         raise PluginContractError("'log' must be a list")
-    changes.log = [str(x) for x in log]
+    changes.log = [str(x)[:_MAX_LOG_LINE] for x in log[:_MAX_LOG_LINES]]
     return changes
 
 
@@ -285,6 +290,7 @@ def build_request(
     network: Any = "none",
     only_files: list[str] | None = None,
     extras: dict[str, dict[str, Any]] | None = None,
+    out_folder: str = "out",
 ) -> dict[str, Any]:
     """The request for `records`, their files staged under `work/in/<id>/`."""
     out: list[dict[str, Any]] = []
@@ -293,7 +299,7 @@ def build_request(
         for name, value in rec.data.items():
             if not _is_file_ref(value) or (only_files and name not in only_files):
                 continue
-            rel = Path("in") / str(rec.id) / Path(value["filename"]).name
+            rel = Path("in") / str(rec.id) / name / Path(value["filename"]).name
             dest = work / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             ctx.copy_file(value["sha256"], dest)
@@ -308,7 +314,7 @@ def build_request(
                 "lookup": (extras or {}).get(str(rec.id), {}).get("lookup", {}),
             }
         )
-    (work / "out").mkdir(exist_ok=True)
+    (work / out_folder).mkdir(parents=True, exist_ok=True)
     return {
         "contract": CONTRACT_VERSION,
         "records": out,
@@ -320,13 +326,10 @@ def build_request(
             "run_id": getattr(ctx, "job_id", None),
             "trigger": None,
             "root": str(work),
+            "out": out_folder,
             "network": network,
         },
     }
-
-
-def _folder_size(root: Path) -> int:
-    return sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
 
 
 def _groups(
@@ -359,13 +362,17 @@ def _propose(
     timeout: float,
     scratch_bytes: int | None,
 ) -> tuple[StepChanges, list[dict[str, Any]]]:
+    from civex.domain.exceptions import PluginTimeoutError
     from civex.workflows.step_context import resolve_context, resolve_lookups
 
+    # One time budget for the step: every record and every group draws on it.
+    deadline = time.monotonic() + timeout
     contexts = resolve_context(ctx, records, spec)
     cache: dict[str, Any] = {}
     total = StepChanges()
     requests: list[dict[str, Any]] = []
-    for group in _groups(spec, records, contexts):
+    groups = _groups(spec, records, contexts)
+    for n, group in enumerate(groups):
         lookups, skipped = resolve_lookups(ctx, group, contexts, spec, root, cache)
         for rid, why in skipped.items():
             total.resolved[rid] = {"context": contexts[rid], "skipped": why}
@@ -377,6 +384,9 @@ def _propose(
             str(r.id): {"context": contexts[str(r.id)], "lookup": lookups[str(r.id)]}
             for r in kept
         }
+        # Each group writes to a folder of its own: two groups can't overwrite
+        # each other's outputs.
+        out = "out" if len(groups) == 1 else f"out/g{n}"
         request = build_request(
             ctx,
             kept,
@@ -388,18 +398,22 @@ def _propose(
             network=network,
             only_files=spec.files,
             extras=extras,
+            out_folder=out,
         )
+        _check_scratch(root, scratch_bytes)  # what was staged counts too
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise PluginTimeoutError(
+                f"step '{step}' used its {timeout:.0f}s before all its records were done"
+            )
         t = time.perf_counter()
-        raw = runner.run(spec, request, root, timeout)
-        if scratch_bytes is not None:
-            used = _folder_size(root)
-            if used > scratch_bytes:
-                raise PluginExecutionError(
-                    f"the step used {used} bytes of scratch space; "
-                    f"`needs.resources.scratch` allows {scratch_bytes}",
-                    kind="scratch_exceeded",
-                )
+        raw = runner.run(spec, request, root, left)
+        _check_scratch(root, scratch_bytes)
         part = parse_response(raw, request)
+        prefix = out[len("out/") :] + "/" if out != "out" else ""
+        if prefix:
+            for f in part.files:
+                f["path"] = prefix + f["path"]
         total.duration_seconds += time.perf_counter() - t
         total.set.update(part.set)
         total.create += part.create
@@ -409,6 +423,18 @@ def _propose(
             total.resolved[r["id"]] = {"context": r["context"], "lookup": r["lookup"]}
         requests.append(request)
     return total, requests
+
+
+def _check_scratch(root: Path, limit: int | None) -> None:
+    if limit is None:
+        return
+    used = folder_size(root)
+    if used > limit:
+        raise PluginExecutionError(
+            f"the step used {used} bytes of scratch space; "
+            f"`needs.resources.scratch` allows {limit}",
+            kind="scratch_exceeded",
+        )
 
 
 def preview_step(
@@ -483,9 +509,10 @@ def apply_changes(
     }
     for f in changes.files:
         path = out_dir / f["path"]
-        if not path.is_file():
+        if not is_safe_output(out_dir, f["path"]):
             raise PluginContractError(
-                f"the step named output file '{f['path']}' but didn't write it"
+                f"the step named output file '{f['path']}' but didn't write a "
+                "regular file there (links and paths outside out/ are refused)"
             )
         name = f.get("filename") or path.name
         ref = ctx.store_path(path, name)

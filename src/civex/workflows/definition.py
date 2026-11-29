@@ -24,6 +24,13 @@ def size_bytes(text: str) -> int:
     return int(text[:-1] if text[-1] in "kmg" else text) * unit
 
 
+#: Most records one run may hold: a longer list is split into several runs.
+MAX_RUN_RECORDS = 10_000
+
+_IMAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@+-]*$")
+_CACHE_DIR = re.compile(r"^/[A-Za-z0-9_./-]+$")
+
+
 class StepCache(BaseModel):
     """Directories a step keeps between runs (a package cache), keyed by the
     contents of `key` files (a lockfile, `requirements.txt`, relative to
@@ -36,10 +43,25 @@ class StepCache(BaseModel):
 
     @field_validator("dirs")
     @classmethod
-    def _absolute(cls, v: list[str]) -> list[str]:
+    def _dirs(cls, v: list[str]) -> list[str]:
+        # Where it is mounted inside the container: a plain absolute path, no
+        # `:` or `,` (which `--volume` reads as options) and no `..`.
         for d in v:
-            if not d.startswith("/") or ".." in d.split("/"):
-                raise ValueError(f"cache dir '{d}' must be an absolute path")
+            if not _CACHE_DIR.match(d) or ".." in d.split("/"):
+                raise ValueError(
+                    f"cache dir '{d}' must be a plain absolute path "
+                    "(letters, digits, `_ . / -`)"
+                )
+        return v
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: list[str]) -> list[str]:
+        # Files read to name the cache: inside the project's _civex folder.
+        for k in v:
+            parts = k.replace("\\", "/").split("/")
+            if k.startswith(("/", "\\")) or ".." in parts or ":" in k or not k:
+                raise ValueError(f"cache key file '{k}' must be a path inside _civex")
         return v
 
 
@@ -101,6 +123,23 @@ class StepRun(BaseModel):
     # `context.<name>`: split a batch into groups sharing that value, the step
     # run once per group (so a lookup's file is loaded once for its group).
     group_by: str | None = None
+
+    @field_validator("image")
+    @classmethod
+    def _image_ref(cls, v: str | None) -> str | None:
+        if v is not None and not _IMAGE.match(v):
+            raise ValueError(
+                f"'{v}' isn't an image reference (no spaces, and it can't "
+                "start with '-')"
+            )
+        return v
+
+    @field_validator("setup")
+    @classmethod
+    def _one_line_each(cls, v: list[str]) -> list[str]:
+        if any("\n" in line or "\r" in line for line in v):
+            raise ValueError("each `setup` entry is one line")
+        return v
 
     @model_validator(mode="after")
     def _one_kind(self) -> "StepRun":
@@ -194,7 +233,7 @@ class ScheduleTrigger(BaseModel):
     # else there is one run each. With `schema` and nothing matching, nothing runs.
     schema_name: str | None = Field(default=None, alias="schema")
     where: dict | None = None
-    limit: int = Field(default=1000, ge=1, le=100_000)
+    limit: int = Field(default=1000, ge=1, le=10_000)
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -325,6 +364,12 @@ def trigger_summaries(wf: WorkflowDef) -> list[str]:
             text += f" ({', '.join(trigger.fields)})"
         out.append(text)
     return out
+
+
+def strip_enabled_text(content: str) -> str:
+    """`content` without its top-level `enabled:` line: a workflow's text as
+    published, whether the person here has it on or off."""
+    return re.sub(r"(?m)^enabled\s*:.*\n?", "", content)
 
 
 def set_enabled_text(content: str, enabled: bool) -> str:
