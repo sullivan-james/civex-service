@@ -59,7 +59,6 @@ from civex.server.models import (
     WorkflowTrialRequest,
     WorkflowTrialResponse,
     WorkflowStepResponse,
-    WorkflowTemplateResponse,
     WorkflowTestCaseResultResponse,
     WorkflowTestsRequest,
     WorkflowTestsResponse,
@@ -155,14 +154,6 @@ def list_workflows(ctx: AppContext = Depends(get_ctx)):
         )
         for path, wf in ctx.workflow_svc.list_defs()
     ]
-
-
-@router.get("/templates", response_model=list[WorkflowTemplateResponse])
-def list_templates():
-    """Starting points: a workflow (and the step script it uses) to begin from."""
-    from civex.workflows.authoring import TEMPLATES
-
-    return [WorkflowTemplateResponse(**t.__dict__) for t in TEMPLATES]
 
 
 @router.get("/types/{schema}", response_model=WorkflowTypesResponse)

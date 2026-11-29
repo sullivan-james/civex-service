@@ -23,7 +23,7 @@ repos:
     hooks:
       - id: ruff
         args: [--fix]
-        files: ^(src|civex-plugin-sdk/src)/
+        files: ^src/
       - id: ruff-format
         files: ^src/
 
@@ -36,9 +36,9 @@ repos:
     hooks:
       - id: mypy
         name: mypy
-        entry: uv run mypy src/civex civex-plugin-sdk/src/civex_plugin_sdk
+        entry: uv run mypy src/civex
         language: system
-        files: ^(src/civex|civex-plugin-sdk/src/civex_plugin_sdk)/
+        files: ^src/civex/
         pass_filenames: false
 
       - id: eslint

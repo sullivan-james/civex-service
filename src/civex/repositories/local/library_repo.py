@@ -11,7 +11,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, defer
 
 from civex.db.models import LibraryItem
-from civex.domain.library import PLUGIN, WORKFLOW, LibraryItemDTO
+from civex.domain.library import WORKFLOW, LibraryItemDTO
 
 
 class LocalLibraryRepository:
@@ -65,26 +65,6 @@ class LocalLibraryRepository:
     def count(self) -> int:
         return self._s.query(func.count(LibraryItem.id)).scalar() or 0
 
-    def provider_of(self, plugin_id: str) -> str | None:
-        """The name of the shared plugin that provides `plugin_id`, if any (a
-        plugin's id is the same in every version of it)."""
-        row = (
-            self._s.query(LibraryItem.name)
-            .filter_by(kind=PLUGIN, provides=plugin_id)
-            .first()
-        )
-        return row[0] if row else None
-
-    def pinned_by(self, plugin_id: str, version: int | None = None) -> list[str]:
-        """'workflow vN' for every workflow version that pins this plugin (to
-        `version`, or to any version)."""
-        out = []
-        for row in self._rows(kind=WORKFLOW):
-            pinned = (row.pins or {}).get(plugin_id)
-            if pinned is not None and (version is None or pinned == version):
-                out.append(f"{row.name} v{row.version}")
-        return out
-
     def newest_sha(self, kind: str, name: str) -> str | None:
         row = (
             self._s.query(LibraryItem.sha256)
@@ -135,11 +115,8 @@ class LocalLibraryRepository:
                     size=item.size,
                     title=item.title,
                     description=item.description,
-                    provides=item.provides,
-                    needs=list(item.needs),
                     triggers=list(item.triggers),
                     pins=dict(item.pins),
-                    contract=item.contract,
                     published_by=item.published_by,
                     published_at=datetime.now(timezone.utc),
                 )
@@ -199,13 +176,10 @@ def _dto(row: LibraryItem, history: list[LibraryItem]) -> LibraryItemDTO:
         version=row.version,
         title=row.title,
         description=row.description,
-        provides=row.provides,
-        needs=list(row.needs or []),
         triggers=list(row.triggers or []),
         published_by=row.published_by,
         published_at=_when(row),
         pins=dict(row.pins or {}),
-        contract=row.contract,
         history=[
             {
                 "version": h.version,

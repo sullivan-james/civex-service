@@ -39,7 +39,7 @@ class JobStatusPoint:
 
 
 @dataclass
-class PluginFailurePoint:
+class StepFailurePoint:
     bucket: str
     plugin: str
     count: int
@@ -191,15 +191,13 @@ class AnalyticsService:
             percentile_markers=_percentile_markers(ordered),
         )
 
-    def plugin_failure_counts(
-        self, filters: AnalyticsFilters
-    ) -> list[PluginFailurePoint]:
+    def step_failure_counts(self, filters: AnalyticsFilters) -> list[StepFailurePoint]:
         """Failed step-execution counts over time, by plugin -- the same
         aggregate `civex worker stats` uses, generalized to accept a date
         range and bucket size instead of only returning an all-time total.
         Applies `start`, `end`, `bucket`; narrows to one plugin when
         `plugin_id` is set."""
-        rows = self._jobs.failure_counts_by_plugin(
+        rows = self._jobs.failure_counts_by_step(
             filters.start, filters.end, bucket=filters.bucket
         )
         assert isinstance(
@@ -208,7 +206,7 @@ class AnalyticsService:
         if filters.plugin_id:
             rows = [r for r in rows if r[1] == filters.plugin_id]
         return [
-            PluginFailurePoint(bucket=b, plugin=plugin, count=count)
+            StepFailurePoint(bucket=b, plugin=plugin, count=count)
             for b, plugin, count in rows
         ]
 

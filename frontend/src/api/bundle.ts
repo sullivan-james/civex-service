@@ -12,7 +12,6 @@ export interface BundlePlan {
   file_bytes: number
   files_unreachable: number
   workflows: number
-  plugins: number
   include_files: boolean
 }
 
@@ -34,7 +33,6 @@ export interface BundleImportResult {
   files_missing: number
   files_refused: number
   workflows: number
-  plugins: number
   members_skipped: BundleSkipped[]
 }
 

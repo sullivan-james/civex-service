@@ -22,7 +22,6 @@ def _call(ctx: AppContext, tool: str, **tool_input):
         record_svc=ctx.record_svc,
         job_svc=ctx.job_svc,
         workflow_svc=ctx.workflow_svc,
-        plugin_svc=ctx.plugin_svc,
         _app_ctx=ctx,
     )
     return json.loads(dispatch(tool, tool_input, tool_ctx))

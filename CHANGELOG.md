@@ -8,6 +8,24 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Custom plugins are gone: custom code is `run:` command steps only.** A
+  plugin that is not one of civex's own, a `script:` step, a `cmd:` step and an
+  image step with no commands are refused when a workflow is saved, run or
+  installed ("custom plugins were removed; write this as a `run:` step",
+  `docs/guides/steps.md#from-a-plugin`). Removed with them: `_civex/plugins/`,
+  `civex plugin ...`, `GET /plugins` and the plugin editor, container plugins,
+  the `civex-plugin-sdk` package, the `plugin_editor` and `plugin_install`
+  features, plugins in bundles and in the library (a migration deletes the
+  library's plugin items), `civex doctor --fix`, the step templates, and the
+  AI's `save_plugin`. `GET /steps` lists the built-in steps; the step timeout
+  is `[workflows].step_timeout` (was `[plugins].default_timeout_seconds`);
+  `PluginExecutionError`/`PluginTimeoutError`/`PluginContractError` are now
+  `StepExecutionError`/`StepTimeoutError`/`StepContractError` and the error
+  kinds `step_error`/`step_contract_error`; the Analytics widget and route
+  "failures by plugin" are "failures by step". Built-in steps are plain
+  in-process calls with the run's `WorkflowContext`. A host that lists
+  definitions no longer gets `script`/`script_file` per step.
+
 - **One run page where a host makes the runs, and a record's runs read there
   too.** A host's runs (`Project.hosted_runs`) may now say what a run came to
   (`counts`), which steps ran (`steps`), which records it did not get done

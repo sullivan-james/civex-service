@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from civex.domain.exceptions import PluginExecutionError
+from civex.domain.exceptions import StepExecutionError
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows import executor, step_cli
 from civex.workflows.definition import StepRun, WorkflowDef
@@ -401,7 +401,7 @@ def test_plain_files_set_and_attach_with_no_command(world) -> None:
 
 def test_a_failed_step_applies_nothing(world) -> None:
     go, recs, ctx = world
-    with pytest.raises(PluginExecutionError, match="step 'a'"):
+    with pytest.raises(StepExecutionError, match="step 'a'"):
         go(
             [
                 {
@@ -417,7 +417,7 @@ def test_a_failed_step_applies_nothing(world) -> None:
 
 def test_an_invalid_change_names_the_step_and_the_reason(world) -> None:
     go, recs, ctx = world
-    with pytest.raises(PluginExecutionError, match=r"step 'b'.*refused") as raised:
+    with pytest.raises(StepExecutionError, match=r"step 'b'.*refused") as raised:
         go(
             [
                 {

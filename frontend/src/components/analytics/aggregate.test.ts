@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   jobSuccessRateSeries,
-  sumFailuresByPlugin,
+  sumFailuresByStep,
   auditActivitySeries,
   sumAuditByEntityType,
   recordGrowthSeries,
@@ -57,9 +57,9 @@ describe('jobSuccessRateSeries', () => {
   })
 })
 
-describe('sumFailuresByPlugin', () => {
+describe('sumFailuresByStep', () => {
   it('sums counts across buckets, most failures first', () => {
-    const bars = sumFailuresByPlugin([
+    const bars = sumFailuresByStep([
       { bucket: '2026-08-01', plugin: 'civex.load_file', count: 2 },
       { bucket: '2026-08-02', plugin: 'civex.load_file', count: 3 },
       { bucket: '2026-08-01', plugin: 'civex.get_field', count: 1 },
@@ -71,7 +71,7 @@ describe('sumFailuresByPlugin', () => {
   })
 
   it('returns an empty list for no data', () => {
-    expect(sumFailuresByPlugin([])).toEqual([])
+    expect(sumFailuresByStep([])).toEqual([])
   })
 })
 

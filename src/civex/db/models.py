@@ -1410,7 +1410,7 @@ class SyncLoginRequest(Base):
 
 
 class LibraryItem(Base):
-    """Authority: one version of a workflow or plugin shared through its
+    """Authority: one version of a workflow (or a file of one) shared through its
     library (`domain/library.py`); every version is kept (migration
     `e6a2c8f4d1b7`). Kept as text, never written where it would be loaded: a
     person installs it on their own computer."""
@@ -1431,13 +1431,10 @@ class LibraryItem(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     title: Mapped[str | None] = mapped_column(String(200), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    provides: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    needs: Mapped[list] = mapped_column(_JSON, nullable=False, default=list)
     triggers: Mapped[list] = mapped_column(_JSON, nullable=False, default=list)
-    # A workflow: {plugin id: version} it was published with.
+    # A workflow: {"script:<path>": version} of its own folder's files it was
+    # published with.
     pins: Mapped[dict] = mapped_column(_JSON, nullable=False, default=dict)
-    # A plugin: its contract as its publisher's computer described it.
-    contract: Mapped[dict | None] = mapped_column(_JSON, nullable=True)
     published_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
     published_at: Mapped[datetime] = mapped_column(_UTCDateTime(), default=_now)
 

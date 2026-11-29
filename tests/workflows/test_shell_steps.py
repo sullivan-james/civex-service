@@ -3,7 +3,6 @@ step SDK that imports with the standard library only."""
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 import textwrap
@@ -12,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from civex.domain.exceptions import (
-    PluginContractError,
-    PluginExecutionError,
+    StepContractError,
+    StepExecutionError,
     WorkflowValidationError,
 )
 from civex.workflows.workflow_context import WorkflowContext
@@ -21,7 +20,6 @@ from civex.services.workflow_service import WorkflowService
 from civex.workflows import executor
 from civex.workflows.definition import StepRun, WorkflowDef, parse_workflow
 from civex.workflows.step_runner import LocalStepRunner, shell_words
-from civex.workflows.step_sdk import sdk_files
 from civex.workflows.workspace import manifest, placed_path, write_files
 
 IMAGE = "python:3.12-slim@sha256:" + "b" * 64
@@ -65,13 +63,6 @@ def test_the_block_form_names_the_commands_too() -> None:
     assert wf.steps[0].run.command == "ls"
 
 
-def test_existing_forms_are_untouched() -> None:
-    wf = parse_workflow(
-        "name: w\nsteps:\n  - id: a\n    run: {script: steps/x.py, env: {A: b}}\n"
-    )
-    assert wf.steps[0].run.script == "steps/x.py" and wf.steps[0].run.command is None
-
-
 @pytest.mark.parametrize(
     "extra,message",
     [
@@ -89,18 +80,9 @@ def test_a_bad_shell_step_is_refused(extra: str, message: str) -> None:
         parse_workflow("name: w\nsteps:\n  - id: a\n    run: ls\n" + extra)
 
 
-def test_commands_do_not_mix_with_a_script_or_cmd() -> None:
-    with pytest.raises(ValueError, match="neither `script` nor `cmd`"):
-        StepRun(command="ls", script="steps/x.py")
-    with pytest.raises(ValueError, match="go with `run` commands"):
-        StepRun(script="steps/x.py", shell="bash")
-    with pytest.raises(ValueError, match="`run` has no commands"):
-        StepRun(command="  \n")
-
-
 def test_a_host_requiring_an_image_requires_it_for_commands(tmp_path: Path) -> None:
     text = "name: w\nsteps:\n  - id: a\n    run: ls\n"
-    svc = WorkflowService(tmp_path, lambda: {}, lambda _s: 0, require_step_image=True)
+    svc = WorkflowService(tmp_path, lambda _s: 0, require_step_image=True)
     with pytest.raises(
         WorkflowValidationError, match="runs commands but names no image"
     ):
@@ -117,9 +99,8 @@ def test_the_manifest_takes_the_workflow_prefix_off() -> None:
         "steps/w/requirements.txt": "x\n",
         "steps/other/skip.py": "no\n",
     }
-    doc = manifest("w", files, "steps/w/tools/make.py")
+    doc = manifest("w", files)
     assert [f["path"] for f in doc["files"]] == ["requirements.txt", "tools/make.py"]
-    assert doc["script"] == "tools/make.py"
     assert placed_path("w", "steps/shared.py") == "steps/shared.py"
 
 
@@ -128,16 +109,16 @@ def test_workspace_files_are_checked(tmp_path: Path) -> None:
     write_files(doc, tmp_path)
     assert (tmp_path / "a" / "b.txt").read_text() == "hi"
     doc["files"][0]["text"] = "changed"
-    with pytest.raises(PluginContractError, match="damaged"):
+    with pytest.raises(StepContractError, match="damaged"):
         write_files(doc, tmp_path / "x")
     bad = {"files": [{"path": "../x", "sha256": "", "text": ""}]}
-    with pytest.raises(PluginContractError, match="malformed"):
+    with pytest.raises(StepContractError, match="malformed"):
         write_files(bad, tmp_path)
 
 
 def test_too_many_workspace_files_are_refused() -> None:
     files = {f"steps/w/f{i}.txt": "x" for i in range(31)}
-    with pytest.raises(PluginContractError, match="the most is 30"):
+    with pytest.raises(StepContractError, match="the most is 30"):
         manifest("w", files)
 
 
@@ -192,13 +173,13 @@ def test_a_shell_step_runs_a_checked_out_helper_with_its_env(tmp_path: Path) -> 
 
 def test_a_shell_step_stops_at_the_first_failure_and_says_why(tmp_path: Path) -> None:
     spec = StepRun(command="echo before\nfalse\necho after\n")
-    with pytest.raises(PluginExecutionError, match="exited with 1") as e:
+    with pytest.raises(StepExecutionError, match="exited with 1") as e:
         _run(spec, {}, tmp_path)
     assert "before" in str(e.value) and "after" not in str(e.value)
 
 
 def test_a_missing_working_directory_is_said(tmp_path: Path) -> None:
-    with pytest.raises(PluginExecutionError, match="working-directory 'nope'"):
+    with pytest.raises(StepExecutionError, match="working-directory 'nope'"):
         _run(StepRun(command="ls", working_directory="nope"), {}, tmp_path)
 
 
@@ -247,47 +228,6 @@ def test_the_step_goes_through_the_executor_with_the_workflow_files(
 # -- a container run (a fake docker records what it was asked)
 
 
-def test_with_docker_the_commands_run_in_the_image_in_the_workspace(
-    tmp_path: Path,
-) -> None:
-    import stat
-
-    log = tmp_path / "argv.json"
-    fake = tmp_path / "docker"
-    fake.write_text(
-        textwrap.dedent(
-            f"""\
-            #!{sys.executable}
-            import json, sys
-            sys.stdin.read()
-            json.dump(sys.argv, open({str(log)!r}, "w"))
-            print("ran in a container")
-            """
-        )
-    )
-    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    work = tmp_path / "work"
-    (work / "in").mkdir(parents=True)
-    (work / "out").mkdir()
-    runner = LocalStepRunner(docker_bin=str(fake))
-    spec = StepRun(
-        command="echo hi\n", image=IMAGE, env={"A": "b"}, working_directory="tools"
-    )
-    request = _request({"steps/w/tools/x.txt": "x"})
-    out = runner.run(spec, request, work, 30)
-    assert out["log"] == ["ran in a container"]
-    argv = json.loads(log.read_text())
-    i = argv.index(IMAGE)
-    # run through a small `sh` that puts the `civex` step command on PATH
-    assert argv[i + 1 : i + 3] == ["sh", "-c"] and "/work/sdk/bin" in argv[i + 3]
-    assert argv[i + 4 :] == ["sh", "bash", "-e", "/work/run/step"]
-    assert "CIVEX_OUT=/work/out" in argv and "CIVEX_INPUT_DIR=/work/in" in argv
-    assert "CIVEX_RECORD_COUNT=0" in argv
-    assert argv[argv.index("--workdir") + 1] == "/work/workspace/tools"
-    assert "A=b" in argv and "PYTHONPATH=/work/sdk:/work/workspace" in argv
-    assert any(a.endswith(":/work/sdk:ro") for a in argv)
-
-
 # -- the SDK imports with the standard library only
 
 
@@ -313,57 +253,3 @@ def _bare_python(code: str, path: str, cwd: Path) -> subprocess.CompletedProcess
         capture_output=True,
         text=True,
     )
-
-
-def test_the_step_sdk_imports_without_pydantic(tmp_path: Path) -> None:
-    # the package itself (as installed here), pydantic made unimportable
-    sdk_src = str(Path(sys.modules["civex_plugin_sdk"].__file__).parent.parent)
-    code = "import civex_plugin_sdk.step as m; print(m.CONTRACT_VERSION)"
-    r = subprocess.run(
-        [sys.executable, "-c", _BLOCK + code],
-        env={"PYTHONPATH": sdk_src},
-        capture_output=True,
-        text=True,
-    )
-    assert r.returncode == 0, r.stderr
-    assert r.stdout.strip() == "1"
-
-
-def test_staged_sdk_files_run_a_template_script_in_a_bare_python(
-    tmp_path: Path,
-) -> None:
-    from civex.workflows.authoring import TEMPLATES
-
-    root = tmp_path / "sdk"
-    for rel, data in sdk_files().items():
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_bytes(data)
-    script = tmp_path / "step.py"
-    script.write_text(
-        "from civex_plugin_sdk.step import step\n"
-        "import civex_plugin_sdk\n"
-        "@step\n"
-        "def run(rec):\n"
-        "    rec.out = civex_plugin_sdk.__file__.split('/')[-2]\n"
-    )
-    request = {
-        "contract": 1,
-        "records": [{"id": "r", "schema": "s", "fields": {}, "files": {}}],
-        "params": {},
-        "inputs": {},
-        "context": {"workflow": "w", "step": "s", "root": str(tmp_path)},
-    }
-    r = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            _BLOCK + f"exec(open({str(script)!r}).read(), {{'__name__': '__main__'}})",
-        ],
-        input=json.dumps(request),
-        env={"PYTHONPATH": str(root)},
-        capture_output=True,
-        text=True,
-    )
-    assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout)["set"] == {"r": {"out": "civex_plugin_sdk"}}
-    assert TEMPLATES  # the templates' scripts are of this same shape

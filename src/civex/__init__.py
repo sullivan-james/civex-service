@@ -12,10 +12,6 @@ try:
 except PackageNotFoundError:
     __version__ = "0.0.0.dev"
 
-from civex._sdk_repair import repair_sdk_if_needed  # noqa: E402
-
-repair_sdk_if_needed()
-
 
 def open(path: str | os.PathLike[str] | None = None) -> AppContext:  # noqa: A001
     """Open the civex project at `path` (or above it; the current directory by

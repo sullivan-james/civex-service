@@ -30,11 +30,9 @@ dependencies = [
     "pydantic>=2.0",
     "pyyaml>=6.0",
     "structlog>=24.1",
-    # Validates a workflow step's `config` against the JSON Schema its plugin
-    # declared in `describe` (CIVEX-142). A base dependency rather than an
-    # extra because workflow save/run validation is core, and it has to
-    # validate a schema that came from an arbitrary out-of-process plugin --
-    # not somewhere to hand-roll a subset of the spec.
+    # Validates a workflow step's `config` against the JSON Schema of the
+    # built-in step's settings. A base dependency because workflow save/run
+    # validation is core.
     "jsonschema>=4.0",
     # `civex update` compares the installed version against PyPI's.
     "packaging>=23",
@@ -50,14 +48,6 @@ dependencies = [
     # Python's own default has no certificates on some installs (python.org
     # on macOS), so a device couldn't reach a server every browser accepts.
     "truststore>=0.10",
-    # The plugin SDK is its own published project (MIT, versioned from `sdk-v*` git tags --
-    # see docs/contributing/sdk-release.md). This range must admit the newest
-    # `sdk-v*` tag: scripts/check_sdk_sync.py enforces that in CI, and the
-    # civex release refuses to publish unless that SDK version is already on
-    # PyPI and the SDK's source hasn't changed since it. Widen the upper bound (minor bump)
-    # deliberately when a compatible SDK ships; narrow the lower bound only
-    # if civex starts needing a newer SDK.
-    "civex-plugin-sdk>=0.3.0,<0.4",
     # Everything below used to be an optional extra. The whole set is small
     # enough that a plain `pipx install civex` should just work, so they're
     # base dependencies now (the extras further down remain as empty aliases
@@ -112,19 +102,12 @@ docs = [
 ]
 
 [tool.setuptools_scm]
-# Only `v*` tags version civex. `sdk-v*` tags belong to civex-plugin-sdk (its
-# own pyproject.toml); setuptools-scm's default tag pattern would otherwise
-# accept them, because it tolerates a word prefix.
+# Only `v*` tags version civex; setuptools-scm's default tag pattern would
+# otherwise accept a word prefix.
 tag_regex = "^v(?P<version>\\d+(?:\\.\\d+)*(?:[.-]?(?:a|b|rc|post|dev)\\d+)*)$"
 git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*"]
 version_scheme = "post-release"
 local_scheme = "no-local-version"
-
-[tool.uv.workspace]
-members = ["civex-plugin-sdk"]
-
-[tool.uv.sources]
-civex-plugin-sdk = { workspace = true }
 
 [tool.setuptools.packages.find]
 where = ["src"]

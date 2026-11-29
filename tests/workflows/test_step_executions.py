@@ -10,7 +10,7 @@ from __future__ import annotations
 import yaml
 
 from civex.workflows.workflow_context import WorkflowContext
-from civex.plugins.registry import all_plugins
+from civex.workflows.builtins import BUILTINS
 from civex.workflows import executor
 from civex.workflows.definition import WorkflowDef
 
@@ -33,7 +33,7 @@ steps:
 """)
     )
 
-    step_executions = executor.run(wf, wf_ctx, all_plugins())
+    step_executions = executor.run(wf, wf_ctx, BUILTINS)
 
     assert step_executions == [
         {
@@ -72,7 +72,7 @@ steps:
 """)
     )
 
-    step_executions = executor.run(wf, wf_ctx, all_plugins())
+    step_executions = executor.run(wf, wf_ctx, BUILTINS)
 
     assert [(s["step_id"], s["depends_on"]) for s in step_executions] == [
         ("read", []),
@@ -97,7 +97,7 @@ steps:
 """)
     )
 
-    step_executions = executor.run(wf, wf_ctx, all_plugins())
+    step_executions = executor.run(wf, wf_ctx, BUILTINS)
 
     assert step_executions == [
         {
@@ -135,7 +135,7 @@ steps:
     )
 
     try:
-        executor.run(wf, wf_ctx, all_plugins())
+        executor.run(wf, wf_ctx, BUILTINS)
         assert False, "expected the second step to raise"
     except Exception as e:
         recorded = e.step_executions  # type: ignore[attr-defined]
@@ -219,7 +219,7 @@ steps:
     assert failed.step_executions[0]["step_id"] == "load-the-attachment"
 
 
-def test_failure_counts_by_plugin_aggregates_across_jobs(
+def test_failure_counts_by_step_aggregates_across_jobs(
     ctx, make_collection, make_schema, make_record
 ):
     """The step_executions table (CIVEX-170) exists so questions like "which
@@ -259,4 +259,4 @@ steps:
 
     drain_jobs(ctx)
 
-    assert ctx.job_svc.failure_counts_by_plugin() == {"civex.table@1": 2}
+    assert ctx.job_svc.failure_counts_by_step() == {"civex.table@1": 2}

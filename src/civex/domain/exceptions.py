@@ -6,12 +6,8 @@ from typing import Any
 class CivexError(Exception):
     """Base for all domain errors — catch this to handle any civex failure.
 
-    `kind`/`retryable` are the same two fields the out-of-process wire
-    protocol carries (civex_plugin_sdk.errors), declared here too so a step
-    that failed in-process and one that failed in a subprocess produce an
-    identical envelope on the job — the whole point of CIVEX-143 being that
-    nothing downstream should be able to tell which tier a failure came
-    from.
+    `kind`/`retryable` are what a job's error envelope carries, so a step that
+    failed in-process and one that failed in a program produce the same shape.
 
     `retryable` means: could running this again, unchanged, plausibly
     succeed? It defaults to False, and stays False for anything that's a
@@ -132,7 +128,7 @@ class DuplicateRecordError(ValidationError):
 
 
 class WorkflowValidationError(ValidationError):
-    """A workflow's steps violate their plugins' declared contracts.
+    """A workflow's steps violate their steps' declared contracts.
 
     Carries `errors` -- a list of `{"step": str | None, "message": str}` --
     alongside the flattened message every `ValidationError` has, so a caller
@@ -219,17 +215,14 @@ class AllVolumesFull(CivexError):
     kind = "all_volumes_full"
 
 
-class PluginExecutionError(CivexError):
-    """Raised when a subprocess/container-tier plugin run fails: a non-zero
-    exit, a malformed wire-protocol frame, or the plugin sending a top-level
-    `error` frame back for its `run` request.
+class StepExecutionError(CivexError):
+    """Raised when a step fails to run: a `run:` command exiting non-zero, a
+    built-in raising, a step running out of time or going past its limits.
 
-    When the failure came from the plugin's own error frame, `kind` and
-    `retryable` are whatever the plugin declared -- passed straight through
-    rather than re-classified, since the plugin is the only thing that knows
-    whether its failure was transient."""
+    `kind` and `retryable` are what the failure declared, passed straight
+    through rather than re-classified."""
 
-    kind = "plugin_error"
+    kind = "step_error"
 
     def __init__(
         self,
@@ -244,53 +237,39 @@ class PluginExecutionError(CivexError):
             self.retryable = retryable
 
 
-class PluginTimeoutError(PluginExecutionError):
-    """Raised when a plugin run exceeds its wall-clock timeout and the host
-    had to kill the subprocess's process group."""
+class StepTimeoutError(StepExecutionError):
+    """Raised when a step run exceeds its wall-clock timeout and the host
+    had to kill its process group."""
 
-    # The one plugin failure that is genuinely about the world rather than
+    # The one step failure that is genuinely about the world rather than
     # the code: a run that blew its budget on a slow filesystem or a
     # contended machine can succeed on the next attempt.
     kind = "timeout"
     retryable = True
 
 
-class CapabilityDeniedError(PluginExecutionError):
-    """Raised host-side when a subprocess/container-tier plugin issues an
-    rpc_call for a method/tool it didn't declare in its `describe`
-    capabilities list."""
+class CapabilityDeniedError(StepExecutionError):
+    """Raised when a step asks for something its `needs.capabilities` does not
+    list."""
 
     kind = "capability_denied"
 
     def __init__(self, method: str, action: str | None = None) -> None:
         self.method = method
         self.action = action
-        fix = f": add '{action}' (or '{method}') to its capabilities" if action else ""
-        super().__init__(f"plugin is not declared to use capability '{method}'{fix}")
+        fix = (
+            f": add '{action}' (or '{method}') to needs.capabilities" if action else ""
+        )
+        super().__init__(f"step is not declared to use capability '{method}'{fix}")
 
 
-class PluginContractError(CivexError):
-    """Raised when a step's outputs violate the one contract every tier is
-    held to: they must be JSON-serializable, so a workflow behaves the same
-    regardless of which tier a step happens to run on.
+class StepContractError(CivexError):
+    """Raised when a step's answer or outputs break the step contract: a `run:`
+    step's answer is not what `parse_response` accepts, or a step's outputs are
+    not JSON-serializable (caught at the step that produced them, not later and
+    further away when the job record is written)."""
 
-    Declared `table`/`bytes` IOSpec values are converted for the author
-    automatically (civex_plugin_sdk.io_convert, wired into both
-    civex_plugin_sdk.serve._handle_run, which runs every tier's plugins),
-    so this only fires for a BUILTIN plugin returning some *other*
-    non-serializable value -- caught at the step that produced it rather than
-    later and further away, when a downstream subprocess step tried to send it
-    in a RunRequest or the job record was written.
-    """
-
-    kind = "plugin_contract_error"
-
-
-class ContainerBuildError(CivexError):
-    """Raised when `docker build` fails for a Tier 2 (container) plugin's
-    Dockerfile + source directory (CIVEX-148)."""
-
-    kind = "container_build_error"
+    kind = "step_contract_error"
 
 
 class CoercionError(ValidationError):

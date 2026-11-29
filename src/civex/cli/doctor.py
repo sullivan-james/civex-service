@@ -7,7 +7,7 @@ import typer
 from civex.cli.utils import cli_load_config
 from civex.config import find_project_root
 from civex.console import console
-from civex.install_check import remove_stale_environments, run_install_checks
+from civex.install_check import run_install_checks
 from civex.project import Project
 from civex.services import health_service
 
@@ -19,11 +19,6 @@ _MARK = {
 
 
 def doctor(
-    fix: bool = typer.Option(
-        False,
-        "--fix",
-        help="Remove cached plugin environments whose Python is gone.",
-    ),
     repair: bool = typer.Option(
         False,
         "--repair",
@@ -33,7 +28,7 @@ def doctor(
     """Check this civex install and, inside a project, its data.
 
     The install checks look for another copy of civex shadowing this one on
-    PATH, for uv, and for a working Python for custom plugins. The project
+    PATH. The project
     checks look for integrity issues: dangling reference/reference_list values
     left over from before deletes checked for referrers, and live records that
     sit under a deleted record (out of sight; `civex record restore-above`
@@ -43,22 +38,9 @@ def doctor(
     a bucket but files are still recorded on drives, out of reach. The same
     checks are on the Health page of the app.
 
-    With --fix, deletes cached plugin environments that point at a Python that
-    no longer exists (uv rebuilds them the next time the plugin runs).
-
     With --repair, backs the database up (into _civex/backups) and adds the
     tables and columns it lacks, then checks again. Safe to run twice.
     """
-    if fix:
-        removed = remove_stale_environments()
-        if removed:
-            console.print(
-                f"Removed {len(removed)} out-of-date plugin environment(s); "
-                "they are rebuilt the next time their plugin runs."
-            )
-        else:
-            console.print("[dim]No out-of-date plugin environments to remove.[/dim]")
-
     in_project = find_project_root() is not None
     if repair:
         if not in_project:

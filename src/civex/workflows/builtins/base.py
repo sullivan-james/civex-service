@@ -15,6 +15,34 @@ from pydantic import BaseModel
 from civex.workflows.workflow_context import WorkflowContext
 
 
+#: The vocabulary for `IOSpec.type`: coarse on purpose, naming the shape a
+#: workflow author needs to know when wiring one step into the next. Nothing
+#: validates a runtime value against it; contract checking matches names.
+#:
+#:     any      no constraint
+#:     string   text scalar
+#:     number   int or float
+#:     boolean  true/false
+#:     bytes    raw binary payload
+#:     table    tabular data (a pandas DataFrame in-process)
+#:     files    list of FileRef dicts ({sha256, filename, size})
+#:     records  list of record dicts
+#:     mapping  dict keyed by field/column name
+#:     list     list of anything not covered by files/records
+IO_TYPES = (
+    "any",
+    "string",
+    "number",
+    "boolean",
+    "bytes",
+    "table",
+    "files",
+    "records",
+    "mapping",
+    "list",
+)
+
+
 @dataclass(frozen=True)
 class IOSpec:
     """One declared input or output of a step: `type` is a name from
@@ -42,6 +70,10 @@ class BuiltinStep:
 
     class Config(BaseModel):
         pass
+
+    @property
+    def config_model(self) -> type[BaseModel]:
+        return self.Config
 
     def invoke(
         self, inputs: dict[str, Any], config: Any, ctx: WorkflowContext

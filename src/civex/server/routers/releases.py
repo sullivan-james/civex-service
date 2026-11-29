@@ -112,7 +112,7 @@ class ReleaseResponse(BaseModel):
     )
     bundle_size: int
     counts: dict[str, Any] = Field(
-        description="What it holds: schemas, collections, records, files, bytes, workflows, plugins."
+        description="What it holds: schemas, collections, records, files, bytes, workflows."
     )
     local_seq: int | None = Field(
         description="This copy's history position when it was made (None on a copy it was not made on)."
@@ -189,7 +189,6 @@ class ReleasePlanResponse(BaseModel):
         description="Where those files are: {volume (None: not here), files, bytes}."
     )
     workflows: int
-    plugins: int
     feed_seq: int | None = Field(description="The server's feed number now.")
     local_seq: int = Field(description="This copy's history position now.")
     unsent: int = Field(

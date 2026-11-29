@@ -3,7 +3,7 @@
 Each is plain code in this process, called as `invoke(inputs, config, ctx)`.
 `run_builtin` is the one place a call is wrapped: table/bytes inputs are read
 into their working form (a DataFrame, bytes), outputs are put in the JSON-safe
-form kept for later steps, and a failure is raised as a `PluginExecutionError`
+form kept for later steps, and a failure is raised as a `StepExecutionError`
 carrying the failure's kind.
 """
 
@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from civex.domain.exceptions import PluginExecutionError
+from civex.domain.exceptions import StepExecutionError
 from civex.workflows.builtins import files, save_records, set_fields, table
 from civex.workflows.builtins import value_from_filename
 from civex.workflows.builtins.base import BuiltinStep
@@ -46,11 +46,11 @@ def run_builtin(
             ins = convert_inputs(step.inputs, inputs, scratch_dir=run_dir)
             outputs = step.invoke(ins, config, ctx) or {}
             return convert_outputs(step.outputs, outputs, scratch_dir=run_dir)
-        except PluginExecutionError:
+        except StepExecutionError:
             raise
         except Exception as e:
             kind = getattr(e, "kind", None)
-            raise PluginExecutionError(
+            raise StepExecutionError(
                 str(e) or type(e).__name__,
                 kind=kind if isinstance(kind, str) else None,
                 retryable=getattr(e, "retryable", False) is True,

@@ -3,8 +3,6 @@ with no project folder can run the step; a device keeps running from files."""
 
 from __future__ import annotations
 
-import hashlib
-import sys
 from pathlib import Path
 
 import pytest
@@ -13,15 +11,14 @@ from civex.domain.library import SCRIPT, WORKFLOW, name_problem
 from civex.workflows.workflow_context import WorkflowContext
 from civex.testing.peers import connect, device
 from civex.workflows.definition import StepRun
-from civex.workflows.step_contract import build_request, script_of
+from civex.workflows.step_contract import build_request
 from civex.workflows.step_runner import LocalStepRunner, cache_key
 
 _WF = """\
 name: clean
 steps:
   - id: s
-    run:
-      script: steps/clean.py
+    run: python3 steps/clean/clean.py
 """
 
 _SCRIPT = "print('hi')\n"
@@ -49,69 +46,11 @@ def test_script_paths_are_checked_like_a_publish() -> None:
         assert name_problem(SCRIPT, bad), bad
 
 
-def test_the_request_carries_the_script_and_a_folderless_runner_runs_it(tmp_path, ctx):
-    wf_ctx = WorkflowContext(
-        record=None,
-        dataset=None,
-        _app_ctx=ctx,
-        script_overrides={
-            "steps/clean.py": "import json,sys\nprint(json.dumps({'contract':1,'set':{}}))\n"
-        },
-    )
-    spec = StepRun(script="steps/clean.py")
-    sent = script_of(wf_ctx, spec)
-    assert sent and sent["sha256"] == hashlib.sha256(sent["text"].encode()).hexdigest()
-    request = build_request(
-        wf_ctx, [], tmp_path, workflow="w", step="s", params={}, inputs={}, script=sent
-    )
-    assert request["script"] == sent and request["contract"] == 1
-    assert request["context"]["cache_scope"] is None
-
-    runner = LocalStepRunner(None, script_argv=lambda p: [sys.executable, str(p)])
-    answer = runner.run(spec, request, tmp_path, 30)
-    assert answer["set"] == {}
-    # damaged on the way: refused
-    request["script"] = {**sent, "text": "print(1)\n"}
-    with pytest.raises(Exception, match="damaged"):
-        runner.run(spec, request, tmp_path, 30)
-    # and with neither a file nor the text, it says so
-    del request["script"]
-    with pytest.raises(Exception, match="none was published"):
-        runner.run(spec, request, tmp_path, 30)
-
-
-def test_the_request_text_wins_over_a_local_file_and_without_it_the_file_runs(
-    tmp_path, ctx
-):
-    _write_script(
-        ctx, "import json\nprint(json.dumps({'contract':1,'set':{'local':{}}}))\n"
-    )
-    spec = StepRun(script="steps/clean.py")
-    runner = LocalStepRunner(
-        ctx.config.civex_dir, script_argv=lambda p: [sys.executable, str(p)]
-    )
-    text = "import json\nprint(json.dumps({'contract':1,'set':{'sent':{}}}))\n"
-    request = {
-        "contract": 1,
-        "records": [],
-        "context": {"out": "out"},
-        "script": {
-            "path": "steps/clean.py",
-            "sha256": hashlib.sha256(text.encode()).hexdigest(),
-            "text": text,
-        },
-    }
-    # an unsaved edit (what the request carries) is what runs
-    assert runner.run(spec, request, tmp_path, 30)["set"] == {"sent": {}}
-    del request["script"]
-    assert runner.run(spec, request, tmp_path, 30)["set"] == {"local": {}}
-
-
 def test_the_request_scope_wins_and_no_scope_on_a_host_keeps_no_cache(
     tmp_path: Path,
 ) -> None:
     spec = StepRun.model_validate(
-        {"image": "img:1", "cache": {"dirs": ["/c"], "key": []}}
+        {"command": "true", "image": "img:1", "cache": {"dirs": ["/c"], "key": []}}
     )
     a = cache_key(spec, tmp_path, "project-a")
     assert a == cache_key(spec, tmp_path / "other", "project-a")

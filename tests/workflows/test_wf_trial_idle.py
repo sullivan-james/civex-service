@@ -17,7 +17,7 @@ runs_on: server
 record_schema: doc
 steps:
   - id: s
-    run: {image: img:1}
+    run: {command: ls, image: img:1}
 """
 _WRITES_FIRST = """
 name: w
@@ -31,7 +31,7 @@ steps:
     plugin: civex.set_fields@1
     config: {fields: {title: changed}}
   - id: s
-    run: {image: img:1}
+    run: {command: ls, image: img:1}
 """
 
 

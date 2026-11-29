@@ -12,8 +12,8 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel
 
-from civex.workflows.workflow_context import PluginTier, StepResult
-from civex.plugins.registry import PluginRegistration
+from civex.domain.exceptions import StepExecutionError
+from civex.workflows.builtins.base import BuiltinStep
 from civex.workflows import executor
 from civex.workflows.conditions import SKIPPED
 from civex.workflows.definition import StepDef, WorkflowDef
@@ -32,61 +32,27 @@ class _FakeCtx:
         self.committed = True
 
 
-def _recording_registration(seen_timeouts: list[float]) -> PluginRegistration:
-    def invoke(inputs, config, ctx, timeout) -> StepResult:
-        seen_timeouts.append(timeout)
-        return StepResult(outputs={"ok": True})
+class _Fake(BuiltinStep):
+    """A step that calls `on_invoke(inputs)` and answers its result."""
 
-    return PluginRegistration(
-        id="civex.test_plugin",
-        name="Test",
-        category="general",
-        tier=PluginTier.SUBPROCESS,
-        capabilities=[],
-        description="",
-        inputs=None,
-        outputs=None,
-        config_model=_EmptyConfig,
-        module_name="test",
-        invoke=invoke,
-    )
+    name = "Test"
+    category = "general"
+    Config = _EmptyConfig
+
+    def __init__(self, id: str, on_invoke) -> None:
+        self.id = id
+        self._on_invoke = on_invoke
+
+    def invoke(self, inputs, config, ctx):
+        return self._on_invoke(inputs)
 
 
-def test_step_uses_default_timeout_seconds_when_not_overridden() -> None:
-    seen: list[float] = []
-    wf = WorkflowDef(
-        name="wf",
-        steps=[StepDef(id="s1", plugin="civex.test_plugin")],
-    )
-    executor.run(
-        wf,
-        _FakeCtx(),
-        {"civex.test_plugin": _recording_registration(seen)},
-        default_timeout_seconds=45.0,
-    )
-    assert seen == [45.0]
+def _recording_registration(seen: list) -> _Fake:
+    def on_invoke(inputs):
+        seen.append(True)
+        return {"ok": True}
 
-
-def test_step_timeout_overrides_default() -> None:
-    seen: list[float] = []
-    wf = WorkflowDef(
-        name="wf",
-        steps=[StepDef(id="s1", plugin="civex.test_plugin", timeout=5)],
-    )
-    executor.run(
-        wf,
-        _FakeCtx(),
-        {"civex.test_plugin": _recording_registration(seen)},
-        default_timeout_seconds=45.0,
-    )
-    assert seen == [5]
-
-
-def test_default_timeout_seconds_falls_back_to_sixty() -> None:
-    seen: list[float] = []
-    wf = WorkflowDef(name="wf", steps=[StepDef(id="s1", plugin="civex.test_plugin")])
-    executor.run(wf, _FakeCtx(), {"civex.test_plugin": _recording_registration(seen)})
-    assert seen == [60.0]
+    return _Fake("civex.test_plugin", on_invoke)
 
 
 def test_step_with_falsy_if_is_not_invoked() -> None:
@@ -106,32 +72,20 @@ def test_step_with_truthy_if_is_invoked() -> None:
         steps=[StepDef(id="s1", plugin="civex.test_plugin", **{"if": "1 == 1"})],
     )
     executor.run(wf, _FakeCtx(), {"civex.test_plugin": _recording_registration(seen)})
-    assert seen == [60.0]
+    assert seen == [True]
 
 
 def test_downstream_step_sees_skipped_marker_for_a_skipped_step() -> None:
     seen: list[float] = []
     captured: dict = {}
 
-    def invoke_capturing(inputs, config, ctx, timeout) -> StepResult:
+    def invoke_capturing(inputs):
         captured.update(inputs)
-        return StepResult(outputs={})
+        return {}
 
     registrations = {
         "civex.test_plugin": _recording_registration(seen),
-        "civex.test_capture": PluginRegistration(
-            id="civex.test_capture",
-            name="Capture",
-            category="general",
-            tier=PluginTier.SUBPROCESS,
-            capabilities=[],
-            description="",
-            inputs=None,
-            outputs=None,
-            config_model=_EmptyConfig,
-            module_name="test",
-            invoke=invoke_capturing,
-        ),
+        "civex.test_capture": _Fake("civex.test_capture", invoke_capturing),
     }
     wf = WorkflowDef(
         name="wf",
@@ -243,13 +197,12 @@ def test_a_run_says_which_step_it_is_on_and_forgets_it_when_done() -> None:
     ctx.job_id = "job-1"  # type: ignore[attr-defined]
     seen: list = []
 
-    def invoke(inputs, config, c, timeout) -> StepResult:
+    def invoke(inputs):
         RUNS.report("job-1", 2, 5, "halfway")
         seen.extend(RUNS.of(["job-1"]))
-        return StepResult(outputs={})
+        return {}
 
-    registration = _recording_registration([])
-    registration.invoke = invoke
+    registration = _Fake("civex.test_plugin", invoke)
     wf = WorkflowDef(name="wf", steps=[StepDef(id="s1", plugin="civex.test_plugin")])
     executor.run(wf, ctx, {"civex.test_plugin": registration})
 
@@ -265,40 +218,11 @@ def test_a_failed_run_is_forgotten_too() -> None:
     ctx = _FakeCtx()
     ctx.job_id = "job-2"  # type: ignore[attr-defined]
 
-    def invoke(inputs, config, c, timeout) -> StepResult:
+    def invoke(inputs):
         raise RuntimeError("boom")
 
-    registration = _recording_registration([])
-    registration.invoke = invoke
+    registration = _Fake("civex.test_plugin", invoke)
     wf = WorkflowDef(name="wf", steps=[StepDef(id="s1", plugin="civex.test_plugin")])
-    with pytest.raises(RuntimeError):
+    with pytest.raises(StepExecutionError, match="boom"):
         executor.run(wf, ctx, {"civex.test_plugin": registration})
     assert RUNS.of(["job-2"]) == []
-
-
-def test_run_time_budget_caps_each_step_and_stops_the_run() -> None:
-    from civex.domain.exceptions import PluginTimeoutError
-
-    seen: list[float] = []
-    wf = WorkflowDef(
-        name="wf",
-        needs={"resources": {"timeout": 5}},
-        steps=[StepDef(id="s1", plugin="civex.test_plugin", timeout=100)],
-    )
-    plugins = {"civex.test_plugin": _recording_registration(seen)}
-    executor.run(wf, _FakeCtx(), plugins)  # type: ignore[arg-type]
-    assert 0 < seen[0] <= 5
-
-    # Nothing left of the budget before the step: it never starts.
-    wf.needs.resources.timeout = 1
-    ctx = _FakeCtx()
-    import time
-
-    real = time.perf_counter
-    ticks = iter([0.0] + [10.0] * 20)
-    executor.time.perf_counter = lambda: next(ticks)  # type: ignore[attr-defined]
-    try:
-        with pytest.raises(PluginTimeoutError):
-            executor.run(wf, ctx, plugins)  # type: ignore[arg-type]
-    finally:
-        executor.time.perf_counter = real  # type: ignore[attr-defined]

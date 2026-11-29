@@ -3,16 +3,13 @@
 The files under `_civex/steps/<workflow>/` (helpers, scripts, `requirements.txt`,
 config) are the workflow's workspace: before a step runs they are placed in its
 working directory (`$CIVEX_WORKSPACE`, the step's cwd), with the
-`steps/<workflow>/` prefix taken off, as a tree the step may read and write. A
-script a step names outside that folder (`steps/clean.py`, shared by several
-workflows) is not part of the workspace; it is placed at its own path under it.
+`steps/<workflow>/` prefix taken off, as a tree the step may read and write.
 
 This module is the manifest: what is checked out, as the request carries it.
 Whoever runs the step (`StepRunner`) writes the files; civex decides which
 files and where.
 
-The request's `workspace` is `{"files": [{path, sha256, text}], "script":
-<path of the step's own script in the workspace, or null>}`. Text files only
+The request's `workspace` is `{"files": [{path, sha256, text}]}`. Text files only
 (the library holds text).
 """
 
@@ -23,7 +20,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from civex.domain.exceptions import PluginContractError
+from civex.domain.exceptions import StepContractError
 from civex.domain.library import (
     MAX_WORKFLOW_BYTES,
     MAX_WORKFLOW_FILES,
@@ -43,22 +40,20 @@ def placed_path(workflow: str | None, path: str) -> str:
     return path
 
 
-def manifest(
-    workflow: str | None, files: Mapping[str, str], script: str | None = None
-) -> dict[str, Any]:
+def manifest(workflow: str | None, files: Mapping[str, str]) -> dict[str, Any]:
     """The request's `workspace` for a step: `files` ({path under `_civex/`:
     text}, those of the workflow's folder) as `{path, sha256, text}` sorted by
-    path, and `script` (the step's own script path, if any) as it is placed."""
+    path."""
     prefix = workflow_folder(workflow) if workflow else None
     own = {p: t for p, t in files.items() if prefix and p.startswith(prefix)}
     if len(own) > MAX_WORKFLOW_FILES:
-        raise PluginContractError(
+        raise StepContractError(
             f"the workflow's folder holds {len(own)} files: the most is "
             f"{MAX_WORKFLOW_FILES}"
         )
     size = sum(len(t.encode("utf-8")) for t in own.values())
     if size > MAX_WORKFLOW_BYTES:
-        raise PluginContractError(
+        raise StepContractError(
             f"the workflow's files are {size // 1024} KB: the most is "
             f"{MAX_WORKFLOW_BYTES // 1024} KB"
         )
@@ -70,10 +65,7 @@ def manifest(
         }
         for p, t in sorted(own.items())
     ]
-    return {
-        "files": listed,
-        "script": placed_path(workflow, script) if script else None,
-    }
+    return {"files": listed}
 
 
 def read_folder(civex_dir: Path, workflow: str) -> dict[str, str]:
@@ -130,9 +122,9 @@ def write_files(manifest_doc: dict[str, Any], into: Path) -> None:
             or not isinstance(text, str)
             or not safe_relative(rel)
         ):
-            raise PluginContractError(f"workspace file '{rel}' is malformed")
+            raise StepContractError(f"workspace file '{rel}' is malformed")
         if hashlib.sha256(text.encode("utf-8")).hexdigest() != entry.get("sha256"):
-            raise PluginContractError(
+            raise StepContractError(
                 f"workspace file '{rel}' arrived damaged (its hash doesn't match)"
             )
         target = into.joinpath(*rel.split("/"))
@@ -140,10 +132,10 @@ def write_files(manifest_doc: dict[str, Any], into: Path) -> None:
         for part in rel.split("/")[:-1]:
             cur = cur / part
             if cur.is_symlink():
-                raise PluginContractError(f"workspace path '{rel}' goes through a link")
+                raise StepContractError(f"workspace path '{rel}' goes through a link")
             cur.mkdir(exist_ok=True)
         if target.is_symlink():
-            raise PluginContractError(f"workspace file '{rel}' is a link")
+            raise StepContractError(f"workspace file '{rel}' is a link")
         fd = os.open(
             target,
             os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,

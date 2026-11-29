@@ -215,15 +215,15 @@ def worker_logs(
 
 @app.command("stats")
 def worker_stats() -> None:
-    """Show failed step-execution counts by plugin, across all jobs."""
+    """Show failed step-execution counts by step, across all jobs."""
     ctx = get_ctx()
-    counts = ctx.job_svc.failure_counts_by_plugin()
+    counts = ctx.job_svc.failure_counts_by_step()
 
     if not counts:
         console.print("[info]No failed steps recorded.[/info]")
         return
 
-    table = Table("Plugin", "Failures")
+    table = Table("Step", "Failures")
     for plugin, count in counts.items():
         table.add_row(plugin, str(count))
     console.print(table)

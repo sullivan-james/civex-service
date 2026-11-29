@@ -41,9 +41,7 @@ export default function ApprovalBar({
   }
 
   const summary = isSaveTool
-    ? entry.name === 'save_workflow'
-      ? 'Save this workflow?'
-      : 'Save this plugin?'
+    ? 'Save this workflow?'
     : ((parsed?.summary as string) ?? 'Apply this change?')
   const approveLabel = destructive ? 'Delete' : isSaveTool ? 'Save' : 'Approve'
 
@@ -69,9 +67,7 @@ export default function ApprovalBar({
             <Input
               value={stem}
               onChange={(e) => setStem(e.target.value)}
-              placeholder={
-                entry.name === 'save_workflow' ? 'filename-stem' : 'plugin_name'
-              }
+              placeholder="filename-stem"
               size="sm"
             />
           </Field>

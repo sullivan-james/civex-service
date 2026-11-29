@@ -102,7 +102,7 @@ export interface Authority {
   /** Devices asking to join, waiting for a person to approve. */
   logins?: SyncLogin[]
   /** What devices allowed to publish may share: off, workflows, or all
-   * (plugins too, which are code). */
+   * (a workflow's own files too, which are code). */
   library: LibraryMode
 }
 
@@ -114,7 +114,7 @@ export interface LibraryVersion {
   sha256: string
   published_by: string | null
   published_at: string | null
-  /** A workflow: the plugin versions it was published with. */
+  /** A workflow: the versions of its own files it was published with. */
   pins: Record<string, number>
 }
 
@@ -122,10 +122,10 @@ export interface LibraryVersion {
  * it, an earlier version from the library, or changed here. */
 export type LibraryHere = 'absent' | 'same' | 'older' | 'different'
 
-/** A workflow or plugin shared through the authority's library: one version
+/** A workflow shared through the authority's library: one version
  * (the newest, in a list), with its history. */
 export interface LibraryItem {
-  kind: 'workflow' | 'plugin'
+  kind: 'workflow'
   name: string
   filename: string
   sha256: string
@@ -134,11 +134,7 @@ export interface LibraryItem {
   /** A workflow's own name. */
   title: string | null
   description: string | null
-  /** A plugin: the plugin id it registers as. */
-  provides: string | null
-  /** A workflow: the plugins its steps use. */
-  needs: string[]
-  /** A workflow: the plugin versions it was published with. */
+  /** A workflow: the versions of its own files it was published with. */
   pins: Record<string, number>
   /** A workflow: what starts it by itself. */
   triggers: string[]
@@ -149,8 +145,6 @@ export interface LibraryItem {
   here: LibraryHere | null
   /** The library version this computer has, if any. */
   local_version: number | null
-  /** Plugins it needs that are neither here nor in the library. */
-  missing: string[]
   content: string | null
 }
 
@@ -164,16 +158,11 @@ export interface InstallPlan {
   /** Why it can't be installed as asked. */
   blocked: string[]
   warnings: string[]
-  /** What the new plugin versions would break among the workflows here. */
-  breaks: string[]
-  /** It writes a plugin: code this computer will run. */
-  runs_code: boolean
 }
 
 export interface PublishResult {
   items: LibraryItem[]
-  /** Shared workflows still on an older version of a plugin that the new
-   * version would break. */
+  /** What to know about what was stored. */
   warnings: string[]
 }
 
@@ -409,7 +398,7 @@ export const remoteApi = {
     api.get<LibraryItem>(
       `/remote/library/${kind}/${encodeURIComponent(name)}${version ? `?version=${version}` : ''}`,
     ),
-  publish: (body: { kind: string; name: string; with_plugins: boolean }) =>
+  publish: (body: { kind: string; name: string }) =>
     api.post<PublishResult>('/remote/library/publish', body),
   installPlan: (kind: string, name: string, options: InstallOptions) => {
     const p = new URLSearchParams({
@@ -428,7 +417,6 @@ export const remoteApi = {
         version: options.version ?? null,
         replace: !!options.replace,
         force: !!options.force,
-        with_plugins: true,
       },
     ),
   unpublish: (

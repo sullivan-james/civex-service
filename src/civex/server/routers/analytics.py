@@ -16,8 +16,8 @@ from civex.server.models import (
     JobDurationStatsResponse,
     JobStatusCountsResponse,
     JobStatusPointResponse,
-    PluginFailureCountsResponse,
-    PluginFailurePointResponse,
+    StepFailureCountsResponse,
+    StepFailurePointResponse,
     RecordCountResponse,
     RecordCountsResponse,
     RecordGrowthPointResponse,
@@ -159,21 +159,21 @@ def job_duration_stats(
 
 
 @router.get(
-    "/jobs/failures-by-plugin",
-    response_model=PluginFailureCountsResponse,
+    "/jobs/failures-by-step",
+    response_model=StepFailureCountsResponse,
     dependencies=[reads_whole_project()],
 )
-def plugin_failure_counts(
+def step_failure_counts(
     filters: AnalyticsFilters = Depends(analytics_filters),
     ctx: AppContext = Depends(get_ctx),
 ):
     """Failed step-execution counts over time, broken out by plugin --
     generalizes the aggregate `civex worker stats` uses with a date range
     and bucket size. Applies `start`, `end`, `bucket`, `plugin_id`."""
-    items = ctx.analytics_svc.plugin_failure_counts(filters)
-    return PluginFailureCountsResponse(
+    items = ctx.analytics_svc.step_failure_counts(filters)
+    return StepFailureCountsResponse(
         bucket=filters.bucket,
-        items=[PluginFailurePointResponse.from_dto(i) for i in items],
+        items=[StepFailurePointResponse.from_dto(i) for i in items],
     )
 
 

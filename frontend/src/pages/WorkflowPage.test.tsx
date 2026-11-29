@@ -80,7 +80,7 @@ beforeEach(() => {
         ])
       if (url.pathname === '/api/remote/library/workflow/from-elsewhere')
         return json(shared('from-elsewhere'))
-      if (url.pathname === '/api/plugins') return json([])
+      if (url.pathname === '/api/steps') return json([])
       return json({})
     }),
   )

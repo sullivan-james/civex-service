@@ -163,7 +163,7 @@ steps:
       value: extract.value             # the extract step's output
 ```
 
-The plugin reads names with the same tokens as the field rule, in two steps:
+The step reads names with the same tokens as the field rule, in two steps:
 `pattern` captures the part of the name, `date_format` reads it. See
 [Value from the file name](../reference/plugins/value_from_filename.md) for every
 option. A workflow runs *after* the record is saved, so it can't fill a required
@@ -181,7 +181,7 @@ fails that record's run, with the reason:
 
 ```text
   → workflow 'read-sample-time' (trigger: manual)
-    ✗  plugin_error: Pattern '(\d{8}[-_]\d{6})' did not match filename 'sample1.csv'
+    ✗  step_error: Pattern '(\d{8}[-_]\d{6})' did not match filename 'sample1.csv'
 ```
 
 From a terminal:

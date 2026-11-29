@@ -44,11 +44,6 @@ const ExportEditorPage = lazy(() => import('./pages/ExportEditorPage'))
 const JobDetailPage = lazy(() => import('./pages/JobDetailPage'))
 const TerminalPage = lazy(() => import('./pages/TerminalPage'))
 const AiPage = lazy(() => import('./pages/AiPage'))
-const PluginsPage = lazy(() => import('./pages/PluginsPage'))
-const PluginEditorPage = lazy(() => import('./pages/PluginEditorPage'))
-const ContainerPluginEditorPage = lazy(
-  () => import('./pages/ContainerPluginEditorPage'),
-)
 const VolumePage = lazy(
   () => import('./components/settings/storage/VolumePage'),
 )
@@ -214,38 +209,6 @@ export default function App() {
               element={
                 <Gated feature="ai">
                   <AiPage />
-                </Gated>
-              }
-            />
-            <Route
-              path="/plugins"
-              element={
-                <Gated feature="plugin_editor">
-                  <PluginsPage />
-                </Gated>
-              }
-            />
-            <Route
-              path="/plugins/new"
-              element={
-                <Gated feature="plugin_editor">
-                  <PluginEditorPage isNew />
-                </Gated>
-              }
-            />
-            <Route
-              path="/plugins/:stem/edit"
-              element={
-                <Gated feature="plugin_editor">
-                  <PluginEditorPage />
-                </Gated>
-              }
-            />
-            <Route
-              path="/plugins/container/:name/edit"
-              element={
-                <Gated feature="plugin_editor">
-                  <ContainerPluginEditorPage />
                 </Gated>
               }
             />

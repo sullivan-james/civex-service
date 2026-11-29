@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from civex.domain.exceptions import PluginExecutionError
+from civex.domain.exceptions import StepExecutionError
 from civex.workflows import step_cli
 from civex.workflows.definition import _PLACEHOLDER, MAX_CHILDREN
 
@@ -117,7 +117,7 @@ def resolve_lookups(
                 if lk.missing == "skip":
                     skipped[rid] = message
                     continue
-                raise PluginExecutionError(
+                raise StepExecutionError(
                     f"record {rid[:8]}: {message}", kind="lookup_missing"
                 )
             paths[rid][name] = found
@@ -136,7 +136,7 @@ def _schema_for(ctx: WorkflowContext, lk: Lookup, fields: list[str]) -> str:
         if need <= {f.name for f in ctx.schema_fields(s.name)}
     ]
     if len(fits) != 1:
-        raise PluginExecutionError(
+        raise StepExecutionError(
             f"say which kind of record to look up in {lk.from_} (`schema:`): "
             + (
                 f"{', '.join(fits)} all fit"
@@ -171,7 +171,7 @@ def _fetch(
     if not found:
         return None
     if len(found) > 1:
-        raise PluginExecutionError(
+        raise StepExecutionError(
             f"more than one {lk.from_} record where "
             + " and ".join(f"{k} = {v}" for k, v in where.items())
             + ": a lookup must match exactly one",
@@ -213,7 +213,7 @@ def stage_children(
             names = {f.name for f in ctx.schema_fields(schema)}
             missing = sorted({*cs.where, *cs.files} - names)
             if missing:
-                raise PluginExecutionError(
+                raise StepExecutionError(
                     f"children '{schema}': no field {', '.join(missing)}",
                     kind="children_field",
                 )
@@ -227,7 +227,7 @@ def stage_children(
                     for child in page:
                         found += 1
                         if found > cs.limit or len(ids) >= MAX_CHILDREN:
-                            raise PluginExecutionError(
+                            raise StepExecutionError(
                                 f"more than {min(cs.limit, MAX_CHILDREN)} "
                                 f"'{schema}' children in this run: narrow "
                                 "them with `where` (the most is "
@@ -259,7 +259,7 @@ def stage_children(
                             ctx.copy_file(ref["sha256"], dest)
                             used += dest.stat().st_size
                             if budget_bytes is not None and used > budget_bytes:
-                                raise PluginExecutionError(
+                                raise StepExecutionError(
                                     "the children's files are over the step's scratch "
                                     "space (`needs.resources.scratch`)",
                                     kind="scratch_exceeded",

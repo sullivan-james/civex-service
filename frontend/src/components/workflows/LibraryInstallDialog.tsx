@@ -9,7 +9,6 @@ import { errorMessage } from '../../lib/errors'
 import {
   Button,
   CheckRow,
-  Disclosure,
   Modal,
   ModalBody,
   ModalFooter,
@@ -41,8 +40,7 @@ export function LibraryInstallDialog({
   onClose: () => void
 }) {
   const [replace, setReplace] = useState(false)
-  const [force, setForce] = useState(false)
-  const [trusted, setTrusted] = useState(false)
+  const force = false
   const options = { version, replace, force }
   const { data: plan, error } = useInstallPlan({ kind, name }, options)
   const { install } = useLibraryActions()
@@ -84,11 +82,6 @@ export function LibraryInstallDialog({
                       </span>
                     </span>
                   </div>
-                  {s.item.kind === 'plugin' && s.here !== 'same' && (
-                    <Disclosure summary="Read the code">
-                      <PluginCode name={s.item.name} version={s.item.version} />
-                    </Disclosure>
-                  )}
                 </li>
               ))}
             </ul>
@@ -98,22 +91,6 @@ export function LibraryInstallDialog({
                   <li key={w}>{w}</li>
                 ))}
               </ul>
-            )}
-            {plan.breaks.length > 0 && (
-              <div className="space-y-2 rounded-md border border-danger-subtle-border bg-danger-subtle p-3 text-danger">
-                <p>It would break these workflows here:</p>
-                <ul className="list-disc space-y-1 pl-5">
-                  {plan.breaks.map((b) => (
-                    <li key={b}>{b}</li>
-                  ))}
-                </ul>
-                <CheckRow
-                  compact
-                  title="Install anyway: they won't run until they're fixed"
-                  checked={force}
-                  onChange={setForce}
-                />
-              </div>
             )}
             {plan.blocked.length > 0 && (
               <ul role="alert" className="space-y-1 text-danger">
@@ -129,20 +106,6 @@ export function LibraryInstallDialog({
                 checked={replace}
                 onChange={setReplace}
               />
-            )}
-            {plan.runs_code && (
-              <div className="space-y-2 rounded-md border border-danger-subtle-border bg-danger-subtle p-3 text-danger">
-                <p>
-                  This installs plugin code. It will run on this computer with
-                  your permissions, whenever a workflow uses it.
-                </p>
-                <CheckRow
-                  compact
-                  title="I've read it and trust whoever published it"
-                  checked={trusted}
-                  onChange={setTrusted}
-                />
-              </div>
             )}
             {done && (
               <p role="status" className="text-success">
@@ -166,7 +129,6 @@ export function LibraryInstallDialog({
               !plan ||
               plan.blocked.length > 0 ||
               plan.steps.every((s) => s.here === 'same') ||
-              (plan.runs_code && !trusted) ||
               install.isPending
             }
             onClick={() =>
@@ -181,16 +143,5 @@ export function LibraryInstallDialog({
         )}
       </ModalFooter>
     </Modal>
-  )
-}
-
-function PluginCode({ name, version }: { name: string; version: number }) {
-  const { data, error } = useLibraryItem('plugin', name, version)
-  if (error) return <p className="text-danger">{errorMessage(error)}</p>
-  if (!data) return <p className="text-fg-muted">Loading…</p>
-  return (
-    <pre className="mt-2 max-h-80 overflow-auto rounded bg-canvas-inset p-2 font-mono text-xs">
-      {data.content}
-    </pre>
   )
 }

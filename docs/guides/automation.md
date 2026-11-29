@@ -23,7 +23,7 @@ The **Runs** page's **Run automation** button does the same as
 ```bash
 civex automation jobs --status failed     # pending|running|completed|failed|cancelled
 civex automation logs <job id>            # one run's log, and what started it
-civex automation stats                    # failures per plugin
+civex automation stats                    # failures per step
 ```
 
 ```text
@@ -84,7 +84,7 @@ civex automation delete --pending
   `config.toml` (`[automation] paused = true`), so it holds across restarts and
   for every terminal.
 - A running run stops **before its next step**. A step already running finishes
-  first, because a plugin can't be interrupted.
+  first, because a built-in step can't be interrupted.
 - Cancelling or deleting a run keeps whatever it already changed in records,
   which is in their history.
 

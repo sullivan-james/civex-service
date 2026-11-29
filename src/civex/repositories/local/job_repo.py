@@ -20,7 +20,7 @@ from civex.domain.filters import FilterCondition, FilterGroup, FilterNode
 from civex.repositories.local._dates import utc
 from civex.repositories.local._jobs import bulk_delete_jobs
 from civex.repositories.local._bucketing import day_bucket, rebucket
-from civex.repositories.protocols import JobStatusRow, PluginFailureRow
+from civex.repositories.protocols import JobStatusRow, StepFailureRow
 
 # schema_name isn't a column (CIVEX-171) -- every query needs the record's
 # schema loaded so _to_dto can resolve it via the join.
@@ -548,12 +548,12 @@ class LocalWorkflowJobRepository:
             .count()
         )
 
-    def failure_counts_by_plugin(
+    def failure_counts_by_step(
         self,
         start: datetime | None = None,
         end: datetime | None = None,
         bucket: str | None = None,
-    ) -> dict[str, int] | list[PluginFailureRow]:
+    ) -> dict[str, int] | list[StepFailureRow]:
         """Number of failed step executions per plugin -- the aggregate query
         the JSON blob made expensive (CIVEX-170): this is a GROUP BY on a
         plain column instead of a full scan parsing every job's JSON.

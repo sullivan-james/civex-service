@@ -16,7 +16,7 @@ from civex.context import AppContext
 from civex.domain.exceptions import NotAllowedError, NotFoundError, ValidationError
 from civex.domain.library import InstallPlan, LibraryItemDTO
 from civex.domain.sync import INVITE_HOURS, SyncError
-from civex.domain.features import PLUGIN_INSTALL, REMOTE_DIAL
+from civex.domain.features import REMOTE_DIAL
 from civex.domain.permissions import MANAGE_DEVICES
 from civex.server.deps import allows, get_ctx, requires
 from civex.services.sync_jobs import sync_jobs
@@ -808,7 +808,7 @@ class DeviceResponse(BaseModel):
     revoked: bool = Field(description="It can no longer sign in.")
     may_publish: bool = Field(
         default=False,
-        description="It may publish workflows (and plugins, if taken) to the library.",
+        description="It may publish workflows to the library.",
     )
 
 
@@ -848,7 +848,7 @@ class AuthorityResponse(BaseModel):
     library: str = Field(
         default="workflows",
         description="What devices allowed to publish may share through this "
-        "server's library: off, workflows, or all (plugins too, which are code).",
+        "server's library: off, workflows, or all (a workflow's own files too, which are code).",
     )
 
 
@@ -1028,7 +1028,7 @@ def allow_publish(
     return _authority(ctx)
 
 
-# -- the library: shared workflows and plugins --------------------------------
+# -- the library: shared workflows --------------------------------
 # The same calls whether this project is the authority (its own library) or
 # follows one (the authority's), so the authority installs like any device.
 
@@ -1040,12 +1040,12 @@ class LibraryVersionResponse(BaseModel):
     published_at: str | None = None
     pins: dict[str, int] = Field(
         default_factory=dict,
-        description="A workflow: the plugin versions it was published with.",
+        description="A workflow: the version of each of its own files it was published with.",
     )
 
 
 class LibraryItemResponse(BaseModel):
-    kind: str = Field(description="workflow or plugin.")
+    kind: str = Field(description="workflow.")
     name: str
     filename: str
     sha256: str
@@ -1053,15 +1053,9 @@ class LibraryItemResponse(BaseModel):
     version: int = Field(description="This version's number (the newest in a list).")
     title: str | None = Field(default=None, description="A workflow's own name.")
     description: str | None = None
-    provides: str | None = Field(
-        default=None, description="A plugin: the plugin id it registers as."
-    )
-    needs: list[str] = Field(
-        default_factory=list, description="A workflow: the plugins its steps use."
-    )
     pins: dict[str, int] = Field(
         default_factory=dict,
-        description="A workflow: the version of each plugin it was published with.",
+        description="A workflow: the version of each of its own files it was published with.",
     )
     triggers: list[str] = Field(
         default_factory=list, description="A workflow: what starts it by itself."
@@ -1079,44 +1073,32 @@ class LibraryItemResponse(BaseModel):
     local_version: int | None = Field(
         default=None, description="The library version this computer has, if any."
     )
-    missing: list[str] = Field(
-        default_factory=list,
-        description="Plugins it needs that are neither here nor in the library.",
-    )
     content: str | None = Field(
         default=None, description="Its text, when asked for one."
     )
 
 
 class LibraryPublishRequest(BaseModel):
-    kind: str = Field(description="workflow or plugin.")
-    name: str = Field(description="The workflow's or plugin file's name here.")
-    with_plugins: bool = Field(
-        default=True, description="A workflow: send the plugins its steps use too."
-    )
+    kind: str = Field(description="workflow.")
+    name: str = Field(description="The workflow's name here.")
 
 
 class LibraryPublishResponse(BaseModel):
     items: list[LibraryItemResponse] = Field(description="The versions stored.")
     warnings: list[str] = Field(
         default_factory=list,
-        description="Shared workflows still on an older version of a plugin that "
-        "the new version would break.",
+        description="What to know about what was stored.",
     )
 
 
 class LibraryInstallRequest(BaseModel):
     version: int | None = Field(default=None, description="Omit for the newest.")
-    with_plugins: bool = Field(
-        default=True,
-        description="A workflow: install the plugin versions it is pinned to too.",
-    )
     replace: bool = Field(
         default=False, description="Replace files here that were changed here."
     )
     force: bool = Field(
         default=False,
-        description="Install even though it would break workflows here.",
+        description="Install even though it doesn't check out against the steps here.",
     )
 
 
@@ -1137,23 +1119,14 @@ class InstallPlanResponse(BaseModel):
     warnings: list[str] = Field(
         description="What to know first (what starts a workflow by itself)."
     )
-    breaks: list[str] = Field(
-        default_factory=list,
-        description="What the new plugin versions would break among the "
-        "workflows here.",
-    )
-    runs_code: bool = Field(
-        description="It writes a plugin, which is code this computer will run."
-    )
 
 
 def _item(i: LibraryItemDTO) -> LibraryItemResponse:
     return LibraryItemResponse(
-        **{k: v for k, v in i.to_dict().items() if k != "contract"},
+        **i.to_dict(),
         filename=i.filename,
         here=i.here,
         local_version=i.local_version,
-        missing=i.missing,
     )
 
 
@@ -1170,8 +1143,6 @@ def _plan(plan: InstallPlan) -> InstallPlanResponse:
         ],
         blocked=plan.blocked,
         warnings=plan.warnings,
-        breaks=plan.breaks,
-        runs_code=plan.runs_code,
     )
 
 
@@ -1194,7 +1165,7 @@ def _library(call):
     dependencies=[requires(REMOTE_DIAL)],
 )
 def library(ctx: AppContext = Depends(get_ctx)):
-    """The workflows and plugins shared through the authority (the newest
+    """The workflows shared through the authority (the newest
     version of each, with its history), and where each stands here. Empty when
     this project shares with no server."""
     if not ctx.library_svc.sharing():
@@ -1213,7 +1184,7 @@ def library_item(
     version: int | None = Query(default=None, description="Omit for the newest."),
     ctx: AppContext = Depends(get_ctx),
 ):
-    """One version of a shared workflow or plugin with its text, to read first."""
+    """One version of a shared workflow with its text, to read first."""
     return _item(_library(lambda: ctx.library_svc.show(kind, name, version)))
 
 
@@ -1223,11 +1194,9 @@ def library_item(
     dependencies=[requires(REMOTE_DIAL)],
 )
 def publish_to_library(body: LibraryPublishRequest, ctx: AppContext = Depends(get_ctx)):
-    """Publish a workflow (with the plugins it uses, which it is pinned to) or
-    a plugin from this project to the library. New text is the next version."""
-    result = _library(
-        lambda: ctx.library_svc.publish(body.kind, body.name, body.with_plugins)
-    )
+    """Publish a workflow from this project to the library. New text is the
+    next version."""
+    result = _library(lambda: ctx.library_svc.publish(body.kind, body.name))
     ctx.commit()
     return LibraryPublishResponse(
         items=[_item(i) for i in result.items], warnings=result.warnings
@@ -1243,18 +1212,15 @@ def install_plan(
     kind: str,
     name: str,
     version: int | None = Query(default=None),
-    with_plugins: bool = Query(default=True),
     replace: bool = Query(default=False),
     force: bool = Query(default=False),
     ctx: AppContext = Depends(get_ctx),
 ):
-    """What installing (a version) would write here, what it would break among
-    the workflows here, and what stops it. Writes and runs nothing."""
+    """What installing (a version) would write here and what stops it. Writes
+    nothing."""
     return _plan(
         _library(
-            lambda: ctx.library_svc.plan_install(
-                kind, name, version, with_plugins, replace, force
-            )
+            lambda: ctx.library_svc.plan_install(kind, name, version, replace, force)
         )
     )
 
@@ -1262,7 +1228,7 @@ def install_plan(
 @router.post(
     "/library/{kind}/{name}/install",
     response_model=InstallPlanResponse,
-    dependencies=[requires(REMOTE_DIAL), requires(PLUGIN_INSTALL)],
+    dependencies=[requires(REMOTE_DIAL)],
 )
 def install(
     kind: str,
@@ -1270,13 +1236,11 @@ def install(
     body: LibraryInstallRequest,
     ctx: AppContext = Depends(get_ctx),
 ):
-    """Install (a version) from the library into this project. A plugin is
-    code: it is described before anything is written, and runs on this
-    computer from now on."""
+    """Install (a version) from the library into this project."""
     return _plan(
         _library(
             lambda: ctx.library_svc.install(
-                kind, name, body.version, body.with_plugins, body.replace, body.force
+                kind, name, body.version, body.replace, body.force
             )
         )
     )

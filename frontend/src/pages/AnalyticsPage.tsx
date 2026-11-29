@@ -20,7 +20,7 @@ import { Plus, Trash2 } from '../components/ui/icons'
 import {
   AnalyticsFilterBar,
   JobSuccessRateWidget,
-  PluginFailuresWidget,
+  StepFailuresWidget,
   DurationDistributionWidget,
   TriggerBreakdownWidget,
   AuditActivityWidget,
@@ -91,7 +91,7 @@ const WIDGETS: Record<string, (f: AnalyticsFiltersState) => ReactNode> = {
   storage: () => <StorageUsageWidget />,
   schema_lint: () => <SchemaLintWidget />,
   run_success: (f) => <JobSuccessRateWidget filters={f} />,
-  plugin_failures: (f) => <PluginFailuresWidget filters={f} />,
+  step_failures: (f) => <StepFailuresWidget filters={f} />,
   durations: (f) => <DurationDistributionWidget filters={f} />,
   triggers: (f) => <TriggerBreakdownWidget filters={f} />,
   activity: (f) => <AuditActivityWidget filters={f} />,

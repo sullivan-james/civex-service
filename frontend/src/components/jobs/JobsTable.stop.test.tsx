@@ -386,7 +386,7 @@ describe('Runs table: stopping and what started a run', () => {
         status: 'failed',
         error: long,
         error_details: {
-          kind: 'plugin_error',
+          kind: 'step_error',
           message: long,
           retryable: false,
           step: 'import',

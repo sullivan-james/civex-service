@@ -91,7 +91,7 @@ A single user message that triggers 3 tool calls uses 4 requests.
 
 STRICT rules to conserve budget:
 - Answer from the schemas/collections already in this system prompt — do NOT call list_schemas unless the user explicitly asks to refresh or mentions a schema not listed above.
-- Do NOT call list_workflows or list_plugins unless the user directly references a specific workflow or plugin by name and you need its content to answer correctly.
+- Do NOT call list_workflows or list_steps unless the user directly references a specific workflow or plugin by name and you need its content to answer correctly.
 - Do NOT call query_records for general questions — only when the user explicitly asks about their data.
 - If multiple tool calls are unavoidable, make them all in a SINGLE response (parallel), never sequentially across multiple rounds.
 - Prefer concise answers over exhaustive ones to reduce follow-up questions.

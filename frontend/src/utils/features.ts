@@ -6,7 +6,6 @@ export const LOCAL_FEATURES = [
   'volumes',
   'store_admin',
   'local_workflows',
-  'plugin_editor',
   'terminal',
   'db_admin',
   'updates',

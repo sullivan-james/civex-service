@@ -29,6 +29,7 @@ triggers:
 steps:
   - id: s
     run:
+      command: ls
       image: img:1
       setup: [pip install x]
 """
@@ -143,7 +144,7 @@ def test_an_edit_to_a_named_field_matches_record_updated(
     defs, _ = list_definitions(
         {
             "t": "name: t\nruns_on: server\ntriggers:\n  record_updated: {schema: note, fields: [title]}\n"
-            "steps:\n  - id: s\n    run: {image: img:1}\n"
+            "steps:\n  - id: s\n    run: {command: ls, image: img:1}\n"
         }
     )
     rec = ctx.record_svc.add("n", "note", {"title": "a", "body": "x"})

@@ -10,10 +10,10 @@ lock: ## Re-resolve dependencies into uv.lock
 	uv lock
 
 lint: ## Ruff lint (auto-fix)
-	uv run ruff check --fix src/ civex-plugin-sdk/src/
+	uv run ruff check --fix src/
 
 lint-check: ## Ruff lint, check only (what CI runs)
-	uv run ruff check src/ civex-plugin-sdk/src/
+	uv run ruff check src/
 
 format: ## Ruff format
 	uv run ruff format src/
@@ -22,7 +22,7 @@ format-check: ## Ruff format, check only (what CI runs)
 	uv run ruff format --check src/
 
 typecheck: ## Mypy
-	uv run mypy src/civex civex-plugin-sdk/src/civex_plugin_sdk
+	uv run mypy src/civex
 
 # `-n auto` sizes itself off the host's full core count with no regard for
 # anything else contending for it — civex-agent's own runner can have up to

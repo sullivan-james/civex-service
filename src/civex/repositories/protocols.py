@@ -88,8 +88,8 @@ class RecordPlace(NamedTuple):
 # (day, status, count) -- see LocalWorkflowJobRepository.status_counts_by_period
 JobStatusRow = tuple[date, str, int]
 # (bucket_start, plugin, count) -- already bucketed, see
-# LocalWorkflowJobRepository.failure_counts_by_plugin
-PluginFailureRow = tuple[str, str, int]
+# LocalWorkflowJobRepository.failure_counts_by_step
+StepFailureRow = tuple[str, str, int]
 # (day, action, entity_type, count) -- see LocalAuditRepository.event_counts_by_period
 AuditEventRow = tuple[date, str, str, int]
 # (trigger, count) -- see LocalWorkflowJobRepository.trigger_counts
@@ -702,12 +702,12 @@ class WorkflowJobRepository(Protocol):
     def batch_stats(self) -> dict | None: ...
     def get_by_id(self, job_id: uuid.UUID) -> WorkflowJobDTO | None: ...
     def count_active_for_workflow(self, workflow_name: str) -> int: ...
-    def failure_counts_by_plugin(
+    def failure_counts_by_step(
         self,
         start: datetime | None = None,
         end: datetime | None = None,
         bucket: str | None = None,
-    ) -> dict[str, int] | list[PluginFailureRow]: ...
+    ) -> dict[str, int] | list[StepFailureRow]: ...
     def status_counts_by_period(
         self,
         start: datetime | None,
@@ -1348,7 +1348,7 @@ class SyncRepository(Protocol):
 
 
 class LibraryRepository(Protocol):
-    """The authority's library: every version of each shared workflow and plugin."""
+    """The authority's library: every version of each shared workflow."""
 
     def latest(self) -> list[LibraryItemDTO]: ...
     def get(
@@ -1356,8 +1356,6 @@ class LibraryRepository(Protocol):
     ) -> LibraryItemDTO | None: ...
     def version_of(self, kind: str, name: str, sha256: str) -> int | None: ...
     def count(self) -> int: ...
-    def provider_of(self, plugin_id: str) -> str | None: ...
-    def pinned_by(self, plugin_id: str, version: int | None = None) -> list[str]: ...
     def add(
         self, item: LibraryItemDTO, latest: bool = False
     ) -> tuple[LibraryItemDTO, bool]: ...
