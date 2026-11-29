@@ -6557,12 +6557,15 @@ class RecordService:
         tombstone. False when any came back live: the caller stops."""
         going = {r.id: r for r in self._records.list_by_ids(ids)}
         self._require_each(permissions.DELETE, list(going.values()))
-        gone = self._records.purge_deleted(ids)
-        if self._audit and gone:
-            stones = [
-                (i, tombstone(self._snapshot(going[i]))) for i in ids if i in gone
-            ]
+        # Lock first, then erase history, then remove: the history of a record
+        # (and of the notes on it, found through the record) goes before the
+        # record does, and only for records that stay deleted meanwhile.
+        locked = self._records.lock_deleted(ids)
+        stones = [(i, tombstone(self._snapshot(going[i]))) for i in ids if i in locked]
+        if self._audit and stones:
             self._audit.forget_records([i for i, _ in stones])
+        gone = self._records.purge_deleted(list(locked))
+        if self._audit:
             for record_id, stone in stones:
                 self._audit.log_change("purge", "record", record_id, stone, None)
         # A record that is gone altogether (purged by someone else) is as wanted.

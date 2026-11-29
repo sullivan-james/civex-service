@@ -1654,6 +1654,22 @@ class LocalRecordRepository:
             )
         self._s.expire_all()
 
+    def lock_deleted(self, ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Those of `ids` that are deleted now, their rows locked (where the
+        database locks rows) until the transaction ends: a restore meanwhile
+        waits, so what this returns can be removed (`purge_deleted`) knowing
+        it is still deleted."""
+        locked: set[uuid.UUID] = set()
+        for chunk in _chunks(ids):
+            locked.update(
+                self._s.scalars(
+                    select(Record.id)
+                    .where(Record.id.in_(chunk), Record.deleted_at.is_not(None))
+                    .with_for_update()
+                )
+            )
+        return locked
+
     def purge_deleted(self, ids: list[uuid.UUID]) -> set[uuid.UUID]:
         """`purge_many` for only those of `ids` that are deleted when this
         runs, and returns the ids it removed. The rows are locked first (where
