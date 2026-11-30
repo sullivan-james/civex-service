@@ -8,6 +8,23 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A workflow's test set.** `test:` names the records a workflow is tested on (`records:`
+  and/or `where:`, a filter tree) and optionally pins what a field should become
+  (`expect: {record id: {field: value}}`). `civex workflow test` and `POST
+  /workflows/test-set` try the workflow on every one through the Try path, saving nothing, and
+  compare each record with what it holds now (or the pinned value): "9 of 10 match · 1
+  differs", with each field's now, after and expected. A workflow with no `test:` still runs
+  its saved test cases.
+- **Workflows saved with a Table step's `field:` keep loading.** On read, `config.field: X`
+  becomes the step's input `files: __record__.X` (unless it already has one) and is written
+  that way on the next save, the old text kept as `.bak`. A setting a step does not take now
+  says to remove it or rename it to one it accepts.
+- **A CSV a commands step gives keeps its types, and a skipped row is never silent.** A table
+  written to `$CIVEX_OUT/<name>.csv` is read with the column types a table read from a file
+  has, so later steps see numbers. Save as records converts a text cell to its field's type
+  (`"1"` to 1, `"1.5"`, yes/no, dates; blank cells are left out), and a cell that cannot
+  convert skips its row. A step that skipped rows warns "11 rows not saved: ..." with the first
+  reasons, in the step, the Try and the run.
 - **Files that are not text in a workflow's folder.** A JAR, a model or any other file can
   sit next to the scripts, uploaded in the Files panel (`PUT /workflows/files/{path}`,
   streamed) and seen by every step at its path. Text or not is decided by what a file holds,

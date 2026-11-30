@@ -71,6 +71,8 @@ from civex.server.models import (
     WorkflowTrialRequest,
     WorkflowTrialResponse,
     WorkflowStepResponse,
+    TestSetRequest,
+    TestSetResponse,
     WorkflowTestCaseResultResponse,
     WorkflowTestsRequest,
     WorkflowTestsResponse,
@@ -476,6 +478,30 @@ def _sample(ctx: AppContext, body: SourcesRequest):
             "stand_ins": trial_cache.stand_ins((wf.name, str(record.id))),
         }
     return wf, record, kept, info
+
+
+@router.post(
+    "/test-set",
+    response_model=TestSetResponse,
+    dependencies=[reads_whole_project(), edits_workflows()],
+)
+def run_test_set_endpoint(body: TestSetRequest, ctx: AppContext = Depends(get_ctx)):
+    """Try the workflow (the YAML and scripts sent, saved or not) on every record
+    of its `test:` set, saving nothing, and compare each record with what it
+    should become: what it holds now, unless the set pins a value."""
+    from civex.workflows.test_set import run_test_set
+
+    try:
+        wf = ctx.workflow_svc.check(body.content)
+    except WorkflowValidationError as e:
+        raise HTTPException(422, detail=e.errors)
+    try:
+        result = run_test_set(ctx, wf, _scripts(body.scripts))
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+    finally:
+        ctx.rollback()
+    return result.to_dict()
 
 
 @router.post("/sources", dependencies=[reads_whole_project(), edits_workflows()])
