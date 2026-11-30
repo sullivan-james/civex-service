@@ -20,7 +20,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from civex.domain.exceptions import CivexError
+from civex.domain.exceptions import CivexError, ValidationError
 from civex.workflows.builtins._host import context_dataset_name, schema_dict
 from civex.workflows.workflow_context import WorkflowContext
 
@@ -234,6 +234,7 @@ def save_rows(
     as_written: bool = False,
     first_row: int = 1,
     earlier: Any = None,
+    optional: list[str] | None = None,
 ) -> dict[str, Any]:
     """Save the rows. `as_written`: the cells are text as a spreadsheet shows
     them, so blanks are left out and each cell becomes the value its field
@@ -253,6 +254,20 @@ def save_rows(
         parent_id = ""
     types = {f["name"]: f["dtype"] for f in schema.get("fields", []) if "dtype" in f}
     columns = list(df.columns)
+    # A column the mapping names, or a key's column, that is not in the table
+    # fails by name unless it is marked optional.
+    inverse = {f: c for c, f in mapping.items()}
+    expected = [*mapping, *(inverse.get(k, k) for k in key if mapping)]
+    absent = [
+        c
+        for c in dict.fromkeys(expected)
+        if c not in columns and c not in (optional or [])
+    ]
+    if absent:
+        raise ValidationError(
+            f"The table has no column {', '.join(repr(c) for c in absent)}: "
+            "mark it optional, or fix its name."
+        )
     log.info(
         "Saving %d rows → collection '%s', kind '%s'%s",
         len(df),

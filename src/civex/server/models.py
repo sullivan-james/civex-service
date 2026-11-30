@@ -4483,6 +4483,10 @@ class ImportSheetResponse(BaseModel):
     columns: list[ImportColumnResponse]
     rows: list[list[str]] = Field(description="The first rows, as text.")
     total: int = Field(description="Rows under the headings, in all.")
+    delimiters: list[str] = Field(
+        default_factory=list,
+        description="The separators a text file was read with (detected unless asked); none for Excel.",
+    )
 
 
 class ImportColumnChoice(BaseModel):

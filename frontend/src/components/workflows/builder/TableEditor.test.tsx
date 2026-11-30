@@ -1,0 +1,65 @@
+import { describe, expect, it, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { Schema } from '../../../api/schemas'
+import { TableEditor } from './TableEditor'
+
+const schema = {
+  id: 's',
+  name: 'selection',
+  label: 'Selection',
+  fields: [
+    { name: 'number', label: 'Number', dtype: 'integer' },
+    { name: 'note', label: 'Note', dtype: 'string' },
+  ],
+} as unknown as Schema
+
+function renderIt(config: Record<string, unknown>) {
+  const onChange = vi.fn()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TableEditor
+        config={config}
+        schema={schema}
+        schemas={[schema]}
+        recordKind=""
+        parts={{ split: false, fields: true }}
+        onChange={onChange}
+      />
+    </QueryClientProvider>,
+  )
+  return onChange
+}
+
+describe('TableEditor', () => {
+  it('marks a column optional and a field as the key, in the settings', async () => {
+    const user = userEvent.setup()
+    const onChange = renderIt({
+      field_mapping: { No: 'number', Remark: 'note' },
+    })
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Remark is optional' }),
+    )
+    expect(onChange).toHaveBeenLastCalledWith({
+      field_mapping: { No: 'number', Remark: 'note' },
+      match_on: [],
+      optional_columns: ['Remark'],
+    })
+    await user.click(screen.getByRole('checkbox', { name: 'No is the key' }))
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ match_on: ['number'] }),
+    )
+  })
+
+  it('sends a column nowhere by choosing Not saved', async () => {
+    const user = userEvent.setup()
+    const onChange = renderIt({
+      field_mapping: { No: 'number', Remark: 'note' },
+    })
+    await user.selectOptions(screen.getByLabelText('Field for Remark'), '')
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ field_mapping: { No: 'number' } }),
+    )
+  })
+})

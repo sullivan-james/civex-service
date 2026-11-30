@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { StepInfo, IOSpec } from '../../../api/steps'
 import {
   Badge,
@@ -8,6 +8,7 @@ import {
   Field,
   IconButton,
   Input,
+  SegmentedControl,
   Select,
 } from '../../ui'
 import { ArrowDown, ArrowUp, Trash2 } from '../../ui/icons'
@@ -31,6 +32,7 @@ import {
 } from '../../../utils/workflowModel'
 import type { StepFolder } from '../../../api/workflows'
 import { SettingControl, type SettingContext } from './SettingControl'
+import { TABLE_KEYS, TableEditor } from './TableEditor'
 import { StepFolderFields } from './StepFolderFields'
 import { StepSays } from './StepSays'
 import { RunStepFields } from '../editor/RunStepFields'
@@ -369,6 +371,7 @@ export function StepCard(props: Props) {
   const plugin = plugins.find((p) => p.id === step.plugin)
   // The line of the commands the last "Run this step" failed on.
   const [failedLine, setFailedLine] = useState<number | null>(null)
+  const insertRef = useRef<((text: string) => void) | null>(null)
   const settings = settingsOf(plugin)
   const missing = new Set(missingSettings(step, plugin).map((s) => s.key))
   const broken = new Set(brokenInputs(step, index, steps).map(([k]) => k))
@@ -379,7 +382,24 @@ export function StepCard(props: Props) {
   const setConfig = (key: string, value: unknown) => setSome({ [key]: value })
   // A setting that depends on another (the folder, once "A folder" is chosen)
   // is shown only then.
+  const parts = {
+    fields: settings.some((s) => s.key === 'field_mapping'),
+    split: settings.some((s) => s.key === 'delimiters'),
+  }
+  // A step that saves either the rows of a table or files shows only the
+  // settings of the one chosen (`inputs` `rows`/`earlier` or `files`).
+  const twoModes = settings.some((s) => s.key === 'file_field')
+  const [filesMode, setFilesMode] = useState(
+    !!(step.inputs.files || step.config.file_field),
+  )
+  const modeKeys = (files: boolean) =>
+    files
+      ? ['field_mapping', 'optional_columns', 'as_written', 'first_row']
+      : ['file_field', 'filename_pattern']
+  const hasTable = (parts.fields && !(twoModes && filesMode)) || parts.split
   const shown = settings.filter((s) => {
+    if (hasTable && TABLE_KEYS.includes(s.key)) return false // the table editor's
+    if (twoModes && modeKeys(filesMode).includes(s.key)) return false
     const when = s.hint.when
     if (!when) return true
     const governing = settings.find((o) => o.key === when.setting)
@@ -459,6 +479,7 @@ export function StepCard(props: Props) {
               kind={runCtx.kind}
               problems={runCtx.problems}
               failedLine={failedLine}
+              insertRef={insertRef}
               onChange={(run) => {
                 if (run.command !== step.run?.command) setFailedLine(null)
                 onChange({
@@ -479,7 +500,13 @@ export function StepCard(props: Props) {
                 })
               }}
             />
-            <RunStepWiring step={step} earlier={earlier} onChange={onChange} />
+            <RunStepWiring
+              step={step}
+              earlier={earlier}
+              fileFields={runCtx.fileFields}
+              insertRef={insertRef}
+              onChange={onChange}
+            />
             <RunThisStep
               step={step.id}
               content={content}
@@ -548,27 +575,71 @@ export function StepCard(props: Props) {
               <p className="text-xs text-danger">{usedFolder.error}</p>
             )}
 
-            {(plugin?.inputs ?? []).map((spec) => (
-              <InputSource
-                key={spec.name}
-                spec={spec}
-                step={step}
-                index={index}
-                steps={steps}
-                inputs={inputs}
-                plugins={plugins}
-                broken={broken.has(spec.name)}
-                showMissing={showMissing}
-                onChange={(ref) =>
+            {twoModes && (
+              <SegmentedControl
+                label="What to save"
+                value={filesMode ? 'files' : 'rows'}
+                options={[
+                  { value: 'rows', label: 'Rows of a table' },
+                  { value: 'files', label: 'Files, one record each' },
+                ]}
+                onChange={(m) => {
+                  const files = m === 'files'
+                  setFilesMode(files)
+                  const drop = modeKeys(!files)
                   onChange({
                     ...step,
-                    inputs: { ...step.inputs, [spec.name]: ref },
+                    config: Object.fromEntries(
+                      Object.entries(step.config).filter(
+                        ([k]) => !drop.includes(k),
+                      ),
+                    ),
+                    inputs: Object.fromEntries(
+                      Object.entries(step.inputs).filter(([k]) =>
+                        files ? k === 'files' : k !== 'files',
+                      ),
+                    ),
                   })
-                }
+                }}
               />
-            ))}
+            )}
+            {(plugin?.inputs ?? [])
+              .filter(
+                (spec) =>
+                  !twoModes ||
+                  (filesMode ? spec.name === 'files' : spec.name !== 'files'),
+              )
+              .map((spec) => (
+                <InputSource
+                  key={spec.name}
+                  spec={spec}
+                  step={step}
+                  index={index}
+                  steps={steps}
+                  inputs={inputs}
+                  plugins={plugins}
+                  broken={broken.has(spec.name)}
+                  showMissing={showMissing}
+                  onChange={(ref) =>
+                    onChange({
+                      ...step,
+                      inputs: { ...step.inputs, [spec.name]: ref },
+                    })
+                  }
+                />
+              ))}
 
             {basic.map(control)}
+            {hasTable && (
+              <TableEditor
+                config={step.config}
+                schema={ctx.schemas.find((x) => x.name === step.config.schema)}
+                schemas={ctx.schemas}
+                recordKind={ctx.schema}
+                parts={parts}
+                onChange={setSome}
+              />
+            )}
             {advanced.length > 0 && (
               <Disclosure summary="More settings">
                 <div className="space-y-3 p-3">{advanced.map(control)}</div>

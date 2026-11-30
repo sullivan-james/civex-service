@@ -45,7 +45,13 @@ SCRIPT_SUFFIXES = frozenset(
     # what a workflow's own folder holds beside its code
     | {".txt", ".md", ".json", ".yaml", ".yml", ".toml", ".cfg", ".ini"}
     | {".csv", ".tsv", ".sql"}
+    # source and build files of other languages (text only)
+    | {".c", ".h", ".cc", ".cpp", ".hpp", ".cxx", ".java", ".kt", ".go", ".rs"}
+    | {".ts", ".f90", ".m", ".swift", ".scala", ".cs", ".php", ".cmake"}
+    | {".gradle", ".lock", ".mk", ".env", ".html", ".css", ".xml", ".proto"}
 )
+# Build files with no extension.
+SCRIPT_NAMES = frozenset({"makefile", "dockerfile", "gemfile", "rakefile"})
 # A workflow's files: `steps/<workflow>/...` is checked out into the working
 # directory of each of its steps, with that prefix taken off.
 MAX_WORKFLOW_FILES = 30
@@ -88,11 +94,14 @@ def name_problem(kind: str, name: str) -> str | None:
             or any(p in ("", ".", "..") or p.startswith(".") for p in parts)
             or len(parts) < 2
             or parts[0] != SCRIPT_FOLDER
-            or "." + parts[-1].rsplit(".", 1)[-1].lower() not in SCRIPT_SUFFIXES
+            or not (
+                "." + parts[-1].rsplit(".", 1)[-1].lower() in SCRIPT_SUFFIXES
+                or parts[-1].lower() in SCRIPT_NAMES
+            )
         ):
             return (
                 f"'{name}' can't be a script's path: a script file "
-                f"({', '.join(sorted(SCRIPT_SUFFIXES))}) in the "
+                f"({', '.join(sorted(SCRIPT_SUFFIXES))}, or a Makefile or Dockerfile) in the "
                 f"'{SCRIPT_FOLDER}' folder of _civex, with letters, digits, "
                 "'-', '_' and '.' only"
             )

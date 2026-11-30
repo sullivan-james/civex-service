@@ -11,6 +11,7 @@ import {
   ModalBody,
   ModalHeader,
   Select,
+  SegmentedControl,
   Textarea,
 } from '../../ui'
 import { PatternFromExampleDialog } from '../../files/PatternFromExample'
@@ -461,15 +462,6 @@ export function SettingControl(props: Props) {
   const { setting, missing, value, onChange, ctx } = props
   const field = fromField(value)
   const takeable = canTakeFromField(setting)
-  const toggle = takeable && field === null && (
-    <Button
-      size="sm"
-      type="button"
-      onClick={() => onChange({ from_field: '' })}
-    >
-      Use a field of this record instead
-    </Button>
-  )
   return (
     <>
       <Field
@@ -479,28 +471,31 @@ export function SettingControl(props: Props) {
         error={missing ? 'Choose this to finish the step.' : undefined}
       >
         {field !== null ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-fg-muted">
-              From this record’s field
-            </span>
-            <div className="min-w-0 flex-1">
-              <FieldPicker
-                {...props}
-                setting={{ ...setting, hint: { kind: 'field' } }}
-                value={field}
-                onChange={(name) => onChange({ from_field: name })}
-                ctx={ctx}
-              />
-            </div>
-            <Button size="sm" onClick={() => onChange(undefined)}>
-              Type a value instead
-            </Button>
-          </div>
+          <FieldPicker
+            {...props}
+            setting={{ ...setting, hint: { kind: 'field' } }}
+            value={field}
+            onChange={(name) => onChange({ from_field: name })}
+            ctx={ctx}
+          />
         ) : (
           <Control {...props} />
         )}
       </Field>
-      {toggle}
+      {takeable && (
+        <SegmentedControl
+          size="sm"
+          label="Fixed value or a field of the record"
+          value={field === null ? 'value' : 'field'}
+          options={[
+            { value: 'value', label: 'Fixed value' },
+            { value: 'field', label: 'Field of the record' },
+          ]}
+          onChange={(v) =>
+            onChange(v === 'field' ? { from_field: '' } : undefined)
+          }
+        />
+      )}
     </>
   )
 }

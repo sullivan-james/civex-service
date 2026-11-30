@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Field, Input, MultiPick, Select } from '../../ui'
+import { useState, type MutableRefObject } from 'react'
+import { Button, Field, Input, MultiPick, Select } from '../../ui'
 import type { DraftStep } from '../../../utils/workflowModel'
 import type { StepFlow } from '../../../utils/workflowFlow'
 
@@ -27,8 +27,13 @@ export function earlierOutputs(
 export function RunStepWiring({
   step,
   earlier,
+  fileFields,
+  insertRef,
   onChange,
 }: {
+  /** The file fields of the record, for "a file on the record". */
+  fileFields: { value: string; label: string }[]
+  insertRef: MutableRefObject<((text: string) => void) | null>
   step: DraftStep
   earlier: Candidate[]
   onChange: (step: DraftStep) => void
@@ -81,6 +86,109 @@ export function RunStepWiring({
           }
         />
       </Field>
+      <AddGive
+        fileFields={fileFields}
+        insertRef={insertRef}
+        onName={(name) =>
+          run.outputs.includes(name)
+            ? undefined
+            : onChange({
+                ...step,
+                run: { ...run, outputs: [...run.outputs, name] },
+              })
+        }
+      />
+    </div>
+  )
+}
+
+type Kind = 'file' | 'table' | 'value'
+
+/** The line a commands step uses to give each kind of thing, to put in the
+ * commands. */
+export const giveLine = (kind: Kind, name: string) =>
+  kind === 'file'
+    ? `civex file put "$CIVEX_RECORD_ID" ${name} <path>`
+    : kind === 'table'
+      ? `<command> > "$CIVEX_OUT/tables/${name}.csv"`
+      : `civex output ${name}=<value>`
+
+/** One kind of thing to give, with the exact line for it and a button to put
+ * the line in the commands. */
+function AddGive({
+  fileFields,
+  insertRef,
+  onName,
+}: {
+  fileFields: { value: string; label: string }[]
+  insertRef: MutableRefObject<((text: string) => void) | null>
+  onName: (name: string) => void
+}) {
+  const [kind, setKind] = useState<Kind | ''>('')
+  const [name, setName] = useState('')
+  const ok = kind !== '' && /^[A-Za-z_][\w-]*$/.test(name)
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          size="sm"
+          aria-label="Give"
+          value={kind}
+          onChange={(e) => {
+            setKind(e.target.value as Kind | '')
+            setName('')
+          }}
+        >
+          <option value="">Give something…</option>
+          <option value="file">A file on the record</option>
+          <option value="table">A table</option>
+          <option value="value">A value</option>
+        </Select>
+        {kind === 'file' ? (
+          <Select
+            size="sm"
+            aria-label="File field"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          >
+            <option value="">Field…</option>
+            {fileFields.map((f) => (
+              <option key={f.value} value={f.value}>
+                {f.label}
+              </option>
+            ))}
+          </Select>
+        ) : (
+          kind !== '' && (
+            <Input
+              size="sm"
+              aria-label="Name"
+              className="w-32 font-mono"
+              placeholder="name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          )
+        )}
+      </div>
+      {ok && (
+        <div className="flex items-center gap-2">
+          <code className="min-w-0 flex-1 truncate text-xs">
+            {giveLine(kind as Kind, name)}
+          </code>
+          <Button
+            size="sm"
+            onClick={() => {
+              insertRef.current?.(giveLine(kind as Kind, name))
+              if (kind !== 'file') onName(name)
+              setKind('')
+              setName('')
+            }}
+          >
+            Insert
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import logging
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from civex.workflows.builtins._host import file_path
@@ -24,6 +27,8 @@ _NAMED = {
     "space": " ",
     "colon": ":",
 }
+# What `auto` chooses between.
+AUTO_DELIMITERS = [",", "\t", ";", "|"]
 # How many lines of the file decide which separator it uses.
 _SAMPLE_LINES = 10
 
@@ -136,14 +141,25 @@ class Step(BuiltinStep):
             ),
         )
         delimiters: list[str] | None = Field(
-            title="Or any of these separators",
+            title="Split on any of",
             json_schema_extra=advanced(),
             default=None,
             description=(
-                "Several separators the file may use, such as [comma, tab] to "
-                "read both CSV and TSV files. The one the file's own lines use "
-                "is picked; a file using none of them is read with the first. "
-                "Overrides `delimiter`."
+                "Several separators that all split a line, such as [',', ';'] "
+                "or [comma, space]: a separator inside a double-quoted field "
+                "does not split it. Each is a string or a name (comma, tab, "
+                "semicolon, pipe, space). Overrides `delimiter`."
+            ),
+        )
+        merge_delimiters: bool | None = Field(
+            title="Repeated separators count as one",
+            json_schema_extra=advanced(),
+            default=None,
+            description=(
+                "A run of separators in a row is one separator (and a line's "
+                "leading and trailing ones are dropped), as columns lined up "
+                "with spaces need. Default: on when a space is a separator, "
+                "else off."
             ),
         )
         encoding: str = Field(
@@ -199,7 +215,8 @@ class Step(BuiltinStep):
             if not value:
                 raise ValueError("Give at least one separator, or leave this out.")
             for token in value:
-                resolve_delimiter(token)
+                if not resolve_delimiter(token, single_char=False):
+                    raise ValueError("A separator can't be empty.")
             return value
 
     def invoke(
@@ -302,6 +319,71 @@ def _read_part(pd: Any, read: Any, config: Any) -> Any:
     return pd.concat(frames, ignore_index=True)
 
 
+def resolve_delimiters(config: Any, text: str) -> tuple[list[str], bool]:
+    """The separators a text file is read with, and whether a run of them counts
+    as one. `delimiters` as written; else `delimiter` (a single one), or when
+    that is `auto` the one of comma, tab or semicolon the file's own lines use.
+    The one-separator case is the same list with one element."""
+    if config.delimiters:
+        delims = [resolve_delimiter(t, single_char=False) for t in config.delimiters]
+    elif config.delimiter.strip().lower() == "auto":
+        delims = [detect_delimiter(text, AUTO_DELIMITERS)]
+    else:
+        delims = [resolve_delimiter(config.delimiter, single_char=False)]
+    merge = config.merge_delimiters
+    return delims, (" " in delims) if merge is None else merge
+
+
+_UNIT = "\x1f"  # what every separator becomes: a character a table doesn't hold
+
+
+def unify_delimiters(src: Any, dst: Any, delims: list[str], merge: bool) -> None:
+    """Copy lines from `src` to `dst` with each separator outside double quotes
+    turned into one character, a run of them into a single one when `merge`
+    (and a line's leading and trailing separators dropped)."""
+    tokens = sorted(delims, key=len, reverse=True)
+    quoted = False
+    for line in src:
+        out: list[str] = []
+        i, n, after_sep = 0, len(line), False
+        while i < n:
+            c = line[i]
+            if c == '"':
+                quoted = not quoted
+            elif not quoted:
+                token = next((t for t in tokens if line.startswith(t, i)), None)
+                if token:
+                    i += len(token)
+                    if not (merge and (after_sep or not out)):
+                        out.append(_UNIT)
+                    after_sep = True
+                    continue
+            out.append(c)
+            after_sep = False
+            i += 1
+        text = "".join(out)
+        if merge:
+            body = text.rstrip("\r\n")
+            text = body.rstrip(_UNIT) + text[len(body) :]
+        dst.write(text)
+
+
+@contextmanager
+def unified_source(
+    path: Any, encoding: str, delims: list[str], merge: bool
+) -> Iterator[tuple[Any, str]]:
+    """What `read_csv` reads, and its `sep`: the file itself for one
+    one-character separator, else a copy with every separator made one."""
+    if len(delims) == 1 and len(delims[0]) == 1 and not merge:
+        yield path, delims[0]
+        return
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt") as tmp:
+        with open(path, encoding=encoding, errors="replace", newline="") as src:
+            unify_delimiters(src, tmp, delims, merge)
+        tmp.flush()
+        yield tmp.name, _UNIT
+
+
 def _sample_text(path: Any, encoding: str) -> str:
     """The first part of a text file, enough to tell its separator."""
     with open(path, encoding=encoding, errors="replace") as f:
@@ -340,22 +422,16 @@ def _read_one(pd: Any, ctx: WorkflowContext, ref: FileRef, config: Any) -> Any:
             else config.encoding
         )
         text = _sample_text(path, encoding)
-        if config.delimiters:
-            candidates = [resolve_delimiter(t) for t in config.delimiters]
-            delimiter = detect_delimiter(text, candidates)
-            log.info("Read '%s' as separated by %r", filename, delimiter)
-        elif config.delimiter.strip().lower() == "auto":
-            delimiter = detect_delimiter(text, [",", "\t", ";"])
-            log.info("Read '%s' as separated by %r", filename, delimiter)
-        else:
-            delimiter = resolve_delimiter(config.delimiter, single_char=False)
-        return _read_part(
-            pd,
-            lambda **kw: pd.read_csv(
-                path, sep=delimiter, encoding=encoding, **opts, **kw
-            ),
-            config,
-        )
+        delims, merge = resolve_delimiters(config, text)
+        log.info("Read '%s' as separated by %r", filename, delims)
+        with unified_source(path, encoding, delims, merge) as (source, sep):
+            return _read_part(
+                pd,
+                lambda **kw: pd.read_csv(
+                    source, sep=sep, encoding=encoding, **opts, **kw
+                ),
+                config,
+            )
     except UnicodeDecodeError as e:
         raise ValidationError(
             f"Could not decode '{filename}' as {config.encoding}: {e}"

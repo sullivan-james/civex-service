@@ -8,6 +8,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Tables and files in steps.** A table can be split on several separators
+  (`delimiters`, `merge_delimiters` on `civex.table`; the import preview takes
+  them too), and a save step takes `optional_columns`: a missing column that is
+  not optional fails by name. A commands step can give a set of files
+  (`$CIVEX_OUT/sets/<name>/`), looped over with `for_each` (`$CIVEX_ITEM_PATH`).
+  Save as records is described more shortly and its settings renamed (Match
+  records by, Attach files to field, Rows already saved).
+
 - **Steps can loop and declare outputs.** A commands step may say
   `for_each: <step>.<output>` to run once per row of a table, element of a
   list or line of text an earlier step gave (`$CIVEX_ITEM`,

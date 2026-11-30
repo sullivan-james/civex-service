@@ -17,13 +17,7 @@ IF_EXISTS = ("update", "skip", "add_new")
 class Step(BuiltinStep):
     id = "civex.save_records@1"
     name = "Save as records"
-    description = (
-        "Save the rows of a table, or a set of files, as records: one record "
-        "for each row or file. Choose what happens when a matching record "
-        "already exists: update it (changing only what the table or file "
-        "brings), leave it alone, or add another. Running the same table or "
-        "files again changes nothing."
-    )
+    description = "One record for each row of a table, or each file."
     category = "save"
     capabilities: list[str] = ["read", "write_records"]
     inputs = [
@@ -31,25 +25,25 @@ class Step(BuiltinStep):
             name="rows",
             type="table",
             required=False,
-            description="The table to save, one record for each row. Its "
-            "columns go into the fields of the same name, unless Columns to "
-            "fields says otherwise.",
+            description="Table to save. One record for each row; its columns "
+            "go into the fields of the same name, unless Columns to fields "
+            "says otherwise.",
         ),
         IOSpec(
             name="files",
             type="files",
             required=False,
-            description="The files to save, one record for each file, with the "
-            "file in the field chosen in Put the file in field.",
+            description="Files to save. One record for each file, with the "
+            "file in the field chosen in Attach files to field.",
         ),
         IOSpec(
             name="earlier",
             type="table",
             required=False,
-            description="Rows that come before the table, already dealt with "
-            "(same columns): their keys count when a repeated one is looked "
-            "for, so a table saved in parts treats repeats as one saved whole. "
-            "Nothing is saved from them.",
+            description="Rows already saved. Same columns as the table; their "
+            "keys count when a repeated one is looked for, so a table saved in "
+            "parts treats repeats as one saved whole. Nothing is saved from "
+            "them.",
         ),
     ]
     outputs = [
@@ -120,7 +114,7 @@ class Step(BuiltinStep):
             "record, never looking for a match.",
         )
         match_on: list[str] = Field(
-            title="Match on",
+            title="Match records by",
             json_schema_extra=hint("field", of="schema", many=True),
             default_factory=list,
             description="The field(s) a row or file and a record must agree on "
@@ -129,7 +123,7 @@ class Step(BuiltinStep):
             "For files, one field, compared with the key in the file's name.",
         )
         filename_pattern: str | None = Field(
-            title="The key in each file's name",
+            title="Part of the file name to match",
             json_schema_extra=hint("pattern", on="files", keys=True),
             default=None,
             description="Files only: which part of a file's name says which "
@@ -137,7 +131,7 @@ class Step(BuiltinStep):
             "Build it from an example.",
         )
         file_field: str | None = Field(
-            title="Put the file in field",
+            title="Attach files to field",
             json_schema_extra=hint("field", of="schema", dtypes=["file", "file_list"]),
             default=None,
             description="Files only: the file field of each record.",
@@ -148,6 +142,14 @@ class Step(BuiltinStep):
             default_factory=dict,
             description="Tables only: maps table column names to field names. "
             "Empty means columns are used as field names directly.",
+        )
+        optional_columns: list[str] = Field(
+            title="Optional columns",
+            json_schema_extra=advanced(),
+            default_factory=list,
+            description="Tables only: columns that may be missing. Any other "
+            "column named in Columns to fields (or the key) that the table "
+            "lacks fails the step, naming it.",
         )
         as_written: bool = Field(
             title="Values are as a spreadsheet shows them",
@@ -203,6 +205,7 @@ class Step(BuiltinStep):
                 dataset=config.dataset,
                 match_on=config.match_on,
                 mapping=config.field_mapping,
+                optional=config.optional_columns,
                 parent_record_id=config.parent_record_id,
                 if_exists=config.if_exists,
                 as_written=config.as_written,

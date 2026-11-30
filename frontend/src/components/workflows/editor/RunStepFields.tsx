@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type MutableRefObject } from 'react'
 import { Field, MultiPick, Textarea, type TextareaProps } from '../../ui'
 import { CommandEditor } from './CommandEditor'
 import type { DraftRun } from '../../../utils/workflowModel'
@@ -42,6 +42,7 @@ export function RunStepFields({
   kind,
   problems,
   failedLine,
+  insertRef,
   onChange,
 }: {
   id: string
@@ -52,6 +53,7 @@ export function RunStepFields({
   problems: Problems
   /** The line of the commands a run failed on. */
   failedLine?: number | null
+  insertRef?: MutableRefObject<((text: string) => void) | null>
   onChange: (run: DraftRun) => void
 }) {
   const inherited = workflowImage
@@ -64,6 +66,7 @@ export function RunStepFields({
           value={run.command}
           invalid={!!problems[`${id}/command`]}
           failedLine={failedLine}
+          insertRef={insertRef}
           onChange={(command) => onChange({ ...run, command })}
         />
       </Field>

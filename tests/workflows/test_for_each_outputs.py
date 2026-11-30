@@ -160,3 +160,24 @@ def test_a_failing_command_names_its_line(world) -> None:  # noqa: F811
     # the marker is not left in a log that passed
     out, _ = go([{"id": "a", "run": "echo hi\nfalse || true"}])
     assert "civex:line" not in "".join(out[0]["outputs"]["log"])
+
+
+def test_a_set_of_files_is_looped_over_with_each_files_path(world) -> None:  # noqa: F811
+    go, _, ctx = world
+    out, _ = go(
+        [
+            {
+                "id": "make",
+                "outputs": ["parts"],
+                "run": 'mkdir -p "$CIVEX_OUT/sets/parts"\n'
+                'echo one > "$CIVEX_OUT/sets/parts/a.txt"\n'
+                'echo two > "$CIVEX_OUT/sets/parts/b.txt"\n',
+            },
+            {
+                "id": "each",
+                "for_each": "make.parts",
+                "run": 'civex output got="$CIVEX_ITEM_NAME:$(cat "$CIVEX_ITEM_PATH")"',
+            },
+        ]
+    )
+    assert out[1]["outputs"]["got"] == ["a.txt:one", "b.txt:two"]

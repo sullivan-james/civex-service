@@ -22,12 +22,22 @@ def inspect_spreadsheet(
     sheet: str | None = Query(
         default=None, description="Which sheet of an Excel file."
     ),
+    delimiters: list[str] = Query(
+        default=[],
+        description="Text files: split on all of these (a name such as tab, or a string); detected when empty.",
+    ),
+    merge: bool | None = Query(
+        default=None,
+        description="Text files: a run of separators counts as one (default: when a space is one).",
+    ),
     ctx: AppContext = Depends(get_ctx),
 ):
     """Look inside an uploaded spreadsheet (CSV, TSV or Excel): its sheets, its
     columns with what each looks like, its first rows and how many rows it has.
     Upload it first with `PUT /files/stream`. A read: it writes nothing. Nothing is read from a path."""
-    return asdict(ctx.import_svc.inspect(sha256, filename, sheet))
+    return asdict(
+        ctx.import_svc.inspect(sha256, filename, sheet, delimiters or None, merge)
+    )
 
 
 @router.post("/run", response_model=ImportBatchResponse)

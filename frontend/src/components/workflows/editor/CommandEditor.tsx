@@ -1,3 +1,4 @@
+import type { MutableRefObject } from 'react'
 import CodeMirror, { EditorView } from '@uiw/react-codemirror'
 import { Decoration } from '@codemirror/view'
 import { StreamLanguage, type StringStream } from '@codemirror/language'
@@ -77,6 +78,7 @@ export function CommandEditor({
   onChange,
   invalid,
   failedLine,
+  insertRef,
   label = 'Commands',
 }: {
   value: string
@@ -84,6 +86,8 @@ export function CommandEditor({
   invalid?: boolean
   /** A line (from 1) the last run failed on. */
   failedLine?: number | null
+  /** Filled with a function that puts text on a line of its own at the cursor. */
+  insertRef?: MutableRefObject<((text: string) => void) | null>
   label?: string
 }) {
   const { resolved } = useTheme()
@@ -96,6 +100,20 @@ export function CommandEditor({
         value={value}
         theme={resolved}
         onChange={onChange}
+        onCreateEditor={(view) => {
+          if (insertRef)
+            insertRef.current = (text) => {
+              const at = view.hasFocus
+                ? view.state.selection.main.head
+                : view.state.doc.length
+              const lead = at > 0 && view.state.sliceDoc(at - 1, at) !== '\n'
+              const line = `${lead ? '\n' : ''}${text}\n`
+              view.dispatch({
+                changes: { from: at, insert: line },
+                selection: { anchor: at + line.length },
+              })
+            }
+        }}
         extensions={[
           shell,
           failedTheme,

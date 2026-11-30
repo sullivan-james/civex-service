@@ -192,6 +192,8 @@ class ImportSheet:
     columns: list[ImportColumn]
     rows: list[list[str]]  # the first rows, as text, in column order
     total: int  # rows under the headings, in all
+    # The separators a text file was read with (detected unless asked); empty for Excel.
+    delimiters: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

@@ -842,7 +842,10 @@ def test_warn_and_fail_write_notes_and_fail_exits_1(step_dir, capsys) -> None:
 def test_a_note_needs_a_message_and_a_record_id(step_dir) -> None:
     out = step_dir / "out" / "step-0"
     out.mkdir(parents=True)
-    for bad in ({"warn": [{"message": " "}]}, {"fail": [{"message": "x", "record": 3}]}):
+    for bad in (
+        {"warn": [{"message": " "}]},
+        {"fail": [{"message": "x", "record": 3}]},
+    ):
         (out / "changes.jsonl").write_text(json.dumps(bad) + "\n")
         with pytest.raises(step_cli.ChangesError):
             step_cli.read_out(out)
@@ -966,9 +969,7 @@ def test_a_run_with_warnings_is_its_own_outcome_and_notes_are_kept(
             "plugin": "run",
             "status": "success",
             "outputs": {
-                "warnings": [
-                    {"level": "warn", "message": "hm", "record": str(rec.id)}
-                ]
+                "warnings": [{"level": "warn", "message": "hm", "record": str(rec.id)}]
             },
         }
     ]

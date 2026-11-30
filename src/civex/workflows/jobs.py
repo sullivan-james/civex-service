@@ -211,7 +211,7 @@ class JobRunner:
             failure_of,
             parse_response,
             read_step_out,
-            read_step_tables,
+            take_products,
         )
 
         by_id = {s.id: s for s in self._steps}
@@ -248,8 +248,8 @@ class JobRunner:
                         del results[i + 1 :]
                         return
                     continue
-                changes.tables = read_step_tables(
-                    out, getattr(self._ctx, "run_dir", None)
+                take_products(
+                    changes, out, getattr(self._ctx, "run_dir", None), step.id
                 )
                 apply_changes(self._ctx, changes, out, self._records)
             except Exception as e:  # noqa: BLE001 - whatever was wrong with the change

@@ -227,7 +227,7 @@ class StepChanges:
     # Records of the request the step asks to delete (`civex records delete`).
     delete: list[str] = field(default_factory=list)
     # Named values the step leaves for later steps (`civex output name=value`).
-    outputs: dict[str, str] = field(default_factory=dict)
+    outputs: dict[str, Any] = field(default_factory=dict)
     # Tables the step left as `$CIVEX_OUT/tables/<name>.csv`, in the table
     # envelope a later built-in reads (`workflows.io_convert`).
     tables: dict[str, Any] = field(default_factory=dict)
@@ -406,6 +406,77 @@ def read_step_tables(out: Path, scratch_dir: Path | None) -> dict[str, Any]:
             raise StepContractError(f"tables/{path.name} isn't a CSV: {e}") from e
         found[path.stem] = to_wire_form("table", df, scratch_dir)
     return found
+
+
+SETS_FOLDER = "sets"
+MAX_SET_FILES = 500
+
+
+def read_step_file_sets(
+    out: Path, keep: Path | None, step: str
+) -> dict[str, list[dict[str, str]]]:
+    """`{name: [{name, path}]}` for each folder `<out>/sets/<name>/` a step left:
+    its regular files (no links), copied into `keep` (the run's folder, so they
+    outlive this step) and given as paths there. A later step `for_each`es over
+    them, each file's path in `$CIVEX_ITEM_PATH`."""
+    folder = out / SETS_FOLDER
+    if not folder.is_dir():
+        return {}
+    if keep is None:
+        raise StepContractError("this run has nowhere to keep the files a step gives")
+    found: dict[str, list[dict[str, str]]] = {}
+    for sub in sorted(folder.iterdir()):
+        if not sub.is_dir() or sub.is_symlink():
+            continue
+        if not _TABLE_NAME.match(sub.name):
+            raise StepContractError(
+                f"sets/{sub.name}: a set's name is letters, digits, '_' and '-'"
+            )
+        files = sorted(p for p in sub.rglob("*") if p.is_file() and not p.is_symlink())
+        if len(files) > MAX_SET_FILES:
+            raise StepContractError(
+                f"sets/{sub.name} holds {len(files)} files: the most is {MAX_SET_FILES}"
+            )
+        dest = keep / SETS_FOLDER / step / sub.name
+        dest.mkdir(parents=True, exist_ok=True)
+        got: list[dict[str, str]] = []
+        for n, f in enumerate(files):
+            target = dest / f"{n}-{f.name}"
+            shutil.copyfile(f, target)
+            got.append({"name": f.name, "path": str(target)})
+        found[sub.name] = got
+    return found
+
+
+def take_products(
+    changes: StepChanges, out: Path, keep: Path | None, label: str
+) -> None:
+    """What a step left in `out` besides its answer, into `changes`: its tables
+    (`tables/<name>.csv`) and the sets of files it gives (`sets/<name>/`, as
+    outputs)."""
+    changes.tables.update(read_step_tables(out, keep))
+    changes.outputs.update(read_step_file_sets(out, keep, label))
+
+
+def stage_item_file(
+    item: dict[str, Any], work: Path, keep: Path | None
+) -> dict[str, Any]:
+    """The `for_each` item as the step is given it: when it is a file of a set
+    (its path inside the run's `sets/` folder, never any other path), the file is
+    copied to `in/_item/` and the path is that, relative to the step's folder."""
+    value = item.get("value")
+    if not isinstance(value, dict) or not isinstance(value.get("path"), str):
+        return item
+    if keep is None:
+        return item
+    src = Path(value["path"])
+    root = (keep / SETS_FOLDER).resolve()
+    if src.is_symlink() or not src.is_file() or root not in src.resolve().parents:
+        return item
+    dest = work / "in" / "_item"
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dest / src.name)
+    return {**item, "value": {**value, "path": f"in/_item/{src.name}"}}
 
 
 def _is_file_ref(v: Any) -> bool:
@@ -716,6 +787,8 @@ def _propose_step_gen(
     requests: list[dict[str, Any]] = []
     groups = _groups(spec, records, contexts)
     workspace = workspace_of(ctx, spec)
+    if item:
+        item = stage_item_file(item, root, getattr(ctx, "run_dir", None))
     for n, group in enumerate(groups):
         lookups, skipped = resolve_lookups(ctx, group, contexts, spec, root, cache)
         for rid, why in skipped.items():
@@ -814,7 +887,12 @@ def _propose_step_gen(
         total.log += part.log
         total.warnings += part.warnings
         total.outputs.update(part.outputs)
-        total.tables.update(read_step_tables(root / out, getattr(ctx, "run_dir", None)))
+        take_products(
+            total,
+            root / out,
+            getattr(ctx, "run_dir", None),
+            f"{step}-{item['index']}" if item else step,
+        )
         for r in request["records"]:
             total.resolved[r["id"]] = {"context": r["context"], "lookup": r["lookup"]}
         # What a preview shows of the request: not the script's text, which can

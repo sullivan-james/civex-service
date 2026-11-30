@@ -235,3 +235,19 @@ def test_several_records_with_the_key_are_not_guessed_between(ctx, place):
         "Row 1: several records already have number 5"
     ]
     assert all("note" not in r.data for r in _selections(ctx, parent))
+
+
+def test_a_missing_mapped_column_fails_by_name_unless_optional(ctx, place):
+    wf_ctx, parent = place
+    mapping = {"No": "number", "Remark": "note"}
+    rows = [{"No": 1}, {"No": 2}]
+    with pytest.raises(Exception, match="no column 'Remark'"):
+        _run(wf_ctx, rows, match_on=["number"], field_mapping=mapping)
+    out = _run(
+        wf_ctx,
+        rows,
+        match_on=["number"],
+        field_mapping=mapping,
+        optional_columns=["Remark"],
+    )
+    assert out.outputs["created"] == 2

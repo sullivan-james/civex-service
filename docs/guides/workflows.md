@@ -137,8 +137,11 @@ directory: the workflow's own files, as a tree it may read and write. Those file
 live in the library under the workflow's folder, `_civex/steps/<workflow>/`
 (`steps/transcribe/tools/transcribe.py`, `steps/transcribe/requirements.txt`),
 and the step sees them without that prefix (`tools/transcribe.py`,
-`requirements.txt`). They are text files (`.py .sh .txt .md .json .yaml .toml
-.csv` and the other script types), at most 30 and 1 MB together, published with
+`requirements.txt`). They are text files, never binaries: source and build files
+in most languages (`.py .sh .r .jl .js .ts .java .kt .c .h .cpp .hpp .go .rs .rb
+.pl .lua .f90 .sql`, `Makefile`, `Dockerfile`, `CMakeLists.txt`, requirements and
+lock files) and data and settings files (`.txt .md .json .yaml .toml .csv`), at
+most 30 and 1 MB together, published with
 the workflow and checked out fresh for every step; what a step writes there is
 not kept. A step imports its workflow's helpers from the workspace
 (`PYTHONPATH` includes it).
@@ -147,7 +150,10 @@ not kept. A step imports its workflow's helpers from the workspace
 
 On a host that runs steps in sandboxes, consecutive `run:` command steps are one
 job: they run in order in one sandbox and one workspace, so a file a step writes
-is there for the next, and `env` is what the workflow and each step declare. The
+is there for the next (a program built in one step can be run by the next, in the
+same environment), and `env` is what the workflow and each step declare. A step
+that names a different `image` starts a new sandbox: hand the binary on as an
+output file (`$CIVEX_OUT/sets/<name>/`) instead. The
 first step that fails stops the job and the run, unless it says
 `continue-on-error: true` (it is then reported as failed and the next step runs).
 

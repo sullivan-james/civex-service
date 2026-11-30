@@ -105,10 +105,8 @@ def test_the_single_delimiter_setting_still_works_and_accepts_a_name(wf_ctx) -> 
     assert list(_read(wf_ctx, TSV, delimiter="\\t").columns) == ["name", "age"]
 
 
-def test_a_regular_expression_delimiter_is_still_passed_to_pandas(wf_ctx) -> None:
-    # `delimiter` has always been handed straight to pandas, which reads a
-    # multi-character one as a regular expression; a workflow may rely on that.
-    df = _read(wf_ctx, b"a   b\n1   2\n", delimiter=r"\s+")
+def test_a_multi_character_delimiter_is_a_literal_string(wf_ctx) -> None:
+    df = _read(wf_ctx, b"a||b\n1||2\n", delimiter="||")
     assert list(df.columns) == ["a", "b"]
     assert df["b"].tolist() == [2]
 
@@ -118,9 +116,9 @@ def test_delimiters_overrides_delimiter(wf_ctx) -> None:
     assert list(df.columns) == ["name", "age"]
 
 
-def test_a_separator_in_the_list_must_be_one_character() -> None:
-    with pytest.raises(PydanticValidationError, match="single separator"):
-        Config(delimiters=[",", "||"])
+def test_a_separator_in_the_list_cannot_be_empty() -> None:
+    with pytest.raises(PydanticValidationError, match="can't be empty"):
+        Config(delimiters=[",", ""])
     with pytest.raises(PydanticValidationError, match="at least one"):
         Config(delimiters=[])
 

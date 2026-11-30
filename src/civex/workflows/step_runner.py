@@ -549,7 +549,12 @@ class LocalStepRunner:
         if item:
             from civex.workflows.items import item_env
 
-            env.update(item_env(item["value"], item["index"], item["count"]))
+            value = item["value"]
+            if isinstance(value, dict) and str(value.get("path", "")).startswith(
+                "in/_item/"
+            ):  # a file of a set: as the step sees the folder
+                value = {**value, "path": f"{base}/{value['path']}"}
+            env.update(item_env(value, item["index"], item["count"]))
         if prior:
             env["CIVEX_PRIOR_OUT"] = ":".join(f"{out_root}/{p}" for p in prior)
         return env

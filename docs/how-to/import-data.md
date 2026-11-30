@@ -67,7 +67,7 @@ Each new sample is created inside that visit. To read values out of the
 file names as well, see [Fill fields from file names](fill-fields-from-filenames.md).
 For tables, the [Table](../reference/plugins/table.md) and
 [Save as records](../reference/plugins/save_records.md) steps do the same for
-CSV, TSV and Excel files; with **Match on** (or a unique key on the kind of record) a
+CSV, TSV and Excel files; with **Match records by** (or a unique key on the kind of record) a
 row updates the record already there, so importing the same table again changes
 nothing.
 

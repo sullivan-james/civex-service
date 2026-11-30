@@ -145,6 +145,16 @@ gathered for later steps: a text output becomes the list of each item's value
 `items_failed` say how many. A step with `for_each` runs in its own sandbox,
 not in a shared job.
 
+### Giving files
+
+A step can give a set of files: write them under `$CIVEX_OUT/sets/<name>/` and
+list `<name>` in `outputs:`. A later step with `for_each: <step>.<name>` runs
+once per file, with `$CIVEX_ITEM_NAME` (the file's name) and
+`$CIVEX_ITEM_PATH` (the file, in the step's own folder). At most 500 files.
+The other things a step gives: a file on the record
+(`civex file put "$CIVEX_RECORD_ID" <field> <path>`), a table
+(`$CIVEX_OUT/tables/<name>.csv`) and a value (`civex output name=value`).
+
 ## Context and lookups
 
 Each line of `$CIVEX_RECORDS` carries the record's `context` (the values `context:`
