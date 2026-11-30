@@ -8,6 +8,20 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **`run:` steps can see the project's shape, find records and delete.** `civex
+  schemas`, `civex schemas get NAME` and `civex collections` read what civex
+  stages beside the records (`$CIVEX_SCHEMAS`, `$CIVEX_COLLECTIONS`: the schemas
+  with their fields, and the collections the run may write to).
+  `civex records delete ID...` deletes records the step was given, applied after
+  the step through the normal path (validation, history, triggers, the account's
+  permission); the workflow lists `delete` in `needs.capabilities`.
+  `civex records find SCHEMA [--where f=v] [--limit N] [--fields a,b]` reads the
+  project's records live, as the workflow's account may read them, over a unix
+  socket (`$CIVEX_SOCKET`, set only when `needs.capabilities` lists
+  `find_records` or `read`): one request per connection, line-delimited JSON,
+  pages of at most 500 records and 8 MiB. The local runner serves it; a host with
+  its own runner calls `workflows.host.serve_find(request, path, run)` around the
+  step's process and relays the socket (`find_wanted(request)` says whether to).
 - **Custom plugins are gone: custom code is `run:` command steps only.** A
   plugin that is not one of civex's own, a `script:` step, a `cmd:` step and an
   image step with no commands are refused when a workflow is saved, run or

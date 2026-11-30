@@ -258,6 +258,7 @@ def run(
     running is not interrupted: it finishes, or hits its own timeout.
     """
     job_id = getattr(ctx, "job_id", None)
+    ctx.capabilities = wf.needs.capabilities
     # One folder for the whole run: files plugins ask for and values too
     # large to send inline are kept here, so a later step can read what an
     # earlier one wrote; removed when the run ends, however it ends.
@@ -416,6 +417,7 @@ def _failed_outputs(e: Exception, log_lines: list[str] | None = None) -> dict[st
     return {
         "records_set": 0,
         "records_created": 0,
+        "records_deleted": 0,
         "files": 0,
         "log": log_lines or [],
         "resolved": {},

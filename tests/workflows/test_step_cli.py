@@ -237,9 +237,16 @@ def world(ctx, make_schema, make_collection):
     recs = [ctx.record_svc.add("study", "doc", {"title": f"t{i}"}) for i in range(2)]
     ctx.commit()
 
-    def go(steps: list[dict[str, Any]], record: Any = None, batch: Any = None):
+    def go(
+        steps: list[dict[str, Any]],
+        record: Any = None,
+        batch: Any = None,
+        needs: dict[str, Any] | None = None,
+    ):
         (ctx.config.civex_dir / "steps" / "w").mkdir(parents=True, exist_ok=True)
-        wf = WorkflowDef.model_validate({"name": "w", "steps": steps})
+        wf = WorkflowDef.model_validate(
+            {"name": "w", "steps": steps, **({"needs": needs} if needs else {})}
+        )
         wf_ctx = WorkflowContext(
             record=record or recs[0],
             dataset=ds,
@@ -490,3 +497,327 @@ def _run_script(ctx, recs, world):
         record=recs[0], dataset=None, _app_ctx=ctx, step_runner=runner
     )
     return executor.run(wf, wf_ctx, {}), wf_ctx
+
+
+# -- schemas, collections, delete (staged files, no server)
+
+
+def test_schemas_and_collections_read_the_staged_files(
+    step_dir, monkeypatch, capsys
+) -> None:
+    (step_dir / "in" / "_schemas.json").write_text(
+        json.dumps(
+            [
+                {"name": "doc", "fields": [{"name": "title", "dtype": "string"}]},
+                {"name": "note", "fields": []},
+            ]
+        )
+    )
+    (step_dir / "in" / "_collections.json").write_text(json.dumps([{"name": "study"}]))
+    monkeypatch.setenv("CIVEX_SCHEMAS", str(step_dir / "in" / "_schemas.json"))
+    monkeypatch.setenv("CIVEX_COLLECTIONS", str(step_dir / "in" / "_collections.json"))
+    assert cli("schemas", "--names") == 0
+    assert capsys.readouterr().out.split() == ["doc", "note"]
+    assert cli("schemas") == 0
+    assert len(capsys.readouterr().out.splitlines()) == 2
+    assert cli("schemas", "get", "doc") == 0
+    assert json.loads(capsys.readouterr().out)["fields"][0]["dtype"] == "string"
+    assert cli("schemas", "get", "nope") == 1
+    assert "no schema 'nope'" in capsys.readouterr().err
+    assert cli("collections", "--names") == 0
+    assert capsys.readouterr().out.split() == ["study"]
+
+
+def test_records_delete_is_a_change_and_hides_the_record(step_dir, capsys) -> None:
+    assert cli("records", "delete", R1, R1) == 0
+    assert changes(step_dir) == [{"delete": [R1]}]
+    assert cli("records", "list", "--ids") == 0
+    assert capsys.readouterr().out.split() == [R2]
+    assert cli("records", "get", R1) == 1
+    assert cli("records", "delete", "nope") == 1
+    assert "no record nope" in capsys.readouterr().err
+
+
+def test_delete_is_part_of_the_answer_and_only_for_given_ids(tmp_path) -> None:
+    out = tmp_path / "o"
+    out.mkdir()
+    (out / "changes.jsonl").write_text(
+        '{"delete": ["a", "b"]}\n{"delete": ["b", "c"]}\n'
+    )
+    assert step_cli.read_out(out)["delete"] == ["a", "b", "c"]
+    request = {"records": [{"id": "a"}, {"id": "b"}]}
+    with pytest.raises(Exception, match="'delete' names record c"):
+        parse_response({"delete": ["a", "c"]}, request)
+    assert parse_response({"delete": ["a", "a"]}, request).delete == ["a"]
+    (out / "changes.jsonl").write_text('{"delete": "a"}\n')
+    with pytest.raises(step_cli.ChangesError, match="list of record ids"):
+        step_cli.read_out(out)
+
+
+def test_find_without_a_socket_says_what_it_needs(
+    step_dir, monkeypatch, capsys
+) -> None:
+    monkeypatch.delenv("CIVEX_SOCKET", raising=False)
+    assert cli("records", "find", "doc") == 1
+    assert "find_records" in capsys.readouterr().err
+
+
+@pytest.fixture
+def sock_dir():
+    import shutil
+    import tempfile
+
+    path = Path(tempfile.mkdtemp(prefix="cvx-", dir="/tmp"))
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def _fake_host(path: Path, handler, requests: list[dict[str, Any]]):
+    """A host answering each connection with `handler(request) -> lines`."""
+    import socket
+    import threading
+
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(4)
+
+    def loop() -> None:
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn, conn.makefile("rb") as f:
+                req = json.loads(f.readline())
+                requests.append(req)
+                conn.sendall("".join(line + "\n" for line in handler(req)).encode())
+
+    threading.Thread(target=loop, daemon=True).start()
+    return server
+
+
+def test_find_pages_until_the_limit_and_sends_the_query(
+    step_dir, sock_dir, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(step_cli, "MAX_PAGE", 2)
+    seen: list[dict[str, Any]] = []
+
+    def handler(req: dict[str, Any]) -> list[str]:
+        start = int(req["cursor"] or 0)
+        n = req["limit"]
+        recs = [
+            json.dumps({"id": f"r{i}", "schema": "doc", "fields": {}})
+            for i in range(start, start + n)
+        ]
+        return [
+            *recs,
+            json.dumps({"v": 1, "ok": True, "count": n, "next": str(start + n)}),
+        ]
+
+    server = _fake_host(sock_dir / "s", handler, seen)
+    monkeypatch.setenv("CIVEX_SOCKET", str(sock_dir / "s"))
+    try:
+        assert (
+            cli(
+                "records",
+                "find",
+                "doc",
+                "--where",
+                "a=1",
+                "-w",
+                "b=x",
+                "-n",
+                "5",
+                "--fields",
+                "a,b",
+            )
+            == 0
+        )
+    finally:
+        server.close()
+    assert [json.loads(x)["id"] for x in capsys.readouterr().out.splitlines()] == [
+        f"r{i}" for i in range(5)
+    ]
+    assert [r["limit"] for r in seen] == [2, 2, 1]
+    assert seen[0] == {
+        "v": 1,
+        "op": "find",
+        "schema": "doc",
+        "where": ["a=1", "b=x"],
+        "fields": ["a", "b"],
+        "limit": 2,
+        "cursor": None,
+    }
+    assert seen[1]["cursor"] == "2"
+
+
+def test_find_reports_a_refusal_and_a_dead_socket(
+    step_dir, sock_dir, monkeypatch, capsys
+) -> None:
+    server = _fake_host(
+        sock_dir / "s",
+        lambda req: [json.dumps({"v": 1, "ok": False, "error": "no such schema"})],
+        [],
+    )
+    monkeypatch.setenv("CIVEX_SOCKET", str(sock_dir / "s"))
+    try:
+        assert cli("records", "find", "doc") == 1
+    finally:
+        server.close()
+    assert "no such schema" in capsys.readouterr().err
+    monkeypatch.setenv("CIVEX_SOCKET", str(sock_dir / "gone"))
+    assert cli("records", "find", "doc") == 1
+    assert "can't reach" in capsys.readouterr().err
+    assert cli("records", "find", "doc", "-n", "0") == 1
+
+
+# -- through civex: find and delete in a shell step
+
+FIND = (
+    'civex records find doc --where "title=t1" --fields title > "$CIVEX_OUT/found.txt"\n'
+    'civex output found="$(cat "$CIVEX_OUT/found.txt")"\n'
+)
+
+
+def test_a_shell_step_finds_records_live_through_the_socket(world) -> None:
+    go, recs, ctx = world
+    out, _ = go(
+        [{"id": "a", "run": {"command": FIND}}],
+        needs={"capabilities": ["find_records"]},
+    )
+    found = [json.loads(x) for x in out[0]["outputs"]["found"].splitlines()]
+    assert [f["id"] for f in found] == [str(recs[1].id)]
+    assert found[0]["fields"] == {"title": "t1"}
+    assert found[0]["schema"] == "doc"
+
+
+def test_find_needs_the_capability(world) -> None:
+    go, recs, ctx = world
+    step = [{"id": "a", "run": {"command": FIND}}]
+    with pytest.raises(StepExecutionError, match="find_records"):
+        go(step)  # not declared
+    with pytest.raises(StepExecutionError, match="find_records"):
+        go(step, needs={"capabilities": ["write_records"]})
+    out, _ = go(step, needs={"capabilities": ["read"]})  # `read` grants it
+    assert out[0]["status"] == "success"
+
+
+def test_find_refuses_a_bad_query_without_ending_the_run(world) -> None:
+    go, recs, ctx = world
+    cmd = "civex records find doc --fields nope || civex output err=refused\n"
+    out, _ = go(
+        [{"id": "a", "run": {"command": cmd}}],
+        needs={"capabilities": ["find_records"]},
+    )
+    assert out[0]["outputs"]["err"] == "refused"
+
+
+def test_a_shell_step_reads_the_staged_schemas_and_collections(world) -> None:
+    go, recs, ctx = world
+    out, _ = go(
+        [
+            {
+                "id": "a",
+                "run": {
+                    "command": (
+                        'civex output kinds="$(civex schemas --names)"\n'
+                        'civex output title="$(civex schemas get doc | tr "," "\\n" | grep -c title)"\n'
+                        'civex output places="$(civex collections --names)"\n'
+                    )
+                },
+            }
+        ]
+    )
+    assert "doc" in out[0]["outputs"]["kinds"].split()
+    assert out[0]["outputs"]["places"] == "study"
+    assert int(out[0]["outputs"]["title"]) >= 1
+
+
+def test_a_shell_step_deletes_its_records_through_civex(world) -> None:
+    go, recs, ctx = world
+    out, wf_ctx = go(
+        [
+            {
+                "id": "a",
+                "run": {
+                    "command": (
+                        'civex records set "$CIVEX_RECORD_ID" note=gone\n'
+                        'civex records delete "$CIVEX_RECORD_ID"\n'
+                    )
+                },
+            }
+        ],
+        needs={"capabilities": ["delete"]},
+    )
+    assert out[0]["outputs"]["records_deleted"] == 1
+    with pytest.raises(Exception, match="not found|Not found|deleted"):
+        ctx.record_svc.get(str(recs[0].id))
+    assert ctx.record_svc.get(str(recs[1].id)).data["title"] == "t1"
+    assert [(a["record_id"], a["action"]) for a in wf_ctx.affected_records][-1] == (
+        str(recs[0].id),
+        "deleted",
+    )
+
+
+def test_deleting_needs_the_capability_and_applies_nothing_without_it(world) -> None:
+    go, recs, ctx = world
+    step = [
+        {
+            "id": "a",
+            "run": {
+                "command": 'civex records set "$CIVEX_RECORD_ID" note=x\n'
+                'civex records delete "$CIVEX_RECORD_ID"\n'
+            },
+        }
+    ]
+    with pytest.raises(Exception, match="needs.capabilities"):
+        go(step)
+    with pytest.raises(Exception, match="needs.capabilities"):
+        go(step, needs={"capabilities": ["read", "write_records"]})
+    assert ctx.record_svc.get(str(recs[0].id)).data.get("note") is None
+
+
+def test_a_step_cannot_delete_a_record_it_was_not_given(world) -> None:
+    go, recs, ctx = world
+    cmd = f"civex records delete {recs[1].id}\n"
+    with pytest.raises(StepExecutionError, match="no record"):
+        go([{"id": "a", "run": {"command": cmd}}], needs={"capabilities": ["delete"]})
+    assert ctx.record_svc.get(str(recs[1].id)).data["title"] == "t1"
+
+
+def test_find_pages_through_the_server(world, monkeypatch, capsys) -> None:
+    """The server and the command together, a page of two at a time."""
+    from civex.workflows import step_find
+
+    go, recs, ctx = world
+    for i in range(4):
+        ctx.record_svc.add("study", "doc", {"title": f"more{i}"})
+    ctx.commit()
+    monkeypatch.setattr(step_cli, "MAX_PAGE", 2)
+    monkeypatch.setattr(step_find, "MAX_PAGE", 2)
+    wf_ctx = WorkflowContext(record=recs[0], dataset=None, _app_ctx=ctx)
+    wf_ctx.capabilities = ["find_records"]
+    import tempfile
+
+    folder = Path(tempfile.mkdtemp(prefix="cvx-", dir="/tmp"))
+    try:
+        with step_find.offered(wf_ctx) as token:
+            assert token
+            request = {"context": {"find": token}}
+            assert step_find.wanted(request)
+
+            def run() -> int:
+                os.environ["CIVEX_SOCKET"] = str(folder / "s")
+                try:
+                    return cli("records", "find", "doc", "-n", "5", "--fields", "title")
+                finally:
+                    del os.environ["CIVEX_SOCKET"]
+
+            assert step_find.serve_find(request, folder / "s", run) == 0
+        assert not step_find.wanted(request)  # the offer ends with the step
+    finally:
+        import shutil
+
+        shutil.rmtree(folder, ignore_errors=True)
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 5 and len({json.loads(x)["id"] for x in lines}) == 5

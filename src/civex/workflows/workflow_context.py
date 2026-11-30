@@ -99,6 +99,10 @@ class WorkflowContext:
     # Who runs the steps that are programs (`workflows.step_contract`); None:
     # the project's `step_runner`, else a `LocalStepRunner`.
     step_runner: Any = None
+    # The workflow's `needs.capabilities` (None: not declared), which `run:`
+    # steps need for what is live or destructive (`step_find.find_allowed`,
+    # deleting records): nothing is granted when it isn't declared.
+    capabilities: list[str] | None = None
     # Where this run is: "server" for a host. A run on a server never falls back
     # to running program steps on the machine it happens to be in.
     place: str = "device"

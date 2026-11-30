@@ -26,7 +26,8 @@ only under `out/`. Response (one JSON document on stdout; stderr is a log)::
                  "fields": {...}, "parent": "<record id>" | null}],
      "files":  [{"record": "<id>", "field": "<file field>",
                  "path": "<relative to out/>", "filename": "..." | null}],
-     "log":    ["..."]}
+     "log":    ["..."],
+     "delete": ["<record id>"]}   # records of this request, removed after the step
 
 A step with `run` commands (a shell step) answers with its log: the commands'
 output, pass or fail by exit code. What it changes it says with the `civex`
@@ -54,7 +55,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from civex.domain.exceptions import StepContractError, StepExecutionError
-from civex.workflows import step_cli
+from civex.domain.permissions import WRITE_RECORDS
+from civex.workflows import step_cli, step_find
 from civex.workflows.step_files import folder_size, is_safe_output
 
 CONTRACT_VERSION = 1
@@ -190,6 +192,7 @@ RESPONSE_SCHEMA: dict[str, Any] = {
             },
         },
         "log": {"type": "array", "items": _STR},
+        "delete": {"type": "array", "items": _STR},
     },
 }
 
@@ -220,6 +223,8 @@ class StepChanges:
     create: list[dict[str, Any]] = field(default_factory=list)
     files: list[dict[str, Any]] = field(default_factory=list)
     log: list[str] = field(default_factory=list)
+    # Records of the request the step asks to delete (`civex records delete`).
+    delete: list[str] = field(default_factory=list)
     # Named values the step leaves for later steps (`civex output name=value`).
     outputs: dict[str, str] = field(default_factory=dict)
     # Tables the step left as `$CIVEX_OUT/tables/<name>.csv`, in the table
@@ -236,6 +241,7 @@ class StepChanges:
             "create": self.create,
             "files": self.files,
             "log": self.log,
+            "delete": self.delete,
             "outputs": self.outputs,
             "duration_seconds": self.duration_seconds,
             "resolved": self.resolved,
@@ -248,6 +254,7 @@ class StepChanges:
         self.create += other.create
         self.files += other.files
         self.log += other.log
+        self.delete += [i for i in other.delete if i not in self.delete]
         self.outputs.update(other.outputs)
         self.tables.update(other.tables)
 
@@ -255,6 +262,7 @@ class StepChanges:
         return {
             "records_set": len(self.set),
             "records_created": len(self.create),
+            "records_deleted": len(self.delete),
             "files": len(self.files),
         }
 
@@ -270,7 +278,15 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
     wrong. A step may only name records it was given."""
     if not isinstance(raw, dict):
         raise StepContractError("the step's answer must be a JSON object")
-    unknown = set(raw) - {"set", "create", "files", "log", "contract", "output"}
+    unknown = set(raw) - {
+        "set",
+        "create",
+        "files",
+        "log",
+        "contract",
+        "output",
+        "delete",
+    }
     if unknown:
         raise StepContractError(
             f"the step answered with unknown keys: {sorted(unknown)}"
@@ -317,6 +333,16 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
         except step_cli.ChangesError as e:
             raise StepContractError(str(e)) from e
     changes.outputs = dict(outputs)
+    gone = raw.get("delete") or []
+    if not isinstance(gone, list) or not all(isinstance(i, str) for i in gone):
+        raise StepContractError("'delete' must be a list of record ids")
+    for rid in gone:
+        if rid not in given:
+            raise StepContractError(
+                f"'delete' names record {rid}, which wasn't given: a step may "
+                "only delete the records it was given"
+            )
+    changes.delete = list(dict.fromkeys(gone))
     return changes
 
 
@@ -379,9 +405,13 @@ def build_request(
     out_folder: str = "out",
     workspace: dict[str, Any] | None = None,
     records_file: bool = False,
+    find: str | None = None,
 ) -> dict[str, Any]:
     """The request for `records`, their files staged under `work/in/<id>/`.
     `records_file`: also `in/_records.jsonl`, one record per line (`$CIVEX_RECORDS`: `id`, `schema`, `fields`, `context`, and `lookup` as paths relative to the folder holding `in/`).
+    `find`: the offer of `step_find` for this step, in `context.find`; the
+    schemas and the collections the run may write to are staged beside the
+    records (`in/_schemas.json`, `in/_collections.json`).
     `workspace` is the workflow's own files
     to check out into the step's working directory (`workflows.workspace`)."""
     out: list[dict[str, Any]] = []
@@ -420,7 +450,8 @@ def build_request(
                     )
                     + "\n"
                 )
-    request = {
+        _stage_catalog(ctx, work / "in")
+    request: dict[str, Any] = {
         "contract": CONTRACT_VERSION,
         "records": out,
         "params": params,
@@ -448,7 +479,60 @@ def build_request(
     }
     if workspace is not None:
         request["workspace"] = workspace
+    if find is not None:
+        request["context"]["find"] = find
     return request
+
+
+def _stage_catalog(ctx: Any, folder: Path) -> None:
+    """The project's schemas (with their fields, inherited ones included) and
+    the collections the run may write to, as `in/_schemas.json` and
+    `in/_collections.json` (written once per folder). Skipped for a context that
+    has no project behind it."""
+    app = getattr(ctx, "_app_ctx", None)
+    if app is None or not hasattr(ctx, "list_schemas"):
+        return
+    schemas_path = folder / step_cli.SCHEMAS_FILE
+    if schemas_path.exists():
+        return
+    all_schemas = ctx.list_schemas()
+    names = {s.id: s.name for s in all_schemas}
+    schemas = [
+        {
+            "name": s.name,
+            "label": s.label,
+            "description": s.description,
+            "parent": names.get(s.parent_id),
+            "fields": [
+                {
+                    "name": f.name,
+                    "label": f.label,
+                    "dtype": f.dtype,
+                    "required": f.required,
+                    "restrictions": f.restrictions,
+                    "default_value": f.default_value,
+                }
+                for f in ctx.schema_fields(s.name)
+            ],
+        }
+        for s in all_schemas
+    ]
+    may = app.permissions
+    collections = [
+        {
+            "name": d.name,
+            "description": d.description,
+            "scope": d.scope,
+            "timezone": d.timezone,
+        }
+        for d in ctx.list_collections()
+        if may.can(WRITE_RECORDS, d.id)
+    ]
+    for path, doc in (
+        (schemas_path, schemas),
+        (folder / step_cli.COLLECTIONS_FILE, collections),
+    ):
+        path.write_text(json.dumps(doc, default=str), encoding="utf-8")
 
 
 def _project_of(ctx: Any) -> Any:
@@ -486,6 +570,15 @@ def _groups(
 
 
 def _propose(
+    ctx: Any, *args: Any, **kw: Any
+) -> tuple[StepChanges, list[dict[str, Any]]]:
+    """`_propose_step`, with the step's offer of live lookups (`step_find`) held
+    open around it."""
+    with step_find.offered(ctx) as offer:
+        return _propose_step(ctx, *args, offer=offer, **kw)
+
+
+def _propose_step(
     ctx: Any,
     runner: StepRunner,
     spec: Any,
@@ -500,6 +593,7 @@ def _propose(
     resources: dict[str, Any] | None,
     timeout: float,
     scratch_bytes: int | None,
+    offer: str | None = None,
 ) -> tuple[StepChanges, list[dict[str, Any]]]:
     from civex.domain.exceptions import StepTimeoutError
     from civex.workflows.step_context import (
@@ -546,6 +640,7 @@ def _propose(
             out_folder=out,
             workspace=workspace,
             records_file=True,
+            find=offer,
         )
         if spec.children:
             budget = (
@@ -563,8 +658,10 @@ def _propose(
         t = time.perf_counter()
         # (in a trial that has written nothing, no transaction is held while a
         # remote step runs: `WorkflowContext.idle_connection`)
+        # (a step that may find records live is asking this very session, so
+        # the transaction stays open then)
         idle = getattr(ctx, "idle_connection", None)
-        with idle() if idle else nullcontext():
+        with idle() if idle and offer is None else nullcontext():
             raw = runner.run(spec, request, root, left)
         _check_scratch(root, scratch_bytes)
         if True:
@@ -679,6 +776,12 @@ def apply_changes(
     ctx: Any, changes: StepChanges, out_dir: Path, records: list[Any]
 ) -> None:
     by_id = {str(r.id): r for r in records}
+    if changes.delete and not _may_delete(ctx):
+        raise StepContractError(
+            "the step deleted records, but the workflow's `needs.capabilities` "
+            "doesn't allow it: add 'delete' (or 'delete_record')"
+        )
+    going = set(changes.delete)
     patches: dict[str, dict[str, Any]] = {
         rid: dict(f) for rid, f in changes.set.items()
     }
@@ -693,6 +796,8 @@ def apply_changes(
         ref = ctx.store_path(path, name)
         patches.setdefault(f["record"], {})[f["field"]] = ref.to_dict()
     for rid, fields in patches.items():
+        if rid in going:  # no use setting what is about to go
+            continue
         ctx.patch_record(rid, fields)
     for c in changes.create:
         dataset = c.get("collection")
@@ -709,3 +814,14 @@ def apply_changes(
         if dataset is None:
             raise StepContractError("'create' needs a 'collection' here")
         ctx.create_record(dataset, c["schema"], c.get("fields", {}), parent)
+    for rid in changes.delete:
+        ctx.delete_record(rid)
+
+
+def _may_delete(ctx: Any) -> bool:
+    """Whether the workflow lets its steps delete: `needs.capabilities` is
+    declared and grants `delete_record` (`delete` does). Not declared: no."""
+    from civex.workflows.host_api import granted
+
+    caps = getattr(ctx, "capabilities", None)
+    return caps is not None and "delete_record" in granted(caps)

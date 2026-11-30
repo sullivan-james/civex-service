@@ -25,6 +25,23 @@ One module, so a host never reaches into civex's internals:
   (`ARTIFACT_MANIFEST`, `ARTIFACT_FILES`), `list_artifacts(store)` reads the
   manifests back, and `HostRunDetail.artifacts` shows them on the run's page.
   What a run keeps, where and for how long is the host's.
+- Live lookups for a step (`civex records find`, `workflows.step_find`): when
+  the workflow's `needs.capabilities` lists `find_records` (or `read`), the
+  request carries `context["find"]`. A runner of a host's own then calls
+  `find_wanted(request)` and, around the process it starts,
+  `serve_find(request, socket_path, run)`: civex serves the unix socket at
+  `socket_path` (a private folder, a short path) on the calling thread, which
+  must be the one that owns the run's context, while `run()` executes the step
+  on another, and returns what `run()` returns. The runner puts the socket
+  where the step can reach it (a bind mount, a relay) and names that path
+  `CIVEX_SOCKET` in the step's environment. Answers carry the run's own
+  permissions; no network port is opened. A step with no such environment
+  variable gets a clear error from the command.
+- The step command also reads `CIVEX_SCHEMAS` and `CIVEX_COLLECTIONS` (staged
+  by civex in `in/_schemas.json` and `in/_collections.json`: set them when the
+  files exist, as for `CIVEX_RECORDS`), and a step may delete the records it was
+  given (`{"delete": [id]}`, applied by civex after the step when the
+  workflow's `needs.capabilities` lists `delete`).
 - `Project.step_runner` (`civex.project.Project`): who runs program steps; the
   `StepRunner` protocol is re-exported here. A host runs program steps only
   through a runner it supplies.
@@ -81,6 +98,7 @@ from civex.workflows.step_cli import (
     ARTIFACT_MANIFEST,
     valid_artifact_name,
 )
+from civex.workflows.step_find import serve_find, wanted as find_wanted
 from civex.workflows.step_sdk import sdk_files
 
 if TYPE_CHECKING:
@@ -119,8 +137,10 @@ __all__ = [
     "keep_artifacts",
     "list_artifacts",
     "next_fire",
+    "find_wanted",
     "run_job",
     "run_pending",
+    "serve_find",
     "sdk_files",
     "valid_artifact_name",
 ]

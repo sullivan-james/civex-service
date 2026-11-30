@@ -141,10 +141,12 @@ def test_children_are_staged_as_jsonl_without_files(world) -> None:
     assert all(x["schema"] == "selection" and x["parent"] == str(rec.id) for x in lines)
     assert {x["fields"]["label"] for x in lines} == {"whistle", "click"}
     assert str(stray.id) not in " ".join(log)  # another recording's child
-    # no file was staged: only the records file and the children file
+    # no file was staged: only the records, children, schemas and collections files
     assert sorted(x for x in log if x.startswith("_")) == [
         "_children.jsonl",
+        "_collections.json",
         "_records.jsonl",
+        "_schemas.json",
     ]
 
 
@@ -162,7 +164,8 @@ def test_child_files_only_for_the_fields_asked(world) -> None:
     )
     log = out[0]["outputs"]["log"]
     assert sorted(log[:3]) == ["clip0", "clip1", "clip2"]
-    assert log[3] == "5"  # three child folders, the records file, the children file
+    # three child folders, the records, children, schemas and collections files
+    assert log[3] == "7"
 
 
 def test_where_filters_children(world) -> None:

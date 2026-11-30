@@ -25,6 +25,7 @@ from typing import Any
 from civex.config import ConfigError
 from civex.domain.exceptions import StepExecutionError, StepTimeoutError
 from civex.processes import new_group_kwargs, no_window_kwargs, terminate_tree  # noqa: F401
+from civex.workflows import step_find
 from civex.workflows.run_folder import kill_process_group
 
 _ERR_TAIL = 2000
@@ -36,6 +37,7 @@ _BUILD_SECONDS = 900.0
 #: Where a container sees the workspace and the step SDK.
 _WS = "/work/workspace"
 _SDK = "/work/sdk"
+_SOCK = "/work/sock"
 
 _MAX_ANSWER = 16 * 1024 * 1024  # most a step may answer with
 _MAX_ERR = 64 * 1024  # most of its stderr kept
@@ -343,6 +345,14 @@ class LocalStepRunner:
             )
         run_dir = scratch / f"run-{uuid.uuid4().hex[:8]}"
         run_dir.mkdir()
+        # The socket for `civex records find`, when the workflow allows it: in a
+        # private folder of its own (a unix socket path is short), which a
+        # container gets as a mount.
+        sock_dir = sock_path = None
+        if step_find.wanted(request):
+            sock_dir = scratch / "k"
+            sock_dir.mkdir(mode=0o700, exist_ok=True)
+            sock_path = str(sock_dir / "s")
         (run_dir / "step").write_text(spec.command, encoding="utf-8")
         words = shell_words(spec.shell)
         (work / request["context"].get("out", "out") / out_name).mkdir(
@@ -364,6 +374,7 @@ class LocalStepRunner:
                 f"{sdk}:{_SDK}:ro",
                 "--volume",
                 f"{run_dir}:/work/run:ro",
+                *(["--volume", f"{sock_dir}:{_SOCK}"] if sock_dir else []),
                 "--workdir",
                 inside,
                 *self._env_args(
@@ -376,6 +387,7 @@ class LocalStepRunner:
                             out_name=out_name,
                             prior=prior,
                         ),
+                        **({"CIVEX_SOCKET": f"{_SOCK}/s"} if sock_dir else {}),
                         "PYTHONPATH": _WS,
                     }
                 ),
@@ -401,21 +413,26 @@ class LocalStepRunner:
                 **self._io_env(
                     request, work, container=False, out_name=out_name, prior=prior
                 ),
+                **({"CIVEX_SOCKET": sock_path} if sock_path else {}),
                 "PATH": f"{sdk / 'bin'}{os.pathsep}{bare.get('PATH', os.defpath)}",
                 "PYTHONPATH": str(ws),
             }
             kill = _kill_group
             run_cwd = cwd
-        _, log = _exec(
-            argv,
-            "",
-            timeout,
-            cwd=run_cwd,
-            env=env,
-            kill=kill,
-            label=label,
-            log_only=True,
-        )
+
+        def go() -> Any:
+            return _exec(
+                argv,
+                "",
+                timeout,
+                cwd=run_cwd,
+                env=env,
+                kill=kill,
+                label=label,
+                log_only=True,
+            )
+
+        _, log = step_find.serve_find(request, sock_path, go) if sock_path else go()
         return _shell_answer(log)
 
     def _workspace(self, request, scratch: Path) -> tuple[Path, str | None]:
@@ -472,7 +489,13 @@ class LocalStepRunner:
         `CIVEX_RECORD_COUNT`, `CIVEX_CHILDREN` and `CIVEX_CHILD_COUNT` (a step with `children:`), `CIVEX_INPUT_DIR`, `CIVEX_PARAMS`, `CIVEX_OUT` and
         `CIVEX_PRIOR_OUT` (the job's earlier steps' folders). Paths as the step sees
         them: under /work in a container, else under `work`."""
-        from civex.workflows.step_cli import ARTIFACTS_IN, CHILDREN_FILE, RECORDS_FILE
+        from civex.workflows.step_cli import (
+            ARTIFACTS_IN,
+            CHILDREN_FILE,
+            COLLECTIONS_FILE,
+            RECORDS_FILE,
+            SCHEMAS_FILE,
+        )
 
         c = request["context"]
         base = "/work" if container else str(work)
@@ -488,6 +511,12 @@ class LocalStepRunner:
             env["CIVEX_ARTIFACTS_IN"] = f"{base}/in/{ARTIFACTS_IN}"
         if (work / "in" / RECORDS_FILE).is_file():
             env["CIVEX_RECORDS"] = f"{base}/in/{RECORDS_FILE}"
+        for name, file in (
+            ("CIVEX_SCHEMAS", SCHEMAS_FILE),
+            ("CIVEX_COLLECTIONS", COLLECTIONS_FILE),
+        ):
+            if (work / "in" / file).is_file():
+                env[name] = f"{base}/in/{file}"
         if (work / "in" / CHILDREN_FILE).is_file():
             env["CIVEX_CHILDREN"] = f"{base}/in/{CHILDREN_FILE}"
             env["CIVEX_CHILD_COUNT"] = str(len(request.get("child_ids") or []))

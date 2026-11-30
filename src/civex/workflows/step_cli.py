@@ -23,15 +23,26 @@ A step is told where things are by environment variables:
   its answer. ``CIVEX_PRIOR_OUT``: the folders of the job's earlier steps
   (``:``-separated, oldest first), whose changes the commands below show.
 
-The commands never talk to a server. They read the files above and append to
-``$CIVEX_OUT/changes.jsonl`` and ``$CIVEX_OUT/files/``; the host applies what is
-there after the step, through civex (validation, history, triggers) as the
-workflow's own account. The answer is made of:
+- ``CIVEX_SCHEMAS``: the project's schemas with their fields, as one JSON list
+  (``civex schemas``, ``civex schemas get NAME``); ``CIVEX_COLLECTIONS``: the
+  collections the run may write to (``civex collections``). Both staged by the
+  host when the step starts, read-only.
+- ``CIVEX_SOCKET`` (only when the workflow's ``needs.capabilities`` lists
+  ``find_records`` or ``read``): a unix socket the host serves for this step,
+  for ``civex records find`` (below). No other command uses it.
+
+The commands read the files above and append to ``$CIVEX_OUT/changes.jsonl``
+and ``$CIVEX_OUT/files/``; the host applies what is there after the step,
+through civex (validation, history, triggers) as the workflow's own account.
+Only ``records find`` talks to anything, and only to that socket. The answer is
+made of:
 
 - ``changes.jsonl``: one change per line, each a piece of the step contract's
   answer (``{"set": {id: {field: value}}}``, ``{"create": [{schema, fields,
   collection, parent}]}``, ``{"files": [{record, field, path, filename}]}``,
-  ``{"log": [line]}``) and ``{"output": {name: value}}``. Lines are merged in
+  ``{"log": [line]}``, ``{"delete": [id, ...]}``: records of the step, removed
+  after it, when ``needs.capabilities`` lists ``delete_record`` or ``delete``)
+  and ``{"output": {name: value}}``. Lines are merged in
   order, a later ``set`` of a field wins. (``civex log`` only writes to stderr,
   which is the step's log.)
 - ``set.json``: ``{id: {field: value}}``, applied before the lines.
@@ -50,8 +61,26 @@ The host keeps each artifact as ``NAME/manifest.json`` (`artifact_manifest`) and
 
 A step after another sees the earlier step's ``set`` and attached files in
 ``civex records`` and ``civex file get`` (they read ``CIVEX_PRIOR_OUT`` too);
-``CIVEX_RECORDS`` itself is the file as the job began. Records a step creates
-have no id yet, so a later step does not see them.
+``CIVEX_RECORDS`` itself is the file as the job began (a record an earlier step
+deleted is left out of ``civex records``). Records a step creates have no id
+yet, so a later step does not see them.
+
+``civex records find SCHEMA [--where field=value ...] [--limit N] [--fields a,b]``
+reads the project's records live, as the workflow's account may read them (any
+collection), one JSON line each, in the shape of ``$CIVEX_RECORDS`` lines
+(``{"id", "schema", "fields"}``). It sees the stored records, not changes this
+job has not applied yet. The protocol on the socket is one request per
+connection, one line of JSON each way (``FIND_VERSION``)::
+
+    {"v": 1, "op": "find", "schema": s, "where": ["f=v"], "fields": [..] | null,
+     "limit": n, "cursor": c | null}
+ -> {"v": 1, "ok": true, "count": k, "next": c | null}   (after k record lines)
+ -> {"v": 1, "ok": false, "error": "..."}
+
+The server answers ``count`` record lines then a trailer line, so a page is
+never one large document; a page holds at most ``MAX_PAGE`` records and
+``MAX_RESPONSE_BYTES`` bytes, and the command asks for the next page with the
+trailer's ``next`` until it has ``--limit`` records (default 1000).
 """
 
 from __future__ import annotations
@@ -62,6 +91,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -72,6 +102,8 @@ SET_FILE = "set.json"
 FILES_DIR = "files"
 RECORDS_FILE = "_records.jsonl"  # where a host stages CIVEX_RECORDS, under in/
 CHILDREN_FILE = "_children.jsonl"  # where a host stages CIVEX_CHILDREN, under in/
+SCHEMAS_FILE = "_schemas.json"  # where a host stages CIVEX_SCHEMAS, under in/
+COLLECTIONS_FILE = "_collections.json"  # where a host stages CIVEX_COLLECTIONS
 ARTIFACTS_IN = "_artifacts"  # where a host stages earlier artifacts, under in/
 ARTIFACT_MANIFEST = "manifest.json"  # in a kept artifact's folder
 ARTIFACT_FILES = "files"  # in a kept artifact's folder
@@ -79,13 +111,29 @@ ARTIFACT_FILES = "files"  # in a kept artifact's folder
 MAX_CHANGES_BYTES = 64 * 1024 * 1024  # of changes.jsonl a step may leave
 MAX_LINE_BYTES = 8 * 1024 * 1024  # of one line
 MAX_OUTPUT_VALUE = 64 * 1024  # of one `output`
+MAX_DELETES = 100_000  # record ids a step may name for deletion
+FIND_VERSION = 1  # of the protocol on $CIVEX_SOCKET
+MAX_REQUEST_BYTES = 64 * 1024  # of one request line
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024  # of one page, all its lines
+MAX_RESPONSE_LINE = 4 * 1024 * 1024  # of one line (a record)
+MAX_PAGE = 500  # records in one page
+DEFAULT_FIND_LIMIT = 1000
 #: Names an `output` may not take: the keys a step's outcome already has.
 RESERVED_OUTPUTS = frozenset(
-    {"records_set", "records_created", "files", "log", "resolved", "ok", "error"}
+    {
+        "records_set",
+        "records_created",
+        "records_deleted",
+        "files",
+        "log",
+        "resolved",
+        "ok",
+        "error",
+    }
     | {"exit_code"}
 )
 _OUTPUT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_ANSWER_KEYS = ("set", "create", "files", "log", "output")
+_ANSWER_KEYS = ("set", "create", "files", "log", "output", "delete")
 _ARTIFACT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
@@ -97,7 +145,7 @@ class ChangesError(ValueError):
 
 
 def empty_answer() -> dict[str, Any]:
-    return {"set": {}, "create": [], "files": [], "log": [], "output": {}}
+    return {"set": {}, "create": [], "files": [], "log": [], "output": {}, "delete": []}
 
 
 def merge(into: dict[str, Any], part: dict[str, Any]) -> None:
@@ -109,6 +157,13 @@ def merge(into: dict[str, Any], part: dict[str, Any]) -> None:
     into["create"] += list(part.get("create") or [])
     into["files"] += list(part.get("files") or [])
     into["log"] += [str(x) for x in (part.get("log") or [])]
+    ids = part.get("delete") or []
+    if not isinstance(ids, list) or not all(isinstance(i, str) and i for i in ids):
+        raise ChangesError("'delete' must be a list of record ids")
+    seen = set(into["delete"])
+    into["delete"] += [i for i in dict.fromkeys(ids) if i not in seen]
+    if len(into["delete"]) > MAX_DELETES:
+        raise ChangesError(f"'delete' names over {MAX_DELETES} records")
     for name, value in (part.get("output") or {}).items():
         check_output(name, value)
         into["output"][name] = value
@@ -283,7 +338,10 @@ def _pending() -> dict[str, Any]:
     files: dict[tuple[str, str], str] = {}
     for d in _dirs():
         part = read_out(d)
-        merge(answer, {"set": part["set"], "output": part["output"]})
+        merge(
+            answer,
+            {"set": part["set"], "output": part["output"], "delete": part["delete"]},
+        )
         for f in part["files"]:
             files[(f["record"], f["field"])] = str(d / f["path"])
     answer["_files"] = files
@@ -318,11 +376,14 @@ def _seen(
     """The records as the job began with earlier changes laid over them
     (`children`: True the child records only, None both)."""
     sets = pending["set"]
+    gone = set(pending["delete"])
     attached: dict[str, dict[str, str]] = {}
     for (rid, field), path in pending["_files"].items():
         attached.setdefault(rid, {})[field] = path
     both = [] if children is True else _records()
     for rec in itertools.chain(both, _children() if children is not False else ()):
+        if rec["id"] in gone:
+            continue
         fields = {**rec["fields"], **sets.get(rec["id"], {})}
         for field, path in attached.get(rec["id"], {}).items():
             fields[field] = {"filename": Path(path).name, "pending": True}
@@ -385,6 +446,12 @@ def _cmd_records(a: argparse.Namespace) -> None:
     elif a.action == "set":
         _known(a.id)
         _append({"set": {a.id: _pairs(a.pairs)}})
+    elif a.action == "find":
+        _find(a)
+    elif a.action == "delete":
+        for rid in a.ids:
+            _known(rid)
+        _append({"delete": list(dict.fromkeys(a.ids))})
     elif a.action == "create":
         change: dict[str, Any] = {"schema": a.schema, "fields": _pairs(a.pairs)}
         if a.collection:
@@ -393,6 +460,110 @@ def _cmd_records(a: argparse.Namespace) -> None:
             _known(a.parent)
             change["parent"] = a.parent
         _append({"create": [change]})
+
+
+def _find(a: argparse.Namespace) -> None:
+    """`records find`: pages of records from the socket the host serves."""
+    path = os.environ.get("CIVEX_SOCKET")
+    if not path:
+        raise _Fail(
+            "CIVEX_SOCKET isn't set: `records find` reads the project live, which "
+            "needs the workflow's `needs.capabilities` to list 'find_records' "
+            "(or 'read')"
+        )
+    if a.limit < 1:
+        raise _Fail("--limit must be at least 1")
+    fields = [f for f in (a.fields or "").split(",") if f] or None
+    # `--where` is civex's own field=value (the same as `civex record find`).
+    for item in a.where or []:
+        if "=" not in item:
+            raise _Fail(f"'{item}' isn't field=value")
+    left, cursor = a.limit, None
+    while left > 0:
+        request = {
+            "v": FIND_VERSION,
+            "op": "find",
+            "schema": a.schema,
+            "where": list(a.where or []),
+            "fields": fields,
+            "limit": min(left, MAX_PAGE),
+            "cursor": cursor,
+        }
+        count, cursor = _ask(path, request)
+        left -= count
+        if cursor is None or count == 0:
+            return
+
+
+def _ask(path: str, request: dict[str, Any]) -> tuple[int, str | None]:
+    """One request on the socket: the record lines it answers are printed as
+    they arrive; returns how many there were and the next page's cursor."""
+    line = json.dumps(request, separators=(",", ":")).encode() + b"\n"
+    if len(line) > MAX_REQUEST_BYTES:
+        raise _Fail(f"the request is over {MAX_REQUEST_BYTES} bytes")
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    except (AttributeError, OSError) as e:
+        raise _Fail(f"unix sockets aren't available here: {e}") from e
+    sock.settimeout(120)
+    count, total = 0, 0
+    trailer: dict[str, Any] = {}
+    try:
+        sock.connect(path)
+        sock.sendall(line)
+        with sock.makefile("rb") as f:
+            while True:
+                raw = f.readline(MAX_RESPONSE_LINE + 1)
+                total += len(raw)
+                if not raw:
+                    raise _Fail("the host's answer ended before its last line")
+                if len(raw) > MAX_RESPONSE_LINE or total > MAX_RESPONSE_BYTES + 1024:
+                    raise _Fail("the host's answer is larger than the most allowed")
+                try:
+                    last = json.loads(raw)
+                except json.JSONDecodeError:
+                    raise _Fail("the host's answer isn't JSON lines") from None
+                if isinstance(last, dict) and "ok" in last and "id" not in last:
+                    trailer = last
+                    break
+                sys.stdout.write(raw.decode("utf-8", "replace").rstrip("\n") + "\n")
+                count += 1
+    except (OSError, TimeoutError) as e:
+        raise _Fail(f"can't reach the host's socket ({path}): {e}") from e
+    finally:
+        sock.close()
+    if not trailer.get("ok"):
+        raise _Fail(str(trailer.get("error") or "the host refused the request"))
+    if trailer.get("v") != FIND_VERSION:
+        raise _Fail(f"the host speaks protocol {trailer.get('v')}, not {FIND_VERSION}")
+    nxt = trailer.get("next")
+    return count, nxt if isinstance(nxt, str) else None
+
+
+def _staged(env: str) -> list[dict[str, Any]]:
+    path = Path(_env(env))
+    try:
+        doc = json.loads(path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise _Fail(f"can't read {path}: {e}") from e
+    return doc if isinstance(doc, list) else []
+
+
+def _cmd_schemas(a: argparse.Namespace) -> None:
+    schemas = _staged("CIVEX_SCHEMAS")
+    if a.action == "get":
+        for sc in schemas:
+            if sc["name"] == a.name:
+                print(json.dumps(sc, default=str))
+                return
+        raise _Fail(f"no schema '{a.name}' (`civex schemas --names` lists them)")
+    for sc in schemas:
+        print(sc["name"] if a.names else json.dumps(sc, default=str))
+
+
+def _cmd_collections(a: argparse.Namespace) -> None:
+    for c in _staged("CIVEX_COLLECTIONS"):
+        print(c["name"] if a.names else json.dumps(c, default=str))
 
 
 def _cmd_file(a: argparse.Namespace) -> None:
@@ -564,10 +735,13 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="civex",
         description="Read a workflow step's records and say what it changes. "
-        "Nothing is sent anywhere: the host applies it after the step.",
+        "The host applies it after the step; only `records find` asks the host "
+        "anything while the step runs.",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
-    rec = sub.add_parser("records", help="list, get, set or create records")
+    rec = sub.add_parser(
+        "records", help="list, find, get, set, create or delete records"
+    )
     rs = rec.add_subparsers(dest="action", required=True)
     ls = rs.add_parser("list", help="the records, one JSON line each")
     ls.add_argument("--schema")
@@ -583,12 +757,38 @@ def parser() -> argparse.ArgumentParser:
     st = rs.add_parser("set", help="set fields: name=text, name:=json, name@=file")
     st.add_argument("id")
     st.add_argument("pairs", nargs="+")
+    fd = rs.add_parser(
+        "find", help="records of a schema, live, as JSON lines (needs a capability)"
+    )
+    fd.add_argument("schema")
+    fd.add_argument(
+        "--where", "-w", action="append", help="only records with field=value; repeat"
+    )
+    fd.add_argument(
+        "--limit",
+        "-n",
+        type=int,
+        default=DEFAULT_FIND_LIMIT,
+        help=f"the most records (default {DEFAULT_FIND_LIMIT})",
+    )
+    fd.add_argument("--fields", help="only these fields, a,b,c")
+    dl = rs.add_parser("delete", help="delete records of this step, after it")
+    dl.add_argument("ids", nargs="+")
     cr = rs.add_parser("create", help="create a record of a schema")
     cr.add_argument("schema")
     cr.add_argument("pairs", nargs="*")
     cr.add_argument("--collection")
     cr.add_argument("--parent")
     rec.set_defaults(run=_cmd_records)
+    sc = sub.add_parser("schemas", help="the project's schemas and their fields")
+    ss = sc.add_subparsers(dest="action")
+    sg = ss.add_parser("get", help="one schema with its fields, as JSON")
+    sg.add_argument("name")
+    sc.add_argument("--names", action="store_true", help="only the names")
+    sc.set_defaults(run=_cmd_schemas)
+    co = sub.add_parser("collections", help="the collections this run may write to")
+    co.add_argument("--names", action="store_true", help="only the names")
+    co.set_defaults(run=_cmd_collections)
     fl = sub.add_parser("file", help="get or put a record's file field")
     fs = fl.add_subparsers(dest="action", required=True)
     fg = fs.add_parser("get", help="print the path of a record's file")
