@@ -447,6 +447,7 @@ export function WorkflowBuilder({
           scripts={scripts ?? {}}
           schemas={schemas}
           readOnly={readOnly}
+          onMove={readOnly ? undefined : move}
           highlight={highlight}
           result={result}
         />

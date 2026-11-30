@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { StepInfo } from '../../../api/steps'
-import { Badge, Card } from '../../ui'
+import { Badge, Card, IconButton } from '../../ui'
+import { Menu, type MenuItem } from '../../ui/Menu'
+import { MoreVertical } from '../../ui/icons'
 import { ArrowDown } from '../../ui/icons'
 import type { DraftStep, WorkflowDraft } from '../../../utils/workflowModel'
 import {
@@ -117,7 +119,11 @@ export function PipelineView({
   result,
   highlight = null,
   readOnly = false,
+  onMove,
 }: {
+  /** Move step `i` up (-1) or down (1); steps are named by id, so what refers
+   * to a step follows it. */
+  onMove?: (i: number, by: -1 | 1) => void
   /** The step to mark for a moment (the one just added). */
   highlight?: string | null
   /** What the latest run did at a step, shown when its card is clicked. */
@@ -144,6 +150,31 @@ export function PipelineView({
   add: ReactNode
 }) {
   const [shown, setShown] = useState<string | null>(null)
+  // A step can't move past one whose result it uses, or that uses its result.
+  const blockedBy = (upper: number, lower: number): string | null => {
+    const hit = flows[lower]?.gets.find(
+      (g) => g.from === draft.steps[upper]?.id,
+    )
+    return hit ? `uses Step ${upper + 1}’s ${hit.output ?? hit.name}` : null
+  }
+  const moveItems = (i: number): MenuItem[] => {
+    const up = i > 0 ? blockedBy(i - 1, i) : 'it is first'
+    const down = i < draft.steps.length - 1 ? blockedBy(i, i + 1) : 'it is last'
+    return [
+      {
+        label: 'Move up',
+        disabled: up !== null,
+        hint: up ?? undefined,
+        onClick: () => onMove?.(i, -1),
+      },
+      {
+        label: 'Move down',
+        disabled: down !== null,
+        hint: down ?? undefined,
+        onClick: () => onMove?.(i, 1),
+      },
+    ]
+  }
   const where = draft.schedule?.records ? draft.schedule.where : null
   const matching = useMatchingCount(draft.schema, where)
   const { data: groups } = useSources(content, scripts, draft.steps.length)
@@ -246,12 +277,28 @@ export function PipelineView({
                         {shown === step.id ? 'Hide' : 'Latest result'}
                       </button>
                     ) : (
-                      <Link
-                        to={`${base}/steps/${i + 1}`}
-                        className="text-sm text-accent"
-                      >
-                        Edit
-                      </Link>
+                      <span className="flex items-center gap-2">
+                        <Link
+                          to={`${base}/steps/${i + 1}`}
+                          className="text-sm text-accent"
+                        >
+                          Edit
+                        </Link>
+                        {onMove && (
+                          <Menu
+                            items={moveItems(i)}
+                            trigger={({ open, toggle }) => (
+                              <IconButton
+                                icon={MoreVertical}
+                                aria-label={`More for step ${i + 1}`}
+                                aria-expanded={open}
+                                aria-haspopup="menu"
+                                onClick={toggle}
+                              />
+                            )}
+                          />
+                        )}
+                      </span>
                     )
                   }
                 >
