@@ -488,6 +488,8 @@ export default function WorkflowEditorPage({
                 problems={problems}
                 showMissing={showMissing}
                 stem={isNew ? undefined : stem}
+                content={content ?? ''}
+                scripts={scripts}
               />
             ) : (
               <>

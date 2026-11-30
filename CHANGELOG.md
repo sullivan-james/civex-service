@@ -8,6 +8,16 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Steps can loop and declare outputs.** A commands step may say
+  `for_each: <step>.<output>` to run once per row of a table, element of a
+  list or line of text an earlier step gave (`$CIVEX_ITEM`,
+  `$CIVEX_ITEM_<COLUMN>`, `$CIVEX_ITEM_INDEX`), and `outputs: [name, ...]` to
+  promise the names it gives (a missing one fails the step naming it). A Try
+  and a host's trial accept `only_step` to run one step on the outputs the
+  last Try kept for the steps before it (`try_for_host(only_step=...)`,
+  `TrialRequest.only_step`). In the editor each commands step has **Run this
+  step**.
+
 - **Try shows what a workflow would change.** In the editor, **Try** (not
   automatic any more) runs the workflow on the chosen records, or the latest
   five, and shows per record each value as now and after, records it would

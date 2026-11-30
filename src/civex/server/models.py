@@ -2264,6 +2264,12 @@ class WorkflowTrialManyRequest(BaseModel):
         description="Step scripts being edited and not saved yet ({path under "
         "_civex: text}); the trial runs these in place of the saved ones.",
     )
+    only_step: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Run only this step, on the outputs of the earlier steps from "
+        "the last Try (the steps before it that have none are run first).",
+    )
 
     @field_validator("scripts")
     @classmethod

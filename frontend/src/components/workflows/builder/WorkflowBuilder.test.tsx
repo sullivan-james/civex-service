@@ -432,6 +432,7 @@ describe('the editor: When, On what, Do', () => {
       image: 'python:3.12-slim',
       setup: ['pip install numpy'],
       files: [],
+      outputs: [],
     })
     expect(latest.steps[0].id).toBe('run')
   })

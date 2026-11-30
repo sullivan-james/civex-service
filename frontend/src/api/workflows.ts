@@ -237,7 +237,6 @@ export const workflowsApi = {
     api.patch<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`, {
       enabled,
     }),
-  /** Run `content` (saved or not) on a record and undo it, saying what it did. */
   /** Try it on these records, or with none named on the `sample` records
    * of its kind changed most recently; nothing is kept. */
   tryMany: (
@@ -246,6 +245,7 @@ export const workflowsApi = {
     fileInputs: Record<string, File[]> = {},
     sample = 5,
     scripts: Record<string, string> = {},
+    onlyStep?: string,
   ) => {
     const files = Object.entries(fileInputs).filter(([, f]) => f.length > 0)
     if (files.length === 0)
@@ -254,11 +254,13 @@ export const workflowsApi = {
         record_ids: recordIds,
         sample,
         ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
+        ...(onlyStep ? { only_step: onlyStep } : {}),
       })
     const form = new FormData()
     form.append('content', content)
     form.append('scripts', JSON.stringify(scripts))
     form.append('sample', String(sample))
+    if (onlyStep) form.append('only_step', onlyStep)
     for (const id of recordIds) form.append('record_ids', id)
     for (const [name, list] of files) for (const f of list) form.append(name, f)
     return api.upload<TrialMany>('/workflows/try-many', form)
@@ -275,12 +277,14 @@ export const workflowsApi = {
     scripts: Record<string, string> = {},
     signal?: AbortSignal,
     pollMs = TRIAL_POLL_MS,
+    onlyStep?: string,
   ): Promise<TrialMany> => {
     const started = await api.post<HostedTrial>('/workflows/trials', {
       content,
       record_ids: recordIds,
       sample,
       ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
+      ...(onlyStep ? { only_step: onlyStep } : {}),
     })
     const done = (t: HostedTrial) => TRIAL_FINISHED.includes(t.status)
     if (!started.id || done(started))

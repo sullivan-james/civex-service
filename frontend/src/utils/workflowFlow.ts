@@ -1,5 +1,5 @@
 import type { StepInfo } from '../api/steps'
-import type { DraftStep, WorkflowDraft } from './workflowModel'
+import type { WorkflowDraft } from './workflowModel'
 import { INPUT_SOURCE } from './workflowModel'
 
 /** What one step takes and gives, as the pipeline draws it. */
@@ -11,7 +11,8 @@ export interface StepFlow {
   gives: string[]
 }
 
-/** Names a command hands on (`civex output name=value`). */
+/** Names a command hands on (`civex output name=value`): what a step's
+ * `outputs:` is filled from, so it is rarely typed. */
 export function outputsOfCommand(command: string): string[] {
   const names: string[] = []
   const re = /civex\s+output\s+((?:[A-Za-z_]\w*=\S*\s*)+)/g
@@ -22,13 +23,6 @@ export function outputsOfCommand(command: string): string[] {
     }
   }
   return names
-}
-
-/** Names a command reads from earlier steps (`civex output get name`). */
-export function readsOfCommand(command: string): string[] {
-  return [...command.matchAll(/civex\s+output\s+get\s+([A-Za-z_]\w*)/g)].map(
-    (m) => m[1],
-  )
 }
 
 /** The gets and gives of every step, in order. A step's gets from "earlier"
@@ -45,42 +39,29 @@ export function flowOf(
     if (step.run) {
       const files = step.run.files.length ? step.run.files : fileFields
       for (const f of files) gets.push({ name: f, from: null, output: null })
-      for (const name of readsOfCommand(step.run.command)) {
-        let from: string | null = null
-        for (let j = 0; j < i; j++) {
-          if (draft.steps[j].run && flows[j].gives.includes(name))
-            from = draft.steps[j].id
-        }
-        gets.push({ name, from, output: name })
-      }
-      gives.push(...outputsOfCommand(step.run.command))
+      gives.push(...step.run.outputs)
     } else {
-      for (const [name, ref] of Object.entries(step.inputs)) {
-        if (!ref) continue
-        const [from, output] = ref.split('.')
-        gets.push(
-          from === INPUT_SOURCE
-            ? { name, from: null, output: output ?? null }
-            : { name, from, output: output ?? null },
-        )
-      }
       const plugin = plugins.find((p) => p.id === step.plugin)
       for (const o of plugin?.outputs ?? []) gives.push(o.name)
+    }
+    // What a step is given (`inputs:`), from an earlier step or the start.
+    for (const [name, ref] of Object.entries(step.inputs)) {
+      if (!ref) continue
+      const [from, output] = ref.split('.')
+      gets.push(
+        from === INPUT_SOURCE
+          ? { name, from: null, output: output ?? null }
+          : { name, from, output: output ?? null },
+      )
+    }
+    // The item a looping step runs for.
+    if (step.forEach) {
+      const [from, output] = step.forEach.split('.')
+      gets.push({ name: 'item', from, output: output ?? null })
     }
     flows.push({ gets, gives })
   })
   return flows
-}
-
-/** Whether a step reads output `output` of step `from`. */
-export function uses(flow: StepFlow, from: string, output: string): boolean {
-  return flow.gets.some((g) => g.from === from && g.output === output)
-}
-
-export function stepTitle(step: DraftStep, plugin?: StepInfo): string {
-  if (step.run) return 'Run commands'
-  if (step.uses) return step.uses.replace(/^\.\//, '')
-  return plugin?.name ?? (step.plugin || 'New step')
 }
 
 /** The start of the workflow as one sentence: "For each Recording · when it

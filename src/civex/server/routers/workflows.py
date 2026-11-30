@@ -520,6 +520,7 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
                 "content": str(form.get("content", "")),
                 "record_id": str(form.get("record_id", "")),
                 "scripts": json.loads(str(form.get("scripts") or "{}")),
+                "only_step": str(form.get("only_step") or "") or None,
             }
         else:
             raw = await request.json()
@@ -616,6 +617,8 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                     str(record.id),
                     input_data,
                     _scripts(body.scripts),
+                    None,
+                    body.only_step,
                 )
             except (ValidationError, NotFoundError) as e:
                 trials.append(
@@ -755,6 +758,7 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
             record_ids=tuple(valid),
             scripts=_scripts(body.scripts),
             actor=ctx.project.actor,
+            only_step=body.only_step,
         )
     )
     return HostedTrialResponse(

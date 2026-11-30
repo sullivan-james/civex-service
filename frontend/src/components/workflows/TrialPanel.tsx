@@ -238,7 +238,7 @@ function ResolvedInputs({ step }: { step: StepExecution }) {
   )
 }
 
-function Outcome({
+export function Outcome({
   result,
   plugins,
 }: {

@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { emptyDraft, type DraftStep } from './workflowModel'
-import {
-  flowOf,
-  outputsOfCommand,
-  readsOfCommand,
-  startSentence,
-} from './workflowFlow'
+import { flowOf, outputsOfCommand, startSentence } from './workflowFlow'
 
 const run = (id: string, command: string): DraftStep => ({
   id,
@@ -13,7 +8,7 @@ const run = (id: string, command: string): DraftStep => ({
   config: {},
   inputs: {},
   condition: '',
-  run: { command, image: '', setup: [], files: [] },
+  run: { command, image: '', setup: [], files: [], outputs: [] },
 })
 
 describe('workflowFlow', () => {
@@ -21,21 +16,21 @@ describe('workflowFlow', () => {
     expect(
       outputsOfCommand('civex output rows=3 name=x\ncivex output a=1'),
     ).toEqual(['rows', 'name', 'a'])
-    expect(readsOfCommand('n=$(civex output get rows)')).toEqual(['rows'])
   })
 
-  it('traces a step that gets an earlier step’s output', () => {
-    const draft = {
-      ...emptyDraft(),
-      steps: [
-        run('one', 'civex output rows=3'),
-        run('two', 'civex output get rows'),
-      ],
+  it('traces a step that gets an earlier step’s output, and a loop', () => {
+    const a = run('one', 'civex output rows=3')
+    a.run!.outputs = ['rows']
+    const b = {
+      ...run('two', 'x'),
+      inputs: { rows: 'one.rows' },
+      forEach: 'one.rows',
     }
-    const flows = flowOf(draft, [], [])
+    const flows = flowOf({ ...emptyDraft(), steps: [a, b] }, [], [])
     expect(flows[0].gives).toEqual(['rows'])
     expect(flows[1].gets).toEqual([
       { name: 'rows', from: 'one', output: 'rows' },
+      { name: 'item', from: 'one', output: 'rows' },
     ])
   })
 

@@ -33,6 +33,9 @@ import { SettingControl, type SettingContext } from './SettingControl'
 import { StepFolderFields } from './StepFolderFields'
 import { StepSays } from './StepSays'
 import { RunStepFields } from '../editor/RunStepFields'
+import { RunStepWiring, type Candidate } from '../editor/RunStepWiring'
+import { RunThisStep } from '../editor/RunThisStep'
+import { outputsOfCommand } from '../../../utils/workflowFlow'
 import type { Problems } from '../../../utils/workflowChecks'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import type { StepFlow as Flow } from '../../../utils/workflowFlow'
@@ -131,6 +134,11 @@ interface Props {
   /** What the step gets and gives, and which output is being pointed at. */
   flow?: Flow
   focus?: FlowFocus | null
+  /** The outputs of the steps before this one. */
+  earlier?: Candidate[]
+  /** The YAML on screen and the scripts being edited, for "Run this step". */
+  content?: string
+  scripts?: Record<string, string>
   onFocus?: (focus: FlowFocus | null) => void
   /** What a step that runs commands needs to know of its workflow. */
   runCtx?: {
@@ -348,6 +356,9 @@ export function StepCard(props: Props) {
     runCtx,
     flow,
     focus = null,
+    earlier = [],
+    content = '',
+    scripts = {},
     onFocus = () => {},
   } = props
   const usedFolder =
@@ -436,15 +447,51 @@ export function StepCard(props: Props) {
           />
         )}
         {step.run !== undefined && runCtx ? (
-          <RunStepFields
-            id={step.id}
-            run={step.run}
-            workflowImage={runCtx.workflowImage}
-            fileFields={runCtx.fileFields}
-            kind={runCtx.kind}
-            problems={runCtx.problems}
-            onChange={(run) => onChange({ ...step, run })}
-          />
+          <>
+            <RunStepFields
+              id={step.id}
+              run={step.run}
+              workflowImage={runCtx.workflowImage}
+              fileFields={runCtx.fileFields}
+              kind={runCtx.kind}
+              problems={runCtx.problems}
+              onChange={(run) =>
+                onChange({
+                  ...step,
+                  // What the commands hand on is declared as it is typed.
+                  run:
+                    run.command === step.run?.command
+                      ? run
+                      : {
+                          ...run,
+                          outputs: [
+                            ...run.outputs,
+                            ...outputsOfCommand(run.command).filter(
+                              (n) => !run.outputs.includes(n),
+                            ),
+                          ],
+                        },
+                })
+              }
+            />
+            <RunStepWiring step={step} earlier={earlier} onChange={onChange} />
+            <RunThisStep
+              step={step.id}
+              content={content}
+              scripts={scripts}
+              plugins={plugins}
+              declared={step.run.outputs}
+              onDeclare={(names) =>
+                onChange({
+                  ...step,
+                  run: {
+                    ...step.run!,
+                    outputs: [...step.run!.outputs, ...names],
+                  },
+                })
+              }
+            />
+          </>
         ) : (
           <>
             {step.uses === undefined && (

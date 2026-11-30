@@ -77,7 +77,6 @@ export function useSetWorkflowEnabled() {
   })
 }
 
-/** Try a workflow on a record; nothing it does is kept. */
 /** What the workflow on screen would do, tried on records and undone; asked
  * again whenever the YAML, the records or the files change, or `run` does
  * (pressing Try again). */
@@ -382,4 +381,32 @@ export function useLastRuns(): Map<string, WorkflowJob> {
       last.set(job.workflow_name, job)
   }
   return last
+}
+
+/** "Run this step": a Try narrowed to one step on the record changed last
+ * (the earlier steps' outputs are those of the last Try), asked only when
+ * `mutate` is called. */
+export function useStepTrial(onHost: boolean) {
+  return useMutation({
+    mutationFn: ({
+      content,
+      scripts,
+      step,
+    }: {
+      content: string
+      scripts: Record<string, string>
+      step: string
+    }) =>
+      onHost
+        ? workflowsApi.tryOnHost(
+            content,
+            [],
+            1,
+            scripts,
+            undefined,
+            undefined,
+            step,
+          )
+        : workflowsApi.tryMany(content, [], {}, 1, scripts, step),
+  })
 }

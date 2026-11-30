@@ -414,3 +414,16 @@ def convert_outputs(
         else value
         for name, value in values.items()
     }
+
+
+def table_rows(value: Any) -> list[dict[str, Any]] | None:
+    """The rows of a table in wire form (inline or a scratch file) as
+    dicts, or None when `value` is not a table."""
+    if not isinstance(value, dict):
+        return None
+    if value.get("encoding") == "inline":
+        return _columnar_to_records(value["columns"], value["data"])
+    if value.get("encoding") == "ndjson_path":
+        columns, _, data = _read_ndjson_table(Path(value["path"]))
+        return _columnar_to_records(columns, data)
+    return None

@@ -57,6 +57,7 @@ describe('the editor model', () => {
       image: '',
       setup: ['pip install numpy'],
       files: ['contour_file'],
+      outputs: [],
     })
   })
 
@@ -116,7 +117,13 @@ describe('the editor model', () => {
           config: {},
           inputs: {},
           condition: '',
-          run: { command: 'node a.js', image: '', setup: [], files: [] },
+          run: {
+            command: 'node a.js',
+            image: '',
+            setup: [],
+            files: [],
+            outputs: [],
+          },
         },
       ],
     })
@@ -145,5 +152,26 @@ describe('the editor model', () => {
       image: 'node:22-slim',
       setup: ['npm i'],
     })
+  })
+})
+
+describe('for_each and outputs', () => {
+  it('reads and writes them without disturbing the rest', () => {
+    const yaml = `name: w
+steps:
+  - id: a
+    run: |
+      civex output rows=3 # keep
+    outputs: [rows]
+  - id: b
+    for_each: a.rows
+    run: echo $CIVEX_ITEM
+`
+    const draft_ = draft(yaml)
+    expect(draft_.steps[0].run!.outputs).toEqual(['rows'])
+    expect(draft_.steps[1].forEach).toBe('a.rows')
+    expect(writeDraft(yaml, draft_)).toBe(yaml)
+    draft_.steps[1].forEach = undefined
+    expect(writeDraft(yaml, draft_)).not.toContain('for_each')
   })
 })

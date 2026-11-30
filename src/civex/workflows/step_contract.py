@@ -448,6 +448,7 @@ def build_request(
     workspace: dict[str, Any] | None = None,
     records_file: bool = False,
     find: str | None = None,
+    item: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The request for `records`, their files staged under `work/in/<id>/`.
     `records_file`: also `in/_records.jsonl`, one record per line (`$CIVEX_RECORDS`: `id`, `schema`, `fields`, `context`, and `lookup` as paths relative to the folder holding `in/`).
@@ -513,6 +514,8 @@ def build_request(
             # Where this host keeps the step's cache, so two projects never
             # share one (`Project.cache_scope`); None: the runner's own.
             "cache_scope": getattr(_project_of(ctx), "cache_scope", None),
+            # The item of a `for_each` step ({value, index, count}); absent else.
+            **({"item": item} if item else {}),
             # False on a host with no project folder: a cache then needs a
             # scope (`cache_scope`) or it is not kept.
             "project_folder": "local_workflows"
@@ -636,6 +639,7 @@ def _propose_step(
     timeout: float,
     scratch_bytes: int | None,
     offer: str | None = None,
+    item: dict[str, Any] | None = None,
 ) -> tuple[StepChanges, list[dict[str, Any]]]:
     from civex.domain.exceptions import StepTimeoutError
     from civex.workflows.step_context import (
@@ -696,6 +700,7 @@ def _propose_step(
             workspace=workspace,
             records_file=True,
             find=offer,
+            item=item,
         )
         if spec.children:
             budget = (
@@ -793,6 +798,7 @@ def preview_step(
     timeout: float = 60.0,
     work: Path | None = None,
     scratch_bytes: int | None = None,
+    item: dict[str, Any] | None = None,
 ) -> tuple[StepChanges, list[dict[str, Any]]]:
     """Run a step on `records` and return what it proposes, committing nothing
     (dry run): the changes (with `resolved`: each record's context and lookups)
@@ -817,6 +823,7 @@ def preview_step(
             resources=resources,
             timeout=timeout,
             scratch_bytes=scratch_bytes,
+            item=item,
         )
     finally:
         if own:

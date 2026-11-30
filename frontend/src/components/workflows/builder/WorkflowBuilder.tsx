@@ -26,6 +26,7 @@ import { workflowsApi } from '../../../api/workflows'
 import { StepCard } from './StepCard'
 import { StartCard } from './StartCard'
 import { NetworkField } from '../editor/NetworkField'
+import { earlierOutputs } from '../editor/RunStepWiring'
 import { flowOf } from '../../../utils/workflowFlow'
 import type { FlowFocus } from './StepFlow'
 import { Menu } from '../../ui/Menu'
@@ -43,6 +44,9 @@ interface Props {
   /** What is wrong with a field, by key (`utils/workflowChecks.ts`). */
   problems: Problems
   showMissing: boolean
+  /** The YAML on screen and the step scripts being edited ("Run this step"). */
+  content?: string
+  scripts?: Record<string, string>
   /** The saved workflow, whose step folders (`step.yaml`) steps can use. */
   stem?: string
 }
@@ -89,15 +93,13 @@ function Arrow() {
 
 /** A step that runs once per item is drawn inside a bracket saying so. */
 function Loop({
-  on,
   label,
   children,
 }: {
-  on: boolean
-  label: string
+  label: string | null
   children: React.ReactNode
 }) {
-  if (!on) return <>{children}</>
+  if (!label) return <>{children}</>
   return (
     <div className="rounded-md border-l-4 border-accent bg-accent-subtle/30 pl-3">
       <p className="py-1 text-xs font-medium text-accent">
@@ -123,6 +125,8 @@ export function WorkflowBuilder({
   problems,
   showMissing,
   stem,
+  content,
+  scripts,
 }: Props) {
   const { data: folders = [] } = useQuery({
     queryKey: ['workflows', stem, 'step-folders'],
@@ -232,7 +236,7 @@ export function WorkflowBuilder({
         config: {},
         inputs: {},
         condition: '',
-        run: { command: '', image: '', setup: [], files: [] },
+        run: { command: '', image: '', setup: [], files: [], outputs: [] },
       },
     ])
   }
@@ -259,11 +263,18 @@ export function WorkflowBuilder({
     plugins,
     fileFields.map((f) => f.value),
   )
-  // Steps that run commands go over each child record the workflow brings.
-  const looped = draft.children.length > 0
-  const loopLabel = `For each ${draft.children
-    .map((c) => c.schema)
-    .join(' and ')} of the ${kind}`
+  // A step that repeats: over an earlier step's output (`for_each`), or, for
+  // commands, over each child record the workflow brings (`children:`).
+  const loopOf = (step: DraftStep): string | null => {
+    if (step.forEach) {
+      const [from, output] = step.forEach.split('.')
+      const n = draft.steps.findIndex((s) => s.id === from) + 1
+      return `For each item of ${output} (from step ${n})`
+    }
+    return step.run !== undefined && draft.children.length > 0
+      ? `For each ${draft.children.map((c) => c.schema).join(' and ')} of the ${kind}`
+      : null
+  }
   // What the form says of a field only once it is touched or saved.
   const need = (key: string) => (showMissing ? problems[key] : undefined)
 
@@ -306,10 +317,13 @@ export function WorkflowBuilder({
         {draft.steps.map((step, i) => (
           <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
             <Arrow />
-            <Loop on={looped && step.run !== undefined} label={loopLabel}>
+            <Loop label={loopOf(step)}>
               <StepCard
                 step={step}
                 flow={flows[i]}
+                earlier={earlierOutputs(draft.steps, flows, i)}
+                content={content}
+                scripts={scripts}
                 focus={focus}
                 onFocus={setFocus}
                 index={i}

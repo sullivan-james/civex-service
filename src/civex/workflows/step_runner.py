@@ -536,6 +536,11 @@ class LocalStepRunner:
             env["CIVEX_CHILD_COUNT"] = str(len(request.get("child_ids") or []))
         if len(request["records"]) == 1:
             env["CIVEX_RECORD_ID"] = str(request["records"][0]["id"])
+        item = c.get("item")
+        if item:
+            from civex.workflows.items import item_env
+
+            env.update(item_env(item["value"], item["index"], item["count"]))
         if prior:
             env["CIVEX_PRIOR_OUT"] = ":".join(f"{out_root}/{p}" for p in prior)
         return env

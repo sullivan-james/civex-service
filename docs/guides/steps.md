@@ -115,6 +115,36 @@ A `run:` step can hand a table to a later built-in: write
 input `<step id>.<name>` receives it, for example `inputs: {rows: make.rows}` on
 a `civex.save_records@1` step. A table name is letters, digits, `_` and `-`.
 
+## Declared outputs and loops
+
+A commands step can list the names it gives, and a later step can run once for
+each item of one of them.
+
+```yaml
+steps:
+  - id: list
+    outputs: [rows, total]        # the step must give both, or it fails naming the missing one
+    run: |
+      mkdir -p "$CIVEX_OUT/tables"
+      ls *.csv | awk 'BEGIN{print "name"}{print}' > "$CIVEX_OUT/tables/rows.csv"
+      civex output total="$(ls *.csv | wc -l)"
+  - id: each
+    for_each: list.rows            # one run per row
+    run: echo "$CIVEX_ITEM_NAME ($CIVEX_ITEM_INDEX of $CIVEX_ITEM_COUNT)"
+```
+
+`for_each: <step>.<output>` takes a table (`tables/<name>.csv`: each row), a
+list, or a text output (a JSON array, else one item per line); at most 500
+items. Items run one after another. The step sees `$CIVEX_ITEM` (the item as
+JSON), `$CIVEX_ITEM_INDEX`, `$CIVEX_ITEM_COUNT`, and for a row each
+shell-safe column as `$CIVEX_ITEM_<COLUMN>` (a plain value is
+`$CIVEX_ITEM_VALUE`). An item that fails is a `fail` warning on the step and
+the others go on; every item failing fails the step. What the items gave is
+gathered for later steps: a text output becomes the list of each item's value
+(null where one failed), tables are joined, counts add, and `items` and
+`items_failed` say how many. A step with `for_each` runs in its own sandbox,
+not in a shared job.
+
 ## Context and lookups
 
 Each line of `$CIVEX_RECORDS` carries the record's `context` (the values `context:`

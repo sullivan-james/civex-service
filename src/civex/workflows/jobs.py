@@ -63,6 +63,7 @@ def groupable(step: StepDef) -> bool:
     """Whether the step can share a sandbox: commands, run once for all records."""
     return (
         step.run is not None
+        and step.for_each is None
         and step.run.command is not None
         and step.run.group_by is None
     )

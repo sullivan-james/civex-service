@@ -1,0 +1,110 @@
+"""Run one step of a Try: the earlier steps' outputs come from the last Try."""
+
+from __future__ import annotations
+
+import dataclasses
+
+import pytest
+
+from civex.context import build_context
+from civex.domain import features as f
+from civex.domain.exceptions import ValidationError
+from civex.project import Project
+from civex.workflows.definition import parse_workflow
+from civex.workflows.trial import try_workflow
+
+_WF = """
+name: w
+runs_on: server
+record_schema: doc
+steps:
+  - id: a
+    run: {command: first, image: img:1}
+  - id: b
+    inputs: {x: a.out}
+    run: {command: second, image: img:1}
+"""
+
+
+@pytest.fixture
+def world(ctx):
+    ctx.schema_svc.create("doc")
+    ctx.schema_svc.add_field("doc", "title", "string")
+    ctx.dataset_svc.create("c")
+    rec = ctx.record_svc.add("c", "doc", {"title": "t"})
+    ctx.commit()
+    ran: list[str] = []
+
+    class Runner:
+        def run(self, spec, request, work, timeout):
+            ran.append(request["context"]["step"])
+            return {"contract": 1, "set": {}, "output": {"out": "v"}}
+
+    project = dataclasses.replace(
+        Project.local(ctx.config),
+        features=frozenset({f.WORKFLOW_RUNS}),
+        step_runner=Runner(),
+    )
+    return build_context(project), rec, ran
+
+
+def test_one_step_uses_what_the_last_try_gave(world) -> None:
+    ctx, rec, ran = world
+    wf = parse_workflow(_WF)
+    assert try_workflow(ctx, wf, str(rec.id)).ok
+    assert ran == ["a", "b"]
+    ran.clear()
+    result = try_workflow(ctx, wf, str(rec.id), only_step="b")
+    assert result.ok and ran == ["b"]
+    assert [s["step_id"] for s in result.steps] == ["b"]
+
+
+def test_without_a_try_the_earlier_steps_run_first(world) -> None:
+    ctx, rec, ran = world
+    result = try_workflow(
+        ctx,
+        parse_workflow(_WF.replace("w\n", "fresh\n", 1)),
+        str(rec.id),
+        only_step="b",
+    )
+    assert result.ok and ran == ["a", "b"]
+
+
+def test_changing_an_earlier_step_drops_what_was_kept(world) -> None:
+    ctx, rec, ran = world
+    try_workflow(ctx, parse_workflow(_WF), str(rec.id))
+    ran.clear()
+    changed = parse_workflow(_WF.replace("first", "first --more"))
+    try_workflow(ctx, changed, str(rec.id), only_step="b")
+    assert ran == ["a", "b"]
+
+
+def test_a_step_that_is_not_there_is_refused(world) -> None:
+    ctx, rec, _ = world
+    with pytest.raises(ValidationError, match="no step|There is no step"):
+        try_workflow(ctx, parse_workflow(_WF), str(rec.id), only_step="zzz")
+
+
+def test_a_host_trial_keeps_more_changes_and_passes_only_step(ctx, monkeypatch) -> None:
+    from civex.workflows import host, trial
+
+    ctx.schema_svc.create("doc")
+    ctx.dataset_svc.create("c")
+    rec = ctx.record_svc.add("c", "doc", {})
+    ctx.commit()
+    seen: list[str | None] = []
+
+    def fake(ctx_, wf, record_id, inputs, scripts, should_stop, only_step=None):
+        seen.append(only_step)
+        return trial.TrialResult(
+            ok=True, steps=[], changes=[], would_start={}, more_changes=7
+        )
+
+    monkeypatch.setattr(trial, "try_workflow", fake)
+    (row,) = host.try_for_host(
+        Project.local(ctx.config),
+        "name: w\nrecord_schema: doc\nsteps:\n  - id: a\n    run: ls\n",
+        [str(rec.id)],
+        only_step="a",
+    )
+    assert row.more_changes == 7 and seen == ["a"]
