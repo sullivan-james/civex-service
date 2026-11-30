@@ -115,6 +115,24 @@ def test_run_many_hands_over_one_run_and_skips_missing(setup) -> None:
     assert hook.asked[0].record_ids == tuple(ids)
 
 
+def test_run_many_on_a_filter_hands_the_host_the_ids_in_runs_of_the_limit(
+    setup, monkeypatch
+) -> None:
+    from civex.workflows import selection
+
+    c, hook, ids = setup
+    r = c.post("/api/workflows/w/run-many", json={"schema_name": "doc"})
+    assert r.status_code == 202, r.text
+    assert r.json()["records"] == 2 and r.json()["runs"] == 1
+    assert sorted(hook.asked[0].record_ids) == sorted(ids)
+
+    hook.asked.clear()
+    monkeypatch.setattr(selection, "MAX_RUN_RECORDS", 1)
+    r = c.post("/api/workflows/w/run-many", json={"schema_name": "doc"})
+    assert r.json()["runs"] == 2 and r.json()["hosted"]["id"] == "r1"
+    assert [len(a.record_ids) for a in hook.asked] == [1, 1]
+
+
 def test_a_run_named_by_its_file_reaches_the_host_by_its_name(setup) -> None:
     c, hook, ids = setup
     content = WF.replace("name: w", "name: Shown name")

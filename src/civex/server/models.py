@@ -2706,11 +2706,17 @@ class RerunJobsResponse(BaseModel):
     )
 
 
-class RunManyRequest(BaseModel):
-    record_ids: list[str] = Field(
+class RunManyRequest(RecordQueryRequest):
+    """Which records to run on: exactly `record_ids`, or every record the query
+    (`schema_name`, `collection`, `within`, `filter`, `where`, `search`) lists:
+    "all N matching" is what a list with those filters shows."""
+
+    record_ids: list[str] | None = Field(
+        default=None,
         min_length=1,
-        max_length=500,
-        description="Ids of the records to run the workflow on, one run each.",
+        max_length=2000,
+        description="Exactly these records (the query fields are then ignored). "
+        "To go past 2000, send the query instead.",
     )
 
 
@@ -2734,12 +2740,20 @@ class RunManyResponse(BaseModel):
     hosted: HostedRunResponse | None = Field(
         default=None,
         description="Set instead of `started` when the host makes the runs "
-        "itself: one run for all the records.",
+        "itself: the first run it was handed (one run for up to 10,000 records).",
     )
     skipped: list[SkippedJob] = Field(
         default_factory=list,
         description="Records the workflow was not run on, each with why: not "
         "found, or not the schema the workflow is for.",
+    )
+    runs: int = Field(
+        default=0,
+        description="How many runs were queued (or handed to the host) in all; "
+        "`started` lists at most the first 500.",
+    )
+    records: int = Field(
+        default=0, description="How many records those runs are for, in all."
     )
 
 

@@ -17,6 +17,7 @@ import {
 } from '../api/workflows'
 import { useToast } from '../components/ui/ToastProvider'
 import type { FilterTreeWire } from '../utils/filterTree'
+import type { RecordSelection } from '../api/records'
 
 /** After anything that queues, finishes or stops runs: the lists, and the status
  * bar's tracker at once, instead of whenever it next polls (idle, that is every
@@ -140,8 +141,13 @@ export function useRunWorkflow() {
 export function useRunWorkflowOnMany() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ name, recordIds }: { name: string; recordIds: string[] }) =>
-      workflowsApi.runMany(name, recordIds),
+    mutationFn: ({
+      name,
+      selection,
+    }: {
+      name: string
+      selection: RecordSelection
+    }) => workflowsApi.runMany(name, selection),
     onSuccess: () => refreshRuns(qc),
   })
 }

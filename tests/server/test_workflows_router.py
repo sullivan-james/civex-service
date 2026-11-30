@@ -333,3 +333,119 @@ def test_run_many_refuses_a_workflow_that_needs_files(client: TestClient) -> Non
 def test_run_many_unknown_workflow_is_404(client: TestClient) -> None:
     resp = client.post("/api/workflows/ghost/run-many", json={"record_ids": ["x"]})
     assert resp.status_code == 404
+
+
+_BATCH = _PER_RECORD.replace(
+    "name: stamp",
+    "name: stamp-all\nbatch: true\ntriggers:\n  record_created:\n    schema: doc",
+)
+
+
+def _more_docs(client: TestClient, n: int) -> list[str]:
+    return [
+        client.post(
+            "/api/collections/study/records",
+            json={"schema_name": "doc", "data": {"title": f"m{i}"}},
+        ).json()["id"]
+        for i in range(n)
+    ]
+
+
+def test_run_many_on_a_filter_goes_past_500_records(
+    client: TestClient, monkeypatch
+) -> None:
+    from civex.workflows import selection
+
+    monkeypatch.setattr(selection, "PAGE_RECORDS", 100)  # several pages
+    client.put("/api/workflows/stamp", json={"content": _PER_RECORD})
+    _doc_records(client, 0)
+    ids = _more_docs(client, 520)
+    other = client.post(
+        "/api/collections/study/records", json={"schema_name": "doc", "data": {}}
+    ).json()["id"]
+
+    resp = client.post(
+        "/api/workflows/stamp/run-many",
+        json={
+            "schema_name": "doc",
+            "collection": "study",
+            "filter": {"field": "title", "op": "contains", "value": "m"},
+        },
+    )
+
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert body["runs"] == 520 and body["records"] == 520
+    assert len(body["started"]) == 500  # the answer lists the first 500
+    done = [
+        *client.get("/api/jobs?limit=500&offset=0").json(),
+        *client.get("/api/jobs?limit=500&offset=500").json(),
+    ]
+    assert other not in {j["record_id"] for j in done}
+    assert {j["record_id"] for j in done} <= set(ids)
+    assert len(done) == 520
+
+
+def test_run_many_batch_workflow_splits_by_the_run_limit(
+    client: TestClient, monkeypatch
+) -> None:
+    from civex.services import workflow_job_service
+    from civex.workflows import selection
+
+    monkeypatch.setattr(selection, "MAX_RUN_RECORDS", 100)
+    monkeypatch.setattr(workflow_job_service, "MAX_RUN_RECORDS", 100)
+    put = client.put("/api/workflows/stamp-all", json={"content": _BATCH})
+    assert put.status_code == 200, put.text
+    _doc_records(client, 0)
+    _more_docs(client, 250)
+
+    resp = client.post(
+        "/api/workflows/stamp-all/run-many",
+        json={"schema_name": "doc", "collection": "study"},
+    )
+
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert body["runs"] == 3 and body["records"] == 250
+    sizes = sorted(
+        len((j["trigger_detail"] or {}).get("record_ids", [j["record_id"]]))
+        for j in body["started"]
+    )
+    assert sizes == [50, 100, 100]
+
+
+def test_run_many_needs_ids_or_a_kind(client: TestClient) -> None:
+    client.put(
+        "/api/workflows/any",
+        json={
+            "content": "name: any\nsteps:\n  - id: r\n    plugin: civex.value_from_filename@1\n"
+            "    config:\n      field: title\n"
+        },
+    )
+    assert client.post("/api/workflows/any/run-many", json={}).status_code == 422
+
+
+def test_run_many_refuses_more_than_the_cap_before_queueing(
+    client: TestClient, monkeypatch
+) -> None:
+    from civex.workflows import selection
+
+    monkeypatch.setattr(selection, "MAX_RUN_MANY_RECORDS", 5)
+    client.put("/api/workflows/stamp", json={"content": _PER_RECORD})
+    _doc_records(client, 6)
+
+    resp = client.post(
+        "/api/workflows/stamp/run-many",
+        json={"schema_name": "doc", "collection": "study"},
+    )
+
+    assert resp.status_code == 422 and "Narrow the filter" in resp.json()["detail"]
+    assert client.get("/api/jobs").json() == []
+
+
+def test_run_many_ids_can_be_more_than_500(client: TestClient) -> None:
+    client.put("/api/workflows/stamp", json={"content": _PER_RECORD})
+    _doc_records(client, 0)
+    ids = _more_docs(client, 520)
+    resp = client.post("/api/workflows/stamp/run-many", json={"record_ids": ids})
+    assert resp.status_code == 202 and resp.json()["records"] == 520

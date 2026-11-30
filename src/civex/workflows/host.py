@@ -94,6 +94,12 @@ from civex.workflows.artifacts import (
 )
 from civex.workflows.run import run_job, run_pending
 from civex.workflows.schedule import parse_cron
+from civex.workflows.selection import (
+    MAX_RUN_MANY_RECORDS,
+    count_matching,
+    matching_record_ids,
+    regroup,
+)
 from civex.workflows.step_contract import StepRunner
 from civex.workflows.step_cli import (
     ARTIFACT_FILES,
@@ -111,6 +117,7 @@ __all__ = [
     "ARTIFACT_MANIFEST",
     "MAX_FAILED_RECORDS",
     "MAX_WARNINGS",
+    "MAX_RUN_MANY_RECORDS",
     "MAX_RUN_RECORDS",
     "RERUN_FRESH",
     "RERUN_ONLY_FAILED",
@@ -132,6 +139,9 @@ __all__ = [
     "TRIAL_FINISHED",
     "TriesWorkflows",
     "TrialRequest",
+    "count_matching",
+    "matching_record_ids",
+    "regroup",
     "TriggerMatch",
     "TriggerScan",
     "try_for_host",

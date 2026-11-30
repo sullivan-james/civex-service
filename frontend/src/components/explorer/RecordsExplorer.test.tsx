@@ -821,8 +821,10 @@ describe('RecordsExplorer', () => {
       },
     ]
     let runManyBodies: { name: string; ids: string[] }[]
+    let runManyQueries: Record<string, unknown>[]
     beforeEach(() => {
       runManyBodies = []
+      runManyQueries = []
       override = (url, method) => {
         if (url.pathname === '/api/workflows') return json(WORKFLOWS)
         if (method === 'POST' && url.pathname.endsWith('/run-many')) {
@@ -914,30 +916,65 @@ describe('RecordsExplorer', () => {
       ).toBeInTheDocument()
     })
 
-    it('is not offered when every matching record is selected, only for the ones ticked', async () => {
+    it("with every matching record selected, confirms the count and sends the list's query", async () => {
       const user = userEvent.setup()
-      const big = { items: [S1, S2], total: 120, offset: 0, limit: 50 }
+      const big = { items: [S1, S2], total: 3412, offset: 0, limit: 50 }
       const base = override!
       override = (url, method) =>
         method === 'GET' && url.pathname.endsWith('/records')
           ? json(big)
-          : base(url, method)
-      renderExplorer({}, '/collections/hb?schema=selection&within=r1')
+          : method === 'POST' && url.pathname.endsWith('/run-many')
+            ? (() => {
+                const last = (
+                  fetch as unknown as {
+                    mock: { calls: [unknown, RequestInit][] }
+                  }
+                ).mock.calls.slice(-1)[0][1].body
+                runManyQueries.push(JSON.parse(String(last)))
+                return json({
+                  started: [],
+                  skipped: [],
+                  runs: 3412,
+                  records: 3412,
+                })
+              })()
+            : base(url, method)
+      renderExplorer({}, '/collections/hb?schema=selection&within=r1&q=a')
       await screen.findByText('a.txt')
       await user.click(
         screen.getByRole('checkbox', { name: 'Select all records' }),
       )
-      expect(
-        screen.getByRole('button', { name: 'Run workflow on 2' }),
-      ).toBeInTheDocument()
-
       await user.click(
-        await screen.findByRole('button', { name: 'Select all 120 matching' }),
+        await screen.findByRole('button', {
+          name: 'Select all 3,412 matching',
+        }),
       )
 
+      await user.click(
+        screen.getByRole('button', { name: 'Run workflow on 3,412' }),
+      )
+      await user.click(
+        await screen.findByRole('menuitem', { name: 'contour-stats' }),
+      )
+      const dialog = await screen.findByRole('dialog')
       expect(
-        screen.queryByRole('button', { name: /Run workflow on/ }),
-      ).toBeNull()
+        within(dialog).getByText('Run contour-stats on 3,412 records?'),
+      ).toBeInTheDocument()
+      expect(runManyQueries).toHaveLength(0) // nothing sent before confirming
+
+      await user.click(within(dialog).getByRole('button', { name: 'Run' }))
+
+      await waitFor(() => expect(runManyQueries).toHaveLength(1))
+      expect(runManyQueries[0]).toMatchObject({
+        collection: 'hb',
+        schema_name: 'selection',
+        within: 'r1',
+        search: 'a',
+      })
+      expect(runManyQueries[0]).not.toHaveProperty('record_ids')
+      expect(
+        await screen.findByText(/Started contour-stats on 3,412 records/),
+      ).toBeInTheDocument()
     })
   })
 

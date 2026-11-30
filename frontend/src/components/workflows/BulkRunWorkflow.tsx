@@ -1,7 +1,10 @@
+import { useState } from 'react'
 import { useNavigate } from 'react-router'
+import type { RecordSelection } from '../../api/records'
 import type { Workflow } from '../../api/workflows'
 import { useRunWorkflowOnMany } from '../../hooks/useWorkflows'
 import { Button, Menu, useToast } from '../ui'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { ChevronDown, Play } from '../ui/icons'
 
 const needsFiles = (wf: Workflow) =>
@@ -21,29 +24,40 @@ export function bulkRunnable(
 }
 
 /** "Run workflow" for a selection of records: pick a workflow and each selected
- * record gets a run, queued in one request. Says how many started and, plainly,
- * any it could not run on and why. */
+ * record gets a run, queued in one request. For "all N matching" (a query, not
+ * ticked ids) the count is confirmed first. Says how many started and,
+ * plainly, any it could not run on and why. */
 export function BulkRunWorkflow({
   workflows,
-  recordIds,
+  selection,
+  count,
   onStarted,
 }: {
   workflows: Workflow[]
-  recordIds: string[]
+  selection: RecordSelection
+  /** How many records the selection is. */
+  count: number
   /** Called once the runs are queued, e.g. to clear the selection. */
   onStarted?: () => void
 }) {
   const toast = useToast()
   const navigate = useNavigate()
   const run = useRunWorkflowOnMany()
+  const [confirming, setConfirming] = useState<Workflow | null>(null)
 
   if (workflows.length === 0) return null
 
   function choose(wf: Workflow) {
+    if ('query' in selection) setConfirming(wf)
+    else start(wf)
+  }
+
+  function start(wf: Workflow) {
+    setConfirming(null)
     run.mutate(
-      { name: wf.name, recordIds },
+      { name: wf.name, selection },
       {
-        onSuccess: ({ started, skipped, hosted }) => {
+        onSuccess: ({ started, skipped, hosted, records }) => {
           if (hosted) {
             const url = hosted.url
             toast.success(
@@ -58,9 +72,10 @@ export function BulkRunWorkflow({
                 : undefined,
             )
           }
-          if (started.length > 0)
+          const n = records ?? started.length
+          if (!hosted && n > 0) {
             toast.success(
-              `Started ${wf.name} on ${started.length.toLocaleString()} ${started.length === 1 ? 'record' : 'records'}.`,
+              `Started ${wf.name} on ${n.toLocaleString()} ${n === 1 ? 'record' : 'records'}.`,
               {
                 action: {
                   label: 'View runs',
@@ -69,6 +84,7 @@ export function BulkRunWorkflow({
                 },
               },
             )
+          }
           if (skipped.length > 0)
             toast.error(
               `Couldn't run ${wf.name} on ${skipped.length.toLocaleString()}: ${skipped[0].reason}${skipped.length > 1 ? ` (and ${skipped.length - 1} more)` : ''}`,
@@ -84,27 +100,38 @@ export function BulkRunWorkflow({
   }
 
   return (
-    <Menu
-      items={workflows.map((wf) => ({
-        label: wf.name,
-        icon: Play,
-        onClick: () => choose(wf),
-      }))}
-      trigger={({ toggle, open }) => (
-        <Button
-          size="sm"
-          disabled={run.isPending}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          onClick={toggle}
-        >
-          <Play size={14} aria-hidden="true" />
-          {run.isPending
-            ? 'Starting…'
-            : `Run workflow on ${recordIds.length.toLocaleString()}`}
-          <ChevronDown size={14} aria-hidden="true" />
-        </Button>
+    <>
+      {confirming && (
+        <ConfirmDialog
+          title="Run workflow"
+          body={`Run ${confirming.name} on ${count.toLocaleString()} ${count === 1 ? 'record' : 'records'}?`}
+          confirmLabel="Run"
+          onConfirm={() => start(confirming)}
+          onClose={() => setConfirming(null)}
+        />
       )}
-    />
+      <Menu
+        items={workflows.map((wf) => ({
+          label: wf.name,
+          icon: Play,
+          onClick: () => choose(wf),
+        }))}
+        trigger={({ toggle, open }) => (
+          <Button
+            size="sm"
+            disabled={run.isPending}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            onClick={toggle}
+          >
+            <Play size={14} aria-hidden="true" />
+            {run.isPending
+              ? 'Starting…'
+              : `Run workflow on ${count.toLocaleString()}`}
+            <ChevronDown size={14} aria-hidden="true" />
+          </Button>
+        )}
+      />
+    </>
   )
 }

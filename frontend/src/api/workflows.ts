@@ -1,5 +1,6 @@
 import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
+import { queryBody, type RecordSelection } from './records'
 import { apiUrl, hostFetch } from '../utils/host'
 
 export interface WorkflowInput {
@@ -215,11 +216,15 @@ export const workflowsApi = {
     api.delete<void>(
       `/workflows/${encodeURIComponent(stem)}${force ? '?force=true' : ''}`,
     ),
-  /** One run of a workflow per record, in one request. */
-  runMany: (name: string, record_ids: string[]) =>
-    api.post<RerunResult>(`/workflows/${encodeURIComponent(name)}/run-many`, {
-      record_ids,
-    }),
+  /** One run of a workflow per record (or per batch), in one request: for
+   * the ticked records, or every record a list's query shows. */
+  runMany: (name: string, selection: RecordSelection) =>
+    api.post<RerunResult>(
+      `/workflows/${encodeURIComponent(name)}/run-many`,
+      'ids' in selection
+        ? { record_ids: selection.ids }
+        : queryBody(selection.query, selection.collection),
+    ),
   run: (name: string, record_id: string) =>
     api.post<WorkflowJob | HostedRun>(
       `/workflows/${encodeURIComponent(name)}/run`,
@@ -445,6 +450,10 @@ export interface RerunResult {
   skipped: { id: string; reason: string }[]
   /** Set instead of `started` where the host makes the runs itself. */
   hosted?: HostedRun | null
+  /** Runs queued in all (`started` lists the first 500) and the records they
+   * are for. */
+  runs?: number
+  records?: number
 }
 
 /** A run the host started in place of this machine (answered 202). */

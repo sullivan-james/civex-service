@@ -8,6 +8,18 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Run a workflow on more than 50 records.** In the records explorer, "Run
+  workflow" now stays available with "select all N matching" on: it confirms
+  the count, then runs on every record the list shows (up to 100,000; more is
+  refused, narrow the filter). `POST /workflows/{name}/run-many` takes either
+  `record_ids` (now up to 2000) or the list's query (`schema_name`,
+  `collection`, `filter`, `search`, ...). The matching records are read a page
+  at a time and runs are queued 500 at a time. A `batch` workflow gets runs of
+  up to 10,000 records instead of one run per record. The answer adds `runs`
+  and `records` (`started` lists the first 500). A host that makes the runs
+  itself is handed runs of up to 10,000 record ids; `civex.workflows.host`
+  also exports `matching_record_ids`, `count_matching` and `regroup` for a host
+  that resolves a filter on its own routes.
 - **Warnings on a host's runs.** A host that makes runs itself can pass
   `HostRun.warning_count` and `HostRunDetail.warnings` (`HostWarning`: message,
   record id, step; at most 100). The runs list shows "completed with N
