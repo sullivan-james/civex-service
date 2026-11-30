@@ -249,7 +249,18 @@ class HostTrialRecord:
     them, `changes` (each record it would create, change or delete, with the
     values before and after), `would_start` (runs its saves would start, by
     workflow) and `error`/`log`. `problem` is set instead when the host could
-    not try it on this record."""
+    not try it on this record.
+
+    What the page shows beyond that, all optional: each step's `outputs` may
+    carry `log` (lines it printed), `warnings` ({level warn|fail, message,
+    record}: `civex warn`/`civex fail`) and `environment` (what it ran in), as
+    in a run's steps; each change may carry `previews` ({sha256 of a file it
+    stores: {kind: "text", text} or {kind: "image", data_url}}, small files
+    only; civex drops any that are too large or not text/raster images) and
+    `more_fields`; `more_changes` counts records it left out of `changes`. A file
+    a change adds or replaces is read from its field's value (`filename`,
+    `size`, `sha256`), so the host fills nothing else for it. civex itself
+    keeps at most 50 changes of 100 values each, whatever the host sends."""
 
     record_id: str
     name: str | None = None
@@ -260,6 +271,7 @@ class HostTrialRecord:
     error: dict[str, Any] | None = None
     log: str | None = None
     problem: str | None = None
+    more_changes: int = 0
 
 
 @dataclass(frozen=True)

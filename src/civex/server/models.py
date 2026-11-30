@@ -2279,6 +2279,20 @@ class TrialFieldChange(BaseModel):
     )
     before: Any = Field(None, description="The value before the run (null: none).")
     after: Any = Field(None, description="The value the run would leave.")
+    clipped: bool = Field(
+        False, description="A long value was cut short (text, or a long list)."
+    )
+
+
+class TrialFilePreview(BaseModel):
+    """What a small file a trial would store looks like, inline: its first
+    bytes as text, or a small raster image as a data URL."""
+
+    kind: str = Field(description="text or image.")
+    text: str | None = Field(None, description="For text: the file's first bytes.")
+    data_url: str | None = Field(
+        None, description="For an image: `data:image/...;base64,...`."
+    )
 
 
 class TrialRecordChange(BaseModel):
@@ -2288,7 +2302,16 @@ class TrialRecordChange(BaseModel):
     action: str = Field(description="created, updated or deleted.")
     fields: list[TrialFieldChange] = Field(
         default_factory=list,
-        description="The values that would differ; for a new record, those it sets.",
+        description="The values that would differ; for a new record, those it sets "
+        "(a file field's value is the file's name, size and hash).",
+    )
+    more_fields: int = Field(
+        0, description="Changed values left out: only the first are listed."
+    )
+    previews: dict[str, TrialFilePreview] = Field(
+        default_factory=dict,
+        description="Small files the run would store, by sha256 (the `sha256` of "
+        "the file value in `fields`): shown inline. A file with none has no preview.",
     )
 
 
@@ -2300,7 +2323,11 @@ class WorkflowTrialResponse(BaseModel):
     )
     changes: list[TrialRecordChange] = Field(
         default_factory=list,
-        description="Every record the run would create, change or delete.",
+        description="Every record the run would create, change or delete (the "
+        "tried record first; at most the first 50).",
+    )
+    more_changes: int = Field(
+        0, description="Records it touched beyond those in `changes`."
     )
     would_start: dict[str, int] = Field(
         default_factory=dict,

@@ -39,7 +39,7 @@ import { runOnHref } from '../utils/runOn'
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
-  { id: 'try', label: 'Preview' },
+  { id: 'try', label: 'Try it' },
   { id: 'sharing', label: 'Sharing' },
   { id: 'settings', label: 'Settings' },
 ] as const

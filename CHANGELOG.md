@@ -8,6 +8,17 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Try shows what a workflow would change.** In the editor, **Try** (not
+  automatic any more) runs the workflow on the chosen records, or the latest
+  five, and shows per record each value as now and after, records it would
+  add or delete, the files it would add, replace or remove (name, kind, size,
+  and a look at small text and images), `civex warn` and `civex fail` notes, each
+  step's output and environment, and a record left out because a file is not on
+  the host yet. Nothing is saved. Answers are capped (50 records, 100 values
+  each) and say how much more there was. A host's trial may now also send
+  `previews`, `more_fields`, `more_changes` and steps' `log`, `warnings` and
+  `environment`, all optional.
+
 - **The workflow editor: When, On what, Do.** The builder is three sections.
   *When*: a record added or changed (and which fields), or a schedule (every
   hour, day or week in UTC, or a cron text). *On what*: the kind of record, the

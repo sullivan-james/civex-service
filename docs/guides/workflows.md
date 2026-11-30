@@ -547,18 +547,30 @@ workflow on or off is in its Settings tab, not the editor. A
 schema's **Automations** tab has **New workflow for these**, which starts with
 that schema chosen.
 
-### Preview
+### Try it
 
-The **Preview** beside the builder runs what is on screen, saved or not, on
-the five records of its kind changed last, and runs again a moment after each
-change, so you see what a change does as you make it. **Choose records…**
-picks up to ten others. For each record it says in a line what it would set
-or where it fails, marks the records whose result just changed, and opens to
-the full account: each record it would add, change or delete with the values
-before and after, files that matched no record, and other workflows its saves
-would start. Everything it did is undone each time. A workflow that asks for
-files when it starts shows a place to give some. Each workflow's page has the
-same preview as a tab.
+**Try it** beside the builder runs what is on screen, saved or not, when you
+press **Try**: on the five records of its kind changed last, or on records you
+pick with **Choose records…** (up to ten). It does not run by itself; on a
+host a try takes a while. If you edit afterwards it says so and waits for
+**Try again**. Nothing is saved. For each record it says in a line what it
+would set or where it fails, and opens to the full account:
+
+- each record it would add, change or delete, with every changed value as
+  *now* and *after* (the first ten, then **Show all**; a very long value is cut
+  short);
+- the files it would add, replace or remove, with name, kind and size, and a
+  look at a small text file or image (never an SVG);
+- what its steps flagged (`civex warn`, `civex fail`), what each printed and
+  what it ran in, as a run's page shows them;
+- a record it left out because a file it needs is **not on the host yet**
+  (kept on a device);
+- files that matched no record, and other workflows its saves would start.
+
+At most 50 records, 100 values each and five file previews are returned; it
+says how many more there were. Everything it did is undone each time. A
+workflow that asks for files when it starts shows a place to give some. Each
+workflow's page has the same Try as a tab.
 
 From the command line, a try runs on one record:
 

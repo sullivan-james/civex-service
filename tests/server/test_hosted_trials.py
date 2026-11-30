@@ -35,6 +35,8 @@ class TrialHost:
         self.cancelled: list[str] = []
         self.refuse: str | None = None
         self.status = "running"
+        # What `get_trial` answers for the record, instead of the default.
+        self.answer: HostTrialRecord | None = None
 
     def _run(self, status: str | None = None) -> HostRun:
         return HostRun(
@@ -63,6 +65,8 @@ class TrialHost:
     def get_trial(self, trial_id: str) -> HostTrial | None:
         if trial_id != "t1":
             return None
+        if self.answer is not None:
+            return HostTrial(self._run(), [self.answer])
         records = (
             [
                 HostTrialRecord(
@@ -240,3 +244,77 @@ def test_without_hosted_runs_there_are_no_trial_routes(project_dir: Path) -> Non
     )
     d = TestClient(app, raise_server_exceptions=False)
     assert d.post("/api/workflows/trials", json={"content": WF}).status_code == 501
+
+
+def _change(rid: str, n_fields: int, **extra) -> dict:
+    return {
+        "record_id": rid,
+        "schema_name": "doc",
+        "name": rid,
+        "action": "updated",
+        "fields": [
+            {
+                "field": f"f{i}",
+                "label": f"F{i}",
+                "dtype": "string",
+                "before": "a",
+                "after": "b" * 5000,
+            }
+            for i in range(n_fields)
+        ],
+        **extra,
+    }
+
+
+def test_what_a_host_sends_is_held_to_the_limits_of_a_local_trial(setup) -> None:
+    c, hook, ids, _ = setup
+    c.post("/api/workflows/trials", json={"content": WF, "record_ids": [ids[0]]})
+    big = "data:image/png;base64," + "A" * 400_000
+    hook.answer = HostTrialRecord(
+        record_id=ids[0],
+        name="Rec",
+        # the tried record is last: it still leads
+        changes=[_change(f"other{i}", 1) for i in range(60)]
+        + [
+            _change(
+                ids[0],
+                150,
+                previews={
+                    "a": {"kind": "text", "text": "x" * 9000},
+                    "b": {"kind": "image", "data_url": big},
+                    "c": {
+                        "kind": "image",
+                        "data_url": "data:image/svg+xml;base64,AAAA",
+                    },
+                    "d": {"kind": "image", "data_url": "data:image/png;base64,AAAA"},
+                },
+            )
+        ],
+        more_changes=3,
+        steps=[
+            {
+                "step_id": "s",
+                "status": "success",
+                "outputs": {
+                    "log": [f"line {i}" for i in range(5000)],
+                    "warnings": [{"level": "warn", "message": "m"}] * 500,
+                    "environment": {"where": "the host"},
+                },
+            }
+        ],
+        log="y" * 300_000,
+    )
+    (t,) = c.get("/api/workflows/trials/t1").json()["trials"]
+    res = t["result"]
+    assert len(res["changes"]) == 50 and res["changes"][0]["record_id"] == ids[0]
+    assert res["more_changes"] == 3 + 11
+    first = res["changes"][0]
+    assert len(first["fields"]) == 100 and first["more_fields"] == 50
+    assert first["fields"][0]["clipped"] and len(first["fields"][0]["after"]) == 2000
+    # only a small text file and a small raster image are previewed
+    assert set(first["previews"]) == {"a", "d"}
+    assert len(first["previews"]["a"]["text"]) == 4096
+    out = res["steps"][0]["outputs"]
+    assert out["log"][-1] == "line 4999" and len(out["log"]) == 1000
+    assert len(out["warnings"]) == 200 and out["environment"] == {"where": "the host"}
+    assert len(res["log"]) == 200_000

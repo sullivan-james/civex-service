@@ -579,8 +579,8 @@ export default function WorkflowEditorPage({
               ready={!!draft && toFinish === 0}
               waiting={
                 draft
-                  ? `Choose ${toFinish} more thing${toFinish === 1 ? '' : 's'} on the left and the preview starts.`
-                  : 'Fix the YAML and the preview starts.'
+                  ? `Choose ${toFinish} more thing${toFinish === 1 ? '' : 's'} on the left and you can try it.`
+                  : 'Fix the YAML and you can try it.'
               }
               onInvalid={setIssues}
             />

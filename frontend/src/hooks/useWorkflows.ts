@@ -79,7 +79,8 @@ export function useSetWorkflowEnabled() {
 
 /** Try a workflow on a record; nothing it does is kept. */
 /** What the workflow on screen would do, tried on records and undone; asked
- * again whenever the YAML, the records or the files change. */
+ * again whenever the YAML, the records or the files change, or `run` does
+ * (pressing Try again). */
 export function useWorkflowPreview(
   content: string,
   recordIds: string[],
@@ -87,6 +88,7 @@ export function useWorkflowPreview(
   enabled: boolean,
   scripts: Record<string, string> = {},
   onHost = false,
+  run = 0,
 ) {
   const fileKey = Object.entries(files).map(([k, list]) => [
     k,
@@ -100,6 +102,7 @@ export function useWorkflowPreview(
       fileKey,
       scripts,
       onHost,
+      run,
     ],
     // Where a host runs the workflows the trial runs there and is polled; a
     // newer ask (or leaving) stops the wait and the host's trial.

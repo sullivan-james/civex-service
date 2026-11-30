@@ -74,13 +74,19 @@ from civex.server.models import (
 from civex.workflows.hosted_runs import (
     HostedRuns,
     HostTrial,
+    HostTrialRecord,
     RunRequest,
     TriesWorkflows,
     TrialRequest,
 )
 from civex.workflows.definition import WorkflowDef, run_inputs, trigger_summaries
 from civex.workflows.selection import count_matching, matching_record_ids, regroup
-from civex.workflows.trial import try_workflow
+from civex.workflows.trial import (
+    MAX_LOG_CHARS,
+    clamp_changes,
+    clamp_steps,
+    try_workflow,
+)
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
 
@@ -644,27 +650,30 @@ def _trying(ctx: AppContext) -> TriesWorkflows:
     return hosted
 
 
+def _host_row(r: HostTrialRecord) -> TrialOnRecord:
+    """A host's answer for one record, held to the limits of a local trial."""
+    if r.problem:
+        return TrialOnRecord(record_id=r.record_id, name=r.name, problem=r.problem)
+    changes, more = clamp_changes(r.changes, r.more_changes, first=r.record_id)
+    return TrialOnRecord(
+        record_id=r.record_id,
+        name=r.name,
+        result=WorkflowTrialResponse(
+            ok=r.ok,
+            steps=clamp_steps(r.steps),
+            changes=[TrialRecordChange.model_validate(c) for c in changes],
+            more_changes=more,
+            would_start=r.would_start,
+            error=r.error,
+            log=r.log[-MAX_LOG_CHARS:] if r.log else r.log,
+        ),
+    )
+
+
 def _trial_answer(
     trial: HostTrial, workflow: str, shown: list[TrialOnRecord] | None = None
 ) -> HostedTrialResponse:
-    rows = [
-        TrialOnRecord(
-            record_id=r.record_id,
-            name=r.name,
-            problem=r.problem,
-            result=None
-            if r.problem
-            else WorkflowTrialResponse(
-                ok=r.ok,
-                steps=r.steps,
-                changes=[TrialRecordChange.model_validate(c) for c in r.changes],
-                would_start=r.would_start,
-                error=r.error,
-                log=r.log,
-            ),
-        )
-        for r in trial.records
-    ]
+    rows = [_host_row(r) for r in trial.records]
     return HostedTrialResponse(
         id=trial.run.id,
         workflow=workflow,

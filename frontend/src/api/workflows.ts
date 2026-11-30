@@ -375,6 +375,16 @@ export interface TrialFieldChange {
   dtype: string | null
   before: unknown
   after: unknown
+  /** A long value was cut short. */
+  clipped?: boolean
+}
+
+/** A small file a trial would store, shown inline: its first bytes, or a
+ * small raster image. */
+export interface TrialFilePreview {
+  kind: 'text' | 'image'
+  text?: string | null
+  data_url?: string | null
 }
 
 /** One record a trial run would create, change or delete. */
@@ -384,6 +394,10 @@ export interface TrialRecordChange {
   name: string | null
   action: 'created' | 'updated' | 'deleted'
   fields: TrialFieldChange[]
+  /** Changed values left out: only the first are listed. */
+  more_fields?: number
+  /** Previews of the small files it would store, by their sha256. */
+  previews?: Record<string, TrialFilePreview>
 }
 
 /** What trying a workflow on a record would have done; nothing was kept. */
@@ -406,6 +420,8 @@ export interface TrialResult {
   ok: boolean
   steps: StepExecution[]
   changes: TrialRecordChange[]
+  /** Records it touched beyond `changes` (only the first are listed). */
+  more_changes?: number
   /** Runs its saves would start, by workflow name. */
   would_start: Record<string, number>
   error: ErrorDetails | null

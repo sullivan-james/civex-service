@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import type { TrialOnRecord, TrialResult } from '../../api/workflows'
@@ -114,17 +115,24 @@ function renderIt(props: Partial<Parameters<typeof TrialPanel>[0]> = {}) {
   )
   const r = render(view({}))
   return {
+    unmount: () => r.unmount(),
     rerender: (p: Partial<Parameters<typeof TrialPanel>[0]>) =>
       r.rerender(view(p)),
   }
 }
 
-describe('TrialPanel (the live preview)', () => {
-  it('runs by itself on the latest records and says what each would get', async () => {
+const press = async (name = 'Try') =>
+  userEvent.click(await screen.findByRole('button', { name }))
+
+describe('TrialPanel (Try)', () => {
+  it('runs when Try is pressed, on the latest records, and says what each would get', async () => {
     answer = () => ({
       body: trials(on('r1', ok('new')), on('r2', ok('other'))),
     })
     renderIt()
+    await new Promise((r) => setTimeout(r, 100))
+    expect(sent).toEqual([])
+    await press()
     expect(
       await screen.findByText(/Would change every one\./),
     ).toBeInTheDocument()
@@ -132,11 +140,11 @@ describe('TrialPanel (the live preview)', () => {
     expect(screen.getByText('Dive 7')).toBeInTheDocument()
     expect(screen.getByText('new')).toBeInTheDocument()
     expect(
-      screen.getByText(/On the 2 Recording records changed last/),
+      screen.getByText(/On the Recording records changed last/),
     ).toBeInTheDocument()
   })
 
-  it('runs again when the workflow changes and marks what changed', async () => {
+  it('waits to be told again when the workflow changes, then marks what changed', async () => {
     answer = ({ content }) => ({
       body: trials(
         on('r1', ok(content === 'name: x' ? 'new' : 'newer')),
@@ -144,11 +152,13 @@ describe('TrialPanel (the live preview)', () => {
       ),
     })
     const { rerender } = renderIt()
+    await press()
     await screen.findByText('new')
     rerender({ content: 'name: y' })
-    expect(
-      await screen.findByText('newer', {}, { timeout: 3000 }),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(/edited it since/)).toBeInTheDocument()
+    expect(sent).toHaveLength(1)
+    await press('Try again')
+    expect(await screen.findByText('newer')).toBeInTheDocument()
     const badges = screen.getAllByText('Changed')
     expect(badges).toHaveLength(1)
     expect(sent.map((b) => b.content)).toEqual(['name: x', 'name: y'])
@@ -184,6 +194,7 @@ describe('TrialPanel (the live preview)', () => {
       ),
     })
     renderIt()
+    await press()
     expect(
       await screen.findByText(/Step 1 fails: Field 'x' not found/),
     ).toBeInTheDocument()
@@ -197,6 +208,7 @@ describe('TrialPanel (the live preview)', () => {
     })
     const onInvalid = vi.fn()
     renderIt({ onInvalid })
+    await press()
     await waitFor(() =>
       expect(screen.getByText(/Unknown plugin 'nope'/)).toBeInTheDocument(),
     )
@@ -207,7 +219,7 @@ describe('TrialPanel (the live preview)', () => {
     answer = () => ({ body: trials() })
     renderIt({ ready: false, waiting: 'Choose 2 more things.' })
     expect(screen.getByText('Choose 2 more things.')).toBeInTheDocument()
-    await new Promise((r) => setTimeout(r, 800))
+    expect(screen.getByRole('button', { name: 'Try' })).toBeDisabled()
     expect(sent).toEqual([])
   })
 
@@ -240,11 +252,215 @@ describe('TrialPanel (the live preview)', () => {
     }
     answer = () => ({ body: trials(on('r1', result)) })
     renderIt()
+    await press()
     expect(await screen.findByText(/site: north/)).toBeTruthy()
     expect(screen.getByText(/cal: calibration\.csv/)).toBeTruthy()
     expect(
       screen.getByText(/Left out: no cal record where site = south/),
     ).toBeTruthy()
+  })
+})
+
+const PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+const step = (
+  step_id: string,
+  outputs: Record<string, unknown> | null,
+  status: 'success' | 'failed' = 'success',
+) => ({
+  step_id,
+  plugin: 'run',
+  status,
+  inputs: {},
+  outputs,
+  duration_seconds: 2,
+  error: null,
+  depends_on: [],
+})
+
+describe('TrialPanel: what a trial would do beyond the values', () => {
+  const press1 = async () => {
+    renderIt()
+    await press()
+  }
+
+  it('lists files it would add or replace, with a preview of small ones', async () => {
+    const result: TrialResult = {
+      ...ok('x'),
+      changes: [
+        {
+          record_id: 'r1',
+          schema_name: 'rec',
+          name: 'Dive 7',
+          action: 'updated',
+          fields: [
+            {
+              field: 'summary',
+              label: 'Summary',
+              dtype: 'file',
+              before: { sha256: 'aa', filename: 'old.csv', size: 10 },
+              after: { sha256: 'bb', filename: 'stats.csv', size: 2048 },
+            },
+            {
+              field: 'plot',
+              label: 'Plot',
+              dtype: 'file',
+              before: null,
+              after: { sha256: 'cc', filename: 'plot.png', size: 90 },
+            },
+            {
+              field: 'title',
+              label: 'Title',
+              dtype: 'string',
+              before: 'a',
+              after: 'b',
+            },
+          ],
+          previews: {
+            bb: { kind: 'text', text: 'col1,col2\n1,2' },
+            cc: { kind: 'image', data_url: PNG },
+          },
+        },
+      ],
+    }
+    answer = () => ({ body: trials(on('r1', result)) })
+    await press1()
+    const files = await screen.findByRole('list', { name: 'Files' })
+    expect(files.textContent).toContain('Would replace')
+    expect(files.textContent).toContain('stats.csv')
+    expect(files.textContent).toContain('Table · 2.0 KB')
+    expect(files.textContent).toContain('Now: old.csv')
+    expect(files.textContent).toContain('Would be added')
+    expect(files.textContent).toContain('Image · 90 B')
+    expect(screen.getByLabelText('stats.csv preview').textContent).toContain(
+      'col1,col2',
+    )
+    expect(screen.getByAltText('plot.png preview')).toBeInTheDocument()
+    expect(
+      screen.getByText(/It would change 1 record and store 2 files/),
+    ).toBeTruthy()
+  })
+
+  it('never shows an image preview that is not a raster data URL', async () => {
+    const result: TrialResult = {
+      ...ok('x'),
+      changes: [
+        {
+          record_id: 'r1',
+          schema_name: 'rec',
+          name: 'Dive 7',
+          action: 'updated',
+          fields: [
+            {
+              field: 'p',
+              label: 'P',
+              dtype: 'file',
+              before: null,
+              after: { sha256: 'cc', filename: 'p.png', size: 9 },
+            },
+          ],
+          previews: {
+            cc: { kind: 'image', data_url: 'https://evil.example/x.png' },
+          },
+        },
+      ],
+    }
+    answer = () => ({ body: trials(on('r1', result)) })
+    await press1()
+    await screen.findByRole('list', { name: 'Files' })
+    expect(screen.queryByAltText('p.png preview')).toBeNull()
+  })
+
+  it('says a record was left out because its file is not on the host yet', async () => {
+    const result: TrialResult = {
+      ...ok('x'),
+      changes: [],
+      steps: [
+        step('go', {
+          warnings: [
+            {
+              level: 'warn',
+              message: "skipped: dive7.wav isn't on the host",
+              record: 'r1',
+            },
+          ],
+        }),
+      ],
+    }
+    answer = () => ({ body: trials(on('r1', result)) })
+    await press1()
+    expect(
+      await screen.findByText('Not on the host yet: dive7.wav'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Changes nothing')).toBeNull()
+    expect(screen.getByText('Not on the host yet')).toBeInTheDocument()
+  })
+
+  it('shows civex warn and civex fail notes, the step logs and what it ran in', async () => {
+    const result: TrialResult = {
+      ...ok('x'),
+      steps: [
+        step('go', {
+          log: ['installing', 'done'],
+          environment: { where: 'the host', image: 'python:3.12' },
+          notes: ['cache restored'],
+          warnings: [
+            { level: 'warn', message: 'sweep 3 looks short', record: 'r1' },
+            { level: 'fail', message: 'no contour', record: null },
+          ],
+        }),
+      ],
+    }
+    answer = () => ({ body: trials(on('r1', result)) })
+    await press1()
+    const warnings = await screen.findByLabelText('Warnings')
+    expect(warnings.textContent).toContain('sweep 3 looks short')
+    expect(warnings.textContent).toContain('no contour')
+    expect(screen.getByText(/1 warning|2 warnings/)).toBeTruthy()
+    await userEvent.click(screen.getByText('Output'))
+    await userEvent.click(screen.getByText('go'))
+    expect((await screen.findByLabelText('go output')).textContent).toBe(
+      'installing\ndone',
+    )
+    expect(screen.getByText('cache restored')).toBeInTheDocument()
+    expect(screen.getByText('Environment')).toBeInTheDocument()
+  })
+
+  it('says how many records and values were left out, and shows all it has', async () => {
+    const fields = Array.from({ length: 12 }, (_, i) => ({
+      field: `f${i}`,
+      label: `Field ${i}`,
+      dtype: 'string',
+      before: null,
+      after: `v${i}`,
+      clipped: i === 0,
+    }))
+    const result: TrialResult = {
+      ...ok('x'),
+      changes: [
+        {
+          record_id: 'r1',
+          schema_name: 'rec',
+          name: 'Dive 7',
+          action: 'updated',
+          fields,
+          more_fields: 40,
+        },
+      ],
+      more_changes: 7,
+    }
+    answer = () => ({ body: trials(on('r1', result)) })
+    await press1()
+    expect(await screen.findByText('Field 9')).toBeInTheDocument()
+    expect(screen.queryByText('Field 10')).toBeNull()
+    expect(screen.getByText(/cut short/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/It touched 7 more records; the first 1 are shown/),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Show all 52' }))
+    expect(screen.getByText('Field 11')).toBeInTheDocument()
+    expect(screen.getByText(/40 more aren’t shown/)).toBeInTheDocument()
   })
 })
 
@@ -271,6 +487,7 @@ describe('TrialPanel where a host runs the workflows', () => {
       trials: n < 2 ? [] : [on('r1', ok('from the runner'))],
     })
     renderIt()
+    await press()
     expect(
       (await screen.findAllByText('from the runner', {}, { timeout: 5000 }))
         .length,
@@ -298,6 +515,7 @@ describe('TrialPanel where a host runs the workflows', () => {
       trials: [on('r1', ok('done'))],
     })
     renderIt()
+    await press()
     expect(await screen.findByText('done')).toBeInTheDocument()
     expect(screen.getByText('Dive 8')).toBeInTheDocument()
   })
@@ -320,6 +538,7 @@ describe('TrialPanel where a host runs the workflows', () => {
       trials: [],
     })
     renderIt()
+    await press()
     expect(
       await screen.findByText('No runner is free right now.'),
     ).toBeInTheDocument()
@@ -356,12 +575,13 @@ describe('TrialPanel where a host runs the workflows', () => {
       ],
     })
     renderIt()
+    await press()
     expect((await screen.findByLabelText('Log')).textContent).toContain(
       '[go] ERROR: Could not open requirements file',
     )
   })
 
-  it('stops the host trial when the workflow changes under it', async () => {
+  it('stops the host trial when the editor is left', async () => {
     startedTrial = () => ({
       id: 't1',
       workflow: 'x',
@@ -378,15 +598,16 @@ describe('TrialPanel where a host runs the workflows', () => {
       sampled: false,
       trials: [],
     })
-    const { rerender } = renderIt()
+    const { unmount } = renderIt()
+    await press()
     await waitFor(() => expect(polls).toBeGreaterThanOrEqual(1))
-    rerender({ content: 'name: y' })
+    unmount()
     await waitFor(
       () => expect(cancelled).toEqual(['/api/workflows/trials/t1']),
       {
         timeout: 5000,
       },
     )
-    expect(sent.map((b) => b.content)).toEqual(['name: x', 'name: y'])
+    expect(sent.map((b) => b.content)).toEqual(['name: x'])
   })
 })
