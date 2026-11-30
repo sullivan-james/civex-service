@@ -511,7 +511,7 @@ function fromField(value: unknown): string | null {
  * value from a field of the record the workflow runs on instead. */
 function canTakeFromField(setting: Setting): boolean {
   const kind = setting.hint.kind
-  if (kind && kind !== 'choice') return false
+  if (kind) return false // (a choice, a field list, a pattern: not a typed value)
   return ['string', 'integer', 'number', 'boolean', 'any'].includes(
     setting.type,
   )
@@ -542,18 +542,15 @@ export function SettingControl(props: Props) {
         )}
       </Field>
       {takeable && (
-        <SegmentedControl
-          size="sm"
-          label="Fixed value or a field of the record"
-          value={field === null ? 'value' : 'field'}
-          options={[
-            { value: 'value', label: 'Fixed value' },
-            { value: 'field', label: 'Field of the record' },
-          ]}
-          onChange={(v) =>
-            onChange(v === 'field' ? { from_field: '' } : undefined)
+        <button
+          type="button"
+          className="-mt-1 self-start text-xs text-accent opacity-60 hover:opacity-100 focus:opacity-100"
+          onClick={() =>
+            onChange(field === null ? { from_field: '' } : undefined)
           }
-        />
+        >
+          {field === null ? 'Use a field of the record' : 'Use a fixed value'}
+        </button>
       )}
     </>
   )

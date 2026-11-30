@@ -152,10 +152,11 @@ class Step(BuiltinStep):
             "lacks fails the step, naming it.",
         )
         as_written: bool = Field(
-            title="Values are as a spreadsheet shows them",
+            title="Read cells as text, then convert",
             json_schema_extra=advanced(),
             default=False,
-            description="Tables only: every cell is the text it shows. Blank "
+            description="Tables only: take every cell as the text it shows, then "
+            "convert it to its field's type. Blank "
             "cells are left out and each other cell becomes the value its field "
             "holds (a whole number, a date, yes or no); a row with a cell that "
             "can't be that is skipped and named.",

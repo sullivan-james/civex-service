@@ -151,9 +151,7 @@ export function WhenSection({
 }) {
   return (
     <div className="space-y-2">
-      <p className="text-sm text-fg-muted">
-        You can always start it by hand. It can also start by itself:
-      </p>
+      <CheckRow compact checked disabled onChange={() => {}} title="By hand" />
       <CheckRow
         compact
         checked={draft.onCreated}

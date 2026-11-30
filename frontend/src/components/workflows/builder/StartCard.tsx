@@ -37,7 +37,6 @@ export function StartCard({
     : []
   const below = schema ? schemas.filter((s) => s.parent_id === schema.id) : []
   const parts = startSentence(draft, kind)
-  const kindWithChange = draft.onCreated || draft.onUpdated
   const hasFeature = useHasFeature()
   const where = draft.schedule?.records ? draft.schedule.where : null
   const matching = useMatchingCount(draft.schema, where)
@@ -60,20 +59,21 @@ export function StartCard({
       }
     >
       <div className="space-y-4">
-        {/* The kind of record is chosen with the change that starts it; with
-            none (a schedule, by hand) it is chosen under Runs for. */}
+        <section aria-label="Works on" className="space-y-2">
+          <h3 className="text-xs font-semibold uppercase text-fg-subtle">
+            Works on
+          </h3>
+          <KindSelect
+            draft={draft}
+            schemas={schemas}
+            error={problems.schema}
+            onChange={onChange}
+          />
+        </section>
         <section aria-label="Starts when" className="space-y-2">
           <h3 className="text-xs font-semibold uppercase text-fg-subtle">
             Starts when
           </h3>
-          {kindWithChange && (
-            <KindSelect
-              draft={draft}
-              schemas={schemas}
-              error={problems.schema}
-              onChange={onChange}
-            />
-          )}
           <WhenSection
             draft={draft}
             kind={kind}
@@ -83,15 +83,15 @@ export function StartCard({
             onChange={onChange}
           />
         </section>
-        <section aria-label="Runs for" className="space-y-2">
+        <section aria-label="Which ones" className="space-y-2">
           <h3 className="text-xs font-semibold uppercase text-fg-subtle">
-            Runs for
+            Which ones
           </h3>
           <RunsForSection
             draft={draft}
             schemas={schemas}
             problems={problems}
-            withKind={!kindWithChange}
+            withKind={false}
             onChange={onChange}
           />
           {/* One line each of what it comes to: a count now, the clock, rights. */}
@@ -110,19 +110,21 @@ export function StartCard({
             </p>
           )}
         </section>
-        <EnvironmentSelect
-          label="Environment for every step"
-          value={draft.image}
-          none="None: this computer"
-          error={problems.image}
-          onChange={(image) => onChange({ image })}
-        />
-        {draft.image && (
-          <p className="text-xs text-fg-muted">
-            Steps use {environmentOf(draft.image)?.label ?? draft.image} unless
-            a step picks its own.
-          </p>
-        )}
+        <section aria-label="Environment" className="space-y-2">
+          <EnvironmentSelect
+            label="Environment for every step"
+            value={draft.image}
+            none="None: this computer"
+            error={problems.image}
+            onChange={(image) => onChange({ image })}
+          />
+          {draft.image && (
+            <p className="text-xs text-fg-muted">
+              Steps use {environmentOf(draft.image)?.label ?? draft.image}{' '}
+              unless a step picks its own.
+            </p>
+          )}
+        </section>
       </div>
     </Card>
   )

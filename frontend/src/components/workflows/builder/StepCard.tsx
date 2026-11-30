@@ -135,6 +135,7 @@ interface Props {
   folders?: StepFolder[]
   /** What the step gets and gives, and which output is being pointed at. */
   flow?: Flow
+  flows?: Flow[]
   focus?: FlowFocus | null
   /** The outputs of the steps before this one. */
   earlier?: Candidate[]
@@ -357,6 +358,7 @@ export function StepCard(props: Props) {
     folders = [],
     runCtx,
     flow,
+    flows,
     focus = null,
     earlier = [],
     content = '',
@@ -464,6 +466,8 @@ export function StepCard(props: Props) {
           <StepFlow
             step={step.id}
             flow={flow}
+            flows={flows ?? [flow]}
+            steps={steps}
             focus={focus}
             onFocus={onFocus}
           />
@@ -515,7 +519,7 @@ export function StepCard(props: Props) {
           </>
         ) : (
           <>
-            {step.uses === undefined && (
+            {step.uses === undefined && !twoModes && (
               <StepSays
                 step={step}
                 index={index}
@@ -525,24 +529,26 @@ export function StepCard(props: Props) {
                 ctx={settingCtx}
               />
             )}
-            <Field
-              label="What it does"
-              info={plugin?.description || undefined}
-              error={
-                showMissing && !step.plugin && step.uses === undefined
-                  ? 'Choose what this step does.'
-                  : undefined
-              }
-            >
-              <ActionSelect
-                value={
-                  step.uses !== undefined ? `uses:${step.uses}` : step.plugin
+            {!twoModes && (
+              <Field
+                label="What it does"
+                info={plugin?.description || undefined}
+                error={
+                  showMissing && !step.plugin && step.uses === undefined
+                    ? 'Choose what this step does.'
+                    : undefined
                 }
-                plugins={plugins}
-                folders={folders}
-                onChange={onChangePlugin}
-              />
-            </Field>
+              >
+                <ActionSelect
+                  value={
+                    step.uses !== undefined ? `uses:${step.uses}` : step.plugin
+                  }
+                  plugins={plugins}
+                  folders={folders}
+                  onChange={onChangePlugin}
+                />
+              </Field>
+            )}
 
             {step.uses !== undefined && usedFolder && (
               <>

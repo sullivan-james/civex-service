@@ -1,5 +1,10 @@
 import { useCallback, useId, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router'
+import {
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router'
 import CodeMirror, {
   type EditorView,
   type ViewUpdate,
@@ -16,7 +21,10 @@ import { useCollections } from '../hooks/useCollections'
 import { useCloseOrBack } from '../hooks/useCloseOrBack'
 import { Button, Input, Page, SegmentedControl } from '../components/ui'
 import { AutocompleteMenu } from '../components/workflows/YamlAutocomplete'
-import { WorkflowBuilder } from '../components/workflows/builder/WorkflowBuilder'
+import {
+  WorkflowBuilder,
+  type BuilderView,
+} from '../components/workflows/builder/WorkflowBuilder'
 import { TemplatePicker } from '../components/workflows/builder/TemplatePicker'
 import { TrialPanel } from '../components/workflows/TrialPanel'
 import { StepScripts } from '../components/workflows/StepScripts'
@@ -253,6 +261,16 @@ export default function WorkflowEditorPage({
   const [showMissing, setShowMissing] = useState(false)
   const viewRef = useRef<EditorView | null>(null)
   const closeOrBack = useCloseOrBack('/workflows')
+  // The pipeline is the page; the Start card and each step open their own page
+  // below it (`<base>/start`, `<base>/steps/<n>`), and the draft is held here
+  // so edits survive moving between them.
+  const { pathname } = useLocation()
+  const stepAt = /\/steps\/(\d+)$/.exec(pathname)
+  const view: BuilderView = pathname.endsWith('/start')
+    ? 'start'
+    : stepAt
+      ? { step: Number(stepAt[1]) - 1 }
+      : 'pipeline'
 
   const { data: plugins = [] } = useSteps()
   const { data: schemas = [] } = useSchemas()
@@ -374,15 +392,26 @@ export default function WorkflowEditorPage({
   }
 
   const name = detail?.name ?? initialStem
+  const base = isNew
+    ? '/workflows/new'
+    : `/workflows/${encodeURIComponent(initialStem)}/edit`
+  const sub =
+    view === 'start'
+      ? 'Start'
+      : typeof view === 'object'
+        ? `Step ${view.step + 1}`
+        : null
   const breadcrumbs = [
     { label: 'Workflows', to: '/workflows' },
     ...(isNew
-      ? [{ label: 'New workflow' }]
+      ? [{ label: 'New workflow', ...(sub ? { to: base } : {}) }]
       : [
           { label: name, to: `/workflows/${encodeURIComponent(initialStem)}` },
-          { label: 'Edit' },
+          { label: 'Edit', ...(sub ? { to: base } : {}) },
         ]),
+    ...(sub ? [{ label: sub }] : []),
   ]
+  const pipeline = view === 'pipeline'
 
   if (isNew && !template) {
     return (
@@ -463,9 +492,13 @@ export default function WorkflowEditorPage({
         {isLoading ? (
           <p className="text-sm text-fg-muted">Loading…</p>
         ) : (
-          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
+          <div
+            className={`grid items-start gap-4 ${pipeline ? 'lg:grid-cols-[minmax(0,1fr)_24rem]' : ''}`}
+          >
             <div className="flex min-w-0 flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 ${pipeline ? '' : 'hidden'}`}
+              >
                 <SegmentedControl
                   label="Edit as"
                   value={effectiveMode}
@@ -495,6 +528,10 @@ export default function WorkflowEditorPage({
                   stem={isNew ? undefined : stem}
                   content={content ?? ''}
                   scripts={scripts}
+                  view={view}
+                  base={base}
+                  onScripts={setScripts}
+                  onLeave={() => navigate(base)}
                 />
               ) : (
                 <>
@@ -578,23 +615,25 @@ export default function WorkflowEditorPage({
                 </>
               )}
             </div>
-            <div className="flex flex-col gap-2 lg:sticky lg:top-4">
-              <TrialPanel
-                content={content ?? ''}
-                schema={draft?.schema ?? ''}
-                inputs={inputs}
-                plugins={plugins}
-                scripts={scripts}
-                ready={!!draft && toFinish === 0}
-                waiting={
-                  draft
-                    ? `Choose ${toFinish} more thing${toFinish === 1 ? '' : 's'} on the left and you can try it.`
-                    : 'Fix the YAML and you can try it.'
-                }
-                onInvalid={setIssues}
-              />
-              {routeStem && <WorkflowTestsPanel stem={routeStem} />}
-            </div>
+            {pipeline && (
+              <div className="flex flex-col gap-2 lg:sticky lg:top-4">
+                <TrialPanel
+                  content={content ?? ''}
+                  schema={draft?.schema ?? ''}
+                  inputs={inputs}
+                  plugins={plugins}
+                  scripts={scripts}
+                  ready={!!draft && toFinish === 0}
+                  waiting={
+                    draft
+                      ? `Choose ${toFinish} more thing${toFinish === 1 ? '' : 's'} on the left and you can try it.`
+                      : 'Fix the YAML and you can try it.'
+                  }
+                  onInvalid={setIssues}
+                />
+                {routeStem && <WorkflowTestsPanel stem={routeStem} />}
+              </div>
+            )}
           </div>
         )}
       </Page>

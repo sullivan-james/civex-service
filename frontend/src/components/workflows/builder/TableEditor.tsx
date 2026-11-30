@@ -78,6 +78,7 @@ export function TableEditor({
       : split.includes(' ')
   const [record, setRecord] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
+  const [allColumns, setAllColumns] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { data: rec } = useRecord(record)
   const mapping = mapOf(config.field_mapping)
@@ -276,11 +277,27 @@ export function TableEditor({
             </tr>
           </thead>
           <tbody>
-            {columns.map((col) => {
+            {(allColumns ? columns : columns.slice(0, 6)).map((col) => {
               const field = fieldOf(col)
+              const at =
+                sample?.columns.findIndex((c) => c.heading === col) ?? -1
+              const values =
+                at >= 0
+                  ? sample!.rows
+                      .slice(0, 3)
+                      .map((r) => r[at])
+                      .join(' · ')
+                  : ''
               return (
-                <tr key={col}>
-                  <td className="py-1 pr-2 font-mono text-xs">{col}</td>
+                <tr key={col} className={field ? '' : 'text-fg-muted'}>
+                  <td className="py-1 pr-2 font-mono text-xs">
+                    {col}
+                    {values && (
+                      <span className="block max-w-40 truncate font-sans text-fg-subtle">
+                        {values}
+                      </span>
+                    )}
+                  </td>
                   <td className="py-1 pr-2">
                     <Select
                       size="sm"
@@ -337,6 +354,15 @@ export function TableEditor({
             })}
           </tbody>
         </table>
+      )}
+      {parts.fields && columns.length > 6 && (
+        <button
+          type="button"
+          className="text-xs text-accent"
+          onClick={() => setAllColumns((a) => !a)}
+        >
+          {allColumns ? 'Fewer columns' : `+${columns.length - 6} more columns`}
+        </button>
       )}
     </div>
   )

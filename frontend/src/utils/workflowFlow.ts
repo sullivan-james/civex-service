@@ -55,21 +55,17 @@ export function flowOf(
   return flows
 }
 
-/** The start of the workflow as one sentence: "When a Recording changes · on
- * a schedule · by hand · for each Recording". */
+/** The start of the workflow as one line: "Recording · by hand, when added ·
+ * on a schedule". */
 export function startSentence(draft: WorkflowDraft, kind: string): string[] {
-  const when: string[] = []
-  if (draft.onCreated) when.push('is added')
+  const how = ['by hand']
+  if (draft.onCreated) how.push('when added')
   if (draft.onUpdated)
-    when.push(
+    how.push(
       draft.watchFields.length
-        ? `its ${draft.watchFields.join(', ')} changes`
-        : 'changes',
+        ? `when ${draft.watchFields.join(', ')} changes`
+        : 'when it changes',
     )
-  const parts: string[] = []
-  if (when.length) parts.push(`When a ${kind} ${when.join(' or ')}`)
-  if (draft.schedule) parts.push('on a schedule')
-  parts.push('by hand')
-  parts.push(`for each ${draft.schedule?.where ? 'matching ' : ''}${kind}`)
-  return parts
+  if (draft.schedule) how.push('on a schedule')
+  return [draft.schedule?.where ? `Matching ${kind}` : kind, how.join(', ')]
 }

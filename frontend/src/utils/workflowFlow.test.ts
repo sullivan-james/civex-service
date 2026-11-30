@@ -45,10 +45,8 @@ describe('workflowFlow', () => {
       schedule: { cron: '', records: true, where: null, limit: null },
     }
     expect(startSentence(d, 'Recording')).toEqual([
-      'When a Recording changes',
-      'on a schedule',
-      'by hand',
-      'for each Recording',
+      'Recording',
+      'by hand, when it changes, on a schedule',
     ])
   })
 })
