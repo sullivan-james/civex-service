@@ -8,6 +8,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Workflow pages, and a Run on… page.** The workflow list shows each
+  workflow's last run, an On/Off switch for ones that start by themselves, and
+  examples to start from. A workflow's page lists its recent runs. "Run on…" is
+  a page, not a popup: records ticked in the explorer (or everything its query
+  shows) arrive with their count, or are chosen there by collection or by
+  pasting IDs; afterwards it lists the records it skipped and why, with "Run
+  again on skipped".
+
 - **One run page, with a log for each step.** A run has one page, whether it ran
   here or on a host: the "View run" hop to a second page is gone. The page
   lists each step with what it printed and, for a host's runs, what the host

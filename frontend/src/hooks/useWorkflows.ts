@@ -364,3 +364,19 @@ function useAutomationAction(fn: () => Promise<AutomationStatus>) {
 export const useStopAutomation = () => useAutomationAction(automationApi.stop)
 export const useResumeAutomation = () =>
   useAutomationAction(automationApi.resume)
+
+/** The newest run of each workflow, by name, among the latest runs. */
+export function useLastRuns(): Map<string, WorkflowJob> {
+  const { data } = useQuery({
+    queryKey: ['jobs', 'latest'],
+    queryFn: () => jobsApi.list(undefined, undefined, 0, 200),
+    refetchInterval: 10000,
+  })
+  const last = new Map<string, WorkflowJob>()
+  for (const job of data ?? []) {
+    const seen = last.get(job.workflow_name)
+    if (!seen || job.created_at > seen.created_at)
+      last.set(job.workflow_name, job)
+  }
+  return last
+}

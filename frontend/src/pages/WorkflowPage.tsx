@@ -27,13 +27,14 @@ import {
 } from '../components/ui'
 import { LibraryInstallDialog } from '../components/workflows/LibraryInstallDialog'
 import { PublishDialog } from '../components/workflows/PublishDialog'
-import { WorkflowRunModal } from '../components/workflows/WorkflowRunModal'
+import { RecentRuns } from '../components/workflows/RecentRuns'
 import { WorkflowSharing } from '../components/workflows/WorkflowSharing'
 import { WorkflowSummary } from '../components/workflows/WorkflowSummary'
 import { TrialPanel } from '../components/workflows/TrialPanel'
 import { Slot } from '../components/host/Slot'
 import { useFeatures } from '../hooks/useFeatures'
 import { workflowsInLibrary } from '../utils/features'
+import { runOnHref } from '../utils/runOn'
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -58,7 +59,6 @@ export default function WorkflowPage() {
   const deleteWf = useDeleteWorkflow()
   const setEnabled = useSetWorkflowEnabled()
   const { data: detail } = useWorkflow(tab === 'try' ? stem : '')
-  const [running, setRunning] = useState(false)
   const [installing, setInstalling] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -150,8 +150,8 @@ export default function WorkflowPage() {
             </Button>
           )}
           {row.local ? (
-            <Button variant="primary" onClick={() => setRunning(true)}>
-              Run
+            <Button variant="primary" to={runOnHref(stem)}>
+              Run on…
             </Button>
           ) : (
             <Button variant="primary" onClick={() => setInstalling(true)}>
@@ -170,7 +170,10 @@ export default function WorkflowPage() {
       />
       <TabPanel id="overview" value={tab}>
         {row.local ? (
-          <WorkflowSummary stem={stem} plugins={plugins} />
+          <div className="flex max-w-3xl flex-col gap-6">
+            <WorkflowSummary stem={stem} plugins={plugins} />
+            <RecentRuns workflow={row.local.name} />
+          </div>
         ) : (
           <LibraryOverview stem={stem} />
         )}
@@ -202,12 +205,6 @@ export default function WorkflowPage() {
         <WorkflowSharing row={row} sharing={sharing} />
       </TabPanel>
 
-      {running && row.local && (
-        <WorkflowRunModal
-          workflow={row.local}
-          onClose={() => setRunning(false)}
-        />
-      )}
       {installing && (
         <LibraryInstallDialog
           kind="workflow"

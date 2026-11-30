@@ -1155,7 +1155,6 @@ export function RecordsExplorer({
                                       : { ids: [...selected] }
                                   }
                                   count={bulkCount}
-                                  onStarted={picked.clear}
                                 />
                               )}
                               {listed &&

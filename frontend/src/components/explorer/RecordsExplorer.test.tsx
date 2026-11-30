@@ -194,8 +194,15 @@ function handle(method: string, path: string, p: URLSearchParams) {
 }
 
 function Probe() {
-  const { search } = useLocation()
-  return <output data-testid="search">{search}</output>
+  const { search, pathname, state } = useLocation()
+  return (
+    <>
+      <output data-testid="search">{search}</output>
+      <output data-testid="where">
+        {JSON.stringify({ path: pathname, ...(state ?? {}) })}
+      </output>
+    </>
+  )
 }
 
 function renderExplorer(
@@ -820,35 +827,13 @@ describe('RecordsExplorer', () => {
         inputs: { files: { type: 'files' } },
       },
     ]
-    let runManyBodies: { name: string; ids: string[] }[]
-    let runManyQueries: Record<string, unknown>[]
     beforeEach(() => {
-      runManyBodies = []
-      runManyQueries = []
-      override = (url, method) => {
-        if (url.pathname === '/api/workflows') return json(WORKFLOWS)
-        if (method === 'POST' && url.pathname.endsWith('/run-many')) {
-          const name = decodeURIComponent(url.pathname.split('/')[3])
-          const body = JSON.parse(
-            String(
-              (
-                fetch as unknown as {
-                  mock: { calls: [unknown, RequestInit][] }
-                }
-              ).mock.calls.slice(-1)[0][1].body,
-            ),
-          ) as { record_ids: string[] }
-          runManyBodies.push({ name, ids: body.record_ids })
-          return json({
-            started: body.record_ids.map((id) => ({ id: `run-${id}` })),
-            skipped: [],
-          })
-        }
-        return undefined
-      }
+      override = (url) =>
+        url.pathname === '/api/workflows' ? json(WORKFLOWS) : undefined
     })
+    const where = () => screen.getByTestId('where').textContent
 
-    it('offers only the workflows that fit these records and need nothing per run, and queues one run per ticked record in one request', async () => {
+    it('offers only the workflows that fit these records and need nothing per run, and opens the Run on… page with the ticked records', async () => {
       const user = userEvent.setup()
       renderExplorer({}, '/collections/hb?schema=selection&within=r1')
       await screen.findByText('a.txt')
@@ -872,73 +857,20 @@ describe('RecordsExplorer', () => {
 
       await user.click(screen.getByRole('menuitem', { name: 'contour-stats' }))
 
-      await waitFor(() => expect(runManyBodies).toHaveLength(1)) // one request
-      expect(runManyBodies[0].name).toBe('contour-stats')
-      expect(runManyBodies[0].ids.sort()).toEqual(['s1', 's2'])
-      expect(
-        await screen.findByText(/Started contour-stats on 2 records/),
-      ).toBeInTheDocument()
-      // and the selection is cleared
-      expect(
-        screen.queryByRole('button', { name: /Run workflow on/ }),
-      ).toBeNull()
+      const state = JSON.parse(where() ?? '{}')
+      expect(state.path).toBe('/workflows/contour-stats/run')
+      expect(state.count).toBe(2)
+      expect([...state.selection.ids].sort()).toEqual(['s1', 's2'])
     })
 
-    it('says plainly which records it could not run on', async () => {
-      const user = userEvent.setup()
-      const base = override!
-      override = (url, method) =>
-        method === 'POST' && url.pathname.endsWith('/run-many')
-          ? json({
-              started: [],
-              skipped: [
-                { id: 's1', reason: 'No such record.' },
-                { id: 's2', reason: 'No such record.' },
-              ],
-            })
-          : base(url, method)
-      renderExplorer({}, '/collections/hb?schema=selection&within=r1')
-      await screen.findByText('a.txt')
-      await user.click(
-        screen.getByRole('checkbox', { name: 'Select all records' }),
-      )
-      await user.click(
-        screen.getByRole('button', { name: /Run workflow on 2/ }),
-      )
-      await user.click(
-        await screen.findByRole('menuitem', { name: 'contour-stats' }),
-      )
-
-      expect(
-        await screen.findByText(
-          /Couldn't run contour-stats on 2: No such record\. \(and 1 more\)/,
-        ),
-      ).toBeInTheDocument()
-    })
-
-    it("with every matching record selected, confirms the count and sends the list's query", async () => {
+    it("with every matching record selected, hands over the list's query and the full count", async () => {
       const user = userEvent.setup()
       const big = { items: [S1, S2], total: 3412, offset: 0, limit: 50 }
       const base = override!
       override = (url, method) =>
         method === 'GET' && url.pathname.endsWith('/records')
           ? json(big)
-          : method === 'POST' && url.pathname.endsWith('/run-many')
-            ? (() => {
-                const last = (
-                  fetch as unknown as {
-                    mock: { calls: [unknown, RequestInit][] }
-                  }
-                ).mock.calls.slice(-1)[0][1].body
-                runManyQueries.push(JSON.parse(String(last)))
-                return json({
-                  started: [],
-                  skipped: [],
-                  runs: 3412,
-                  records: 3412,
-                })
-              })()
-            : base(url, method)
+          : base(url, method)
       renderExplorer({}, '/collections/hb?schema=selection&within=r1&q=a')
       await screen.findByText('a.txt')
       await user.click(
@@ -949,32 +881,21 @@ describe('RecordsExplorer', () => {
           name: 'Select all 3,412 matching',
         }),
       )
-
       await user.click(
         screen.getByRole('button', { name: 'Run workflow on 3,412' }),
       )
       await user.click(
         await screen.findByRole('menuitem', { name: 'contour-stats' }),
       )
-      const dialog = await screen.findByRole('dialog')
-      expect(
-        within(dialog).getByText('Run contour-stats on 3,412 records?'),
-      ).toBeInTheDocument()
-      expect(runManyQueries).toHaveLength(0) // nothing sent before confirming
 
-      await user.click(within(dialog).getByRole('button', { name: 'Run' }))
-
-      await waitFor(() => expect(runManyQueries).toHaveLength(1))
-      expect(runManyQueries[0]).toMatchObject({
-        collection: 'hb',
-        schema_name: 'selection',
+      const state = JSON.parse(where() ?? '{}')
+      expect(state.count).toBe(3412)
+      expect(state.selection.collection).toBe('hb')
+      expect(state.selection.query).toMatchObject({
+        schema: 'selection',
         within: 'r1',
         search: 'a',
       })
-      expect(runManyQueries[0]).not.toHaveProperty('record_ids')
-      expect(
-        await screen.findByText(/Started contour-stats on 3,412 records/),
-      ).toBeInTheDocument()
     })
   })
 
