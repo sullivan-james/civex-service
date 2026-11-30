@@ -113,8 +113,8 @@ export function fileChanges(change: TrialRecordChange): {
 }
 
 /** The file a skipped record is missing, from the note a step leaves
- * (`<file> isn't on the host`). */
-const NOT_ON_HOST = /^skipped: (.+) isn't on the host$/
+ * (`<file> is not on the host yet`). */
+const NOT_ON_HOST = /^skipped: (.+) is not on the host yet$/
 
 /** What each step flagged (`civex warn` / `civex fail`), as a run lists them,
  * with the records a step left out because a file it needed is not on the host

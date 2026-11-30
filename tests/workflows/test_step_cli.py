@@ -1004,7 +1004,7 @@ def test_a_file_whose_bytes_are_not_here_skips_its_record_with_a_warning(world) 
     )
     assert out[0]["status"] == "success"  # the run carries on
     assert _notes(out[0]["outputs"]) == [
-        ("warn", "skipped: kept.csv isn't on the host", str(recs[0].id))
+        ("warn", "skipped: kept.csv is not on the host yet", str(recs[0].id))
     ]
     assert _data(ctx, recs[0]).get("note") is None  # that record was skipped
 

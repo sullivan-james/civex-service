@@ -381,7 +381,7 @@ describe('TrialPanel: what a trial would do beyond the values', () => {
           warnings: [
             {
               level: 'warn',
-              message: "skipped: dive7.wav isn't on the host",
+              message: 'skipped: dive7.wav is not on the host yet',
               record: 'r1',
             },
           ],

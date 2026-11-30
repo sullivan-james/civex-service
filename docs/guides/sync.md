@@ -128,7 +128,7 @@ devices**, not missing and not arriving, and `civex sync status` counts them
 apart. A device that holds the bytes is unaffected, and a file that another
 field of the project does upload still goes. A workflow step on the host that
 declares such a file in `files:` skips that record with a `civex warn`-style
-warning (`<file> isn't on the host`) and the run finishes **completed with
+warning (`<file> is not on the host yet`) and the run finishes **completed with
 warnings**; saving is never blocked.
 
 ### Which files a computer keeps
