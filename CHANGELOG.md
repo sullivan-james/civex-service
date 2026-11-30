@@ -8,6 +8,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Warnings on a host's runs.** A host that makes runs itself can pass
+  `HostRun.warning_count` and `HostRunDetail.warnings` (`HostWarning`: message,
+  record id, step; at most 100). The runs list shows "completed with N
+  warnings" and the run page lists the warnings by record, as the local runs
+  list does. Both default to none.
 - **Upload to host, per file field.** A `file` or `file_list` field can be set
   not to upload (`restrictions: {upload_to_host: false}`, a switch in the field
   settings; on by default). Devices then never send that field's file bytes to

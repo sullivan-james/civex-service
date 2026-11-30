@@ -13,7 +13,12 @@ from pydantic import BaseModel, Field, field_validator
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
-from civex.workflows.hosted_runs import HostArtifact, HostRun, HostRunDetail
+from civex.workflows.hosted_runs import (
+    MAX_WARNINGS,
+    HostArtifact,
+    HostRun,
+    HostRunDetail,
+)
 from civex.domain.table_import import ColumnChoice, ImportSpec
 from civex.domain.dtos import (
     POINTS_DEFAULT_LIMIT,
@@ -2516,6 +2521,19 @@ class WorkflowRunResponse(BaseModel):
         description="The records a host's run did not get done, and why, when "
         "the host tracks them (at most 100).",
     )
+    outcome: str = Field(
+        default="",
+        description="`status`, except a completed run that left warnings is "
+        "`completed_with_warnings`.",
+    )
+    warning_count: int = Field(
+        default=0, description="How many warnings the run's steps left (`civex warn`)."
+    )
+    warnings: list[RunNoteResponse] | None = Field(
+        default=None,
+        description="The warnings a host's run left, in order, when it keeps "
+        "them (at most 100; `warning_count` is the total).",
+    )
 
     @classmethod
     def from_host(
@@ -2572,6 +2590,18 @@ class WorkflowRunResponse(BaseModel):
                 for f in detail.failed_records
             ]
             if detail is not None and detail.failed_records is not None
+            else None,
+            outcome="completed_with_warnings"
+            if run.status == "completed" and run.warning_count > 0
+            else run.status,
+            warning_count=run.warning_count,
+            warnings=[
+                RunNoteResponse(
+                    level="warn", step=w.step, message=w.message, record=w.record_id
+                )
+                for w in detail.warnings[:MAX_WARNINGS]
+            ]
+            if detail is not None and detail.warnings is not None
             else None,
             step=run.step,
             done=run.done,

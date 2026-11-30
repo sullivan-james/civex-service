@@ -22,6 +22,7 @@ __all__ = [
     "HostArtifact",
     "HostFailedRecord",
     "HostRun",
+    "HostWarning",
     "HostRunDetail",
     "HostStep",
     "HostedRuns",
@@ -38,6 +39,8 @@ __all__ = [
 
 # The most failed records a host lists on one run.
 MAX_FAILED_RECORDS = 100
+# The most warnings a host lists on one run.
+MAX_WARNINGS = 100
 
 
 @dataclass(frozen=True)
@@ -78,6 +81,10 @@ class HostRun:
     # What the run came to, as named counts (`records`: what it ran on,
     # `changed`: what it created or updated); empty until the host knows.
     counts: dict[str, int] = field(default_factory=dict)
+    # How many warnings (`civex warn`) the run's steps left. A completed run
+    # with some shows as "completed with warnings"; 0: none, or the host does
+    # not say.
+    warning_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -96,6 +103,17 @@ class HostFailedRecord:
 
     record_id: str
     error: str
+
+
+@dataclass(frozen=True)
+class HostWarning:
+    """One warning a step left (`civex warn`), with the record it is about."""
+
+    message: str
+    # The record it is about, when the step named one.
+    record_id: str | None = None
+    # The id of the step that left it.
+    step: str = ""
 
 
 @dataclass(frozen=True)
@@ -144,6 +162,10 @@ class HostRunDetail:
     # The records the run did not get done, newest problem first, at most
     # `MAX_FAILED_RECORDS`; None: the host does not track them.
     failed_records: list[HostFailedRecord] | None = None
+    # The warnings the run left, in order, at most `MAX_WARNINGS` (the run's
+    # `warning_count` says how many there were in all); None: the host does not
+    # keep them.
+    warnings: list[HostWarning] | None = None
 
 
 @runtime_checkable

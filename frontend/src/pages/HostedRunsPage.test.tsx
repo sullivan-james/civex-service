@@ -295,3 +295,57 @@ describe('HostedRunDetailPage with what the host offers', () => {
     expect(screen.getByLabelText('Run fresh')).toBeInTheDocument()
   })
 })
+
+describe('warnings on a host run', () => {
+  const warned = {
+    ...base,
+    id: 'w1',
+    workflow: 'tidy',
+    status: 'completed',
+    outcome: 'completed_with_warnings',
+    warning_count: 2,
+    finished_at: '2026-01-01T00:01:00Z',
+  }
+
+  it('shows completed with warnings as its own badge in the list', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json([warned, { ...warned, id: 'w2', warning_count: 0 }]),
+      ),
+    )
+    render(wrap(<HostedRunsPage />))
+    expect(
+      await screen.findByText(/completed with 2 warnings/),
+    ).toBeInTheDocument()
+    expect(screen.getAllByText('completed')).toHaveLength(1)
+  })
+
+  it('lists the warnings by record on the run page', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json({
+          ...warned,
+          log: 'x',
+          warnings: [
+            { level: 'warn', step: 'check', message: 'odd rate', record: null },
+            { level: 'warn', step: 'check', message: 'no name', record: 'r-1' },
+          ],
+        }),
+      ),
+    )
+    render(
+      wrap(
+        <Routes>
+          <Route path="/runs/:id" element={<HostedRunDetailPage />} />
+        </Routes>,
+        '/runs/w1',
+      ),
+    )
+    const section = await screen.findByLabelText('Warnings')
+    expect(within(section).getByText(/odd rate/)).toBeInTheDocument()
+    expect(within(section).getByText(/no name/)).toBeInTheDocument()
+    expect(within(section).getByText('This run')).toBeInTheDocument()
+  })
+})

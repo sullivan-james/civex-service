@@ -499,6 +499,14 @@ export interface RunRow {
   rerun_options?: string[]
   /** The records the run did not get done, and why (at most 100). */
   failed_records?: RunFailedRecord[] | null
+  /** `status`, but a completed run that left warnings is
+   * `completed_with_warnings`. */
+  outcome?: string
+  /** How many warnings (`civex warn`) the run's steps left. */
+  warning_count?: number
+  /** The warnings, in the single-run read, when the host keeps them (at most
+   * 100). */
+  warnings?: RunNote[] | null
   /** Each step and how it went, in the single-run read. */
   steps?: { step_id: string; status: string; duration_seconds: number }[] | null
 }

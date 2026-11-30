@@ -4,6 +4,8 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { runsApi, type RunRow } from '../api/workflows'
 import { Badge, Button, Page, ProgressBar } from '../components/ui'
 import RunArtifacts from '../components/jobs/RunArtifacts'
+import RunWarnings from '../components/jobs/RunWarnings'
+import { RunBadge } from './HostedRunsPage'
 import { ErrorState, LoadingState } from '../components/ui/States'
 import {
   countsText,
@@ -69,6 +71,7 @@ export default function HostedRunDetailPage() {
   const view = viewRunUrl(run)
   const options = run.rerun_options ?? []
   const failed = run.failed_records ?? []
+  const warnings = run.warnings ?? []
   const counts = countsText(run.counts)
   const actionError = (stop.error ?? again.error) as Error | null
   return (
@@ -77,7 +80,7 @@ export default function HostedRunDetailPage() {
       title={run.workflow}
       meta={
         <span className="flex items-center gap-2">
-          <Badge variant={VARIANT[run.status] ?? 'default'}>{run.status}</Badge>
+          <RunBadge run={run} />
           {live && run.step && <span>Step {run.step}</span>}
           {live && <span>{formatElapsed(elapsedMs(run, now))}</span>}
           {view && (
@@ -167,6 +170,14 @@ export default function HostedRunDetailPage() {
             ))}
           </ul>
         </section>
+      )}
+      {warnings.length > 0 && (
+        <div className="mb-3">
+          <h3 className="mb-2 text-sm font-medium text-fg">
+            Warnings ({run.warning_count || warnings.length})
+          </h3>
+          <RunWarnings notes={warnings} />
+        </div>
       )}
       {failed.length > 0 && (
         <section aria-label="Failed records" className="mb-3">

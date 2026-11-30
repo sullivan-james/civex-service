@@ -21,6 +21,7 @@ from civex.workflows.hosted_runs import (
     HostRun,
     HostRunDetail,
     HostStep,
+    HostWarning,
     RerunOptions,
     RunRequest,
 )
@@ -342,3 +343,41 @@ def test_a_host_with_read_limited_collections_cannot_read_jobs(setup) -> None:
         permissions=Permissions.of("read", read_collections=[uuid.uuid4()]),
     )
     assert c.get("/api/jobs").status_code == 403
+
+
+class WarnHost(FakeHost):
+    def __init__(self, n: int = 2) -> None:
+        super().__init__()
+        self.n = n
+
+    def _run(self, n: int = 1) -> HostRun:
+        return dataclasses.replace(
+            super()._run(n), status="completed", warning_count=self.n
+        )
+
+    def get_run(self, run_id: str) -> HostRunDetail | None:
+        return HostRunDetail(
+            self._run(),
+            warnings=[HostWarning(f"w{i}", "rec1", "check") for i in range(150)],
+        )
+
+
+def test_a_host_run_with_warnings_is_completed_with_warnings(project_dir: Path) -> None:
+    c = _client(project_dir, WarnHost())
+    row = c.get("/api/runs").json()[0]
+    assert row["warning_count"] == 2 and row["outcome"] == "completed_with_warnings"
+    got = c.get("/api/runs/r1").json()
+    assert len(got["warnings"]) == 100 and got["warning_count"] == 2
+    assert got["warnings"][0] == {
+        "level": "warn",
+        "step": "check",
+        "message": "w0",
+        "record": "rec1",
+    }
+
+
+def test_a_host_run_without_warnings_is_unchanged(setup) -> None:
+    c, _, _ = setup
+    got = c.get("/api/runs/r1").json()
+    assert got["warning_count"] == 0 and got["warnings"] is None
+    assert got["outcome"] == got["status"]
