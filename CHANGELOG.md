@@ -8,6 +8,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Undo a workflow run.** `GET /runs/{id}/undo` shows what undoing a run would do (changes
+  put back, fields, records, those that met a later edit) and `POST /runs/{id}/undo` does it, as
+  one new event in history that can itself be undone. It is the bulk-edit undo applied to the
+  batch the run's writes were logged as; the plan's `batch_id` lists each record's changed
+  fields at `GET /audit/batches/{batch_id}`. A run that wrote nothing answers 404.
 - **A workflow's test set.** `test:` names the records a workflow is tested on (`records:`
   and/or `where:`, a filter tree) and optionally pins what a field should become
   (`expect: {record id: {field: value}}`). `civex workflow test` and `POST

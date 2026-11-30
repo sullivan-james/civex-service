@@ -260,6 +260,11 @@ class AuditService:
         import. Joins an enclosing batch rather than starting another."""
         return self._audit.batch(kind, label, ref)
 
+    def batch_of_run(self, run_id: str) -> AuditBatchDTO | None:
+        """The batch a workflow run's writes were logged as (None: it wrote
+        nothing, or did not get to the end): what "Undo this run" undoes."""
+        return self._audit.batch_by_ref("workflow", run_id)
+
     def scope_of(self, kind: str, ref: str) -> dict[str, Any]:
         """The `page` / `count` scope for one thing's history: a `record` (id or
         prefix), a `schema` (name; its own fields' entries included, inherited

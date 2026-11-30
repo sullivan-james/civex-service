@@ -13,7 +13,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from civex.context import AppContext
 from civex.server.deps import get_ctx, get_read_ctx, reads_whole_project
 from civex.domain.features import HOSTED_RUNS
-from civex.server.models import RerunRunRequest, WorkflowRunResponse
+from civex.domain.dtos import BatchRevertDTO
+from civex.server.models import (
+    BatchRevertRequest,
+    BatchRevertResponse,
+    RerunRunRequest,
+    WorkflowRunResponse,
+)
 from civex.workflows.hosted_runs import (
     CancelsRuns,
     HostedRuns,
@@ -84,6 +90,59 @@ def get_run(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
     if job is None:
         raise HTTPException(404, detail=f"Run '{run_id}' not found")
     return WorkflowRunResponse.from_dto(job, detail=True)
+
+
+def _run_batch(ctx: AppContext, run_id: str):
+    if _hosted(ctx) is not None:
+        raise HTTPException(422, detail="A host's runs are undone on the host.")
+    try:
+        uuid.UUID(run_id)
+    except ValueError:
+        raise HTTPException(400, detail="Invalid run ID")
+    batch = ctx.history_svc.batch_of_run(run_id)
+    if batch is None:
+        raise HTTPException(
+            404, detail="This run changed nothing, so there is nothing to undo."
+        )
+    return batch
+
+
+@router.get("/{run_id}/undo", response_model=BatchRevertResponse)
+def plan_undo_run(
+    run_id: str,
+    force: bool = Query(
+        default=False, description="Count fields edited since as undone too."
+    ),
+    ctx: AppContext = Depends(get_ctx),
+):
+    """What undoing a run would do, changing nothing: how many of its changes
+    would be undone, how many met a later edit, and which can't be undone and why
+    (`batch_id` lists each record's changed fields at
+    `GET /audit/batches/{batch_id}`)."""
+    batch = _run_batch(ctx, run_id)
+    return BatchRevertResponse(
+        **ctx.history_svc.revert_batch(batch.id, force).to_dict()
+    )
+
+
+@router.post("/{run_id}/undo", response_model=BatchRevertResponse)
+def undo_run(
+    run_id: str,
+    body: BatchRevertRequest | None = None,
+    ctx: AppContext = Depends(get_ctx),
+):
+    """Undo everything a run wrote, as one new event in history (which can itself
+    be undone). Changes that can't be undone are left and reported."""
+    batch = _run_batch(ctx, run_id)
+    body = body or BatchRevertRequest()
+    result = BatchRevertDTO(batch.id)
+    with ctx.chunked_writes() as turn:
+        for result in ctx.history_svc.revert_batch_chunks(
+            batch.id, force=body.force, dry_run=False
+        ):
+            turn()
+    ctx.commit()
+    return BatchRevertResponse(**result.to_dict())
 
 
 @router.post("/{run_id}/cancel", response_model=WorkflowRunResponse)
