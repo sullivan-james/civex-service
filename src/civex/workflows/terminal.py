@@ -1,6 +1,8 @@
 """A shell inside a commands step: the same staging and sandbox a real run uses.
 
-`prepare` stages the step exactly as `execute_step` would (the step's `$CIVEX_IN`
+`stage` stages the step exactly as `execute_step` would and stops there: a host that
+gives the person a shell in a sandbox of its own (`features.HOSTED_TERMINAL`) takes
+the staged folder and request from it. `prepare` goes on to the local shell. Staging the step exactly as `execute_step` would (the step's `$CIVEX_IN`
 from what the last Try kept for the steps before it, the record's files, the
 workflow's files as the workspace) by driving `step_contract._propose_step_gen`
 to its first request, then asks the runner for the step's own shell (its image
@@ -14,11 +16,27 @@ from __future__ import annotations
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from civex.domain.exceptions import NotFoundError, ValidationError
 
 IDLE_SECONDS = 15 * 60  # without a keystroke, a session ends
+
+
+@dataclass
+class Staged:
+    """A commands step staged for a shell: what a real run would be given."""
+
+    #: The step's spec (`StepSpec`), its request and its folder (`in/`, `gets/`,
+    #: the workspace files: what is shipped to wherever the shell runs).
+    spec: Any
+    request: dict[str, Any]
+    root: Path
+    #: Remove everything staged for the session.
+    cleanup: Callable[[], None]
+    #: The project's step runner (`executor.runner_for`).
+    runner: Any = None
 
 
 @dataclass
@@ -30,16 +48,17 @@ class Opened:
     cleanup: Callable[[], None]
 
 
-def prepare(
+def stage(
     ctx: Any,
     content: str,
     step_id: str,
     record_id: str | None,
     scripts: dict[str, str],
-) -> Opened:
-    """The shell for step `step_id` of the workflow `content` on a record (the
-    one given, else the one changed last). A step that gets what an earlier step
-    gave needs a Try first (`trial_cache`)."""
+) -> Staged:
+    """The staged step `step_id` of the workflow `content` on a record (the one
+    given, else the one changed last). A step that gets what an earlier step gave
+    needs a Try first (`trial_cache`, in the project's `trial_cache_dir` when it
+    has one, so any process that answered the Try will do). Nothing is run."""
     from civex.workflows import executor, trial_cache
     from civex.workflows.run_folder import new_run_dir
     from civex.workflows.step_contract import _propose_step_gen
@@ -71,7 +90,13 @@ def prepare(
         raise ValidationError("Only a step that runs commands has a terminal.")
 
     fps = trial_cache.fingerprints(wf, record, scripts)
-    kept = trial_cache.seed((wf.name, str(record.id)), wf, fps, step_id)
+    kept = trial_cache.seed(
+        (wf.name, str(record.id)),
+        wf,
+        fps,
+        step_id,
+        getattr(ctx.project, "trial_cache_dir", None),
+    )
     outputs: dict[str, dict[str, Any]] = {
         **kept,
         "__record__": dict(record.data),
@@ -105,12 +130,33 @@ def prepare(
     try:
         call = next(gen)  # staged: what the step would be run with
         runner = executor.runner_for(wf_ctx)
-        plan = getattr(runner, "terminal_plan", None)
-        if plan is None:
-            raise ValidationError("This host does not offer a terminal for a step.")
-        argv, env, cwd, undo = plan(call.spec, call.request, call.root)
     except BaseException:
         cleanup()
         raise
-    cleanups.append(undo)
+    return Staged(call.spec, call.request, call.root, cleanup, runner)
+
+
+def prepare(
+    ctx: Any,
+    content: str,
+    step_id: str,
+    record_id: str | None,
+    scripts: dict[str, str],
+) -> Opened:
+    """The shell for a step on this machine: `stage`, then the runner's own
+    sandbox plan (its image under Docker, else bash here)."""
+    staged = stage(ctx, content, step_id, record_id, scripts)
+    try:
+        plan = getattr(staged.runner, "terminal_plan", None)
+        if plan is None:
+            raise ValidationError("This host does not offer a terminal for a step.")
+        argv, env, cwd, undo = plan(staged.spec, staged.request, staged.root)
+    except BaseException:
+        staged.cleanup()
+        raise
+
+    def cleanup() -> None:
+        undo()
+        staged.cleanup()
+
     return Opened(argv=argv, env=env, cwd=cwd, cleanup=cleanup)
