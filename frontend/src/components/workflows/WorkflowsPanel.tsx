@@ -6,7 +6,6 @@ import { useLibrary, useRemoteStatus } from '../../hooks/useRemote'
 import {
   useDeleteWorkflow,
   useLastRuns,
-  useSetWorkflowEnabled,
   useWorkflows,
 } from '../../hooks/useWorkflows'
 import { errorMessage } from '../../lib/errors'
@@ -62,7 +61,6 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
   const { data: library, error: libraryError } = useLibrary()
   const list = useListParams(ns, ['show'])
   const deleteWf = useDeleteWorkflow()
-  const setEnabled = useSetWorkflowEnabled()
   const lastRuns = useLastRuns()
 
   const [installing, setInstalling] = useState<WorkflowRow | null>(null)
@@ -184,22 +182,8 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
           <span className="text-fg-muted">By hand</span>
         ) : (
           <span className="flex items-start gap-2 text-xs">
-            {r.local && (
-              <Button
-                size="sm"
-                aria-pressed={r.local.enabled}
-                aria-label={`${r.name}: ${r.local.enabled ? 'on' : 'off'}`}
-                disabled={setEnabled.isPending}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setEnabled.mutate({
-                    stem: r.stem,
-                    enabled: !r.local!.enabled,
-                  })
-                }}
-              >
-                {r.local.enabled ? 'On' : 'Off'}
-              </Button>
+            {r.local?.enabled === false && (
+              <span className="text-fg-muted">Off</span>
             )}
             <span className={r.local?.enabled === false ? 'text-fg-muted' : ''}>
               {r.triggers.map((t) => (

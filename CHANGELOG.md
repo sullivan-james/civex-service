@@ -9,7 +9,7 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 ## Unreleased
 
 - **Workflow pages, and a Run on… page.** The workflow list shows each
-  workflow's last run, an On/Off switch for ones that start by themselves, and
+  workflow's last run, a quiet "Off" for disabled ones (the switch is in the workflow's Settings tab), and
   examples to start from. A workflow's page lists its recent runs. "Run on…" is
   a page, not a popup: records ticked in the explorer (or everything its query
   shows) arrive with their count, or are chosen there by collection or by

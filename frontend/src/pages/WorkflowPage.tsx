@@ -17,6 +17,7 @@ import {
 import {
   Badge,
   Button,
+  CheckRow,
   ConfirmDialog,
   ErrorState,
   Page,
@@ -40,6 +41,7 @@ const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'try', label: 'Preview' },
   { id: 'sharing', label: 'Sharing' },
+  { id: 'settings', label: 'Settings' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
 
@@ -94,12 +96,6 @@ export default function WorkflowPage() {
   const off = !!row.local && !row.local.enabled && row.triggers.length > 0
   const toggle = (enabled: boolean) => setEnabled.mutate({ stem, enabled })
   if (row.local) {
-    if (row.triggers.length > 0 && !off) {
-      secondary.push({
-        label: 'Turn off',
-        onClick: () => toggle(false),
-      })
-    }
     secondary.push({
       label: 'Edit',
       onClick: () => navigate(`/workflows/${encodeURIComponent(stem)}/edit`),
@@ -140,15 +136,6 @@ export default function WorkflowPage() {
       action={
         <>
           <Slot name="workflow.actions" props={{ workflow: stem }} />
-          {off && (
-            <Button
-              onClick={() => toggle(true)}
-              disabled={setEnabled.isPending}
-              title="Its triggers start runs once it is on"
-            >
-              Turn on
-            </Button>
-          )}
           {row.local ? (
             <Button variant="primary" to={runOnHref(stem)}>
               Run on…
@@ -164,7 +151,11 @@ export default function WorkflowPage() {
     >
       <TabNav
         label="Workflow"
-        tabs={TABS.filter((t) => !inLibrary || t.id !== 'sharing')}
+        tabs={TABS.filter(
+          (t) =>
+            (!inLibrary || t.id !== 'sharing') &&
+            (t.id !== 'settings' || (!!row.local && row.triggers.length > 0)),
+        )}
         value={tab}
         onChange={setTab}
       />
@@ -186,11 +177,6 @@ export default function WorkflowPage() {
               schema={detail.record_schema ?? ''}
               inputs={detail.inputs ?? {}}
               plugins={plugins}
-              after={(allOk) =>
-                allOk && off ? (
-                  <Button onClick={() => toggle(true)}>Turn it on</Button>
-                ) : null
-              }
             />
           </div>
         ) : row.local ? (
@@ -199,6 +185,19 @@ export default function WorkflowPage() {
           <p className="text-sm text-fg-muted">
             Install it first to try it on a record here.
           </p>
+        )}
+      </TabPanel>
+      <TabPanel id="settings" value={tab}>
+        {row.local && (
+          <div className="max-w-xl">
+            <CheckRow
+              title="Starts by itself"
+              description={row.triggers.join('; ')}
+              checked={!off}
+              disabled={setEnabled.isPending}
+              onChange={toggle}
+            />
+          </div>
         )}
       </TabPanel>
       <TabPanel id="sharing" value={tab}>
