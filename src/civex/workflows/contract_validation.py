@@ -245,7 +245,8 @@ def _check_config(step: "StepDef", registration: "BuiltinStep") -> list[Contract
                 step=step.id,
                 message=(
                     f"Step '{step.id}' config has unknown key '{key}' for plugin "
-                    f"'{step.plugin}' (accepts: {known})"
+                    f"'{step.plugin}' (accepts: {known}). Remove '{key}' from "
+                    "this step's settings, or rename it to one of those."
                 ),
             )
             for key in unknown
