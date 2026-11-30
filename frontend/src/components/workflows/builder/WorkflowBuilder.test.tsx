@@ -416,7 +416,7 @@ describe('WorkflowBuilder', () => {
   })
 })
 
-describe('the editor: When, On what, Do', () => {
+describe('the editor: Starts when, Runs for, steps', () => {
   it('adds a step that runs commands, in a listed environment, with setup', async () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
@@ -464,7 +464,7 @@ describe('the editor: When, On what, Do', () => {
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
     // (server answers are placed by key: see workflowChecks.test)
     expect(screen.getByText('Start')).toBeInTheDocument()
-    expect(screen.getByText(/For each Recording/)).toBeInTheDocument()
+    expect(screen.getByText(/for each Recording/)).toBeInTheDocument()
   })
 
   it('has no on/off switch: that lives in Settings', () => {

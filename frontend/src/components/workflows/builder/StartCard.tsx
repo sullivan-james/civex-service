@@ -7,7 +7,7 @@ import type { Problems } from '../../../utils/workflowChecks'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import { startSentence } from '../../../utils/workflowFlow'
 import { WhenSection } from '../editor/WhenSection'
-import { OnWhatSection } from '../editor/OnWhatSection'
+import { KindSelect, RunsForSection } from '../editor/RunsForSection'
 import { EnvironmentSelect } from '../editor/EnvironmentSelect'
 
 /** The Start card: what the workflow runs on and what starts it (one
@@ -35,6 +35,7 @@ export function StartCard({
     : []
   const below = schema ? schemas.filter((s) => s.parent_id === schema.id) : []
   const parts = startSentence(draft, kind)
+  const kindWithChange = draft.onCreated || draft.onUpdated
   return (
     <Card
       title={
@@ -43,7 +44,7 @@ export function StartCard({
           <span className="text-sm font-normal">
             {parts.join(' · ')}
             {draft.children.length > 0 &&
-              ` · with its ${draft.children
+              ` · including its ${draft.children
                 .map(
                   (c) =>
                     below.find((s) => s.name === c.schema)?.label ?? c.schema,
@@ -54,20 +55,41 @@ export function StartCard({
       }
     >
       <div className="space-y-4">
-        <OnWhatSection
-          draft={draft}
-          schemas={schemas}
-          problems={problems}
-          onChange={onChange}
-        />
-        <WhenSection
-          draft={draft}
-          kind={kind}
-          fieldOptions={fieldOptions}
-          warnAllFields={warnAllFields}
-          problems={problems}
-          onChange={onChange}
-        />
+        {/* The kind of record is chosen with the change that starts it; with
+            none (a schedule, by hand) it is chosen under Runs for. */}
+        <section aria-label="Starts when" className="space-y-2">
+          <h3 className="text-xs font-semibold uppercase text-fg-subtle">
+            Starts when
+          </h3>
+          {kindWithChange && (
+            <KindSelect
+              draft={draft}
+              schemas={schemas}
+              error={problems.schema}
+              onChange={onChange}
+            />
+          )}
+          <WhenSection
+            draft={draft}
+            kind={kind}
+            fieldOptions={fieldOptions}
+            warnAllFields={warnAllFields}
+            problems={problems}
+            onChange={onChange}
+          />
+        </section>
+        <section aria-label="Runs for" className="space-y-2">
+          <h3 className="text-xs font-semibold uppercase text-fg-subtle">
+            Runs for
+          </h3>
+          <RunsForSection
+            draft={draft}
+            schemas={schemas}
+            problems={problems}
+            withKind={!kindWithChange}
+            onChange={onChange}
+          />
+        </section>
         <EnvironmentSelect
           label="Environment for every step"
           value={draft.image}

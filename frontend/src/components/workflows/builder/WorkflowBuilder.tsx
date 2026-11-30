@@ -258,10 +258,15 @@ export function WorkflowBuilder({
         .filter((f) => f.dtype === 'file' || f.dtype === 'file_list')
         .map((f) => ({ value: f.name, label: f.label }))
     : []
+  const childLabel = (name: string) => {
+    const c = schemas.find((x) => x.name === name)
+    return c ? displayLabel(c.name, c.label) : name
+  }
   const flows = flowOf(
     draft,
     plugins,
     fileFields.map((f) => f.value),
+    draft.children.map((c) => `${childLabel(c.schema)} of this ${kind}`),
   )
   // A step that repeats: over an earlier step's output (`for_each`), or, for
   // commands, over each child record the workflow brings (`children:`).
@@ -272,7 +277,7 @@ export function WorkflowBuilder({
       return `For each item of ${output} (from step ${n})`
     }
     return step.run !== undefined && draft.children.length > 0
-      ? `For each ${draft.children.map((c) => c.schema).join(' and ')} of the ${kind}`
+      ? `For each ${draft.children.map((c) => childLabel(c.schema)).join(' and ')} of this ${kind}`
       : null
   }
   // What the form says of a field only once it is touched or saved.

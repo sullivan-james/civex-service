@@ -6,16 +6,57 @@ import type { Problems } from '../../../utils/workflowChecks'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
 import { WhereFilter } from './WhereFilter'
 
+/** The kind of record the workflow runs on. */
+export function KindSelect({
+  draft,
+  schemas,
+  error,
+  onChange,
+}: {
+  draft: WorkflowDraft
+  schemas: Schema[]
+  error?: string
+  onChange: (patch: Partial<WorkflowDraft>) => void
+}) {
+  const schema = schemas.find((s) => s.name === draft.schema)
+  return (
+    <Field
+      label="Kind of record"
+      info="The kind of record it works on: the one it starts from."
+      error={error}
+    >
+      <Select
+        value={draft.schema}
+        onChange={(e) => onChange({ schema: e.target.value, watchFields: [] })}
+      >
+        <option value="">— choose a kind of record —</option>
+        {draft.schema && !schema && (
+          <option value={draft.schema}>{draft.schema}</option>
+        )}
+        {schemas.map((s) => (
+          <option key={s.id} value={s.name}>
+            {displayLabel(s.name, s.label)}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  )
+}
+
 const isFile = (type: string) => type === 'file' || type === 'file_list'
 
-/** 2 · On what: the kind of record, which of them a schedule starts it on,
- * and the child records it is given along with each. */
-export function OnWhatSection({
+/** Which records it runs for: the kind of record (here only when no change
+ * starts it, else it was chosen under Starts when), which of them a schedule
+ * starts it on, and the child records each step is given. */
+export function RunsForSection({
   draft,
   schemas,
   problems,
+  withKind,
   onChange,
 }: {
+  /** Ask for the kind of record here. */
+  withKind: boolean
   draft: WorkflowDraft
   schemas: Schema[]
   problems: Problems
@@ -30,28 +71,14 @@ export function OnWhatSection({
 
   return (
     <div className="space-y-3">
-      <Field
-        label="Kind of record"
-        info="The kind of record it works on: the one it starts from."
-        error={problems.schema}
-      >
-        <Select
-          value={draft.schema}
-          onChange={(e) =>
-            onChange({ schema: e.target.value, watchFields: [] })
-          }
-        >
-          <option value="">— choose a kind of record —</option>
-          {draft.schema && !schema && (
-            <option value={draft.schema}>{draft.schema}</option>
-          )}
-          {schemas.map((s) => (
-            <option key={s.id} value={s.name}>
-              {displayLabel(s.name, s.label)}
-            </option>
-          ))}
-        </Select>
-      </Field>
+      {withKind && (
+        <KindSelect
+          draft={draft}
+          schemas={schemas}
+          error={problems.schema}
+          onChange={onChange}
+        />
+      )}
 
       {sched && schema && (
         <div className="space-y-2">
@@ -97,9 +124,6 @@ export function OnWhatSection({
 
       {schema && below.length > 0 && (
         <div className="space-y-2">
-          <p className="text-sm text-fg-muted">
-            Also give each step the records under each {kind}:
-          </p>
           {below.map((child) => {
             const on = draft.children.find((c) => c.schema === child.name)
             const label = displayLabel(child.name, child.label)
@@ -111,7 +135,8 @@ export function OnWhatSection({
                 key={child.id}
                 compact
                 checked={!!on}
-                title={label}
+                title={`Include its ${label} records`}
+                description={`Steps also get every ${label} under this ${kind} (and the files you tick).`}
                 onChange={(checked) =>
                   onChange({
                     children: checked

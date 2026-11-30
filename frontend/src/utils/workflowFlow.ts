@@ -31,6 +31,9 @@ export function flowOf(
   draft: WorkflowDraft,
   plugins: StepInfo[],
   fileFields: string[],
+  /** What the steps are given of the records under each record
+   * (`children:`), as "Selections of this Recording". */
+  childGets: string[] = [],
 ): StepFlow[] {
   const flows: StepFlow[] = []
   draft.steps.forEach((step, i) => {
@@ -39,6 +42,8 @@ export function flowOf(
     if (step.run) {
       const files = step.run.files.length ? step.run.files : fileFields
       for (const f of files) gets.push({ name: f, from: null, output: null })
+      for (const c of childGets)
+        gets.push({ name: c, from: null, output: null })
       gives.push(...step.run.outputs)
     } else {
       const plugin = plugins.find((p) => p.id === step.plugin)
@@ -64,20 +69,21 @@ export function flowOf(
   return flows
 }
 
-/** The start of the workflow as one sentence: "For each Recording · when it
- * changes · by hand · on a schedule". */
+/** The start of the workflow as one sentence: "When a Recording changes · on
+ * a schedule · by hand · for each Recording". */
 export function startSentence(draft: WorkflowDraft, kind: string): string[] {
   const when: string[] = []
-  if (draft.onCreated) when.push('is created')
+  if (draft.onCreated) when.push('is added')
   if (draft.onUpdated)
     when.push(
       draft.watchFields.length
-        ? `${draft.watchFields.join(', ')} changes`
+        ? `its ${draft.watchFields.join(', ')} changes`
         : 'changes',
     )
-  const parts = [`For each ${kind}`]
-  if (when.length) parts.push(`when it ${when.join(' or ')}`)
-  parts.push('by hand')
+  const parts: string[] = []
+  if (when.length) parts.push(`When a ${kind} ${when.join(' or ')}`)
   if (draft.schedule) parts.push('on a schedule')
+  parts.push('by hand')
+  parts.push(`for each ${draft.schedule?.where ? 'matching ' : ''}${kind}`)
   return parts
 }

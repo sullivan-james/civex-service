@@ -130,8 +130,8 @@ function Repeats({
   )
 }
 
-/** 1 · When: what starts the workflow. By hand is always there; the others
- * start it by themselves. */
+/** Starts when: what starts the workflow. By hand is always there; the
+ * others start it by themselves. */
 export function WhenSection({
   draft,
   kind,
@@ -157,14 +157,12 @@ export function WhenSection({
       <CheckRow
         compact
         checked={draft.onCreated}
-        disabled={!draft.schema}
         onChange={(on) => onChange({ onCreated: on })}
         title={`When a ${kind} is added`}
       />
       <CheckRow
         compact
         checked={draft.onUpdated}
-        disabled={!draft.schema}
         onChange={(on) => onChange({ onUpdated: on })}
         title={`When a ${kind} changes`}
       >
