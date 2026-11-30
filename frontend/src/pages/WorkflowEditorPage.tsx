@@ -14,13 +14,7 @@ import { useSteps } from '../hooks/useSteps'
 import { useSchemas } from '../hooks/useSchemas'
 import { useCollections } from '../hooks/useCollections'
 import { useCloseOrBack } from '../hooks/useCloseOrBack'
-import {
-  Button,
-  CheckRow,
-  Input,
-  Page,
-  SegmentedControl,
-} from '../components/ui'
+import { Button, Input, Page, SegmentedControl } from '../components/ui'
 import { AutocompleteMenu } from '../components/workflows/YamlAutocomplete'
 import { WorkflowBuilder } from '../components/workflows/builder/WorkflowBuilder'
 import { TemplatePicker } from '../components/workflows/builder/TemplatePicker'
@@ -47,6 +41,8 @@ import {
   writeDraft,
   type WorkflowDraft,
 } from '../utils/workflowModel'
+import { checkDraft, placeIssues, type Problems } from '../utils/workflowChecks'
+import { fieldsWithInherited } from '../utils/schemaFields'
 import { WORKFLOW_TEMPLATES } from '../utils/workflowTemplates'
 import { missingSettings } from '../utils/pluginSettings'
 import type { StepInfo } from '../api/steps'
@@ -58,10 +54,19 @@ type Mode = 'builder' | 'yaml'
 
 /** What is still to choose before it can be saved, counted the way the
  * builder marks it. */
-function unfinished(draft: WorkflowDraft, plugins: StepInfo[]): number {
+function unfinished(
+  draft: WorkflowDraft,
+  plugins: StepInfo[],
+  problems: Problems,
+): number {
   let n = draft.name.trim() ? 0 : 1
   if (!draft.schema) n++
+  // Whatever else the checks find (a schedule, an image, no commands).
+  n += Object.keys(problems).filter(
+    (k) => k !== 'name' && k !== 'schema',
+  ).length
   for (const step of draft.steps) {
+    if (step.run !== undefined) continue
     // A step folder's options are checked when it is saved.
     if (step.uses !== undefined) continue
     const plugin = plugins.find((p) => p.id === step.plugin)
@@ -75,14 +80,6 @@ function unfinished(draft: WorkflowDraft, plugins: StepInfo[]): number {
     ).length
   }
   return n
-}
-
-function issuesByStep(issues: WorkflowValidationIssue[] | null) {
-  const out = new Map<string, string[]>()
-  for (const g of groupWorkflowValidationErrors(issues ?? [])) {
-    out.set(g.step ?? '', g.messages)
-  }
-  return out
 }
 
 /** The YAML, with autocomplete of plugin ids, config keys, step outputs and the
@@ -305,8 +302,23 @@ export default function WorkflowEditorPage({
     setContent((prev) => writeDraft(prev ?? '', next))
   }
 
-  const errors = issuesByStep(issues)
-  const toFinish = draft ? unfinished(draft, plugins) : 0
+  const fileFields = useMemo(() => {
+    const schema = schemas.find((s) => s.name === draft?.schema)
+    return schema
+      ? fieldsWithInherited(schema, schemas, false)
+          .filter((f) => f.dtype === 'file' || f.dtype === 'file_list')
+          .map((f) => f.name)
+      : null
+  }, [schemas, draft?.schema])
+  const checked = useMemo(
+    () => (draft ? checkDraft(draft, fileFields) : {}),
+    [draft, fileFields],
+  )
+  const placed = useMemo(() => placeIssues(issues), [issues])
+  // What civex said on a save comes beside its field too, until it is edited.
+  const problems: Problems = { ...checked, ...placed.fields }
+  const errors = placed.rest
+  const toFinish = draft ? unfinished(draft, plugins, checked) : 0
 
   async function handleSave() {
     if (!stem.trim() || content === null) return
@@ -420,7 +432,6 @@ export default function WorkflowEditorPage({
       ]),
     ),
   }
-  const triggered = !!draft && (draft.onCreated || draft.onUpdated)
 
   return (
     <Page
@@ -459,18 +470,6 @@ export default function WorkflowEditorPage({
                   { value: 'yaml', label: 'YAML' },
                 ]}
               />
-              {draft && triggered && (
-                <CheckRow
-                  compact
-                  checked={draft.enabled}
-                  onChange={(on) => setDraft({ ...draft, enabled: on })}
-                  title={
-                    draft.enabled
-                      ? 'On: starts by itself'
-                      : 'Off: runs only when someone starts it'
-                  }
-                />
-              )}
             </div>
             {!read.ok && (
               <p className="rounded-md border border-attention-muted bg-attention-subtle p-3 text-sm">
@@ -486,6 +485,7 @@ export default function WorkflowEditorPage({
                 schemas={schemas}
                 collections={collections}
                 errors={errors}
+                problems={problems}
                 showMissing={showMissing}
                 stem={isNew ? undefined : stem}
               />
@@ -583,22 +583,8 @@ export default function WorkflowEditorPage({
                   : 'Fix the YAML and the preview starts.'
               }
               onInvalid={setIssues}
-              after={(allOk) =>
-                allOk && draft && triggered && !draft.enabled ? (
-                  <Button onClick={() => setDraft({ ...draft, enabled: true })}>
-                    Turn it on
-                  </Button>
-                ) : null
-              }
             />
             {routeStem && <WorkflowTestsPanel stem={routeStem} />}
-            {draft && triggered && (
-              <p className="text-xs text-fg-muted">
-                {draft.enabled
-                  ? 'On: once saved, its triggers start runs.'
-                  : 'Off: nothing starts it by itself. Try it, then turn it on.'}
-              </p>
-            )}
           </div>
         </div>
       )}

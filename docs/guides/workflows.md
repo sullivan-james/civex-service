@@ -511,9 +511,19 @@ field from a file's name, copy a field, put files on matching records, make a
 record for each file, records from a table, or
 nothing) and opens the **builder**. The builder is a form:
 
-- **When it runs**: the kind of record it runs on, and whether adding or
-  changing one starts it (and which fields to watch).
-- **Then, in order**: each step's action, chosen by name ("Read a file",
+- **1 · When**: what starts it by itself: a record added, a record changed
+  (and which fields to watch), or **On a schedule** (every hour, day or week,
+  in UTC, or a cron text). Starting it by hand is always possible.
+- **2 · On what**: the kind of record, for a schedule which of them it starts on
+  (**Only the records that match** takes the explorer's filter), and which
+  child records each step is given, with their files when ticked (`children:`).
+- **3 · Do, in order**: **Run commands** adds a step that runs shell commands
+  in an **Environment**: Python, Java, R or Node, or an image of your own,
+  with setup lines run once on top and the files it is given. One environment
+  can be set for every such step. **More options**: keep running when this
+  computer is off (`runs_on: server`; a schedule needs it) and internet
+  access (`needs.network`). The other kind of step is described below.
+- Another kind of step: its action, chosen by name ("Read a file",
   "Take a value from a file name"), with a sentence saying what it will do
   with what you chose ("Sets this record's **Recorded on** to **the value it
   took from the name**"), and its settings as lists of your fields and
@@ -530,7 +540,10 @@ nothing) and opens the **builder**. The builder is a form:
   marked. **Write the pattern yourself** takes a regular expression.
 
 **YAML** at the top switches to the file itself, and back: the builder changes
-only what it shows, so comments and anything else in the file are kept. A
+only what it shows, so comments and anything else in the file are kept. What
+is wrong shows beside its field (a schedule that isn't a schedule, an image
+name with a space, setup with no environment), before saving. Switching a
+workflow on or off is in its Settings tab, not the editor. A
 schema's **Automations** tab has **New workflow for these**, which starts with
 that schema chosen.
 

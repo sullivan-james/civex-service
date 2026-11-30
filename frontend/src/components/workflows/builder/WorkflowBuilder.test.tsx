@@ -7,6 +7,7 @@ import { useState } from 'react'
 import type { StepInfo } from '../../../api/steps'
 import type { Schema } from '../../../api/schemas'
 import { emptyDraft, type WorkflowDraft } from '../../../utils/workflowModel'
+import { checkDraft } from '../../../utils/workflowChecks'
 import { WorkflowBuilder } from './WorkflowBuilder'
 
 const plugin = (over: Partial<StepInfo>): StepInfo => ({
@@ -156,6 +157,7 @@ function Harness({ initial, stem }: { initial: WorkflowDraft; stem?: string }) {
       schemas={SCHEMAS}
       collections={[]}
       errors={new Map()}
+      problems={checkDraft(draft, null)}
       showMissing={false}
       stem={stem}
     />
@@ -385,5 +387,64 @@ describe('WorkflowBuilder', () => {
     await user.clear(input)
     await user.type(input, '0.7')
     expect(latest.steps[0].with).toEqual({ threshold: 0.7 })
+  })
+})
+
+describe('the editor: When, On what, Do', () => {
+  it('adds a step that runs commands, in a listed environment, with setup', async () => {
+    const user = userEvent.setup()
+    renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
+
+    await user.click(screen.getByRole('button', { name: /Run commands/ }))
+    await user.type(screen.getByLabelText('Commands'), 'python go.py')
+    await user.selectOptions(screen.getByLabelText('Environment'), 'python')
+    await user.type(screen.getByLabelText(/Setup/), 'pip install numpy')
+
+    const run = latest.steps[0].run
+    expect(run).toEqual({
+      command: 'python go.py',
+      image: 'python:3.12-slim',
+      setup: ['pip install numpy'],
+      files: [],
+    })
+    expect(latest.steps[0].id).toBe('run')
+  })
+
+  it('takes an image of your own', async () => {
+    const user = userEvent.setup()
+    renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
+    await user.click(screen.getByRole('button', { name: /Run commands/ }))
+    await user.selectOptions(screen.getByLabelText('Environment'), 'own')
+    await user.type(screen.getByLabelText('Image'), 'ghcr.io/me/tool:1')
+    expect(latest.steps[0].run?.image).toBe('ghcr.io/me/tool:1')
+  })
+
+  it('turns on a schedule, which needs a host, and says so beside the field', async () => {
+    const user = userEvent.setup()
+    renderIt({ ...emptyDraft(), name: 'Nightly', schema: 'recording' })
+    await user.click(screen.getByRole('checkbox', { name: 'On a schedule' }))
+    expect(latest.schedule).toMatchObject({ cron: '0 3 * * *' })
+    expect(latest.runsOn).toBe('server')
+
+    await user.selectOptions(screen.getByLabelText('Every'), 'custom')
+    const cron = screen.getByLabelText('Schedule (UTC)')
+    await user.clear(cron)
+    await user.type(cron, '61 * * * *')
+    expect(screen.getByText(/outside 0-59/)).toBeInTheDocument()
+  })
+
+  it('shows what the checks find beside the field they are about', () => {
+    renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
+    // (server answers are placed by key: see workflowChecks.test)
+    expect(screen.getByText('1 · When')).toBeInTheDocument()
+    expect(screen.getByText('2 · On what')).toBeInTheDocument()
+    expect(screen.getByText(/3 · Do/)).toBeInTheDocument()
+  })
+
+  it('has no on/off switch: that lives in Settings', () => {
+    renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
+    expect(screen.queryByText(/starts by itself/i)).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: /^(On|Off):/ })).toBeNull()
+    expect(screen.queryByText('Turn it on')).toBeNull()
   })
 })

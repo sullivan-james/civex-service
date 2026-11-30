@@ -32,6 +32,8 @@ import type { StepFolder } from '../../../api/workflows'
 import { SettingControl, type SettingContext } from './SettingControl'
 import { StepFolderFields } from './StepFolderFields'
 import { StepSays } from './StepSays'
+import { RunStepFields } from '../editor/RunStepFields'
+import type { Problems } from '../../../utils/workflowChecks'
 
 /** The groups of built-in steps, in the order they are offered. */
 const CATEGORY_LABELS: Record<string, string> = {
@@ -123,6 +125,13 @@ interface Props {
   showMissing: boolean
   /** The step folders of the workflow (`step.yaml`), for `uses:` steps. */
   folders?: StepFolder[]
+  /** What a step that runs commands needs to know of its workflow. */
+  runCtx?: {
+    workflowImage: string
+    fileFields: { value: string; label: string }[]
+    kind: string
+    problems: Problems
+  }
 }
 
 function ConditionEditor({
@@ -329,6 +338,7 @@ export function StepCard(props: Props) {
     onRemove,
     showMissing,
     folders = [],
+    runCtx,
   } = props
   const usedFolder =
     step.uses !== undefined
@@ -372,9 +382,11 @@ export function StepCard(props: Props) {
       title={
         <span className="flex items-center gap-2">
           <Badge variant="accent">{index + 1}</Badge>
-          {step.uses !== undefined
-            ? (usedFolder?.name ?? step.uses)
-            : (plugin?.name ?? (step.plugin || 'New step'))}
+          {step.run !== undefined
+            ? 'Run commands'
+            : step.uses !== undefined
+              ? (usedFolder?.name ?? step.uses)
+              : (plugin?.name ?? (step.plugin || 'New step'))}
         </span>
       }
       action={
@@ -400,74 +412,92 @@ export function StepCard(props: Props) {
       }
     >
       <div className="space-y-3" data-step={step.id}>
-        {step.uses === undefined && (
-          <StepSays
-            step={step}
-            index={index}
-            steps={steps}
-            inputs={inputs}
-            plugins={plugins}
-            ctx={settingCtx}
+        {step.run !== undefined && runCtx ? (
+          <RunStepFields
+            id={step.id}
+            run={step.run}
+            workflowImage={runCtx.workflowImage}
+            fileFields={runCtx.fileFields}
+            kind={runCtx.kind}
+            problems={runCtx.problems}
+            onChange={(run) => onChange({ ...step, run })}
           />
-        )}
-        <Field
-          label="What it does"
-          info={plugin?.description || undefined}
-          error={
-            showMissing && !step.plugin && step.uses === undefined
-              ? 'Choose what this step does.'
-              : undefined
-          }
-        >
-          <ActionSelect
-            value={step.uses !== undefined ? `uses:${step.uses}` : step.plugin}
-            plugins={plugins}
-            folders={folders}
-            onChange={onChangePlugin}
-          />
-        </Field>
-
-        {step.uses !== undefined && usedFolder && (
+        ) : (
           <>
-            {usedFolder.description && (
-              <p className="text-sm text-fg-muted">{usedFolder.description}</p>
+            {step.uses === undefined && (
+              <StepSays
+                step={step}
+                index={index}
+                steps={steps}
+                inputs={inputs}
+                plugins={plugins}
+                ctx={settingCtx}
+              />
             )}
-            <StepFolderFields
-              folder={usedFolder}
-              values={step.with ?? {}}
-              onChange={(values) => onChange({ ...step, with: values })}
-            />
+            <Field
+              label="What it does"
+              info={plugin?.description || undefined}
+              error={
+                showMissing && !step.plugin && step.uses === undefined
+                  ? 'Choose what this step does.'
+                  : undefined
+              }
+            >
+              <ActionSelect
+                value={
+                  step.uses !== undefined ? `uses:${step.uses}` : step.plugin
+                }
+                plugins={plugins}
+                folders={folders}
+                onChange={onChangePlugin}
+              />
+            </Field>
+
+            {step.uses !== undefined && usedFolder && (
+              <>
+                {usedFolder.description && (
+                  <p className="text-sm text-fg-muted">
+                    {usedFolder.description}
+                  </p>
+                )}
+                <StepFolderFields
+                  folder={usedFolder}
+                  values={step.with ?? {}}
+                  onChange={(values) => onChange({ ...step, with: values })}
+                />
+              </>
+            )}
+            {step.uses !== undefined && usedFolder?.error && (
+              <p className="text-xs text-danger">{usedFolder.error}</p>
+            )}
+
+            {(plugin?.inputs ?? []).map((spec) => (
+              <InputSource
+                key={spec.name}
+                spec={spec}
+                step={step}
+                index={index}
+                steps={steps}
+                inputs={inputs}
+                plugins={plugins}
+                broken={broken.has(spec.name)}
+                showMissing={showMissing}
+                onChange={(ref) =>
+                  onChange({
+                    ...step,
+                    inputs: { ...step.inputs, [spec.name]: ref },
+                  })
+                }
+              />
+            ))}
+
+            {basic.map(control)}
+            {advanced.length > 0 && (
+              <Disclosure summary="More settings">
+                <div className="space-y-3 p-3">{advanced.map(control)}</div>
+              </Disclosure>
+            )}
           </>
-        )}
-        {step.uses !== undefined && usedFolder?.error && (
-          <p className="text-xs text-danger">{usedFolder.error}</p>
-        )}
-
-        {(plugin?.inputs ?? []).map((spec) => (
-          <InputSource
-            key={spec.name}
-            spec={spec}
-            step={step}
-            index={index}
-            steps={steps}
-            inputs={inputs}
-            plugins={plugins}
-            broken={broken.has(spec.name)}
-            showMissing={showMissing}
-            onChange={(ref) =>
-              onChange({
-                ...step,
-                inputs: { ...step.inputs, [spec.name]: ref },
-              })
-            }
-          />
-        ))}
-
-        {basic.map(control)}
-        {advanced.length > 0 && (
-          <Disclosure summary="More settings">
-            <div className="space-y-3 p-3">{advanced.map(control)}</div>
-          </Disclosure>
         )}
 
         <ConditionEditor

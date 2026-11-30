@@ -8,6 +8,17 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **The workflow editor: When, On what, Do.** The builder is three sections.
+  *When*: a record added or changed (and which fields), or a schedule (every
+  hour, day or week in UTC, or a cron text). *On what*: the kind of record, the
+  filter a schedule starts on, and the child records each step is given with
+  their files. *Do*: steps that run commands in an Environment (Python, Java, R,
+  Node, or an image of your own) with setup lines and the files they are given,
+  next to the built-in and folder steps. Problems show beside their field before
+  saving. Editing the form or the YAML keeps the other in step, and keys the
+  form doesn't know are kept. The on/off switch is gone from the editor (it is
+  in Settings).
+
 - **Workflow pages, and a Run on… page.** The workflow list shows each
   workflow's last run, a quiet "Off" for disabled ones (the switch is in the workflow's Settings tab), and
   examples to start from. A workflow's page lists its recent runs. "Run on…" is
