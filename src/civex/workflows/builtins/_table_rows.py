@@ -323,12 +323,20 @@ def save_rows(
         """The row's values for its fields, and what is wrong with any."""
         data = _row_data(row, columns, mapping, as_written)
         wrong: list[str] = _matched(data)
-        if as_written:
-            for name in list(data):
-                try:
-                    data[name] = coerce_cell(data[name], types.get(name, "string"))
-                except ValueError as e:
-                    wrong.append(f"{name}: {e}")
+        for name in list(data):
+            cell = data[name]
+            if not as_written and not isinstance(cell, str):
+                continue
+            dtype = types.get(name, "string")
+            if not as_written and dtype in ("string", "longtext", "url", "enum"):
+                continue
+            if not as_written and not cell.strip():
+                del data[name]  # a blank text cell holds no number or date
+                continue
+            try:
+                data[name] = coerce_cell(cell, dtype)
+            except ValueError as e:
+                wrong.append(f"{name}: {e}")
         for name, dtype in key.items():
             if dtype in _TEXT and name in data:
                 data[name] = _as_text(data[name])

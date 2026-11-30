@@ -465,6 +465,21 @@ def _item_outcomes(
             yield n, e
 
 
+def _with_skip_warning(outputs: dict[str, Any]) -> dict[str, Any]:
+    """A step that skipped rows is never a silent success: its outputs gain a
+    warning naming how many and the first reasons ("11 rows not saved: ...")."""
+    n = outputs.get("skipped")
+    if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+        return outputs
+    why = [str(w) for w in (outputs.get("skipped_rows") or [])][:3]
+    more = " …" if n > len(why) else ""
+    note = {
+        "level": "warn",
+        "message": f"{n} row{'s' if n != 1 else ''} not saved: {'; '.join(why)}{more}",
+    }
+    return {**outputs, "warnings": [*(outputs.get("warnings") or []), note]}
+
+
 def _result_of(step: StepDef, changes: Any) -> StepResult | Exception:
     try:
         return _program_result(step, changes)
@@ -1011,6 +1026,7 @@ def _run(
                 # carries on must still say which records it collided with.
                 result.outputs = {**result.outputs, "duplicates": refused}
             _assert_json_safe_outputs(step.id, step.plugin, result.outputs)
+            result.outputs = _with_skip_warning(result.outputs)
         except Exception as e:
             _take_duplicates(ctx)
             # Attach the step id and re-raise unchanged. The exception keeps

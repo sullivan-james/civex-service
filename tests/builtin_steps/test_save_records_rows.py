@@ -314,3 +314,36 @@ def test_a_value_that_still_does_not_fit_follows_other(ctx, annotated):
     out = go("empty")()
     ctx.commit()
     assert _grades(ctx, parent)[5] is None
+
+
+def test_text_cells_from_a_commands_csv_become_the_field_types(ctx, place):
+    wf_ctx, parent = place
+    out = _run(
+        wf_ctx,
+        [
+            {"number": "1", "channel": "2.0", "label": "x", "note": ""},
+            {"number": "2", "channel": "", "label": "y", "note": "n"},
+        ],
+        match_on=["number"],
+    )
+    assert out.outputs["created"] == 2 and out.outputs["skipped"] == 0
+    got = {r.data["number"]: r.data for r in _selections(ctx, parent)}
+    assert got[1]["channel"] == 2 and got[1]["label"] == "x"
+    assert "channel" not in got[2] or got[2]["channel"] is None
+
+
+def test_a_text_cell_that_is_not_a_number_skips_the_row_and_warns(ctx, place):
+    wf_ctx, _ = place
+    out = _run(
+        wf_ctx,
+        [{"number": f"x{n}", "channel": 1} for n in range(5)],
+        match_on=["number"],
+    )
+    from civex.workflows.executor import _with_skip_warning
+
+    assert out.outputs["skipped"] == 5 and out.outputs["created"] == 0
+    (warning,) = _with_skip_warning(out.outputs)["warnings"]
+    assert warning["level"] == "warn"
+    assert warning["message"].startswith("5 rows not saved: Row 1: ")
+    assert warning["message"].endswith("…")  # the first reasons, not all
+    assert "is not a whole number" in warning["message"]

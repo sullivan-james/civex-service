@@ -384,14 +384,15 @@ _RECORD_DIR = re.compile(r"^[0-9a-fA-F-]{32,36}$")
 
 
 def _read_csv(path: Path, scratch_dir: Path | None) -> Any:
-    """A CSV a step left as a table: every cell read as the text it shows (as a
-    spreadsheet does), in the form a later built-in takes as an input."""
+    """A CSV a step left as a table, with the column types a table read from a
+    file gets (numbers, dates and text as pandas infers them), in the form a
+    later built-in takes as an input."""
     import pandas as pd
 
     from civex.workflows.io_convert import to_wire_form
 
     try:
-        df = pd.read_csv(path, dtype=str, keep_default_na=False)
+        df = pd.read_csv(path)
     except Exception as e:  # noqa: BLE001 - said in the step's own words
         raise StepContractError(f"{path.name} isn't a CSV: {e}") from e
     return to_wire_form("table", df, scratch_dir)

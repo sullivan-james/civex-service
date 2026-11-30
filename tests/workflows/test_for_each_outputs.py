@@ -251,3 +251,14 @@ def test_what_a_step_does_to_records_is_listed_with_old_and_new(world) -> None: 
     assert up["records"] == 1 and up["fields"] == ["title", "note"]
     first = up["preview"][0]
     assert (first["field"], first["old"], first["new"]) == ("title", "t0", "new")
+
+
+def test_a_csv_a_step_gives_is_read_with_the_types_a_file_table_gets(tmp_path) -> None:
+    from civex.workflows.step_contract import _read_csv
+
+    path = tmp_path / "t.csv"
+    path.write_text("n,x,name\n1,1.5,a\n2,2.5,b\n")
+    wire = _read_csv(path, None)
+    assert wire["dtypes"]["n"].startswith("int") and wire["data"]["n"] == [1, 2]
+    assert wire["dtypes"]["x"].startswith("float") and wire["data"]["x"] == [1.5, 2.5]
+    assert wire["data"]["name"] == ["a", "b"]
