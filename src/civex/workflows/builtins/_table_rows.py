@@ -235,6 +235,7 @@ def save_rows(
     first_row: int = 1,
     earlier: Any = None,
     optional: list[str] | None = None,
+    value_maps: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Save the rows. `as_written`: the cells are text as a spreadsheet shows
     them, so blanks are left out and each cell becomes the value its field
@@ -276,10 +277,52 @@ def save_rows(
         f", matched by {', '.join(key)}" if key else " (each a new record)",
     )
 
+    choices = {
+        f["name"]: f.get("restrictions", {}).get("choices")
+        for f in schema.get("fields", [])
+    }
+
+    def _matched(data: dict[str, Any]) -> list[str]:
+        """`value_maps`: each mapped column's text turned into the value a field
+        allows (matching ignores case and spaces), before anything is checked. A
+        value that still doesn't fit is handled as the map's `other`: keep it,
+        leave the field empty, skip the row, or stop with an error."""
+        wrong: list[str] = []
+        for column, spec in (value_maps or {}).items():
+            field = mapping.get(column, column) if mapping else column
+            if field not in data:
+                continue
+            allowed = choices.get(field)
+            table = {
+                str(k).strip().casefold(): v
+                for k, v in (spec.get("values") or {}).items()
+            }
+            raw = data[field]
+            norm = str(raw).strip().casefold()
+            value = table.get(norm, raw)
+            fits = value in allowed if allowed else norm in table
+            if fits or (not allowed and norm not in table and not spec.get("other")):
+                data[field] = value
+                continue
+            other = spec.get("other") or ("fail" if allowed else "keep")
+            if other == "keep" and not allowed:
+                data[field] = value
+            elif other == "empty":
+                del data[field]
+            elif other == "skip_row":
+                wrong.append(f"{field}: '{raw}' is not one of the values it takes")
+            elif other == "fail":
+                raise ValidationError(
+                    f"{column}: '{raw}' is not one of "
+                    f"{', '.join(map(str, allowed or []))}: match it to one, or say "
+                    "what to do with other values."
+                )
+        return wrong
+
     def _clean(row: Any) -> tuple[dict[str, Any], list[str]]:
         """The row's values for its fields, and what is wrong with any."""
         data = _row_data(row, columns, mapping, as_written)
-        wrong: list[str] = []
+        wrong: list[str] = _matched(data)
         if as_written:
             for name in list(data):
                 try:

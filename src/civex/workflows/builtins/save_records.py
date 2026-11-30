@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from civex.workflows.builtins.base import BuiltinStep, IOSpec
 from civex.workflows.workflow_context import WorkflowContext
@@ -18,6 +18,13 @@ def _saved(out: dict[str, Any]) -> dict[str, Any]:
     """The one result a later step is offered, with the counts beside it (shown
     after a Try)."""
     return {**out, "saved": out["created"] + out["updated"]}
+
+
+class ValueMap(BaseModel):
+    """How the values of one column become the values of its field."""
+
+    values: dict[str, str] = {}
+    other: Literal["keep", "empty", "skip_row", "fail"] | None = None
 
 
 class Step(BuiltinStep):
@@ -165,6 +172,15 @@ class Step(BuiltinStep):
             description="Tables only: maps table column names to field names. "
             "Empty means columns are used as field names directly.",
         )
+        value_maps: dict[str, ValueMap] = Field(
+            title="Match values",
+            json_schema_extra=advanced(),
+            default_factory=dict,
+            description="Tables only: for a column, turn the text it holds into "
+            "the value its field allows (`values: {yes: Y}`; case and spaces are "
+            "ignored), and say what to do with any other value (`other`: keep, "
+            "empty, skip_row or fail; fail when the field has choices).",
+        )
         optional_columns: list[str] = Field(
             title="Optional columns",
             json_schema_extra=advanced(),
@@ -230,6 +246,9 @@ class Step(BuiltinStep):
                     match_on=config.match_on,
                     mapping=config.field_mapping,
                     optional=config.optional_columns,
+                    value_maps={
+                        c: m.model_dump() for c, m in config.value_maps.items()
+                    },
                     parent_record_id=config.parent_record_id,
                     if_exists=config.if_exists,
                     as_written=config.as_written,

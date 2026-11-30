@@ -66,3 +66,15 @@ describe('TableEditor', () => {
     )
   })
 })
+
+describe('suggest', () => {
+  it('pre-fills the obvious matches', async () => {
+    const { suggest } = await import('./TableEditor')
+    const choices = ['Y', 'M', 'N']
+    expect(suggest('yes', choices)).toBe('Y')
+    expect(suggest(' y ', choices)).toBe('Y')
+    expect(suggest('maybe', choices)).toBe('M')
+    expect(suggest('N ', choices)).toBe('N')
+    expect(suggest('banana', choices)).toBeNull()
+  })
+})

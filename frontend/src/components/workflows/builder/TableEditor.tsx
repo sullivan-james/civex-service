@@ -48,6 +48,86 @@ const isFile = (v: unknown): v is FileRef =>
   'filename' in v &&
   typeof (v as FileRef).sha256 === 'string'
 
+export interface ValueMapSpec {
+  values?: Record<string, string>
+  other?: 'keep' | 'empty' | 'skip_row' | 'fail'
+}
+
+/** The first choice a value obviously stands for: the same ignoring case, or
+ * the one whose first letter it starts with ("yes" -> Y). */
+export function suggest(value: string, choices: string[]): string | null {
+  const v = value.trim().toLowerCase()
+  return (
+    choices.find((c) => c.toLowerCase() === v) ??
+    choices.find((c) => v !== '' && v.startsWith(c.toLowerCase())) ??
+    null
+  )
+}
+
+/** Each distinct value of a column against the choices of its field, then what
+ * to do with any other: the small table behind "Match values". */
+function MatchValues({
+  distinct,
+  choices,
+  spec,
+  onChange,
+}: {
+  distinct: [string, number][]
+  choices: string[]
+  spec?: ValueMapSpec
+  onChange: (next: ValueMapSpec) => void
+}) {
+  const values = spec?.values ?? {}
+  return (
+    <div className="mt-1 space-y-1 rounded border border-border p-2 text-xs">
+      {distinct.map(([v, n]) => {
+        const pre = values[v] === undefined ? suggest(v, choices) : null
+        return (
+          <label key={v} className="flex items-center gap-2">
+            <span className="w-24 truncate font-mono">{v || '(blank)'}</span>
+            <span className="text-fg-muted">{n}×</span>
+            <select
+              aria-label={`Value for ${v}`}
+              value={values[v] ?? pre ?? ''}
+              onChange={(e) =>
+                onChange({
+                  ...spec,
+                  values: { ...values, [v]: e.target.value },
+                })
+              }
+            >
+              <option value="">—</option>
+              {choices.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            {pre && <span className="text-fg-subtle">suggested</span>}
+          </label>
+        )
+      })}
+      <label className="flex items-center gap-2">
+        Anything else
+        <select
+          aria-label="Anything else"
+          value={spec?.other ?? 'fail'}
+          onChange={(e) =>
+            onChange({
+              ...spec,
+              other: e.target.value as ValueMapSpec['other'],
+            })
+          }
+        >
+          <option value="empty">leave empty</option>
+          <option value="skip_row">skip the row</option>
+          <option value="fail">stop with an error</option>
+        </select>
+      </label>
+    </div>
+  )
+}
+
 /** Which column of a table goes in which field, which column is the key, and
  * which may be missing. A sample file (a record's, or one chosen only here)
  * lists the columns; it is not saved with the workflow. */
@@ -127,6 +207,29 @@ export function TableEditor({
   const [record, setRecord] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
   const [allColumns, setAllColumns] = useState(false)
+  const [matching, setMatching] = useState<string | null>(null)
+  const maps = (config.value_maps ?? {}) as Record<string, ValueMapSpec>
+  // The values an enum field takes, if it takes only some.
+  const choicesOf = (field: string): string[] | null => {
+    let at: Schema | undefined = schema
+    while (at) {
+      const f = at.fields.find((x) => x.name === field)
+      if (f) {
+        const c = f.restrictions?.choices
+        return Array.isArray(c) ? c.map(String) : null
+      }
+      at = schemas.find((x) => x.id === at?.parent_id)
+    }
+    return null
+  }
+  // The distinct values a column holds in the sample, with how many.
+  const distinctOf = (col: string) => {
+    const at = sample?.columns.findIndex((c) => c.heading === col) ?? -1
+    const counts = new Map<string, number>()
+    for (const r of at >= 0 ? (sample?.rows ?? []) : [])
+      counts.set(r[at], (counts.get(r[at]) ?? 0) + 1)
+    return [...counts]
+  }
   const [error, setError] = useState<string | null>(null)
   const { data: rec } = useRecord(record)
   const mapping = mapOf(config.field_mapping)
@@ -369,6 +472,27 @@ export function TableEditor({
                         </option>
                       ))}
                     </Select>
+                    {choicesOf(field) && (
+                      <button
+                        type="button"
+                        className="block text-xs text-accent"
+                        onClick={() =>
+                          setMatching(matching === col ? null : col)
+                        }
+                      >
+                        Match values
+                      </button>
+                    )}
+                    {matching === col && (
+                      <MatchValues
+                        distinct={distinctOf(col)}
+                        choices={choicesOf(field) ?? []}
+                        spec={maps[col]}
+                        onChange={(next) =>
+                          onChange({ value_maps: { ...maps, [col]: next } })
+                        }
+                      />
+                    )}
                   </td>
                   <td className="py-1 pr-2">
                     <Checkbox

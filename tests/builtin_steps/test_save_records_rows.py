@@ -252,3 +252,65 @@ def test_a_missing_mapped_column_fails_by_name_unless_optional(ctx, place):
         optional_columns=["Remark"],
     )
     assert out.outputs["created"] == 2
+
+
+@pytest.fixture()
+def annotated(ctx, make_collection, make_schema, make_record):
+    dataset = make_collection("study")
+    make_schema("recording", fields=[])
+    parent = make_record("study", "recording", {})
+    ctx.schema_svc.create("selection", parent="recording")
+    ctx.schema_svc.add_field("selection", "number", "integer")
+    ctx.schema_svc.add_field(
+        "selection", "grade", "enum", restrictions={"choices": ["Y", "M", "N"]}
+    )
+    ctx.commit()
+    return WorkflowContext(record=parent, dataset=dataset, _app_ctx=ctx), parent
+
+
+_NOTES = [
+    {"n": 1, "Annotation": "yes"},
+    {"n": 2, "Annotation": " Y "},
+    {"n": 3, "Annotation": "maybe"},
+    {"n": 4, "Annotation": "N"},
+    {"n": 5, "Annotation": "banana"},
+]
+_MAP = {
+    "Annotation": {"values": {"yes": "Y", "y": "Y", "maybe": "M", "n": "N", "no": "N"}}
+}
+
+
+def _grades(ctx, parent):
+    got = _selections(ctx, parent)
+    return {r.data["number"]: r.data.get("grade") for r in got}
+
+
+def test_values_are_matched_to_the_choices_ignoring_case_and_spaces(ctx, annotated):
+    wf_ctx, parent = annotated
+    mapping = {"n": "number", "Annotation": "grade"}
+    rows = _NOTES[:4]
+    _run(wf_ctx, rows, match_on=["number"], field_mapping=mapping, value_maps=_MAP)
+    ctx.commit()
+    assert _grades(ctx, parent) == {1: "Y", 2: "Y", 3: "M", 4: "N"}
+
+
+def test_a_value_that_still_does_not_fit_follows_other(ctx, annotated):
+    wf_ctx, parent = annotated
+    mapping = {"n": "number", "Annotation": "grade"}
+
+    def go(other):
+        maps = {
+            "Annotation": {**_MAP["Annotation"], **({"other": other} if other else {})}
+        }
+        return lambda: _run(
+            wf_ctx, _NOTES, match_on=["number"], field_mapping=mapping, value_maps=maps
+        )
+
+    with pytest.raises(Exception, match="banana"):  # choices: fail by default
+        go(None)()
+    out = go("skip_row")()
+    ctx.commit()
+    assert out.outputs["skipped"] == 1 and 5 not in _grades(ctx, parent)
+    out = go("empty")()
+    ctx.commit()
+    assert _grades(ctx, parent)[5] is None
