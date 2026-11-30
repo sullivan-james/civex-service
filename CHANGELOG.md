@@ -8,6 +8,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A terminal in a commands step, and a few one-liners.** A step can open a
+  shell in its own environment with its `$CIVEX_IN` as the last Try left it
+  (local only, `/terminal/step`). The file-name pattern shows which record each
+  example file would attach to (`POST /workflows/preview-files`, the save step's
+  own matching). The Start card says how many records match now, that schedule
+  times are UTC and, when a host sets the `host_rights` feature, that it runs
+  within the repository owner's rights. A step run in a container now sees its
+  `$CIVEX_IN` folder.
+
 - **A commands step gets and gives files, one folder each.** What a step gets
   (`inputs:`, now also `__record__.<field>` for a field or file of the record)
   is in `$CIVEX_IN`, and what it gives (`outputs:`) is in `$CIVEX_OUT`, in the

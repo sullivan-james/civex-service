@@ -17,7 +17,8 @@ import {
 } from '../api/workflows'
 import { useToast } from '../components/ui/ToastProvider'
 import type { FilterTreeWire } from '../utils/filterTree'
-import type { RecordSelection } from '../api/records'
+import { recordsApi, type RecordSelection } from '../api/records'
+import { useDebouncedValue } from './useDebouncedValue'
 
 /** After anything that queues, finishes or stops runs: the lists, and the status
  * bar's tracker at once, instead of whenever it next polls (idle, that is every
@@ -411,5 +412,23 @@ export function useStepTrial(onHost: boolean) {
             step,
           )
         : workflowsApi.tryMany(content, recordIds, {}, 1, scripts, step),
+  })
+}
+
+/** How many records of a kind there are now (those matching `where`, a filter
+ * tree, when given): a count, never a Try; asked again as it changes. */
+export function useMatchingCount(schema: string, where: FilterTreeWire | null) {
+  const asked = useDebouncedValue(JSON.stringify(where), 400)
+  return useQuery({
+    queryKey: ['workflow-matching', schema, asked],
+    queryFn: async () =>
+      (
+        await recordsApi.counts('', {
+          schema,
+          filter: asked ? (JSON.parse(asked) as FilterTreeWire | null) : null,
+        })
+      )[schema] ?? 0,
+    enabled: !!schema,
+    staleTime: 15_000,
   })
 }

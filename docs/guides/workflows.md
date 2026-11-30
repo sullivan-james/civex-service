@@ -146,6 +146,17 @@ the workflow and checked out fresh for every step; what a step writes there is
 not kept. A step imports its workflow's helpers from the workspace
 (`PYTHONPATH` includes it).
 
+### A terminal in a step
+
+**Open a terminal** on a commands step opens a shell in that step's own
+environment: its image under Docker, else bash on this machine. It is built by
+the same code a run uses, so it has the step's `$CIVEX_IN` as the last Try left
+it (a step that gets an earlier step's output needs a Try first), the record's
+files, the workflow's files as the working directory and the same variables
+(not `$CIVEX_ITEM*`). Nothing the step is told to run is run. It is on this
+machine only (the `terminal` and `local_workflows` features), one session for each
+person, and ends after 15 minutes without a keystroke or when it is closed.
+
 ### Jobs: one sandbox for the commands
 
 On a host that runs steps in sandboxes, consecutive `run:` command steps are one

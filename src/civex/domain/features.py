@@ -32,6 +32,7 @@ REMOTE_DIAL = "remote_dial"
 RELEASES = "releases"
 WORKFLOW_RUNS = "workflow_runs"
 HOSTED_RUNS = "hosted_runs"
+HOST_RIGHTS = "host_rights"
 SETTINGS = "settings"
 SETTINGS_APPEARANCE = "settings_appearance"
 SETTINGS_RETENTION = "settings_retention"
@@ -62,6 +63,7 @@ FEATURES: dict[str, str] = {
     SERVER_PATH_IMPORT: "reading files from a folder on the server's machine",
     REMOTE_DIAL: "connecting out from the server to another civex",
     WORKFLOW_RUNS: "reading the runs of workflows: when, how long, what they touched, their logs",
+    HOST_RIGHTS: "a host says its workflows run within the repository owner's rights",
     HOSTED_RUNS: "starting workflow runs and listing them through the host, which runs them",
     RELEASES: "releases: permanent, citable versions of the data, published on a host",
     SETTINGS: "the Settings area",

@@ -6,6 +6,8 @@ import type { WorkflowDraft } from '../../../utils/workflowModel'
 import type { Problems } from '../../../utils/workflowChecks'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import { startSentence } from '../../../utils/workflowFlow'
+import { useMatchingCount } from '../../../hooks/useWorkflows'
+import { useHasFeature } from '../../../hooks/useFeatures'
 import { WhenSection } from '../editor/WhenSection'
 import { KindSelect, RunsForSection } from '../editor/RunsForSection'
 import { EnvironmentSelect } from '../editor/EnvironmentSelect'
@@ -36,6 +38,9 @@ export function StartCard({
   const below = schema ? schemas.filter((s) => s.parent_id === schema.id) : []
   const parts = startSentence(draft, kind)
   const kindWithChange = draft.onCreated || draft.onUpdated
+  const hasFeature = useHasFeature()
+  const where = draft.schedule?.records ? draft.schedule.where : null
+  const matching = useMatchingCount(draft.schema, where)
   return (
     <Card
       title={
@@ -89,6 +94,21 @@ export function StartCard({
             withKind={!kindWithChange}
             onChange={onChange}
           />
+          {/* One line each of what it comes to: a count now, the clock, rights. */}
+          {matching.data !== undefined && (
+            <p className="text-xs text-fg-muted">
+              {matching.data} {kind} record{matching.data === 1 ? '' : 's'}{' '}
+              {where ? 'match' : 'now'}.
+            </p>
+          )}
+          {draft.schedule && (
+            <p className="text-xs text-fg-muted">Schedule times are UTC.</p>
+          )}
+          {hasFeature('host_rights') && (
+            <p className="text-xs text-fg-muted">
+              Runs within the repository owner’s rights.
+            </p>
+          )}
         </section>
         <EnvironmentSelect
           label="Environment for every step"

@@ -43,6 +43,8 @@ from civex.server.deps import (
     requires_any,
 )
 from civex.server.models import (
+    FilePreviewRequest,
+    FilePreviewRow,
     RunManyRequest,
     HostedRunResponse,
     HostedTrialResponse,
@@ -369,6 +371,40 @@ def delete_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
+
+
+@router.post(
+    "/preview-files",
+    response_model=list[FilePreviewRow],
+    dependencies=[reads_whole_project(), edits_workflows()],
+)
+def preview_files(body: FilePreviewRequest, ctx: AppContext = Depends(get_ctx)):
+    """Which record each example file name would be attached to by Save as
+    records (files), with the save step's own matching: nothing is changed."""
+    from civex.workflows.builtins._file_rows import preview_files as preview
+    from civex.workflows.workflow_context import WorkflowContext
+
+    found = (
+        ctx.record_svc.recently_changed(body.workflow_schema, 1)
+        if body.workflow_schema
+        else []
+    )
+    if not found:
+        raise HTTPException(422, detail="There is no record to match within yet.")
+    record = found[0]
+    dataset = ctx.dataset_svc._datasets.get_by_id(record.dataset_id)
+    wf_ctx = WorkflowContext(record=record, dataset=dataset, _app_ctx=ctx)
+    try:
+        rows = preview(
+            wf_ctx,
+            body.names,
+            schema_name=body.schema_name,
+            match_on=body.match_on,
+            pattern=body.pattern,
+        )
+    except ValueError as e:
+        raise HTTPException(422, detail=str(e))
+    return [FilePreviewRow(**r) for r in rows]
 
 
 @router.get(

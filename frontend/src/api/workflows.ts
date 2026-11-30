@@ -325,6 +325,23 @@ export const workflowsApi = {
       { content },
     ),
 
+  /** Which record each example file name would be attached to by Save as
+   * records (files), with the step's own matching; nothing is changed. */
+  previewFiles: (body: {
+    names: string[]
+    schema: string
+    match_on: string
+    pattern: string
+    workflow_schema: string
+  }) =>
+    api.post<
+      {
+        name: string
+        key: string | null
+        record_id: string | null
+        record_name: string | null
+      }[]
+    >('/workflows/preview-files', body),
   /** Remove a file of a workflow's own folder. */
   deleteScript: (path: string) =>
     api.delete<void>(

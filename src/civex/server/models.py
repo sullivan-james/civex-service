@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
@@ -2197,6 +2197,30 @@ class WorkflowFilesResponse(BaseModel):
         description="Paths under _civex of the files in it, as `/scripts/{path}` "
         "reads and saves them."
     )
+
+
+class FilePreviewRequest(BaseModel):
+    names: list[str] = Field(max_length=20, description="Example file names.")
+    schema_name: str = Field(alias="schema", description="The kind of record saved.")
+    match_on: str = Field(
+        description="The field the key in a file's name is compared with."
+    )
+    pattern: str = Field(description="Takes the key out of a file name (one group).")
+    workflow_schema: str = Field(
+        default="",
+        description="The kind the workflow runs on, whose latest record is the one saved inside.",
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class FilePreviewRow(BaseModel):
+    name: str
+    key: str | None = Field(description="The key its name holds; null: no match.")
+    record_id: str | None = Field(
+        description="The record it would go to; null: a new record."
+    )
+    record_name: str | None = None
 
 
 class WorkflowScriptResponse(BaseModel):

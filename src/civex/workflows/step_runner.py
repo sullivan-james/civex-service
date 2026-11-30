@@ -325,20 +325,22 @@ class LocalStepRunner:
             shutil.rmtree(scratch, ignore_errors=True)
         return {"steps": results, "log": []}
 
-    def _shell_in(
+    def _shell_plan(
         self,
         spec,
         request,
         work,
-        timeout,
         scratch: Path,
         ws: Path,
         out_name: str = "",
         prior: tuple[str, ...] = (),
-    ) -> dict[str, Any]:
-        """One shell step in an existing workspace `ws` (under `scratch`). It
-        leaves its answer in its own out folder (`out_name` under `out/`; a job's
-        steps each have one), where `prior` are the earlier steps' folders."""
+        tty: bool = False,
+    ) -> tuple[list[str], dict[str, str] | None, Any, Any, str | None, str]:
+        """How one shell step is started in an existing workspace `ws` (under
+        `scratch`): `(argv, env, cwd, kill, socket path, label)`. The one place a
+        step's sandbox is built, whether it runs or a person opens a terminal in it
+        (`tty`). Its answer goes in its own out folder (`out_name` under `out/`; a
+        job's steps each have one), where `prior` are the earlier steps' folders."""
         label = request["context"].get("step") or "run"
         cwd = ws.joinpath(*(spec.working_directory or "").split("/"))
         if not cwd.is_dir():
@@ -372,7 +374,7 @@ class LocalStepRunner:
                 f"{_WS}/{spec.working_directory}" if spec.working_directory else _WS
             )
             argv = [
-                *self._docker_argv(spec, request, work, name),
+                *self._docker_argv(spec, request, work, name, tty=tty),
                 *self._user_args(),
                 "--volume",
                 f"{ws}:{_WS}",
@@ -425,6 +427,25 @@ class LocalStepRunner:
             }
             kill = _kill_group
             run_cwd = cwd
+        return argv, env, run_cwd, kill, sock_path, label
+
+    def _shell_in(
+        self,
+        spec,
+        request,
+        work,
+        timeout,
+        scratch: Path,
+        ws: Path,
+        out_name: str = "",
+        prior: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
+        """One shell step in an existing workspace `ws` (under `scratch`). It
+        leaves its answer in its own out folder (`out_name` under `out/`; a job's
+        steps each have one), where `prior` are the earlier steps' folders."""
+        argv, env, run_cwd, kill, sock_path, label = self._shell_plan(
+            spec, request, work, scratch, ws, out_name, prior
+        )
 
         def go() -> Any:
             return _exec(
@@ -446,6 +467,30 @@ class LocalStepRunner:
                 e.args = (f"{message} (at line {line} of the commands)",)
             raise
         return _shell_answer(take_failing_line(log)[0])
+
+    def terminal_plan(
+        self, spec: Any, request: dict[str, Any], work: Path
+    ) -> tuple[list[str], dict[str, str], str | None, Callable[[], None]]:
+        """A shell in the step's own sandbox (its image under Docker, else bash
+        here), built by the same `_shell_plan` a run uses: `(argv, env, cwd,
+        cleanup)` for a pty. The step's commands are not run."""
+        scratch = Path(tempfile.mkdtemp(prefix="civex-term-"))
+        try:
+            ws, _ = self._workspace(request, scratch)
+            shell = spec.model_copy(update={"command": "exec bash -i"})
+            argv, env, cwd, _kill, _sock, _label = self._shell_plan(
+                shell, request, work, scratch, ws, tty=True
+            )
+        except BaseException:
+            shutil.rmtree(scratch, ignore_errors=True)
+            raise
+        full = {**(env if env is not None else os.environ), "TERM": "xterm-256color"}
+        return (
+            argv,
+            full,
+            str(cwd) if cwd else None,
+            lambda: shutil.rmtree(scratch, ignore_errors=True),
+        )
 
     def _environment(self, spec: Any) -> dict[str, Any]:
         """Where `spec` runs here: its image under docker, else this machine."""
@@ -587,12 +632,17 @@ class LocalStepRunner:
     def _docker(self) -> str:
         return self._docker_bin or find_docker_binary()
 
-    def _docker_argv(self, spec, request, work, name: str) -> list[str]:
+    def _docker_argv(
+        self, spec, request, work, name: str, tty: bool = False
+    ) -> list[str]:
         net = request["context"].get("network", "none")
-        argv = [self._docker(), "run", "-i", "--rm", "--name", name]
+        argv = [self._docker(), "run", "-it" if tty else "-i", "--rm", "--name", name]
         if net == "none":
             argv += ["--network", "none"]
         argv += ["--volume", f"{work / 'in'}:/work/in:ro"]
+        # What the step gets (`$CIVEX_IN`).
+        (work / "gets").mkdir(exist_ok=True)
+        argv += ["--volume", f"{work / 'gets'}:/work/gets:ro"]
         out = request["context"].get("out", "out")
         argv += ["--volume", f"{work / out}:/work/out"]
         (work / "artifacts").mkdir(exist_ok=True)

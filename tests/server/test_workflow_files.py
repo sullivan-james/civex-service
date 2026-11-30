@@ -59,3 +59,30 @@ def test_a_file_of_the_workflows_folder_can_be_removed(client) -> None:
     assert client.delete(path).status_code == 204
     assert client.get(path).json()["content"] is None
     assert client.delete(path).status_code == 404
+
+
+def test_example_file_names_say_which_record_they_would_attach_to(
+    client, ctx, make_schema, make_collection, make_record
+) -> None:
+    make_schema("rec", fields=[("title", "string")])
+    ctx.schema_svc.create("sel", parent="rec")
+    ctx.schema_svc.add_field("sel", "number", "integer")
+    make_collection("c")
+    parent = make_record("c", "rec", {"title": "p"})
+    ctx.record_svc.add("c", "sel", {"number": 7}, parent_record_id=str(parent.id))
+    ctx.commit()
+    got = client.post(
+        "/api/workflows/preview-files",
+        json={
+            "names": ["sel_07.wav", "sel_99.wav", "other.wav"],
+            "schema": "sel",
+            "match_on": "number",
+            "pattern": r"sel_(\d+)",
+            "workflow_schema": "rec",
+        },
+    )
+    assert got.status_code == 200, got.text
+    rows = {r["name"]: r for r in got.json()}
+    assert rows["sel_07.wav"]["key"] == "7" and rows["sel_07.wav"]["record_id"]
+    assert rows["sel_99.wav"]["key"] == "99" and rows["sel_99.wav"]["record_id"] is None
+    assert rows["other.wav"]["key"] is None

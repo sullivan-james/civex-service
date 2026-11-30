@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Button } from '../../ui'
+import { useHasFeature } from '../../../hooks/useFeatures'
 import { MultiRecordSearchPicker } from '../../records/RecordSearchPicker'
 import { useFeatures } from '../../../hooks/useFeatures'
 import { useStepTrial } from '../../../hooks/useWorkflows'
@@ -9,6 +10,11 @@ import { useWorkflowFiles } from '../WorkflowFiles'
 import { failedPlace } from '../../../utils/editorLanguages'
 import type { StepInfo } from '../../../api/steps'
 import type { TrialResult } from '../../../api/workflows'
+
+/** The terminal (and xterm with it) is loaded when one is opened. */
+const XTerm = lazy(() =>
+  import('../../terminal/XTerm').then((m) => ({ default: m.XTerm })),
+)
 
 /** What a step gave that a later step can use, as `name: value`. */
 const BUILT_IN = new Set([
@@ -71,6 +77,8 @@ export function RunThisStep({
   const trial = useStepTrial(onHost)
   const { files, setFailure } = useWorkflowFiles()
   const [record, setRecord] = useState<string[] | null>(null)
+  const [terminal, setTerminal] = useState(false)
+  const hasFeature = useHasFeature()
   const one = trial.data?.trials[0]
   const result = one?.result ?? null
   const gave = result ? gaveOf(result, step) : []
@@ -111,6 +119,29 @@ export function RunThisStep({
       >
         {trial.isPending ? 'Running…' : 'Run this step'}
       </Button>
+      {hasFeature('terminal') && hasFeature('local_workflows') && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => setTerminal((t) => !t)}
+        >
+          {terminal ? 'Close the terminal' : 'Open a terminal'}
+        </Button>
+      )}
+      {terminal && (
+        <Suspense fallback={null}>
+          <XTerm
+            path="/terminal/step"
+            height="280px"
+            hello={{
+              content,
+              step,
+              scripts,
+              ...(record?.[0] ? { record_id: record[0] } : {}),
+            }}
+          />
+        </Suspense>
+      )}
       {schema &&
         (record === null ? (
           <Button size="sm" variant="ghost" onClick={() => setRecord([])}>

@@ -1,4 +1,7 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { workflowsApi } from '../../../api/workflows'
+import { useDebouncedValue } from '../../../hooks/useDebouncedValue'
 import type { Schema } from '../../../api/schemas'
 import type { Collection } from '../../../api/collections'
 import {
@@ -185,14 +188,29 @@ function exampleSource(
   }
 }
 
-/** What a pattern's first group takes from a name; null when it doesn't match. */
-function safeMatch(pattern: string, name: string): string | null {
-  try {
-    const m = new RegExp(pattern).exec(name)
-    return m ? (m[1] ?? m[0]) : null
-  } catch {
-    return null
-  }
+/** The record each of a few example file names would be attached to by the
+ * step's own matching (the server, when the step says which field to match). */
+function useFilePreview(
+  names: string[],
+  schema: string,
+  matchOn: string,
+  pattern: string,
+  workflowSchema: string,
+) {
+  const asked = useDebouncedValue({ names: names.slice(0, 5), pattern }, 400)
+  return useQuery({
+    queryKey: ['file-preview', schema, matchOn, workflowSchema, asked],
+    queryFn: () =>
+      workflowsApi.previewFiles({
+        names: asked.names,
+        schema,
+        match_on: matchOn,
+        pattern: asked.pattern,
+        workflow_schema: workflowSchema,
+      }),
+    enabled: !!(schema && matchOn && asked.pattern && asked.names.length),
+    retry: false,
+  })
 }
 
 function PatternControl(props: Props & { id?: string }) {
@@ -200,6 +218,16 @@ function PatternControl(props: Props & { id?: string }) {
   const [open, setOpen] = useState(false)
   const source = exampleSource(setting, ctx)
   const examples = useExampleFilenames(source.schema, source.field)
+  const matchOn = Array.isArray(ctx.config.match_on)
+    ? str(ctx.config.match_on[0])
+    : ''
+  const preview = useFilePreview(
+    examples,
+    str(ctx.config.schema),
+    matchOn,
+    str(value),
+    ctx.schema,
+  )
   const readAs = setting.hint.read_as
     ? str(ctx.config[setting.hint.read_as]) || 'string'
     : 'string'
@@ -214,18 +242,21 @@ function PatternControl(props: Props & { id?: string }) {
         <Button size="sm" id={id} onClick={() => setOpen(true)}>
           Pick from an example file name…
         </Button>
-        {str(value) && examples.length > 0 && (
-          <span className="text-xs text-fg-muted">
-            {examples
-              .slice(0, 3)
-              .map((n) => {
-                const m = safeMatch(str(value), n)
-                return `${n} → ${m ?? 'no match'}`
-              })
-              .join(' · ')}
-          </span>
-        )}
       </div>
+      {preview.data && (
+        <ul className="space-y-0.5 text-xs text-fg-muted" aria-label="Examples">
+          {preview.data.map((r) => (
+            <li key={r.name}>
+              <span className="font-mono">{r.name}</span> →{' '}
+              {r.key === null
+                ? 'no match'
+                : r.record_id
+                  ? (r.record_name ?? r.key)
+                  : 'new record'}
+            </li>
+          ))}
+        </ul>
+      )}
       <Disclosure summary="Advanced: the pattern">
         <div className="p-3">
           <Input
