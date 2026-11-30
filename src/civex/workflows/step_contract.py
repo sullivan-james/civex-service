@@ -607,8 +607,7 @@ def _is_kept_file(src: Path, keep: Path | None, work: Path) -> bool:
     if src.is_symlink() or not src.is_file():
         return False
     roots = [(keep or work) / SETS_FOLDER]
-    if (cached := trial_cache.files_root()) is not None:
-        roots.append(cached)
+    roots.extend(trial_cache.kept_roots())
     resolved = src.resolve()
     return any(r.resolve() in resolved.parents for r in roots)
 
