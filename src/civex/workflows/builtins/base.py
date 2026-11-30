@@ -52,6 +52,8 @@ class IOSpec:
     type: str = "any"
     required: bool = True
     description: str = ""
+    #: A result to show after a Try, not one a later step is offered as an input.
+    detail: bool = False
 
 
 class BuiltinStep:

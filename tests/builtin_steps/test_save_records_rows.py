@@ -67,6 +67,7 @@ def test_running_the_same_table_again_changes_nothing(ctx, place):
     ctx.commit()
 
     assert again.outputs == {
+        "saved": 0,
         "created": 0,
         "updated": 0,
         "unchanged": 3,

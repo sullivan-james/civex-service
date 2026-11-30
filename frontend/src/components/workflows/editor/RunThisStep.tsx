@@ -85,9 +85,12 @@ export function RunThisStep({
   // What the step left in $CIVEX_OUT that it does not declare (named by the run).
   const left = result?.steps.find((s) => s.step_id === step)?.outputs
     ?.undeclared
-  const undeclared = (Array.isArray(left) ? (left as string[]) : []).filter(
-    (k) => !declared.includes(k),
+  const undeclared = (
+    Array.isArray(left) ? (left as { name: string; adoptable: boolean }[]) : []
   )
+    .filter((u) => u.adoptable)
+    .map((u) => u.name)
+    .filter((k) => !declared.includes(k))
   return (
     <div className="space-y-2">
       <Button

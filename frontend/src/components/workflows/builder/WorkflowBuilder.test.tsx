@@ -168,6 +168,7 @@ function Harness({ initial, stem }: { initial: WorkflowDraft; stem?: string }) {
       errors={new Map()}
       problems={checkDraft(draft, null)}
       showMissing={false}
+      view="all"
       stem={stem}
     />
   )
@@ -466,7 +467,7 @@ describe('the editor: Starts when, Runs for, steps', () => {
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
     // (server answers are placed by key: see workflowChecks.test)
     expect(screen.getByText('Start')).toBeInTheDocument()
-    expect(screen.getByText(/for each Recording/)).toBeInTheDocument()
+    expect(screen.getByText(/by hand/)).toBeInTheDocument()
   })
 
   it('has no on/off switch: that lives in Settings', () => {

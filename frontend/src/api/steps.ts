@@ -5,6 +5,8 @@ export interface IOSpec {
   type: string
   required: boolean
   description: string
+  /** A result to show after a Try, not one a later step is offered. */
+  detail?: boolean
 }
 
 export interface StepInfo {

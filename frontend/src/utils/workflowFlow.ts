@@ -33,7 +33,7 @@ export function flowOf(
       gives.push(...step.run.outputs)
     } else {
       const plugin = plugins.find((p) => p.id === step.plugin)
-      for (const o of plugin?.outputs ?? []) gives.push(o.name)
+      for (const o of plugin?.outputs ?? []) if (!o.detail) gives.push(o.name)
     }
     // What a step is given (`inputs:`), from an earlier step or the start.
     for (const [name, ref] of Object.entries(step.inputs)) {

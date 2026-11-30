@@ -86,3 +86,30 @@ def test_example_file_names_say_which_record_they_would_attach_to(
     assert rows["sel_07.wav"]["key"] == "7" and rows["sel_07.wav"]["record_id"]
     assert rows["sel_99.wav"]["key"] == "99" and rows["sel_99.wav"]["record_id"] is None
     assert rows["other.wav"]["key"] is None
+
+
+def test_sources_and_input_columns_answer_without_a_try(
+    client, ctx, make_schema, make_collection, make_record
+) -> None:
+    make_schema("doc", fields=[("title", "string")])
+    make_collection("c")
+    make_record("c", "doc", {"title": "t"})
+    ctx.commit()
+    yaml = (
+        "name: w\nrecord_schema: doc\nsteps:\n"
+        "  - id: a\n    run: ls\n    outputs: [rows]\n"
+        "  - id: b\n    run: ls\n    inputs: {rows: a.rows}\n"
+    )
+    got = client.post(
+        "/api/workflows/sources", json={"content": yaml, "step": 1, "want": "table"}
+    )
+    assert got.status_code == 200, got.text
+    groups = got.json()
+    assert groups[0]["origin"] == "record"
+    (entry,) = next(g for g in groups if g.get("id") == "a")["entries"]
+    assert entry["ref"] == "a.rows" and entry["used_by"] == 1 and entry["available"]
+    cols = client.post(
+        "/api/workflows/input-columns",
+        json={"content": yaml, "step": 1, "input": "rows"},
+    ).json()
+    assert cols == {"source": "a.rows", "rows": None, "columns": None}

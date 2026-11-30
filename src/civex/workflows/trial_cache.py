@@ -121,16 +121,19 @@ def _usable(outputs: dict[str, Any]) -> bool:
 
 
 def seed(
-    key: tuple[str, str], wf: Any, fps: list[str], only: str
+    key: tuple[str, str], wf: Any, fps: list[str], only: str | None = None
 ) -> dict[str, dict[str, Any]]:
-    """The kept outputs of the steps before `only` that are still good."""
+    """The kept outputs of the steps before `only` (all of them when None) that
+    are still good."""
     with _lock:
         held = _entries.get(key)
         if held is None:
             return {}
         _entries.move_to_end(key)
         ids = [s.id for s in wf.steps]
-        before = ids[: ids.index(only)] if only in ids else []
+        before = (
+            ids if only is None else (ids[: ids.index(only)] if only in ids else [])
+        )
         return {
             sid: held[sid][1]
             for sid, fp in zip(before, fps)

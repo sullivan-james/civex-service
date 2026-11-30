@@ -110,7 +110,7 @@ export function StartCard({
             </p>
           )}
         </section>
-        <section aria-label="Environment" className="space-y-2">
+        <section aria-label="Where it runs" className="space-y-2">
           <EnvironmentSelect
             label="Environment for every step"
             value={draft.image}

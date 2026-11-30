@@ -14,6 +14,12 @@ from civex.workflows.builtins.hints import advanced, choices, hint, says
 IF_EXISTS = ("update", "skip", "add_new")
 
 
+def _saved(out: dict[str, Any]) -> dict[str, Any]:
+    """The one result a later step is offered, with the counts beside it (shown
+    after a Try)."""
+    return {**out, "saved": out["created"] + out["updated"]}
+
+
 class Step(BuiltinStep):
     id = "civex.save_records@1"
     name = "Save as records"
@@ -47,24 +53,38 @@ class Step(BuiltinStep):
         ),
     ]
     outputs = [
-        IOSpec(name="created", type="number", description="How many records it made."),
+        IOSpec(
+            name="saved",
+            type="number",
+            description="How many records it made or changed.",
+        ),
+        IOSpec(
+            name="created",
+            detail=True,
+            type="number",
+            description="How many records it made.",
+        ),
         IOSpec(
             name="updated",
+            detail=True,
             type="number",
             description="How many existing records it changed.",
         ),
         IOSpec(
             name="unchanged",
+            detail=True,
             type="number",
             description="How many existing records already held what was brought.",
         ),
         IOSpec(
             name="skipped",
+            detail=True,
             type="number",
             description="How many rows or files were not saved.",
         ),
         IOSpec(
             name="skipped_rows",
+            detail=True,
             type="list",
             description="Why each row or file not saved was left out: no value "
             "to match by, a value repeated, several records with it, a matching "
@@ -72,6 +92,7 @@ class Step(BuiltinStep):
         ),
         IOSpec(
             name="unmatched",
+            detail=True,
             type="list",
             required=False,
             description="Files with no key in their name, or whose record "
@@ -79,6 +100,7 @@ class Step(BuiltinStep):
         ),
         IOSpec(
             name="ambiguous",
+            detail=True,
             type="list",
             required=False,
             description="Files left alone because another file in the same run "
@@ -199,30 +221,34 @@ class Step(BuiltinStep):
                 "Connect either a table (rows) or files, not both and not neither."
             )
         if rows is not None:
-            return save_rows(
-                ctx,
-                rows,
-                schema_name=config.schema_name,
-                dataset=config.dataset,
-                match_on=config.match_on,
-                mapping=config.field_mapping,
-                optional=config.optional_columns,
-                parent_record_id=config.parent_record_id,
-                if_exists=config.if_exists,
-                as_written=config.as_written,
-                first_row=config.first_row,
-                earlier=inputs.get("earlier"),
+            return _saved(
+                save_rows(
+                    ctx,
+                    rows,
+                    schema_name=config.schema_name,
+                    dataset=config.dataset,
+                    match_on=config.match_on,
+                    mapping=config.field_mapping,
+                    optional=config.optional_columns,
+                    parent_record_id=config.parent_record_id,
+                    if_exists=config.if_exists,
+                    as_written=config.as_written,
+                    first_row=config.first_row,
+                    earlier=inputs.get("earlier"),
+                )
             )
         if not config.file_field or files is None:
             raise ValidationError("Say which field the file goes in (file_field).")
-        return save_files(
-            ctx,
-            files,
-            schema_name=config.schema_name,
-            dataset=config.dataset,
-            parent_record_id=config.parent_record_id,
-            file_field=config.file_field,
-            if_exists=config.if_exists,
-            pattern=config.filename_pattern or "",
-            key_field=config.match_on[0] if config.match_on else "",
+        return _saved(
+            save_files(
+                ctx,
+                files,
+                schema_name=config.schema_name,
+                dataset=config.dataset,
+                parent_record_id=config.parent_record_id,
+                file_field=config.file_field,
+                if_exists=config.if_exists,
+                pattern=config.filename_pattern or "",
+                key_field=config.match_on[0] if config.match_on else "",
+            )
         )

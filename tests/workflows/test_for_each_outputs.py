@@ -213,4 +213,25 @@ def test_a_step_gets_files_for_each_kind_of_input(world) -> None:  # noqa: F811
 def test_scratch_in_the_out_folder_is_named_not_given(world) -> None:  # noqa: F811
     go, _, _ = world
     out, _ = go([{"id": "a", "run": 'echo hi > "$CIVEX_OUT/scratch"', "outputs": []}])
-    assert out[0]["outputs"]["undeclared"] == ["scratch"]
+    assert [u["name"] for u in out[0]["outputs"]["undeclared"]] == ["scratch"]
+    assert out[0]["outputs"]["undeclared"][0]["kind"] == "value"
+
+
+def test_a_result_is_named_with_its_kind_a_preview_and_a_size(world) -> None:  # noqa: F811
+    go, _, _ = world
+    out, _ = go(
+        [
+            {
+                "id": "a",
+                "run": 'printf "n\\n1\\n2\\n" > "$CIVEX_OUT/calls.csv"\n'
+                'mkdir "$CIVEX_OUT/parts"; echo x > "$CIVEX_OUT/parts/a"\n'
+                'printf 42 > "$CIVEX_OUT/total"\n',
+            }
+        ]
+    )
+    found = {u["name"]: u for u in out[0]["outputs"]["undeclared"]}
+    assert found["calls"]["kind"] == "table" and found["calls"]["preview"] == "2 rows"
+    assert found["calls"]["columns"] == ["n"]
+    assert found["parts"]["kind"] == "files" and found["parts"]["preview"] == "1 file"
+    assert found["total"]["kind"] == "value" and found["total"]["preview"] == "42"
+    assert all(u["adoptable"] for u in found.values())

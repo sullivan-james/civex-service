@@ -2199,6 +2199,19 @@ class WorkflowFilesResponse(BaseModel):
     )
 
 
+class SourcesRequest(BaseModel):
+    content: str = Field(description="The workflow's YAML: what is on screen.")
+    step: int = Field(ge=0, description="The step (from 0) that is choosing.")
+    record_id: str | None = Field(default=None, description="The sample record.")
+    scripts: dict[str, str] = Field(default_factory=dict, max_length=20)
+    want: str | None = Field(
+        default=None, description="The kind the control needs: table, files or value."
+    )
+    input: str | None = Field(
+        default=None, description="For columns: the input of the step to read."
+    )
+
+
 class FilePreviewRequest(BaseModel):
     names: list[str] = Field(max_length=20, description="Example file names.")
     schema_name: str = Field(alias="schema", description="The kind of record saved.")

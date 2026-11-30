@@ -231,7 +231,7 @@ class StepChanges:
     # files of a folder `<name>/`), by the names it declares in `outputs:`.
     outputs: dict[str, Any] = field(default_factory=dict)
     # Names of other things the step left in `$CIVEX_OUT` (scratch).
-    undeclared: list[str] = field(default_factory=list)
+    undeclared: list[dict[str, Any]] = field(default_factory=list)
     # Tables the step gave as `$CIVEX_OUT/<name>.csv`, in the table
     # envelope a later built-in reads (`workflows.io_convert`).
     tables: dict[str, Any] = field(default_factory=dict)
@@ -419,7 +419,7 @@ def _keep_files(
 
 def read_step_outputs(
     out: Path, declared: list[str], keep: Path | None, label: str
-) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """What a step gave in `$CIVEX_OUT`, one thing for each name it declares
     (`outputs:`): `<name>.csv` is a table, a folder `<name>/` a set of files, a
     file `<name>` a value (text). Returns `(values and sets, tables,
@@ -447,19 +447,77 @@ def read_step_outputs(
             except UnicodeDecodeError as e:
                 raise StepContractError(f"output '{name}' isn't text: {e}") from e
     reserved = {step_cli.CHANGES, step_cli.SET_FILE, step_cli.FILES_DIR}
-    seen = {
-        child.name[: -len(".csv")] if child.suffix == ".csv" else child.name
+    other = [
+        d
         for child in sorted(out.iterdir())
         if child.name not in reserved
         and not child.name.startswith(".")
         and not _RECORD_DIR.match(child.name)
         and not child.is_symlink()
+        and (d := describe_result(child)) is not None
+        and d["name"] not in declared
+    ]
+    return values, tables, other
+
+
+def describe_result(path: Path) -> dict[str, Any] | None:
+    """What a thing a step left in `$CIVEX_OUT` would be as a result, guessed from
+    its shape: a `.csv` is a table, a folder is files, short text is a value.
+    `{name, file, kind, preview, size, adoptable}` (adoptable: the name can be
+    declared), or None for what is neither (a link, a special file). Read a part
+    at a time."""
+    if path.is_symlink():
+        return None
+    if path.is_dir():
+        files = [p for p in path.rglob("*") if p.is_file() and not p.is_symlink()]
+        size = sum(p.stat().st_size for p in files)
+        return {
+            "name": path.name,
+            "file": path.name,
+            "kind": "files",
+            "preview": f"{len(files)} file{'' if len(files) == 1 else 's'}",
+            "size": size,
+            "adoptable": bool(_NAME.match(path.name)),
+        }
+    if not path.is_file():
+        return None
+    size = path.stat().st_size
+    if path.suffix == ".csv":
+        with path.open("r", encoding="utf-8", errors="replace", newline="") as f:
+            head = f.readline().rstrip("\r\n")
+            rows = sum(1 for line in f if line.strip())
+        cols = [c.strip('"') for c in head.split(",")] if head else []
+        return {
+            "name": path.stem,
+            "file": path.name,
+            "kind": "table",
+            "preview": f"{rows} row{'' if rows == 1 else 's'}",
+            "columns": cols,
+            "size": size,
+            "adoptable": bool(_NAME.match(path.stem)),
+        }
+    if size <= step_cli.MAX_OUTPUT_VALUE:
+        try:
+            text = path.read_text("utf-8").rstrip("\r\n")
+        except UnicodeDecodeError:
+            text = None
+        if text is not None:
+            return {
+                "name": path.name,
+                "file": path.name,
+                "kind": "value",
+                "preview": text if len(text) <= 80 else text[:80] + "…",
+                "size": size,
+                "adoptable": bool(_NAME.match(path.name)),
+            }
+    return {
+        "name": path.name,
+        "file": path.name,
+        "kind": "file",
+        "preview": "a file",
+        "size": size,
+        "adoptable": False,
     }
-    return (
-        values,
-        tables,
-        sorted(n for n in seen if n not in declared and _NAME.match(n)),
-    )
 
 
 def take_products(

@@ -150,3 +150,40 @@ def test_a_set_of_files_from_the_last_try_is_there_for_one_step_and_is_freed(
 
     trial_cache.remember(key, ["fa", "fb"], wf, [])  # a Try that gave none
     assert not os.path.exists(path)  # replaced: its files went with it
+
+
+def test_what_a_step_could_refer_to_and_the_columns_of_a_kept_table(world) -> None:
+    from civex.workflows import sources
+
+    ctx, rec, ran = world
+    wf = parse_workflow(_WF)
+    assert try_workflow(ctx, wf, str(rec.id)).ok
+    from civex.workflows import trial_cache
+
+    kept = trial_cache.seed(
+        ("w", str(rec.id)), wf, trial_cache.fingerprints(wf, rec, {})
+    )
+    groups = sources.sources_for(
+        wf,
+        1,
+        record=rec,
+        schema=ctx.schema_svc.get("doc"),
+        plugins={},
+        kept=kept,
+        want="table",
+    )
+    step_a = next(g for g in groups if g.get("id") == "a")
+    (out,) = step_a["entries"]
+    assert out["ref"] == "a.out" and out["kind"] == "value" and out["preview"] == "v"
+    assert out["used_by"] == 1 and not out["available"]  # a value, a table is wanted
+    assert out["reason"] == "needs a table" and out["sees"] == "$CIVEX_IN/out"
+    table = {
+        "encoding": "inline",
+        "columns": ["n", "x"],
+        "dtypes": {"n": "string", "x": "string"},
+        "data": {"n": ["1", "2", "3", "4"], "x": ["a", "b", "c", "d"]},
+    }
+    got = sources.sample_columns(table)
+    assert got["rows"] == 4
+    assert got["columns"][0] == {"heading": "n", "values": ["1", "2", "3"]}
+    assert sources.preview_of(table) == "4 rows · columns n, x"

@@ -22,6 +22,7 @@ _BUILTIN_CONTRACTS = {
     "civex.save_records@1": (
         ("rows", "files", "earlier"),
         (
+            "saved",
             "created",
             "updated",
             "unchanged",

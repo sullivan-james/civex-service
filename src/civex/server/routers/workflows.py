@@ -43,6 +43,7 @@ from civex.server.deps import (
     requires_any,
 )
 from civex.server.models import (
+    SourcesRequest,
     FilePreviewRequest,
     FilePreviewRow,
     RunManyRequest,
@@ -371,6 +372,75 @@ def delete_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
+
+
+def _sample(ctx: AppContext, body: SourcesRequest):
+    """The workflow, its sample record and what the last Try kept for it."""
+    from civex.workflows import trial_cache
+
+    try:
+        wf = ctx.workflow_svc.check(body.content)
+    except WorkflowValidationError as e:
+        raise HTTPException(422, detail=e.errors)
+    scripts = _scripts(body.scripts)
+    record: Any = None
+    if body.record_id:
+        try:
+            record = ctx.record_svc.get(body.record_id)
+        except (NotFoundError, ValueError):
+            raise HTTPException(404, detail="No such record.")
+    else:
+        found = (
+            ctx.record_svc.recently_changed(wf.record_schema, 1)
+            if wf.record_schema
+            else []
+        )
+        record = found[0] if found else None
+    kept = {}
+    if record is not None:
+        fps = trial_cache.fingerprints(wf, record, scripts)
+        kept = trial_cache.seed((wf.name, str(record.id)), wf, fps)
+    return wf, record, kept
+
+
+@router.post("/sources", dependencies=[reads_whole_project(), edits_workflows()])
+def step_sources(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
+    """Everything step `step` could refer to, by where it comes from, with the
+    last Try's previews (`workflows.sources`): the editor's one chooser."""
+    from civex.workflows.builtins import BUILTINS
+    from civex.workflows.sources import sources_for
+
+    wf, record, kept = _sample(ctx, body)
+    schema = ctx.schema_svc.get(wf.record_schema) if wf.record_schema else None
+    return sources_for(
+        wf,
+        body.step,
+        record=record,
+        schema=schema,
+        plugins=BUILTINS,
+        kept=kept,
+        want=body.want,
+    )
+
+
+@router.post("/input-columns", dependencies=[reads_whole_project(), edits_workflows()])
+def input_columns(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
+    """The columns of the table a step gets (`input`, default `rows`) from the
+    last Try, with three values of each; `columns` is null when no Try has kept
+    that table (the editor then asks for a sample file)."""
+    from civex.workflows.sources import sample_columns
+
+    wf, _, kept = _sample(ctx, body)
+    if not 0 <= body.step < len(wf.steps):
+        raise HTTPException(422, detail="There is no such step.")
+    ref = wf.steps[body.step].inputs.get(body.input or "rows", "")
+    src, _, name = ref.partition(".")
+    got = sample_columns(kept.get(src, {}).get(name)) if ref else None
+    return {
+        "source": ref or None,
+        "rows": got["rows"] if got else None,
+        "columns": got["columns"] if got else None,
+    }
 
 
 @router.post(

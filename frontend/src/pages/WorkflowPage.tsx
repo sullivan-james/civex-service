@@ -97,10 +97,6 @@ export default function WorkflowPage() {
   const toggle = (enabled: boolean) => setEnabled.mutate({ stem, enabled })
   if (row.local) {
     secondary.push({
-      label: 'Edit',
-      onClick: () => navigate(`/workflows/${encodeURIComponent(stem)}/edit`),
-    })
-    secondary.push({
       label: 'See its runs',
       onClick: () =>
         navigate(`/runs?workflow=${encodeURIComponent(row.local!.name)}`),
@@ -137,9 +133,14 @@ export default function WorkflowPage() {
         <>
           <Slot name="workflow.actions" props={{ workflow: stem }} />
           {row.local ? (
-            <Button variant="primary" to={runOnHref(stem)}>
-              Run on…
-            </Button>
+            <>
+              <Button to={`/workflows/${encodeURIComponent(stem)}/edit`}>
+                Edit
+              </Button>
+              <Button variant="primary" to={runOnHref(stem)}>
+                Run on…
+              </Button>
+            </>
           ) : (
             <Button variant="primary" onClick={() => setInstalling(true)}>
               Install…
