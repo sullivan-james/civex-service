@@ -32,6 +32,11 @@ class LibraryWorkflowService(WorkflowService):
     #: The project's library, set once the context has built it.
     library: LibraryService
 
+    def step_folder_files(self, stem: str) -> dict[str, str]:
+        from civex.workflows.step_folders import relative_files
+
+        return relative_files(stem, self.library.workflow_files(stem))
+
     @staticmethod
     def _named(stem: str) -> Path:
         return Path(f"{stem}.yaml")
@@ -122,7 +127,7 @@ class LibraryWorkflowService(WorkflowService):
     ) -> tuple[Path, WorkflowDef, str]:
         path, _, content = self.get(stem)
         changed = set_enabled_text(content, enabled)
-        wf = self.check(changed)
+        wf = self.check(changed, stem)
         self._store(stem, changed, base_version)
         return path, wf, changed
 

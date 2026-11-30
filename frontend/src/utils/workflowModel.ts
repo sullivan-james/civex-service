@@ -24,6 +24,10 @@ export interface DraftStep {
   inputs: Record<string, string>
   /** The step's `if:`, or '' for none. */
   condition: string
+  /** A step that runs a folder of the workflow's files (`uses: ./folder`),
+   * with the values of its options in `with`. */
+  uses?: string
+  with?: Record<string, unknown>
 }
 
 export interface DraftInput {
@@ -117,6 +121,9 @@ export function readDraft(content: string): ReadResult {
       config: { ...plain(step.config) },
       inputs: stringMap(step.inputs),
       condition: text(step.if),
+      ...(typeof step.uses === 'string'
+        ? { uses: step.uses, with: { ...plain(step.with) } }
+        : {}),
     }
   })
   const inputs = Object.entries(plain(wf.inputs)).map(([key, v]) => {
@@ -250,11 +257,27 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
   const steps = draft.steps.map((step) => {
     const node = byId.get(step.id) ?? (doc.createNode({}) as YAMLMap)
     put(doc, node, 'id', step.id)
-    put(doc, node, 'plugin', step.plugin)
+    if (step.uses !== undefined) {
+      put(doc, node, 'uses', step.uses)
+      node.delete('plugin')
+      node.delete('config')
+      const given = Object.fromEntries(
+        Object.entries(step.with ?? {}).filter(([, v]) => !blank(v)),
+      )
+      if (Object.keys(given).length)
+        syncKeys(doc, mapAt(doc, node, 'with'), given)
+      else node.delete('with')
+    } else {
+      node.delete('uses')
+      node.delete('with')
+      put(doc, node, 'plugin', step.plugin)
+    }
     const config = Object.fromEntries(
       Object.entries(step.config).filter(([, v]) => !blank(v)),
     )
-    if (Object.keys(config).length)
+    if (step.uses !== undefined) {
+      // its `config` is not a thing a folder step has
+    } else if (Object.keys(config).length)
       syncKeys(doc, mapAt(doc, node, 'config'), config)
     else node.delete('config')
     const inputs = Object.fromEntries(

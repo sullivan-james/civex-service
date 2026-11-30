@@ -8,6 +8,19 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Reusable steps: `step.yaml` and `uses: ./folder`.** A folder of the
+  workflow's files with a `step.yaml` (`name`, `description`, optional `image` and
+  `files`, `options` of type string, number, integer, boolean or choice, and
+  `run`) is a step other steps can use: `uses: ./folder` with `with: {...}` runs
+  its commands in that folder, the options (defaults filled in) arriving as
+  `$CIVEX_PARAMS`. `with:` is checked when the workflow is saved (unknown key,
+  wrong type, missing required option, no `step.yaml`), and a step can't combine
+  `uses:` with `run:`. It becomes an ordinary `run:` step before anything runs,
+  so local runs, `civex workflow try`, jobs and a host's runner need no change.
+  The builder shows the options as a form (`GET /workflows/{stem}/step-folders`).
+  `uses: owner/repo/folder@v1` is understood but refused ("not supported yet")
+  unless the project has a `StepSource` (`Project.step_source`), which a host can
+  supply to hand over a referenced folder's files.
 - **`run:` steps can see the project's shape, find records and delete.** `civex
   schemas`, `civex schemas get NAME` and `civex collections` read what civex
   stages beside the records (`$CIVEX_SCHEMAS`, `$CIVEX_COLLECTIONS`: the schemas

@@ -62,6 +62,8 @@ function unfinished(draft: WorkflowDraft, plugins: StepInfo[]): number {
   let n = draft.name.trim() ? 0 : 1
   if (!draft.schema) n++
   for (const step of draft.steps) {
+    // A step folder's options are checked when it is saved.
+    if (step.uses !== undefined) continue
     const plugin = plugins.find((p) => p.id === step.plugin)
     if (!step.plugin) {
       n++
@@ -485,6 +487,7 @@ export default function WorkflowEditorPage({
                 collections={collections}
                 errors={errors}
                 showMissing={showMissing}
+                stem={isNew ? undefined : stem}
               />
             ) : (
               <>

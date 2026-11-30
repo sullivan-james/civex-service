@@ -222,3 +222,25 @@ def test_saving_and_trying_need_edit_workflows_and_reading_does_not(
 def test_a_machine_still_edits_files(client: TestClient, project_dir: Path) -> None:
     client.put("/api/workflows/cs", json={"content": _WF})
     assert (project_dir / "_civex" / "workflows" / "cs.yaml").is_file()
+
+
+def test_a_host_checks_uses_against_the_saved_step_folder(host: TestClient) -> None:
+    wf = (
+        "name: u\nrecord_schema: doc\nruns_on: server\nsteps:\n"
+        "  - id: s\n    uses: ./c\n    with: {n: 4}\n    image: "
+        "python:3.12-slim@sha256:" + "b" * 64 + "\n"
+    )
+    missing = host.put("/api/workflows/u", json={"content": wf})
+    assert missing.status_code == 422 and "no step.yaml" in str(missing.json())
+    assert (
+        host.put(
+            "/api/workflows/scripts/steps/u/c/step.yaml",
+            json={"content": "options:\n  n: {type: integer, default: 1}\nrun: ls\n"},
+        ).status_code
+        == 200
+    )
+    assert host.put("/api/workflows/u", json={"content": wf}).status_code == 200
+    found = host.get("/api/workflows/u/step-folders").json()
+    assert [f["path"] for f in found] == ["c"]
+    bad = host.put("/api/workflows/u", json={"content": wf.replace("4", "x")})
+    assert bad.status_code == 422 and "whole number" in str(bad.json())

@@ -28,7 +28,9 @@ import {
   type DraftInput,
   type DraftStep,
 } from '../../../utils/workflowModel'
+import type { StepFolder } from '../../../api/workflows'
 import { SettingControl, type SettingContext } from './SettingControl'
+import { StepFolderFields } from './StepFolderFields'
 import { StepSays } from './StepSays'
 
 /** The groups of built-in steps, in the order they are offered. */
@@ -45,11 +47,14 @@ export function ActionSelect({
   plugins,
   onChange,
   id,
+  folders = [],
 }: {
   value: string
   plugins: StepInfo[]
   onChange: (pluginId: string) => void
   id?: string
+  /** The workflow's step folders, offered as `uses:./<path>`. */
+  folders?: StepFolder[]
 }) {
   const groups = new Map<string, StepInfo[]>()
   const ordered = [...plugins].sort((a, b) => a.name.localeCompare(b.name))
@@ -65,8 +70,27 @@ export function ActionSelect({
       onChange={(e) => onChange(e.target.value)}
     >
       <option value="">— choose what this step does —</option>
-      {value && !plugins.some((p) => p.id === value) && (
-        <option value={value}>{value} (not installed)</option>
+      {value &&
+        !plugins.some((p) => p.id === value) &&
+        !folders.some((f) => `uses:./${f.path}` === value) && (
+          <option value={value}>
+            {value.startsWith('uses:')
+              ? value.slice(5)
+              : `${value} (not installed)`}
+          </option>
+        )}
+      {folders.length > 0 && (
+        <optgroup label="Your steps">
+          {folders.map((f) => (
+            <option
+              key={f.path}
+              value={`uses:./${f.path}`}
+              disabled={!!f.error}
+            >
+              {f.name || f.path}
+            </option>
+          ))}
+        </optgroup>
       )}
       {[...groups]
         .sort((a, b) => GROUP_ORDER.indexOf(a[0]) - GROUP_ORDER.indexOf(b[0]))
@@ -97,6 +121,8 @@ interface Props {
   onRemove: () => void
   /** Whether the settings left blank are shown as missing yet. */
   showMissing: boolean
+  /** The step folders of the workflow (`step.yaml`), for `uses:` steps. */
+  folders?: StepFolder[]
 }
 
 function ConditionEditor({
@@ -302,7 +328,12 @@ export function StepCard(props: Props) {
     onMove,
     onRemove,
     showMissing,
+    folders = [],
   } = props
+  const usedFolder =
+    step.uses !== undefined
+      ? folders.find((f) => `./${f.path}` === step.uses)
+      : undefined
   const plugin = plugins.find((p) => p.id === step.plugin)
   const settings = settingsOf(plugin)
   const missing = new Set(missingSettings(step, plugin).map((s) => s.key))
@@ -341,7 +372,9 @@ export function StepCard(props: Props) {
       title={
         <span className="flex items-center gap-2">
           <Badge variant="accent">{index + 1}</Badge>
-          {plugin?.name ?? (step.plugin || 'New step')}
+          {step.uses !== undefined
+            ? (usedFolder?.name ?? step.uses)
+            : (plugin?.name ?? (step.plugin || 'New step'))}
         </span>
       }
       action={
@@ -367,29 +400,48 @@ export function StepCard(props: Props) {
       }
     >
       <div className="space-y-3" data-step={step.id}>
-        <StepSays
-          step={step}
-          index={index}
-          steps={steps}
-          inputs={inputs}
-          plugins={plugins}
-          ctx={settingCtx}
-        />
+        {step.uses === undefined && (
+          <StepSays
+            step={step}
+            index={index}
+            steps={steps}
+            inputs={inputs}
+            plugins={plugins}
+            ctx={settingCtx}
+          />
+        )}
         <Field
           label="What it does"
           info={plugin?.description || undefined}
           error={
-            showMissing && !step.plugin
+            showMissing && !step.plugin && step.uses === undefined
               ? 'Choose what this step does.'
               : undefined
           }
         >
           <ActionSelect
-            value={step.plugin}
+            value={step.uses !== undefined ? `uses:${step.uses}` : step.plugin}
             plugins={plugins}
+            folders={folders}
             onChange={onChangePlugin}
           />
         </Field>
+
+        {step.uses !== undefined && usedFolder && (
+          <>
+            {usedFolder.description && (
+              <p className="text-sm text-fg-muted">{usedFolder.description}</p>
+            )}
+            <StepFolderFields
+              folder={usedFolder}
+              values={step.with ?? {}}
+              onChange={(values) => onChange({ ...step, with: values })}
+            />
+          </>
+        )}
+        {step.uses !== undefined && usedFolder?.error && (
+          <p className="text-xs text-danger">{usedFolder.error}</p>
+        )}
 
         {(plugin?.inputs ?? []).map((spec) => (
           <InputSource

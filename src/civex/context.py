@@ -763,6 +763,7 @@ def build_context(
         lookup_checker=_lookup_checker(dataset_svc, may),
         children_checker=_children_checker(schema_svc),
         require_step_image=project.require_step_image,
+        step_source=project.step_source,
     )
     policy_svc = PolicyService(config.civex_dir)
     view_svc = ViewService(

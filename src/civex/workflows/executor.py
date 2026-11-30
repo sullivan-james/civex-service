@@ -257,6 +257,11 @@ def run(
     `JobCancelled` (carrying the steps that already ran). A step that is already
     running is not interrupted: it finishes, or hits its own timeout.
     """
+    from civex.workflows.step_folders import resolve_for_run
+
+    # `uses:` steps become the `run:` steps they stand for, before anything
+    # (segments, requests, a host's runner) looks at the steps.
+    wf = resolve_for_run(wf, ctx)
     job_id = getattr(ctx, "job_id", None)
     ctx.capabilities = wf.needs.capabilities
     # One folder for the whole run: files plugins ask for and values too

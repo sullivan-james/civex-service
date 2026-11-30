@@ -247,6 +247,12 @@ class StepRun(BaseModel):
     # the job or the run; it is reported as failed and the next step runs.
     continue_on_error: bool = Field(default=False, alias="continue-on-error")
     params: dict = {}
+    # `uses: ./folder` (a folder of the workflow's files holding a `step.yaml`)
+    # in place of `command`, its options given in `with`
+    # (`workflows.step_folders`): turned into the folder's commands before the
+    # step is run, so nothing that runs a step ever sees it.
+    uses: str | None = None
+    with_: dict[str, Any] = Field(default_factory=dict, alias="with")
     # Which file fields are staged for the step: only these (default: all of
     # them). Name them, so a step that needs one audio field is not given every
     # large file on the record.
@@ -345,8 +351,18 @@ class StepRun(BaseModel):
 
     @model_validator(mode="after")
     def _one_kind(self) -> "StepRun":
-        if self.command is None:
+        if self.uses is not None:
+            if self.command is not None:
+                raise ValueError("a step can't have both `uses:` and `run:`")
+            if self.params or self.working_directory is not None:
+                raise ValueError(
+                    "a step with `uses:` takes its values in `with:`, and runs "
+                    "in its folder: no `params` or `working-directory`"
+                )
+        elif self.command is None:
             raise ValueError(REFUSED_PLUGIN_MESSAGE)
+        elif self.with_:
+            raise ValueError("`with:` goes with `uses:`")
         for name, path in self.context.items():
             if not _PATH.match(path):
                 raise ValueError(
@@ -368,7 +384,7 @@ class StepRun(BaseModel):
                 raise ValueError(
                     "`group_by` must be `context.<name>` of a `context` entry"
                 )
-        if self.setup and self.image is None:
+        if self.setup and self.image is None and self.uses is None:
             raise ValueError("`setup` goes with `image`")
         return self
 
@@ -408,11 +424,17 @@ class StepDef(BaseModel):
         to the program (`image`, `shell`, `env`, `working-directory`, `setup`,
         `cache`, ...) are the `run:` block's, written beside it as in
         GitHub's workflow files. `run:` as a mapping stays as it was."""
-        if not isinstance(data, dict) or not isinstance(data.get("run"), str):
+        if not isinstance(data, dict):
+            return data
+        if "uses" in data and "run" in data and not isinstance(data["run"], str):
+            raise ValueError("a step can't have both `uses:` and `run:`")
+        if not isinstance(data.get("run"), str) and "uses" not in data:
             return data
         own = {"id", "plugin", "run", "config", "inputs", "timeout", "if"}
         data = dict(data)
-        block: dict[str, Any] = {"command": data.pop("run")}
+        block: dict[str, Any] = {}
+        if "run" in data:
+            block["command"] = data.pop("run")
         for key in list(data):
             if key not in own:
                 block[key] = data.pop(key)
@@ -574,7 +596,8 @@ class WorkflowDef(BaseModel):
                 "children are staged"
             )
         if self.cache is not None and not any(
-            s.run is not None and s.run.command is not None for s in self.steps
+            s.run is not None and (s.run.command is not None or s.run.uses is not None)
+            for s in self.steps
         ):
             raise ValueError("`cache` goes with a workflow that has `run:` commands")
         t = self.triggers

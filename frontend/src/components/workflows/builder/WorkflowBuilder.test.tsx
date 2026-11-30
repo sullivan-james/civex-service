@@ -143,7 +143,7 @@ let latest: WorkflowDraft
 const keep = (d: WorkflowDraft) => {
   latest = d
 }
-function Harness({ initial }: { initial: WorkflowDraft }) {
+function Harness({ initial, stem }: { initial: WorkflowDraft; stem?: string }) {
   const [draft, setDraft] = useState(initial)
   return (
     <WorkflowBuilder
@@ -157,16 +157,17 @@ function Harness({ initial }: { initial: WorkflowDraft }) {
       collections={[]}
       errors={new Map()}
       showMissing={false}
+      stem={stem}
     />
   )
 }
 
-function renderIt(initial: WorkflowDraft) {
+function renderIt(initial: WorkflowDraft, stem?: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter>
-        <Harness initial={initial} />
+        <Harness initial={initial} stem={stem} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -330,5 +331,59 @@ describe('WorkflowBuilder', () => {
     } finally {
       PLUGINS.pop()
     }
+  })
+
+  it('shows the options of a step folder as a form and writes them to with', async () => {
+    const folders = [
+      {
+        path: 'contour',
+        name: 'Contour statistics',
+        description: null,
+        options: [
+          {
+            name: 'threshold',
+            type: 'number',
+            label: 'Threshold',
+            default: 0.5,
+            required: false,
+            choices: [],
+          },
+          {
+            name: 'mode',
+            type: 'choice',
+            label: 'Mode',
+            default: 'fast',
+            required: false,
+            choices: ['fast', 'full'],
+          },
+        ],
+      },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify(folders), {
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    )
+    const user = userEvent.setup()
+    renderIt({ ...emptyDraft(), name: 'W', schema: 'recording' }, 'w')
+
+    await user.click(screen.getByRole('button', { name: /Add a step/ }))
+    await screen.findByRole('option', { name: 'Contour statistics' })
+    await user.selectOptions(
+      screen.getByLabelText('What it does'),
+      'uses:./contour',
+    )
+    expect(latest.steps[0].uses).toBe('./contour')
+    expect(screen.getByLabelText('Threshold')).toHaveValue(0.5)
+    expect(screen.getByLabelText('Mode')).toHaveValue('fast')
+
+    const input = screen.getByLabelText('Threshold')
+    await user.clear(input)
+    await user.type(input, '0.7')
+    expect(latest.steps[0].with).toEqual({ threshold: 0.7 })
   })
 })

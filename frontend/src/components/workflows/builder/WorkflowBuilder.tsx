@@ -21,6 +21,8 @@ import {
   type DraftStep,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
+import { useQuery } from '@tanstack/react-query'
+import { workflowsApi } from '../../../api/workflows'
 import { StepCard } from './StepCard'
 
 interface Props {
@@ -32,6 +34,8 @@ interface Props {
   /** What the server said is wrong, by step id ('' for the workflow). */
   errors: Map<string, string[]>
   showMissing: boolean
+  /** The saved workflow, whose step folders (`step.yaml`) steps can use. */
+  stem?: string
 }
 
 /** `steps` with every reference to step `from` pointing at `to` instead. */
@@ -79,7 +83,13 @@ export function WorkflowBuilder({
   collections,
   errors,
   showMissing,
+  stem,
 }: Props) {
+  const { data: folders = [] } = useQuery({
+    queryKey: ['workflows', stem, 'step-folders'],
+    queryFn: () => workflowsApi.stepFolders(stem ?? ''),
+    enabled: !!stem,
+  })
   const set = (patch: Partial<WorkflowDraft>) =>
     onChange({ ...draft, ...patch })
   const schema = schemas.find((s) => s.name === draft.schema)
@@ -109,6 +119,30 @@ export function WorkflowBuilder({
   }
 
   function changePlugin(index: number, pluginId: string) {
+    if (pluginId.startsWith('uses:')) {
+      // A step folder: the step runs it, its options in `with`.
+      const uses = pluginId.slice(5)
+      const steps = draft.steps.map((s, i) =>
+        i === index
+          ? { ...s, plugin: '', config: {}, inputs: {}, uses, with: {} }
+          : s,
+      )
+      const folder = folders.find((f) => `./${f.path}` === uses)
+      const old = draft.steps[index]
+      setSteps(
+        folder && madeUp(old.id)
+          ? renameStep(
+              steps,
+              old.id,
+              newStepId(
+                folder.name || folder.path,
+                steps.filter((_, i) => i !== index).map((s) => s.id),
+              ),
+            )
+          : steps,
+      )
+      return
+    }
     const plugin = plugins.find((p) => p.id === pluginId)
     const old = draft.steps[index]
     const keys = new Set(settingsOf(plugin).map((s) => s.key))
@@ -118,6 +152,8 @@ export function WorkflowBuilder({
         ? {
             ...s,
             plugin: pluginId,
+            uses: undefined,
+            with: undefined,
             config: Object.fromEntries(
               Object.entries(s.config).filter(([k]) => keys.has(k)),
             ),
@@ -271,6 +307,7 @@ export function WorkflowBuilder({
               collections,
               takesFiles,
             }}
+            folders={folders}
             errors={errors.get(step.id) ?? []}
             showMissing={showMissing}
             onChange={(next) =>

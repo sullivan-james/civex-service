@@ -130,7 +130,34 @@ export interface TestCaseResult {
   problems: string[]
 }
 
+/** One option of a reusable step (`step.yaml`), shown as a form field. */
+export interface StepOption {
+  name: string
+  type: 'string' | 'number' | 'integer' | 'boolean' | 'choice'
+  label: string
+  description?: string | null
+  default?: unknown
+  required: boolean
+  choices: (string | number)[]
+}
+
+/** A folder of a workflow's files holding a `step.yaml`. */
+export interface StepFolder {
+  path: string
+  name?: string | null
+  description?: string | null
+  image?: string | null
+  options: StepOption[]
+  /** Why its `step.yaml` can't be used. */
+  error?: string | null
+}
+
 export const workflowsApi = {
+  /** The folders of the workflow's files that hold a `step.yaml`. */
+  stepFolders: (stem: string) =>
+    api.get<StepFolder[]>(
+      `/workflows/${encodeURIComponent(stem)}/step-folders`,
+    ),
   templates: () => api.get<WorkflowTemplate[]>('/workflows/templates'),
   /** Source typing a record of `schema`, for completion in step code. */
   types: (schema: string, language: 'python' | 'typescript' = 'python') =>

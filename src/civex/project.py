@@ -78,6 +78,10 @@ class Project:
     # a host sharing one cache store between projects keeps them apart: its
     # project id. None: the project's folder.
     cache_scope: str | None = None
+    # Supplies the files of a step folder of another project, for a step's
+    # `uses: owner/repo/folder@v1` (`workflows.step_folders.StepSource`); None:
+    # only the workflow's own folders (`uses: ./folder`) can be used.
+    step_source: Any = None
     # A host that runs steps in containers of its own sets this: a workflow
     # whose `run:` step names no `image` is then refused when saved or tried
     # (`WorkflowService.check`), since the host has no environment to run the

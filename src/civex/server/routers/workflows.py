@@ -50,6 +50,7 @@ from civex.server.models import (
     WorkflowInputResponse,
     WorkflowJobResponse,
     WorkflowFilesResponse,
+    StepFolderResponse,
     WorkflowScriptResponse,
     WorkflowScriptSave,
     WorkflowResponse,
@@ -261,6 +262,26 @@ def list_workflow_files(stem: str, ctx: AppContext = Depends(get_ctx)):
     return WorkflowFilesResponse(
         folder=workflow_folder(stem), files=ctx.workflow_svc.list_files(stem)
     )
+
+
+@router.get(
+    "/{stem}/step-folders",
+    response_model=list[StepFolderResponse],
+    dependencies=[reads_whole_project()],
+)
+def list_step_folders(stem: str, ctx: AppContext = Depends(get_ctx)):
+    """The folders of the workflow's files that hold a `step.yaml` (what a
+    step's `uses: ./folder` runs), with their options, for the builder's form."""
+    from civex.domain.library import name_problem, WORKFLOW
+    from civex.workflows.step_folders import step_folders
+
+    problem = name_problem(WORKFLOW, stem)
+    if problem:
+        raise HTTPException(422, detail=problem)
+    return [
+        StepFolderResponse(**f)
+        for f in step_folders(ctx.workflow_svc.step_folder_files(stem))
+    ]
 
 
 @router.get(

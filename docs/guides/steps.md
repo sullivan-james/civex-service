@@ -62,6 +62,52 @@ What changes from a plugin:
 | `{"updates": ...}` into `civex.set_fields@1` | the script sets the fields itself |
 | dependencies in the PEP 723 header | install them in the step (`pip install`) or run it in an `image:` |
 
+## Reusable steps
+
+A folder of the workflow's files with a `step.yaml` is a step any step of the
+workflow can use, with options a person fills in:
+
+```yaml
+# steps/<workflow>/contour/step.yaml
+name: Contour statistics
+description: Counts the contours in a file.
+image: python:3.12-slim@sha256:...      # optional; else the workflow's
+options:
+  threshold: {type: number, label: Threshold, default: 0.5}
+  mode: {type: choice, choices: [fast, full], default: fast}
+  note: {type: string, label: Note, required: false}
+files: [contour_file]                    # optional, as a step's `files:`
+run: |
+  python stats.py
+```
+
+```yaml
+# the workflow
+steps:
+  - id: stats
+    uses: ./contour
+    with: {threshold: 0.7}
+    timeout: 600                          # env, continue-on-error, ... still apply
+```
+
+The step runs the folder's `run:` with the folder as its working directory,
+and the options (`with:` over the defaults) arrive as `$CIVEX_PARAMS`, exactly as
+a step's `params` do. An option is a `string`, `number`, `integer`, `boolean` or
+`choice` (with `choices`); it is required unless it has a `default` or says
+`required: false`. A step's own `image` wins over the folder's, the folder's over
+the workflow's. A step can't have both `uses:` and `run:`.
+
+Saving the workflow refuses a `uses:` with no `step.yaml` in that folder, a key
+in `with:` that is not an option, a value of the wrong type or a required option
+left out. A `{from_field: ...}` value is not type-checked: it is read when the
+step runs. The builder shows a folder's options as a form. Steps that use a
+folder share a job's sandbox like any `run:` step.
+
+Using a folder of another project (`uses: owner/repo/folder@v1`) is not
+supported yet: it is refused with that message unless a host supplies a
+`StepSource` (`Project.step_source`), which hands civex the files of the folder
+a reference names.
+
 ## Handing a table to a later step
 
 A `run:` step can hand a table to a later built-in: write

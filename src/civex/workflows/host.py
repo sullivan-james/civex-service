@@ -198,6 +198,7 @@ def _summary(
             {
                 "id": s.id,
                 "kind": "shell",
+                "uses": r.uses,
                 "image": r.image,
                 "continue_on_error": r.continue_on_error,
                 "shell": r.shell,

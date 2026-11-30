@@ -27,3 +27,27 @@ def test_a_workflows_files_are_listed_and_saved_as_scripts(client: TestClient) -
     got = client.get("/api/workflows/scripts/steps/build/tools/make.py").json()
     assert got["content"] == "print(1)\n"
     assert client.get("/api/workflows/bad name/files").status_code == 422
+
+
+def test_step_folders_are_listed_with_their_options(client: TestClient) -> None:
+    assert client.get("/api/workflows/build/step-folders").json() == []
+    put = client.put
+    put(
+        "/api/workflows/scripts/steps/build/stats/step.yaml",
+        json={
+            "content": "name: Stats\noptions:\n  n: {type: integer, label: N, default: 3}\n"
+            "run: ls\n"
+        },
+    )
+    put("/api/workflows/scripts/steps/build/bad/step.yaml", json={"content": "x: 1\n"})
+    found = client.get("/api/workflows/build/step-folders").json()
+    assert [f["path"] for f in found] == ["bad", "stats"]
+    assert "isn't a key of a step" in found[0]["error"]
+    assert found[1]["name"] == "Stats"
+    assert found[1]["options"][0]["default"] == 3
+    # saving a workflow that uses one checks it against the folder
+    wf = "name: build\nsteps:\n  - id: s\n    uses: ./stats\n    with: {n: x}\n"
+    bad = client.put("/api/workflows/build", json={"content": wf})
+    assert bad.status_code == 422 and "whole number" in str(bad.json())
+    ok = client.put("/api/workflows/build", json={"content": wf.replace("x", "5")})
+    assert ok.status_code == 200
