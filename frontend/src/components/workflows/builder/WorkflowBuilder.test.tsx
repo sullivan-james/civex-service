@@ -424,13 +424,14 @@ describe('the editor: Starts when, Runs for, steps', () => {
 
     await add(user, 'Run commands')
     expect(screen.getByLabelText('Commands')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Change' }))
     await user.selectOptions(screen.getByLabelText('Environment'), 'python')
     await user.type(screen.getByLabelText(/Setup/), 'pip install numpy')
 
     const run = latest.steps[0].run
     expect(run).toEqual({
       command: '',
-      image: 'python:3.12-slim',
+      image: expect.stringMatching(/^python:3\.12-slim@sha256:[0-9a-f]{64}$/),
       setup: ['pip install numpy'],
       files: [],
       outputs: [],
@@ -442,6 +443,7 @@ describe('the editor: Starts when, Runs for, steps', () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
     await add(user, 'Run commands')
+    await user.click(screen.getByRole('button', { name: 'Change' }))
     await user.selectOptions(screen.getByLabelText('Environment'), 'own')
     await user.type(screen.getByLabelText('Image'), 'ghcr.io/me/tool:1')
     expect(latest.steps[0].run?.image).toBe('ghcr.io/me/tool:1')

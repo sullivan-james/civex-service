@@ -87,6 +87,11 @@ class Project:
     # (`WorkflowService.check`), since the host has no environment to run the
     # commands in. False: they run on this machine.
     require_step_image: bool = False
+    # With `require_step_image`: a function that turns an image a person typed
+    # (`python:3.12-slim`) into the pinned reference the host runs
+    # (`python:3.12-slim@sha256:…`), or raises LookupError when it can't be found.
+    # A workflow is saved pinned, so a run never refuses it for its image.
+    image_resolver: Any = None
 
     @classmethod
     def local(cls, config: Config) -> Project:

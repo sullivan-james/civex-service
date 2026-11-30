@@ -1,4 +1,4 @@
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { Button, Card } from '../ui'
 import { useJobsPaged, useRerunJob } from '../../hooks/useWorkflows'
 
@@ -20,6 +20,7 @@ const duration = (s: number) =>
 export function WorkflowHealth({ workflow }: { workflow: string }) {
   const { jobs } = useJobsPaged(0, 20, undefined, undefined, { workflow })
   const rerun = useRerunJob()
+  const navigate = useNavigate()
   const done = (jobs.data ?? []).filter(
     (j) => j.status === 'completed' || j.status === 'failed',
   )
@@ -38,7 +39,21 @@ export function WorkflowHealth({ workflow }: { workflow: string }) {
     .sort((a, b) => a - b)
   const changed = ok.flatMap((j) => j.affected_records ?? [])
   const created = changed.filter((r) => r.action === 'created').length
-  const failed = done.find((j) => j.status === 'failed')
+  // The failure that still needs a person: newer than the last success, and
+  // not already being run again.
+  const all = jobs.data ?? []
+  const lastOk = ok[0]
+  const latestFailed = done.find((j) => j.status === 'failed')
+  const failed =
+    latestFailed &&
+    (!lastOk || latestFailed.created_at > lastOk.created_at) &&
+    !all.some(
+      (j) =>
+        (j.status === 'pending' || j.status === 'running') &&
+        j.created_at > latestFailed.created_at,
+    )
+      ? latestFailed
+      : undefined
   return (
     <>
       <Card title="Health">
@@ -70,11 +85,21 @@ export function WorkflowHealth({ workflow }: { workflow: string }) {
               <Button
                 size="sm"
                 disabled={rerun.isPending}
-                onClick={() => rerun.mutate(failed.id)}
+                onClick={() =>
+                  rerun
+                    .mutateAsync(failed.id)
+                    .then((run) => navigate(`/runs/${run.id}`))
+                    .catch(() => {})
+                }
               >
-                Re-run
+                {rerun.isPending ? 'Starting…' : 'Re-run'}
               </Button>
             </div>
+            {rerun.error && (
+              <p role="alert" className="text-xs text-danger">
+                {rerun.error.message}
+              </p>
+            )}
           </div>
         </Card>
       )}

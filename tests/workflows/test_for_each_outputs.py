@@ -235,3 +235,19 @@ def test_a_result_is_named_with_its_kind_a_preview_and_a_size(world) -> None:  #
     assert found["parts"]["kind"] == "files" and found["parts"]["preview"] == "1 file"
     assert found["total"]["kind"] == "value" and found["total"]["preview"] == "42"
     assert all(u["adoptable"] for u in found.values())
+
+
+def test_what_a_step_does_to_records_is_listed_with_old_and_new(world) -> None:  # noqa: F811
+    go, recs, ctx = world
+    out, _ = go(
+        [
+            {
+                "id": "a",
+                "run": 'printf \'{"%s": {"title": "new", "note": "n"}}\' "$CIVEX_RECORD_ID" > "$CIVEX_OUT/set.json"',
+            }
+        ]
+    )
+    up = out[0]["outputs"]["updates"]
+    assert up["records"] == 1 and up["fields"] == ["title", "note"]
+    first = up["preview"][0]
+    assert (first["field"], first["old"], first["new"]) == ("title", "t0", "new")

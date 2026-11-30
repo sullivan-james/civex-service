@@ -45,6 +45,9 @@ export interface DraftRun {
   files: string[]
   /** The named outputs it promises (`outputs:`). */
   outputs: string[]
+  /** `context:` and `lookup:` as written: shown as inputs, kept as they are. */
+  context?: Record<string, unknown>
+  lookup?: Record<string, unknown>
 }
 
 /** The child records of the run's records a step is given (`children:`). */
@@ -148,6 +151,8 @@ function readRun(step: Record<string, unknown>): DraftRun {
     setup: strings(held.setup),
     files: strings(held.files),
     outputs: strings(held.outputs),
+    ...(held.context ? { context: plain(held.context) } : {}),
+    ...(held.lookup ? { lookup: plain(held.lookup) } : {}),
   }
 }
 

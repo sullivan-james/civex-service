@@ -41,7 +41,7 @@ function Chips({
     : items.slice(0, limit)
   return (
     <div className="flex flex-wrap items-center gap-1">
-      <span className="w-14">{label}</span>
+      <span className="w-16">{label}</span>
       {filtering && (
         <input
           aria-label={`Filter ${label}`}
@@ -83,7 +83,10 @@ export function StepFlow({
   onFocus,
   preview,
   saves,
+  updates,
 }: {
+  /** "Updates 3 Selections", from the last Try: a step that writes to records says so. */
+  updates?: string
   /** The last Try's short preview of `step.output` ("18 rows"), if any. */
   preview?: (ref: string) => string | null
   /** A built-in step that saves records says so in one chip ("Saves Selections"). */
@@ -117,7 +120,7 @@ export function StepFlow({
     <div className="space-y-1 text-xs text-fg-muted">
       {flow.gets.length > 0 && (
         <Chips
-          label="Uses"
+          label="Inputs"
           items={flow.gets.map((g) => g.name)}
           limit={8}
           render={(n, i) => {
@@ -149,9 +152,17 @@ export function StepFlow({
           }}
         />
       )}
+      {updates && !saves && (
+        <div className="flex items-center gap-1">
+          <span className="w-16">Results</span>
+          <span className={chip} style={chipStyle(at(step) + 1)}>
+            {at(step) + 1} · {updates}
+          </span>
+        </div>
+      )}
       {saves && (
         <div className="flex items-center gap-1">
-          <span className="w-14">Results</span>
+          <span className="w-16">Results</span>
           <span className={chip} style={chipStyle(at(step) + 1)}>
             {at(step) + 1} · {saves}
           </span>

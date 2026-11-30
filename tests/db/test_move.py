@@ -512,7 +512,9 @@ def test_round_trip_through_postgres(
 # Tables the realistic fixture above leaves empty. Adding a table to civex means
 # either populating it in `populated` (preferred: then every column of it is
 # compared after a copy) or listing it here on purpose.
-UNPOPULATED: set[str] = set()
+UNPOPULATED: set[str] = {
+    "job_warnings",  # a run's warnings: written by runs, not by this fixture
+}
 
 
 def test_every_table_is_populated_by_the_fixture_or_excluded_on_purpose(

@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   useLocation,
   useNavigate,
@@ -267,6 +267,8 @@ export default function WorkflowEditorPage({
   const [showMissing, setShowMissing] = useState(false)
   // Try is asked for from the header: nothing runs (or costs quota) until then.
   const [tryOpen, setTryOpen] = useState(false)
+  // The step just added is marked on the pipeline for a moment.
+  const [added, setAdded] = useState<string | null>(null)
   const viewRef = useRef<EditorView | null>(null)
   const closeOrBack = useCloseOrBack('/workflows')
   // The pipeline is the page; the Start card and each step open their own page
@@ -420,6 +422,11 @@ export default function WorkflowEditorPage({
     ...(sub ? [{ label: sub }] : []),
   ]
   const pipeline = view === 'pipeline'
+  useEffect(() => {
+    if (!pipeline || added === null) return
+    const t = setTimeout(() => setAdded(null), 2500)
+    return () => clearTimeout(t)
+  }, [pipeline, added])
 
   if (isNew && !template) {
     return (
@@ -539,6 +546,12 @@ export default function WorkflowEditorPage({
                   scripts={scripts}
                   view={view}
                   base={base}
+                  highlight={added}
+                  onAdded={(id) => {
+                    setAdded(id)
+                    const n = (draft?.steps.length ?? 0) + 1
+                    navigate(`${base}/steps/${n}`, { state: { focus: true } })
+                  }}
                   onScripts={setScripts}
                   onLeave={() => navigate(base)}
                 />

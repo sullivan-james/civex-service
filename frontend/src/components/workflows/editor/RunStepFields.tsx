@@ -43,8 +43,11 @@ export function RunStepFields({
   problems,
   failedLine,
   insertRef,
+  onUseForAll,
   onChange,
 }: {
+  /** Make this step's environment the workflow's, for every step. */
+  onUseForAll?: (image: string) => void
   id: string
   run: DraftRun
   workflowImage: string
@@ -56,6 +59,7 @@ export function RunStepFields({
   insertRef?: MutableRefObject<((text: string) => void) | null>
   onChange: (run: DraftRun) => void
 }) {
+  const [picking, setPicking] = useState(false)
   const inherited = workflowImage
     ? `Same as workflow (${environmentOf(workflowImage)?.label ?? workflowImage})`
     : 'Same as workflow (this computer)'
@@ -70,12 +74,37 @@ export function RunStepFields({
           onChange={(command) => onChange({ ...run, command })}
         />
       </Field>
-      <EnvironmentSelect
-        value={run.image}
-        none={inherited}
-        error={problems[`${id}/image`]}
-        onChange={(image) => onChange({ ...run, image })}
-      />
+      <div className="space-y-2">
+        <p className="flex flex-wrap items-center gap-2 text-sm">
+          Runs in{' '}
+          {environmentOf(run.image || workflowImage)?.label ??
+            (run.image || workflowImage || 'this computer (no container)')}
+          <button
+            type="button"
+            className="text-accent"
+            onClick={() => setPicking((p) => !p)}
+          >
+            Change
+          </button>
+          {run.image && run.image !== workflowImage && onUseForAll && (
+            <button
+              type="button"
+              className="text-accent"
+              onClick={() => onUseForAll(run.image)}
+            >
+              Use for all steps
+            </button>
+          )}
+        </p>
+        {picking && (
+          <EnvironmentSelect
+            value={run.image}
+            none={inherited}
+            error={problems[`${id}/image`]}
+            onChange={(image) => onChange({ ...run, image })}
+          />
+        )}
+      </div>
       {(run.image || workflowImage) && (
         <Field
           label="Setup (one line each, run once)"

@@ -88,8 +88,11 @@ export function PipelineView({
   scripts,
   schemas,
   result,
+  highlight = null,
   readOnly = false,
 }: {
+  /** The step to mark for a moment (the one just added). */
+  highlight?: string | null
   /** What the latest run did at a step, shown when its card is clicked. */
   result?: (step: DraftStep) => ReactNode
   /** To look at, not to edit: no Edit links; a card opens its latest result. */
@@ -117,19 +120,24 @@ export function PipelineView({
   const where = draft.schedule?.records ? draft.schedule.where : null
   const matching = useMatchingCount(draft.schema, where)
   const { data: groups } = useSources(content, scripts, draft.steps.length)
+  const updatesOf = (id: string) => {
+    const w = groups?.find((g) => g.id === id)?.writes
+    return w && w.records > 0
+      ? `Updates ${w.records} ${kind}${w.records === 1 ? '' : 's'}`
+      : undefined
+  }
   const preview = (ref: string) =>
     shortPreview(findSource(groups, ref)?.entry.preview)
-  const sentence = [
-    ...startSentence(draft, kind),
-    environmentOf(draft.image)?.label ?? (draft.image || 'This computer'),
-  ].join(' · ')
+  const sentence = startSentence(draft, kind).join(' · ')
   return (
     <div className="flex flex-col gap-1">
       <Card
         title={
           <span className="flex flex-wrap items-center gap-2">
             <Badge variant="accent">Start</Badge>
-            <span className="text-sm font-normal">{sentence}</span>
+            <span className="min-w-0 truncate whitespace-nowrap text-sm font-normal">
+              {sentence}
+            </span>
             {matching.data !== undefined && (
               <span className="text-xs font-normal text-fg-muted">
                 {matching.data.toLocaleString()} match now
@@ -174,7 +182,7 @@ export function PipelineView({
               })()}
             >
               <div
-                className="rounded-md border-l-4"
+                className={`rounded-md border-l-4 transition-shadow ${highlight === step.id ? 'ring-2 ring-accent' : ''}`}
                 style={{ borderLeftColor: stepColor(i + 1).edge }}
               >
                 <Card
@@ -224,6 +232,7 @@ export function PipelineView({
                       flows={flows}
                       steps={draft.steps}
                       preview={preview}
+                      updates={updatesOf(step.id)}
                       saves={
                         save && target
                           ? `Saves ${displayLabel(target.name, target.label)}`

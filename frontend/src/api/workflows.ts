@@ -771,7 +771,25 @@ export interface SourceEntry {
   reason: string | null
 }
 
+/** What a step did to records in the last Try (`updates` of its result). */
+export interface RecordWrites {
+  records: number
+  fields: string[]
+  created: number
+  deleted: number
+  files: number
+  preview: {
+    record: string
+    name: string | null
+    field: string
+    old: string | null
+    new: string | null
+  }[]
+}
+
 export interface SourceGroup {
+  /** What the step did to records, from the last Try. */
+  writes?: RecordWrites | null
   origin: 'record' | 'step' | 'loop'
   label?: string
   /** For a step: its number (from 1) and id. */

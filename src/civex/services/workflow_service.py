@@ -51,6 +51,7 @@ class WorkflowService:
         children_checker: Callable[[str, str], str | None] | None = None,
         require_step_image: bool = False,
         step_source: Any = None,
+        image_resolver: Any = None,
     ) -> None:
         """`active_job_counter` is called fresh per delete rather than
         held as a snapshot -- it backs the pre-delete "used by" check, which
@@ -65,6 +66,7 @@ class WorkflowService:
         # The host runs steps in a container image only (`Project.
         # require_step_image`): a step must name one.
         self._require_step_image = require_step_image
+        self._image_resolver = image_resolver
         # `workflows.step_folders.StepSource` of the project, or None.
         self._step_source = step_source
 
@@ -265,7 +267,23 @@ class WorkflowService:
         """The `run` steps with no `image`, where the host needs one."""
         if not self._require_step_image:
             return []
-        return [
+        loose = [
+            ContractError(
+                step=step.id,
+                message=f"Image '{image}' isn't pinned by digest: use `name@sha256:<digest>`.",
+            )
+            for step in wf.steps
+            for image in [(step.run.image if step.run else None) or None]
+            if image and "@sha256:" not in image
+        ]
+        if wf.image and "@sha256:" not in wf.image:
+            loose.append(
+                ContractError(
+                    step=None,
+                    message=f"Image '{wf.image}' isn't pinned by digest: use `name@sha256:<digest>`.",
+                )
+            )
+        return loose + [
             ContractError(
                 step=step.id,
                 message=(
@@ -335,9 +353,38 @@ class WorkflowService:
     def script_version_of(self, path: str) -> int | None:
         return None
 
+    def pin_images(self, content: str) -> str:
+        """`content` with each image a person typed turned into the pinned
+        reference the host runs (`Project.image_resolver`); a host that doesn't
+        require pins, or has no resolver, gets it back as it was. An image that
+        can't be found is a ValidationError, here, never at run time."""
+        if not self._require_step_image or self._image_resolver is None:
+            return content
+        try:
+            wf = parse_workflow(content)
+        except Exception:  # noqa: BLE001 - validate says what is wrong with it
+            return content
+        images = {wf.image} | {s.run.image for s in wf.steps if s.run}
+        for image in sorted(i for i in images if i and "@sha256:" not in i):
+            try:
+                pinned = self._image_resolver(image)
+            except LookupError as e:
+                raise ValidationError(f"Couldn't find image {image}") from e
+
+            def replace(m: re.Match[str], pinned: str = pinned) -> str:
+                return m.group(1) + pinned
+
+            content = re.sub(
+                rf"(image:\s*['\"]?){re.escape(image)}(?=['\"\s,}}]|$)",
+                replace,
+                content,
+            )
+        return content
+
     def save(
         self, stem: str, content: str, base_version: int | None = None
     ) -> tuple[Path, WorkflowDef]:
+        content = self.pin_images(content)
         wf = self.validate(stem, content)
         path = self._dir / f"{stem}.yaml"
         # Written for older steps: saved as the steps it now uses.

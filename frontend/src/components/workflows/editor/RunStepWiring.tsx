@@ -1,6 +1,7 @@
 import { useState, type MutableRefObject } from 'react'
 import { Button, Disclosure, Input, Select } from '../../ui'
 import type { DraftStep } from '../../../utils/workflowModel'
+import { useSources } from './SourceChooser'
 
 /** What a commands step gives. Results are found, not declared by hand: a run
  * lists what was written to `$CIVEX_OUT` and keeps it as an output; here they
@@ -9,8 +10,15 @@ export function RunStepWiring({
   step,
   fileFields,
   insertRef,
+  content,
+  scripts,
+  kind,
   onChange,
 }: {
+  /** For what the last Try says this step gave and did to records. */
+  content: string
+  scripts: Record<string, string>
+  kind: string
   /** The file fields of the record, for "a file on the record". */
   fileFields: { value: string; label: string }[]
   insertRef: MutableRefObject<((text: string) => void) | null>
@@ -18,6 +26,9 @@ export function RunStepWiring({
   onChange: (step: DraftStep) => void
 }) {
   const run = step.run!
+  const { data: groups } = useSources(content, scripts, 999)
+  const mine = groups?.find((g) => g.id === step.id)
+  const writes = mine?.writes
   const set = (outputs: string[]) =>
     onChange({ ...step, run: { ...run, outputs } })
   return (
@@ -53,7 +64,8 @@ export function RunStepWiring({
               }
             />
             <code className="min-w-0 flex-1 truncate text-xs text-fg-muted">
-              {`$CIVEX_OUT/${name}`}
+              {mine?.entries.find((e) => e.name === name)?.preview ??
+                `$CIVEX_OUT/${name}`}
             </code>
             <Button
               size="sm"
@@ -90,18 +102,20 @@ export function RunStepWiring({
   )
 }
 
-type Kind = 'file' | 'table' | 'value' | 'files'
+type Kind = 'file' | 'table' | 'value' | 'files' | 'update'
 
 /** The line a commands step uses to give each kind of thing, to put in the
  * commands: each is its own name in `$CIVEX_OUT`. */
 export const giveLine = (kind: Kind, name: string) =>
-  kind === 'file'
-    ? `civex file put "$CIVEX_RECORD_ID" ${name} <path>`
-    : kind === 'table'
-      ? `<command> > "$CIVEX_OUT/${name}.csv"`
-      : kind === 'files'
-        ? `mkdir -p "$CIVEX_OUT/${name}" && cp <files> "$CIVEX_OUT/${name}/"`
-        : `echo <value> > "$CIVEX_OUT/${name}"`
+  kind === 'update'
+    ? `printf '{"%s": {"${name}": "<value>"}}' "$CIVEX_RECORD_ID" > "$CIVEX_OUT/set.json"`
+    : kind === 'file'
+      ? `civex file put "$CIVEX_RECORD_ID" ${name} <path>`
+      : kind === 'table'
+        ? `<command> > "$CIVEX_OUT/${name}.csv"`
+        : kind === 'files'
+          ? `mkdir -p "$CIVEX_OUT/${name}" && cp <files> "$CIVEX_OUT/${name}/"`
+          : `echo <value> > "$CIVEX_OUT/${name}"`
 
 /** One kind of thing to give, with the exact line for it and a button to put
  * the line in the commands. */
@@ -131,7 +145,8 @@ function AddGive({
         >
           <option value="">Give something…</option>
           <option value="file">A file on the record</option>
-          <option value="table">A table</option>
+          <option value="table">A table, then Save as records</option>
+          <option value="update">Update fields directly</option>
           <option value="value">A value</option>
           <option value="files">Files</option>
         </Select>
@@ -171,7 +186,7 @@ function AddGive({
             size="sm"
             onClick={() => {
               insertRef.current?.(giveLine(kind as Kind, name))
-              if (kind !== 'file') onName(name)
+              if (kind !== 'file' && kind !== 'update') onName(name)
               setKind('')
               setName('')
             }}

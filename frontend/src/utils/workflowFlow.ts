@@ -64,7 +64,9 @@ export function startSentence(draft: WorkflowDraft, kind: string): string[] {
   if (draft.onUpdated)
     how.push(
       draft.watchFields.length
-        ? `when ${draft.watchFields.join(', ')} changes`
+        ? draft.watchFields.length <= 2
+          ? `when ${draft.watchFields.join(' or ')} changes`
+          : `when any of ${draft.watchFields.length} fields change`
         : 'when it changes',
     )
   if (draft.schedule) how.push('on a schedule')

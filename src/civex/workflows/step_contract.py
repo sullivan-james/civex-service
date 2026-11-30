@@ -232,6 +232,8 @@ class StepChanges:
     outputs: dict[str, Any] = field(default_factory=dict)
     # Names of other things the step left in `$CIVEX_OUT` (scratch).
     undeclared: list[dict[str, Any]] = field(default_factory=list)
+    # What the step does to records, summed up when it is applied (never hidden).
+    updates: dict[str, Any] | None = None
     # Tables the step gave as `$CIVEX_OUT/<name>.csv`, in the table
     # envelope a later built-in reads (`workflows.io_convert`).
     tables: dict[str, Any] = field(default_factory=dict)
@@ -1228,9 +1230,54 @@ def _finish_item(
     return changes  # type: ignore[no-any-return]
 
 
+def summarize_updates(
+    changes: StepChanges, records: list[Any]
+) -> dict[str, Any] | None:
+    """What `changes` do to records, as the editor lists it: how many are updated
+    and which fields, how many are made, deleted or given files, and the first
+    few changes as `{record, name, field, old, new}`; None when it does none."""
+    by_id = {str(r.id): r for r in records}
+
+    def clip(v: Any) -> Any:
+        text = v if isinstance(v, str) else json.dumps(v, default=str)
+        return text if len(text) <= 60 else text[:60] + "…"
+
+    fields: list[str] = []
+    preview: list[dict[str, Any]] = []
+    for rid, patch in changes.set.items():
+        rec = by_id.get(rid)
+        for f, v in patch.items():
+            if f not in fields:
+                fields.append(f)
+            if len(preview) < 5:
+                preview.append(
+                    {
+                        "record": rid,
+                        "name": getattr(rec, "natural_name", None),
+                        "field": f,
+                        "old": clip(rec.data.get(f)) if rec is not None else None,
+                        "new": clip(v),
+                    }
+                )
+    summary = {
+        "records": len(changes.set),
+        "fields": fields[:20],
+        "created": len(changes.create),
+        "deleted": len(changes.delete),
+        "files": len(changes.files),
+        "preview": preview,
+    }
+    return (
+        summary
+        if any(summary[k] for k in ("records", "created", "deleted", "files"))
+        else None
+    )
+
+
 def apply_changes(
     ctx: Any, changes: StepChanges, out_dir: Path, records: list[Any]
 ) -> None:
+    changes.updates = summarize_updates(changes, records)
     by_id = {str(r.id): r for r in records}
     if changes.delete and not _may_delete(ctx):
         raise StepContractError(

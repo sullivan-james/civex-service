@@ -118,6 +118,7 @@ class LibraryWorkflowService(WorkflowService):
     def save(
         self, stem: str, content: str, base_version: int | None = None
     ) -> tuple[Path, WorkflowDef]:
+        content = self.pin_images(content)
         wf = self.validate(stem, content)
         self._store(stem, upgrade_text(content)[0], base_version)
         return self._named(stem), wf

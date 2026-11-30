@@ -1,3 +1,4 @@
+import { plainRef } from '../editor/SourceChooser'
 import type { StepInfo } from '../../../api/steps'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
 import { displayLabel } from '../../../utils/naming'
@@ -82,7 +83,9 @@ export function StepSays({
     const ref = step.inputs[key]
     if (!ref) return null
     const { fitting, others } = sourcesFor(spec, index, steps, inputs, plugins)
-    return [...fitting, ...others].find((s) => s.ref === ref)?.words ?? ref
+    return (
+      [...fitting, ...others].find((s) => s.ref === ref)?.words ?? plainRef(ref)
+    )
   }
   const pieces = sentence.split(/(\{[a-z_][a-z0-9_]*\})/i)
   return (

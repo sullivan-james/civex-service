@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { useLocation } from 'react-router'
 import type { StepInfo, IOSpec } from '../../../api/steps'
 import {
   Badge,
@@ -28,6 +29,7 @@ import {
 import {
   INPUT_SOURCE,
   type DraftInput,
+  type DraftChild,
   type DraftStep,
 } from '../../../utils/workflowModel'
 import type { StepFolder } from '../../../api/workflows'
@@ -38,7 +40,7 @@ import { StepFolderFields } from './StepFolderFields'
 import { StepSays } from './StepSays'
 import { RunStepFields } from '../editor/RunStepFields'
 import { RunStepWiring } from '../editor/RunStepWiring'
-import { ComesFrom } from '../editor/ComesFrom'
+import { ComesFrom, HowOften } from '../editor/ComesFrom'
 import { RunThisStep } from '../editor/RunThisStep'
 import type { Problems } from '../../../utils/workflowChecks'
 import { environmentOf } from '../../../utils/workflowEnvironments'
@@ -128,6 +130,11 @@ interface Props {
   errors: string[]
   onChange: (step: DraftStep) => void
   onChangePlugin: (pluginId: string) => void
+  /** The records beneath the run's record that the workflow gives every step. */
+  children?: DraftChild[]
+  /** Make a step's environment the workflow's, for every step. */
+  onUseForAll?: (image: string) => void
+  onChildren?: (next: DraftChild[]) => void
   onMove: (by: -1 | 1) => void
   onRemove: () => void
   /** Whether the settings left blank are shown as missing yet. */
@@ -251,6 +258,9 @@ export function StepCard(props: Props) {
     errors,
     onChange,
     onChangePlugin,
+    children,
+    onChildren,
+    onUseForAll,
     onMove,
     onRemove,
     showMissing,
@@ -267,6 +277,14 @@ export function StepCard(props: Props) {
   // The line of the commands the last "Run this step" failed on.
   const [failedLine, setFailedLine] = useState<number | null>(null)
   const insertRef = useRef<((text: string) => void) | null>(null)
+  // A step just added opens with its first control focused.
+  const focusFirst = (useLocation().state as { focus?: boolean } | null)?.focus
+  const firstControl = (el: HTMLDivElement | null) => {
+    if (el && focusFirst)
+      el.querySelector<HTMLElement>(
+        '.cm-content, select, input, textarea',
+      )?.focus()
+  }
   const settings = settingsOf(plugin)
   const missing = new Set(missingSettings(step, plugin).map((s) => s.key))
   const broken = new Set(brokenInputs(step, index, steps).map(([k]) => k))
@@ -360,12 +378,16 @@ export function StepCard(props: Props) {
         </div>
       }
     >
-      <div className="space-y-3" data-step={step.id}>
+      <div className="space-y-3" data-step={step.id} ref={firstControl}>
         <ComesFrom
           step={step}
           index={index}
           content={content}
           scripts={scripts}
+          kind={runCtx?.kind}
+          children={children}
+          schemas={ctx.schemas}
+          onChildren={onChildren}
           specs={
             step.run !== undefined
               ? undefined
@@ -380,6 +402,15 @@ export function StepCard(props: Props) {
           }
           onChange={onChange}
         />
+        {step.run !== undefined && (
+          <HowOften
+            step={step}
+            index={index}
+            content={content}
+            scripts={scripts}
+            onChange={onChange}
+          />
+        )}
         {step.run !== undefined && runCtx ? (
           <>
             <RunStepFields
@@ -391,6 +422,7 @@ export function StepCard(props: Props) {
               problems={runCtx.problems}
               failedLine={failedLine}
               insertRef={insertRef}
+              onUseForAll={onUseForAll}
               onChange={(run) => {
                 if (run.command !== step.run?.command) setFailedLine(null)
                 onChange({
@@ -401,6 +433,9 @@ export function StepCard(props: Props) {
             />
             <RunStepWiring
               step={step}
+              content={content}
+              scripts={scripts}
+              kind={runCtx.kind}
               fileFields={runCtx.fileFields}
               insertRef={insertRef}
               onChange={onChange}
@@ -530,6 +565,23 @@ export function StepCard(props: Props) {
         <Disclosure summary="More">
           <div className="space-y-3 p-3">
             {advanced.map(control)}
+            {step.inputs.earlier && (
+              <p className="flex items-center gap-2 text-sm">
+                Also treat the rows of {step.inputs.earlier.split('.')[1]} as
+                already saved
+                <button
+                  type="button"
+                  className="text-accent"
+                  onClick={() => {
+                    const rest = { ...step.inputs }
+                    delete rest.earlier
+                    onChange({ ...step, inputs: rest })
+                  }}
+                >
+                  Remove
+                </button>
+              </p>
+            )}
             <ConditionEditor
               step={step}
               index={index}

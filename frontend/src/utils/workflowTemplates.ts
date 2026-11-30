@@ -143,8 +143,6 @@ ${onChange(schema)}steps:
 ${onChange(schema)}steps:
   - id: read_table
     plugin: civex.table@1
-    config:
-      field: null
   - id: add_or_update
     plugin: civex.save_records@1
     config:

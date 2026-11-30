@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from civex.domain.dtos import FileRef
 from civex.domain.exceptions import ValidationError
-from civex.workflows.builtins.hints import advanced, choices, hint, says
+from civex.workflows.builtins.hints import advanced, choices, says
 
 log = logging.getLogger(__name__)
 
@@ -110,18 +110,7 @@ class Step(BuiltinStep):
     outputs = [IOSpec(name="table", type="table", description="The table it read.")]
 
     class Config(BaseModel):
-        model_config = ConfigDict(
-            json_schema_extra=says(
-                "Reads a table from {files}, or from the file in {field}."
-            )
-        )
-        field: str | None = Field(
-            title="Read the file in field",
-            json_schema_extra=hint("field", dtypes=["file"]),
-            default=None,
-            description="A file field of the record the workflow runs on. Not "
-            "needed when files are given by a Files step.",
-        )
+        model_config = ConfigDict(json_schema_extra=says("Reads the table in {files}."))
         delimiter: str = Field(
             title="Columns separated by",
             json_schema_extra=choices(
@@ -248,15 +237,10 @@ def _files_to_read(
 ) -> list[FileRef]:
     given = inputs.get("files")
     if given is None:
-        if not config.field:
-            raise ValidationError(
-                "Say where the table is: connect a Files step, or choose the "
-                "field holding the file."
-            )
-        raw = ctx.get_context_record().data.get(config.field)
-        if raw is None:
-            raise ValueError(f"Field '{config.field}' has no file on this record")
-        given = raw
+        raise ValidationError(
+            "Say where the table is: choose the file (a file of the record, or "
+            "of an earlier step) as this step's files."
+        )
     if isinstance(given, dict):
         given = [given]
     refs = [

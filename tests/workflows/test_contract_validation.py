@@ -31,7 +31,7 @@ name: csv-import
 steps:
   - id: parse
     plugin: civex.table@1
-    config: {field: attachment}
+    inputs: {files: __record__.attachment}
   - id: store
     plugin: civex.save_records@1
     config: {schema: Sample, match_on: [sample_id]}

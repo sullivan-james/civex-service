@@ -82,8 +82,9 @@ steps:
             {
                 "id": "parse",
                 "plugin": "civex.table@1",
-                "config": {"delimiters": ["comma", "tab"], "field": "attachment"},
+                "config": {"delimiters": ["comma", "tab"]},
                 "timeout": 90,
+                "inputs": {"files": "__record__.attachment"},
             },
             {
                 "id": "save",

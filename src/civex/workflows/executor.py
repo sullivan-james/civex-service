@@ -399,6 +399,7 @@ def _program_result(step: StepDef, changes: Any) -> StepResult:
             "log": changes.log,
             "warnings": changes.warnings,
             **({"undeclared": changes.undeclared} if changes.undeclared else {}),
+            **({"updates": changes.updates} if changes.updates else {}),
             # What the records were given (context, lookups); a long batch
             # shows its first records.
             "resolved": dict(list(changes.resolved.items())[:_RESOLVED_SHOWN]),
@@ -848,6 +849,7 @@ def _run_segment(
             **changes.tables,
             **changes.counts(),
             **({"undeclared": changes.undeclared} if changes.undeclared else {}),
+            **({"updates": changes.updates} if changes.updates else {}),
             "log": lines,
             # (`staged` holds only what staging noted, such as a record a lookup
             # skipped: the steps' own notes come back in `r`.)

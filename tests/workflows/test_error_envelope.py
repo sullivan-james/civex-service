@@ -91,7 +91,7 @@ name: wf
 steps:
   - id: load-the-attachment
     plugin: civex.table@1
-    config: {field: attachment}
+    inputs: {files: __record__.attachment}
 """)
     )
 
@@ -123,7 +123,7 @@ name: failing
 steps:
   - id: load-the-attachment
     plugin: civex.table@1
-    config: {field: attachment}
+    inputs: {files: __record__.attachment}
 """)
     job = ctx.job_svc.enqueue_manual("failing", record)
     ctx.commit()

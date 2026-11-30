@@ -54,6 +54,16 @@ const where = (g: SourceGroup) =>
       ? (g.label ?? 'The loop')
       : 'This record'
 
+/** A reference in words when no Try or listing has told more: never `a.b`. */
+export function plainRef(ref: string): string {
+  const [from, output = ''] = ref.split('.')
+  return from === '__record__'
+    ? `this record’s ${output}`
+    : from === '__item__'
+      ? `the current ${output}`
+      : `${output} from ${stepName(from)}`
+}
+
 /** An input, a setting's source or what a loop repeats over, read in full:
  * "calls: a table from Step 1 · find · 18 rows". Clicking Change opens the
  * chooser. */
@@ -76,7 +86,7 @@ export function SourceCard({
       style={{ borderLeftColor: style.borderColor }}
     >
       <span className="font-mono text-xs">
-        {name ?? found?.entry.name ?? refValue}
+        {name ?? found?.entry.name ?? refValue.split('.')[1] ?? refValue}
       </span>
       {found ? (
         <span className="text-fg-muted">
@@ -85,7 +95,7 @@ export function SourceCard({
           {found.entry.preview && ` · ${found.entry.preview}`}
         </span>
       ) : (
-        <span className="text-fg-muted">{refValue}</span>
+        <span className="text-fg-muted">{plainRef(refValue)}</span>
       )}
       {onChange && (
         <Button size="sm" variant="ghost" onClick={onChange}>
@@ -100,14 +110,19 @@ export function SourceCard({
  * comes later, or is the wrong kind, is listed greyed with the reason. */
 export function SourceChooser({
   groups,
+  kinds,
   onPick,
   onClose,
 }: {
+  /** Only these kinds can be chosen; the others are greyed out. */
+  kinds?: string[]
   groups: SourceGroup[] | undefined
   onPick: (ref: string) => void
   onClose: () => void
 }) {
   const [q, setQ] = useState('')
+  const blocked = (e: SourceEntry) =>
+    !!kinds && e.kind !== null && !kinds.includes(e.kind)
   const total = (groups ?? []).reduce((n, g) => n + g.entries.length, 0)
   const keep = (e: SourceEntry) =>
     e.name.toLowerCase().includes(q.toLowerCase())
@@ -148,7 +163,7 @@ export function SourceChooser({
                 <li key={e.ref}>
                   <button
                     type="button"
-                    disabled={!e.available}
+                    disabled={!e.available || blocked(e)}
                     onClick={() => onPick(e.ref)}
                     className="flex w-full flex-wrap items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-canvas-subtle disabled:cursor-not-allowed disabled:opacity-50"
                   >
@@ -168,8 +183,10 @@ export function SourceChooser({
                         used by {e.used_by}
                       </span>
                     )}
-                    {e.reason ? (
-                      <span className="text-xs text-fg-subtle">{e.reason}</span>
+                    {e.reason || blocked(e) ? (
+                      <span className="text-xs text-fg-subtle">
+                        {e.reason ?? 'needs a table or files'}
+                      </span>
                     ) : (
                       <code className="text-xs text-fg-subtle">{e.sees}</code>
                     )}

@@ -87,6 +87,7 @@ def sources_for(
     plugins: dict[str, Any],
     kept: dict[str, dict[str, Any]],
     want: str | None = None,
+    children: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """The groups of things step number `step_index` (from 0) could refer to.
     `record` and `schema` are the sample record and its kind, `kept` the last
@@ -130,6 +131,19 @@ def sources_for(
         else:
             pv = None if v is None else str(v)[:60]
         fields.append(entry(f"{RECORD}.{f.name}", f.name, k, pv, False))
+    # The records beneath this one, which a step can be given (`children:`).
+    for c in children or []:
+        cols = ", ".join(c.get("columns", []))
+        fields.append(
+            entry(
+                f"__children__.{c['schema']}",
+                c["name"],
+                "table",
+                f"{c['count']} row{'' if c['count'] == 1 else 's'} on the sample"
+                + (f" · columns {cols}" if cols else ""),
+                False,
+            )
+        )
     groups.append({"origin": "record", "label": "This record", "entries": fields})
 
     for j, s in enumerate(steps):
@@ -153,17 +167,28 @@ def sources_for(
             entries.append(
                 entry(f"{s.id}.{name}", name, kind, preview_of(value), j > step_index)
             )
-        groups.append({"origin": "step", "step": j + 1, "id": s.id, "entries": entries})
+        groups.append(
+            {
+                "origin": "step",
+                "step": j + 1,
+                "id": s.id,
+                "entries": entries,
+                # what it did to records in the last Try (never hidden)
+                "writes": got.get("updates"),
+            }
+        )
 
     me = steps[step_index] if 0 <= step_index < len(steps) else None
     if me is not None and me.for_each:
-        src, _, name = me.for_each.partition(".")
-        table = kept.get(src, {}).get(name)
-        cols = sample_columns(table) if table is not None else None
+        loop_src, _, loop_name = me.for_each.partition(".")
+        table = kept.get(loop_src, {}).get(loop_name)
+        found_cols: dict[str, Any] = (
+            sample_columns(table) if table is not None else None
+        ) or {}
         groups.append(
             {
                 "origin": "loop",
-                "label": f"The current row of {name}",
+                "label": f"The current row of {loop_name}",
                 "entries": [
                     {
                         "ref": f"__item__.{c['heading']}",
@@ -175,7 +200,7 @@ def sources_for(
                         "available": True,
                         "reason": None,
                     }
-                    for c in (cols or {}).get("columns", [])
+                    for c in found_cols.get("columns", [])
                 ],
             }
         )

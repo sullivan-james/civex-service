@@ -412,6 +412,25 @@ def step_sources(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
 
     wf, record, kept = _sample(ctx, body)
     schema = ctx.schema_svc.get(wf.record_schema) if wf.record_schema else None
+    children = []
+    if schema is not None and record is not None:
+        for child in ctx.schema_svc.list_all():
+            if getattr(child, "parent_id", None) != schema.id or child.deleted_at:
+                continue
+            found = ctx.record_svc.find(
+                record.dataset_name,
+                schema_name=child.name,
+                parent_record_id=str(record.id),
+                limit=1000,
+            )
+            children.append(
+                {
+                    "schema": child.name,
+                    "name": child.name.lower() + "s",
+                    "count": len(found),
+                    "columns": [f.name for f in child.fields][:8],
+                }
+            )
     return sources_for(
         wf,
         body.step,
@@ -420,6 +439,7 @@ def step_sources(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
         plugins=BUILTINS,
         kept=kept,
         want=body.want,
+        children=children,
     )
 
 

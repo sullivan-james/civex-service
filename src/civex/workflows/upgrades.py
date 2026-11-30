@@ -237,11 +237,13 @@ def _parse_table(raw: dict[str, Any], step: dict[str, Any]) -> str | None:
     if source.get("timeout") and not step.get("timeout"):
         step["timeout"] = source["timeout"]
     config = copy.deepcopy(step.get("config") or {})
-    config["field"] = (source.get("config") or {}).get("field")
+    field = (source.get("config") or {}).get("field")
     if "delimiter" not in config and "delimiters" not in config:
         config["delimiter"] = ","  # the old step's default; Table now auto-detects
     step.pop("inputs", None)
     _replace(step, step_id_for("civex.table", 1), _drop_empty(config))
+    if field:  # the file is the step's input: a file of the record
+        step["inputs"] = {"files": f"__record__.{field}"}
     _remove(raw, source)
     return (
         f"merged '{source['id']}' (Read a file) and '{step['id']}' (Read a table "

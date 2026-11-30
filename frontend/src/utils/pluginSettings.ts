@@ -203,7 +203,8 @@ export function autoWire(
   let changed = false
   const next = { ...step.inputs }
   for (const spec of plugin?.inputs ?? []) {
-    if (next[spec.name]) continue
+    // (`earlier` is the step's own plumbing, for a table saved in parts: never wired for you)
+    if (next[spec.name] || spec.name === 'earlier') continue
     const { fitting } = sourcesFor(spec, index, steps, inputs, plugins)
     if (fitting.length === 1) {
       next[spec.name] = fitting[0].ref

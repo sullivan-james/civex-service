@@ -10,7 +10,6 @@ import { useMatchingCount } from '../../../hooks/useWorkflows'
 import { useHasFeature } from '../../../hooks/useFeatures'
 import { WhenSection } from '../editor/WhenSection'
 import { KindSelect, RunsForSection } from '../editor/RunsForSection'
-import { EnvironmentSelect } from '../editor/EnvironmentSelect'
 
 /** The Start card: what the workflow runs on and what starts it (one
  * sentence, edited below it), and the environment every step uses. */
@@ -101,27 +100,9 @@ export function StartCard({
               {where ? 'match' : 'now'}.
             </p>
           )}
-          {draft.schedule && (
-            <p className="text-xs text-fg-muted">Schedule times are UTC.</p>
-          )}
           {hasFeature('host_rights') && (
             <p className="text-xs text-fg-muted">
               Runs within the repository owner’s rights.
-            </p>
-          )}
-        </section>
-        <section aria-label="Where it runs" className="space-y-2">
-          <EnvironmentSelect
-            label="Environment for every step"
-            value={draft.image}
-            none="None: this computer"
-            error={problems.image}
-            onChange={(image) => onChange({ image })}
-          />
-          {draft.image && (
-            <p className="text-xs text-fg-muted">
-              Steps use {environmentOf(draft.image)?.label ?? draft.image}{' '}
-              unless a step picks its own.
             </p>
           )}
         </section>

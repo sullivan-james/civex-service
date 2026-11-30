@@ -36,6 +36,7 @@ import { NetworkField } from '../editor/NetworkField'
 import { flowOf } from '../../../utils/workflowFlow'
 import type { FlowFocus } from './StepFlow'
 import { Menu } from '../../ui/Menu'
+import { DEFAULT_ENVIRONMENT } from '../../../utils/workflowEnvironments'
 import type { Problems } from '../../../utils/workflowChecks'
 
 interface Props {
@@ -61,6 +62,10 @@ interface Props {
   /** The editor's own path, which the pages hang from. */
   base?: string
   onScripts?: (scripts: Record<string, string>) => void
+  /** Called with the new step's id after Add a step: the editor opens it. */
+  onAdded?: (id: string) => void
+  /** The step to mark on the pipeline for a moment (the one just added). */
+  highlight?: string | null
   /** Called after the step on show is removed. */
   onLeave?: () => void
   /** The pipeline to look at, not to change: no Add step. */
@@ -124,6 +129,8 @@ export function WorkflowBuilder({
   base = '',
   onScripts,
   onLeave,
+  onAdded,
+  highlight = null,
   readOnly = false,
   result,
 }: Props) {
@@ -227,17 +234,24 @@ export function WorkflowBuilder({
       'run',
       draft.steps.map((s) => s.id),
     )
-    setSteps([
-      ...draft.steps,
-      {
-        id,
-        plugin: '',
-        config: {},
-        inputs: {},
-        condition: '',
-        run: { command: '', image: '', setup: [], files: [], outputs: [] },
-      },
-    ])
+    // A commands step runs in Python unless the workflow says otherwise: nobody
+    // has to choose an environment to get started.
+    onChange({
+      ...draft,
+      image: draft.image || DEFAULT_ENVIRONMENT,
+      steps: [
+        ...draft.steps,
+        {
+          id,
+          plugin: '',
+          config: {},
+          inputs: {},
+          condition: '',
+          run: { command: '', image: '', setup: [], files: [], outputs: [] },
+        },
+      ],
+    })
+    onAdded?.(id)
   }
 
   function addStep() {
@@ -249,6 +263,7 @@ export function WorkflowBuilder({
       ...draft.steps,
       { id, plugin: '', config: {}, inputs: {}, condition: '' },
     ])
+    onAdded?.(id)
   }
 
   const general = errors.get('') ?? []
@@ -393,6 +408,17 @@ export function WorkflowBuilder({
           setSteps(draft.steps.map((s, j) => (j === i ? next : s)))
         }
         onChangePlugin={(pid) => changePlugin(i, pid)}
+        children={draft.children}
+        onUseForAll={(image) =>
+          onChange({
+            ...draft,
+            image,
+            steps: draft.steps.map((s) =>
+              s.run ? { ...s, run: { ...s.run, image: '' } } : s,
+            ),
+          })
+        }
+        onChildren={(next) => set({ children: next })}
         onMove={(by) => move(i, by)}
         onRemove={() => {
           setSteps(draft.steps.filter((_, j) => j !== i))
@@ -421,6 +447,7 @@ export function WorkflowBuilder({
           scripts={scripts ?? {}}
           schemas={schemas}
           readOnly={readOnly}
+          highlight={highlight}
           result={result}
         />
         {generalErrors}

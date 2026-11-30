@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { CheckRow, Field, Input, MultiPick, Select } from '../../ui'
+import { CheckRow, Field, Input, Select } from '../../ui'
+import { WatchFields } from './WatchFields'
 import {
   WEEKDAYS,
   readRepeat,
@@ -164,8 +165,7 @@ export function WhenSection({
         onChange={(on) => onChange({ onUpdated: on })}
         title={`When a ${kind} changes`}
       >
-        <MultiPick
-          label="Fields to watch"
+        <WatchFields
           options={fieldOptions}
           value={draft.watchFields}
           onChange={(watchFields) => onChange({ watchFields })}
@@ -206,6 +206,7 @@ export function WhenSection({
               onChange({ schedule: { ...draft.schedule!, cron } })
             }
           />
+          <p className="mt-2 text-xs text-fg-muted">Times are UTC.</p>
           {problems.host && (
             <p className="mt-2 text-xs text-danger">{problems.host}</p>
           )}
