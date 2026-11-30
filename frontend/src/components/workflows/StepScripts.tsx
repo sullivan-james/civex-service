@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import CodeMirror from '@uiw/react-codemirror'
 import { workflowsApi } from '../../api/workflows'
 import { scriptPaths } from '../../utils/stepScripts'
@@ -25,10 +25,21 @@ export function StepScripts({
 }) {
   const named = scriptPaths(content)
   const folder = workflow ? `steps/${workflow}/` : null
-  const { files, wanted, failure, refresh } = useWorkflowFiles()
+  const { files, binaries, wanted, failure, refresh } = useWorkflowFiles()
+  const picker = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState<string | null>(null)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [replacing, setReplacing] = useState<string | null>(null)
   const { resolved } = useTheme()
   const own = folder ? files.map((f) => folder + f) : []
-  const all = [...named, ...own.filter((p) => !named.includes(p))]
+  const binary = new Map(
+    folder ? binaries.map((b) => [folder + b.path, b.size] as const) : [],
+  )
+  const all = [
+    ...named,
+    ...own.filter((p) => !named.includes(p)),
+    ...[...binary.keys()].filter((p) => !named.includes(p)),
+  ]
   const [tabs, setTabs] = useState<string[]>([])
   const [current, setCurrent] = useState<string | null>(null)
   const [adding, setAdding] = useState<string | null>(null)
@@ -57,6 +68,36 @@ export function StepScripts({
   }, [current, loaded, scripts])
 
   if (named.length === 0 && !folder) return null
+  const size = (n: number) =>
+    n >= 1024 * 1024
+      ? `${(n / 1024 / 1024).toFixed(1)} MB`
+      : `${Math.max(1, Math.round(n / 1024))} KB`
+
+  /** Save a chosen file as `path` (a new file, or the one being replaced). */
+  async function upload(path: string, file: File) {
+    setUploading(file.name)
+    setUploadError(null)
+    try {
+      const saved = await workflowsApi.uploadFile(path, file)
+      refresh()
+      show(saved.path)
+    } catch (e) {
+      setUploadError(
+        e instanceof Error ? e.message : 'Could not upload the file',
+      )
+    } finally {
+      setUploading(null)
+    }
+  }
+  async function download(path: string) {
+    const blob = await workflowsApi.downloadFile(path)
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = path.split('/').pop() ?? 'file'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
   const label = (p: string) =>
     folder && p.startsWith(folder) ? p.slice(folder.length) : p
 
@@ -112,13 +153,49 @@ export function StepScripts({
       }
       action={
         folder && adding === null ? (
-          <Button size="sm" onClick={() => setAdding('')}>
-            New file
-          </Button>
+          <span className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={uploading !== null}
+              onClick={() => picker.current?.click()}
+            >
+              {uploading ? 'Uploading…' : 'Upload'}
+            </Button>
+            <Button size="sm" onClick={() => setAdding('')}>
+              New file
+            </Button>
+          </span>
         ) : undefined
       }
     >
       <div className="space-y-2">
+        <input
+          ref={picker}
+          type="file"
+          className="hidden"
+          aria-label="Upload a file"
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (file && folder) void upload(folder + file.name, file)
+          }}
+        />
+        <input
+          type="file"
+          className="hidden"
+          aria-label="Replace the file"
+          id="replace-file"
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (file && replacing) void upload(replacing, file)
+          }}
+        />
+        {uploadError && (
+          <p role="alert" className="text-sm text-danger">
+            {uploadError}
+          </p>
+        )}
         {adding !== null && (
           <form
             className="flex gap-2"
@@ -155,6 +232,11 @@ export function StepScripts({
                   className={`block w-full rounded px-2 py-1 text-left font-mono text-xs ${current === p ? 'bg-accent-subtle' : ''}`}
                 >
                   {label(p)}
+                  {binary.has(p) && (
+                    <span className="ml-1 text-fg-muted">
+                      {size(binary.get(p) ?? 0)}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}
@@ -177,13 +259,15 @@ export function StepScripts({
               <span className="flex-1" />
               {current && folder && current.startsWith(folder) && (
                 <>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setRenaming(label(current))}
-                  >
-                    Rename
-                  </Button>
+                  {!binary.has(current) && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setRenaming(label(current))}
+                    >
+                      Rename
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="ghost"
@@ -216,7 +300,29 @@ export function StepScripts({
                 </Button>
               </form>
             )}
-            {current ? (
+            {current && binary.has(current) ? (
+              <div className="space-y-3 p-3 text-sm">
+                <p>
+                  <span className="font-mono">{label(current)}</span> is not
+                  editable text ({size(binary.get(current) ?? 0)}). Steps see it
+                  at this path in the workflow's folder.
+                </p>
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={() => void download(current)}>
+                    Download
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setReplacing(current)
+                      document.getElementById('replace-file')?.click()
+                    }}
+                  >
+                    Replace
+                  </Button>
+                </div>
+              </div>
+            ) : current ? (
               <CodeMirror
                 key={current}
                 value={text}

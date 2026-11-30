@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session, defer
 
-from civex.db.models import LibraryItem
+from civex.db.models import FileReference, LibraryItem
 from civex.domain.library import WORKFLOW, LibraryItemDTO
 
 
@@ -49,9 +49,11 @@ class LocalLibraryRepository:
         if wanted is None:
             return None
         out = _dto(wanted, history=rows)
-        out.content = (
-            self._s.query(LibraryItem.content).filter_by(id=wanted.id).scalar() or ""
-        )
+        if not wanted.binary:  # a file that is not text has no text
+            out.content = (
+                self._s.query(LibraryItem.content).filter_by(id=wanted.id).scalar()
+                or ""
+            )
         return out
 
     def version_of(self, kind: str, name: str, sha256: str) -> int | None:
@@ -105,23 +107,26 @@ class LocalLibraryRepository:
                 .scalar()
             )
             version = (newest or 0) + 1
-            self._s.add(
-                LibraryItem(
-                    kind=item.kind,
-                    name=item.name,
-                    version=version,
-                    content=item.content or "",
-                    sha256=item.sha256,
-                    size=item.size,
-                    title=item.title,
-                    description=item.description,
-                    triggers=list(item.triggers),
-                    pins=dict(item.pins),
-                    published_by=item.published_by,
-                    published_at=datetime.now(timezone.utc),
-                )
+            row = LibraryItem(
+                binary=item.binary,
+                kind=item.kind,
+                name=item.name,
+                version=version,
+                content=item.content or "",
+                sha256=item.sha256,
+                size=item.size,
+                title=item.title,
+                description=item.description,
+                triggers=list(item.triggers),
+                pins=dict(item.pins),
+                published_by=item.published_by,
+                published_at=datetime.now(timezone.utc),
             )
+            self._s.add(row)
             self._s.flush()
+            if item.binary:  # this version keeps the bytes (GC frees them with it)
+                self._s.add(FileReference(sha256=item.sha256, library_item_id=row.id))
+                self._s.flush()
         found = self.get(item.kind, item.name, version)
         assert found is not None
         found.content = None
@@ -138,11 +143,20 @@ class LocalLibraryRepository:
         )
         old = [i for i, v in rows[keep:] if v not in protected]
         if old:
+            self._forget_refs(old)
             self._s.query(LibraryItem).filter(LibraryItem.id.in_(old)).delete(
                 synchronize_session=False
             )
             self._s.flush()
         return len(old)
+
+    def _forget_refs(self, ids: list[Any]) -> None:
+        """The versions `ids` no longer keep any bytes (by rows, as well as by the
+        foreign key's cascade, which SQLite may not enforce)."""
+        if ids:
+            self._s.query(FileReference).filter(
+                FileReference.library_item_id.in_(ids)
+            ).delete(synchronize_session=False)
 
     def pinned_scripts(self, path: str) -> set[int]:
         """The versions of script `path` that some workflow version pins."""
@@ -158,6 +172,7 @@ class LocalLibraryRepository:
         q = self._s.query(LibraryItem).filter_by(kind=kind, name=name)
         if version is not None:
             q = q.filter_by(version=version)
+        self._forget_refs([i for (i,) in q.with_entities(LibraryItem.id)])
         removed = q.delete()
         self._s.flush()
         return removed
@@ -180,6 +195,7 @@ def _dto(row: LibraryItem, history: list[LibraryItem]) -> LibraryItemDTO:
         published_by=row.published_by,
         published_at=_when(row),
         pins=dict(row.pins or {}),
+        binary=bool(row.binary),
         history=[
             {
                 "version": h.version,

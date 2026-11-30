@@ -92,11 +92,12 @@ def test_a_workflows_own_files_travel_with_it_and_are_pinned(
     (folder / "tools").mkdir(parents=True)
     (folder / "tools" / "make.py").write_text("print('v1')\n")
     (folder / "requirements.txt").write_text("rich\n")
-    (folder / "blob.bin").write_bytes(b"\xff\xfe")  # not text: left out
+    (folder / "blob.bin").write_bytes(b"\xff\xfe")  # not text: carried by hash
     laptop.workflow_svc.save("build", _SHELL_WF)
     result = laptop.library_svc.publish(WORKFLOW, "build")
     assert sorted(i.name for i in result.items) == [
         "build",
+        "steps/build/blob.bin",
         "steps/build/requirements.txt",
         "steps/build/tools/make.py",
     ]
@@ -114,12 +115,35 @@ def test_a_workflows_own_files_travel_with_it_and_are_pinned(
         assert ws is not None
         return [f["path"] for f in ws["files"]]
 
-    assert paths(laptop) == ["requirements.txt", "tools/make.py"]  # the folder here
+    assert paths(laptop) == ["blob.bin", "requirements.txt", "tools/make.py"]  # the folder here
     monkeypatch.setattr("civex.domain.features.workflows_in_library", lambda _f: True)
-    assert paths(authority) == ["requirements.txt", "tools/make.py"]  # the library
+    assert paths(authority) == ["blob.bin", "requirements.txt", "tools/make.py"]  # the library
     # a later version of a file is a later version; the workflow pins it
     (folder / "tools" / "make.py").write_text("print('v2')\n")
     laptop.library_svc.publish(WORKFLOW, "build")
     assert authority.library_svc.workflow_files("build")[
         "steps/build/tools/make.py"
     ] == ("print('v2')\n")
+
+
+def test_a_file_that_is_not_text_is_published_by_hash_and_installed_back(
+    authority, laptop
+):
+    """The bytes go up by hash before the item (which holds path, hash and size), and an
+    install writes them back a chunk at a time with the hash checked."""
+    import hashlib
+
+    folder = laptop.config.civex_dir / "steps" / "build"
+    folder.mkdir(parents=True)
+    jar = b"PK\x03\x04\x00" + bytes(range(256)) * 300
+    (folder / "tool.jar").write_bytes(jar)
+    laptop.workflow_svc.save("build", _SHELL_WF)
+    result = laptop.library_svc.publish(WORKFLOW, "build")
+    item = next(i for i in result.items if i.name == "steps/build/tool.jar")
+    assert item.binary and item.size == len(jar) and item.sha256 == hashlib.sha256(jar).hexdigest()
+    assert authority.file_svc.exists(item.sha256)  # in the authority's store, by hash
+    assert authority.library_svc.workflow_binaries("build")["steps/build/tool.jar"]["size"] == len(jar)
+    (folder / "tool.jar").unlink()
+    laptop.workflow_svc.delete("build", force=True)  # absent here: an install writes it all
+    laptop.library_svc.install(WORKFLOW, "build", replace=True)
+    assert (folder / "tool.jar").read_bytes() == jar

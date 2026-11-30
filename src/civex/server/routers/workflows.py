@@ -54,6 +54,8 @@ from civex.server.models import (
     WorkflowDetailResponse,
     WorkflowInputResponse,
     WorkflowJobResponse,
+    WorkflowBinaryFile,
+    WorkflowFileSaved,
     WorkflowFilesResponse,
     StepFolderResponse,
     WorkflowScriptResponse,
@@ -272,7 +274,11 @@ def list_workflow_files(stem: str, ctx: AppContext = Depends(get_ctx)):
     if problem:
         raise HTTPException(422, detail=problem)
     return WorkflowFilesResponse(
-        folder=workflow_folder(stem), files=ctx.workflow_svc.list_files(stem)
+        folder=workflow_folder(stem),
+        files=ctx.workflow_svc.list_files(stem),
+        binaries=[
+            WorkflowBinaryFile(**b) for b in ctx.workflow_svc.list_binaries(stem)
+        ],
     )
 
 
@@ -354,6 +360,69 @@ def save_step_script(
         path=path,
         content=body.content,
         version=ctx.workflow_svc.script_version_of(path),
+    )
+
+
+@router.put(
+    "/files/{path:path}",
+    response_model=WorkflowFileSaved,
+    dependencies=[edits_workflows()],
+)
+async def upload_workflow_file(
+    path: str,
+    request: Request,
+    base_version: int | None = None,
+    ctx: AppContext = Depends(get_ctx),
+):
+    """Save a file of a workflow's folder from the request body, streamed: editable text
+    (a script) or, by what the file holds, a file that is not text (a JAR, a model), which
+    can be downloaded, replaced or deleted but not edited. Over a limit (`[workflows]
+    max_file_mb`, `max_files_mb`) it is refused with 413 and the limit in MB; a body longer
+    than its `Content-Length` is refused as well."""
+    from civex.services.workflow_files import TooLarge
+
+    declared = request.headers.get("content-length")
+    try:
+        with _saving(ctx):
+            saved = await ctx.workflow_svc.write_file(
+                path,
+                request.stream(),
+                int(declared) if declared and declared.isdigit() else None,
+                base_version,
+            )
+            ctx.commit()
+    except TooLarge as e:
+        ctx.rollback()
+        raise HTTPException(413, detail=str(e))
+    except ValidationError as e:
+        ctx.rollback()
+        raise HTTPException(422, detail=str(e))
+    return WorkflowFileSaved(**saved)
+
+
+@router.get(
+    "/files/{path:path}",
+    dependencies=[reads_whole_project()],
+)
+def download_workflow_file(path: str, ctx: AppContext = Depends(get_ctx)):
+    """A file of a workflow's folder, streamed (never held whole)."""
+    from urllib.parse import quote
+
+    from fastapi.responses import StreamingResponse
+
+    try:
+        name, size, chunks = ctx.workflow_svc.open_file(path)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+    return StreamingResponse(
+        chunks,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Length": str(size),
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}",
+        },
     )
 
 

@@ -54,6 +54,10 @@ class WorkflowsConfig:
     # How many items of a `for_each` step run side by side (the steps'
     # processes only: the session is never shared); 1 = one at a time.
     item_parallel: int = field(default_factory=lambda: min(4, os.cpu_count() or 1))
+    # Files in a workflow's folder that are not editable text (a JAR, a model), in
+    # megabytes: the largest one, and all of a workflow's together.
+    max_file_mb: int = 100
+    max_files_mb: int = 500
 
 
 def _interval(value: object) -> int:
@@ -567,6 +571,8 @@ def parse_config(data: dict, root: Path) -> Config:
                 int(workflows_data.get("item_parallel", min(4, os.cpu_count() or 1))),
             ),
         ),
+        max_file_mb=max(1, int(workflows_data.get("max_file_mb", 100))),
+        max_files_mb=max(1, int(workflows_data.get("max_files_mb", 500))),
     )
 
     ui_data = data.get("ui", {})

@@ -58,6 +58,10 @@ class WorkflowService:
         needs the job queue's state at delete time, not at service
         construction time."""
         self._dir = civex_dir / "workflows"
+        #: `[workflows]` limits for files that are not text; the context sets the project's.
+        from civex.config import WorkflowsConfig
+
+        self._config_workflows = WorkflowsConfig()
         self._active_job_counter = active_job_counter
         # Why a collection a step looks files up in can't be used by whoever is
         # saving (it isn't there, or they may not read it); None when fine.
@@ -221,9 +225,101 @@ class WorkflowService:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
 
+    def _folder_file(self, path: str) -> Path:
+        """Where a file of a workflow's folder (`steps/<workflow>/...`, any kind of file) is
+        on this machine, checked as a place to write."""
+        from civex.domain.library import SCRIPT_FOLDER, binary_name_problem
+
+        problem = binary_name_problem(path)
+        if problem:
+            raise ValidationError(problem)
+        base = self._dir.parent.resolve()
+        target = (base / path).resolve()
+        if not target.is_relative_to(base / SCRIPT_FOLDER):
+            raise ValidationError(f"'{path}' isn't a place for a workflow's file")
+        return target
+
+    def list_binaries(self, stem: str) -> list[dict[str, Any]]:
+        """The workflow's files that are not editable text: `{path, size}` (plain files
+        in its folder, never hashed or stored here)."""
+        from civex.workflows.workspace import read_folder_binaries
+
+        return [
+            {"path": p, "size": i["size"], "version": None}
+            for p, i in sorted(read_folder_binaries(self._dir.parent, stem).items())
+        ]
+
+    async def write_file(
+        self,
+        path: str,
+        chunks: Any,
+        declared: int | None = None,
+        base_version: int | None = None,
+    ) -> dict[str, Any]:
+        """Save a file of the workflow's folder from a stream, as a plain file next to
+        its scripts (written beside it and moved into place, a chunk at a time). Limits
+        are the same as a host's: `[workflows] max_file_mb` and `max_files_mb`."""
+        import os
+        import tempfile
+
+        from civex.domain.library import SNIFF_BYTES, is_binary
+        from civex.services.workflow_files import Limits, open_upload, whole
+        from civex.workflows.workspace import read_folder_binaries
+
+        target = self._folder_file(path)
+        wf = self._config_workflows
+        stem = path.split("/")[1]
+        others = sum(
+            i["size"]
+            for p, i in read_folder_binaries(self._dir.parent, stem).items()
+            if p != path
+        )
+        limits = Limits(
+            file=wf.max_file_mb * 1024 * 1024,
+            room=max(0, wf.max_files_mb * 1024 * 1024 - others),
+            total=wf.max_files_mb * 1024 * 1024,
+        )
+        opened = await open_upload(chunks, limits, declared)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".upload-", dir=target.parent)
+        size = 0
+        try:
+            with os.fdopen(fd, "wb") as out:
+                async for chunk in whole(opened, limits, declared):
+                    out.write(chunk)
+                    size += len(chunk)
+            os.replace(tmp, target)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        with target.open("rb") as f:
+            head = f.read(SNIFF_BYTES)
+        return {
+            "path": path,
+            "binary": is_binary(head, size),
+            "size": size,
+            "version": None,
+        }
+
+    def open_file(self, path: str) -> tuple[str, int, Any]:
+        """`(filename, size, chunks)` of a file of the workflow's folder, for a download."""
+        target = self._folder_file(path)
+        if not target.is_file() or target.is_symlink():
+            raise NotFoundError(f"There is no file '{path}'.")
+
+        def chunks() -> Any:
+            with target.open("rb") as f:
+                while block := f.read(1024 * 1024):
+                    yield block
+
+        return target.name, target.stat().st_size, chunks()
+
     def delete_script(self, path: str) -> None:
         """Remove a step script or a file of a workflow's own folder."""
-        target = self._script_file(path)
+        target = self._folder_file(path)
         if not target.is_file():
             raise NotFoundError(f"There is no file '{path}'.")
         target.unlink()

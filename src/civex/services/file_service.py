@@ -69,6 +69,17 @@ class FileService:
             path, original_filename=filename, collection_id=collection_id
         )
 
+    async def store_for_library(
+        self,
+        chunks: AsyncIterable[bytes],
+        filename: str,
+        size_hint: int | None = None,
+    ) -> FileRef:
+        """Store a file of a workflow's folder that arrives in chunks, a chunk at a
+        time. Not for a collection: who may save it (`EDIT_WORKFLOWS`) is the
+        caller's check."""
+        return await self._store.put_stream(chunks, filename, size_hint, None)
+
     def store_unless_stored(
         self,
         path: Path,
