@@ -81,7 +81,13 @@ export function StepFlow({
   steps,
   focus,
   onFocus,
+  preview,
+  saves,
 }: {
+  /** The last Try's short preview of `step.output` ("18 rows"), if any. */
+  preview?: (ref: string) => string | null
+  /** A built-in step that saves records says so in one chip ("Saves Selections"). */
+  saves?: string
   step: string
   flow: Flow
   flows: Flow[]
@@ -143,7 +149,15 @@ export function StepFlow({
           }}
         />
       )}
-      {gives.length > 0 && (
+      {saves && (
+        <div className="flex items-center gap-1">
+          <span className="w-14">Results</span>
+          <span className={chip} style={chipStyle(at(step) + 1)}>
+            {at(step) + 1} · {saves}
+          </span>
+        </div>
+      )}
+      {!saves && gives.length > 0 && (
         <Chips
           label="Results"
           items={gives}
@@ -163,6 +177,7 @@ export function StepFlow({
                 onBlur={() => onFocus(null)}
               >
                 {at(step) + 1} · {o}
+                {preview?.(`${step}.${o}`) && ` · ${preview(`${step}.${o}`)}`}
               </span>
             )
           }}

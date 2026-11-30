@@ -70,3 +70,13 @@ export function startSentence(draft: WorkflowDraft, kind: string): string[] {
   if (draft.schedule) how.push('on a schedule')
   return [draft.schedule?.where ? `Matching ${kind}` : kind, how.join(', ')]
 }
+
+/** A step id as a name: find_calls -> Find calls. */
+export function stepName(id: string): string {
+  const t = id.replace(/[_-]+/g, ' ').trim()
+  return t.charAt(0).toUpperCase() + t.slice(1)
+}
+
+/** The first part of a Try preview: "18 rows · columns a, b" -> "18 rows". */
+export const shortPreview = (p: string | null | undefined) =>
+  p ? p.split(' · ')[0] : null

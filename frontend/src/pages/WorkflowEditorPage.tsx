@@ -19,7 +19,13 @@ import { useSteps } from '../hooks/useSteps'
 import { useSchemas } from '../hooks/useSchemas'
 import { useCollections } from '../hooks/useCollections'
 import { useCloseOrBack } from '../hooks/useCloseOrBack'
-import { Button, Input, Page, SegmentedControl } from '../components/ui'
+import {
+  Button,
+  Disclosure,
+  Input,
+  Page,
+  SegmentedControl,
+} from '../components/ui'
 import { AutocompleteMenu } from '../components/workflows/YamlAutocomplete'
 import {
   WorkflowBuilder,
@@ -259,6 +265,8 @@ export default function WorkflowEditorPage({
   const [mode, setMode] = useState<Mode>('builder')
   const [issues, setIssues] = useState<WorkflowValidationIssue[] | null>(null)
   const [showMissing, setShowMissing] = useState(false)
+  // Try is asked for from the header: nothing runs (or costs quota) until then.
+  const [tryOpen, setTryOpen] = useState(false)
   const viewRef = useRef<EditorView | null>(null)
   const closeOrBack = useCloseOrBack('/workflows')
   // The pipeline is the page; the Start card and each step open their own page
@@ -478,6 +486,9 @@ export default function WorkflowEditorPage({
                 {toFinish} thing{toFinish === 1 ? '' : 's'} to choose
               </span>
             )}
+            {pipeline && (
+              <Button onClick={() => setTryOpen((t) => !t)}>Try</Button>
+            )}
             <Button onClick={() => closeOrBack()}>Cancel</Button>
             <Button
               variant="primary"
@@ -492,9 +503,7 @@ export default function WorkflowEditorPage({
         {isLoading ? (
           <p className="text-sm text-fg-muted">Loading…</p>
         ) : (
-          <div
-            className={`grid items-start gap-4 ${pipeline ? 'lg:grid-cols-[minmax(0,1fr)_24rem]' : ''}`}
-          >
+          <div className="grid items-start gap-4">
             <div className="flex min-w-0 flex-col gap-3">
               <div
                 className={`flex flex-wrap items-center justify-between gap-2 ${pipeline ? '' : 'hidden'}`}
@@ -615,24 +624,28 @@ export default function WorkflowEditorPage({
                 </>
               )}
             </div>
-            {pipeline && (
-              <div className="flex flex-col gap-2 lg:sticky lg:top-4">
-                <TrialPanel
-                  content={content ?? ''}
-                  schema={draft?.schema ?? ''}
-                  inputs={inputs}
-                  plugins={plugins}
-                  scripts={scripts}
-                  ready={!!draft && toFinish === 0}
-                  waiting={
-                    draft
-                      ? `Choose ${toFinish} more thing${toFinish === 1 ? '' : 's'} on the left and you can try it.`
-                      : 'Fix the YAML and you can try it.'
-                  }
-                  onInvalid={setIssues}
-                />
-                {routeStem && <WorkflowTestsPanel stem={routeStem} />}
-              </div>
+            {pipeline && tryOpen && (
+              <TrialPanel
+                content={content ?? ''}
+                schema={draft?.schema ?? ''}
+                inputs={inputs}
+                plugins={plugins}
+                scripts={scripts}
+                ready={!!draft && toFinish === 0}
+                waiting={
+                  draft
+                    ? `Choose ${toFinish} more thing${toFinish === 1 ? '' : 's'} first and you can try it.`
+                    : 'Fix the YAML and you can try it.'
+                }
+                onInvalid={setIssues}
+              />
+            )}
+            {pipeline && routeStem && (
+              <Disclosure summary="Test cases">
+                <div className="p-3">
+                  <WorkflowTestsPanel stem={routeStem} />
+                </div>
+              </Disclosure>
             )}
           </div>
         )}

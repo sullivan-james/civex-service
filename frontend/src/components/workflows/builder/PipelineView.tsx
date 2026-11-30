@@ -5,18 +5,18 @@ import { Badge, Card } from '../../ui'
 import { ArrowDown } from '../../ui/icons'
 import type { DraftStep, WorkflowDraft } from '../../../utils/workflowModel'
 import {
+  shortPreview,
   startSentence,
+  stepName,
   type StepFlow as Flow,
 } from '../../../utils/workflowFlow'
+import { useMatchingCount } from '../../../hooks/useWorkflows'
+import { findSource, useSources } from '../editor/SourceChooser'
+import type { Schema } from '../../../api/schemas'
+import { displayLabel } from '../../../utils/naming'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import { StepFlow, type FlowFocus } from './StepFlow'
 import { stepColor } from '../../../utils/stepColors'
-
-/** A step id as a name: find_calls -> Find calls. */
-const titleOf = (id: string) => {
-  const t = id.replace(/[_-]+/g, ' ').trim()
-  return t.charAt(0).toUpperCase() + t.slice(1)
-}
 
 export function Arrow() {
   return (
@@ -84,7 +84,15 @@ export function PipelineView({
   onFocus,
   base,
   add,
+  content,
+  scripts,
+  schemas,
 }: {
+  /** The YAML on screen and the scripts being edited: previews come from the
+   * last Try for these. */
+  content: string
+  scripts: Record<string, string>
+  schemas: Schema[]
   draft: WorkflowDraft
   kind: string
   plugins: StepInfo[]
@@ -99,7 +107,15 @@ export function PipelineView({
   base: string
   add: ReactNode
 }) {
-  const sentence = startSentence(draft, kind).join(' · ')
+  const where = draft.schedule?.records ? draft.schedule.where : null
+  const matching = useMatchingCount(draft.schema, where)
+  const { data: groups } = useSources(content, scripts, draft.steps.length)
+  const preview = (ref: string) =>
+    shortPreview(findSource(groups, ref)?.entry.preview)
+  const sentence = [
+    ...startSentence(draft, kind),
+    environmentOf(draft.image)?.label ?? (draft.image || 'This computer'),
+  ].join(' · ')
   return (
     <div className="flex flex-col gap-1">
       <Card
@@ -107,10 +123,10 @@ export function PipelineView({
           <span className="flex flex-wrap items-center gap-2">
             <Badge variant="accent">Start</Badge>
             <span className="text-sm font-normal">{sentence}</span>
-            {draft.image && (
-              <Badge variant="default">
-                {environmentOf(draft.image)?.label ?? draft.image}
-              </Badge>
+            {matching.data !== undefined && (
+              <span className="text-xs font-normal text-fg-muted">
+                {matching.data.toLocaleString()} match now
+              </span>
             )}
             {startNeeds && NEEDS}
           </span>
@@ -130,15 +146,24 @@ export function PipelineView({
       {draft.steps.map((step, i) => {
         const plugin = plugins.find((p) => p.id === step.plugin)
         const title = step.run
-          ? titleOf(step.id)
+          ? stepName(step.id)
           : step.uses
             ? step.uses.replace(/^\.\//, '')
             : (plugin?.name ?? (step.plugin || 'New step'))
-        const first = step.run?.command.split('\n').find((l) => l.trim())
+        const save = step.plugin.startsWith('civex.save_records')
+        const target = schemas.find((x) => x.name === step.config.schema)
         return (
           <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
             <Arrow />
-            <Loop label={loopOf(step)}>
+            <Loop
+              label={(() => {
+                const l = loopOf(step)
+                const n = step.forEach
+                  ? preview(step.forEach)?.split(' ')[0]
+                  : null
+                return l && n ? `${l} — ${n} in the last Try` : l
+              })()}
+            >
               <div
                 className="rounded-md border-l-4"
                 style={{ borderLeftColor: stepColor(i + 1).edge }}
@@ -175,14 +200,15 @@ export function PipelineView({
                       flow={flows[i]}
                       flows={flows}
                       steps={draft.steps}
+                      preview={preview}
+                      saves={
+                        save && target
+                          ? `Saves ${displayLabel(target.name, target.label)}`
+                          : undefined
+                      }
                       focus={focus}
                       onFocus={onFocus}
                     />
-                    {first && (
-                      <code className="block truncate rounded border border-border bg-canvas-subtle px-2 py-1 text-xs">
-                        {first}
-                      </code>
-                    )}
                   </div>
                 </Card>
               </div>

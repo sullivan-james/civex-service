@@ -197,7 +197,11 @@ export function TableEditor({
   return (
     <div className="space-y-3">
       <div className={`space-y-2 ${fromTry ? 'hidden' : ''}`}>
-        <p className="text-sm font-medium">Columns of the table</p>
+        <p className="text-sm text-fg-muted">
+          {parts.fields
+            ? 'Run the earlier steps to see the columns, or upload a sample'
+            : 'Columns of the table'}
+        </p>
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-[14rem] flex-1">
             <FileDropZone

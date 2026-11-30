@@ -29,6 +29,7 @@ import {
 import { LibraryInstallDialog } from '../components/workflows/LibraryInstallDialog'
 import { PublishDialog } from '../components/workflows/PublishDialog'
 import { RecentRuns } from '../components/workflows/RecentRuns'
+import { WorkflowHealth } from '../components/workflows/WorkflowHealth'
 import { WorkflowSharing } from '../components/workflows/WorkflowSharing'
 import { WorkflowPipeline } from '../components/workflows/WorkflowPipeline'
 import { TrialPanel } from '../components/workflows/TrialPanel'
@@ -164,6 +165,7 @@ export default function WorkflowPage() {
         {row.local ? (
           <div className="flex max-w-3xl flex-col gap-6">
             <WorkflowPipeline stem={stem} plugins={plugins} />
+            <WorkflowHealth workflow={row.local.name} />
             <RecentRuns workflow={row.local.name} />
           </div>
         ) : (

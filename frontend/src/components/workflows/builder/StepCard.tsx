@@ -32,6 +32,7 @@ import {
 } from '../../../utils/workflowModel'
 import type { StepFolder } from '../../../api/workflows'
 import { SettingControl, type SettingContext } from './SettingControl'
+import { SaveSentence } from './SaveSentence'
 import { TABLE_KEYS, TableEditor } from './TableEditor'
 import { StepFolderFields } from './StepFolderFields'
 import { StepSays } from './StepSays'
@@ -294,14 +295,19 @@ export function StepCard(props: Props) {
   const shown = settings.filter((s) => {
     if (hasTable && TABLE_KEYS.includes(s.key)) return false // the table editor's
     if (twoModes && modeKeys(filesMode).includes(s.key)) return false
+    // (the sentence owns these on the rows side)
+    if (twoModes && !filesMode && ['schema', 'match_on'].includes(s.key))
+      return false
     const when = s.hint.when
     if (!when) return true
     const governing = settings.find((o) => o.key === when.setting)
     const current = step.config[when.setting] ?? governing?.default
     return when.is.includes(String(current ?? ''))
   })
-  const basic = shown.filter((s) => !s.hint.advanced)
-  const advanced = shown.filter((s) => s.hint.advanced)
+  const more = (s: (typeof settings)[number]) =>
+    s.hint.advanced || (twoModes && s.key === 'if_exists')
+  const basic = shown.filter((s) => !more(s))
+  const advanced = shown.filter(more)
   const control = (s: (typeof settings)[number]) => (
     <SettingControl
       key={s.key}
@@ -497,6 +503,13 @@ export function StepCard(props: Props) {
                 }}
               />
             )}
+            {twoModes && !filesMode && (
+              <SaveSentence
+                config={step.config}
+                schemas={ctx.schemas}
+                onChange={setSome}
+              />
+            )}
             {basic.map(control)}
             {hasTable && (
               <TableEditor
@@ -511,22 +524,22 @@ export function StepCard(props: Props) {
                 onChange={setSome}
               />
             )}
-            {advanced.length > 0 && (
-              <Disclosure summary="More settings">
-                <div className="space-y-3 p-3">{advanced.map(control)}</div>
-              </Disclosure>
-            )}
           </>
         )}
 
-        <ConditionEditor
-          step={step}
-          index={index}
-          steps={steps}
-          inputs={inputs}
-          plugins={plugins}
-          onChange={onChange}
-        />
+        <Disclosure summary="More">
+          <div className="space-y-3 p-3">
+            {advanced.map(control)}
+            <ConditionEditor
+              step={step}
+              index={index}
+              steps={steps}
+              inputs={inputs}
+              plugins={plugins}
+              onChange={onChange}
+            />
+          </div>
+        </Disclosure>
 
         {errors.length > 0 && (
           <ul className="list-disc pl-5 text-xs text-danger">

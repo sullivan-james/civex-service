@@ -8,6 +8,7 @@ import {
 import { useDebouncedValue } from '../../../hooks/useDebouncedValue'
 import { Button, Input } from '../../ui'
 import { chipStyle } from '../../../utils/stepColors'
+import { stepName } from '../../../utils/workflowFlow'
 
 const KIND = { table: 'table', files: 'files', value: 'value' } as const
 
@@ -48,7 +49,7 @@ const numberOf = (g: SourceGroup) =>
 
 const where = (g: SourceGroup) =>
   g.origin === 'step'
-    ? `Step ${g.step} · ${g.id}`
+    ? `Step ${g.step} · ${stepName(g.id ?? '')}`
     : g.origin === 'loop'
       ? (g.label ?? 'The loop')
       : 'This record'
@@ -114,7 +115,7 @@ export function SourceChooser({
     <div
       role="dialog"
       aria-label="Choose input"
-      className="space-y-3 rounded-md border border-border bg-canvas p-3"
+      className="space-y-3 rounded-md border border-border bg-canvas p-3 shadow-lg lg:fixed lg:right-6 lg:top-24 lg:z-30 lg:max-h-[70vh] lg:w-96 lg:overflow-auto"
     >
       <div className="flex items-center gap-2">
         <h3 className="flex-1 text-sm font-semibold">Choose input</h3>

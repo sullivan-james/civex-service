@@ -264,9 +264,7 @@ describe('WorkflowBuilder', () => {
       ],
     })
     expect(screen.queryByLabelText(/Text encoding/)).toBeNull()
-    expect(
-      screen.getByRole('button', { name: /More settings/ }),
-    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^More$/ })).toBeInTheDocument()
     // The default is shown by its name, not the character.
     expect(screen.getByLabelText(/Columns separated by/)).toHaveDisplayValue(
       'Commas',

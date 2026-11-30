@@ -414,6 +414,9 @@ export function WorkflowBuilder({
           onFocus={setFocus}
           base={base}
           add={readOnly ? null : addMenu}
+          content={content ?? ''}
+          scripts={scripts ?? {}}
+          schemas={schemas}
         />
         {generalErrors}
       </div>
