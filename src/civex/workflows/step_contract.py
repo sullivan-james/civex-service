@@ -52,6 +52,7 @@ from contextlib import nullcontext
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from collections.abc import Callable, Generator, Iterator
 from typing import Any, Protocol
 
 from civex.domain.exceptions import StepContractError, StepExecutionError
@@ -623,9 +624,64 @@ def _propose(
         return _propose_step(ctx, *args, offer=offer, **kw)
 
 
+@dataclass
+class _Call:
+    """What a step is waiting for: the runner's answer to this request."""
+
+    spec: Any
+    request: dict[str, Any]
+    root: Path
+    left: float
+
+
 def _propose_step(
+    ctx: Any, runner: StepRunner, *args: Any, offer: str | None = None, **kw: Any
+) -> tuple[StepChanges, list[dict[str, Any]]]:
+    """`_propose_step_gen` with its steps run by `runner`, one at a time."""
+    gen = _propose_step_gen(ctx, *args, offer=offer, **kw)
+    # (in a trial that has written nothing, no transaction is held while a
+    # remote step runs: `WorkflowContext.idle_connection`)
+    # (a step that may find records live is asking this very session, so
+    # the transaction stays open then)
+    idle = getattr(ctx, "idle_connection", None)
+
+    def run(call: _Call) -> Any:
+        with idle() if idle and offer is None else nullcontext():
+            return runner.run(call.spec, call.request, call.root, call.left)
+
+    try:
+        first = next(gen)
+    except StopIteration as done:
+        return done.value  # type: ignore[no-any-return]
+    return _drive(gen, first, run)
+
+
+def _drive(
+    gen: Generator[_Call, Any, Any],
+    first: _Call | None,
+    run: Callable[[_Call], Any],
+    answer: Callable[[], Any] | None = None,
+) -> Any:
+    """Run a `_propose_step_gen` to its end: each request it yields is answered by
+    `run(request)` (the first by `answer()` when that is given, a process
+    that already ran); a `StepExecutionError` goes back into the generator."""
+    assert answer is not None or first is not None
+    get = answer or (lambda: run(first))  # type: ignore[arg-type]
+    try:
+        while True:
+            try:
+                raw = get()
+            except StepExecutionError as e:
+                call = gen.throw(e)
+            else:
+                call = gen.send(raw)
+            get = lambda c=call: run(c)  # type: ignore[misc]  # noqa: E731
+    except StopIteration as done:
+        return done.value
+
+
+def _propose_step_gen(
     ctx: Any,
-    runner: StepRunner,
     spec: Any,
     records: list[Any],
     root: Path,
@@ -640,7 +696,11 @@ def _propose_step(
     scratch_bytes: int | None,
     offer: str | None = None,
     item: dict[str, Any] | None = None,
-) -> tuple[StepChanges, list[dict[str, Any]]]:
+) -> Generator[_Call, Any, tuple[StepChanges, list[dict[str, Any]]]]:
+    """Everything of `_propose_step` but running the step: stages the records,
+    yields a `_Call` for each request, and takes the runner's answer (or the
+    `StepExecutionError` it raised) back. So the database work is all in the
+    caller's thread and only the running can happen elsewhere."""
     from civex.domain.exceptions import StepTimeoutError
     from civex.workflows.step_context import (
         resolve_context,
@@ -717,17 +777,11 @@ def _propose_step(
             )
         t = time.perf_counter()
         failed: StepExecutionError | None = None
-        # (in a trial that has written nothing, no transaction is held while a
-        # remote step runs: `WorkflowContext.idle_connection`)
-        # (a step that may find records live is asking this very session, so
-        # the transaction stays open then)
-        idle = getattr(ctx, "idle_connection", None)
         raw: Any = {}
-        with idle() if idle and offer is None else nullcontext():
-            try:
-                raw = runner.run(spec, request, root, left)
-            except StepExecutionError as e:
-                failed = e  # may be the step's own `civex fail`, said below
+        try:
+            raw = yield _Call(spec, request, root, left)
+        except StepExecutionError as e:
+            failed = e  # may be the step's own `civex fail`, said below
         _check_scratch(root, scratch_bytes)
         # What the step said with `civex` or plain files in its out folder
         # joins what it answered (a shell step answers only its log).
@@ -848,6 +902,97 @@ def execute_step(
         return changes
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def execute_items(
+    ctx: Any,
+    runner: StepRunner,
+    spec: Any,
+    records: list[Any],
+    items: list[Any],
+    *,
+    parallel: int,
+    **kw: Any,
+) -> Iterator[tuple[int, StepChanges | Exception]]:
+    """`execute_step` once per item of a `for_each`, the steps' processes running
+    up to `parallel` at a time. Everything that touches the run's session is
+    done here, one item at a time in item order: staging an item before its
+    process starts, reading and applying its answer after; a process never gets
+    the session. Memory is bounded by `parallel` items in flight, each in its
+    own folder that is removed once its changes are applied. Yields `(index,
+    changes)`, or `(index, error)` for an item whose step failed."""
+    from collections import deque
+    from concurrent.futures import Future, ThreadPoolExecutor
+
+    from civex.workflows.run_folder import new_run_dir
+
+    count = len(items)
+    window: deque[tuple[int, Path, Any, Future[Any] | None, Any]] = deque()
+    pool = ThreadPoolExecutor(max_workers=max(1, parallel))
+    nxt = 0
+    try:
+        while nxt < count or window:
+            while nxt < count and len(window) < max(1, parallel):
+                root = new_run_dir()
+                gen = _propose_step_gen(
+                    ctx,
+                    spec,
+                    records,
+                    root,
+                    item={"value": items[nxt], "index": nxt, "count": count},
+                    **kw,
+                )
+                try:
+                    call = next(gen)
+                    future = pool.submit(
+                        runner.run, call.spec, call.request, call.root, call.left
+                    )
+                    window.append((nxt, root, gen, future, None))
+                except StopIteration as done:  # nothing to run (all skipped)
+                    window.append((nxt, root, gen, None, done.value))
+                except (StepExecutionError, StepContractError) as e:
+                    window.append((nxt, root, gen, None, e))
+                nxt += 1
+            n, root, gen, fut, ready = window.popleft()
+            outcome: StepChanges | Exception
+            try:
+                outcome = _finish_item(ctx, runner, gen, fut, ready, root, records)
+            except (StepExecutionError, StepContractError) as e:
+                outcome = e
+            finally:
+                shutil.rmtree(root, ignore_errors=True)
+            yield n, outcome
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+        for _, root, gen, _, _ in window:
+            gen.close()
+            shutil.rmtree(root, ignore_errors=True)
+
+
+def _finish_item(
+    ctx: Any,
+    runner: StepRunner,
+    gen: Any,
+    fut: Any,
+    ready: Any,
+    root: Path,
+    records: list[Any],
+) -> StepChanges:
+    """Take an item's process answer back into its staging generator (any
+    further requests of a `group_by` step run here, one by one) and apply what
+    it proposed."""
+    if isinstance(ready, Exception):
+        raise ready
+    if fut is not None:
+        ready = _drive(
+            gen,
+            None,
+            lambda c: runner.run(c.spec, c.request, c.root, c.left),
+            fut.result,
+        )
+    changes, _ = ready
+    apply_changes(ctx, changes, root / "out", records)
+    return changes  # type: ignore[no-any-return]
 
 
 def apply_changes(

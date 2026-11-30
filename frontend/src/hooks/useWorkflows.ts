@@ -383,8 +383,8 @@ export function useLastRuns(): Map<string, WorkflowJob> {
   return last
 }
 
-/** "Run this step": a Try narrowed to one step on the record changed last
- * (the earlier steps' outputs are those of the last Try), asked only when
+/** "Run this step": a Try narrowed to one step on a record (the one changed
+ * last unless one is named; the earlier steps' outputs are those of the last Try), asked only when
  * `mutate` is called. */
 export function useStepTrial(onHost: boolean) {
   return useMutation({
@@ -392,21 +392,24 @@ export function useStepTrial(onHost: boolean) {
       content,
       scripts,
       step,
+      recordIds = [],
     }: {
       content: string
       scripts: Record<string, string>
       step: string
+      /** The record to run it on; none: the one changed last. */
+      recordIds?: string[]
     }) =>
       onHost
         ? workflowsApi.tryOnHost(
             content,
-            [],
+            recordIds,
             1,
             scripts,
             undefined,
             undefined,
             step,
           )
-        : workflowsApi.tryMany(content, [], {}, 1, scripts, step),
+        : workflowsApi.tryMany(content, recordIds, {}, 1, scripts, step),
   })
 }

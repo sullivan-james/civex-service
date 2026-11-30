@@ -41,6 +41,7 @@ export function RunStepFields({
   fileFields,
   kind,
   problems,
+  failedLine,
   onChange,
 }: {
   id: string
@@ -49,6 +50,8 @@ export function RunStepFields({
   fileFields: { value: string; label: string }[]
   kind: string
   problems: Problems
+  /** The line of the commands a run failed on. */
+  failedLine?: number | null
   onChange: (run: DraftRun) => void
 }) {
   const inherited = workflowImage
@@ -60,6 +63,7 @@ export function RunStepFields({
         <CommandEditor
           value={run.command}
           invalid={!!problems[`${id}/command`]}
+          failedLine={failedLine}
           onChange={(command) => onChange({ ...run, command })}
         />
       </Field>

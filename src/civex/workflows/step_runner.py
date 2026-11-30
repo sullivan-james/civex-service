@@ -10,6 +10,7 @@ are the log and it passes when it exits 0; what it changes it says with the
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import sys
@@ -355,8 +356,10 @@ class LocalStepRunner:
             sock_dir = scratch / "k"
             sock_dir.mkdir(mode=0o700, exist_ok=True)
             sock_path = str(sock_dir / "s")
-        (run_dir / "step").write_text(spec.command, encoding="utf-8")
         words = shell_words(spec.shell)
+        (run_dir / "step").write_text(
+            with_line_trap(spec.command, words), encoding="utf-8"
+        )
         (work / request["context"].get("out", "out") / out_name).mkdir(
             parents=True, exist_ok=True
         )
@@ -434,8 +437,14 @@ class LocalStepRunner:
                 log_only=True,
             )
 
-        _, log = step_find.serve_find(request, sock_path, go) if sock_path else go()
-        return _shell_answer(log)
+        try:
+            _, log = step_find.serve_find(request, sock_path, go) if sock_path else go()
+        except StepExecutionError as e:
+            message, line = take_failing_line(str(e))
+            if line is not None:
+                e.args = (f"{message} (at line {line} of the commands)",)
+            raise
+        return _shell_answer(take_failing_line(log)[0])
 
     def _environment(self, spec: Any) -> dict[str, Any]:
         """Where `spec` runs here: its image under docker, else this machine."""
@@ -646,6 +655,26 @@ class LocalStepRunner:
             host.mkdir(parents=True, exist_ok=True)
             argv += ["--volume", f"{host}:{d}"]
         return argv
+
+
+_LINE_MARK = re.compile(r"^civex:line (\d+)$", re.M)
+
+
+def with_line_trap(command: str, words: list[str]) -> str:
+    """`command` for bash with a trap that names the line a failing command is
+    on (`civex:line N` on stderr), put on the command's own first line so the
+    numbers stay the editor's. Other shells get the commands as they are."""
+    if not words or words[0] != "bash":
+        return command
+    return f"set -E; trap 'echo \"civex:line $LINENO\" >&2' ERR; {command}"
+
+
+def take_failing_line(text: str) -> tuple[str, int | None]:
+    """`text` without the trap's lines, and the last line number it named."""
+    found = _LINE_MARK.findall(text)
+    return _LINE_MARK.sub("", text).strip("\n") if found else text, (
+        int(found[-1]) if found else None
+    )
 
 
 def shell_words(shell: str | None) -> list[str]:

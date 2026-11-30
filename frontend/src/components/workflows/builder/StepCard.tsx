@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { StepInfo, IOSpec } from '../../../api/steps'
 import {
   Badge,
@@ -366,6 +367,8 @@ export function StepCard(props: Props) {
       ? folders.find((f) => `./${f.path}` === step.uses)
       : undefined
   const plugin = plugins.find((p) => p.id === step.plugin)
+  // The line of the commands the last "Run this step" failed on.
+  const [failedLine, setFailedLine] = useState<number | null>(null)
   const settings = settingsOf(plugin)
   const missing = new Set(missingSettings(step, plugin).map((s) => s.key))
   const broken = new Set(brokenInputs(step, index, steps).map(([k]) => k))
@@ -455,7 +458,9 @@ export function StepCard(props: Props) {
               fileFields={runCtx.fileFields}
               kind={runCtx.kind}
               problems={runCtx.problems}
-              onChange={(run) =>
+              failedLine={failedLine}
+              onChange={(run) => {
+                if (run.command !== step.run?.command) setFailedLine(null)
                 onChange({
                   ...step,
                   // What the commands hand on is declared as it is typed.
@@ -472,7 +477,7 @@ export function StepCard(props: Props) {
                           ],
                         },
                 })
-              }
+              }}
             />
             <RunStepWiring step={step} earlier={earlier} onChange={onChange} />
             <RunThisStep
@@ -480,6 +485,8 @@ export function StepCard(props: Props) {
               content={content}
               scripts={scripts}
               plugins={plugins}
+              schema={ctx.schema}
+              onFailedLine={setFailedLine}
               declared={step.run.outputs}
               onDeclare={(names) =>
                 onChange({

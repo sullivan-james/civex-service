@@ -114,3 +114,49 @@ def test_a_declared_output_that_is_missing_fails_naming_it(world) -> None:  # no
         go([{"id": "a", "run": "civex output other=1", "outputs": ["total"]}])
     out, _ = go([{"id": "a", "run": "civex output total=1", "outputs": ["total"]}])
     assert out[0]["outputs"]["total"] == "1"
+
+
+def test_items_run_side_by_side_and_gather_in_item_order(world) -> None:  # noqa: F811
+    import time
+
+    go, _, ctx = world
+    ctx.config.workflows.item_parallel = 4
+    started = time.monotonic()
+    out, _ = go(
+        [
+            {"id": "make", "run": TABLE},
+            {
+                "id": "each",
+                "for_each": "make.rows",
+                "run": 'sleep 1.5\ncivex output n="$CIVEX_ITEM_NAME"',
+            },
+        ]
+    )
+    # three items of 1.5 s each: one after another would take 4.5 s or more
+    assert time.monotonic() - started < 4.0
+    assert out[1]["outputs"]["n"] == ["foo", "bar", "baz"]
+
+
+def test_one_at_a_time_when_asked(world) -> None:  # noqa: F811
+    go, _, ctx = world
+    ctx.config.workflows.item_parallel = 1
+    out, _ = go(
+        [
+            {"id": "make", "run": TABLE},
+            {
+                "id": "each",
+                "for_each": "make.rows",
+                "run": 'civex output n="$CIVEX_ITEM_NAME"',
+            },
+        ]
+    )
+    assert out[1]["outputs"]["n"] == ["foo", "bar", "baz"]
+
+
+def test_a_failing_command_names_its_line(world) -> None:  # noqa: F811
+    go, _, _ = world
+    with pytest.raises(StepExecutionError, match=r"at line 3 of the commands"):
+        go([{"id": "a", "run": "echo one\necho two\nfalse\necho four"}])
+    # the marker is not left in a log that passed
+    out, _ = go([{"id": "a", "run": "echo hi\nfalse || true"}])
+    assert "civex:line" not in "".join(out[0]["outputs"]["log"])

@@ -5,7 +5,7 @@ import logging
 import shutil
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, Callable
 
@@ -343,25 +343,20 @@ def _has_from_field(value: Any) -> bool:
     return False
 
 
-def _run_program_step(
+def _program_call(
     wf: WorkflowDef,
     step: StepDef,
     ctx: WorkflowContext,
     inputs: dict[str, Any],
     timeout: float,
-    step_outputs: dict[str, dict[str, Any]],
-    item: dict[str, Any] | None = None,
-) -> StepResult:
-    """A step that is a program (`StepDef.run`): through the `StepRunner`, over
-    the run's records (the whole batch of a batch run), its changes applied.
-    `item`: the one item of a `for_each` this run is for."""
-    from civex.workflows.step_contract import execute_step
-
+) -> tuple[Any, list[Any], dict[str, Any]]:
+    """What `execute_step` takes for the program `step`: its spec as it is run
+    (the workflow's `image` for a step that names none, its `env` first and the
+    step's own over it), the run's records (the whole batch of a batch run), and
+    the rest of its arguments."""
     records = ctx.batch or ([ctx.record] if ctx.record is not None else [])
     spec = step.run
     assert spec is not None
-    # The workflow's `image` for a step that names none, its `env` first and the
-    # step's own over it: the step spec the runner receives carries both.
     spec = effective_run(wf, spec)
     if ctx.batch and _has_from_field(spec.params):
         # `{from_field: x}` is one record's field; a batch has many.
@@ -369,25 +364,28 @@ def _run_program_step(
             f"step '{step.id}': `from_field` in params needs one record, and this "
             f"run holds {len(ctx.batch)}. Use `context:` or read the field in the step."
         )
-    changes = execute_step(
-        ctx,
-        runner_for(ctx),
+    return (
         spec,
         records,
-        workflow=wf.name,
-        step=step.id,
-        params=resolve_from_fields(spec.params, ctx),
-        inputs=inputs,
-        network=wf.needs.network,
-        resources=wf.needs.resources.model_dump(exclude_none=True),
-        timeout=timeout,
-        scratch_bytes=(
-            size_bytes(wf.needs.resources.scratch)
-            if wf.needs.resources.scratch
-            else None
+        dict(
+            workflow=wf.name,
+            step=step.id,
+            params=resolve_from_fields(spec.params, ctx),
+            inputs=inputs,
+            network=wf.needs.network,
+            resources=wf.needs.resources.model_dump(exclude_none=True),
+            timeout=timeout,
+            scratch_bytes=(
+                size_bytes(wf.needs.resources.scratch)
+                if wf.needs.resources.scratch
+                else None
+            ),
         ),
-        item=item,
     )
+
+
+def _program_result(step: StepDef, changes: Any) -> StepResult:
+    """What a program step's `changes` come to for the steps after it."""
     undelivered = _undelivered(step, changes)
     if undelivered:
         raise StepExecutionError(undelivered, kind="output_missing")
@@ -406,6 +404,70 @@ def _run_program_step(
         },
         logs=changes.log,
     )
+
+
+def _run_program_step(
+    wf: WorkflowDef,
+    step: StepDef,
+    ctx: WorkflowContext,
+    inputs: dict[str, Any],
+    timeout: float,
+    step_outputs: dict[str, dict[str, Any]],
+) -> StepResult:
+    """A step that is a program (`StepDef.run`): through the `StepRunner`, over
+    the run's records, its changes applied."""
+    from civex.workflows.step_contract import execute_step
+
+    spec, records, kw = _program_call(wf, step, ctx, inputs, timeout)
+    return _program_result(
+        step, execute_step(ctx, runner_for(ctx), spec, records, item=None, **kw)
+    )
+
+
+def _item_outcomes(
+    wf: WorkflowDef,
+    step: StepDef,
+    ctx: WorkflowContext,
+    inputs: dict[str, Any],
+    timeout: float,
+    items: list[Any],
+) -> Iterator[tuple[int, StepResult | Exception]]:
+    """`_run_program_step` for each item, in item order: with the processes
+    running side by side (up to `workflows.item_parallel`) when the runner can
+    be given several at once and the step needs no live lookups on the run's
+    session, else one at a time. A step that failed is the error, not raised."""
+    from civex.workflows import step_find
+    from civex.workflows.step_contract import execute_items, execute_step
+
+    spec, records, kw = _program_call(wf, step, ctx, inputs, timeout)
+    runner = runner_for(ctx)
+    parallel = min(len(items), ctx._app_ctx.config.workflows.item_parallel)
+    if parallel > 1 and not step_find.find_allowed(ctx):
+        for n, got in execute_items(
+            ctx, runner, spec, records, items, parallel=parallel, **kw
+        ):
+            yield n, (got if isinstance(got, Exception) else _result_of(step, got))
+        return
+    for n, value in enumerate(items):
+        try:
+            changes = execute_step(
+                ctx,
+                runner,
+                spec,
+                records,
+                item={"value": value, "index": n, "count": len(items)},
+                **kw,
+            )
+            yield n, _program_result(step, changes)
+        except (StepExecutionError, StepContractError) as e:
+            yield n, e
+
+
+def _result_of(step: StepDef, changes: Any) -> StepResult | Exception:
+    try:
+        return _program_result(step, changes)
+    except (StepExecutionError, StepContractError) as e:
+        return e
 
 
 def _undelivered(step: StepDef, changes: Any) -> str | None:
@@ -454,26 +516,17 @@ def _run_for_each(
     warnings: list[dict[str, Any]] = []
     failed = 0
     last: Exception | None = None
-    for n, value in enumerate(items):
-        try:
-            got = _run_program_step(
-                wf,
-                step,
-                ctx,
-                inputs,
-                timeout,
-                step_outputs,
-                item={"value": value, "index": n, "count": len(items)},
-            ).outputs
-        except (StepExecutionError, StepContractError) as e:
+    for n, outcome in _item_outcomes(wf, step, ctx, inputs, timeout, items):
+        if isinstance(outcome, Exception):
             failed += 1
-            last = e
+            last = outcome
             warnings.append(
-                {"level": "fail", "message": f"item {n + 1} of {len(items)}: {e}"}
+                {"level": "fail", "message": f"item {n + 1} of {len(items)}: {outcome}"}
             )
             for k in gathered:
                 gathered[k].append(None)
             continue
+        got = outcome.outputs
         for k, v in got.items():
             if k in ("log", "warnings", "resolved"):
                 continue

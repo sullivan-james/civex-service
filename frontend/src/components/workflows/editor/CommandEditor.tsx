@@ -1,4 +1,5 @@
-import CodeMirror from '@uiw/react-codemirror'
+import CodeMirror, { EditorView } from '@uiw/react-codemirror'
+import { Decoration } from '@codemirror/view'
 import { StreamLanguage, type StringStream } from '@codemirror/language'
 import { useTheme } from '../../../hooks/useTheme'
 
@@ -55,17 +56,34 @@ const shell = StreamLanguage.define<{ quote: string | null }>({
   },
 })
 
+const failedTheme = EditorView.baseTheme({
+  '.cm-failed-line': { backgroundColor: 'rgba(220, 38, 38, 0.18)' },
+})
+
+/** The line a run failed on, marked. */
+const failedAt = (line: number) =>
+  EditorView.decorations.of((view) =>
+    Decoration.set([
+      Decoration.line({ class: 'cm-failed-line' }).range(
+        view.state.doc.line(Math.min(line, view.state.doc.lines)).from,
+      ),
+    ]),
+  )
+
 /** Where commands are written: monospace, with line numbers and colour for
  * shell. `error` is a 1-based line to mark. */
 export function CommandEditor({
   value,
   onChange,
   invalid,
+  failedLine,
   label = 'Commands',
 }: {
   value: string
   onChange: (value: string) => void
   invalid?: boolean
+  /** A line (from 1) the last run failed on. */
+  failedLine?: number | null
   label?: string
 }) {
   const { resolved } = useTheme()
@@ -78,7 +96,11 @@ export function CommandEditor({
         value={value}
         theme={resolved}
         onChange={onChange}
-        extensions={[shell]}
+        extensions={[
+          shell,
+          failedTheme,
+          ...(failedLine ? [failedAt(failedLine)] : []),
+        ]}
         placeholder="python script.py"
         minHeight="4.5rem"
         maxHeight="20rem"

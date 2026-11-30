@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { Button } from '../../ui'
+import { MultiRecordSearchPicker } from '../../records/RecordSearchPicker'
 import { useFeatures } from '../../../hooks/useFeatures'
 import { useStepTrial } from '../../../hooks/useWorkflows'
 import { triesOnHost } from '../../../utils/features'
@@ -25,6 +27,14 @@ export function gaveOf(result: TrialResult, step: string) {
   )
 }
 
+/** The line of the commands a failed run names (`at line 3 of the commands`). */
+export function failedLine(
+  result: TrialResult | null | undefined,
+): number | null {
+  const m = /at line (\d+) of the commands/.exec(result?.error?.message ?? '')
+  return m ? Number(m[1]) : null
+}
+
 const short = (v: unknown) => {
   const t = typeof v === 'string' ? v : JSON.stringify(v)
   return t.length > 80 ? `${t.slice(0, 80)}…` : t
@@ -39,8 +49,14 @@ export function RunThisStep({
   plugins,
   declared,
   onDeclare,
+  schema,
+  onFailedLine,
 }: {
   step: string
+  /** The kind of record it runs on, for choosing a record. */
+  schema: string
+  /** The line of the commands that failed, or null. */
+  onFailedLine: (line: number | null) => void
   content: string
   scripts: Record<string, string>
   plugins: StepInfo[]
@@ -50,6 +66,7 @@ export function RunThisStep({
 }) {
   const onHost = triesOnHost(useFeatures())
   const trial = useStepTrial(onHost)
+  const [record, setRecord] = useState<string[] | null>(null)
   const one = trial.data?.trials[0]
   const result = one?.result ?? null
   const gave = result ? gaveOf(result, step) : []
@@ -59,10 +76,36 @@ export function RunThisStep({
       <Button
         size="sm"
         disabled={trial.isPending}
-        onClick={() => trial.mutate({ content, scripts, step })}
+        onClick={() =>
+          trial.mutate(
+            { content, scripts, step, recordIds: record ?? [] },
+            {
+              onSuccess: (data) =>
+                onFailedLine(failedLine(data.trials[0]?.result)),
+            },
+          )
+        }
       >
         {trial.isPending ? 'Running…' : 'Run this step'}
       </Button>
+      {schema &&
+        (record === null ? (
+          <Button size="sm" variant="ghost" onClick={() => setRecord([])}>
+            Another record…
+          </Button>
+        ) : (
+          <div className="space-y-1">
+            <MultiRecordSearchPicker
+              schemaName={schema}
+              value={record}
+              onChange={(ids) => setRecord(ids.slice(-1))}
+              placeholder="Search records"
+            />
+            <Button size="sm" variant="ghost" onClick={() => setRecord(null)}>
+              Use the latest instead
+            </Button>
+          </div>
+        ))}
       {trial.error && (
         <p className="text-sm text-danger">{trial.error.message}</p>
       )}
