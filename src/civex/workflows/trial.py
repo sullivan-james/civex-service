@@ -172,7 +172,12 @@ def try_workflow(
 
     key = (wf.name, str(record.id))
     fps = trial_cache.fingerprints(wf, record, scripts)
-    kept = trial_cache.seed(key, wf, fps, only_step) if only_step is not None else {}
+    store = getattr(ctx.project, "trial_cache_dir", None)
+    kept = (
+        trial_cache.seed(key, wf, fps, only_step, store)
+        if only_step is not None
+        else {}
+    )
     steps: list[dict[str, Any]] = []
     error: dict[str, Any] | None = None
     after: dict[str, RecordDTO | None] = {}
@@ -215,7 +220,9 @@ def try_workflow(
                     e
                 )
                 error = envelope.to_dict()
-            trial_cache.remember(key, fps, wf, steps, keep=only_step is not None)
+            trial_cache.remember(
+                key, fps, wf, steps, keep=only_step is not None, store=store
+            )
             touched_all = [a["record_id"] for a in wf_ctx.affected_records]
             # The tried record first, then the order they were touched in.
             touched_all.sort(key=lambda rid: rid != str(record.id))

@@ -17,6 +17,7 @@ STORE_ADMIN = "store_admin"
 LOCAL_WORKFLOWS = "local_workflows"
 WORKFLOW_LIBRARY = "workflow_library"
 TERMINAL = "terminal"
+HOSTED_TERMINAL = "hosted_terminal"
 DB_ADMIN = "db_admin"
 UPDATES = "updates"
 LOGS = "logs"
@@ -50,6 +51,8 @@ FEATURES: dict[str, str] = {
     WORKFLOW_LIBRARY: "writing workflows and their scripts in the project's library "
     "(a host with no project folder)",
     TERMINAL: "a terminal on this machine",
+    HOSTED_TERMINAL: "a terminal in a commands step, in the sandbox the host runs it in "
+    "(the host serves `/terminal/step` itself, staged by `workflows.terminal.stage`)",
     DB_ADMIN: "the project's database: moving it, migrating it, Docker",
     UPDATES: "updating civex on this machine",
     LOGS: "the logs civex keeps on this machine",
