@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
+from civex.workflows.failure_place import failed_at
 from civex.workflows.step_environment import bounded as bounded_environment
 from civex.workflows.hosted_runs import (
     MAX_STEP_LOG_LINES,
@@ -2642,6 +2643,12 @@ class WorkflowRunResponse(BaseModel):
         description="Where the host that made the run shows it; null for a run "
         "made here.",
     )
+    failed_at: dict[str, Any] | None = Field(
+        default=None,
+        description="For a failed run: `step_id` of the first step that failed and "
+        "the `file` and `line` its error names (the last place), each null when "
+        "not known. The run page links to it.",
+    )
     step: str | None = Field(
         default=None, description="The step a running run is on, when known."
     )
@@ -2799,6 +2806,9 @@ class WorkflowRunResponse(BaseModel):
             if detail
             else None,
             log=dto.log if detail else None,
+            failed_at=failed_at(dto.error, dto.log, steps)
+            if detail and dto.status == "failed"
+            else None,
         )
 
 

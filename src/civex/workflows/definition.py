@@ -543,6 +543,9 @@ class WorkflowInput(BaseModel):
     type: str  # "files" | "value"
     label: str | None = None
     description: str | None = None
+    # A `value` input nobody gave takes this (a threshold the workflow is set up
+    # with, changed per run); a step reads it as `inputs: {x: __input__.name}`.
+    default: Any = None
 
 
 class Resources(BaseModel):

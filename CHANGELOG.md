@@ -8,6 +8,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Settings a workflow asks for have defaults.** A `value` input in `inputs:` can carry a
+  `default:`; a run that is not given it uses the default, and a step reads it as
+  `inputs: {threshold: __input__.threshold}` (`$CIVEX_IN_THRESHOLD`). A threshold is changed
+  per run without editing the workflow.
+- **A failed run says where it stopped.** The run's detail (`GET /runs/{id}`) carries
+  `failed_at: {step_id, file, line}`: the first step that failed and the last file and line its
+  error or log names (a Python traceback, a compiler's `main.c:12`, a stack frame).
 - **Undo a workflow run.** `GET /runs/{id}/undo` shows what undoing a run would do (changes
   put back, fields, records, those that met a later edit) and `POST /runs/{id}/undo` does it, as
   one new event in history that can itself be undone. It is the bulk-edit undo applied to the

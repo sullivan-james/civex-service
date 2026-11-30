@@ -465,6 +465,23 @@ def _item_outcomes(
             yield n, e
 
 
+def _with_input_defaults(
+    wf: WorkflowDef, given: dict[str, dict[str, Any]] | None
+) -> dict[str, dict[str, Any]] | None:
+    """The run's inputs with each declared `value` input nobody gave set to its
+    `default`, so a workflow asks only for what differs from its set-up."""
+    defaults = {
+        name: spec.default
+        for name, spec in (wf.inputs or {}).items()
+        if spec.type == "value" and spec.default is not None
+    }
+    if not defaults:
+        return given
+    have = dict((given or {}).get("__input__") or {})
+    merged = {**defaults, **{k: v for k, v in have.items() if v is not None}}
+    return {**(given or {}), "__input__": merged}
+
+
 def _with_skip_warning(outputs: dict[str, Any]) -> dict[str, Any]:
     """A step that skipped rows is never a silent success: its outputs gain a
     warning naming how many and the first reasons ("11 rows not saved: ...")."""
@@ -902,6 +919,7 @@ def _run(
     only_step: str | None = None,
 ) -> list[dict[str, Any]]:
     _validate_contracts(wf, plugins)
+    initial_outputs = _with_input_defaults(wf, initial_outputs)
     virtual_ids = {*(initial_outputs or {}), "__record__"}
     order = topological_sort(wf.steps, virtual_ids=virtual_ids)
     dependency_graph = _build_dependency_graph(wf.steps, virtual_ids=virtual_ids)
