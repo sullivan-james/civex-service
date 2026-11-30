@@ -316,9 +316,44 @@ export const workflowsApi = {
   /** The files of a workflow's own folder (`steps/<stem>/`), which each of
    * its steps runs beside; paths as `getScript` takes them. */
   files: (stem: string) =>
-    api.get<{ folder: string; files: string[] }>(
-      `/workflows/${encodeURIComponent(stem)}/files`,
-    ),
+    api.get<{
+      folder: string
+      files: string[]
+      /** Files that are not editable text (a JAR, a model). */
+      binaries: { path: string; size: number; version: number | null }[]
+    }>(`/workflows/${encodeURIComponent(stem)}/files`),
+  /** Save a file of a workflow's folder from the file itself (streamed): text or
+   * not is decided by what it holds. Over a limit the answer says it in MB. */
+  uploadFile: async (path: string, file: Blob) => {
+    const res = await hostFetch(
+      apiUrl(
+        `/workflows/files/${path.split('/').map(encodeURIComponent).join('/')}`,
+      ),
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file,
+      },
+    )
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new ApiError(body.detail, res.status, body)
+    return body as {
+      path: string
+      binary: boolean
+      size: number
+      version: number | null
+    }
+  },
+  /** The bytes of a file of the workflow's folder, to save. */
+  downloadFile: async (path: string) => {
+    const res = await hostFetch(
+      apiUrl(
+        `/workflows/files/${path.split('/').map(encodeURIComponent).join('/')}`,
+      ),
+    )
+    if (!res.ok) throw new ApiError('Could not download the file', res.status)
+    return res.blob()
+  },
   saveScript: (path: string, content: string) =>
     api.put<{ path: string; content: string }>(
       `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,

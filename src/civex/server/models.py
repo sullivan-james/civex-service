@@ -2188,14 +2188,35 @@ class StepFolderResponse(BaseModel):
     )
 
 
+class WorkflowBinaryFile(BaseModel):
+    path: str = Field(description="Under _civex.")
+    size: int
+    version: int | None = Field(None, description="On a host: the library version.")
+
+
+class WorkflowFileSaved(BaseModel):
+    path: str
+    binary: bool = Field(
+        description="Not editable text (decided by what the file holds): it can be "
+        "downloaded, replaced or deleted, not edited."
+    )
+    size: int
+    version: int | None = None
+
+
 class WorkflowFilesResponse(BaseModel):
     folder: str = Field(
         description="The workflow's own folder under _civex (`steps/<name>/`): "
         "its files are checked out into each step's working directory."
     )
     files: list[str] = Field(
-        description="Paths under _civex of the files in it, as `/scripts/{path}` "
-        "reads and saves them."
+        description="Paths under _civex of the editable text files in it, as "
+        "`/scripts/{path}` reads and saves them."
+    )
+    binaries: list[WorkflowBinaryFile] = Field(
+        default_factory=list,
+        description="Files in it that are not editable text (a JAR, a model: decided "
+        "by what a file holds): `/files/{path}` downloads, replaces and deletes them.",
     )
 
 

@@ -952,6 +952,8 @@ def build_context(
         author=lambda: project.actor,
     )
 
+    library_svc.files = file_svc  # where a file that is not text keeps its bytes
+    workflow_svc._config_workflows = config.workflows
     if in_library:
         workflow_svc.library = library_svc  # type: ignore[attr-defined]
 

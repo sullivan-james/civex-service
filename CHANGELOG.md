@@ -8,6 +8,16 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Files that are not text in a workflow's folder.** A JAR, a model or any other file can
+  sit next to the scripts, uploaded in the Files panel (`PUT /workflows/files/{path}`,
+  streamed) and seen by every step at its path. Text or not is decided by what a file holds,
+  never its name: text stays editable, the rest can be downloaded, replaced or deleted. On a
+  machine it is a plain file in the folder; on a host the bytes are in the object store by
+  hash, the library version holds only path, hash and size, and the bytes are freed once no
+  version names them. They travel with the workflow (publish and install). A file may be up
+  to 100 MB and a workflow's together 500 MB (`[workflows] max_file_mb`, `max_files_mb`);
+  over a limit the answer is 413 and says the limit in MB.
+
 - **A terminal in a commands step, and a few one-liners.** A step can open a
   shell in its own environment with its `$CIVEX_IN` as the last Try left it
   (local only, `/terminal/step`). The file-name pattern shows which record each

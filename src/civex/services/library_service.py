@@ -27,9 +27,11 @@ never installed.
 
 from __future__ import annotations
 
+import hashlib
+import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import yaml
 
@@ -49,6 +51,7 @@ from civex.domain.library import (
     InstallStep,
     LibraryItemDTO,
     PublishResult,
+    binary_name_problem,
     content_problem,
     here_status,
     local_version,
@@ -58,6 +61,7 @@ from civex.domain.library import (
 )
 from civex.domain.sync import Principal, SyncError, SyncTransport
 from civex.repositories.protocols import LibraryRepository, SyncRepository
+from civex.services.workflow_files import Limits, open_upload, whole
 from civex.services.workflow_service import WorkflowService
 from civex.workflows.contract_validation import (
     custom_code_refusal,
@@ -79,6 +83,8 @@ class _Library(Protocol):
         self, kind: str, name: str, version: int | None = None
     ) -> LibraryItemDTO: ...
     def publish(self, items: list[LibraryItemDTO]) -> PublishResult: ...
+    def put_blob(self, path: Path, sha256: str, size: int) -> None: ...
+    def open_blob(self, sha256: str) -> Any: ...
     def withdraw(
         self, kind: str, name: str, version: int | None, force: bool
     ) -> None: ...
@@ -101,6 +107,19 @@ def parse_workflow(name: str, content: str) -> WorkflowDef:
         raise ValidationError(f"{name}.yaml is not a workflow: {e}")
 
 
+_MB = 1024 * 1024
+
+
+def _hash_file(path: Path) -> str:
+    """The SHA-256 of a file, read a megabyte at a time."""
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        while block := f.read(_MB):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+_SHA = re.compile(r"^[0-9a-f]{64}$")
 KEEP_EDITED = 50  # versions of one item an editor's saves leave in the library
 
 
@@ -120,6 +139,9 @@ class LibraryService:
         self._workflows = workflow_svc
         self._transport = transport
         self._author = author
+        #: The project's `FileService`, set by the context: where the bytes of a file
+        #: that is not text are kept (by hash). None: this library takes text only.
+        self.files: Any = None
 
     # ==================================================================
     # The authority's side
@@ -159,7 +181,7 @@ class LibraryService:
         keys = [(i.kind, i.name) for i in items]
         if len(set(keys)) != len(keys):
             raise ValidationError("The same file is in the publish twice")
-        read = [self._read(i) for i in items]
+        read = [self._read_item(i, items) for i in items]
         workflows = [i for i in read if i.kind == WORKFLOW]
         scripts = [i for i in read if i.kind == SCRIPT]
 
@@ -189,7 +211,7 @@ class LibraryService:
             # The versions of its own folder's files (its workspace) it was
             # published with, so what runs is what was saved together with it
             # (`script:<path>`).
-            for path in self.workflow_file_names(wf.name):
+            for path in self.workflow_all_file_names(wf.name):
                 version = script_versions.get(path)
                 if version is None:
                     newest = self._repo.get(SCRIPT, path)
@@ -234,6 +256,131 @@ class LibraryService:
     def _device_may_publish(self, who: Principal) -> bool:
         device = self._sync.get_device(who.token_id)
         return bool(device and not device.revoked_at and device.may_publish)
+
+    def _read_item(
+        self, item: LibraryItemDTO, batch: list[LibraryItemDTO]
+    ) -> LibraryItemDTO:
+        return self._read_binary(item, batch) if item.binary else self._read(item)
+
+    def _binary_total(
+        self, workflow_prefix: str, except_name: str | None = None
+    ) -> int:
+        """Bytes of the files of that workflow's folder that are not text, as the
+        library holds them now (newest version of each)."""
+        return sum(
+            i.size
+            for i in self._repo.latest()
+            if i.kind == SCRIPT
+            and i.binary
+            and i.name.startswith(workflow_prefix)
+            and i.name != except_name
+        )
+
+    def limits(self, path: str) -> Limits:
+        """What an upload to `path` may be: `[workflows] max_file_mb` for one file,
+        `max_files_mb` for the workflow's together (less its other files)."""
+        wf = self._config.workflows
+        folder = "/".join(path.split("/")[:2]) + "/"
+        return Limits(
+            file=wf.max_file_mb * _MB,
+            room=max(0, wf.max_files_mb * _MB - self._binary_total(folder, path)),
+            total=wf.max_files_mb * _MB,
+        )
+
+    def _read_binary(
+        self, item: LibraryItemDTO, batch: list[LibraryItemDTO]
+    ) -> LibraryItemDTO:
+        """A file that is not text, as the authority keeps it: its path, hash and size,
+        with the bytes already in the object store (put there first, by hash)."""
+        problem = (
+            binary_name_problem(item.name)
+            if item.kind == SCRIPT
+            else ("Only a file of a workflow's folder can be binary")
+        )
+        if problem is None and not _SHA.match(item.sha256 or ""):
+            problem = f"{item.name} came without a hash"
+        if problem is None:
+            problem = self.limits(item.name).problem(item.size)
+        if problem is None and self.files is None:
+            problem = "This library does not take files that are not text"
+        if problem is None and not self.files.exists(item.sha256):
+            problem = f"{item.name}'s bytes have not been uploaded yet"
+        if problem is None and (self.files.size_of(item.sha256) or 0) != item.size:
+            problem = f"{item.name} arrived damaged (its size doesn't match)"
+        if problem:
+            raise ValidationError(problem)
+        return LibraryItemDTO.of_binary(item.name, item.sha256, item.size)
+
+    async def put_file(
+        self,
+        path: str,
+        chunks: Any,
+        declared: int | None = None,
+        base_version: int | None = None,
+    ) -> LibraryItemDTO:
+        """Save a file in a workflow's folder from a stream of chunks: editable text (a
+        script, by its name and size) or, by what it holds, a file that is not text, whose
+        bytes go in the object store by hash and are never held whole. The library
+        item holds path, hash and size."""
+        problem = binary_name_problem(path)
+        if problem:
+            raise ValidationError(problem)
+        limits = self.limits(path)
+        opened = await open_upload(chunks, limits, declared)
+        text_name = name_problem(SCRIPT, path) is None
+        if opened.rest is None and not opened.binary and text_name:
+            text = opened.head.decode("utf-8")
+            self._workflows.write_script(path, text, base_version)  # type: ignore[attr-defined]
+            return self.item(SCRIPT, path)
+        if self.files is None:
+            raise ValidationError("This library does not take files that are not text")
+        self._expect_version(path, base_version)
+        ref = await self.files.store_for_library(
+            whole(opened, limits, declared), path.rsplit("/", 1)[-1], size_hint=declared
+        )
+        if opened.seen[0] != ref.size:
+            raise ValidationError(f"{path} arrived damaged (its size doesn't match)")
+        saved = self.accept(
+            None, [LibraryItemDTO.of_binary(path, ref.sha256, ref.size)], latest=True
+        )
+        return saved.items[0]
+
+    def _expect_version(self, path: str, base_version: int | None) -> None:
+        if base_version is None:
+            return
+        newest = self._repo.get(SCRIPT, path)
+        have = newest.version if newest else 0
+        if have != base_version:
+            from civex.domain.exceptions import StaleVersionError
+
+            raise StaleVersionError(
+                f"'{path}' was saved again (version {have}) since you opened it "
+                f"(version {base_version}). Reload it, then make your change again."
+            )
+
+    def file_version(self, path: str) -> int | None:
+        """The newest version of any file of a workflow's folder (text or not)."""
+        found = self._repo.get(SCRIPT, path)
+        return found.version if found else None
+
+    def workflow_binaries(self, workflow: str) -> dict[str, dict[str, Any]]:
+        """`{path under _civex: {size, sha256, version}}` of the workflow's files that
+        are not text, the newest of each: what a host's runner fetches by hash."""
+        prefix = workflow_folder(workflow)
+        return {
+            i.name: {"size": i.size, "sha256": i.sha256, "version": i.version}
+            for i in self._repo.latest()
+            if i.kind == SCRIPT and i.binary and i.name.startswith(prefix)
+        }
+
+    def open_file(self, path: str) -> tuple[LibraryItemDTO, Any]:
+        """A file of a workflow's folder with an iterator of its bytes (the store's
+        own chunks for one that is not text; never the whole file in memory)."""
+        found = self.item(SCRIPT, path)
+        if found.binary:
+            assert self.files is not None
+            return found, self.files.stream(found.sha256)
+        return found, iter([(found.content or "").encode("utf-8")])
 
     def _read(self, item: LibraryItemDTO) -> LibraryItemDTO:
         """An item as the authority keeps it: checked, its details worked out
@@ -311,7 +458,15 @@ class LibraryService:
         content = strip_enabled_text(content)
         items = [LibraryItemDTO.of(WORKFLOW, name, content)]
         items += self._local_workflow_files(name, items)
-        return self._library().publish(items)
+        library = self._library()
+        for item in items:
+            if (
+                item.binary
+            ):  # the bytes first, by hash (the authority checks they are there)
+                library.put_blob(
+                    self._config.civex_dir / item.name, item.sha256, item.size
+                )
+        return library.publish(items)
 
     def _local_workflow_files(
         self, name: str, taken: list[LibraryItemDTO]
@@ -335,6 +490,19 @@ class LibraryService:
                 )
             if path not in have:
                 items.append(LibraryItemDTO.of(SCRIPT, path, text))
+        from civex.workflows.workspace import read_folder_binaries
+
+        for path, info in read_folder_binaries(self._config.civex_dir, name).items():
+            problem = binary_name_problem(path)
+            if problem:
+                raise ValidationError(
+                    f"The workflow's file '{path}' can't be published: {problem}"
+                )
+            items.append(
+                LibraryItemDTO.of_binary(
+                    path, _hash_file(Path(info["source"])), info["size"]
+                )
+            )
         return items
 
     def script_text(
@@ -351,10 +519,21 @@ class LibraryService:
         found = (self._repo.get(SCRIPT, path, pinned) if pinned else None) or (
             self._repo.get(SCRIPT, path)
         )
+        if found is not None and found.binary:
+            return None  # not text: it has no text to show
         return (found.content or "", found.version) if found else None
 
     def workflow_file_names(self, workflow: str) -> list[str]:
         """The library paths of the workflow's own files (its folder)."""
+        prefix = workflow_folder(workflow)
+        return sorted(
+            i.name
+            for i in self._repo.latest()
+            if i.kind == SCRIPT and i.name.startswith(prefix) and not i.binary
+        )
+
+    def workflow_all_file_names(self, workflow: str) -> list[str]:
+        """The library paths of the workflow's own files of every kind (its folder)."""
         prefix = workflow_folder(workflow)
         return sorted(
             i.name
@@ -450,8 +629,8 @@ class LibraryService:
         except Exception:  # noqa: BLE001 - nothing to install is not a failure
             folder = []
         for path in folder:
-            if name_problem(SCRIPT, path):
-                continue  # the one rule for a script's path: not a place to write
+            if binary_name_problem(path):
+                continue  # the one rule for a file's path: not a place to write
             try:
                 found = self._library().item(
                     SCRIPT, path, (pins or {}).get(f"script:{path}")
@@ -466,7 +645,35 @@ class LibraryService:
             ):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(found.content or "", encoding="utf-8")
+            if found.binary:
+                self._write_blob(target, found)
+            else:
+                target.write_text(found.content or "", encoding="utf-8")
+
+    def _write_blob(self, target: Path, item: LibraryItemDTO) -> None:
+        """A file that is not text, written beside where it goes a chunk at a time, its
+        hash checked, then moved into place."""
+        import os
+        import tempfile
+
+        fd, tmp = tempfile.mkstemp(prefix=".install-", dir=target.parent)
+        digest = hashlib.sha256()
+        try:
+            with os.fdopen(fd, "wb") as out:
+                for chunk in self._library().open_blob(item.sha256):
+                    digest.update(chunk)
+                    out.write(chunk)
+            if digest.hexdigest() != item.sha256:
+                raise ValidationError(
+                    f"{item.name} arrived damaged (its hash doesn't match)"
+                )
+            os.replace(tmp, target)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
     def _check_lookups(self, name: str, content: str) -> None:
         try:
@@ -571,6 +778,15 @@ class _Own:
     def publish(self, items: list[LibraryItemDTO]) -> PublishResult:
         return self._svc.accept(None, items)
 
+    def put_blob(self, path: Path, sha256: str, size: int) -> None:
+        """The bytes of a file that is not text, into this project's own store."""
+        assert self._svc.files is not None
+        self._svc.files.store_unless_stored(path)
+
+    def open_blob(self, sha256: str) -> Any:
+        assert self._svc.files is not None
+        return self._svc.files.stream(sha256)
+
     def withdraw(self, kind: str, name: str, version: int | None, force: bool) -> None:
         self._svc.withdraw(None, kind, name, version, force)
 
@@ -614,6 +830,20 @@ class _Theirs:
     def publish(self, items: list[LibraryItemDTO]) -> PublishResult:
         sent = self._call(lambda: self._t.publish([i.to_dict() for i in items]))
         return PublishResult.from_dict(sent)
+
+    def put_blob(self, path: Path, sha256: str, size: int) -> None:
+        """The bytes of a file that is not text to the authority, by hash (skipped
+        when it has them), streamed from the file."""
+        if sha256 not in self._call(lambda: self._t.missing_files([sha256])):
+            return
+        with path.open("rb") as source:
+            self._call(lambda: self._t.upload_file(sha256, source, size))
+
+    def open_blob(self, sha256: str) -> Any:
+        return self._call(
+            lambda: self._t.file_chunks(sha256),
+            f"The library has no file {sha256[:12]}",
+        )
 
     def withdraw(self, kind: str, name: str, version: int | None, force: bool) -> None:
         self._call(

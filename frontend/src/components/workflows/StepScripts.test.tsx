@@ -13,6 +13,8 @@ vi.mock('../../api/workflows', async (original) => ({
     saveScript: vi.fn(),
     deleteScript: vi.fn(),
     files: vi.fn(),
+    uploadFile: vi.fn(),
+    downloadFile: vi.fn(),
   },
 }))
 
@@ -33,6 +35,9 @@ beforeEach(() => {
   vi.mocked(workflowsApi.files).mockResolvedValue({
     folder: 'steps/w/',
     files: ['steps/w/tools/make.py', 'steps/w/main.c'],
+    binaries: [
+      { path: 'steps/w/lib/tool.jar', size: 3 * 1024 * 1024, version: 1 },
+    ],
   })
   vi.mocked(workflowsApi.deleteScript).mockResolvedValue(undefined)
   vi.mocked(workflowsApi.saveScript).mockResolvedValue({
@@ -101,5 +106,44 @@ describe('StepScripts', () => {
       expect(workflowsApi.deleteScript).toHaveBeenCalledWith('steps/w/main.c'),
     )
     expect(onChange).toHaveBeenCalled()
+  })
+
+  it('shows a file that is not text as an item to download, replace or delete, not an editor', async () => {
+    renderIt()
+    fireEvent.click(
+      await screen.findByRole('button', { name: /lib\/tool\.jar/ }),
+    )
+    expect(
+      await screen.findByText(/is not editable text \(3\.0 MB\)/),
+    ).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Replace' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Rename' })).toBeNull()
+    expect(
+      screen.queryByLabelText(/Script steps\/w\/lib\/tool\.jar/),
+    ).toBeNull()
+  })
+
+  it('uploads a chosen file at its name in the workflow folder and says a limit in MB', async () => {
+    vi.mocked(workflowsApi.uploadFile).mockRejectedValueOnce(
+      new Error('Files in a workflow can be up to 100 MB'),
+    )
+    renderIt()
+    await screen.findByRole('button', { name: /make\.py/ })
+    const file = new File([new Uint8Array(4)], 'model.bin')
+    fireEvent.change(screen.getByLabelText('Upload a file'), {
+      target: { files: [file] },
+    })
+    await waitFor(() =>
+      expect(workflowsApi.uploadFile).toHaveBeenCalledWith(
+        'steps/w/model.bin',
+        file,
+      ),
+    )
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'Files in a workflow can be up to 100 MB',
+    )
   })
 })

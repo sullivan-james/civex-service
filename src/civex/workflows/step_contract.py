@@ -821,7 +821,8 @@ def workspace_of(ctx: Any, spec: Any) -> dict[str, Any] | None:
         return None
     from civex.workflows.workspace import manifest
 
-    return manifest(folder, files())
+    binaries = getattr(ctx, "workspace_binaries", None)
+    return manifest(folder, files(), binaries() if binaries else None)
 
 
 def _groups(

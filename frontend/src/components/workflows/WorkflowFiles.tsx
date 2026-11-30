@@ -17,6 +17,9 @@ export interface FailedPlace {
 interface Value {
   /** The workflow's own files, as the commands name them (relative to its folder). */
   files: string[]
+  /** Files that are not editable text, relative to the folder: downloaded, replaced
+   * or deleted, never edited. */
+  binaries: { path: string; size: number }[]
   /** The file a click asked to open (a new object for each ask). */
   wanted: { file: string } | null
   open: (file: string) => void
@@ -28,6 +31,7 @@ interface Value {
 
 const Ctx = createContext<Value>({
   files: [],
+  binaries: [],
   wanted: null,
   open: () => {},
   failure: null,
@@ -52,6 +56,7 @@ export function WorkflowFilesProvider({
 }) {
   const folder = workflow ? `steps/${workflow}/` : null
   const [listed, setListed] = useState<string[]>([])
+  const [bins, setBins] = useState<{ path: string; size: number }[]>([])
   const [wanted, setWanted] = useState<{ file: string } | null>(null)
   const open = (file: string) => setWanted({ file })
   const [failure, setFailure] = useState<FailedPlace | null>(null)
@@ -61,7 +66,11 @@ export function WorkflowFilesProvider({
     let live = true
     workflowsApi
       .files(workflow)
-      .then((r) => live && setListed(r.files))
+      .then((r) => {
+        if (!live) return
+        setListed(r.files)
+        setBins(r.binaries ?? [])
+      })
       .catch(() => {})
     return () => {
       live = false
@@ -74,6 +83,9 @@ export function WorkflowFilesProvider({
     ])
     return {
       files: folder ? [...all].map((p) => p.slice(folder.length)).sort() : [],
+      binaries: folder
+        ? bins.map((b) => ({ path: b.path.slice(folder.length), size: b.size }))
+        : [],
       wanted,
       open,
       failure,
@@ -81,6 +93,6 @@ export function WorkflowFilesProvider({
       refresh: () => setTick((t) => t + 1),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listed, scripts, folder, wanted, failure])
+  }, [listed, bins, scripts, folder, wanted, failure])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
