@@ -36,12 +36,12 @@ import { TABLE_KEYS, TableEditor } from './TableEditor'
 import { StepFolderFields } from './StepFolderFields'
 import { StepSays } from './StepSays'
 import { RunStepFields } from '../editor/RunStepFields'
-import { RunStepWiring, type Candidate } from '../editor/RunStepWiring'
+import { RunStepWiring } from '../editor/RunStepWiring'
+import { ComesFrom } from '../editor/ComesFrom'
 import { RunThisStep } from '../editor/RunThisStep'
 import type { Problems } from '../../../utils/workflowChecks'
 import { environmentOf } from '../../../utils/workflowEnvironments'
-import type { StepFlow as Flow } from '../../../utils/workflowFlow'
-import { StepFlow, type FlowFocus } from './StepFlow'
+import { StepNumber } from './PipelineView'
 
 /** The groups of built-in steps, in the order they are offered. */
 const CATEGORY_LABELS: Record<string, string> = {
@@ -133,16 +133,10 @@ interface Props {
   showMissing: boolean
   /** The step folders of the workflow (`step.yaml`), for `uses:` steps. */
   folders?: StepFolder[]
-  /** What the step gets and gives, and which output is being pointed at. */
-  flow?: Flow
-  flows?: Flow[]
-  focus?: FlowFocus | null
   /** The outputs of the steps before this one. */
-  earlier?: Candidate[]
   /** The YAML on screen and the scripts being edited, for "Run this step". */
   content?: string
   scripts?: Record<string, string>
-  onFocus?: (focus: FlowFocus | null) => void
   /** What a step that runs commands needs to know of its workflow. */
   runCtx?: {
     workflowImage: string
@@ -245,102 +239,6 @@ function ConditionEditor({
   )
 }
 
-const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1)
-
-/** Where an input of the step comes from. With one thing that can give it,
- * already chosen, that is said in words; a list only when there is a choice. */
-function InputSource({
-  spec,
-  step,
-  index,
-  steps,
-  inputs,
-  plugins,
-  broken,
-  showMissing,
-  onChange,
-}: {
-  spec: IOSpec
-  step: DraftStep
-  index: number
-  steps: DraftStep[]
-  inputs: DraftInput[]
-  plugins: StepInfo[]
-  broken: boolean
-  showMissing: boolean
-  onChange: (ref: string) => void
-}) {
-  const { fitting, others } = sourcesFor(spec, index, steps, inputs, plugins)
-  const current = step.inputs[spec.name] ?? ''
-  const all = [...fitting, ...others]
-  const chosen = all.find((s) => s.ref === current)
-  const label = inputLabel(spec)
-  const error = broken
-    ? 'This came from a step that is now later or gone: choose again.'
-    : showMissing && spec.required && !current
-      ? 'Choose where this comes from.'
-      : undefined
-  if (all.length === 0) {
-    return (
-      <Field label={label} info={spec.description || undefined} error={error}>
-        <p className="text-sm text-fg-muted">
-          Nothing before this step gives this. Add a step above it that does, or
-          have it ask for files when it is started.
-        </p>
-      </Field>
-    )
-  }
-  if (chosen && fitting.length === 1 && fitting[0] === chosen) {
-    return (
-      <Field label={label} info={spec.description || undefined}>
-        <p className="text-sm">
-          {chosen.ref.startsWith(`${INPUT_SOURCE}.`) ? (
-            chosen.label
-          ) : (
-            <>
-              <span className="text-fg-muted">
-                From {lowerFirst(chosen.origin)}:
-              </span>{' '}
-              {chosen.words}
-            </>
-          )}
-        </p>
-      </Field>
-    )
-  }
-  return (
-    <Field
-      label={label}
-      info={spec.description || undefined}
-      required={spec.required}
-      error={error}
-    >
-      <Select
-        size="sm"
-        value={current}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        <option value="">— where does it come from? —</option>
-        {current && !chosen && <option value={current}>{current}</option>}
-        {fitting.map((s) => (
-          <option key={s.ref} value={s.ref}>
-            {s.label}
-          </option>
-        ))}
-        {others.length > 0 && (
-          <optgroup label="Other values (may not fit)">
-            {others.map((s) => (
-              <option key={s.ref} value={s.ref}>
-                {s.label}
-              </option>
-            ))}
-          </optgroup>
-        )}
-      </Select>
-    </Field>
-  )
-}
-
 export function StepCard(props: Props) {
   const {
     step,
@@ -357,13 +255,8 @@ export function StepCard(props: Props) {
     showMissing,
     folders = [],
     runCtx,
-    flow,
-    flows,
-    focus = null,
-    earlier = [],
     content = '',
     scripts = {},
-    onFocus = () => {},
   } = props
   const usedFolder =
     step.uses !== undefined
@@ -426,7 +319,7 @@ export function StepCard(props: Props) {
       variant={errors.length ? 'danger' : 'static'}
       title={
         <span className="flex items-center gap-2">
-          <Badge variant="accent">{index + 1}</Badge>
+          <StepNumber n={index + 1} />
           {step.run !== undefined
             ? 'Run commands'
             : step.uses !== undefined
@@ -462,16 +355,25 @@ export function StepCard(props: Props) {
       }
     >
       <div className="space-y-3" data-step={step.id}>
-        {flow && (
-          <StepFlow
-            step={step.id}
-            flow={flow}
-            flows={flows ?? [flow]}
-            steps={steps}
-            focus={focus}
-            onFocus={onFocus}
-          />
-        )}
+        <ComesFrom
+          step={step}
+          index={index}
+          content={content}
+          scripts={scripts}
+          specs={
+            step.run !== undefined
+              ? undefined
+              : (plugin?.inputs ?? []).filter(
+                  (spec) =>
+                    !twoModes ||
+                    (filesMode
+                      ? spec.name === 'files'
+                      : spec.name === 'rows' ||
+                        (spec.name === 'earlier' && !!step.inputs.earlier)),
+                )
+          }
+          onChange={onChange}
+        />
         {step.run !== undefined && runCtx ? (
           <>
             <RunStepFields
@@ -493,7 +395,6 @@ export function StepCard(props: Props) {
             />
             <RunStepWiring
               step={step}
-              earlier={earlier}
               fileFields={runCtx.fileFields}
               insertRef={insertRef}
               onChange={onChange}
@@ -596,35 +497,6 @@ export function StepCard(props: Props) {
                 }}
               />
             )}
-            {(plugin?.inputs ?? [])
-              .filter(
-                (spec) =>
-                  !twoModes ||
-                  (filesMode
-                    ? spec.name === 'files'
-                    : spec.name === 'rows' ||
-                      (spec.name === 'earlier' && !!step.inputs.earlier)),
-              )
-              .map((spec) => (
-                <InputSource
-                  key={spec.name}
-                  spec={spec}
-                  step={step}
-                  index={index}
-                  steps={steps}
-                  inputs={inputs}
-                  plugins={plugins}
-                  broken={broken.has(spec.name)}
-                  showMissing={showMissing}
-                  onChange={(ref) =>
-                    onChange({
-                      ...step,
-                      inputs: { ...step.inputs, [spec.name]: ref },
-                    })
-                  }
-                />
-              ))}
-
             {basic.map(control)}
             {hasTable && (
               <TableEditor
@@ -633,6 +505,9 @@ export function StepCard(props: Props) {
                 schemas={ctx.schemas}
                 recordKind={ctx.schema}
                 parts={parts}
+                content={content}
+                scripts={scripts}
+                index={index}
                 onChange={setSome}
               />
             )}

@@ -33,7 +33,6 @@ import { StepScripts } from '../StepScripts'
 import { Link } from 'react-router'
 import { StartCard } from './StartCard'
 import { NetworkField } from '../editor/NetworkField'
-import { earlierOutputs } from '../editor/RunStepWiring'
 import { flowOf } from '../../../utils/workflowFlow'
 import type { FlowFocus } from './StepFlow'
 import { Menu } from '../../ui/Menu'
@@ -64,6 +63,8 @@ interface Props {
   onScripts?: (scripts: Record<string, string>) => void
   /** Called after the step on show is removed. */
   onLeave?: () => void
+  /** The pipeline to look at, not to change: no Add step. */
+  readOnly?: boolean
 }
 
 export type BuilderView = 'pipeline' | 'start' | 'all' | { step: number }
@@ -121,6 +122,7 @@ export function WorkflowBuilder({
   base = '',
   onScripts,
   onLeave,
+  readOnly = false,
 }: Props) {
   const { data: folders = [] } = useQuery({
     queryKey: ['workflows', stem, 'step-folders'],
@@ -268,7 +270,7 @@ export function WorkflowBuilder({
     if (step.forEach) {
       const [from, output] = step.forEach.split('.')
       const n = draft.steps.findIndex((s) => s.id === from) + 1
-      return `For each item of ${output} (from step ${n})`
+      return `For each row of ${output} · step ${n}`
     }
     return step.run !== undefined && draft.children.length > 0
       ? `For each ${draft.children.map((c) => childLabel(c.schema)).join(' and ')} of this ${kind}`
@@ -364,13 +366,8 @@ export function WorkflowBuilder({
     return (
       <StepCard
         step={step}
-        flow={flows[i]}
-        flows={flows}
-        earlier={earlierOutputs(draft.steps, flows, i, fileFields)}
         content={content}
         scripts={scripts}
-        focus={focus}
-        onFocus={setFocus}
         index={i}
         steps={draft.steps}
         inputs={draft.inputs}
@@ -416,7 +413,7 @@ export function WorkflowBuilder({
           focus={focus}
           onFocus={setFocus}
           base={base}
-          add={addMenu}
+          add={readOnly ? null : addMenu}
         />
         {generalErrors}
       </div>
@@ -442,13 +439,6 @@ export function WorkflowBuilder({
           </Link>
         </p>
       )
-    const comes = [
-      ...new Set(
-        flows[i].gets.flatMap((g) =>
-          g.from && draft.steps.some((s) => s.id === g.from) ? [g.from] : [],
-        ),
-      ),
-    ]
     const usedBy = draft.steps.flatMap((s, j) =>
       j !== i && flows[j].gets.some((g) => g.from === step.id) ? [j] : [],
     )
@@ -459,18 +449,6 @@ export function WorkflowBuilder({
     )
     return (
       <div className="flex flex-col gap-4">
-        {comes.length > 0 && (
-          <p className="text-sm text-fg-muted">
-            Comes from{' '}
-            {comes.map((id, n) => (
-              <span key={id}>
-                {n > 0 && ', '}
-                {link(draft.steps.findIndex((s) => s.id === id))}
-              </span>
-            ))}
-            .
-          </p>
-        )}
         {stepCard(i)}
         {step.run && onScripts && (
           <StepScripts

@@ -30,7 +30,7 @@ import { LibraryInstallDialog } from '../components/workflows/LibraryInstallDial
 import { PublishDialog } from '../components/workflows/PublishDialog'
 import { RecentRuns } from '../components/workflows/RecentRuns'
 import { WorkflowSharing } from '../components/workflows/WorkflowSharing'
-import { WorkflowSummary } from '../components/workflows/WorkflowSummary'
+import { WorkflowPipeline } from '../components/workflows/WorkflowPipeline'
 import { TrialPanel } from '../components/workflows/TrialPanel'
 import { Slot } from '../components/host/Slot'
 import { useFeatures } from '../hooks/useFeatures'
@@ -163,7 +163,7 @@ export default function WorkflowPage() {
       <TabPanel id="overview" value={tab}>
         {row.local ? (
           <div className="flex max-w-3xl flex-col gap-6">
-            <WorkflowSummary stem={stem} plugins={plugins} />
+            <WorkflowPipeline stem={stem} plugins={plugins} />
             <RecentRuns workflow={row.local.name} />
           </div>
         ) : (

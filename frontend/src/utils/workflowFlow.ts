@@ -26,8 +26,9 @@ export function flowOf(
     const gets: StepFlow['gets'] = []
     const gives: string[] = []
     if (step.run) {
-      const files = step.run.files.length ? step.run.files : fileFields
-      for (const f of files) gets.push({ name: f, from: null, output: null })
+      // (what it uses is in `inputs:`; here only files it is told to stage)
+      for (const f of step.run.files)
+        gets.push({ name: f, from: null, output: null })
       for (const c of childGets)
         gets.push({ name: c, from: null, output: null })
       gives.push(...step.run.outputs)

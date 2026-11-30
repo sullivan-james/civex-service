@@ -1,40 +1,12 @@
 import { useState, type MutableRefObject } from 'react'
-import { Button, Field, Input, MultiPick, Select } from '../../ui'
-import { RECORD_SOURCE, type DraftStep } from '../../../utils/workflowModel'
-import type { StepFlow } from '../../../utils/workflowFlow'
+import { Button, Disclosure, Input, Select } from '../../ui'
+import type { DraftStep } from '../../../utils/workflowModel'
 
-export interface Candidate {
-  ref: string
-  label: string
-}
-
-/** The outputs the steps before `index` give, to pick from. */
-export function earlierOutputs(
-  steps: DraftStep[],
-  flows: StepFlow[],
-  index: number,
-  /** The file fields of the record, which a step may get too. */
-  recordFiles: { value: string; label: string }[] = [],
-): Candidate[] {
-  return [
-    ...recordFiles.map((f) => ({
-      ref: `${RECORD_SOURCE}.${f.value}`,
-      label: `${f.label} (this record)`,
-    })),
-    ...steps.slice(0, index).flatMap((s, j) =>
-      flows[j].gives.map((o) => ({
-        ref: `${s.id}.${o}`,
-        label: `${o} (step ${j + 1})`,
-      })),
-    ),
-  ]
-}
-
-/** What a commands step gets from earlier steps, what it repeats over, and
- * what it gives: shown only when there is something to choose. */
+/** What a commands step gives. Results are found, not declared by hand: a run
+ * lists what was written to `$CIVEX_OUT` and keeps it as an output; here they
+ * can be renamed or removed. Ways to write each kind are behind Examples. */
 export function RunStepWiring({
   step,
-  earlier,
   fileFields,
   insertRef,
   onChange,
@@ -43,83 +15,78 @@ export function RunStepWiring({
   fileFields: { value: string; label: string }[]
   insertRef: MutableRefObject<((text: string) => void) | null>
   step: DraftStep
-  earlier: Candidate[]
   onChange: (step: DraftStep) => void
 }) {
   const run = step.run!
-  const refs = Object.values(step.inputs)
+  const set = (outputs: string[]) =>
+    onChange({ ...step, run: { ...run, outputs } })
   return (
-    <div className="space-y-3">
-      {earlier.length > 0 && (
-        <MultiPick
-          label="Gets from earlier steps"
-          options={earlier.map((c) => ({ value: c.ref, label: c.label }))}
-          value={refs}
-          onChange={(picked) =>
-            onChange({
-              ...step,
-              inputs: Object.fromEntries(
-                picked.map((r) => [r.split('.')[1], r]),
-              ),
-            })
-          }
-        />
+    <section aria-label="Results" className="space-y-2">
+      <h3 className="text-xs font-semibold uppercase text-fg-subtle">
+        Results
+      </h3>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span>Save results in</span>
+        <code className="text-xs">$CIVEX_OUT</code>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => void navigator.clipboard?.writeText('$CIVEX_OUT')}
+        >
+          Copy
+        </Button>
+      </div>
+      {run.outputs.length === 0 ? (
+        <p className="text-sm text-fg-muted">
+          Run this step to see its results
+        </p>
+      ) : (
+        run.outputs.map((name, i) => (
+          <div key={name} className="flex items-center gap-2">
+            <Input
+              size="sm"
+              aria-label="Result name"
+              className="w-40 font-mono"
+              value={name}
+              onChange={(e) =>
+                set(run.outputs.map((n, j) => (j === i ? e.target.value : n)))
+              }
+            />
+            <code className="min-w-0 flex-1 truncate text-xs text-fg-muted">
+              {`$CIVEX_OUT/${name}`}
+            </code>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => insertRef.current?.(`"$CIVEX_OUT/${name}"`)}
+            >
+              Insert
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`Remove ${name}`}
+              onClick={() => set(run.outputs.filter((_, j) => j !== i))}
+            >
+              Remove
+            </Button>
+          </div>
+        ))
       )}
-      {earlier.length > 0 && (
-        <Field label="Repeat for each item of">
-          <Select
-            size="sm"
-            value={step.forEach ?? ''}
-            onChange={(e) =>
-              onChange({ ...step, forEach: e.target.value || undefined })
+      <Disclosure summary="Examples">
+        <div className="p-3">
+          <AddGive
+            fileFields={fileFields}
+            insertRef={insertRef}
+            onName={(name) =>
+              run.outputs.includes(name)
+                ? undefined
+                : set([...run.outputs, name])
             }
-          >
-            <option value="">Run once</option>
-            {earlier.map((c) => (
-              <option key={c.ref} value={c.ref}>
-                {c.label}
-              </option>
-            ))}
-          </Select>
-        </Field>
-      )}
-      <Field
-        label="Gives"
-        info="Names later steps can read. Each is a file, a CSV or a folder of that name in $CIVEX_OUT."
-      >
-        <NamesInput
-          names={run.outputs}
-          onChange={(outputs) =>
-            onChange({ ...step, run: { ...run, outputs } })
-          }
-        />
-      </Field>
-      {run.outputs.map((name) => (
-        <div key={name} className="flex items-center gap-2">
-          <code className="min-w-0 flex-1 truncate text-xs">
-            {`$CIVEX_OUT/${name}`}
-          </code>
-          <Button
-            size="sm"
-            onClick={() => insertRef.current?.(`"$CIVEX_OUT/${name}"`)}
-          >
-            Insert
-          </Button>
+          />
         </div>
-      ))}
-      <AddGive
-        fileFields={fileFields}
-        insertRef={insertRef}
-        onName={(name) =>
-          run.outputs.includes(name)
-            ? undefined
-            : onChange({
-                ...step,
-                run: { ...run, outputs: [...run.outputs, name] },
-              })
-        }
-      />
-    </div>
+      </Disclosure>
+    </section>
   )
 }
 
@@ -214,36 +181,5 @@ function AddGive({
         </div>
       )}
     </div>
-  )
-}
-
-/** Names as typed (so a separator can be typed); the step gets the names. */
-function NamesInput({
-  names,
-  onChange,
-}: {
-  names: string[]
-  onChange: (names: string[]) => void
-}) {
-  const [text, setText] = useState(names.join(', '))
-  const [seen, setSeen] = useState(names)
-  // Names added from outside (the commands, a run) show up in the text.
-  if (names.join() !== seen.join()) {
-    setSeen(names)
-    setText(names.join(', '))
-  }
-  return (
-    <Input
-      size="sm"
-      className="font-mono"
-      value={text}
-      placeholder="rows, total"
-      onChange={(e) => {
-        setText(e.target.value)
-        const next = e.target.value.split(/[,\s]+/).filter((n) => n !== '')
-        setSeen(next)
-        onChange(next)
-      }}
-    />
   )
 }

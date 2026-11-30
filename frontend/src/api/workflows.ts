@@ -342,6 +342,26 @@ export const workflowsApi = {
         record_name: string | null
       }[]
     >('/workflows/preview-files', body),
+  /** Everything step `step` (from 0) could refer to, by where it comes from,
+   * with the last Try's previews: the one chooser's list. */
+  sources: (body: {
+    content: string
+    step: number
+    want?: string | null
+    scripts?: Record<string, string>
+  }) => api.post<SourceGroup[]>('/workflows/sources', body),
+  /** The columns of the table a step gets from the last Try, three values each. */
+  inputColumns: (body: {
+    content: string
+    step: number
+    input?: string
+    scripts?: Record<string, string>
+  }) =>
+    api.post<{
+      source: string | null
+      rows: number | null
+      columns: { heading: string; values: string[] }[] | null
+    }>('/workflows/input-columns', body),
   /** Remove a file of a workflow's own folder. */
   deleteScript: (path: string) =>
     api.delete<void>(
@@ -735,4 +755,27 @@ export const automationApi = {
   status: () => api.get<AutomationStatus>('/automation'),
   stop: () => api.post<AutomationStatus>('/automation/stop', {}),
   resume: () => api.post<AutomationStatus>('/automation/resume', {}),
+}
+
+/** One thing a step could refer to (`workflows/sources`). */
+export interface SourceEntry {
+  ref: string
+  name: string
+  kind: 'table' | 'files' | 'value' | null
+  preview: string | null
+  /** What the step sees: `$CIVEX_IN/calls.csv`. */
+  sees: string
+  used_by: number
+  available: boolean
+  /** Why it can't be chosen here ("comes later", "needs a table"). */
+  reason: string | null
+}
+
+export interface SourceGroup {
+  origin: 'record' | 'step' | 'loop'
+  label?: string
+  /** For a step: its number (from 1) and id. */
+  step?: number
+  id?: string
+  entries: SourceEntry[]
 }

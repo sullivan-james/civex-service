@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { workflowsApi } from '../../../api/workflows'
 import type { Schema } from '../../../api/schemas'
 import { filesApi } from '../../../api/files'
 import { importsApi, type ImportSheet } from '../../../api/imports'
@@ -54,8 +56,16 @@ export function TableEditor({
   schemas,
   recordKind,
   parts,
+  content,
+  scripts,
+  index,
   onChange,
 }: {
+  /** The workflow's YAML, the step number (from 0) and the scripts being
+   * edited: the columns come from what the last Try kept for this step's table. */
+  content: string
+  scripts: Record<string, string>
+  index: number
   /** What this step has to say of the table: how it is split into columns
    * (a step that reads one), which column goes in which field (one that saves). */
   parts: { split: boolean; fields: boolean }
@@ -67,7 +77,37 @@ export function TableEditor({
   recordKind: string
   onChange: (values: Record<string, unknown>) => void
 }) {
-  const [sample, setSample] = useState<ImportSheet | null>(null)
+  const [picked, setSample] = useState<ImportSheet | null>(null)
+  // The table the step gets, as the last Try left it: no sample file needed.
+  const kept = useQuery({
+    queryKey: ['workflow-input-columns', content, index, scripts],
+    queryFn: () => workflowsApi.inputColumns({ content, step: index, scripts }),
+    enabled: parts.fields && !!content,
+    retry: false,
+    staleTime: 10_000,
+  })
+  const cols = kept.data?.columns ?? null
+  const fromTry: ImportSheet | null = cols
+    ? {
+        filename: kept.data?.source ?? '',
+        sheets: [],
+        sheet: null,
+        columns: cols.map((c) => ({
+          heading: c.heading,
+          label: c.heading,
+          key: c.heading,
+          dtype: 'string',
+          blanks: 0,
+        })),
+        rows: Array.from(
+          { length: Math.max(...cols.map((c) => c.values.length), 0) },
+          (_, r) => cols.map((c) => c.values[r] ?? ''),
+        ),
+        total: kept.data?.rows ?? 0,
+        delimiters: [],
+      }
+    : null
+  const sample = picked ?? fromTry
   const [ref, setRef] = useState<FileRef | null>(null)
   const chosen =
     config.delimiters === undefined ? null : strings(config.delimiters)
@@ -156,7 +196,7 @@ export function TableEditor({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-2">
+      <div className={`space-y-2 ${fromTry ? 'hidden' : ''}`}>
         <p className="text-sm font-medium">Columns of the table</p>
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-[14rem] flex-1">

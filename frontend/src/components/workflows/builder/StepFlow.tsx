@@ -1,36 +1,23 @@
 import { useState, type ReactNode } from 'react'
 import type { StepFlow as Flow } from '../../../utils/workflowFlow'
 import type { DraftStep } from '../../../utils/workflowModel'
+import { chipStyle } from '../../../utils/stepColors'
 
 export interface FlowFocus {
   step: string
   output: string
 }
 
-/** One colour for each thing a step gives, shared by the chip that gives it and
- * every chip that gets it, so the link between them can be followed by eye. */
-const TAGS = [
-  'border-blue-500',
-  'border-emerald-500',
-  'border-amber-500',
-  'border-fuchsia-500',
-  'border-cyan-500',
-  'border-rose-500',
-]
-
-/** The colour index of each `step.output` that something uses, in the order
- * they are first used. */
-function tagsOf(flows: Flow[], steps: DraftStep[]): Map<string, number> {
-  const tags = new Map<string, number>()
+/** The `step.output` things that something uses. */
+function usedOutputs(flows: Flow[], steps: DraftStep[]): Set<string> {
+  const used = new Set<string>()
   flows.forEach((f) =>
     f.gets.forEach((g) => {
-      if (g.from && g.output && steps.some((s) => s.id === g.from)) {
-        const key = `${g.from}.${g.output}`
-        if (!tags.has(key)) tags.set(key, tags.size)
-      }
+      if (g.from && g.output && steps.some((s) => s.id === g.from))
+        used.add(`${g.from}.${g.output}`)
     }),
   )
-  return tags
+  return used
 }
 
 /** A row of chips: the first `limit`, then "+N more", which opens the rest in a
@@ -54,7 +41,7 @@ function Chips({
     : items.slice(0, limit)
   return (
     <div className="flex flex-wrap items-center gap-1">
-      <span className="w-10">{label}</span>
+      <span className="w-14">{label}</span>
       {filtering && (
         <input
           aria-label={`Filter ${label}`}
@@ -103,28 +90,28 @@ export function StepFlow({
   onFocus: (focus: FlowFocus | null) => void
 }) {
   if (flow.gets.length === 0 && flow.gives.length === 0) return null
-  const tags = tagsOf(flows, steps)
-  const tag = (from: string | null, output: string | null) => {
-    const n = from && output ? tags.get(`${from}.${output}`) : undefined
-    return n === undefined ? 'border-border' : TAGS[n % TAGS.length]
-  }
+  const used = usedOutputs(flows, steps)
   const at = (id: string) => steps.findIndex((s) => s.id === id)
+  // The colour of the step something comes from (the record: neutral).
+  const colorOf = (from: string | null) => {
+    const i = from ? at(from) : -1
+    return chipStyle(i >= 0 ? i + 1 : null)
+  }
   const own = steps.find((s) => s.id === step)
-  const used = flow.gives.filter((o) => tags.has(`${step}.${o}`))
+  const usedHere = flow.gives.filter((o) => used.has(`${step}.${o}`))
   // A commands step declared what it gives; a built-in step's many results
   // are shown only when used.
   const gives = own?.run
     ? flow.gives
-    : [...used, ...flow.gives.filter((o) => !used.includes(o))]
-  const limit = own?.run ? 8 : used.length
-  const chip = 'rounded border-2 px-1.5 py-0.5 text-xs font-mono'
-  const on = 'bg-accent-subtle text-fg'
-  const off = 'bg-canvas-subtle text-fg-muted'
+    : [...usedHere, ...flow.gives.filter((o) => !usedHere.includes(o))]
+  const limit = own?.run ? 8 : usedHere.length
+  const chip = 'rounded border px-1.5 py-0.5 text-xs'
+  const on = 'ring-2 ring-offset-1 ring-fg'
   return (
     <div className="space-y-1 text-xs text-fg-muted">
       {flow.gets.length > 0 && (
         <Chips
-          label="Gets"
+          label="Uses"
           items={flow.gets.map((g) => g.name)}
           limit={8}
           render={(n, i) => {
@@ -136,11 +123,12 @@ export function StepFlow({
             const where =
               g.from && at(g.from) >= 0
                 ? ` · step ${at(g.from) + 1}`
-                : ' · this record'
+                : ' · record'
             return (
               <span
                 key={i}
-                className={`${chip} ${tag(g.from, g.output)} ${hit ? on : off}`}
+                className={`${chip} ${hit ? on : ''}`}
+                style={colorOf(g.from)}
                 onMouseEnter={() =>
                   g.from &&
                   g.output &&
@@ -157,7 +145,7 @@ export function StepFlow({
       )}
       {gives.length > 0 && (
         <Chips
-          label="Gives"
+          label="Results"
           items={gives}
           limit={limit}
           render={(o) => {
@@ -167,13 +155,14 @@ export function StepFlow({
               <span
                 key={o}
                 tabIndex={0}
-                className={`${chip} ${tag(step, o)} ${hit ? on : off} ${tags.has(key) ? '' : 'opacity-50'}`}
+                className={`${chip} ${hit ? on : ''} ${used.has(key) ? '' : 'opacity-50'}`}
+                style={chipStyle(at(step) + 1)}
                 onMouseEnter={() => onFocus({ step, output: o })}
                 onMouseLeave={() => onFocus(null)}
                 onFocus={() => onFocus({ step, output: o })}
                 onBlur={() => onFocus(null)}
               >
-                {o}
+                {at(step) + 1} · {o}
               </span>
             )
           }}

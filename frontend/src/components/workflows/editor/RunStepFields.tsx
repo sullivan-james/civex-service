@@ -1,5 +1,5 @@
 import { useState, type MutableRefObject } from 'react'
-import { Field, MultiPick, Textarea, type TextareaProps } from '../../ui'
+import { Field, Textarea, type TextareaProps } from '../../ui'
 import { CommandEditor } from './CommandEditor'
 import type { DraftRun } from '../../../utils/workflowModel'
 import { environmentOf } from '../../../utils/workflowEnvironments'
@@ -86,19 +86,6 @@ export function RunStepFields({
             onChange={(setup) => onChange({ ...run, setup })}
           />
         </Field>
-      )}
-      {fileFields.length > 0 && (
-        <div className="space-y-1">
-          <MultiPick
-            label={`Files from each ${kind}`}
-            options={fileFields}
-            value={run.files}
-            onChange={(files) => onChange({ ...run, files })}
-          />
-          {problems[`${id}/files`] && (
-            <p className="text-xs text-danger">{problems[`${id}/files`]}</p>
-          )}
-        </div>
       )}
     </div>
   )

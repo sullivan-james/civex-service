@@ -25,6 +25,9 @@ function renderIt(config: Record<string, unknown>) {
         schemas={[schema]}
         recordKind=""
         parts={{ split: false, fields: true }}
+        content=""
+        scripts={{}}
+        index={0}
         onChange={onChange}
       />
     </QueryClientProvider>,

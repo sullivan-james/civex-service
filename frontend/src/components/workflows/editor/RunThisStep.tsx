@@ -82,15 +82,6 @@ export function RunThisStep({
   const one = trial.data?.trials[0]
   const result = one?.result ?? null
   const gave = result ? gaveOf(result, step) : []
-  // What the step left in $CIVEX_OUT that it does not declare (named by the run).
-  const left = result?.steps.find((s) => s.step_id === step)?.outputs
-    ?.undeclared
-  const undeclared = (
-    Array.isArray(left) ? (left as { name: string; adoptable: boolean }[]) : []
-  )
-    .filter((u) => u.adoptable)
-    .map((u) => u.name)
-    .filter((k) => !declared.includes(k))
   return (
     <div className="space-y-2">
       <Button
@@ -102,6 +93,18 @@ export function RunThisStep({
             {
               onSuccess: (data) => {
                 const result = data.trials[0]?.result
+                // What the run left in $CIVEX_OUT is kept as results, by name.
+                const left = result?.steps.find((s) => s.step_id === step)
+                  ?.outputs?.undeclared
+                const found = (
+                  Array.isArray(left)
+                    ? (left as { name: string; adoptable: boolean }[])
+                    : []
+                )
+                  .filter((u) => u.adoptable)
+                  .map((u) => u.name)
+                  .filter((k) => !declared.includes(k))
+                if (found.length) onDeclare(found)
                 onFailedLine(failedLine(result))
                 // A file the error names (a traceback, a compiler's
                 // `main.c:12`) is opened with its line marked.
@@ -178,15 +181,6 @@ export function RunThisStep({
                 </li>
               ))}
             </ul>
-          )}
-          {undeclared.length > 0 && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => onDeclare(undeclared)}
-            >
-              Give {undeclared.join(', ')} to later steps
-            </Button>
           )}
         </div>
       )}

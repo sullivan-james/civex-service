@@ -10,6 +10,13 @@ import {
 } from '../../../utils/workflowFlow'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import { StepFlow, type FlowFocus } from './StepFlow'
+import { stepColor } from '../../../utils/stepColors'
+
+/** A step id as a name: find_calls -> Find calls. */
+const titleOf = (id: string) => {
+  const t = id.replace(/[_-]+/g, ' ').trim()
+  return t.charAt(0).toUpperCase() + t.slice(1)
+}
 
 export function Arrow() {
   return (
@@ -35,6 +42,24 @@ export function Loop({
       </p>
       {children}
     </div>
+  )
+}
+
+/** A step's number in its own colour (the number is the cue; the colour is the
+ * link between everything that step gives). */
+export function StepNumber({ n }: { n: number }) {
+  const c = stepColor(n)
+  return (
+    <span
+      className="inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold"
+      style={{
+        backgroundColor: c.bg,
+        color: c.fg,
+        border: `2px solid ${c.edge}`,
+      }}
+    >
+      {n}
+    </span>
   )
 }
 
@@ -105,7 +130,7 @@ export function PipelineView({
       {draft.steps.map((step, i) => {
         const plugin = plugins.find((p) => p.id === step.plugin)
         const title = step.run
-          ? 'Run commands'
+          ? titleOf(step.id)
           : step.uses
             ? step.uses.replace(/^\.\//, '')
             : (plugin?.name ?? (step.plugin || 'New step'))
@@ -114,53 +139,63 @@ export function PipelineView({
           <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
             <Arrow />
             <Loop label={loopOf(step)}>
-              <Card
-                title={
-                  <span className="flex flex-wrap items-center gap-2">
-                    <Badge variant="accent">{i + 1}</Badge>
-                    {title}
-                    <Badge variant="default">
-                      {step.run ? 'Commands' : 'Built-in'}
-                    </Badge>
-                    {step.run?.image && (
-                      <Badge variant="default">
-                        {environmentOf(step.run.image)?.label ?? step.run.image}
-                      </Badge>
-                    )}
-                    {needs(i) && NEEDS}
-                  </span>
-                }
-                action={
-                  <Link
-                    to={`${base}/steps/${i + 1}`}
-                    className="text-sm text-accent"
-                  >
-                    Edit
-                  </Link>
-                }
+              <div
+                className="rounded-md border-l-4"
+                style={{ borderLeftColor: stepColor(i + 1).edge }}
               >
-                <div className="space-y-2" data-step={step.id}>
-                  <StepFlow
-                    step={step.id}
-                    flow={flows[i]}
-                    flows={flows}
-                    steps={draft.steps}
-                    focus={focus}
-                    onFocus={onFocus}
-                  />
-                  {first && (
-                    <code className="block truncate rounded border border-border bg-canvas-subtle px-2 py-1 text-xs">
-                      {first}
-                    </code>
-                  )}
-                </div>
-              </Card>
+                <Card
+                  title={
+                    <span className="flex flex-wrap items-center gap-2">
+                      <StepNumber n={i + 1} />
+                      {title}
+                      <Badge variant="default">
+                        {step.run ? 'Commands' : 'Built-in'}
+                      </Badge>
+                      {step.run?.image && (
+                        <Badge variant="default">
+                          {environmentOf(step.run.image)?.label ??
+                            step.run.image}
+                        </Badge>
+                      )}
+                      {needs(i) && NEEDS}
+                    </span>
+                  }
+                  action={
+                    <Link
+                      to={`${base}/steps/${i + 1}`}
+                      className="text-sm text-accent"
+                    >
+                      Edit
+                    </Link>
+                  }
+                >
+                  <div className="space-y-2" data-step={step.id}>
+                    <StepFlow
+                      step={step.id}
+                      flow={flows[i]}
+                      flows={flows}
+                      steps={draft.steps}
+                      focus={focus}
+                      onFocus={onFocus}
+                    />
+                    {first && (
+                      <code className="block truncate rounded border border-border bg-canvas-subtle px-2 py-1 text-xs">
+                        {first}
+                      </code>
+                    )}
+                  </div>
+                </Card>
+              </div>
             </Loop>
           </div>
         )
       })}
-      <Arrow />
-      <div>{add}</div>
+      {add && (
+        <>
+          <Arrow />
+          <div>{add}</div>
+        </>
+      )}
     </div>
   )
 }
