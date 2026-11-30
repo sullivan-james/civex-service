@@ -8,6 +8,19 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Undo a workflow run, and undo everything after a point.** A workflow run
+  in Activity can now be undone as the one batch it is (it was refused
+  before: only bulk edits, deletes and restores could). New "Undo after" on
+  every Activity line rolls the project back to that moment: every record
+  change after it, by anyone, narrowed by the page's filters, is undone as one
+  new entry (`kind` `undo`, itself undoable). Later edits are overwritten; a
+  preview says how many changes, records and fields first, and lists what is
+  not undone (structure and other non-record changes). New routes:
+  `GET /audit/revert-after?anchor=` (preview) and `POST /audit/revert-after`.
+  The undo is saved a chunk at a time (`revert_after_chunks`), so one stopped
+  half way keeps what was done and running it again finishes it. Each record
+  also nets out by its oldest change in the undo (made then edited: deleted),
+  where a batch undo used to report the edit as left.
 - **Run a workflow on more than 50 records.** In the records explorer, "Run
   workflow" now stays available with "select all N matching" on: it confirms
   the count, then runs on every record the list shows (up to 100,000; more is

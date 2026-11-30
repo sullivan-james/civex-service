@@ -1606,6 +1606,13 @@ class BatchRevertDTO:
     same: int = 0
     left: int = 0
     reasons: list[dict[str, str]] = field(default_factory=list)
+    # Distinct records the changes are about, and the fields put back (or that
+    # would be).
+    records: int = 0
+    fields: int = 0
+    # Rolling back to a point: the changes that are not to records (and so not
+    # undone), counted as `kind`, `action`, `count`.
+    not_undone: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1616,6 +1623,9 @@ class BatchRevertDTO:
             "same": self.same,
             "left": self.left,
             "reasons": self.reasons,
+            "records": self.records,
+            "fields": self.fields,
+            "not_undone": self.not_undone,
         }
 
 

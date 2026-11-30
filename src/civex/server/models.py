@@ -3283,6 +3283,24 @@ class BatchRevertResponse(BaseModel):
     reasons: list[dict[str, str]] = Field(
         description="The first of those left, as `record_id` and `reason`."
     )
+    records: int = Field(default=0, description="Distinct records involved.")
+    fields: int = Field(default=0, description="Fields put back (or that would be).")
+    not_undone: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Changes that are not to records, so not undone: `kind`, "
+        "`action` and `count`.",
+    )
+
+
+class RevertAfterRequest(BaseModel):
+    anchor: str = Field(
+        description="The id of an entry or batch, as in `/audit/events`: "
+        "everything written after it is undone."
+    )
+    filter: str | None = Field(
+        default=None, description="The history filter, as for `/audit/events`."
+    )
+    q: str | None = Field(default=None, description="Text filter, as for events.")
 
 
 class PaginatedAuditLogResponse(BaseModel):

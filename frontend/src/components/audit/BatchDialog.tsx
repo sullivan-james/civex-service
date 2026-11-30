@@ -163,14 +163,30 @@ export function BatchDialog({
             Restore everything…
           </Button>
         )}
-        {batch.kind === 'edit' && (
+        {(batch.kind === 'edit' ||
+          batch.kind === 'workflow' ||
+          batch.kind === 'undo') && (
           <Button variant="primary" onClick={() => setUndoing(true)}>
-            Undo this edit…
+            {batch.kind === 'edit'
+              ? 'Undo this edit…'
+              : batch.kind === 'workflow'
+                ? 'Undo this run…'
+                : 'Undo this undo…'}
           </Button>
         )}
       </ModalFooter>
       {undoing && (
-        <UndoEditDialog batchId={batch.id} onClose={() => setUndoing(false)} />
+        <UndoEditDialog
+          batchId={batch.id}
+          title={
+            batch.kind === 'edit'
+              ? 'Undo this edit'
+              : batch.kind === 'workflow'
+                ? 'Undo this run'
+                : 'Undo this undo'
+          }
+          onClose={() => setUndoing(false)}
+        />
       )}
       {restoring && (
         <RestoreBatchDialog

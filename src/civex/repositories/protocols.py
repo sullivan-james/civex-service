@@ -806,6 +806,14 @@ class AuditRepository(Protocol):
         newest first, columns only."""
         ...
 
+    def entries_after(
+        self, anchor_id: uuid.UUID, f: AuditFilter
+    ) -> tuple[list[tuple[uuid.UUID, str, str, uuid.UUID]], list[tuple[str, str, int]]]:
+        """What was written after one entry (not it), narrowed by `f`: record
+        changes as `batch_entries` gives them, newest first; and the count of
+        every other change by (entity type, action)."""
+        ...
+
     def deletes_since_restore(
         self, entity_ids: list[uuid.UUID]
     ) -> dict[uuid.UUID, set[uuid.UUID]]:

@@ -62,7 +62,9 @@ DELETED_AGAIN = "Deleted again by another change."
 
 # Bulk operations whose changes can be undone together (`revert_batch`), and
 # the kind of batch the undo of each is.
-REVERTIBLE_BATCHES = ("edit", "delete", "restore")
+REVERTIBLE_BATCHES = ("edit", "delete", "restore", "workflow", "undo")
+# A workflow run and an undo hold any mix of creates, edits and deletes, so
+# their undo is a batch of its own kind.
 _UNDO_KIND = {"edit": "edit", "delete": "restore", "restore": "delete"}
 _BATCH_PAGE = 500
 
@@ -856,7 +858,97 @@ class AuditService:
                 "whole. Open its changes to undo them one by one."
             )
         result = BatchRevertDTO(batch_id=batch.id)
-        entries = self._audit.batch_entries(batch.id)
+        label = f"Undo {batch.label}" if batch.label else f"Undo a bulk {batch.kind}"
+        yield from self._revert_entries(
+            self._audit.batch_entries(batch.id),
+            _UNDO_KIND.get(batch.kind, "undo"),
+            label,
+            result,
+            force,
+            dry_run,
+            skip_deleted_again=True,
+        )
+
+    def revert_after(
+        self,
+        anchor: uuid.UUID | str,
+        where: Any = None,
+        search: str | None = None,
+        dry_run: bool = True,
+    ) -> BatchRevertDTO:
+        """Roll back to a point in history: undo every change written after
+        one entry, by anyone, as one event. See `revert_after_chunks`."""
+        result = BatchRevertDTO(_as_uuid(anchor, "entry"))
+        for result in self.revert_after_chunks(anchor, where, search, dry_run):
+            pass
+        return result
+
+    def revert_after_chunks(
+        self,
+        anchor: uuid.UUID | str,
+        where: Any = None,
+        search: str | None = None,
+        dry_run: bool = True,
+    ) -> Generator[BatchRevertDTO, None, None]:
+        """Undo everything written after `anchor` (an entry, or a batch: after
+        its newest change), narrowed by the filter history is browsed with
+        (`where`, `search`), so the project goes back to how it was at that
+        point. Changes by other people since are overwritten, not skipped:
+        each field ends as it was before the first change after the point.
+        Counts only unless `dry_run` is False.
+
+        It goes through the one engine of `revert_batch_chunks` (so the same
+        chunks and the one event, `kind` "undo", which can itself be undone).
+        What is not a record change (structure, collections, views, notes) is
+        not undone and is listed in `not_undone` by kind and action. The
+        entries to undo are fixed at the start; writes made meanwhile are not
+        in it. Stopped half way (a refused change, a failure) what was
+        committed stays, and since the undo of an undo nets out, running it
+        again from the same point finishes the job."""
+        anchor_id = _as_uuid(anchor, "entry")
+        entry = self._audit.get_audit(anchor_id)
+        if entry is None:
+            ids = self._audit.batch_entry_ids(anchor_id)
+            if not ids:
+                raise NotFoundError(f"History entry '{anchor}' not found")
+            entry = self._audit.get_audit(ids[0])
+        assert entry is not None
+        tree = _parsed(where)
+        found, others = self._audit.entries_after(
+            entry.id,
+            AuditFilter(
+                where=self._resolve(tree) if tree else None,
+                search=search,
+            ),
+        )
+        result = BatchRevertDTO(batch_id=anchor_id)
+        result.not_undone = [{"kind": t, "action": a, "count": n} for t, a, n in others]
+        stamp = entry.timestamp.strftime("%Y-%m-%d %H:%M")
+        yield from self._revert_entries(
+            found,
+            "undo",
+            f"Undo everything after {stamp}",
+            result,
+            force=True,
+            dry_run=dry_run,
+            skip_deleted_again=False,
+        )
+
+    def _revert_entries(
+        self,
+        entries: list[tuple[uuid.UUID, str, str, uuid.UUID]],
+        undo_kind: str,
+        label: str,
+        result: BatchRevertDTO,
+        force: bool,
+        dry_run: bool,
+        skip_deleted_again: bool,
+    ) -> Generator[BatchRevertDTO, None, None]:
+        """The engine under `revert_batch_chunks` and `revert_after_chunks`:
+        undo these changes (newest first, columns only) as one event of kind
+        `undo_kind`. Each record is put back as it was before its oldest
+        change here: one that change made is deleted, one it deleted is
+        restored, and what was edited goes back field by field."""
         result.entries = len(entries)
         shapes = self._schema_svc.resolver()
 
@@ -874,23 +966,30 @@ class AuditService:
         # The inverse of the batch, as one set of changes: what was edited goes
         # back (below, a page at a time, judged against the record as it is
         # now), what was deleted or restored is restored or deleted again.
-        update_ids: list[uuid.UUID] = []
-        undelete: list[uuid.UUID] = []
-        delete: list[uuid.UUID] = []
+        oldest: dict[uuid.UUID, str] = {}  # what each record's oldest change was
+        deleted_in: set[uuid.UUID] = set()
         for entry_id, entity_type, action, entity_id in entries:
             if entity_type != "record":
                 leave(entity_id, "Only changes to records can be reverted.")
-            elif action == "update":
-                update_ids.append(entry_id)
-            elif action == "delete":
-                undelete.append(entity_id)
-            elif action in ("create", "restore"):
-                delete.append(entity_id)
-            else:
+            elif action not in ("update", "create", "delete", "restore"):
                 leave(entity_id, f"A '{action}' entry can't be reverted.")
-        undelete = list(dict.fromkeys(undelete))
-        delete = list(dict.fromkeys(delete))
-        if undelete:
+            else:
+                oldest[entity_id] = action
+                if action == "delete":
+                    deleted_in.add(entity_id)
+        result.records = len(oldest)
+        # Before its oldest change a record did not exist (made here) or was
+        # deleted (restored here): it is deleted again. Otherwise it was there:
+        # it is restored if a change here deleted it.
+        delete = [i for i, a in oldest.items() if a in ("create", "restore")]
+        gone = set(delete)
+        undelete = [i for i in oldest if i in deleted_in and i not in gone]
+        update_ids = [
+            entry_id
+            for entry_id, entity_type, action, entity_id in entries
+            if entity_type == "record" and action == "update" and entity_id not in gone
+        ]
+        if undelete and skip_deleted_again:
             mine: dict[uuid.UUID, set[uuid.UUID]] = {}
             for entry_id, entity_type, action, entity_id in entries:
                 if entity_type == "record" and action == "delete":
@@ -900,9 +999,9 @@ class AuditService:
                 if entity_id in elsewhere:
                     leave(entity_id, DELETED_AGAIN)
             undelete = [i for i in undelete if i not in elsewhere]
+        coming = set(undelete)
 
-        label = f"Undo {batch.label}" if batch.label else f"Undo a bulk {batch.kind}"
-        with self.batch(_UNDO_KIND[batch.kind], label):
+        with self.batch(undo_kind, label):
             if undelete or delete:
                 # Restore what was deleted, delete what was restored: the
                 # inverse set, through the one core. What is already as wanted
@@ -927,6 +1026,7 @@ class AuditService:
                     return
                 done = self._records.apply_changes(RecordChangesDTO(update=queued))
                 result.applied += done.updated
+                result.fields += sum(len(v) for v in queued.values())
                 left_by(done)
                 queued.clear()
 
@@ -949,9 +1049,11 @@ class AuditService:
                         again = self._records.labels([str(entry.entity_id)])
                         if again:
                             now_records[entry.entity_id] = again[0]
-                    plan = self._plan(
-                        entry, now_records.get(entry.entity_id), None, shapes
-                    )
+                    here = now_records.get(entry.entity_id)
+                    if dry_run and here and entry.entity_id in coming:
+                        # Not restored yet: plan it as it will be.
+                        here = replace(here, deleted_at=None)
+                    plan = self._plan(entry, here, None, shapes)
                     if plan.blocked:
                         leave(plan.entity_id, plan.blocked)
                         continue
@@ -968,6 +1070,11 @@ class AuditService:
                     if dry_run:
                         would_change.append(plan.entity_id)
                         result.applied += 1
+                        result.fields += sum(
+                            f.status == REVERT_APPLY
+                            or (force and f.status == REVERT_CONFLICT)
+                            for f in plan.fields
+                        )
                         continue
                     put_back = {
                         f.field: f.target
