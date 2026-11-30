@@ -51,3 +51,11 @@ def test_step_folders_are_listed_with_their_options(client: TestClient) -> None:
     assert bad.status_code == 422 and "whole number" in str(bad.json())
     ok = client.put("/api/workflows/build", json={"content": wf.replace("x", "5")})
     assert ok.status_code == 200
+
+
+def test_a_file_of_the_workflows_folder_can_be_removed(client) -> None:
+    path = "/api/workflows/scripts/steps/build/old.c"
+    assert client.put(path, json={"content": "int main(){}"}).status_code == 200
+    assert client.delete(path).status_code == 204
+    assert client.get(path).json()["content"] is None
+    assert client.delete(path).status_code == 404

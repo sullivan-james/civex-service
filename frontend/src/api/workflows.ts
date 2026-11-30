@@ -325,6 +325,12 @@ export const workflowsApi = {
       { content },
     ),
 
+  /** Remove a file of a workflow's own folder. */
+  deleteScript: (path: string) =>
+    api.delete<void>(
+      `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
+    ),
+
   runWithFiles: async (
     name: string,
     recordId: string,

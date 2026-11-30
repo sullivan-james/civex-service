@@ -354,6 +354,23 @@ def save_step_script(
     )
 
 
+@router.delete(
+    "/scripts/{path:path}",
+    status_code=204,
+    dependencies=[edits_workflows()],
+)
+def delete_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
+    """Remove a file of a workflow's own folder (or a step script)."""
+    try:
+        with _saving(ctx):
+            ctx.workflow_svc.delete_script(path)
+            ctx.commit()
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+
+
 @router.get(
     "/{stem}",
     response_model=WorkflowDetailResponse,

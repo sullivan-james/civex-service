@@ -607,7 +607,10 @@ export function StepCard(props: Props) {
               .filter(
                 (spec) =>
                   !twoModes ||
-                  (filesMode ? spec.name === 'files' : spec.name !== 'files'),
+                  (filesMode
+                    ? spec.name === 'files'
+                    : spec.name === 'rows' ||
+                      (spec.name === 'earlier' && !!step.inputs.earlier)),
               )
               .map((spec) => (
                 <InputSource

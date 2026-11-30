@@ -191,6 +191,24 @@ export function TableEditor({
             Read {f.ref.filename}
           </Button>
         ))}
+        {sample && sample.sheets.length > 1 && ref && (
+          <Select
+            size="sm"
+            aria-label="Sheet"
+            value={sample.sheet ?? ''}
+            onChange={(e) =>
+              void importsApi
+                .inspect(ref.sha256, ref.filename, e.target.value)
+                .then(setSample)
+            }
+          >
+            {sample.sheets.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </Select>
+        )}
         {error && <p className="text-xs text-danger">{error}</p>}
       </div>
       {parts.split && sample && sample.delimiters.length > 0 && (

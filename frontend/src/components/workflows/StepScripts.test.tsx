@@ -1,46 +1,70 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { workflowsApi } from '../../api/workflows'
+import { ThemeProvider } from '../../hooks/useTheme'
 import { StepScripts } from './StepScripts'
+import { WorkflowFilesProvider } from './WorkflowFiles'
 import { saveScripts } from '../../utils/stepScripts'
 
 vi.mock('../../api/workflows', async (original) => ({
   ...(await original<typeof import('../../api/workflows')>()),
-  workflowsApi: { getScript: vi.fn(), saveScript: vi.fn(), files: vi.fn() },
+  workflowsApi: {
+    getScript: vi.fn(),
+    saveScript: vi.fn(),
+    deleteScript: vi.fn(),
+    files: vi.fn(),
+  },
 }))
 
-const YAML = 'steps:\n  - id: a\n    run:\n      script: steps/clean.py\n'
+beforeAll(() => {
+  window.matchMedia ??= ((q: string) => ({
+    matches: false,
+    media: q,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia
+})
 
 beforeEach(() => {
   vi.mocked(workflowsApi.getScript).mockResolvedValue({
-    path: 'steps/clean.py',
-    content: 'print(1)\n',
+    path: 'steps/w/tools/make.py',
+    content: 'print(7)\n',
   })
   vi.mocked(workflowsApi.files).mockResolvedValue({
     folder: 'steps/w/',
-    files: ['steps/w/tools/make.py'],
+    files: ['steps/w/tools/make.py', 'steps/w/main.c'],
   })
+  vi.mocked(workflowsApi.deleteScript).mockResolvedValue(undefined)
   vi.mocked(workflowsApi.saveScript).mockResolvedValue({
     path: 'x',
     content: '',
   })
 })
 
-describe('StepScripts', () => {
-  it('shows the saved file, and reports an edit so the preview can use it', async () => {
-    const onChange = vi.fn()
-    render(<StepScripts content={YAML} scripts={{}} onChange={onChange} />)
-    const box = await screen.findByLabelText('Script steps/clean.py')
-    await waitFor(() =>
-      expect((box as HTMLTextAreaElement).value).toBe('print(1)\n'),
-    )
-    fireEvent.change(box, { target: { value: 'print(2)\n' } })
-    expect(onChange).toHaveBeenCalledWith({ 'steps/clean.py': 'print(2)\n' })
-  })
+function renderIt(onChange = vi.fn(), scripts = {}) {
+  render(
+    <ThemeProvider>
+      <WorkflowFilesProvider workflow="w" scripts={scripts}>
+        <StepScripts
+          content="steps: []"
+          scripts={scripts}
+          onChange={onChange}
+          workflow="w"
+        />
+      </WorkflowFilesProvider>
+    </ThemeProvider>,
+  )
+  return onChange
+}
 
-  it('shows nothing for a workflow with no script step', () => {
+describe('StepScripts', () => {
+  it('shows nothing for a workflow with no script step and no folder', () => {
     const { container } = render(
-      <StepScripts content="steps: []" scripts={{}} onChange={() => {}} />,
+      <ThemeProvider>
+        <WorkflowFilesProvider scripts={{}}>
+          <StepScripts content="steps: []" scripts={{}} onChange={() => {}} />
+        </WorkflowFilesProvider>
+      </ThemeProvider>,
     )
     expect(container.firstChild).toBeNull()
   })
@@ -53,30 +77,29 @@ describe('StepScripts', () => {
     )
   })
 
-  it("lists the workflow's files, opens one to edit, and adds a new one", async () => {
-    vi.mocked(workflowsApi.getScript).mockResolvedValue({
-      path: 'steps/w/tools/make.py',
-      content: 'print(7)\n',
-    })
-    const onChange = vi.fn()
-    render(
-      <StepScripts
-        content="steps: []"
-        scripts={{}}
-        onChange={onChange}
-        workflow="w"
-      />,
-    )
-    fireEvent.click(await screen.findByText('tools/make.py'))
-    const box = await screen.findByLabelText('Script steps/w/tools/make.py')
-    await waitFor(() =>
-      expect((box as HTMLTextAreaElement).value).toBe('print(7)\n'),
-    )
-    fireEvent.click(screen.getByText('New file'))
+  it("lists the workflow's files, opens one in a tab, and adds a new one", async () => {
+    const onChange = renderIt()
+    fireEvent.click(await screen.findByRole('button', { name: 'main.c' }))
+    expect(
+      screen.getAllByRole('button', { name: 'main.c' }).length,
+    ).toBeGreaterThan(1) // the list and its tab
+    fireEvent.click(screen.getByRole('button', { name: 'New file' }))
     fireEvent.change(screen.getByLabelText('File name'), {
-      target: { value: 'requirements.txt' },
+      target: { value: 'util.h' },
     })
-    fireEvent.click(screen.getByText('Add'))
-    expect(onChange).toHaveBeenCalledWith({ 'steps/w/requirements.txt': '' })
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(onChange).toHaveBeenCalledWith({ 'steps/w/util.h': '' })
+  })
+
+  it('removes a file after asking', async () => {
+    const onChange = renderIt()
+    fireEvent.click(await screen.findByRole('button', { name: 'main.c' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    const deletes = await screen.findAllByRole('button', { name: 'Delete' })
+    fireEvent.click(deletes[deletes.length - 1])
+    await waitFor(() =>
+      expect(workflowsApi.deleteScript).toHaveBeenCalledWith('steps/w/main.c'),
+    )
+    expect(onChange).toHaveBeenCalled()
   })
 })

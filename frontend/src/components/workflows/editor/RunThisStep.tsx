@@ -5,6 +5,8 @@ import { useFeatures } from '../../../hooks/useFeatures'
 import { useStepTrial } from '../../../hooks/useWorkflows'
 import { triesOnHost } from '../../../utils/features'
 import { Outcome } from '../TrialPanel'
+import { useWorkflowFiles } from '../WorkflowFiles'
+import { failedPlace } from '../../../utils/editorLanguages'
 import type { StepInfo } from '../../../api/steps'
 import type { TrialResult } from '../../../api/workflows'
 
@@ -66,6 +68,7 @@ export function RunThisStep({
 }) {
   const onHost = triesOnHost(useFeatures())
   const trial = useStepTrial(onHost)
+  const { files, setFailure } = useWorkflowFiles()
   const [record, setRecord] = useState<string[] | null>(null)
   const one = trial.data?.trials[0]
   const result = one?.result ?? null
@@ -80,8 +83,22 @@ export function RunThisStep({
           trial.mutate(
             { content, scripts, step, recordIds: record ?? [] },
             {
-              onSuccess: (data) =>
-                onFailedLine(failedLine(data.trials[0]?.result)),
+              onSuccess: (data) => {
+                const result = data.trials[0]?.result
+                onFailedLine(failedLine(result))
+                // A file the error names (a traceback, a compiler's
+                // `main.c:12`) is opened with its line marked.
+                const logs = (result?.steps ?? [])
+                  .flatMap(
+                    (s) => (s.outputs?.log as string[] | undefined) ?? [],
+                  )
+                  .join('\n')
+                setFailure(
+                  result?.error
+                    ? failedPlace(`${result.error.message}\n${logs}`, files)
+                    : null,
+                )
+              },
             },
           )
         }

@@ -219,6 +219,13 @@ class WorkflowService:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
 
+    def delete_script(self, path: str) -> None:
+        """Remove a step script or a file of a workflow's own folder."""
+        target = self._script_file(path)
+        if not target.is_file():
+            raise NotFoundError(f"There is no file '{path}'.")
+        target.unlink()
+
     def lookup_errors(self, wf: WorkflowDef) -> list[ContractError]:
         """The lookups of `wf` in a collection that isn't there, or that the
         person saving (or installing) may not read."""

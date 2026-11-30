@@ -1,75 +1,59 @@
 import type { MutableRefObject } from 'react'
 import CodeMirror, { EditorView } from '@uiw/react-codemirror'
-import { Decoration } from '@codemirror/view'
-import { StreamLanguage, type StringStream } from '@codemirror/language'
+import { failedAt, failedTheme, shell } from '../../../utils/editorLanguages'
+import { useWorkflowFiles } from '../WorkflowFiles'
+import { Decoration, ViewPlugin, type DecorationSet } from '@codemirror/view'
+import { RangeSetBuilder } from '@codemirror/state'
 import { useTheme } from '../../../hooks/useTheme'
 
-const KEYWORDS = new Set([
-  'if',
-  'then',
-  'else',
-  'elif',
-  'fi',
-  'for',
-  'while',
-  'do',
-  'done',
-  'in',
-  'case',
-  'esac',
-  'function',
-  'export',
-  'set',
-  'cd',
-  'echo',
-  'exit',
-])
-
-/** Just enough shell to colour: comments, strings, $variables, keywords. */
-const shell = StreamLanguage.define<{ quote: string | null }>({
-  startState: () => ({ quote: null }),
-  token(stream: StringStream, state) {
-    if (state.quote) {
-      while (!stream.eol()) {
-        const ch = stream.next()
-        if (ch === '\\') stream.next()
-        else if (ch === state.quote) {
-          state.quote = null
-          break
-        }
-      }
-      return 'string'
-    }
-    if (stream.eatSpace()) return null
-    if (stream.match(/^#.*/)) return 'comment'
-    const ch = stream.peek()
-    if (ch === '"' || ch === "'") {
-      state.quote = ch
-      stream.next()
-      return 'string'
-    }
-    if (stream.match(/^\$(\{[^}]*\}|\w+)/)) return 'variableName'
-    if (stream.match(/^-{1,2}[\w-]+/)) return 'attributeName'
-    if (stream.match(/^\w+/))
-      return KEYWORDS.has(stream.current()) ? 'keyword' : null
-    stream.next()
-    return null
-  },
-})
-
-const failedTheme = EditorView.baseTheme({
-  '.cm-failed-line': { backgroundColor: 'rgba(220, 38, 38, 0.18)' },
-})
-
-/** The line a run failed on, marked. */
-const failedAt = (line: number) =>
-  EditorView.decorations.of((view) =>
-    Decoration.set([
-      Decoration.line({ class: 'cm-failed-line' }).range(
-        view.state.doc.line(Math.min(line, view.state.doc.lines)).from,
-      ),
-    ]),
+/** Names of the workflow's files in the commands, underlined, that open the
+ * file when clicked. */
+function fileLinks(files: string[], open: (file: string) => void) {
+  if (files.length === 0) return []
+  const names = [...files].sort((a, b) => b.length - a.length)
+  const re = new RegExp(
+    `(?<![\\w./-])(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w-])`,
+    'g',
   )
+  const mark = Decoration.mark({ class: 'cm-file-link' })
+  return [
+    ViewPlugin.fromClass(
+      class {
+        decorations: DecorationSet
+        constructor(view: EditorView) {
+          this.decorations = this.build(view)
+        }
+        update(u: { view: EditorView; docChanged: boolean }) {
+          if (u.docChanged) this.decorations = this.build(u.view)
+        }
+        build(view: EditorView) {
+          const b = new RangeSetBuilder<Decoration>()
+          for (const m of view.state.doc.toString().matchAll(re))
+            b.add(m.index!, m.index! + m[0].length, mark)
+          return b.finish()
+        }
+      },
+      { decorations: (v) => v.decorations },
+    ),
+    EditorView.domEventHandlers({
+      click(e) {
+        const el = e.target as HTMLElement
+        if (el.classList?.contains('cm-file-link')) {
+          open(el.textContent ?? '')
+          return true
+        }
+        return false
+      },
+    }),
+    EditorView.baseTheme({
+      '.cm-file-link': {
+        color: '#17569e',
+        textDecoration: 'underline',
+        cursor: 'pointer',
+      },
+    }),
+  ]
+}
 
 /** Where commands are written: monospace, with line numbers and colour for
  * shell. `error` is a 1-based line to mark. */
@@ -91,6 +75,7 @@ export function CommandEditor({
   label?: string
 }) {
   const { resolved } = useTheme()
+  const { files, open } = useWorkflowFiles()
   return (
     <div
       aria-label={label}

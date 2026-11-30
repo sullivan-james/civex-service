@@ -311,7 +311,9 @@ describe('WorkflowBuilder', () => {
         ],
       })
       await user.click(
-        screen.getByRole('button', { name: 'Build from an example…' }),
+        screen.getByRole('button', {
+          name: 'The part of the name to take',
+        }),
       )
       await user.click(screen.getByText('Write the pattern yourself'))
       await user.type(screen.getByLabelText('Pattern'), 'YYYYMMDD')

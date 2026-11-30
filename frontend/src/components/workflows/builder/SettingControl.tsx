@@ -5,6 +5,7 @@ import {
   Button,
   Checkbox,
   CheckRow,
+  Disclosure,
   Field,
   Input,
   Modal,
@@ -184,6 +185,16 @@ function exampleSource(
   }
 }
 
+/** What a pattern's first group takes from a name; null when it doesn't match. */
+function safeMatch(pattern: string, name: string): string | null {
+  try {
+    const m = new RegExp(pattern).exec(name)
+    return m ? (m[1] ?? m[0]) : null
+  } catch {
+    return null
+  }
+}
+
 function PatternControl(props: Props & { id?: string }) {
   const { setting, value, onChange, ctx, onChangeSome, id } = props
   const [open, setOpen] = useState(false)
@@ -198,18 +209,35 @@ function PatternControl(props: Props & { id?: string }) {
   // on the names; the pattern is made from it.
   const initial = isDate && dateKey ? str(ctx.config[dateKey]) : str(value)
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Input
-        size="sm"
-        id={id}
-        value={str(value)}
-        className="min-w-0 flex-1 font-mono"
-        placeholder="Build it from an example →"
-        onChange={(e) => onChange(e.target.value)}
-      />
-      <Button size="sm" onClick={() => setOpen(true)}>
-        Build from an example…
-      </Button>
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" id={id} onClick={() => setOpen(true)}>
+          Pick from an example file name…
+        </Button>
+        {str(value) && examples.length > 0 && (
+          <span className="text-xs text-fg-muted">
+            {examples
+              .slice(0, 3)
+              .map((n) => {
+                const m = safeMatch(str(value), n)
+                return `${n} → ${m ?? 'no match'}`
+              })
+              .join(' · ')}
+          </span>
+        )}
+      </div>
+      <Disclosure summary="Advanced: the pattern">
+        <div className="p-3">
+          <Input
+            size="sm"
+            value={str(value)}
+            aria-label="Pattern"
+            className="font-mono"
+            placeholder="sel_(\\d+)"
+            onChange={(e) => onChange(e.target.value)}
+          />
+        </div>
+      </Disclosure>
       {open && (
         <PatternFromExampleDialog
           kind={readAs}

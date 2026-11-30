@@ -158,6 +158,14 @@ class LibraryWorkflowService(WorkflowService):
         found = self.library.script_text(path)
         return found[0] if found else None
 
+    def delete_script(self, path: str) -> None:
+        problem = name_problem(SCRIPT, path)
+        if problem:
+            raise ValidationError(problem)
+        if self.library.script_text(path) is None:
+            raise NotFoundError(f"There is no file '{path}'.")
+        self.library.withdraw(None, SCRIPT, path)
+
     def write_script(
         self, path: str, content: str, base_version: int | None = None
     ) -> None:
