@@ -326,7 +326,7 @@ export function WorkflowBuilder({
               <StepCard
                 step={step}
                 flow={flows[i]}
-                earlier={earlierOutputs(draft.steps, flows, i)}
+                earlier={earlierOutputs(draft.steps, flows, i, fileFields)}
                 content={content}
                 scripts={scripts}
                 focus={focus}

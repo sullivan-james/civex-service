@@ -46,6 +46,8 @@ if TYPE_CHECKING:
 # The step-like id that manual-run inputs are exposed under; see
 # executor.run()'s `initial_outputs`.
 INPUT_STEP_ID = "__input__"
+#: `__record__.<field>`: a field (or file) of the record the workflow runs on.
+RECORD_STEP_ID = "__record__"
 
 
 @dataclass
@@ -332,6 +334,10 @@ def _check_input_references(
             )
             continue
 
+        if source == RECORD_STEP_ID:
+            continue
+        if source == RECORD_STEP_ID:
+            continue
         if source == INPUT_STEP_ID:
             if output_name not in workflow_input_names:
                 known = ", ".join(sorted(workflow_input_names)) or "none declared"
@@ -402,6 +408,8 @@ def _check_condition(
 
     errors: list[ContractError] = []
     for source, output_name in refs:
+        if source == RECORD_STEP_ID:
+            continue
         if source == INPUT_STEP_ID:
             if output_name not in workflow_input_names:
                 known = ", ".join(sorted(workflow_input_names)) or "none declared"

@@ -12,6 +12,7 @@ import type { TrialResult } from '../../../api/workflows'
 
 /** What a step gave that a later step can use, as `name: value`. */
 const BUILT_IN = new Set([
+  'undeclared',
   'log',
   'warnings',
   'resolved',
@@ -73,7 +74,12 @@ export function RunThisStep({
   const one = trial.data?.trials[0]
   const result = one?.result ?? null
   const gave = result ? gaveOf(result, step) : []
-  const undeclared = gave.map(([k]) => k).filter((k) => !declared.includes(k))
+  // What the step left in $CIVEX_OUT that it does not declare (named by the run).
+  const left = result?.steps.find((s) => s.step_id === step)?.outputs
+    ?.undeclared
+  const undeclared = (Array.isArray(left) ? (left as string[]) : []).filter(
+    (k) => !declared.includes(k),
+  )
   return (
     <div className="space-y-2">
       <Button

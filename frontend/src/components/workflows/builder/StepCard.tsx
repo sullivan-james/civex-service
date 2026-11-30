@@ -38,7 +38,6 @@ import { StepSays } from './StepSays'
 import { RunStepFields } from '../editor/RunStepFields'
 import { RunStepWiring, type Candidate } from '../editor/RunStepWiring'
 import { RunThisStep } from '../editor/RunThisStep'
-import { outputsOfCommand } from '../../../utils/workflowFlow'
 import type { Problems } from '../../../utils/workflowChecks'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import type { StepFlow as Flow } from '../../../utils/workflowFlow'
@@ -484,19 +483,7 @@ export function StepCard(props: Props) {
                 if (run.command !== step.run?.command) setFailedLine(null)
                 onChange({
                   ...step,
-                  // What the commands hand on is declared as it is typed.
-                  run:
-                    run.command === step.run?.command
-                      ? run
-                      : {
-                          ...run,
-                          outputs: [
-                            ...run.outputs,
-                            ...outputsOfCommand(run.command).filter(
-                              (n) => !run.outputs.includes(n),
-                            ),
-                          ],
-                        },
+                  run,
                 })
               }}
             />

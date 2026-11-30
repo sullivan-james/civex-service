@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { emptyDraft, type DraftStep } from './workflowModel'
-import { flowOf, outputsOfCommand, startSentence } from './workflowFlow'
+import { flowOf, startSentence } from './workflowFlow'
 
 const run = (id: string, command: string): DraftStep => ({
   id,
@@ -12,14 +12,18 @@ const run = (id: string, command: string): DraftStep => ({
 })
 
 describe('workflowFlow', () => {
-  it('reads what a command gives and gets', () => {
-    expect(
-      outputsOfCommand('civex output rows=3 name=x\ncivex output a=1'),
-    ).toEqual(['rows', 'name', 'a'])
+  it('takes a field of the record as a get from the start', () => {
+    const a = {
+      ...run('one', 'x'),
+      inputs: { audio: '__record__.audio' },
+    }
+    expect(flowOf({ ...emptyDraft(), steps: [a] }, [], [])[0].gets).toEqual([
+      { name: 'audio', from: null, output: 'audio' },
+    ])
   })
 
   it('traces a step that gets an earlier step’s output, and a loop', () => {
-    const a = run('one', 'civex output rows=3')
+    const a = run('one', 'echo 3 > "$CIVEX_OUT/rows"')
     a.run!.outputs = ['rows']
     const b = {
       ...run('two', 'x'),

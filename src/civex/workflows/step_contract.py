@@ -32,8 +32,9 @@ only under `out/`. Response (one JSON document on stdout; stderr is a log)::
 A step with `run` commands (a shell step) answers with its log: the commands'
 output, pass or fail by exit code. What it changes it says with the `civex`
 command or plain files in `$CIVEX_OUT` (`workflows.step_cli` defines them): the
-host reads them after the step as the same answer (`{"output": {name: value}}`
-too: text for later steps), merged with this document's for a script step. A
+host reads them after the step as the same answer. What the step gets is files
+too (`gets/`, `$CIVEX_IN`: `stage_gets`), and what it gives is a file, a CSV or a
+folder in `$CIVEX_OUT` for each name in `outputs:`. A
 shell or script step's request also carries `workspace` ({files, script}, `civex.workflows.workspace`):
 the workflow's own files for the runner to check out into the step's working
 directory.
@@ -226,9 +227,12 @@ class StepChanges:
     log: list[str] = field(default_factory=list)
     # Records of the request the step asks to delete (`civex records delete`).
     delete: list[str] = field(default_factory=list)
-    # Named values the step leaves for later steps (`civex output name=value`).
+    # What the step gave for later steps (`$CIVEX_OUT/<name>`: text, or the
+    # files of a folder `<name>/`), by the names it declares in `outputs:`.
     outputs: dict[str, Any] = field(default_factory=dict)
-    # Tables the step left as `$CIVEX_OUT/tables/<name>.csv`, in the table
+    # Names of other things the step left in `$CIVEX_OUT` (scratch).
+    undeclared: list[str] = field(default_factory=list)
+    # Tables the step gave as `$CIVEX_OUT/<name>.csv`, in the table
     # envelope a later built-in reads (`workflows.io_convert`).
     tables: dict[str, Any] = field(default_factory=dict)
     # What the step flagged (`civex warn`/`civex fail`): [{level: "warn" |
@@ -291,7 +295,6 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
         "files",
         "log",
         "contract",
-        "output",
         "delete",
         "warn",
         "fail",
@@ -333,15 +336,6 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
     if not isinstance(log, list):
         raise StepContractError("'log' must be a list")
     changes.log = [str(x)[:_MAX_LOG_LINE] for x in log[:_MAX_LOG_LINES]]
-    outputs = raw.get("output") or {}
-    if not isinstance(outputs, dict):
-        raise StepContractError("'output' must map names to text")
-    for name, value in outputs.items():
-        try:
-            step_cli.check_output(name, value)
-        except step_cli.ChangesError as e:
-            raise StepContractError(str(e)) from e
-    changes.outputs = dict(outputs)
     gone = raw.get("delete") or []
     if not isinstance(gone, list) or not all(isinstance(i, str) for i in gone):
         raise StepContractError("'delete' must be a list of record ids")
@@ -379,83 +373,178 @@ def read_step_out(out: Path, request: dict[str, Any]) -> dict[str, Any]:
         raise StepContractError(str(e)) from e
 
 
-TABLES_FOLDER = "tables"
-_TABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+SETS_FOLDER = "sets"  # in the run's folder: where the files a step gave are kept
+GETS_FOLDER = "gets"  # in a step's folder: `$CIVEX_IN`
+MAX_SET_FILES = 500
+MAX_ENV_VALUE = 4096  # the most of a value that is also in `$CIVEX_IN_<NAME>`
+_RECORD_DIR = re.compile(r"^[0-9a-fA-F-]{32,36}$")
 
 
-def read_step_tables(out: Path, scratch_dir: Path | None) -> dict[str, Any]:
-    """`{name: table}` for each `<out>/tables/<name>.csv` a step left: read as
-    text (every cell a string, as a spreadsheet shows it), in the table form a
-    later built-in takes as an input, named `<step id>.<name>`."""
-    folder = out / TABLES_FOLDER
-    if not folder.is_dir():
-        return {}
+def _read_csv(path: Path, scratch_dir: Path | None) -> Any:
+    """A CSV a step left as a table: every cell read as the text it shows (as a
+    spreadsheet does), in the form a later built-in takes as an input."""
     import pandas as pd
 
     from civex.workflows.io_convert import to_wire_form
 
-    found: dict[str, Any] = {}
-    for path in sorted(folder.glob("*.csv")):
-        if not _TABLE_NAME.match(path.stem):
-            raise StepContractError(
-                f"tables/{path.name}: a table's name is letters, digits, '_' and '-'"
-            )
-        try:
-            df = pd.read_csv(path, dtype=str, keep_default_na=False)
-        except Exception as e:  # noqa: BLE001 - said in the step's own words
-            raise StepContractError(f"tables/{path.name} isn't a CSV: {e}") from e
-        found[path.stem] = to_wire_form("table", df, scratch_dir)
-    return found
+    try:
+        df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    except Exception as e:  # noqa: BLE001 - said in the step's own words
+        raise StepContractError(f"{path.name} isn't a CSV: {e}") from e
+    return to_wire_form("table", df, scratch_dir)
 
 
-SETS_FOLDER = "sets"
-MAX_SET_FILES = 500
-
-
-def read_step_file_sets(
-    out: Path, keep: Path | None, step: str
-) -> dict[str, list[dict[str, str]]]:
-    """`{name: [{name, path}]}` for each folder `<out>/sets/<name>/` a step left:
-    its regular files (no links), copied into `keep` (the run's folder, so they
-    outlive this step) and given as paths there. A later step `for_each`es over
-    them, each file's path in `$CIVEX_ITEM_PATH`."""
-    folder = out / SETS_FOLDER
-    if not folder.is_dir():
-        return {}
+def _keep_files(
+    folder: Path, keep: Path | None, label: str, name: str
+) -> list[dict[str, str]]:
+    """The regular files of `folder` (links left out), copied into the run's
+    folder so they outlive the step, as `[{name, path}]` there."""
     if keep is None:
         raise StepContractError("this run has nowhere to keep the files a step gives")
-    found: dict[str, list[dict[str, str]]] = {}
-    for sub in sorted(folder.iterdir()):
-        if not sub.is_dir() or sub.is_symlink():
-            continue
-        if not _TABLE_NAME.match(sub.name):
-            raise StepContractError(
-                f"sets/{sub.name}: a set's name is letters, digits, '_' and '-'"
-            )
-        files = sorted(p for p in sub.rglob("*") if p.is_file() and not p.is_symlink())
-        if len(files) > MAX_SET_FILES:
-            raise StepContractError(
-                f"sets/{sub.name} holds {len(files)} files: the most is {MAX_SET_FILES}"
-            )
-        dest = keep / SETS_FOLDER / step / sub.name
-        dest.mkdir(parents=True, exist_ok=True)
-        got: list[dict[str, str]] = []
-        for n, f in enumerate(files):
-            target = dest / f"{n}-{f.name}"
-            shutil.copyfile(f, target)
-            got.append({"name": f.name, "path": str(target)})
-        found[sub.name] = got
-    return found
+    files = sorted(p for p in folder.rglob("*") if p.is_file() and not p.is_symlink())
+    if len(files) > MAX_SET_FILES:
+        raise StepContractError(
+            f"{name}/ holds {len(files)} files: the most is {MAX_SET_FILES}"
+        )
+    dest = keep / SETS_FOLDER / label / name
+    dest.mkdir(parents=True, exist_ok=True)
+    got: list[dict[str, str]] = []
+    for n, f in enumerate(files):
+        target = dest / f"{n}-{f.name}"
+        shutil.copyfile(f, target)
+        got.append({"name": f.name, "path": str(target)})
+    return got
+
+
+def read_step_outputs(
+    out: Path, declared: list[str], keep: Path | None, label: str
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """What a step gave in `$CIVEX_OUT`, one thing for each name it declares
+    (`outputs:`): `<name>.csv` is a table, a folder `<name>/` a set of files, a
+    file `<name>` a value (text). Returns `(values and sets, tables,
+    undeclared)`: the names of other things it left (scratch, which no step
+    reads, named so the editor can offer to declare them). A declared name that
+    isn't there is not found here: the caller says which."""
+    values: dict[str, Any] = {}
+    tables: dict[str, Any] = {}
+    if not out.is_dir():
+        return values, tables, []
+    for name in declared:
+        csv, here = out / f"{name}.csv", out / name
+        if csv.is_file() and not csv.is_symlink():
+            tables[name] = _read_csv(csv, keep)
+        elif here.is_dir() and not here.is_symlink():
+            values[name] = _keep_files(here, keep, label, name)
+        elif here.is_file() and not here.is_symlink():
+            if here.stat().st_size > step_cli.MAX_OUTPUT_VALUE:
+                raise StepContractError(
+                    f"output '{name}' is over {step_cli.MAX_OUTPUT_VALUE // 1024} KB: "
+                    "give a table or a file for more than text"
+                )
+            try:
+                values[name] = here.read_text("utf-8").rstrip("\r\n")
+            except UnicodeDecodeError as e:
+                raise StepContractError(f"output '{name}' isn't text: {e}") from e
+    reserved = {step_cli.CHANGES, step_cli.SET_FILE, step_cli.FILES_DIR}
+    seen = {
+        child.name[: -len(".csv")] if child.suffix == ".csv" else child.name
+        for child in sorted(out.iterdir())
+        if child.name not in reserved
+        and not child.name.startswith(".")
+        and not _RECORD_DIR.match(child.name)
+        and not child.is_symlink()
+    }
+    return (
+        values,
+        tables,
+        sorted(n for n in seen if n not in declared and _NAME.match(n)),
+    )
 
 
 def take_products(
-    changes: StepChanges, out: Path, keep: Path | None, label: str
+    changes: StepChanges, out: Path, keep: Path | None, label: str, declared: list[str]
 ) -> None:
-    """What a step left in `out` besides its answer, into `changes`: its tables
-    (`tables/<name>.csv`) and the sets of files it gives (`sets/<name>/`, as
-    outputs)."""
-    changes.tables.update(read_step_tables(out, keep))
-    changes.outputs.update(read_step_file_sets(out, keep, label))
+    """What a step gave in `out` (`read_step_outputs`) into `changes`."""
+    values, tables, other = read_step_outputs(out, declared, keep, label)
+    changes.outputs.update(values)
+    changes.tables.update(tables)
+    changes.undeclared = other
+
+
+def stage_gets(
+    ctx: Any,
+    inputs: dict[str, Any],
+    work: Path,
+    keep: Path | None,
+    sub: str = GETS_FOLDER,
+) -> dict[str, dict[str, str]]:
+    """Put what a step gets in `work/gets/` (`$CIVEX_IN`), one thing for each name:
+    a text or number is the text file `<name>`, structured values the JSON file
+    `<name>`, a table the CSV `<name>.csv`, a file (or a set of them) the folder
+    `<name>/`. Returns the manifest the step's request carries: `{name: {kind
+    (value|json|table|files), path (under the step's folder), value (when small)}}`.
+    Tables and files are copied a part at a time."""
+    gets = work / sub
+    gets.mkdir(parents=True, exist_ok=True)
+    manifest: dict[str, dict[str, str]] = {}
+    for name, value in inputs.items():
+        if value is None:
+            continue
+        if not _NAME.match(name):
+            raise StepContractError(
+                f"input '{name}': a name is letters, digits, '_' and '-'"
+            )
+        if isinstance(value, dict) and value.get("encoding") in (
+            "inline",
+            "ndjson_path",
+        ):
+            from civex.workflows.io_convert import write_table_csv
+
+            write_table_csv(value, gets / f"{name}.csv")
+            manifest[name] = {"kind": "table", "path": f"{sub}/{name}.csv"}
+            continue
+        refs = [value] if _is_file_ref(value) else value
+        if isinstance(refs, list) and refs and all(_is_file_ref(r) for r in refs):
+            folder = gets / name
+            folder.mkdir(exist_ok=True)
+            for r in refs:
+                ctx.copy_file(r["sha256"], folder / Path(r["filename"]).name)
+            manifest[name] = {"kind": "files", "path": f"{sub}/{name}"}
+            continue
+        if (
+            isinstance(value, list)
+            and value
+            and all(isinstance(r, dict) and set(r) == {"name", "path"} for r in value)
+        ):
+            folder = gets / name
+            folder.mkdir(exist_ok=True)
+            root = ((keep or work) / SETS_FOLDER).resolve()
+            for r in value:
+                src = Path(r["path"])
+                if (
+                    src.is_symlink()
+                    or not src.is_file()
+                    or root not in src.resolve().parents
+                ):
+                    continue
+                shutil.copyfile(src, folder / Path(r["name"]).name)
+            manifest[name] = {"kind": "files", "path": f"{sub}/{name}"}
+            continue
+        structured = isinstance(value, (list, dict))
+        text = (
+            json.dumps(value, default=str)
+            if structured
+            else str(value).lower()
+            if isinstance(value, bool)
+            else str(value)
+        )
+        (gets / name).write_text(text, encoding="utf-8")
+        entry = {"kind": "json" if structured else "value", "path": f"{sub}/{name}"}
+        if len(text.encode("utf-8")) <= MAX_ENV_VALUE:
+            entry["value"] = text
+        manifest[name] = entry
+    return manifest
 
 
 def stage_item_file(
@@ -789,6 +878,8 @@ def _propose_step_gen(
     workspace = workspace_of(ctx, spec)
     if item:
         item = stage_item_file(item, root, getattr(ctx, "run_dir", None))
+    # What the step gets, as files (`$CIVEX_IN`); its request carries the list.
+    inputs = stage_gets(ctx, inputs, root, getattr(ctx, "run_dir", None))
     for n, group in enumerate(groups):
         lookups, skipped = resolve_lookups(ctx, group, contexts, spec, root, cache)
         for rid, why in skipped.items():
@@ -892,6 +983,7 @@ def _propose_step_gen(
             root / out,
             getattr(ctx, "run_dir", None),
             f"{step}-{item['index']}" if item else step,
+            list(getattr(spec, "outputs", None) or []),
         )
         for r in request["records"]:
             total.resolved[r["id"]] = {"context": r["context"], "lookup": r["lookup"]}

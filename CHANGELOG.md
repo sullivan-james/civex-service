@@ -8,6 +8,17 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A commands step gets and gives files, one folder each.** What a step gets
+  (`inputs:`, now also `__record__.<field>` for a field or file of the record)
+  is in `$CIVEX_IN`, and what it gives (`outputs:`) is in `$CIVEX_OUT`, in the
+  same shapes: a value is the text file `<name>`, a table the CSV `<name>.csv`,
+  files the folder `<name>/`. A small value is also in `$CIVEX_IN_<NAME>`, else
+  the path is. A declared output that is missing fails, naming it; anything else
+  left in `$CIVEX_OUT` is scratch, and the run lists its names. **Removed:**
+  `civex output` and `civex output get`, `$CIVEX_OUT/tables/` and
+  `$CIVEX_OUT/sets/`, and `{"output": ...}` in a step's answer. A step's request
+  carries `inputs` as a manifest of what was staged.
+
 - **Tables and files in steps.** A table can be split on several separators
   (`delimiters`, `merge_delimiters` on `civex.table`; the import preview takes
   them too), and a save step takes `optional_columns`: a missing column that is

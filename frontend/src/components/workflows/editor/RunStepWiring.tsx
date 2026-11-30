@@ -1,6 +1,6 @@
 import { useState, type MutableRefObject } from 'react'
 import { Button, Field, Input, MultiPick, Select } from '../../ui'
-import type { DraftStep } from '../../../utils/workflowModel'
+import { RECORD_SOURCE, type DraftStep } from '../../../utils/workflowModel'
 import type { StepFlow } from '../../../utils/workflowFlow'
 
 export interface Candidate {
@@ -13,13 +13,21 @@ export function earlierOutputs(
   steps: DraftStep[],
   flows: StepFlow[],
   index: number,
+  /** The file fields of the record, which a step may get too. */
+  recordFiles: { value: string; label: string }[] = [],
 ): Candidate[] {
-  return steps.slice(0, index).flatMap((s, j) =>
-    flows[j].gives.map((o) => ({
-      ref: `${s.id}.${o}`,
-      label: `${o} (step ${j + 1})`,
+  return [
+    ...recordFiles.map((f) => ({
+      ref: `${RECORD_SOURCE}.${f.value}`,
+      label: `${f.label} (this record)`,
     })),
-  )
+    ...steps.slice(0, index).flatMap((s, j) =>
+      flows[j].gives.map((o) => ({
+        ref: `${s.id}.${o}`,
+        label: `${o} (step ${j + 1})`,
+      })),
+    ),
+  ]
 }
 
 /** What a commands step gets from earlier steps, what it repeats over, and
@@ -77,7 +85,7 @@ export function RunStepWiring({
       )}
       <Field
         label="Gives"
-        info="Names later steps can read. Filled in from `civex output name=…` in the commands."
+        info="Names later steps can read. Each is a file, a CSV or a folder of that name in $CIVEX_OUT."
       >
         <NamesInput
           names={run.outputs}
@@ -86,6 +94,19 @@ export function RunStepWiring({
           }
         />
       </Field>
+      {run.outputs.map((name) => (
+        <div key={name} className="flex items-center gap-2">
+          <code className="min-w-0 flex-1 truncate text-xs">
+            {`$CIVEX_OUT/${name}`}
+          </code>
+          <Button
+            size="sm"
+            onClick={() => insertRef.current?.(`"$CIVEX_OUT/${name}"`)}
+          >
+            Insert
+          </Button>
+        </div>
+      ))}
       <AddGive
         fileFields={fileFields}
         insertRef={insertRef}
@@ -102,16 +123,18 @@ export function RunStepWiring({
   )
 }
 
-type Kind = 'file' | 'table' | 'value'
+type Kind = 'file' | 'table' | 'value' | 'files'
 
 /** The line a commands step uses to give each kind of thing, to put in the
- * commands. */
+ * commands: each is its own name in `$CIVEX_OUT`. */
 export const giveLine = (kind: Kind, name: string) =>
   kind === 'file'
     ? `civex file put "$CIVEX_RECORD_ID" ${name} <path>`
     : kind === 'table'
-      ? `<command> > "$CIVEX_OUT/tables/${name}.csv"`
-      : `civex output ${name}=<value>`
+      ? `<command> > "$CIVEX_OUT/${name}.csv"`
+      : kind === 'files'
+        ? `mkdir -p "$CIVEX_OUT/${name}" && cp <files> "$CIVEX_OUT/${name}/"`
+        : `echo <value> > "$CIVEX_OUT/${name}"`
 
 /** One kind of thing to give, with the exact line for it and a button to put
  * the line in the commands. */
@@ -143,6 +166,7 @@ function AddGive({
           <option value="file">A file on the record</option>
           <option value="table">A table</option>
           <option value="value">A value</option>
+          <option value="files">Files</option>
         </Select>
         {kind === 'file' ? (
           <Select

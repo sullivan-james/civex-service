@@ -1,8 +1,9 @@
 """`for_each: <step>.<output>`: the items a step runs over, one run each.
 
-An item is a row of a table output (`$CIVEX_OUT/tables/<name>.csv` of an
-earlier step), an element of a list, or a line of a text output
-(`civex output names="$(ls)"`; a text that is a JSON array is that array).
+An item is a row of a table output (`$CIVEX_OUT/<name>.csv` of an earlier
+step), a file of a folder output (`$CIVEX_OUT/<name>/`), an element of a list,
+or a line of a text output (`$CIVEX_OUT/<name>`; a text that is a JSON array is
+that array).
 The step sees its item as `$CIVEX_ITEM` (JSON), `$CIVEX_ITEM_INDEX` (from 0),
 `$CIVEX_ITEM_COUNT`, and for a row each column as `$CIVEX_ITEM_<COLUMN>`
 (upper case, only the columns whose names are shell-safe) or for a plain value
@@ -25,6 +26,12 @@ _COLUMN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 class ItemsError(ValueError):
     """What a `for_each` names isn't something to loop over."""
+
+
+def env_name(prefix: str, name: str) -> str | None:
+    """`<PREFIX><NAME>` for an environment variable, or None when `name` isn't
+    shell-safe (letters, digits and `_`, not starting with a digit)."""
+    return f"{prefix}{str(name).upper()}" if _COLUMN.match(str(name)) else None
 
 
 def items_of(value: Any, ref: str) -> list[Any]:
@@ -70,8 +77,9 @@ def item_env(item: Any, index: int, count: int) -> dict[str, str]:
     }
     if isinstance(item, dict):
         for name, value in item.items():
-            if _COLUMN.match(str(name)):
-                env[f"CIVEX_ITEM_{str(name).upper()}"] = (
+            var = env_name("CIVEX_ITEM_", name)
+            if var:
+                env[var] = (
                     value if isinstance(value, str) else json.dumps(value, default=str)
                 )
     else:

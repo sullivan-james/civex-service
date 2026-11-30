@@ -1,6 +1,6 @@
 import type { StepInfo } from '../api/steps'
 import type { WorkflowDraft } from './workflowModel'
-import { INPUT_SOURCE } from './workflowModel'
+import { INPUT_SOURCE, RECORD_SOURCE } from './workflowModel'
 
 /** What one step takes and gives, as the pipeline draws it. */
 export interface StepFlow {
@@ -9,20 +9,6 @@ export interface StepFlow {
   gets: { name: string; from: string | null; output: string | null }[]
   /** The named outputs later steps can read. */
   gives: string[]
-}
-
-/** Names a command hands on (`civex output name=value`): what a step's
- * `outputs:` is filled from, so it is rarely typed. */
-export function outputsOfCommand(command: string): string[] {
-  const names: string[] = []
-  const re = /civex\s+output\s+((?:[A-Za-z_]\w*=\S*\s*)+)/g
-  for (const m of command.matchAll(re)) {
-    for (const part of m[1].trim().split(/\s+/)) {
-      const name = part.split('=')[0]
-      if (name && !names.includes(name)) names.push(name)
-    }
-  }
-  return names
 }
 
 /** The gets and gives of every step, in order. A step's gets from "earlier"
@@ -54,7 +40,7 @@ export function flowOf(
       if (!ref) continue
       const [from, output] = ref.split('.')
       gets.push(
-        from === INPUT_SOURCE
+        from === INPUT_SOURCE || from === RECORD_SOURCE
           ? { name, from: null, output: output ?? null }
           : { name, from, output: output ?? null },
       )

@@ -67,7 +67,6 @@ def _host_ctx(project_dir: Path):
         "workflows/a.yaml",
         "config.toml",
         "steps/a.bin",
-        "steps/Makefile",
         "steps/../plugins/x.py",
         "steps/.hidden.py",
         "a.py",

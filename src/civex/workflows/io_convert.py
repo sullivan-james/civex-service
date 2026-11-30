@@ -427,3 +427,28 @@ def table_rows(value: Any) -> list[dict[str, Any]] | None:
         columns, _, data = _read_ndjson_table(Path(value["path"]))
         return _columnar_to_records(columns, data)
     return None
+
+
+def write_table_csv(value: Any, dest: Path) -> None:
+    """A table in wire form (inline, or a scratch file read a row at a time) as
+    the CSV `dest`."""
+    import csv
+
+    with dest.open("w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f, lineterminator="\n")
+        if value.get("encoding") == "inline":
+            columns, data = value["columns"], value["data"]
+            w.writerow(columns)
+            n = max((len(v) for v in data.values()), default=0)
+            for i in range(n):
+                w.writerow(["" if data[c][i] is None else data[c][i] for c in columns])
+            return
+        with Path(value["path"]).open("r", encoding="utf-8") as src:
+            columns = json.loads(src.readline())["columns"]
+            w.writerow(columns)
+            for line in src:
+                if line.strip():
+                    row = json.loads(line)
+                    w.writerow(
+                        ["" if row.get(c) is None else row.get(c) for c in columns]
+                    )

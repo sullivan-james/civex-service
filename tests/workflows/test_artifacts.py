@@ -167,7 +167,8 @@ def test_a_later_job_gets_an_earlier_jobs_artifact_and_the_run_keeps_it(
                 "id": "a",
                 "run": {
                     "command": "mkdir -p o; echo x > o/f; civex artifact upload rep o; "
-                    "civex output v=1"
+                    'printf 1 > "$CIVEX_OUT/v"',
+                    "outputs": ["v"],
                 },
             },
             # `if:` on a: a new job (its own workspace), run after a

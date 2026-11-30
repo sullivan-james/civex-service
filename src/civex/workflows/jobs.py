@@ -177,9 +177,24 @@ class JobRunner:
     def run(
         self, spec: Any, request: dict[str, Any], work: Any, timeout: float
     ) -> dict[str, Any]:
+        from civex.workflows.step_contract import GETS_FOLDER, stage_gets
+
+        run_dir_ = getattr(self._ctx, "run_dir", None)
+        steps = []
+        for s in self._steps:
+            d = s.to_dict()
+            # What each step gets, staged for it (`$CIVEX_IN` is its own folder).
+            d["inputs"] = stage_gets(
+                self._ctx,
+                s.inputs or {},
+                work,
+                run_dir_,
+                f"{GETS_FOLDER}/{s.out}" if s.out else GETS_FOLDER,
+            )
+            steps.append(d)
         job = {
             "image": self._image,
-            "steps": [s.to_dict() for s in self._steps],
+            "steps": steps,
             "cache": (
                 {
                     "paths": list(self._cache.paths),
@@ -249,7 +264,11 @@ class JobRunner:
                         return
                     continue
                 take_products(
-                    changes, out, getattr(self._ctx, "run_dir", None), step.id
+                    changes,
+                    out,
+                    getattr(self._ctx, "run_dir", None),
+                    step.id,
+                    list(step.spec.get("outputs") or []),
                 )
                 apply_changes(self._ctx, changes, out, self._records)
             except Exception as e:  # noqa: BLE001 - whatever was wrong with the change

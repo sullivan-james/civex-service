@@ -278,6 +278,7 @@ class LocalStepRunner:
                     **request,
                     "context": {**request["context"], "step": item["id"]},
                     "params": item.get("params") or {},
+                    "inputs": item.get("inputs") or {},
                 }
                 out_name = str(item.get("out") or "")
                 left = min(float(item["timeout"]), deadline - time.monotonic())
@@ -510,7 +511,7 @@ class LocalStepRunner:
         """Where a step finds its records and leaves its answer (`workflows.step_cli`
         defines them): `CIVEX_RECORDS`, `CIVEX_RECORD_ID` (one record),
         `CIVEX_RECORD_COUNT`, `CIVEX_CHILDREN` and `CIVEX_CHILD_COUNT` (a step with `children:`), `CIVEX_INPUT_DIR`, `CIVEX_PARAMS`, `CIVEX_OUT` and
-        `CIVEX_PRIOR_OUT` (the job's earlier steps' folders). Paths as the step sees
+        `CIVEX_PRIOR_OUT` (the job's earlier steps' folders), `CIVEX_IN` and `CIVEX_IN_<NAME>` (what it gets). Paths as the step sees
         them: under /work in a container, else under `work`."""
         from civex.workflows.step_cli import (
             ARTIFACTS_IN,
@@ -545,6 +546,15 @@ class LocalStepRunner:
             env["CIVEX_CHILD_COUNT"] = str(len(request.get("child_ids") or []))
         if len(request["records"]) == 1:
             env["CIVEX_RECORD_ID"] = str(request["records"][0]["id"])
+        # What the step gets: the folder, and each small thing or the path of
+        # each file, table or set as a variable of its own.
+        env["CIVEX_IN"] = f"{base}/gets" + (f"/{out_name}" if out_name else "")
+        from civex.workflows.items import env_name
+
+        for name, got in (request.get("inputs") or {}).items():
+            var = env_name("CIVEX_IN_", name)
+            if var and isinstance(got, dict):
+                env[var] = got["value"] if "value" in got else f"{base}/{got['path']}"
         item = c.get("item")
         if item:
             from civex.workflows.items import item_env

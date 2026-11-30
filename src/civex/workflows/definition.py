@@ -246,8 +246,9 @@ class StepRun(BaseModel):
     # `continue-on-error: true` (commands only): the step failing does not stop
     # the job or the run; it is reported as failed and the next step runs.
     continue_on_error: bool = Field(default=False, alias="continue-on-error")
-    # `outputs: [rows, total]`: the named outputs (`civex output rows=3`, or a
-    # `tables/<name>.csv`) the step promises to give. One it does not give fails
+    # `outputs: [rows, total]`: the named outputs the step promises to give, each
+    # in `$CIVEX_OUT` as a text file `<name>`, a table `<name>.csv` or a folder
+    # `<name>/` of files. One it does not give fails
     # the step, naming it, so a later step never reads a name that isn't there.
     outputs: list[str] = []
     params: dict = {}

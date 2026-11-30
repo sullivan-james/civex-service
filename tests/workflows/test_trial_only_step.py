@@ -19,7 +19,7 @@ runs_on: server
 record_schema: doc
 steps:
   - id: a
-    run: {command: first, image: img:1}
+    run: {command: first, image: img:1, outputs: [out]}
   - id: b
     inputs: {x: a.out}
     run: {command: second, image: img:1}
@@ -38,7 +38,8 @@ def world(ctx):
     class Runner:
         def run(self, spec, request, work, timeout):
             ran.append(request["context"]["step"])
-            return {"contract": 1, "set": {}, "output": {"out": "v"}}
+            (work / request["context"]["out"] / "out").write_text("v")
+            return {"contract": 1, "set": {}}
 
     project = dataclasses.replace(
         Project.local(ctx.config),

@@ -398,6 +398,7 @@ def _program_result(step: StepDef, changes: Any) -> StepResult:
             **changes.counts(),
             "log": changes.log,
             "warnings": changes.warnings,
+            **({"undeclared": changes.undeclared} if changes.undeclared else {}),
             # What the records were given (context, lookups); a long batch
             # shows its first records.
             "resolved": dict(list(changes.resolved.items())[:_RESOLVED_SHOWN]),
@@ -477,8 +478,8 @@ def _undelivered(step: StepDef, changes: Any) -> str | None:
         if name not in changes.outputs and name not in changes.tables:
             return (
                 f"step '{step.id}' declares output '{name}' (`outputs:`) but "
-                f"didn't give it: `civex output {name}=...` or "
-                f"`$CIVEX_OUT/tables/{name}.csv`"
+                f"left nothing for it: write `$CIVEX_OUT/{name}` (a value), "
+                f"`$CIVEX_OUT/{name}.csv` (a table) or files in `$CIVEX_OUT/{name}/`"
             )
     return None
 
@@ -697,8 +698,6 @@ def _run_segment(
             if left is not None:
                 timeout = min(timeout, left)
             step_inputs = _resolve_inputs(step.inputs, step_outputs)
-            if step is lead:
-                inputs = step_inputs
             job_steps.append(
                 jobs_mod.JobStep(
                     id=step.id,
@@ -841,13 +840,14 @@ def _run_segment(
             )
             exc.step_executions = step_executions  # type: ignore[attr-defined]
             raise exc
-        # What the step said with `civex output` is read by later steps as
+        # What the step gave in `$CIVEX_OUT` is read by later steps as
         # `<step>.<name>` (`if:`, `inputs:`), beside the keys every step has.
         env_said = (r or {}).get("environment")
         outputs = {
             **changes.outputs,
             **changes.tables,
             **changes.counts(),
+            **({"undeclared": changes.undeclared} if changes.undeclared else {}),
             "log": lines,
             # (`staged` holds only what staging noted, such as a record a lookup
             # skipped: the steps' own notes come back in `r`.)
@@ -885,13 +885,15 @@ def _run(
     only_step: str | None = None,
 ) -> list[dict[str, Any]]:
     _validate_contracts(wf, plugins)
-    virtual_ids = set(initial_outputs.keys()) if initial_outputs else None
+    virtual_ids = {*(initial_outputs or {}), "__record__"}
     order = topological_sort(wf.steps, virtual_ids=virtual_ids)
     dependency_graph = _build_dependency_graph(wf.steps, virtual_ids=virtual_ids)
     if only_step is not None:
         order = _needed_for(only_step, order, dependency_graph, initial_outputs or {})
     log.info("Execution order: %s", [s.id for s in order])
     step_outputs: dict[str, dict[str, Any]] = dict(initial_outputs or {})
+    # `__record__.<field>`: the record's own fields (and files) as step inputs.
+    step_outputs["__record__"] = dict(getattr(ctx.record, "data", None) or {})
     # Steps that share a sandbox (`workflows.jobs`): run together, from their
     # first step, when the host's runner can run a job.
     job_segments = {

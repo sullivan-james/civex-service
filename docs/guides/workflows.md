@@ -153,7 +153,7 @@ job: they run in order in one sandbox and one workspace, so a file a step writes
 is there for the next (a program built in one step can be run by the next, in the
 same environment), and `env` is what the workflow and each step declare. A step
 that names a different `image` starts a new sandbox: hand the binary on as an
-output file (`$CIVEX_OUT/sets/<name>/`) instead. The
+output (`$CIVEX_OUT/<name>/`, a folder) instead. The
 first step that fails stops the job and the run, unless it says
 `continue-on-error: true` (it is then reported as failed and the next step runs).
 
@@ -202,7 +202,9 @@ A `run:` step is told where its records are by environment variables:
 | `CIVEX_CHILDREN` | with [`children:`](#children-records-beneath-the-run-records) only: `_children.jsonl`, one `{"id", "schema", "parent", "fields"}` per line; `CIVEX_CHILD_COUNT` is how many |
 | `CIVEX_INPUT_DIR` | the staged files, `<record id>/<field>/<filename>` |
 | `CIVEX_PARAMS` | the step's `params` as JSON |
-| `CIVEX_OUT` | a folder of this step's own: what it leaves there is its answer |
+| `CIVEX_IN`, `CIVEX_IN_<NAME>` | what the step gets (`inputs:`): a file, CSV or folder for each name; a small value, or the path of the rest, in the variable |
+| `CIVEX_OUT` | a folder of this step's own: what it gives (`outputs:`: a file, a CSV or a folder for each name) and what it changes (the `civex` command, `set.json`) |
+| `CIVEX_ITEM`, `CIVEX_ITEM_<COLUMN>`, `CIVEX_ITEM_PATH` | with `for_each:` only: the item, its columns, the file's path |
 | `CIVEX_ARTIFACTS` | the job's folder for [artifacts](#artifacts) |
 
 and has a `civex` command on its `PATH` (standard library Python, so the image
@@ -214,7 +216,6 @@ civex records get ID [--field F]
 civex records set ID field=text field:=json field@=file
 civex records create SCHEMA field=value ... [--collection C] [--parent ID]
 civex file get ID FIELD [--to PATH]         civex file put ID FIELD PATH [--name N]
-civex output name=value                     civex output get NAME
 civex log MESSAGE...
 civex warn MESSAGE... [--record ID]         civex fail MESSAGE... [--record ID]
 civex artifact upload NAME PATH...          civex artifact get NAME [DEST]
@@ -270,9 +271,10 @@ space and is ignored.
 A step after another in a job sees what the earlier step asked for: `civex
 records get` and `civex file get` lay the earlier steps' changes over the records
 file (`$CIVEX_RECORDS` itself stays as the job began, and records an earlier step
-created have no id yet, so they are not shown). `civex output name=value` is read
-by a later step in the job with `civex output get NAME`, and by steps in later
-jobs as `<step>.<name>` in `if:` and `inputs:`.
+created have no id yet, so they are not shown). What a step gives in
+`$CIVEX_OUT` (`outputs:`) is read by later steps as `<step>.<name>` in `if:` and
+`inputs:`, and arrives in their `$CIVEX_IN` (see Steps: what a commands step
+gets and gives).
 
 ### Children: records beneath the run's records
 

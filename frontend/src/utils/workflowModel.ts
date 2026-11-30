@@ -95,6 +95,8 @@ export interface WorkflowDraft {
 }
 
 export const INPUT_SOURCE = '__input__'
+/** `__record__.<field>`: a field or file of the record the workflow runs on. */
+export const RECORD_SOURCE = '__record__'
 
 export function emptyDraft(): WorkflowDraft {
   return {

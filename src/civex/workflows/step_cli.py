@@ -42,8 +42,8 @@ made of:
   collection, parent}]}``, ``{"files": [{record, field, path, filename}]}``,
   ``{"log": [line]}``, ``{"delete": [id, ...]}``: records of the step, removed
   after it, when ``needs.capabilities`` lists ``delete_record`` or ``delete``),
-  ``{"warn": [{message, record}]}`` and ``{"fail": [{message, record}]}`` (below)
-  and ``{"output": {name: value}}``. Lines are merged in
+  ``{"warn": [{message, record}]}`` and ``{"fail": [{message, record}]}`` (below).
+  Lines are merged in
   order, a later ``set`` of a field wins. (``civex log`` only writes to stderr,
   which is the step's log.)
 - ``set.json``: ``{id: {field: value}}``, applied before the lines.
@@ -144,9 +144,10 @@ RESERVED_OUTPUTS = frozenset(
     | {"exit_code"}
 )
 _OUTPUT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_ANSWER_KEYS = ("set", "create", "files", "log", "output", "delete", "warn", "fail")
+_ANSWER_KEYS = ("set", "create", "files", "log", "delete", "warn", "fail")
 MAX_NOTES = 1000  # warnings (and failures) one step may leave
 MAX_NOTE_CHARS = 2000  # of one message
+_RECORD_ID = re.compile(r"^[0-9a-fA-F-]{32,36}$")
 _ARTIFACT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
@@ -163,7 +164,6 @@ def empty_answer() -> dict[str, Any]:
         "create": [],
         "files": [],
         "log": [],
-        "output": {},
         "delete": [],
         "warn": [],
         "fail": [],
@@ -214,23 +214,6 @@ def merge(into: dict[str, Any], part: dict[str, Any]) -> None:
     into["delete"] += [i for i in dict.fromkeys(ids) if i not in seen]
     if len(into["delete"]) > MAX_DELETES:
         raise ChangesError(f"'delete' names over {MAX_DELETES} records")
-    for name, value in (part.get("output") or {}).items():
-        check_output(name, value)
-        into["output"][name] = value
-
-
-def check_output(name: Any, value: Any) -> None:
-    if not isinstance(name, str) or not _OUTPUT_NAME.match(name):
-        raise ChangesError(
-            f"output name {name!r} must be letters, digits and underscores, "
-            "not starting with a digit"
-        )
-    if name in RESERVED_OUTPUTS:
-        raise ChangesError(f"'{name}' is a name civex keeps for itself")
-    if not isinstance(value, str) or len(value.encode("utf-8")) > MAX_OUTPUT_VALUE:
-        raise ChangesError(
-            f"output '{name}' must be text of at most {MAX_OUTPUT_VALUE} bytes"
-        )
 
 
 def _lines(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
@@ -263,7 +246,7 @@ def _lines(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
 
 def read_out(out: Path, given: set[str] | None = None) -> dict[str, Any]:
     """Everything a step left in `out`, as one answer of the step contract
-    (plus `output`). Paths in `files` are relative to `out`. `given`: the record
+    Paths in `files` are relative to `out`. `given`: the record
     ids a folder may be named for (None: any folder that isn't `files/`)."""
     answer = empty_answer()
     if not out.is_dir():
@@ -285,6 +268,8 @@ def read_out(out: Path, given: set[str] | None = None) -> dict[str, Any]:
             or child.is_symlink()
             or not child.is_dir()
             or (given is not None and child.name not in given)
+            # (a folder of the step's own outputs is not a record's)
+            or (given is None and not _RECORD_ID.match(child.name))
         ):
             continue
         for f in sorted(child.iterdir()):
@@ -397,7 +382,7 @@ def _pending() -> dict[str, Any]:
         part = read_out(d)
         merge(
             answer,
-            {"set": part["set"], "output": part["output"], "delete": part["delete"]},
+            {"set": part["set"], "delete": part["delete"]},
         )
         for f in part["files"]:
             files[(f["record"], f["field"])] = str(d / f["path"])
@@ -673,27 +658,6 @@ def _cmd_file(a: argparse.Namespace) -> None:
         )
 
 
-def _cmd_output(a: argparse.Namespace) -> None:
-    if a.items[0] == "get":
-        if len(a.items) != 2:
-            raise _Fail("usage: civex output get NAME")
-        name = a.items[1]
-        for d in reversed(_dirs()):
-            got = read_out(d)["output"].get(name)
-            if got is not None:
-                print(got)
-                return
-        raise _Fail(f"no output '{name}' yet")
-    out: dict[str, str] = {}
-    for item in a.items:
-        name, eq, value = item.partition("=")
-        if not eq:
-            raise _Fail(f"'{item}' isn't name=value")
-        check_output(name, value)
-        out[name] = value
-    _append({"output": out})
-
-
 def _artifacts() -> Path:
     return Path(_env("CIVEX_ARTIFACTS"))
 
@@ -892,11 +856,6 @@ def parser() -> argparse.ArgumentParser:
         w.add_argument("message", nargs="+")
         w.add_argument("--record", help="the record this is about (its id)")
         w.set_defaults(run=run)
-    op = sub.add_parser(
-        "output", help="name=value for later steps; `output get NAME` reads one"
-    )
-    op.add_argument("items", nargs="+")
-    op.set_defaults(run=_cmd_output)
     return p
 
 

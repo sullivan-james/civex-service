@@ -11,10 +11,7 @@ from civex.workflows.definition import WorkflowDef
 from civex.workflows.items import ItemsError, item_env, items_of
 from workflows.test_step_cli import world  # noqa: F401
 
-TABLE = (
-    'mkdir -p "$CIVEX_OUT/tables"\n'
-    "printf 'name,size\\nfoo,1\\nbar,2\\nbaz,3\\n' > \"$CIVEX_OUT/tables/rows.csv\"\n"
-)
+TABLE = "printf 'name,size\\nfoo,1\\nbar,2\\nbaz,3\\n' > \"$CIVEX_OUT/rows.csv\"\n"
 
 
 def _wf(steps):
@@ -69,7 +66,7 @@ def test_a_step_runs_once_per_row_and_gathers_what_they_give(world) -> None:  # 
             {
                 "id": "each",
                 "for_each": "make.rows",
-                "run": 'civex output seen="$CIVEX_ITEM_NAME-$CIVEX_ITEM_INDEX/$CIVEX_ITEM_COUNT"',
+                "run": 'printf %s "$CIVEX_ITEM_NAME-$CIVEX_ITEM_INDEX/$CIVEX_ITEM_COUNT" > "$CIVEX_OUT/seen"',
                 "outputs": ["seen"],
             },
         ]
@@ -83,11 +80,12 @@ def test_an_item_that_fails_is_a_warning_the_rest_go_on(world) -> None:  # noqa:
     go, _, _ = world
     out, _ = go(
         [
-            {"id": "make", "run": TABLE},
+            {"id": "make", "run": TABLE, "outputs": ["rows"]},
             {
                 "id": "each",
                 "for_each": "make.rows",
-                "run": '[ "$CIVEX_ITEM_NAME" != bar ] || exit 3\ncivex output n=$CIVEX_ITEM_NAME',
+                "run": '[ "$CIVEX_ITEM_NAME" != bar ] || exit 3\nprintf %s "$CIVEX_ITEM_NAME" > "$CIVEX_OUT/n"',
+                "outputs": ["n"],
             },
         ]
     )
@@ -102,7 +100,7 @@ def test_every_item_failing_fails_the_step(world) -> None:  # noqa: F811
     with pytest.raises(StepExecutionError):
         go(
             [
-                {"id": "make", "run": TABLE},
+                {"id": "make", "run": TABLE, "outputs": ["rows"]},
                 {"id": "each", "for_each": "make.rows", "run": "exit 1"},
             ]
         )
@@ -111,8 +109,10 @@ def test_every_item_failing_fails_the_step(world) -> None:  # noqa: F811
 def test_a_declared_output_that_is_missing_fails_naming_it(world) -> None:  # noqa: F811
     go, _, _ = world
     with pytest.raises(StepExecutionError, match="declares output 'total'"):
-        go([{"id": "a", "run": "civex output other=1", "outputs": ["total"]}])
-    out, _ = go([{"id": "a", "run": "civex output total=1", "outputs": ["total"]}])
+        go([{"id": "a", "run": 'printf 1 > "$CIVEX_OUT/other"', "outputs": ["total"]}])
+    out, _ = go(
+        [{"id": "a", "run": 'printf 1 > "$CIVEX_OUT/total"', "outputs": ["total"]}]
+    )
     assert out[0]["outputs"]["total"] == "1"
 
 
@@ -124,11 +124,12 @@ def test_items_run_side_by_side_and_gather_in_item_order(world) -> None:  # noqa
     started = time.monotonic()
     out, _ = go(
         [
-            {"id": "make", "run": TABLE},
+            {"id": "make", "run": TABLE, "outputs": ["rows"]},
             {
                 "id": "each",
                 "for_each": "make.rows",
-                "run": 'sleep 1.5\ncivex output n="$CIVEX_ITEM_NAME"',
+                "run": 'sleep 1.5\nprintf %s "$CIVEX_ITEM_NAME" > "$CIVEX_OUT/n"',
+                "outputs": ["n"],
             },
         ]
     )
@@ -142,11 +143,12 @@ def test_one_at_a_time_when_asked(world) -> None:  # noqa: F811
     ctx.config.workflows.item_parallel = 1
     out, _ = go(
         [
-            {"id": "make", "run": TABLE},
+            {"id": "make", "run": TABLE, "outputs": ["rows"]},
             {
                 "id": "each",
                 "for_each": "make.rows",
-                "run": 'civex output n="$CIVEX_ITEM_NAME"',
+                "run": 'printf %s "$CIVEX_ITEM_NAME" > "$CIVEX_OUT/n"',
+                "outputs": ["n"],
             },
         ]
     )
@@ -169,15 +171,46 @@ def test_a_set_of_files_is_looped_over_with_each_files_path(world) -> None:  # n
             {
                 "id": "make",
                 "outputs": ["parts"],
-                "run": 'mkdir -p "$CIVEX_OUT/sets/parts"\n'
-                'echo one > "$CIVEX_OUT/sets/parts/a.txt"\n'
-                'echo two > "$CIVEX_OUT/sets/parts/b.txt"\n',
+                "run": 'mkdir -p "$CIVEX_OUT/parts"\n'
+                'echo one > "$CIVEX_OUT/parts/a.txt"\n'
+                'echo two > "$CIVEX_OUT/parts/b.txt"\n',
             },
             {
                 "id": "each",
                 "for_each": "make.parts",
-                "run": 'civex output got="$CIVEX_ITEM_NAME:$(cat "$CIVEX_ITEM_PATH")"',
+                "run": 'printf %s "$CIVEX_ITEM_NAME:$(cat "$CIVEX_ITEM_PATH")" > "$CIVEX_OUT/got"',
+                "outputs": ["got"],
             },
         ]
     )
     assert out[1]["outputs"]["got"] == ["a.txt:one", "b.txt:two"]
+
+
+def test_a_step_gets_files_for_each_kind_of_input(world) -> None:  # noqa: F811
+    go, _, _ = world
+    out, _ = go(
+        [
+            {
+                "id": "make",
+                "outputs": ["rows", "n", "parts"],
+                "run": TABLE
+                + 'printf 42 > "$CIVEX_OUT/n"\n'
+                + 'mkdir -p "$CIVEX_OUT/parts"\necho x > "$CIVEX_OUT/parts/a.txt"\n',
+            },
+            {
+                "id": "use",
+                "inputs": {"rows": "make.rows", "n": "make.n", "parts": "make.parts"},
+                "outputs": ["seen"],
+                "run": 'printf "%s|%s|%s|%s|%s" "$(head -1 "$CIVEX_IN/rows.csv")" '
+                '"$(cat "$CIVEX_IN/n")" "$CIVEX_IN_N" "$(ls "$CIVEX_IN/parts")" '
+                '"${CIVEX_IN_ROWS##*/}" > "$CIVEX_OUT/seen"',
+            },
+        ]
+    )
+    assert out[1]["outputs"]["seen"] == "name,size|42|42|a.txt|rows.csv"
+
+
+def test_scratch_in_the_out_folder_is_named_not_given(world) -> None:  # noqa: F811
+    go, _, _ = world
+    out, _ = go([{"id": "a", "run": 'echo hi > "$CIVEX_OUT/scratch"', "outputs": []}])
+    assert out[0]["outputs"]["undeclared"] == ["scratch"]
