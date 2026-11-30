@@ -41,6 +41,8 @@ __all__ = [
 MAX_FAILED_RECORDS = 100
 # The most warnings a host lists on one run.
 MAX_WARNINGS = 100
+# Most lines of one step's log (and of its host notes) a run page shows.
+MAX_STEP_LOG_LINES = 2000
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,12 @@ class HostStep:
     # pending, running, completed, failed, cancelled or skipped.
     status: str
     duration_seconds: float | None = None
+    # What the step itself printed, one line each (at most `MAX_STEP_LOG_LINES`,
+    # the last ones when there were more).
+    log: list[str] = field(default_factory=list)
+    # What the host did for this step, in its own words ("cache restored",
+    # "warm sandbox reused", "installed requirements"), apart from `log`.
+    notes: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

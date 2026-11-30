@@ -2,6 +2,7 @@ import { type StepExecution } from '../../api/workflows'
 import { type StepInfo } from '../../api/steps'
 import { Badge, Disclosure } from '../ui'
 import { Check, XCircle, SkipForward } from '../ui/icons'
+import { GLOSSARY } from '../../utils/glossary'
 import { pluginDisplayName, stepStory } from '../../utils/runNarrative'
 import StepValueDisplay from './StepValueDisplay'
 
@@ -59,7 +60,10 @@ export default function StepExecutionCard({
   plugins?: StepInfo[]
 }) {
   const hasInputs = step.inputs && Object.keys(step.inputs).length > 0
-  const hasOutputs = step.outputs && Object.keys(step.outputs).length > 0
+  // What the step printed is its own section; the rest of its outputs follow.
+  const { log: printed, ...rest } = step.outputs ?? {}
+  const lines = Array.isArray(printed) ? printed.map(String) : []
+  const hasOutputs = Object.keys(rest).length > 0
 
   return (
     <Disclosure
@@ -92,6 +96,19 @@ export default function StepExecutionCard({
           <span aria-hidden>·</span>
           <span className="font-mono">{step.plugin}</span>
         </div>
+        {lines.length > 0 && (
+          <div>
+            <h3 className="font-medium text-fg-muted mb-1">
+              {GLOSSARY.output}
+            </h3>
+            <pre
+              aria-label={`${step.step_id} output`}
+              className="max-h-[40vh] overflow-auto rounded border border-border bg-canvas-inset p-3 font-mono"
+            >
+              {lines.join('\n')}
+            </pre>
+          </div>
+        )}
         <div>
           <h3 className="font-medium text-fg-muted mb-1">Inputs</h3>
           {hasInputs ? (
@@ -103,7 +120,7 @@ export default function StepExecutionCard({
         <div>
           <h3 className="font-medium text-fg-muted mb-1">Outputs</h3>
           {hasOutputs ? (
-            <ValueList values={step.outputs!} />
+            <ValueList values={rest} />
           ) : (
             <p className="text-fg-muted">
               {step.status === 'skipped' ? "Didn't run" : 'None'}

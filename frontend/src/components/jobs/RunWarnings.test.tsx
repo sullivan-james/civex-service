@@ -30,15 +30,15 @@ describe('groupNotes', () => {
 describe('JobStatusBadge', () => {
   it('says a completed run with warnings is completed with warnings', () => {
     render(<JobStatusBadge status="completed" warnings={2} />)
-    expect(screen.getByText(/completed with 2 warnings/)).toBeTruthy()
+    expect(screen.getByText(/Done with 2 warnings/)).toBeTruthy()
   })
   it('keeps a clean run as completed', () => {
     render(<JobStatusBadge status="completed" />)
-    expect(screen.getByText('completed')).toBeTruthy()
+    expect(screen.getByText('Done')).toBeTruthy()
   })
   it('counts one warning in the singular', () => {
     render(<JobStatusBadge status="completed" warnings={1} />)
-    expect(screen.getByText(/completed with 1 warning$/)).toBeTruthy()
+    expect(screen.getByText(/Done with 1 warning$/)).toBeTruthy()
   })
 })
 

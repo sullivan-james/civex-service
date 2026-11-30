@@ -592,7 +592,14 @@ def _run_segment(
                     outputs=(
                         _json_safe(outputs)
                         if tolerated
-                        else ({"warnings": notes} if notes else None)
+                        else (
+                            {
+                                k: v
+                                for k, v in (("warnings", notes), ("log", lines))
+                                if v
+                            }
+                            or None
+                        )
                     ),
                     duration_seconds=took,
                     error=err,

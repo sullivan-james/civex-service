@@ -14,6 +14,7 @@ from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
 from civex.workflows.hosted_runs import (
+    MAX_STEP_LOG_LINES,
     MAX_WARNINGS,
     HostArtifact,
     HostRun,
@@ -2423,6 +2424,13 @@ class WorkflowRunStepResponse(BaseModel):
     plugin: str
     status: str
     duration_seconds: float
+    log: list[str] = Field(
+        default_factory=list, description="What the step printed, a line each."
+    )
+    notes: list[str] = Field(
+        default_factory=list,
+        description="What the host did for the step (cache restored, ...), a host's runs only.",
+    )
 
 
 class ArtifactResponse(BaseModel):
@@ -2569,6 +2577,8 @@ class WorkflowRunResponse(BaseModel):
                     plugin="",
                     status=x.status,
                     duration_seconds=x.duration_seconds or 0.0,
+                    log=x.log[-MAX_STEP_LOG_LINES:],
+                    notes=x.notes[-MAX_STEP_LOG_LINES:],
                 )
                 for x in detail.steps
             ]

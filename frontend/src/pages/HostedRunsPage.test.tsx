@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter as Router, Route, Routes } from 'react-router'
 import HostedRunsPage from './HostedRunsPage'
 import HostedRunDetailPage from './HostedRunDetailPage'
-import { countsText, viewRunUrl } from './hostedRuns'
+import { countsText } from './hostedRuns'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -74,10 +74,8 @@ describe('HostedRunsPage', () => {
       </QueryClientProvider>,
     )
     expect(await screen.findByText('ingest')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'View run' })).toHaveAttribute(
-      'href',
-      'https://host.example/runs/r1',
-    )
+    // The run has one page, here: no second page to hop to.
+    expect(screen.queryByRole('link', { name: 'View run' })).toBeNull()
   })
 
   it('counts runs by state and shows progress on the running one', async () => {
@@ -172,7 +170,7 @@ describe('HostedRunsPage', () => {
   })
 })
 
-describe('countsText and viewRunUrl', () => {
+describe('countsText', () => {
   it('says what a run was on and changed', () => {
     expect(countsText({ records: 1, changed: 0 })).toBe('1 record, 0 changed')
     expect(countsText({ records: 50, changed: 3 })).toBe(
@@ -180,17 +178,6 @@ describe('countsText and viewRunUrl', () => {
     )
     expect(countsText({ runs: 2 })).toBe('2 runs')
     expect(countsText(undefined)).toBe('')
-  })
-
-  it("hides the address when it is this app's own page for the run", () => {
-    expect(viewRunUrl({ id: 'a', url: '/o/n/data/runs/a' })).toBeNull()
-    expect(
-      viewRunUrl({ id: 'a', url: `${window.location.origin}/o/n/data/runs/a` }),
-    ).toBeNull()
-    expect(viewRunUrl({ id: 'a', url: 'https://other.example/runs/a' })).toBe(
-      'https://other.example/runs/a',
-    )
-    expect(viewRunUrl({ id: 'a', url: null })).toBeNull()
   })
 })
 
@@ -221,7 +208,7 @@ describe('HostedRunDetailPage with what the host offers', () => {
       ),
     )
 
-  it('shows counts, steps and failed records, and no View run for its own page', async () => {
+  it('shows counts, steps and failed records, and no View run hop', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => json(finished)),
@@ -315,10 +302,8 @@ describe('warnings on a host run', () => {
       ),
     )
     render(wrap(<HostedRunsPage />))
-    expect(
-      await screen.findByText(/completed with 2 warnings/),
-    ).toBeInTheDocument()
-    expect(screen.getAllByText('completed')).toHaveLength(1)
+    expect(await screen.findByText(/Done with 2 warnings/)).toBeInTheDocument()
+    expect(screen.getAllByText('Done')).toHaveLength(1)
   })
 
   it('lists the warnings by record on the run page', async () => {

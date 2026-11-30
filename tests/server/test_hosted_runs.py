@@ -212,7 +212,16 @@ class FullHost(FakeHost):
             can_cancel=True,
             can_rerun=True,
             rerun_options=("only_failed", "fresh"),
-            steps=[HostStep("fit", "completed", 2.5), HostStep("plot", "pending")],
+            steps=[
+                HostStep(
+                    "fit",
+                    "completed",
+                    2.5,
+                    log=["epoch 1", "epoch 2"],
+                    notes=["cache restored"],
+                ),
+                HostStep("plot", "pending"),
+            ],
             failed_records=[HostFailedRecord("rec1", "bad wav")],
         )
 
@@ -236,6 +245,9 @@ def test_a_run_carries_counts_steps_failed_records_and_what_may_be_done(
     assert got["records_touched"] == 1
     assert [s["step_id"] for s in got["steps"]] == ["fit", "plot"]
     assert got["steps"][0]["status"] == "completed" and got["steps_run"] == 1
+    assert got["steps"][0]["log"] == ["epoch 1", "epoch 2"]
+    assert got["steps"][0]["notes"] == ["cache restored"]
+    assert got["steps"][1]["log"] == [] and got["steps"][1]["notes"] == []
     assert got["failed_records"] == [{"record_id": "rec1", "error": "bad wav"}]
     assert got["can_cancel"] and got["can_rerun"]
     assert got["rerun_options"] == ["only_failed", "fresh"]

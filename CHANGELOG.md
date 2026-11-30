@@ -8,6 +8,16 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **One run page, with a log for each step.** A run has one page, whether it ran
+  here or on a host: the "View run" hop to a second page is gone. The page
+  lists each step with what it printed and, for a host's runs, what the host
+  did for it (cache restored, warm sandbox reused, what an install printed).
+  A step that failed opens by itself. A host passes `HostStep.log` and
+  `HostStep.notes` (at most `MAX_STEP_LOG_LINES` each); both default to empty,
+  and `steps[].log` and `steps[].notes` are on `GET /runs/{id}`. A local run's
+  failed step now keeps its output with the step. Run status and action words
+  are the same on every run screen: Waiting, Working, Done, Failed, Stopped;
+  Stop, Run again, Run again on failed, Run fresh.
 - **Undo a workflow run, and undo everything after a point.** A workflow run
   in Activity can now be undone as the one batch it is (it was refused
   before: only bulk edits, deletes and restores could). New "Undo after" on

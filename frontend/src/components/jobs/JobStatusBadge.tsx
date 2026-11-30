@@ -1,6 +1,7 @@
 import { type WorkflowJob } from '../../api/workflows'
 import { Badge } from '../ui'
 import { Check, XCircle, RefreshCw, Clock } from '../ui/icons'
+import { runStatusLabel } from '../../utils/glossary'
 import { runProblems } from '../../utils/runNarrative'
 
 export default function JobStatusBadge({
@@ -25,37 +26,39 @@ export default function JobStatusBadge({
         ].filter(Boolean)
         return (
           <Badge variant="attention" className="gap-1">
-            <XCircle size={12} /> completed with {parts.join(' and ')}
+            <XCircle size={12} /> {runStatusLabel('completed')} with{' '}
+            {parts.join(' and ')}
           </Badge>
         )
       }
       return (
         <Badge variant="success" className="gap-1">
-          <Check size={12} /> completed
+          <Check size={12} /> {runStatusLabel('completed')}
         </Badge>
       )
     case 'failed':
       return (
         <Badge variant="danger" className="gap-1">
-          <XCircle size={12} /> failed
+          <XCircle size={12} /> {runStatusLabel('failed')}
         </Badge>
       )
     case 'cancelled':
       return (
         <Badge variant="default" className="gap-1">
-          <XCircle size={12} /> cancelled
+          <XCircle size={12} /> {runStatusLabel('cancelled')}
         </Badge>
       )
     case 'running':
       return (
         <span className="inline-flex items-center gap-1 text-xs font-medium text-accent">
-          <RefreshCw size={12} className="animate-spin" /> running
+          <RefreshCw size={12} className="animate-spin" />{' '}
+          {runStatusLabel('running')}
         </span>
       )
     default:
       return (
         <Badge variant="default" className="gap-1">
-          <Clock size={12} /> pending
+          <Clock size={12} /> {runStatusLabel('pending')}
         </Badge>
       )
   }

@@ -68,6 +68,7 @@ from civex.workflows.definition import (
 )
 from civex.workflows.hosted_runs import (
     MAX_FAILED_RECORDS,
+    MAX_STEP_LOG_LINES,
     MAX_WARNINGS,
     RERUN_FRESH,
     RERUN_ONLY_FAILED,
@@ -116,6 +117,7 @@ __all__ = [
     "ARTIFACT_FILES",
     "ARTIFACT_MANIFEST",
     "MAX_FAILED_RECORDS",
+    "MAX_STEP_LOG_LINES",
     "MAX_WARNINGS",
     "MAX_RUN_MANY_RECORDS",
     "MAX_RUN_RECORDS",

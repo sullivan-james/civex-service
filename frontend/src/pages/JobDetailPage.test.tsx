@@ -244,7 +244,7 @@ describe('a run’s page', () => {
     )
     expect(alert).toHaveTextContent('nope.csv')
     expect(alert).toHaveTextContent('b_sel_149.csv')
-    expect(screen.getByText('completed with 2 problems')).toBeInTheDocument()
+    expect(screen.getByText('Done with 2 problems')).toBeInTheDocument()
   })
 
   it('shows no warning for a run that did everything', async () => {
@@ -258,6 +258,6 @@ describe('a run’s page', () => {
 
     await screen.findByRole('heading', { name: 'Import contours' })
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByText('completed')).toBeInTheDocument()
+    expect(screen.getByText('Done')).toBeInTheDocument()
   })
 })

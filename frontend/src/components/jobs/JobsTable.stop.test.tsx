@@ -255,7 +255,7 @@ describe('Runs table: stopping and what started a run', () => {
   it('lists cancelled runs as cancelled', async () => {
     jobs = [job({ status: 'cancelled', finished_at: '2026-10-04T10:00:03Z' })]
     renderIt()
-    expect(await screen.findByText('cancelled')).toBeInTheDocument()
+    expect((await screen.findAllByText('Stopped')).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: /^Cancel the/ })).toBeNull()
   })
 
@@ -733,13 +733,11 @@ describe('Runs table: stopping and what started a run', () => {
     ]
     renderIt()
 
-    expect(
-      await screen.findByText('completed with 2 problems'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('Done with 2 problems')).toBeInTheDocument()
     // the clean one still says plainly that it completed
-    expect(
-      screen.getAllByText('completed').some((el) => el.closest('td')),
-    ).toBe(true)
+    expect(screen.getAllByText('Done').some((el) => el.closest('td'))).toBe(
+      true,
+    )
   })
 })
 

@@ -517,7 +517,17 @@ export interface RunRow {
    * 100). */
   warnings?: RunNote[] | null
   /** Each step and how it went, in the single-run read. */
-  steps?: { step_id: string; status: string; duration_seconds: number }[] | null
+  steps?:
+    | {
+        step_id: string
+        status: string
+        duration_seconds: number
+        /** What the step printed, a line each. */
+        log?: string[]
+        /** What the host did for it (cache restored, ...). */
+        notes?: string[]
+      }[]
+    | null
 }
 
 export interface RunFailedRecord {
