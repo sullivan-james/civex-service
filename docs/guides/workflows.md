@@ -272,9 +272,10 @@ A tool with no `civex` needs only files. In `$CIVEX_OUT`:
 - `set.json`: `{"<record id>": {"field": value}}`.
 - `<record id>/<field>.<ext>`: attaches the file to that field of that record.
 - `changes.jsonl`: one change per line, each a piece of the step contract's answer
-  (`{"set": {...}}`, `{"create": [...]}`, `{"files": [...]}`),
-  `{"warn": [...]}`, `{"fail": [...]}` or `{"output": {"name": "text"}}`; what
-  `civex` writes.
+  (`{"set": {...}}`, `{"create": [...]}`, `{"files": [...]}`, `{"log": [...]}`,
+  `{"delete": [...]}`, `{"warn": [...]}` or `{"fail": [...]}`); what `civex`
+  writes. Any other key is refused (there is no `{"output": ...}`: a value a later
+  step reads is a file in `$CIVEX_OUT`, listed in `outputs:`).
 
 Anything else in `$CIVEX_OUT` (loose files, other folders) is the step's scratch
 space and is ignored.
@@ -332,7 +333,7 @@ path, size and sha256 (`civex.workflows.step_cli.artifact_manifest`).
 
 `civex artifact get NAME [DEST]` copies an artifact back (default `./NAME`), from
 the same job or from an earlier job of the same run: a step after an `if:` or a
-plugin step starts a new job, and is given what the jobs before it kept. A file
+built-in step starts a new job, and is given what the jobs before it kept. A file
 that no longer matches its manifest is refused. `civex artifact list` names what
 can be had. A job that fails keeps what it uploaded.
 
