@@ -74,6 +74,11 @@ class Project:
     # (`workflows.hosted_runs.HostedRuns`), used only where the host also offers
     # `features.HOSTED_RUNS`; None: runs happen on this machine.
     hosted_runs: Any = None
+    # Where what the last Try of a workflow gave is kept for "run this step" and the
+    # terminal (`workflows.trial_cache`), for a host whose requests are answered by
+    # more than one process: a private folder they all reach. Its bounds and eviction
+    # are the cache's own. None: in this process's memory.
+    trial_cache_dir: Any = None
     # Names this project's step caches (`workflows.step_runner.cache_key`), so
     # a host sharing one cache store between projects keeps them apart: its
     # project id. None: the project's folder.

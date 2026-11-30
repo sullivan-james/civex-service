@@ -152,7 +152,8 @@ export function RunThisStep({
       >
         {trial.isPending ? 'Running…' : label}
       </Button>
-      {hasFeature('terminal') && hasFeature('local_workflows') && (
+      {((hasFeature('terminal') && hasFeature('local_workflows')) ||
+        hasFeature('hosted_terminal')) && (
         <Button
           size="sm"
           variant="ghost"

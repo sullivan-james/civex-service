@@ -140,7 +140,7 @@ def test_a_set_of_files_from_the_last_try_is_there_for_one_step_and_is_freed(
     (tmp_path / "run" / "sets" / "a" / "parts" / "0-x.txt").unlink()  # the run is over
     seeded = trial_cache.seed(key, wf, ["fa", "fb"], "b")
     path = seeded["a"]["parts"][0]["path"]
-    assert os.path.isfile(path) and path.startswith(str(trial_cache.files_root()))
+    assert os.path.isfile(path) and path.startswith(str(trial_cache.kept_roots()[0]))
 
     work = tmp_path / "work"
     work.mkdir()
@@ -260,3 +260,25 @@ steps:
         ]
     finally:
         trial_cache.set_stand_in(key, "read.out", None)
+
+
+def test_a_shared_folder_keeps_a_try_for_another_process(world, tmp_path) -> None:
+    """With `Project.trial_cache_dir`, what a Try gave is read back from the folder
+    even by a process that has none in memory (a fresh module state stands in)."""
+    from civex.workflows import trial_cache
+
+    ctx, rec, ran = world
+    shared = tmp_path / "shared"
+    ctx.project = dataclasses.replace(ctx.project, trial_cache_dir=shared)
+    wf = parse_workflow(_WF)
+    assert try_workflow(ctx, wf, str(rec.id)).ok and ran == ["a", "b"]
+    assert (shared).is_dir() and any(shared.iterdir())
+    trial_cache._entries.clear()  # another process: nothing in memory
+    ran.clear()
+    result = try_workflow(ctx, wf, str(rec.id), only_step="b")
+    assert result.ok and ran == ["b"]  # `a` came from the folder
+    assert trial_cache.seed(("w", str(rec.id)), wf, ["x", "y"], "b", shared) == {}  # other fingerprints: not served
+    for n in range(trial_cache.MAX_ENTRIES + 3):  # bounded: the oldest entries go
+        trial_cache.remember(("w", f"r{n}"), ["x"], wf, [], keep=False, store=shared)
+        trial_cache._save(shared, ("w", f"r{n}"), {"a": ("x", {})}, set())
+    assert len([d for d in shared.iterdir() if (d / "data.json").is_file()]) <= trial_cache.MAX_ENTRIES

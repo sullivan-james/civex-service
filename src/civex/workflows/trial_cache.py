@@ -5,15 +5,24 @@ them: they are kept here, in memory, a few at a time and small, and are
 dropped (not served) when anything they depend on changes: the workflow
 outside the steps, the step itself or any step before it, the step scripts
 being edited, or the record. A Try that runs again replaces them.
+
+By default they are kept in this process's memory (and a temporary folder for
+files). A host whose requests are answered by several processes gives the project
+a private shared folder (`Project.trial_cache_dir`): the same entries, with the
+same bounds and eviction, are then kept there as files, so a Try in one process
+is seen by "run this step" or a terminal in another. Last writer wins; a reader
+that finds an entry half gone treats it as not kept.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import tempfile
 import time
+import uuid
 from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
@@ -73,10 +82,13 @@ def status(key: tuple[str, str], wf: Any, fps: list[str]) -> dict[str, dict[str,
         return out
 
 
-def files_root() -> Path | None:
-    """The folder the files of kept outputs are in (a place a step may be given
-    files from, as a run's own `sets/` is), or None while there are none."""
-    return _root
+_stores: set[Path] = set()  # shared folders used by this process
+
+
+def kept_roots() -> list[Path]:
+    """The folders the files of kept outputs are in (places a step may be given
+    files from, as a run's own `sets/` is): this process's, and any shared one."""
+    return [r for r in (_root, *_stores) if r is not None]
 
 
 def _is_set(v: Any) -> bool:
@@ -92,10 +104,12 @@ def _free(key: tuple[str, str]) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def _keep_files(outputs: dict[str, Any]) -> tuple[dict[str, Any], Path | None] | None:
-    """`outputs` with each set of files copied into a folder of this cache (so
-    they outlive the run), or None when they are over `MAX_FILE_BYTES`."""
-    global _root
+def _keep_files(
+    outputs: dict[str, Any], dest_root: Path
+) -> tuple[dict[str, Any], Path | None] | None:
+    """`outputs` with each set of files copied into a new folder under
+    `dest_root` (so they outlive the run), or None when they are over
+    `MAX_FILE_BYTES`."""
     sets = {k: v for k, v in outputs.items() if _is_set(v)}
     if not sets:
         return outputs, None
@@ -107,9 +121,8 @@ def _keep_files(outputs: dict[str, Any]) -> tuple[dict[str, Any], Path | None] |
     )
     if size > MAX_FILE_BYTES:
         return None
-    if _root is None:
-        _root = Path(tempfile.mkdtemp(prefix="civex-trial-"))
-    folder = Path(tempfile.mkdtemp(dir=_root))
+    dest_root.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(dir=dest_root))
     kept = dict(outputs)
     for name, files in sets.items():
         sub = folder / name
@@ -165,33 +178,113 @@ def _usable(outputs: dict[str, Any]) -> bool:
     )
 
 
+# -- a shared folder (`Project.trial_cache_dir`) --------------------------------
+
+
+def _entry_dir(store: Path, key: tuple[str, str]) -> Path:
+    return store / hashlib.sha256("\0".join(key).encode()).hexdigest()[:32]
+
+
+def _files_present(held: dict[str, tuple[str, dict[str, Any]]]) -> bool:
+    return all(
+        Path(f["path"]).is_file()
+        for _, outputs in held.values()
+        for v in outputs.values()
+        if _is_set(v)
+        for f in v
+    )
+
+
+def _load(store: Path, key: tuple[str, str]) -> dict[str, tuple[str, dict[str, Any]]]:
+    """What the shared folder holds for `key`: only entries whose files are all
+    still there (another process may be freeing them), and marked as used."""
+    _stores.add(store)
+    data = _entry_dir(store, key) / "data.json"
+    try:
+        raw = json.loads(data.read_text("utf-8"))
+        held = {sid: (str(fp), outputs) for sid, (fp, outputs) in raw.items()}
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not _files_present(held):
+        return {}
+    try:
+        os.utime(data)
+    except OSError:
+        pass
+    return held
+
+
+def _save(
+    store: Path,
+    key: tuple[str, str],
+    held: dict[str, tuple[str, dict[str, Any]]],
+    keep_folders: set[Path],
+) -> None:
+    """Write `held` as the entry for `key` (atomically), free the files folders of
+    this entry that it no longer names, and drop the oldest entries beyond
+    `MAX_ENTRIES`."""
+    _stores.add(store)
+    folder = _entry_dir(store, key)
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / f"data.{uuid.uuid4().hex[:8]}.tmp"
+    tmp.write_text(json.dumps(held, default=str), "utf-8")
+    os.replace(tmp, folder / "data.json")
+    named = {
+        Path(f["path"]).parent.parent
+        for _, o in held.values()
+        for v in o.values()
+        if _is_set(v)
+        for f in v
+    }
+    for sub in (folder / "files").glob("*") if (folder / "files").is_dir() else []:
+        if sub not in named and sub not in keep_folders:
+            shutil.rmtree(sub, ignore_errors=True)
+    entries = sorted(
+        (d for d in store.iterdir() if (d / "data.json").is_file()),
+        key=lambda d: (d / "data.json").stat().st_mtime,
+    )
+    for old in entries[: max(0, len(entries) - MAX_ENTRIES)]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def _drop(store: Path, key: tuple[str, str]) -> None:
+    shutil.rmtree(_entry_dir(store, key), ignore_errors=True)
+
+
 def seed(
-    key: tuple[str, str], wf: Any, fps: list[str], only: str | None = None
+    key: tuple[str, str],
+    wf: Any,
+    fps: list[str],
+    only: str | None = None,
+    store: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The kept outputs of the steps before `only` (all of them when None) that
     are still good."""
+    ids = [s.id for s in wf.steps]
+    before = ids if only is None else (ids[: ids.index(only)] if only in ids else [])
+    if store is not None:
+        held = _load(Path(store), key)
+    else:
+        with _lock:
+            held = _entries.get(key)  # type: ignore[assignment]
+            if held is None and key not in _stand_ins:
+                return {}
+            held = held or {}
+            if key in _entries:
+                _entries.move_to_end(key)
+    got = {
+        sid: held[sid][1]
+        for sid, fp in zip(before, fps)
+        if sid in held and held[sid][0] == fp
+    }
+    # What a person made up stands in for an earlier step's output.
     with _lock:
-        held = _entries.get(key)
-        if held is None and key not in _stand_ins:
-            return {}
-        held = held or {}
-        if key in _entries:
-            _entries.move_to_end(key)
-        ids = [s.id for s in wf.steps]
-        before = (
-            ids if only is None else (ids[: ids.index(only)] if only in ids else [])
-        )
-        got = {
-            sid: held[sid][1]
-            for sid, fp in zip(before, fps)
-            if sid in held and held[sid][0] == fp
-        }
-        # What a person made up stands in for an earlier step's output.
-        for ref, value in _stand_ins.get(key, {}).items():
-            src, _, name = ref.partition(".")
-            if src in before:
-                got[src] = {**got.get(src, {}), name: value}
-        return got
+        made = dict(_stand_ins.get(key, {}))
+    for ref, value in made.items():
+        src, _, name = ref.partition(".")
+        if src in before:
+            got[src] = {**got.get(src, {}), name: value}
+    return got
 
 
 def remember(
@@ -201,6 +294,7 @@ def remember(
     steps: list[dict[str, Any]],
     *,
     keep: bool = False,
+    store: Path | None = None,
 ) -> None:
     """Keep what `steps` (a run's step records) gave. `keep`: add to what is
     held (one step run), else replace it (a whole Try)."""
@@ -215,12 +309,30 @@ def remember(
             and _usable(e["outputs"])
         ):
             continue
-        kept = _keep_files(e["outputs"])
+        dest = (
+            _entry_dir(Path(store), key) / "files"
+            if store is not None
+            else _memory_root()
+        )
+        kept = _keep_files(e["outputs"], dest)
         if kept is None:
             continue
         got[e["step_id"]] = (by_id[e["step_id"]], kept[0])
         if kept[1] is not None:
             new_folders.append(kept[1])
+    if store is not None:
+        root = Path(store)
+        held = dict(_load(root, key)) if keep else {}
+        held = {sid: v for sid, v in held.items() if by_id.get(sid) == v[0]}
+        held.update(got)
+        if (
+            len(json.dumps(held, default=str)) > MAX_ENTRY_BYTES
+            or len(new_folders) > MAX_FOLDERS
+        ):
+            _drop(root, key)
+            return
+        _save(root, key, held, set(new_folders))
+        return
     with _lock:
         now = time.time()
         stamps = dict(_stamps.get(key, {})) if keep else {}
@@ -245,3 +357,10 @@ def remember(
             old, _ = _entries.popitem(last=False)
             _stamps.pop(old, None)
             _free(old)
+
+
+def _memory_root() -> Path:
+    global _root
+    if _root is None:
+        _root = Path(tempfile.mkdtemp(prefix="civex-trial-"))
+    return _root
