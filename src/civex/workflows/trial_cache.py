@@ -11,14 +11,76 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+import tempfile
 from collections import OrderedDict
+from pathlib import Path
 from threading import Lock
 from typing import Any
 
 MAX_ENTRIES = 8  # (workflow, record) pairs kept
 MAX_ENTRY_BYTES = 1_000_000  # of JSON, all the steps of one pair
+MAX_FILE_BYTES = 50_000_000  # of the files a step gave (sets), each remember
+MAX_FOLDERS = 6  # file folders one pair may hold before it is dropped
 
 _lock = Lock()
+_root: Path | None = None  # where kept files live; made when first needed
+_folders: dict[tuple[str, str], list[Path]] = {}
+
+
+def files_root() -> Path | None:
+    """The folder the files of kept outputs are in (a place a step may be given
+    files from, as a run's own `sets/` is), or None while there are none."""
+    return _root
+
+
+def _is_set(v: Any) -> bool:
+    return (
+        isinstance(v, list)
+        and bool(v)
+        and all(isinstance(x, dict) and set(x) == {"name", "path"} for x in v)
+    )
+
+
+def _free(key: tuple[str, str]) -> None:
+    for folder in _folders.pop(key, []):
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _keep_files(outputs: dict[str, Any]) -> tuple[dict[str, Any], Path | None] | None:
+    """`outputs` with each set of files copied into a folder of this cache (so
+    they outlive the run), or None when they are over `MAX_FILE_BYTES`."""
+    global _root
+    sets = {k: v for k, v in outputs.items() if _is_set(v)}
+    if not sets:
+        return outputs, None
+    size = sum(
+        Path(f["path"]).stat().st_size
+        for v in sets.values()
+        for f in v
+        if Path(f["path"]).is_file()
+    )
+    if size > MAX_FILE_BYTES:
+        return None
+    if _root is None:
+        _root = Path(tempfile.mkdtemp(prefix="civex-trial-"))
+    folder = Path(tempfile.mkdtemp(dir=_root))
+    kept = dict(outputs)
+    for name, files in sets.items():
+        sub = folder / name
+        sub.mkdir()
+        moved = []
+        for n, f in enumerate(files):
+            src = Path(f["path"])
+            if not src.is_file() or src.is_symlink():
+                continue
+            target = sub / f"{n}-{f['name']}"
+            shutil.copyfile(src, target)
+            moved.append({"name": f["name"], "path": str(target)})
+        kept[name] = moved
+    return kept, folder
+
+
 _entries: OrderedDict[tuple[str, str], dict[str, tuple[str, dict[str, Any]]]] = (
     OrderedDict()
 )
@@ -87,22 +149,38 @@ def remember(
     """Keep what `steps` (a run's step records) gave. `keep`: add to what is
     held (one step run), else replace it (a whole Try)."""
     by_id = dict(zip((s.id for s in wf.steps), fps))
-    got = {
-        e["step_id"]: (by_id[e["step_id"]], e["outputs"])
-        for e in steps
-        if e.get("status") == "success"
-        and e.get("outputs") is not None
-        and e["step_id"] in by_id
-        and _usable(e["outputs"])
-    }
+    got: dict[str, tuple[str, dict[str, Any]]] = {}
+    new_folders: list[Path] = []
+    for e in steps:
+        if not (
+            e.get("status") == "success"
+            and e.get("outputs") is not None
+            and e["step_id"] in by_id
+            and _usable(e["outputs"])
+        ):
+            continue
+        kept = _keep_files(e["outputs"])
+        if kept is None:
+            continue
+        got[e["step_id"]] = (by_id[e["step_id"]], kept[0])
+        if kept[1] is not None:
+            new_folders.append(kept[1])
     with _lock:
         held = dict(_entries.get(key, {})) if keep else {}
         held = {sid: v for sid, v in held.items() if by_id.get(sid) == v[0]}
         held.update(got)
-        if len(json.dumps(held, default=str)) > MAX_ENTRY_BYTES:
+        if not keep:
+            _free(key)
+        _folders.setdefault(key, []).extend(new_folders)
+        if (
+            len(json.dumps(held, default=str)) > MAX_ENTRY_BYTES
+            or len(_folders.get(key, [])) > MAX_FOLDERS
+        ):
             _entries.pop(key, None)
+            _free(key)
             return
         _entries[key] = held
         _entries.move_to_end(key)
         while len(_entries) > MAX_ENTRIES:
-            _entries.popitem(last=False)
+            old, _ = _entries.popitem(last=False)
+            _free(old)

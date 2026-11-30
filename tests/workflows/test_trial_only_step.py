@@ -109,3 +109,44 @@ def test_a_host_trial_keeps_more_changes_and_passes_only_step(ctx, monkeypatch) 
         only_step="a",
     )
     assert row.more_changes == 7 and seen == ["a"]
+
+
+def test_a_set_of_files_from_the_last_try_is_there_for_one_step_and_is_freed(
+    ctx, tmp_path
+) -> None:
+    import os
+
+    from civex.workflows import trial_cache
+    from civex.workflows.step_contract import stage_gets
+
+    sub = tmp_path / "run" / "sets" / "a" / "parts"
+    sub.mkdir(parents=True)
+    (sub / "0-x.txt").write_text("hello")
+    steps = [
+        {
+            "step_id": "a",
+            "status": "success",
+            "outputs": {"parts": [{"name": "x.txt", "path": str(sub / "0-x.txt")}]},
+        }
+    ]
+
+    class S:  # the parts of a workflow `remember` and `seed` read
+        def __init__(self, i):
+            self.id = i
+
+    wf = type("W", (), {"steps": [S("a"), S("b")]})()
+    key = ("kept", "r1")
+    trial_cache.remember(key, ["fa", "fb"], wf, steps)
+    (tmp_path / "run" / "sets" / "a" / "parts" / "0-x.txt").unlink()  # the run is over
+    seeded = trial_cache.seed(key, wf, ["fa", "fb"], "b")
+    path = seeded["a"]["parts"][0]["path"]
+    assert os.path.isfile(path) and path.startswith(str(trial_cache.files_root()))
+
+    work = tmp_path / "work"
+    work.mkdir()
+    manifest = stage_gets(None, {"parts": seeded["a"]["parts"]}, work, None)
+    assert manifest["parts"]["kind"] == "files"
+    assert (work / "gets" / "parts" / "x.txt").read_text() == "hello"
+
+    trial_cache.remember(key, ["fa", "fb"], wf, [])  # a Try that gave none
+    assert not os.path.exists(path)  # replaced: its files went with it

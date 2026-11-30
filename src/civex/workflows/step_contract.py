@@ -519,16 +519,10 @@ def stage_gets(
         ):
             folder = gets / name
             folder.mkdir(exist_ok=True)
-            root = ((keep or work) / SETS_FOLDER).resolve()
             for r in value:
                 src = Path(r["path"])
-                if (
-                    src.is_symlink()
-                    or not src.is_file()
-                    or root not in src.resolve().parents
-                ):
-                    continue
-                shutil.copyfile(src, folder / Path(r["name"]).name)
+                if _is_kept_file(src, keep, work):
+                    shutil.copyfile(src, folder / Path(r["name"]).name)
             manifest[name] = {"kind": "files", "path": f"{sub}/{name}"}
             continue
         structured = isinstance(value, (list, dict))
@@ -547,6 +541,20 @@ def stage_gets(
     return manifest
 
 
+def _is_kept_file(src: Path, keep: Path | None, work: Path) -> bool:
+    """Whether `src` is a regular file of a set a step gave: inside the run's
+    `sets/` folder or the files a Try kept (`trial_cache`), never any other path."""
+    from civex.workflows import trial_cache
+
+    if src.is_symlink() or not src.is_file():
+        return False
+    roots = [(keep or work) / SETS_FOLDER]
+    if (cached := trial_cache.files_root()) is not None:
+        roots.append(cached)
+    resolved = src.resolve()
+    return any(r.resolve() in resolved.parents for r in roots)
+
+
 def stage_item_file(
     item: dict[str, Any], work: Path, keep: Path | None
 ) -> dict[str, Any]:
@@ -556,11 +564,8 @@ def stage_item_file(
     value = item.get("value")
     if not isinstance(value, dict) or not isinstance(value.get("path"), str):
         return item
-    if keep is None:
-        return item
     src = Path(value["path"])
-    root = (keep / SETS_FOLDER).resolve()
-    if src.is_symlink() or not src.is_file() or root not in src.resolve().parents:
+    if not _is_kept_file(src, keep, work):
         return item
     dest = work / "in" / "_item"
     dest.mkdir(parents=True, exist_ok=True)
