@@ -1,6 +1,7 @@
 import type { MutableRefObject } from 'react'
 import CodeMirror, { EditorView } from '@uiw/react-codemirror'
 import { failedAt, failedTheme, shell } from '../../../utils/editorLanguages'
+import type { Extension } from '@codemirror/state'
 import { useWorkflowFiles } from '../WorkflowFiles'
 import { Decoration, ViewPlugin, type DecorationSet } from '@codemirror/view'
 import { RangeSetBuilder } from '@codemirror/state'
@@ -64,6 +65,8 @@ export function CommandEditor({
   failedLine,
   insertRef,
   label = 'Commands',
+  language = [shell],
+  placeholder = 'python script.py',
 }: {
   value: string
   onChange: (value: string) => void
@@ -73,6 +76,9 @@ export function CommandEditor({
   /** Filled with a function that puts text on a line of its own at the cursor. */
   insertRef?: MutableRefObject<((text: string) => void) | null>
   label?: string
+  /** The highlighting: shell unless it is a file of another language. */
+  language?: Extension[]
+  placeholder?: string
 }) {
   const { resolved } = useTheme()
   const { files, open } = useWorkflowFiles()
@@ -100,11 +106,11 @@ export function CommandEditor({
             }
         }}
         extensions={[
-          shell,
+          ...language,
           failedTheme,
           ...(failedLine ? [failedAt(failedLine)] : []),
         ]}
-        placeholder="python script.py"
+        placeholder={placeholder}
         minHeight="4.5rem"
         maxHeight="20rem"
         basicSetup={{

@@ -145,6 +145,7 @@ interface Props {
   /** The YAML on screen and the scripts being edited, for "Run this step". */
   content?: string
   scripts?: Record<string, string>
+  onScripts?: (scripts: Record<string, string>) => void
   /** What a step that runs commands needs to know of its workflow. */
   runCtx?: {
     workflowImage: string
@@ -268,6 +269,7 @@ export function StepCard(props: Props) {
     runCtx,
     content = '',
     scripts = {},
+    onScripts = () => {},
   } = props
   const usedFolder =
     step.uses !== undefined
@@ -422,6 +424,8 @@ export function StepCard(props: Props) {
               problems={runCtx.problems}
               failedLine={failedLine}
               insertRef={insertRef}
+              scripts={scripts}
+              onScripts={onScripts}
               onUseForAll={onUseForAll}
               onChange={(run) => {
                 if (run.command !== step.run?.command) setFailedLine(null)

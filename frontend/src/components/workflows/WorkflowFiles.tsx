@@ -17,6 +17,8 @@ export interface FailedPlace {
 interface Value {
   /** The workflow's own files, as the commands name them (relative to its folder). */
   files: string[]
+  /** Where they are kept (`steps/<workflow>/`), null while there is no name. */
+  folder: string | null
   /** Files that are not editable text, relative to the folder: downloaded, replaced
    * or deleted, never edited. */
   binaries: { path: string; size: number }[]
@@ -31,6 +33,7 @@ interface Value {
 
 const Ctx = createContext<Value>({
   files: [],
+  folder: null,
   binaries: [],
   wanted: null,
   open: () => {},
@@ -82,6 +85,7 @@ export function WorkflowFilesProvider({
       ...Object.keys(scripts).filter((p) => folder && p.startsWith(folder)),
     ])
     return {
+      folder,
       files: folder ? [...all].map((p) => p.slice(folder.length)).sort() : [],
       binaries: folder
         ? bins.map((b) => ({ path: b.path.slice(folder.length), size: b.size }))

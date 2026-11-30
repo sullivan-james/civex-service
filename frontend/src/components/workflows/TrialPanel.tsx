@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from 'react'
+import { useSample } from './Sample'
+import { useRecord } from '../../hooks/useRecords'
 import type { Field as SchemaField } from '../../api/schemas'
 import type {
   TrialMany,
@@ -486,6 +488,10 @@ export function TrialPanel({
   after,
 }: Props) {
   const [chosen, setChosen] = useState<string[] | null>(null)
+  // The editor's one sample (chosen once, above) is what Try uses unless
+  // several records are picked here.
+  const { id: sample } = useSample()
+  const { data: sampleRecord } = useRecord(sample)
   const [files, setFiles] = useState<Record<string, File[]>>({})
   const onHost = triesOnHost(useFeatures())
   // Where it runs (here or on the host) is known only once the server has said.
@@ -527,7 +533,7 @@ export function TrialPanel({
     setAsked({
       content,
       scriptsKey,
-      ids: chosen ?? [],
+      ids: chosen ?? (sample ? [sample] : []),
       files,
       run: (asked?.run ?? 0) + 1,
     })
@@ -571,7 +577,11 @@ export function TrialPanel({
           <>
             {chosen === null ? (
               <p className="flex flex-wrap items-center gap-2 text-sm">
-                <span>On the {label} records changed last.</span>
+                <span>
+                  {sample
+                    ? `On ${sampleRecord?.natural_name ?? 'the sample record'}.`
+                    : `On the ${label} records changed last.`}
+                </span>
                 <Button size="sm" variant="ghost" onClick={() => setChosen([])}>
                   Choose records…
                 </Button>
@@ -590,7 +600,9 @@ export function TrialPanel({
                     variant="ghost"
                     onClick={() => setChosen(null)}
                   >
-                    Use the latest instead
+                    {sample
+                      ? 'Use the sample instead'
+                      : 'Use the latest instead'}
                   </Button>
                 </div>
               </Field>

@@ -327,6 +327,22 @@ export default function WorkflowEditorPage({
     for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`
   }, [isNew, initialStem, stemEdited, draft?.name, existing])
 
+  // Files typed for a new workflow follow its name as it is made: they are
+  // kept under `steps/<stem>/` and saved when the workflow is.
+  const [scriptStem, setScriptStem] = useState('')
+  if (isNew && stem && scriptStem !== stem) {
+    setScriptStem(stem)
+    const folder = `steps/${stem}/`
+    setScripts((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).map(([p, t]) => [
+          p.startsWith(folder) ? p : folder + p.split('/').slice(2).join('/'),
+          t,
+        ]),
+      ),
+    )
+  }
+
   function setDraft(next: WorkflowDraft) {
     setIssues(null)
     setContent((prev) => writeDraft(prev ?? '', next))
@@ -481,10 +497,7 @@ export default function WorkflowEditorPage({
 
   return (
     <SampleProvider>
-      <WorkflowFilesProvider
-        workflow={isNew ? undefined : stem}
-        scripts={scripts}
-      >
+      <WorkflowFilesProvider workflow={stem || undefined} scripts={scripts}>
         <Page
           breadcrumbs={breadcrumbs}
           title={isNew ? 'New workflow' : name}

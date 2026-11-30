@@ -1,6 +1,6 @@
 import { useState, type MutableRefObject } from 'react'
 import { Field, Textarea, type TextareaProps } from '../../ui'
-import { CommandEditor } from './CommandEditor'
+import { StepCode } from './StepCode'
 import type { DraftRun } from '../../../utils/workflowModel'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import type { Problems } from '../../../utils/workflowChecks'
@@ -44,6 +44,8 @@ export function RunStepFields({
   failedLine,
   insertRef,
   onUseForAll,
+  scripts,
+  onScripts,
   onChange,
 }: {
   /** Make this step's environment the workflow's, for every step. */
@@ -57,6 +59,9 @@ export function RunStepFields({
   /** The line of the commands a run failed on. */
   failedLine?: number | null
   insertRef?: MutableRefObject<((text: string) => void) | null>
+  /** The workflow's files edited and not saved yet, and how to change them. */
+  scripts: Record<string, string>
+  onScripts: (scripts: Record<string, string>) => void
   onChange: (run: DraftRun) => void
 }) {
   const [picking, setPicking] = useState(false)
@@ -65,15 +70,17 @@ export function RunStepFields({
     : 'Same as workflow (this computer)'
   return (
     <div className="space-y-3">
-      <Field label="Commands" error={problems[`${id}/command`]}>
-        <CommandEditor
-          value={run.command}
-          invalid={!!problems[`${id}/command`]}
-          failedLine={failedLine}
-          insertRef={insertRef}
-          onChange={(command) => onChange({ ...run, command })}
-        />
-      </Field>
+      <StepCode
+        id={id}
+        run={run}
+        workflowImage={workflowImage}
+        scripts={scripts}
+        onScripts={onScripts}
+        error={problems[`${id}/command`]}
+        failedLine={failedLine}
+        insertRef={insertRef}
+        onChange={onChange}
+      />
       <div className="space-y-2">
         <p className="flex flex-wrap items-center gap-2 text-sm">
           Runs in{' '}

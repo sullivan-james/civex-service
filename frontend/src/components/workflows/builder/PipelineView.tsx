@@ -12,7 +12,11 @@ import {
   stepName,
   type StepFlow as Flow,
 } from '../../../utils/workflowFlow'
-import { useMatchingCount } from '../../../hooks/useWorkflows'
+import { useQueryClient } from '@tanstack/react-query'
+import { useMatchingCount, useStepTrial } from '../../../hooks/useWorkflows'
+import { useFeatures } from '../../../hooks/useFeatures'
+import { triesOnHost } from '../../../utils/features'
+import { useSample } from '../Sample'
 import { findSource, useSources } from '../editor/SourceChooser'
 import type { Schema } from '../../../api/schemas'
 import { displayLabel } from '../../../utils/naming'
@@ -157,10 +161,43 @@ export function PipelineView({
     )
     return hit ? `uses Step ${upper + 1}’s ${hit.output ?? hit.name}` : null
   }
+  // "Run up to here": the steps before it that have no result for the sample
+  // run first, then this one (the same trial as a step page's Run this step).
+  const trial = useStepTrial(triesOnHost(useFeatures()))
+  const { id: sample } = useSample()
+  const qc = useQueryClient()
+  const [ran, setRan] = useState<{ id: string; text: string } | null>(null)
+  const runTo = (i: number) => {
+    const id = draft.steps[i].id
+    setRan({ id, text: 'Running…' })
+    trial.mutate(
+      { content, scripts, step: id, recordIds: sample ? [sample] : [] },
+      {
+        onSuccess: (data) => {
+          void qc.invalidateQueries({ queryKey: ['workflow-sources'] })
+          const t = data.trials[0]
+          setRan({
+            id,
+            text: t?.problem
+              ? t.problem
+              : t?.result && !t.result.ok
+                ? `Stopped: ${t.result.error?.message ?? 'a step failed'}`
+                : 'Done',
+          })
+        },
+        onError: (e) => setRan({ id, text: e.message }),
+      },
+    )
+  }
   const moveItems = (i: number): MenuItem[] => {
     const up = i > 0 ? blockedBy(i - 1, i) : 'it is first'
     const down = i < draft.steps.length - 1 ? blockedBy(i, i + 1) : 'it is last'
     return [
+      {
+        label: 'Run up to here',
+        disabled: trial.isPending || !content,
+        onClick: () => runTo(i),
+      },
       {
         label: 'Move up',
         disabled: up !== null,
@@ -303,6 +340,15 @@ export function PipelineView({
                   }
                 >
                   <div className="space-y-2" data-step={step.id}>
+                    {ran?.id === step.id && (
+                      <p
+                        className="text-xs text-fg-muted"
+                        role="status"
+                        aria-live="polite"
+                      >
+                        {ran.text}
+                      </p>
+                    )}
                     {readOnly && shown === step.id && result?.(step)}
                     <StepFlow
                       step={step.id}

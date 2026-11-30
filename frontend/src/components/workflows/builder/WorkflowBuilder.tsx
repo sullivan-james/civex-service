@@ -386,6 +386,7 @@ export function WorkflowBuilder({
         step={step}
         content={content}
         scripts={scripts}
+        onScripts={onScripts}
         index={i}
         steps={draft.steps}
         inputs={draft.inputs}
