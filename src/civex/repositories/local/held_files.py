@@ -17,12 +17,14 @@ from sqlalchemy import type_coerce, union
 from sqlalchemy.orm import Session, aliased
 
 from civex.db.models import (
+    Field,
     FileReference,
     Record,
     ServerFile,
     ServerLack,
     StoredObject,
 )
+from civex.domain.field_descriptors import UPLOAD_KEY
 from civex.domain.file_access import HeldFile
 from civex.domain.query import ResolvedSet, TextSearch
 from civex.repositories.local.record_repo import (
@@ -156,6 +158,15 @@ def held_files(
             ],
         )
     fields = list(file_fields.items())
+    off = {
+        str(fid)
+        for fid, rules in session.execute(
+            select(Field.id, Field.restrictions).where(
+                Field.dtype.in_(("file", "file_list"))
+            )
+        )
+        if (rules or {}).get(UPLOAD_KEY) is False
+    }
     rows = (
         records_of(session, picked, pg)
         # Only records the catalog says hold a file are read.
@@ -182,7 +193,7 @@ def held_files(
         for entry in (pointed or "").split(","):
             digest, _, volume = entry.partition("@")
             at[digest] = volume
-        for (_, field_name), value in zip(fields, values):
+        for (field_id, field_name), value in zip(fields, values):
             value = _loaded(value, pg)
             if value is None:
                 continue
@@ -212,6 +223,7 @@ def held_files(
                         False,
                         False,
                         bool(hit) or bool(needle and needle in name.casefold()),
+                        field_id in off,
                     )
                 )
     if waiting:

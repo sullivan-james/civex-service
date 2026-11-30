@@ -8,6 +8,19 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Upload to host, per file field.** A `file` or `file_list` field can be set
+  not to upload (`restrictions: {upload_to_host: false}`, a switch in the field
+  settings; on by default). Devices then never send that field's file bytes to
+  the host during sync, while the record and the file's details (name, size,
+  hash, who holds it) sync in full. The setting is schema structure: it syncs
+  with the schema and needs the right to change structure. Such files show as
+  **Kept on devices** (a `kept` file location and place, `files_kept` in sync
+  status) instead of missing or arriving, and are left out of `civex files
+  missing`. A workflow step that declares such a file in `files:` (or any file
+  whose bytes the host lacks) skips that record with a warning ("<file> isn't
+  on the host") and the run completes with warnings. Runs on a device that has
+  the file are unchanged. A host that serves civex's own routes needs no
+  change.
 - **`civex warn` and `civex fail` in `run:` steps.** `civex warn "message"
   [--record ID]` flags something and lets the step go on: the run, when it
   ends, is **completed with warnings** (a run outcome of its own,

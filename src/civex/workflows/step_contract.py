@@ -411,6 +411,26 @@ def _is_file_ref(v: Any) -> bool:
     return isinstance(v, dict) and "sha256" in v and "filename" in v
 
 
+def _files_not_here(
+    ctx: Any, records: list[Any], only_files: list[str] | None
+) -> dict[str, str]:
+    """The records (id -> why) with a file the step would be given whose bytes
+    aren't in this project's store: kept on devices (its field doesn't upload
+    to the host) or missing. One missing file is enough to skip the record."""
+    has = getattr(ctx, "has_file", None)
+    if has is None:
+        return {}
+    out: dict[str, str] = {}
+    for rec in records:
+        for name, value in rec.data.items():
+            if not _is_file_ref(value) or (only_files and name not in only_files):
+                continue
+            if not has(value["sha256"]):
+                out[str(rec.id)] = f"{value['filename']} isn't on the host"
+                break
+    return out
+
+
 def build_request(
     ctx: Any,
     records: list[Any],
@@ -641,6 +661,16 @@ def _propose_step(
                 {"level": "warn", "message": f"skipped: {why}", "record": rid}
             )
         kept = [r for r in group if str(r.id) not in skipped]
+        # A file whose bytes aren't here (kept on devices, or missing) can't be
+        # staged: its record is skipped with a warning and the run goes on.
+        absent = _files_not_here(ctx, kept, spec.files)
+        for rid, why in absent.items():
+            total.resolved[rid] = {"context": contexts[rid], "skipped": why}
+            total.log.append(f"skipped {rid[:8]}: {why}")
+            total.warnings.append(
+                {"level": "warn", "message": f"skipped: {why}", "record": rid}
+            )
+        kept = [r for r in kept if str(r.id) not in absent]
         if not kept:
             continue
         extras = {

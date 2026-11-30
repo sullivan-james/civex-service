@@ -294,7 +294,7 @@ export interface FilePick extends FileSelection {
 }
 
 export type PlaceKind =
-  'drive' | 'unreachable' | 'server' | 'missing' | 'arriving'
+  'drive' | 'unreachable' | 'server' | 'missing' | 'arriving' | 'kept'
 
 /** How much of a selection is in one place. */
 export interface PlaceSummary {

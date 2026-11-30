@@ -31,7 +31,8 @@ export function missingOnHub(reason?: string | null): string {
     : 'Missing. The device that added it never uploaded it.'
 }
 
-export type HostedFileState = 'ok' | 'missing' | 'unavailable' | 'arriving'
+export type HostedFileState =
+  'ok' | 'missing' | 'unavailable' | 'arriving' | 'kept'
 
 /** What a hosted file's state comes to: present, not on the hub yet, there
  * but out of reach, or on its way up. */
@@ -40,6 +41,7 @@ export function hostedState(
 ): HostedFileState {
   if (!loc) return 'ok'
   if (loc.state === 'arriving') return 'arriving'
+  if (loc.state === 'kept') return 'kept'
   if (loc.state === 'absent' || loc.state === 'remote') return 'missing'
   if (loc.available === false) {
     // On a store that can't be reached right now, or not stored anywhere.
@@ -53,6 +55,7 @@ export const HOSTED_STATE_TEXT: Record<
   string
 > = {
   unavailable: TEMPORARILY_UNAVAILABLE,
+  kept: 'Kept on devices. This field keeps its files on the devices that hold them.',
   arriving:
     'Not on the hub yet. It will appear when the device that added it next syncs.',
 }

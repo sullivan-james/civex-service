@@ -64,6 +64,8 @@ from civex.db.models import (
     insert_record_refs,
 )
 from civex.domain.exceptions import NotFoundError, ValidationError
+from civex.domain.field_descriptors import UPLOAD_KEY
+from civex.domain.file_refs import collect_sha256_refs
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.merge import value_at
 from civex.domain.sync_page import ACTION_ENTRIES_MAX, budget, take
@@ -458,6 +460,35 @@ class LocalSyncRepository:
             )
         return n
 
+    def kept_on_devices(self, shas: Iterable[str]) -> set[str]:
+        """Of these files, those the schema keeps on devices: every live record
+        citing one holds it only in file fields set not to upload to the host
+        (`upload_to_host` false). A file any record holds in an uploading
+        field is not one, so it still goes. Nothing is read when no field is
+        set that way."""
+        off = {
+            str(fid)
+            for fid, rules in self._s.execute(
+                select(Field.id, Field.restrictions).where(
+                    Field.dtype.in_(("file", "file_list")),
+                    Field.deleted_at.is_(None),
+                )
+            )
+            if (rules or {}).get(UPLOAD_KEY) is False
+        }
+        if not off:
+            return set()
+        cited = self.citing_records(shas)
+        ids = list(cited)
+        uploaded: set[str] = set()
+        for at in range(0, len(ids), 500):
+            for rid, data in self._s.execute(
+                select(Record.id, Record.data).where(Record.id.in_(ids[at : at + 500]))
+            ):
+                uploading = {k: v for k, v in (data or {}).items() if k not in off}
+                uploaded |= collect_sha256_refs(uploading) & cited[rid]
+        return set().union(*cited.values()) - uploaded
+
     def citing_records(self, shas: Iterable[str]) -> dict[uuid.UUID, set[str]]:
         """The live records citing any of these files, each with which."""
         listed = sorted(set(shas))
@@ -670,6 +701,15 @@ class LocalSyncRepository:
         )
         total, fresh = self._s.execute(select(func.count(), new).select_from(q)).one()
         return int(fresh), int(total) - int(fresh)
+
+    def lacked_files(self) -> list[tuple[str, datetime | None]]:
+        """The files `count_files_lacked` counts, each with when a record citing
+        it last changed: those the authority lacks and no drive here holds."""
+        q = self._not_here(None, "only")
+        return [
+            (sha, latest)
+            for sha, latest in self._s.execute(select(q.c.sha, q.c.latest))
+        ]
 
     def added_by(self, shas: list[str]) -> dict[str, str | None]:
         """Which device added each of these files (its name, as the authority

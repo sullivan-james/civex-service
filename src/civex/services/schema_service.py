@@ -90,6 +90,9 @@ def _check_control_value(desc: RestrictionDescriptor, value: Any) -> None:
             isinstance(c, str) and c.strip() for c in value
         ):
             problem = "a list of non-empty text values"
+    elif desc.control == "toggle":
+        if not isinstance(value, bool):
+            problem = "true or false"
     elif desc.control == "formula":
         if not isinstance(value, str) or not value.strip():
             problem = "an expression"

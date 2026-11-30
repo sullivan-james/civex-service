@@ -269,6 +269,10 @@ class WorkflowContext:
         """The project's `StepSource`, or None (`Project.step_source`)."""
         return getattr(self._app_ctx.project, "step_source", None)
 
+    def has_file(self, sha256: str) -> bool:
+        """Whether this project's store holds the file's bytes."""
+        return bool(self._app_ctx.file_svc.exists(sha256))
+
     def copy_file(self, sha256: str, dest: Path) -> None:
         """Write a stored file's bytes to `dest`, a chunk at a time."""
         with open(dest, "wb") as out:

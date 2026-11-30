@@ -198,6 +198,7 @@ function chipText(file: FileLike): string {
   if (!loc) return ''
   if (loc.state === 'remote') return 'not on this computer'
   if (loc.state === 'arriving') return 'uploading'
+  if (loc.state === 'kept') return 'kept on devices'
   if (loc.state === 'absent') return 'missing'
   if (loc.volume === null) return 'location unknown'
   if (loc.available === false)
@@ -216,6 +217,8 @@ function hint(file: FileLike): string {
   const loc = file.location
   if (loc?.state === 'remote')
     return 'Not downloaded to this computer yet: opening it downloads it.'
+  if (loc?.state === 'kept')
+    return 'Kept on devices: this field does not upload its files to the host.'
   if (loc?.state === 'arriving')
     return 'Uploading: the computer that added it is still sending it.'
   if (loc?.state === 'absent')
@@ -287,11 +290,16 @@ function HostedChip({ file, name }: { file: FileLike; name: string }) {
       ? 'missing'
       : state === 'unavailable'
         ? 'temporarily unavailable'
-        : 'not on the hub yet'
+        : state === 'kept'
+          ? 'kept on devices'
+          : 'not on the hub yet'
   return (
     <span title={full} role="status" aria-label={`${name}: ${full}`}>
-      <Chip warning={state !== 'arriving'} className="shrink-0">
-        {state === 'arriving' ? (
+      <Chip
+        warning={state !== 'arriving' && state !== 'kept'}
+        className="shrink-0"
+      >
+        {state === 'arriving' || state === 'kept' ? (
           <Upload size={11} aria-hidden="true" />
         ) : (
           <AlertTriangle size={11} aria-hidden="true" />
@@ -333,6 +341,8 @@ function FileLocationPanel({
               kind="server"
               reason="Another device added it. Opening or exporting it downloads it."
             />
+          ) : loc.state === 'kept' ? (
+            <PlaceStatus place="" kind="kept" reason={loc.reason} />
           ) : loc.state === 'arriving' ? (
             <PlaceStatus place="" kind="arriving" reason={loc.reason} />
           ) : loc.volume === null ? (

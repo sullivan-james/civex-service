@@ -979,3 +979,52 @@ def test_a_run_with_warnings_is_its_own_outcome_and_notes_are_kept(
     assert dto.outcome == "completed_with_warnings" and dto.warning_count == 1
     assert dto.warnings[0]["record"] == str(rec.id)
     assert ctx.job_svc.warnings_for_record(str(rec.id))[0]["message"] == "hm"
+
+
+def test_a_file_whose_bytes_are_not_here_skips_its_record_with_a_warning(world) -> None:
+    go, recs, ctx = world
+    ctx.schema_svc.update_field("doc", "att", restrictions={"upload_to_host": False})
+    kept = ctx.file_svc.store_bytes(b"a,b\n1,2\n", "kept.csv").to_dict()
+    ctx.record_svc.update(str(recs[0].id), {"title": "t0", "att": kept})
+    ctx.commit()
+    assert ctx.file_svc.discard(kept["sha256"])  # a device holds it, this host doesn't
+    ctx.commit()
+    assert not ctx.file_svc.exists(kept["sha256"])
+    out, _ = go(
+        [
+            {
+                "id": "a",
+                "run": {
+                    "command": 'civex records set "$CIVEX_RECORD_ID" note=ran',
+                    "files": ["att"],
+                },
+            }
+        ],
+        record=ctx.record_svc.get(str(recs[0].id)),
+    )
+    assert out[0]["status"] == "success"  # the run carries on
+    assert _notes(out[0]["outputs"]) == [
+        ("warn", "skipped: kept.csv isn't on the host", str(recs[0].id))
+    ]
+    assert _data(ctx, recs[0]).get("note") is None  # that record was skipped
+
+
+def test_a_file_that_is_here_is_staged_as_always(world) -> None:
+    go, recs, ctx = world
+    here = ctx.file_svc.store_bytes(b"x,y\n", "here.csv").to_dict()
+    ctx.record_svc.update(str(recs[0].id), {"title": "t0", "att": here})
+    ctx.commit()
+    out, _ = go(
+        [
+            {
+                "id": "a",
+                "run": {
+                    "command": 'civex records set "$CIVEX_RECORD_ID" note=ran',
+                    "files": ["att"],
+                },
+            }
+        ],
+        record=ctx.record_svc.get(str(recs[0].id)),
+    )
+    assert _notes(out[0]["outputs"]) == []
+    assert _data(ctx, recs[0])["note"] == "ran"

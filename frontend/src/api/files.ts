@@ -18,6 +18,7 @@ export interface FileLocation {
     | 'remote'
     | 'absent'
     | 'arriving'
+    | 'kept'
   /** Can be opened right now; null when unknown. */
   available: boolean | null
   /** Why it can't be opened, in plain words (blank when it can). */

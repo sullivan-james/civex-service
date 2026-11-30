@@ -114,6 +114,23 @@ Files move in the background, on their own, beside syncing.
   are offered through `hello`; an authority without them is sent one file per
   request.
 
+### Keeping a field's files on devices
+
+Light files (a CSV a workflow reads) belong on the host; large ones (WAV
+recordings, images) may not need to be. A `file` or `file_list` field has an
+**Upload to host** setting, on by default (`restrictions: {upload_to_host:
+false}` turns it off; the field editor has the switch, and changing it needs
+the right to change structure, like any schema setting). With it off, a device
+never uploads that field's file bytes. The record and the file's details (name,
+size, hash, which device added it) sync in full as always, so the host knows
+the file exists. The host and the other devices show such a file as **Kept on
+devices**, not missing and not arriving, and `civex sync status` counts them
+apart. A device that holds the bytes is unaffected, and a file that another
+field of the project does upload still goes. A workflow step on the host that
+declares such a file in `files:` skips that record with a `civex warn`-style
+warning (`<file> isn't on the host`) and the run finishes **completed with
+warnings**; saving is never blocked.
+
 ### Which files a computer keeps
 
 Each collection either **keeps its files here** (downloaded in the background)

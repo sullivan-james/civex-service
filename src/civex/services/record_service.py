@@ -18,7 +18,7 @@ from civex.domain.file_refs import collect_sha256_refs
 from civex.domain import notes as note_rules
 from civex.domain.permissions import EVERYTHING, Permissions
 from civex.domain.file_refs import without_file_locations
-from civex.domain.file_access import arriving_location
+from civex.domain.file_access import arriving_location, kept_location
 from civex.domain.sync import UNFIT, UNFIT_DATA, not_on_server_yet
 from civex.domain.dtos import (
     OrphanDTO,
@@ -885,6 +885,9 @@ class RecordService:
         self.recently_received: Callable[
             [dict[uuid.UUID, set[str]]], set[tuple[uuid.UUID, str]]
         ] = lambda _: set()
+        # Of these files, those every field citing them keeps on devices (set
+        # not to upload to the host): on no drive here, that is on purpose.
+        self.kept_on_devices: Callable[[Iterable[str]], set[str]] = lambda _: set()
         # Of these files, those the authority said it hasn't got, and (reason,
         # fix) for one neither here nor there (set by `context.py`).
         self.server_lacks: Callable[[set[str]], set[str]] = lambda _: set()
@@ -1350,6 +1353,11 @@ class RecordService:
                         owners.setdefault(record_id, set()).add(sha)
             if owners:
                 arriving = self.recently_received(owners)
+        kept = (
+            self.kept_on_devices({s for s, v in volume_of.items() if v is None})
+            if None in volume_of.values()
+            else set()
+        )
         from_server = None in volume_of.values() and following
         unsent = self.not_on_server(wanted) if following else set()
         # Not here, and the server said it hasn't got it: nobody can fetch it,
@@ -1370,6 +1378,8 @@ class RecordService:
 
         def location(record_id: uuid.UUID, sha: str | None) -> dict[str, Any]:
             volume = used.get((record_id, sha or "")) or volume_of.get(sha or "")
+            if volume is None and sha in kept:
+                return kept_location()
             if volume is None and sha in lost:
                 reason, fix = why.get(sha or "", not_on_server_yet(None))
                 return {
