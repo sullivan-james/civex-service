@@ -19,6 +19,7 @@ export const GLOSSARY = {
   output: 'Output',
   /** What the host did for a step. */
   hostNotes: 'From the host',
+  environment: 'Environment',
 } as const
 
 /** The status of a run, as people say it. `failed` stays "Failed": a run that

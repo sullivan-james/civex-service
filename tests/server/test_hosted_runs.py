@@ -219,6 +219,7 @@ class FullHost(FakeHost):
                     2.5,
                     log=["epoch 1", "epoch 2"],
                     notes=["cache restored"],
+                    environment={"where": "image", "digest": "py@sha256:ab"},
                 ),
                 HostStep("plot", "pending"),
             ],
@@ -247,6 +248,11 @@ def test_a_run_carries_counts_steps_failed_records_and_what_may_be_done(
     assert got["steps"][0]["status"] == "completed" and got["steps_run"] == 1
     assert got["steps"][0]["log"] == ["epoch 1", "epoch 2"]
     assert got["steps"][0]["notes"] == ["cache restored"]
+    assert got["steps"][0]["environment"] == {
+        "where": "image",
+        "digest": "py@sha256:ab",
+    }
+    assert got["steps"][1]["environment"] == {}
     assert got["steps"][1]["log"] == [] and got["steps"][1]["notes"] == []
     assert got["failed_records"] == [{"record_id": "rec1", "error": "bad wav"}]
     assert got["can_cancel"] and got["can_rerun"]

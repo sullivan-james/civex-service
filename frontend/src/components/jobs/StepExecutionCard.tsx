@@ -4,6 +4,7 @@ import { Badge, Disclosure } from '../ui'
 import { Check, XCircle, SkipForward } from '../ui/icons'
 import { GLOSSARY } from '../../utils/glossary'
 import { pluginDisplayName, stepStory } from '../../utils/runNarrative'
+import StepEnvironment from './StepEnvironment'
 import StepValueDisplay from './StepValueDisplay'
 
 function StatusBadge({ status }: { status: StepExecution['status'] }) {
@@ -61,7 +62,7 @@ export default function StepExecutionCard({
 }) {
   const hasInputs = step.inputs && Object.keys(step.inputs).length > 0
   // What the step printed is its own section; the rest of its outputs follow.
-  const { log: printed, ...rest } = step.outputs ?? {}
+  const { log: printed, environment, ...rest } = step.outputs ?? {}
   const lines = Array.isArray(printed) ? printed.map(String) : []
   const hasOutputs = Object.keys(rest).length > 0
 
@@ -109,6 +110,9 @@ export default function StepExecutionCard({
             </pre>
           </div>
         )}
+        <StepEnvironment
+          environment={environment as Record<string, unknown> | undefined}
+        />
         <div>
           <h3 className="font-medium text-fg-muted mb-1">Inputs</h3>
           {hasInputs ? (

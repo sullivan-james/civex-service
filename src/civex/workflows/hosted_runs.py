@@ -103,6 +103,12 @@ class HostStep:
     # What the host did for this step, in its own words ("cache restored",
     # "warm sandbox reused", "installed requirements"), apart from `log`.
     notes: list[str] = field(default_factory=list)
+    # What the step ran in, as short facts a person can read: for a container
+    # `{"where": "image", "image": "python:3.12-slim", "digest":
+    # "python@sha256:...", "runtime": "gVisor"}`, for the host's own tools
+    # `{"where": "this machine", "os": ...}`. Empty when the host says nothing
+    # (at most 20 entries, each a short string).
+    environment: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

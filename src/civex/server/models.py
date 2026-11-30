@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
+from civex.workflows.step_environment import bounded as bounded_environment
 from civex.workflows.hosted_runs import (
     MAX_STEP_LOG_LINES,
     MAX_WARNINGS,
@@ -2431,6 +2432,11 @@ class WorkflowRunStepResponse(BaseModel):
         default_factory=list,
         description="What the host did for the step (cache restored, ...), a host's runs only.",
     )
+    environment: dict[str, str] = Field(
+        default_factory=dict,
+        description="What the step ran in (an image and its digest, or this "
+        "machine's OS and tools), when the host says.",
+    )
 
 
 class ArtifactResponse(BaseModel):
@@ -2579,6 +2585,7 @@ class WorkflowRunResponse(BaseModel):
                     duration_seconds=x.duration_seconds or 0.0,
                     log=x.log[-MAX_STEP_LOG_LINES:],
                     notes=x.notes[-MAX_STEP_LOG_LINES:],
+                    environment=bounded_environment(x.environment),
                 )
                 for x in detail.steps
             ]

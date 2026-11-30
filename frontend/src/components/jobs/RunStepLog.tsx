@@ -1,5 +1,6 @@
 import { Badge, Disclosure } from '../ui'
 import { GLOSSARY, stepStatusLabel } from '../../utils/glossary'
+import StepEnvironment from './StepEnvironment'
 import { formatElapsed } from '../../pages/hostedRuns'
 
 export interface StepLogEntry {
@@ -10,6 +11,8 @@ export interface StepLogEntry {
   log?: string[]
   /** What the host did for it (cache restored, warm sandbox reused). */
   notes?: string[]
+  /** What it ran in. */
+  environment?: Record<string, string>
 }
 
 const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
@@ -30,6 +33,7 @@ export default function RunStepLog({ steps }: { steps: StepLogEntry[] }) {
         const log = st.log ?? []
         const notes = st.notes ?? []
         const has = log.length > 0 || notes.length > 0
+        const env = st.environment ?? {}
         return (
           <Disclosure
             key={st.step_id}
@@ -73,6 +77,7 @@ export default function RunStepLog({ steps }: { steps: StepLogEntry[] }) {
               ) : (
                 <p className="text-fg-muted">No output.</p>
               )}
+              <StepEnvironment environment={env} />
             </div>
           </Disclosure>
         )

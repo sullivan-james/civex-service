@@ -526,6 +526,8 @@ export interface RunRow {
         log?: string[]
         /** What the host did for it (cache restored, ...). */
         notes?: string[]
+        /** What it ran in (image and digest, or this machine's tools). */
+        environment?: Record<string, string>
       }[]
     | null
 }

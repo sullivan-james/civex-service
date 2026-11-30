@@ -25,7 +25,7 @@ from typing import Any
 from civex.config import ConfigError
 from civex.domain.exceptions import StepExecutionError, StepTimeoutError
 from civex.processes import new_group_kwargs, no_window_kwargs, terminate_tree  # noqa: F401
-from civex.workflows import step_find
+from civex.workflows import step_environment, step_find
 from civex.workflows.run_folder import kill_process_group
 
 _ERR_TAIL = 2000
@@ -303,6 +303,7 @@ class LocalStepRunner:
                             "status": "success",
                             "seconds": time.monotonic() - started,
                             "log": answer.get("log", []),
+                            "environment": self._environment(spec),
                         }
                     )
                 except StepExecutionError as e:
@@ -313,6 +314,7 @@ class LocalStepRunner:
                             "error": str(e),
                             "seconds": time.monotonic() - started,
                             "log": [],
+                            "environment": self._environment(spec),
                         }
                     )
                     if not item.get("continue_on_error"):
@@ -434,6 +436,18 @@ class LocalStepRunner:
 
         _, log = step_find.serve_find(request, sock_path, go) if sock_path else go()
         return _shell_answer(log)
+
+    def _environment(self, spec: Any) -> dict[str, Any]:
+        """Where `spec` runs here: its image under docker, else this machine."""
+        try:
+            if spec.image is not None and self._can_use_containers():
+                digest = spec.setup_hash()
+                tag = f"civex-step:{digest[:24]}" if digest else spec.image
+                facts = step_environment.image_facts(self._docker(), tag)
+                return {**facts, "image": spec.image}
+            return step_environment.machine_facts(spec.shell)
+        except Exception:  # noqa: BLE001 - facts never fail a step
+            return {}
 
     def _workspace(self, request, scratch: Path) -> tuple[Path, str | None]:
         """The workspace under `scratch`, the workflow's files written into it

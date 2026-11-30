@@ -353,6 +353,13 @@ The same command and variables are there when a device runs the workflow
 
 ### Running steps
 
+Without Docker, a step runs with the machine's own tools (its `bash`, Python,
+and whatever is on `PATH`) and its `image:` is not used; the run is flagged
+"Ran without its image" so a result that differs from a colleague's is no
+mystery. Every step records what it ran in: the image and its digest, or this
+machine's OS, architecture, shell, Python, `uv` and civex versions. See it under
+"Environment" on each step of the run page.
+
 A host may run steps itself by giving the project a `step_runner`; civex's own
 runs them on this machine (a step with an `image` needs `docker`, and has no
 network unless `needs.network` lists hosts). A host that runs steps only in

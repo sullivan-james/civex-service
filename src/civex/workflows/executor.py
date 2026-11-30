@@ -404,6 +404,15 @@ def _out_of_time(
     return e
 
 
+def _image_note(step: Any, env: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The warning for a step that names an `image` but ran without it."""
+    from civex.workflows.step_environment import missing_image_warning
+
+    image = getattr(getattr(step, "run", None), "image", None)
+    note = missing_image_warning(image, env)
+    return [note] if note else []
+
+
 def _log_printed(step_id: str, lines: Any) -> None:
     """What a failed step printed, into the run's log before why it failed: a
     runner's answer for the step (`log`), or the same on the error a runner
@@ -579,8 +588,14 @@ def _run_segment(
             exc.envelope = ErrorEnvelope.from_exception(exc, step=step.id)  # type: ignore[attr-defined]
             _log_printed(step.id, lines)
             log.error("  [%s] ✗ %s", step.id, err)
-            notes = list((r or {}).get("warnings") or [])
+            env = (r or {}).get("environment") or {}
+            notes = [
+                *((r or {}).get("warnings") or []),
+                *_image_note(step, env),
+            ]
             outputs = _failed_outputs(exc, lines, notes)
+            if env:
+                outputs["environment"] = env
             outputs["exit_code"] = (r or {}).get("exit_code")
             step_outputs[step.id] = outputs
             step_executions.append(
@@ -595,7 +610,11 @@ def _run_segment(
                         else (
                             {
                                 k: v
-                                for k, v in (("warnings", notes), ("log", lines))
+                                for k, v in (
+                                    ("warnings", notes),
+                                    ("log", lines),
+                                    ("environment", env),
+                                )
                                 if v
                             }
                             or None
@@ -615,6 +634,7 @@ def _run_segment(
         changes = adapter.applied.get(step.id, StepChanges())
         # What the step said with `civex output` is read by later steps as
         # `<step>.<name>` (`if:`, `inputs:`), beside the keys every step has.
+        env_said = (r or {}).get("environment")
         outputs = {
             **changes.outputs,
             **changes.tables,
@@ -625,8 +645,10 @@ def _run_segment(
             "warnings": [
                 *((staged.warnings if step is lead else None) or []),
                 *((r or {}).get("warnings") or []),
+                *_image_note(step, env_said),
             ],
             "resolved": {},
+            **({"environment": env_said} if env_said else {}),
         }
         step_outputs[step.id] = outputs
         log.info("  [%s] ✓ %.3fs", step.id, took)
