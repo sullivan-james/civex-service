@@ -65,6 +65,8 @@ interface Props {
   onLeave?: () => void
   /** The pipeline to look at, not to change: no Add step. */
   readOnly?: boolean
+  /** With `readOnly`: what the latest run did at a step. */
+  result?: (step: DraftStep) => React.ReactNode
 }
 
 export type BuilderView = 'pipeline' | 'start' | 'all' | { step: number }
@@ -123,6 +125,7 @@ export function WorkflowBuilder({
   onScripts,
   onLeave,
   readOnly = false,
+  result,
 }: Props) {
   const { data: folders = [] } = useQuery({
     queryKey: ['workflows', stem, 'step-folders'],
@@ -417,6 +420,8 @@ export function WorkflowBuilder({
           content={content ?? ''}
           scripts={scripts ?? {}}
           schemas={schemas}
+          readOnly={readOnly}
+          result={result}
         />
         {generalErrors}
       </div>

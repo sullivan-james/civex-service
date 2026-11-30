@@ -23,7 +23,14 @@ export function WorkflowHealth({ workflow }: { workflow: string }) {
   const done = (jobs.data ?? []).filter(
     (j) => j.status === 'completed' || j.status === 'failed',
   )
-  if (done.length === 0) return null
+  if (done.length === 0)
+    return (
+      <Card title="Health">
+        <p className="text-sm text-fg-muted">
+          Not run yet. Run it on a record to see how it does.
+        </p>
+      </Card>
+    )
   const ok = done.filter((j) => j.status === 'completed')
   const times = ok
     .map(seconds)

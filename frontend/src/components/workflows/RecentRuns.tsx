@@ -18,6 +18,8 @@ const COLUMNS: DataTableColumn<WorkflowJob>[] = [
 /** The latest runs of one workflow: what came of each and why it ran. */
 export function RecentRuns({ workflow }: { workflow: string }) {
   const { jobs } = useJobsPaged(0, 5, undefined, undefined, { workflow })
+  // (before any run, Health says so: no empty table)
+  if (jobs.data?.length === 0) return null
   return (
     <Card title="Recent runs">
       <DataTable

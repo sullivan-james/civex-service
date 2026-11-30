@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { StepInfo } from '../../../api/steps'
 import { Badge, Card } from '../../ui'
@@ -87,7 +87,13 @@ export function PipelineView({
   content,
   scripts,
   schemas,
+  result,
+  readOnly = false,
 }: {
+  /** What the latest run did at a step, shown when its card is clicked. */
+  result?: (step: DraftStep) => ReactNode
+  /** To look at, not to edit: no Edit links; a card opens its latest result. */
+  readOnly?: boolean
   /** The YAML on screen and the scripts being edited: previews come from the
    * last Try for these. */
   content: string
@@ -107,6 +113,7 @@ export function PipelineView({
   base: string
   add: ReactNode
 }) {
+  const [shown, setShown] = useState<string | null>(null)
   const where = draft.schedule?.records ? draft.schedule.where : null
   const matching = useMatchingCount(draft.schema, where)
   const { data: groups } = useSources(content, scripts, draft.steps.length)
@@ -132,9 +139,11 @@ export function PipelineView({
           </span>
         }
         action={
-          <Link to={`${base}/start`} className="text-sm text-accent">
-            Edit
-          </Link>
+          readOnly ? undefined : (
+            <Link to={`${base}/start`} className="text-sm text-accent">
+              Edit
+            </Link>
+          )
         }
       />
       {draft.steps.length === 0 && (
@@ -186,15 +195,29 @@ export function PipelineView({
                     </span>
                   }
                   action={
-                    <Link
-                      to={`${base}/steps/${i + 1}`}
-                      className="text-sm text-accent"
-                    >
-                      Edit
-                    </Link>
+                    readOnly ? (
+                      <button
+                        type="button"
+                        className="text-sm text-accent"
+                        aria-expanded={shown === step.id}
+                        onClick={() =>
+                          setShown(shown === step.id ? null : step.id)
+                        }
+                      >
+                        {shown === step.id ? 'Hide' : 'Latest result'}
+                      </button>
+                    ) : (
+                      <Link
+                        to={`${base}/steps/${i + 1}`}
+                        className="text-sm text-accent"
+                      >
+                        Edit
+                      </Link>
+                    )
                   }
                 >
                   <div className="space-y-2" data-step={step.id}>
+                    {readOnly && shown === step.id && result?.(step)}
                     <StepFlow
                       step={step.id}
                       flow={flows[i]}
