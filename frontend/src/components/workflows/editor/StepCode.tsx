@@ -67,7 +67,7 @@ export function StepCode({
     if (path && !(path in scripts) && !(path in loaded))
       workflowsApi
         .getScript(path)
-        .then((r) => setLoaded((l) => ({ ...l, [path]: r.content })))
+        .then((r) => setLoaded((l) => ({ ...l, [path]: r.content ?? '' })))
         .catch(() => setLoaded((l) => ({ ...l, [path]: '' })))
   }, [path, scripts, loaded])
 
