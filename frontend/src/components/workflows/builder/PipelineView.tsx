@@ -63,6 +63,33 @@ export function StepNumber({ n }: { n: number }) {
   )
 }
 
+/** Whether a step has run for the sample: ✓ ran, ● out of date (it or a step
+ * before it changed since), ○ not run. */
+function StepState({
+  state,
+  at,
+}: {
+  state?: 'ran' | 'stale' | 'new'
+  at?: number | null
+}) {
+  const text =
+    state === 'ran'
+      ? `Ran${at ? ` ${new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}`
+      : state === 'stale'
+        ? 'Out of date'
+        : 'Not run'
+  return (
+    <span
+      className="text-xs text-fg-muted"
+      title={text}
+      aria-label={text}
+      role="img"
+    >
+      {state === 'ran' ? '✓' : state === 'stale' ? '●' : '○'}
+    </span>
+  )
+}
+
 const NEEDS = (
   <Badge variant="attention" className="ml-1">
     Needs you
@@ -189,6 +216,10 @@ export function PipelineView({
                   title={
                     <span className="flex flex-wrap items-center gap-2">
                       <StepNumber n={i + 1} />
+                      <StepState
+                        state={groups?.find((g) => g.id === step.id)?.state}
+                        at={groups?.find((g) => g.id === step.id)?.at}
+                      />
                       {title}
                       <Badge variant="default">
                         {step.run ? 'Commands' : 'Built-in'}

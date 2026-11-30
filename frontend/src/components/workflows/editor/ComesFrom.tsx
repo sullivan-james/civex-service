@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import { Button, SegmentedControl } from '../../ui'
+import { useQueryClient } from '@tanstack/react-query'
+import { workflowsApi } from '../../../api/workflows'
+import { useSample } from '../Sample'
 import type { IOSpec } from '../../../api/steps'
 import type {
   DraftChild,
@@ -57,6 +60,24 @@ export function ComesFrom({
         ? 'files'
         : null
   const { data: groups } = useSources(content, scripts, index, want)
+  const [standIn, setStandIn] = useState<string | null>(null)
+  const [text, setText] = useState('')
+  const [kindOf, setKindOf] = useState<'table' | 'value'>('table')
+  const { id: sample } = useSample()
+  const qc = useQueryClient()
+  async function sendStandIn(input: string, body: string | null) {
+    await workflowsApi.standIn({
+      content,
+      step: index,
+      input,
+      kind: kindOf,
+      text: body,
+      record_id: sample,
+    })
+    void qc.invalidateQueries({ queryKey: ['workflow-sources'] })
+    setStandIn(null)
+    setText('')
+  }
   const names = specs
     ? specs.map((s) => s.name)
     : Object.keys(step.inputs).filter((n) => step.inputs[n])
@@ -92,12 +113,70 @@ export function ComesFrom({
         return (
           <div key={n} className="flex flex-wrap items-center gap-2">
             {ref ? (
-              <SourceCard
-                name={names.length > 1 ? plain(n) : undefined}
-                refValue={ref}
-                groups={groups}
-                onChange={() => setOpen(n)}
-              />
+              <>
+                <SourceCard
+                  name={names.length > 1 ? plain(n) : undefined}
+                  refValue={ref}
+                  groups={groups}
+                  onChange={() => setOpen(n)}
+                />
+                {findSource(groups, ref)?.entry.stand_in ? (
+                  <>
+                    <span className="rounded border border-attention-muted bg-attention-subtle px-1.5 py-0.5 text-xs">
+                      sample input
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void sendStandIn(n, null)}
+                    >
+                      Remove
+                    </Button>
+                  </>
+                ) : (
+                  !ref.startsWith('__') && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setStandIn(standIn === n ? null : n)}
+                    >
+                      Use a sample instead
+                    </Button>
+                  )
+                )}
+                {standIn === n && (
+                  <div className="w-full space-y-2 rounded-md border border-border p-2">
+                    <SegmentedControl
+                      size="sm"
+                      label="Kind of sample"
+                      value={kindOf}
+                      options={[
+                        { value: 'table', label: 'A table (paste CSV)' },
+                        { value: 'value', label: 'A value' },
+                      ]}
+                      onChange={setKindOf}
+                    />
+                    <textarea
+                      aria-label="Sample input"
+                      className="h-24 w-full rounded border border-border bg-canvas p-2 font-mono text-xs"
+                      placeholder={
+                        kindOf === 'table'
+                          ? 'number,start,end\n1,0.84,0.94'
+                          : 'a value'
+                      }
+                      value={text}
+                      onChange={(e) => setText(e.target.value)}
+                    />
+                    <Button
+                      size="sm"
+                      disabled={!text.trim()}
+                      onClick={() => void sendStandIn(n, text)}
+                    >
+                      Use this for my runs
+                    </Button>
+                  </div>
+                )}
+              </>
             ) : (
               <Button size="sm" onClick={() => setOpen(n)}>
                 Choose{' '}

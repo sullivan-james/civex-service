@@ -442,6 +442,7 @@ export function StepCard(props: Props) {
             />
             <RunThisStep
               step={step.id}
+              index={index}
               content={content}
               scripts={scripts}
               plugins={plugins}

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { workflowsApi } from '../../../api/workflows'
+import { useSample } from '../Sample'
 import type { Schema } from '../../../api/schemas'
 import { filesApi } from '../../../api/files'
 import { importsApi, type ImportSheet } from '../../../api/imports'
@@ -77,11 +78,18 @@ export function TableEditor({
   recordKind: string
   onChange: (values: Record<string, unknown>) => void
 }) {
+  const { id: sampleId } = useSample()
   const [picked, setSample] = useState<ImportSheet | null>(null)
   // The table the step gets, as the last Try left it: no sample file needed.
   const kept = useQuery({
-    queryKey: ['workflow-input-columns', content, index, scripts],
-    queryFn: () => workflowsApi.inputColumns({ content, step: index, scripts }),
+    queryKey: ['workflow-input-columns', content, index, scripts, sampleId],
+    queryFn: () =>
+      workflowsApi.inputColumns({
+        content,
+        step: index,
+        scripts,
+        record_id: sampleId,
+      }),
     enabled: parts.fields && !!content,
     retry: false,
     staleTime: 10_000,

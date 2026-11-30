@@ -1,7 +1,9 @@
 import { lazy, Suspense, useState } from 'react'
 import { Button } from '../../ui'
+import { useQueryClient } from '@tanstack/react-query'
+import { useSample } from '../Sample'
+import { useSources } from './SourceChooser'
 import { useHasFeature } from '../../../hooks/useFeatures'
-import { MultiRecordSearchPicker } from '../../records/RecordSearchPicker'
 import { useFeatures } from '../../../hooks/useFeatures'
 import { useStepTrial } from '../../../hooks/useWorkflows'
 import { triesOnHost } from '../../../utils/features'
@@ -59,9 +61,12 @@ export function RunThisStep({
   declared,
   onDeclare,
   schema,
+  index,
   onFailedLine,
 }: {
   step: string
+  /** The step's place (from 0): earlier steps are what it may have to run. */
+  index: number
   /** The kind of record it runs on, for choosing a record. */
   schema: string
   /** The line of the commands that failed, or null. */
@@ -76,7 +81,25 @@ export function RunThisStep({
   const onHost = triesOnHost(useFeatures())
   const trial = useStepTrial(onHost)
   const { files, setFailure } = useWorkflowFiles()
-  const [record, setRecord] = useState<string[] | null>(null)
+  const { id: sample } = useSample()
+  const qc = useQueryClient()
+  const { data: groups } = useSources(content, scripts, index)
+  // What has to run first for this step to have its inputs for this sample.
+  const first = (groups ?? [])
+    .filter(
+      (g) =>
+        g.origin === 'step' &&
+        (g.step ?? 0) <= index &&
+        g.state !== 'ran' &&
+        !g.entries.some((e) => e.stand_in),
+    )
+    .map((g) => g.step as number)
+  const label =
+    first.length === 0
+      ? 'Run this step'
+      : first.length === 1
+        ? `Run step ${first[0]}, then this one`
+        : `Run steps ${first[0]}–${first[first.length - 1]}, then this one`
   const [terminal, setTerminal] = useState(false)
   const hasFeature = useHasFeature()
   const one = trial.data?.trials[0]
@@ -89,9 +112,13 @@ export function RunThisStep({
         disabled={trial.isPending}
         onClick={() =>
           trial.mutate(
-            { content, scripts, step, recordIds: record ?? [] },
+            { content, scripts, step, recordIds: sample ? [sample] : [] },
             {
               onSuccess: (data) => {
+                void qc.invalidateQueries({ queryKey: ['workflow-sources'] })
+                void qc.invalidateQueries({
+                  queryKey: ['workflow-input-columns'],
+                })
                 const result = data.trials[0]?.result
                 // What the run left in $CIVEX_OUT is kept as results, by name.
                 const left = result?.steps.find((s) => s.step_id === step)
@@ -123,7 +150,7 @@ export function RunThisStep({
           )
         }
       >
-        {trial.isPending ? 'Running…' : 'Run this step'}
+        {trial.isPending ? 'Running…' : label}
       </Button>
       {hasFeature('terminal') && hasFeature('local_workflows') && (
         <Button
@@ -143,29 +170,11 @@ export function RunThisStep({
               content,
               step,
               scripts,
-              ...(record?.[0] ? { record_id: record[0] } : {}),
+              ...(sample ? { record_id: sample } : {}),
             }}
           />
         </Suspense>
       )}
-      {schema &&
-        (record === null ? (
-          <Button size="sm" variant="ghost" onClick={() => setRecord([])}>
-            Another record…
-          </Button>
-        ) : (
-          <div className="space-y-1">
-            <MultiRecordSearchPicker
-              schemaName={schema}
-              value={record}
-              onChange={(ids) => setRecord(ids.slice(-1))}
-              placeholder="Search records"
-            />
-            <Button size="sm" variant="ghost" onClick={() => setRecord(null)}>
-              Use the latest instead
-            </Button>
-          </div>
-        ))}
       {trial.error && (
         <p className="text-sm text-danger">{trial.error.message}</p>
       )}

@@ -13,6 +13,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+import time
 from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
@@ -26,6 +27,50 @@ MAX_FOLDERS = 6  # file folders one pair may hold before it is dropped
 _lock = Lock()
 _root: Path | None = None  # where kept files live; made when first needed
 _folders: dict[tuple[str, str], list[Path]] = {}
+# When each kept step ran (by key and step id), and the inputs a person made up
+# in place of an earlier step's output (by key and `step.output`): held with the
+# entry, so a different sample has its own.
+_stamps: dict[tuple[str, str], dict[str, float]] = {}
+_stand_ins: dict[tuple[str, str], dict[str, Any]] = {}
+MAX_STAND_IN_BYTES = 200_000
+
+
+def set_stand_in(key: tuple[str, str], ref: str, value: Any | None) -> None:
+    """Use `value` for `ref` (`step.output`) in this sample's step runs; None
+    removes it. Small, and kept with the cache, never with the workflow."""
+    if value is not None and len(json.dumps(value, default=str)) > MAX_STAND_IN_BYTES:
+        raise ValueError(f"a sample input is at most {MAX_STAND_IN_BYTES // 1000} KB")
+    with _lock:
+        held = _stand_ins.setdefault(key, {})
+        if value is None:
+            held.pop(ref, None)
+        else:
+            held[ref] = value
+        while len(_stand_ins) > MAX_ENTRIES:
+            _stand_ins.pop(next(iter(_stand_ins)))
+
+
+def stand_ins(key: tuple[str, str]) -> dict[str, Any]:
+    with _lock:
+        return dict(_stand_ins.get(key, {}))
+
+
+def status(key: tuple[str, str], wf: Any, fps: list[str]) -> dict[str, dict[str, Any]]:
+    """Where each step stands for this sample: `ran` (kept and still good, with
+    when), `stale` (kept, but it or a step before it changed since), `new`."""
+    with _lock:
+        held = _entries.get(key, {})
+        stamps = _stamps.get(key, {})
+        out: dict[str, dict[str, Any]] = {}
+        for s, fp in zip(wf.steps, fps):
+            if s.id not in held:
+                out[s.id] = {"state": "new", "at": None}
+            else:
+                out[s.id] = {
+                    "state": "ran" if held[s.id][0] == fp else "stale",
+                    "at": stamps.get(s.id),
+                }
+        return out
 
 
 def files_root() -> Path | None:
@@ -127,18 +172,26 @@ def seed(
     are still good."""
     with _lock:
         held = _entries.get(key)
-        if held is None:
+        if held is None and key not in _stand_ins:
             return {}
-        _entries.move_to_end(key)
+        held = held or {}
+        if key in _entries:
+            _entries.move_to_end(key)
         ids = [s.id for s in wf.steps]
         before = (
             ids if only is None else (ids[: ids.index(only)] if only in ids else [])
         )
-        return {
+        got = {
             sid: held[sid][1]
             for sid, fp in zip(before, fps)
             if sid in held and held[sid][0] == fp
         }
+        # What a person made up stands in for an earlier step's output.
+        for ref, value in _stand_ins.get(key, {}).items():
+            src, _, name = ref.partition(".")
+            if src in before:
+                got[src] = {**got.get(src, {}), name: value}
+        return got
 
 
 def remember(
@@ -169,6 +222,10 @@ def remember(
         if kept[1] is not None:
             new_folders.append(kept[1])
     with _lock:
+        now = time.time()
+        stamps = dict(_stamps.get(key, {})) if keep else {}
+        stamps.update({sid: now for sid in got})
+        _stamps[key] = stamps
         held = dict(_entries.get(key, {})) if keep else {}
         held = {sid: v for sid, v in held.items() if by_id.get(sid) == v[0]}
         held.update(got)
@@ -186,4 +243,5 @@ def remember(
         _entries.move_to_end(key)
         while len(_entries) > MAX_ENTRIES:
             old, _ = _entries.popitem(last=False)
+            _stamps.pop(old, None)
             _free(old)

@@ -43,6 +43,7 @@ from civex.server.deps import (
     requires_any,
 )
 from civex.server.models import (
+    StandInRequest,
     SourcesRequest,
     FilePreviewRequest,
     FilePreviewRow,
@@ -397,10 +398,15 @@ def _sample(ctx: AppContext, body: SourcesRequest):
         )
         record = found[0] if found else None
     kept = {}
+    info: dict[str, Any] = {}
     if record is not None:
         fps = trial_cache.fingerprints(wf, record, scripts)
         kept = trial_cache.seed((wf.name, str(record.id)), wf, fps)
-    return wf, record, kept
+        info = {
+            "status": trial_cache.status((wf.name, str(record.id)), wf, fps),
+            "stand_ins": trial_cache.stand_ins((wf.name, str(record.id))),
+        }
+    return wf, record, kept, info
 
 
 @router.post("/sources", dependencies=[reads_whole_project(), edits_workflows()])
@@ -410,7 +416,7 @@ def step_sources(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
     from civex.workflows.builtins import BUILTINS
     from civex.workflows.sources import sources_for
 
-    wf, record, kept = _sample(ctx, body)
+    wf, record, kept, info = _sample(ctx, body)
     schema = ctx.schema_svc.get(wf.record_schema) if wf.record_schema else None
     children = []
     if schema is not None and record is not None:
@@ -440,7 +446,53 @@ def step_sources(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
         kept=kept,
         want=body.want,
         children=children,
+        status=info.get("status"),
+        stand_ins=info.get("stand_ins"),
     )
+
+
+@router.post("/stand-in", dependencies=[reads_whole_project(), edits_workflows()])
+def set_stand_in(body: StandInRequest, ctx: AppContext = Depends(get_ctx)):
+    """Use a table (pasted CSV) or a value in place of an input of step `step`
+    for this sample's step runs, until it is removed (`text` null). Kept with the
+    trial cache, never with the workflow."""
+    import csv
+    import io
+
+    from civex.workflows import trial_cache
+
+    wf, record, _, _ = _sample(ctx, body)
+    if record is None or not 0 <= body.step < len(wf.steps):
+        raise HTTPException(422, detail="Choose a sample record and a step first.")
+    ref = wf.steps[body.step].inputs.get(body.input, "")
+    src = ref.partition(".")[0]
+    if not ref or src.startswith("__"):
+        raise HTTPException(
+            422, detail="Only what an earlier step gives can be made up."
+        )
+    value: Any = None
+    if body.text is not None:
+        if body.kind == "table":
+            rows = list(csv.reader(io.StringIO(body.text.strip())))[:5001]
+            if not rows:
+                raise HTTPException(422, detail="That table has no rows.")
+            heads = rows[0]
+            value = {
+                "encoding": "inline",
+                "columns": heads,
+                "dtypes": {h: "string" for h in heads},
+                "data": {
+                    h: [r[i] if i < len(r) else "" for r in rows[1:]]
+                    for i, h in enumerate(heads)
+                },
+            }
+        else:
+            value = body.text
+    try:
+        trial_cache.set_stand_in((wf.name, str(record.id)), ref, value)
+    except ValueError as e:
+        raise HTTPException(422, detail=str(e))
+    return {"ref": ref, "set": value is not None}
 
 
 @router.post("/input-columns", dependencies=[reads_whole_project(), edits_workflows()])
@@ -450,7 +502,7 @@ def input_columns(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
     that table (the editor then asks for a sample file)."""
     from civex.workflows.sources import sample_columns
 
-    wf, _, kept = _sample(ctx, body)
+    wf, _, kept, _ = _sample(ctx, body)
     if not 0 <= body.step < len(wf.steps):
         raise HTTPException(422, detail="There is no such step.")
     ref = wf.steps[body.step].inputs.get(body.input or "rows", "")

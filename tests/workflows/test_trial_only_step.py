@@ -187,3 +187,76 @@ def test_what_a_step_could_refer_to_and_the_columns_of_a_kept_table(world) -> No
     assert got["rows"] == 4
     assert got["columns"][0] == {"heading": "n", "values": ["1", "2", "3"]}
     assert sources.preview_of(table) == "4 rows · columns n, x"
+
+
+def test_a_made_up_input_stands_in_for_a_step_that_was_never_run(world) -> None:
+    from civex.workflows import trial_cache
+
+    ctx, rec, ran = world
+    wf = parse_workflow(_WF)
+    key = ("w", str(rec.id))
+    trial_cache.set_stand_in(key, "a.out", "made up")
+    try:
+        result = try_workflow(ctx, wf, str(rec.id), only_step="b")
+        assert result.ok and ran == ["b"]  # `a` never ran: its output was made up
+        fps = trial_cache.fingerprints(wf, rec, {})
+        states = trial_cache.status(key, wf, fps)
+        assert states["a"]["state"] == "new" and states["b"]["state"] == "ran"
+    finally:
+        trial_cache.set_stand_in(key, "a.out", None)
+
+
+def test_a_step_is_out_of_date_when_something_before_it_changed(world) -> None:
+    from civex.workflows import trial_cache
+
+    ctx, rec, _ = world
+    wf = parse_workflow(_WF)
+    try_workflow(ctx, wf, str(rec.id))
+    key = (wf.name, str(rec.id))
+    assert (
+        trial_cache.status(key, wf, trial_cache.fingerprints(wf, rec, {}))["b"]["state"]
+        == "ran"
+    )
+    edited = parse_workflow(_WF.replace("first", "first --changed"))
+    states = trial_cache.status(key, edited, trial_cache.fingerprints(edited, rec, {}))
+    assert states["a"]["state"] == "stale" and states["b"]["state"] == "stale"
+
+
+def test_a_workflow_is_built_up_step_by_step_on_one_sample(world) -> None:
+    """Step 2 first, on a pasted table; then step 3 from step 2's kept result;
+    each run touches only the step asked for."""
+    from civex.workflows import trial_cache
+
+    ctx, rec, ran = world
+    yaml = """
+name: notebook
+runs_on: server
+record_schema: doc
+steps:
+  - id: read
+    run: {command: read, image: img:1, outputs: [out]}
+  - id: clean
+    inputs: {x: read.out}
+    run: {command: clean, image: img:1, outputs: [out]}
+  - id: save
+    inputs: {x: clean.out}
+    run: {command: save, image: img:1}
+"""
+    wf = parse_workflow(yaml)
+    key = ("notebook", str(rec.id))
+    trial_cache.set_stand_in(key, "read.out", "n\n1\n2\n")  # step 1 not written yet
+    try:
+        assert try_workflow(ctx, wf, str(rec.id), only_step="clean").ok
+        assert ran == ["clean"]
+        ran.clear()
+        assert try_workflow(ctx, wf, str(rec.id), only_step="save").ok
+        assert ran == ["save"]  # clean's result was kept: nothing before it reruns
+        fps = trial_cache.fingerprints(wf, rec, {})
+        states = trial_cache.status(key, wf, fps)
+        assert [states[s]["state"] for s in ("read", "clean", "save")] == [
+            "new",
+            "ran",
+            "ran",
+        ]
+    finally:
+        trial_cache.set_stand_in(key, "read.out", None)

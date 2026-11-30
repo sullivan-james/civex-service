@@ -2212,6 +2212,14 @@ class SourcesRequest(BaseModel):
     )
 
 
+class StandInRequest(SourcesRequest):
+    input: str = Field(description="The input of the step to stand in for.")
+    kind: str = Field(default="value", description="table (pasted CSV) or value.")
+    text: str | None = Field(
+        default=None, description="The made-up input; null removes it."
+    )
+
+
 class FilePreviewRequest(BaseModel):
     names: list[str] = Field(max_length=20, description="Example file names.")
     schema_name: str = Field(alias="schema", description="The kind of record saved.")

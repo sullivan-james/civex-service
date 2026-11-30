@@ -348,13 +348,25 @@ export const workflowsApi = {
     content: string
     step: number
     want?: string | null
+    record_id?: string | null
     scripts?: Record<string, string>
   }) => api.post<SourceGroup[]>('/workflows/sources', body),
+  /** Use a pasted table or a value in place of an input of a step, for this
+   * sample's step runs (null text removes it). */
+  standIn: (body: {
+    content: string
+    step: number
+    input: string
+    kind: 'table' | 'value'
+    text: string | null
+    record_id?: string | null
+  }) => api.post<{ ref: string; set: boolean }>('/workflows/stand-in', body),
   /** The columns of the table a step gets from the last Try, three values each. */
   inputColumns: (body: {
     content: string
     step: number
     input?: string
+    record_id?: string | null
     scripts?: Record<string, string>
   }) =>
     api.post<{
@@ -759,6 +771,8 @@ export const automationApi = {
 
 /** One thing a step could refer to (`workflows/sources`). */
 export interface SourceEntry {
+  /** A made-up input stands in for this ("sample input"). */
+  stand_in?: boolean
   ref: string
   name: string
   kind: 'table' | 'files' | 'value' | null
@@ -788,6 +802,10 @@ export interface RecordWrites {
 }
 
 export interface SourceGroup {
+  /** For this sample: ran (and still good), out of date (`stale`) or `new`. */
+  state?: 'ran' | 'stale' | 'new'
+  /** When it ran (seconds since the epoch). */
+  at?: number | null
   /** What the step did to records, from the last Try. */
   writes?: RecordWrites | null
   origin: 'record' | 'step' | 'loop'
