@@ -11,7 +11,7 @@ import {
   Input,
   Textarea,
 } from '../../ui'
-import { Plus } from '../../ui/icons'
+import { ArrowDown, Plus } from '../../ui/icons'
 import { autoWire, settingsOf } from '../../../utils/pluginSettings'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
 import { displayLabel } from '../../../utils/naming'
@@ -20,13 +20,15 @@ import {
   type DraftStep,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { workflowsApi } from '../../../api/workflows'
 import { StepCard } from './StepCard'
-import { WhenSection } from '../editor/WhenSection'
-import { OnWhatSection } from '../editor/OnWhatSection'
+import { StartCard } from './StartCard'
 import { NetworkField } from '../editor/NetworkField'
-import { EnvironmentSelect } from '../editor/EnvironmentSelect'
+import { flowOf } from '../../../utils/workflowFlow'
+import type { FlowFocus } from './StepFlow'
+import { Menu } from '../../ui/Menu'
 import type { Problems } from '../../../utils/workflowChecks'
 
 interface Props {
@@ -77,6 +79,35 @@ function wireFrom(
   return out
 }
 
+function Arrow() {
+  return (
+    <div className="flex justify-center text-fg-subtle" aria-hidden>
+      <ArrowDown size={16} />
+    </div>
+  )
+}
+
+/** A step that runs once per item is drawn inside a bracket saying so. */
+function Loop({
+  on,
+  label,
+  children,
+}: {
+  on: boolean
+  label: string
+  children: React.ReactNode
+}) {
+  if (!on) return <>{children}</>
+  return (
+    <div className="rounded-md border-l-4 border-accent bg-accent-subtle/30 pl-3">
+      <p className="py-1 text-xs font-medium text-accent">
+        {'\u21BB'} {label}
+      </p>
+      {children}
+    </div>
+  )
+}
+
 /** A step id made by the builder (as opposed to one somebody chose). */
 function madeUp(id: string): boolean {
   return /^step(_\d+)?$/.test(id)
@@ -102,12 +133,7 @@ export function WorkflowBuilder({
     onChange({ ...draft, ...patch })
   const schema = schemas.find((s) => s.name === draft.schema)
   const kind = schema ? displayLabel(schema.name, schema.label) : 'record'
-  const fieldOptions = schema
-    ? fieldsWithInherited(schema, schemas, false).map((f) => ({
-        value: f.name,
-        label: f.label,
-      }))
-    : []
+  const [focus, setFocus] = useState<FlowFocus | null>(null)
   const writes =
     draft.steps.some((s) => s.run !== undefined) ||
     draft.steps.some((s) =>
@@ -228,7 +254,16 @@ export function WorkflowBuilder({
         .filter((f) => f.dtype === 'file' || f.dtype === 'file_list')
         .map((f) => ({ value: f.name, label: f.label }))
     : []
-  const hasRun = draft.steps.some((s) => s.run !== undefined)
+  const flows = flowOf(
+    draft,
+    plugins,
+    fileFields.map((f) => f.value),
+  )
+  // Steps that run commands go over each child record the workflow brings.
+  const looped = draft.children.length > 0
+  const loopLabel = `For each ${draft.children
+    .map((c) => c.schema)
+    .join(' and ')} of the ${kind}`
   // What the form says of a field only once it is touched or saved.
   const need = (key: string) => (showMissing ? problems[key] : undefined)
 
@@ -253,39 +288,15 @@ export function WorkflowBuilder({
         </FormGrid>
       </Card>
 
-      <Card title="1 · When">
-        <WhenSection
-          draft={draft}
-          kind={kind}
-          fieldOptions={fieldOptions}
-          warnAllFields={writes}
-          problems={problems}
-          onChange={set}
-        />
-      </Card>
+      <StartCard
+        draft={draft}
+        schemas={schemas}
+        problems={{ ...problems, schema: need('schema') ?? '' }}
+        warnAllFields={writes}
+        onChange={set}
+      />
 
-      <Card title="2 · On what">
-        <OnWhatSection
-          draft={draft}
-          schemas={schemas}
-          problems={{ ...problems, schema: need('schema') ?? '' }}
-          onChange={set}
-        />
-      </Card>
-
-      <section className="flex flex-col gap-3" aria-label="Do">
-        <h2 className="text-sm font-semibold text-fg">3 · Do, in order</h2>
-        {hasRun && (
-          <Card>
-            <EnvironmentSelect
-              label="Environment for every step that runs commands"
-              value={draft.image}
-              none="None: this computer"
-              error={problems.image}
-              onChange={(image) => set({ image })}
-            />
-          </Card>
-        )}
+      <section className="flex flex-col gap-1" aria-label="Steps">
         {draft.steps.length === 0 && (
           <p className="text-sm text-fg-muted">
             No steps yet. A step runs commands, reads a file, sets a field or
@@ -293,47 +304,61 @@ export function WorkflowBuilder({
           </p>
         )}
         {draft.steps.map((step, i) => (
-          <StepCard
-            key={`${i}:${step.id}`}
-            step={step}
-            index={i}
-            steps={draft.steps}
-            inputs={draft.inputs}
-            plugins={plugins}
-            ctx={{
-              schema: draft.schema,
-              schemas,
-              collections,
-              takesFiles,
-            }}
-            folders={folders}
-            runCtx={{
-              workflowImage: draft.image,
-              fileFields,
-              kind,
-              problems: Object.fromEntries(
-                Object.entries(problems).filter(
-                  ([k]) => !k.endsWith('/command') || showMissing,
-                ),
-              ),
-            }}
-            errors={errors.get(step.id) ?? []}
-            showMissing={showMissing}
-            onChange={(next) =>
-              setSteps(draft.steps.map((s, j) => (j === i ? next : s)))
-            }
-            onChangePlugin={(pid) => changePlugin(i, pid)}
-            onMove={(by) => move(i, by)}
-            onRemove={() => setSteps(draft.steps.filter((_, j) => j !== i))}
-          />
+          <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
+            <Arrow />
+            <Loop on={looped && step.run !== undefined} label={loopLabel}>
+              <StepCard
+                step={step}
+                flow={flows[i]}
+                focus={focus}
+                onFocus={setFocus}
+                index={i}
+                steps={draft.steps}
+                inputs={draft.inputs}
+                plugins={plugins}
+                ctx={{
+                  schema: draft.schema,
+                  schemas,
+                  collections,
+                  takesFiles,
+                }}
+                folders={folders}
+                runCtx={{
+                  workflowImage: draft.image,
+                  fileFields,
+                  kind,
+                  problems: Object.fromEntries(
+                    Object.entries(problems).filter(
+                      ([k]) => !k.endsWith('/command') || showMissing,
+                    ),
+                  ),
+                }}
+                errors={errors.get(step.id) ?? []}
+                showMissing={showMissing}
+                onChange={(next) =>
+                  setSteps(draft.steps.map((s, j) => (j === i ? next : s)))
+                }
+                onChangePlugin={(pid) => changePlugin(i, pid)}
+                onMove={(by) => move(i, by)}
+                onRemove={() => setSteps(draft.steps.filter((_, j) => j !== i))}
+              />
+            </Loop>
+          </div>
         ))}
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={addRunStep}>
-            <Plus size={14} aria-hidden /> Run commands
-          </Button>
-          <Button onClick={addStep}>
-            <Plus size={14} aria-hidden /> Add a step
-          </Button>
+        <Arrow />
+        <div>
+          <Menu
+            align="left"
+            items={[
+              { label: 'Run commands', onClick: addRunStep },
+              { label: 'Another step', onClick: addStep },
+            ]}
+            trigger={({ toggle }) => (
+              <Button onClick={toggle}>
+                <Plus size={14} aria-hidden /> Add a step
+              </Button>
+            )}
+          />
         </div>
       </section>
 

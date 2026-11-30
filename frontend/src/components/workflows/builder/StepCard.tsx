@@ -34,6 +34,9 @@ import { StepFolderFields } from './StepFolderFields'
 import { StepSays } from './StepSays'
 import { RunStepFields } from '../editor/RunStepFields'
 import type { Problems } from '../../../utils/workflowChecks'
+import { environmentOf } from '../../../utils/workflowEnvironments'
+import type { StepFlow as Flow } from '../../../utils/workflowFlow'
+import { StepFlow, type FlowFocus } from './StepFlow'
 
 /** The groups of built-in steps, in the order they are offered. */
 const CATEGORY_LABELS: Record<string, string> = {
@@ -125,6 +128,10 @@ interface Props {
   showMissing: boolean
   /** The step folders of the workflow (`step.yaml`), for `uses:` steps. */
   folders?: StepFolder[]
+  /** What the step gets and gives, and which output is being pointed at. */
+  flow?: Flow
+  focus?: FlowFocus | null
+  onFocus?: (focus: FlowFocus | null) => void
   /** What a step that runs commands needs to know of its workflow. */
   runCtx?: {
     workflowImage: string
@@ -339,6 +346,9 @@ export function StepCard(props: Props) {
     showMissing,
     folders = [],
     runCtx,
+    flow,
+    focus = null,
+    onFocus = () => {},
   } = props
   const usedFolder =
     step.uses !== undefined
@@ -387,6 +397,11 @@ export function StepCard(props: Props) {
             : step.uses !== undefined
               ? (usedFolder?.name ?? step.uses)
               : (plugin?.name ?? (step.plugin || 'New step'))}
+          {step.run?.image && (
+            <Badge variant="default">
+              {environmentOf(step.run.image)?.label ?? step.run.image}
+            </Badge>
+          )}
         </span>
       }
       action={
@@ -412,6 +427,14 @@ export function StepCard(props: Props) {
       }
     >
       <div className="space-y-3" data-step={step.id}>
+        {flow && (
+          <StepFlow
+            step={step.id}
+            flow={flow}
+            focus={focus}
+            onFocus={onFocus}
+          />
+        )}
         {step.run !== undefined && runCtx ? (
           <RunStepFields
             id={step.id}

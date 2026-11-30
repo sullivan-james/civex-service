@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest'
+import { emptyDraft, type DraftStep } from './workflowModel'
+import {
+  flowOf,
+  outputsOfCommand,
+  readsOfCommand,
+  startSentence,
+} from './workflowFlow'
+
+const run = (id: string, command: string): DraftStep => ({
+  id,
+  plugin: '',
+  config: {},
+  inputs: {},
+  condition: '',
+  run: { command, image: '', setup: [], files: [] },
+})
+
+describe('workflowFlow', () => {
+  it('reads what a command gives and gets', () => {
+    expect(
+      outputsOfCommand('civex output rows=3 name=x\ncivex output a=1'),
+    ).toEqual(['rows', 'name', 'a'])
+    expect(readsOfCommand('n=$(civex output get rows)')).toEqual(['rows'])
+  })
+
+  it('traces a step that gets an earlier step’s output', () => {
+    const draft = {
+      ...emptyDraft(),
+      steps: [
+        run('one', 'civex output rows=3'),
+        run('two', 'civex output get rows'),
+      ],
+    }
+    const flows = flowOf(draft, [], [])
+    expect(flows[0].gives).toEqual(['rows'])
+    expect(flows[1].gets).toEqual([
+      { name: 'rows', from: 'one', output: 'rows' },
+    ])
+  })
+
+  it('says the start as one sentence', () => {
+    const d = {
+      ...emptyDraft(),
+      onUpdated: true,
+      schedule: { cron: '', records: true, where: null, limit: null },
+    }
+    expect(startSentence(d, 'Recording')).toEqual([
+      'For each Recording',
+      'when it changes',
+      'by hand',
+      'on a schedule',
+    ])
+  })
+})

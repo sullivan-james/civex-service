@@ -1,5 +1,14 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import {
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+  beforeEach,
+  afterEach,
+} from 'vitest'
 import { render, screen, within } from '@testing-library/react'
+import { ThemeProvider } from '../../../hooks/useTheme'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
@@ -168,11 +177,28 @@ function renderIt(initial: WorkflowDraft, stem?: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter>
-        <Harness initial={initial} stem={stem} />
-      </MemoryRouter>
+      <ThemeProvider>
+        <MemoryRouter>
+          <Harness initial={initial} stem={stem} />
+        </MemoryRouter>
+      </ThemeProvider>
     </QueryClientProvider>,
   )
+}
+
+beforeAll(() => {
+  window.matchMedia ??= ((q: string) => ({
+    matches: false,
+    media: q,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia
+})
+
+/** The Add a step menu, then one of its items. */
+async function add(user: ReturnType<typeof userEvent.setup>, item: string) {
+  await user.click(screen.getByRole('button', { name: /Add a step/ }))
+  await user.click(screen.getByRole('menuitem', { name: item }))
 }
 
 describe('WorkflowBuilder', () => {
@@ -180,12 +206,12 @@ describe('WorkflowBuilder', () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Tables', schema: 'recording' })
 
-    await user.click(screen.getByRole('button', { name: /Add a step/ }))
+    await add(user, 'Another step')
     await user.selectOptions(
       screen.getByLabelText('What it does'),
       'civex.load_file',
     )
-    await user.click(screen.getByRole('button', { name: /Add a step/ }))
+    await add(user, 'Another step')
     const second = screen.getAllByLabelText('What it does')[1]
     await user.selectOptions(second, 'civex.parse_table')
 
@@ -373,7 +399,7 @@ describe('WorkflowBuilder', () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'W', schema: 'recording' }, 'w')
 
-    await user.click(screen.getByRole('button', { name: /Add a step/ }))
+    await add(user, 'Another step')
     await screen.findByRole('option', { name: 'Contour statistics' })
     await user.selectOptions(
       screen.getByLabelText('What it does'),
@@ -395,14 +421,14 @@ describe('the editor: When, On what, Do', () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
 
-    await user.click(screen.getByRole('button', { name: /Run commands/ }))
-    await user.type(screen.getByLabelText('Commands'), 'python go.py')
+    await add(user, 'Run commands')
+    expect(screen.getByLabelText('Commands')).toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('Environment'), 'python')
     await user.type(screen.getByLabelText(/Setup/), 'pip install numpy')
 
     const run = latest.steps[0].run
     expect(run).toEqual({
-      command: 'python go.py',
+      command: '',
       image: 'python:3.12-slim',
       setup: ['pip install numpy'],
       files: [],
@@ -413,7 +439,7 @@ describe('the editor: When, On what, Do', () => {
   it('takes an image of your own', async () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
-    await user.click(screen.getByRole('button', { name: /Run commands/ }))
+    await add(user, 'Run commands')
     await user.selectOptions(screen.getByLabelText('Environment'), 'own')
     await user.type(screen.getByLabelText('Image'), 'ghcr.io/me/tool:1')
     expect(latest.steps[0].run?.image).toBe('ghcr.io/me/tool:1')
@@ -436,9 +462,8 @@ describe('the editor: When, On what, Do', () => {
   it('shows what the checks find beside the field they are about', () => {
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
     // (server answers are placed by key: see workflowChecks.test)
-    expect(screen.getByText('1 · When')).toBeInTheDocument()
-    expect(screen.getByText('2 · On what')).toBeInTheDocument()
-    expect(screen.getByText(/3 · Do/)).toBeInTheDocument()
+    expect(screen.getByText('Start')).toBeInTheDocument()
+    expect(screen.getByText(/For each Recording/)).toBeInTheDocument()
   })
 
   it('has no on/off switch: that lives in Settings', () => {

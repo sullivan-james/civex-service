@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Field, MultiPick, Textarea, type TextareaProps } from '../../ui'
+import { CommandEditor } from './CommandEditor'
 import type { DraftRun } from '../../../utils/workflowModel'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import type { Problems } from '../../../utils/workflowChecks'
@@ -51,17 +52,15 @@ export function RunStepFields({
   onChange: (run: DraftRun) => void
 }) {
   const inherited = workflowImage
-    ? `Same as the workflow (${environmentOf(workflowImage)?.label ?? workflowImage})`
-    : 'None: this computer'
+    ? `Same as workflow (${environmentOf(workflowImage)?.label ?? workflowImage})`
+    : 'Same as workflow (this computer)'
   return (
     <div className="space-y-3">
       <Field label="Commands" error={problems[`${id}/command`]}>
-        <Textarea
-          rows={3}
-          className="font-mono text-xs"
+        <CommandEditor
           value={run.command}
-          placeholder="python script.py"
-          onChange={(e) => onChange({ ...run, command: e.target.value })}
+          invalid={!!problems[`${id}/command`]}
+          onChange={(command) => onChange({ ...run, command })}
         />
       </Field>
       <EnvironmentSelect
