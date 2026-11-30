@@ -557,6 +557,10 @@ class WorkflowJobService:
     def get_job(self, job_id: uuid.UUID) -> WorkflowJobDTO | None:
         return self._repo.get_by_id(job_id)
 
+    def warnings_for_record(self, record_id: str, limit: int = 50) -> list[dict]:
+        """What runs flagged about one record, newest run first."""
+        return self._repo.warnings_for_record(record_id, limit)
+
     def count_active_for_workflow(self, workflow_name: str) -> int:
         """Pending/running jobs currently queued against this workflow name."""
         return self._repo.count_active_for_workflow(workflow_name)

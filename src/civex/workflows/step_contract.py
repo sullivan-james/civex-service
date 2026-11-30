@@ -230,6 +230,10 @@ class StepChanges:
     # Tables the step left as `$CIVEX_OUT/tables/<name>.csv`, in the table
     # envelope a later built-in reads (`workflows.io_convert`).
     tables: dict[str, Any] = field(default_factory=dict)
+    # What the step flagged (`civex warn`/`civex fail`): [{level: "warn" |
+    # "fail", message, record}]. Notes on the run only: they never hold back or
+    # undo a record change.
+    warnings: list[dict[str, Any]] = field(default_factory=list)
     duration_seconds: float = 0.0
     # What each record was given beyond its own fields: {id: {context, lookup}}
     # (or `skipped`: why a record was left out), for a dry run to show.
@@ -243,6 +247,7 @@ class StepChanges:
             "log": self.log,
             "delete": self.delete,
             "outputs": self.outputs,
+            "warnings": self.warnings,
             "duration_seconds": self.duration_seconds,
             "resolved": self.resolved,
         }
@@ -256,6 +261,7 @@ class StepChanges:
         self.log += other.log
         self.delete += [i for i in other.delete if i not in self.delete]
         self.outputs.update(other.outputs)
+        self.warnings += other.warnings
         self.tables.update(other.tables)
 
     def counts(self) -> dict[str, int]:
@@ -286,6 +292,8 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
         "contract",
         "output",
         "delete",
+        "warn",
+        "fail",
     }
     if unknown:
         raise StepContractError(
@@ -343,7 +351,21 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
                 "only delete the records it was given"
             )
     changes.delete = list(dict.fromkeys(gone))
+    for level in ("warn", "fail"):
+        try:
+            notes = step_cli._notes(raw, level)
+        except step_cli.ChangesError as e:
+            raise StepContractError(str(e)) from e
+        changes.warnings += [{"level": level, **n} for n in notes]
     return changes
+
+
+def failure_of(changes: StepChanges) -> str | None:
+    """The message of the first `civex fail` a step left, or None."""
+    for w in changes.warnings:
+        if w["level"] == "fail":
+            return str(w["message"])
+    return None
 
 
 def read_step_out(out: Path, request: dict[str, Any]) -> dict[str, Any]:
@@ -615,6 +637,9 @@ def _propose_step(
         for rid, why in skipped.items():
             total.resolved[rid] = {"context": contexts[rid], "skipped": why}
             total.log.append(f"skipped {rid[:8]}: {why}")
+            total.warnings.append(
+                {"level": "warn", "message": f"skipped: {why}", "record": rid}
+            )
         kept = [r for r in group if str(r.id) not in skipped]
         if not kept:
             continue
@@ -656,24 +681,39 @@ def _propose_step(
                 f"step '{step}' used its {timeout:.0f}s before all its records were done"
             )
         t = time.perf_counter()
+        failed: StepExecutionError | None = None
         # (in a trial that has written nothing, no transaction is held while a
         # remote step runs: `WorkflowContext.idle_connection`)
         # (a step that may find records live is asking this very session, so
         # the transaction stays open then)
         idle = getattr(ctx, "idle_connection", None)
+        raw: Any = {}
         with idle() if idle and offer is None else nullcontext():
-            raw = runner.run(spec, request, root, left)
+            try:
+                raw = runner.run(spec, request, root, left)
+            except StepExecutionError as e:
+                failed = e  # may be the step's own `civex fail`, said below
         _check_scratch(root, scratch_bytes)
-        if True:
-            # What the step said with `civex` or plain files in its out folder
-            # joins what it answered (a shell step answers only its log).
-            # (A job's steps each have a folder of their own: `JobRunner`.)
+        # What the step said with `civex` or plain files in its out folder
+        # joins what it answered (a shell step answers only its log).
+        # (A job's steps each have a folder of their own: `JobRunner`.)
+        try:
             said = parse_response(read_step_out(root / out, request), request)
-        else:
-            said = None
+        except StepContractError:
+            if failed is None:
+                raise
+            said = StepChanges()
+        failure = failure_of(said)
+        if failure is not None:
+            # `civex fail` ends the step with its own message (even if the
+            # script went on to exit 0).
+            failed = StepExecutionError(failure, kind="step_failed")
+        if failed is not None:
+            # The notes it and `civex warn` left travel with the error.
+            failed.warnings = list(said.warnings)  # type: ignore[attr-defined]
+            raise failed
         part = parse_response(raw, request)
-        if said is not None:
-            part.absorb(said)
+        part.absorb(said)
         prefix = out[len("out/") :] + "/" if out != "out" else ""
         if prefix:
             for f in part.files:
@@ -683,6 +723,7 @@ def _propose_step(
         total.create += part.create
         total.files += part.files
         total.log += part.log
+        total.warnings += part.warnings
         total.outputs.update(part.outputs)
         total.tables.update(read_step_tables(root / out, getattr(ctx, "run_dir", None)))
         for r in request["records"]:

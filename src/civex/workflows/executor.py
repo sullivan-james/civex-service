@@ -384,6 +384,7 @@ def _run_program_step(
             **changes.tables,
             **changes.counts(),
             "log": changes.log,
+            "warnings": changes.warnings,
             # What the records were given (context, lookups); a long batch
             # shows its first records.
             "resolved": dict(list(changes.resolved.items())[:_RESOLVED_SHOWN]),
@@ -417,7 +418,11 @@ def _log_printed(step_id: str, lines: Any) -> None:
 _MAX_FAILED_LINES = 200
 
 
-def _failed_outputs(e: Exception, log_lines: list[str] | None = None) -> dict[str, Any]:
+def _failed_outputs(
+    e: Exception,
+    log_lines: list[str] | None = None,
+    warnings: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """What a step that failed under `continue-on-error` leaves for the steps after it."""
     return {
         "records_set": 0,
@@ -425,6 +430,7 @@ def _failed_outputs(e: Exception, log_lines: list[str] | None = None) -> dict[st
         "records_deleted": 0,
         "files": 0,
         "log": log_lines or [],
+        "warnings": warnings or [],
         "resolved": {},
         "ok": False,
         "error": str(e),
@@ -511,7 +517,7 @@ def _run_segment(
         adapter = jobs_mod.JobRunner(
             runner_for(ctx), job_steps, lead_spec.image, wf.cache, ctx, records
         )
-        execute_step(
+        staged = execute_step(
             ctx,
             adapter,
             lead_spec,
@@ -573,7 +579,8 @@ def _run_segment(
             exc.envelope = ErrorEnvelope.from_exception(exc, step=step.id)  # type: ignore[attr-defined]
             _log_printed(step.id, lines)
             log.error("  [%s] ✗ %s", step.id, err)
-            outputs = _failed_outputs(exc, lines)
+            notes = list((r or {}).get("warnings") or [])
+            outputs = _failed_outputs(exc, lines, notes)
             outputs["exit_code"] = (r or {}).get("exit_code")
             step_outputs[step.id] = outputs
             step_executions.append(
@@ -582,7 +589,11 @@ def _run_segment(
                     plugin=step.plugin,
                     status="failed",
                     inputs={},
-                    outputs=_json_safe(outputs) if tolerated else None,
+                    outputs=(
+                        _json_safe(outputs)
+                        if tolerated
+                        else ({"warnings": notes} if notes else None)
+                    ),
                     duration_seconds=took,
                     error=err,
                     depends_on=sorted(dependency_graph[step.id]),
@@ -602,6 +613,12 @@ def _run_segment(
             **changes.tables,
             **changes.counts(),
             "log": lines,
+            # (`staged` holds only what staging noted, such as a record a lookup
+            # skipped: the steps' own notes come back in `r`.)
+            "warnings": [
+                *((staged.warnings if step is lead else None) or []),
+                *((r or {}).get("warnings") or []),
+            ],
             "resolved": {},
         }
         step_outputs[step.id] = outputs
@@ -769,7 +786,9 @@ def _run(
                 and isinstance(e, StepExecutionError)
             ):
                 # `continue-on-error`: reported as failed, the run goes on.
-                step_outputs[step.id] = _failed_outputs(e)
+                step_outputs[step.id] = _failed_outputs(
+                    e, warnings=getattr(e, "warnings", None)
+                )
                 step_executions.append(
                     StepExecution(
                         step_id=step.id,
@@ -789,7 +808,11 @@ def _run(
                     plugin=step.plugin,
                     status="failed",
                     inputs=_json_safe(inputs),
-                    outputs=None,
+                    outputs=(
+                        {"warnings": e.warnings}  # type: ignore[attr-defined]
+                        if getattr(e, "warnings", None)
+                        else None
+                    ),
                     duration_seconds=time.perf_counter() - t,
                     error=str(e),
                     depends_on=sorted(dependency_graph[step.id]),

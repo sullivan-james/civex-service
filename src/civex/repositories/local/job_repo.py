@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from civex.db.models import (
     JobAffectedRecord,
     JobAffectedSchema,
+    JobWarning,
     Record,
     Schema,
     StepExecution,
@@ -84,6 +85,7 @@ def _run_column(name: str):
         "error": cast(WorkflowJob.error, String),
         "failed_step": WorkflowJob.error_details["step"].as_string(),
         "depth": WorkflowJob.depth,
+        "warnings": WorkflowJob.warning_count,
         "record": cast(WorkflowJob.record_id, String),
     }[name]
 
@@ -289,6 +291,7 @@ class LocalWorkflowJobRepository:
             row.log = log
             row.affected_records = affected_records or None
             _replace_step_executions(self._s, job_id, step_executions)
+            row.warning_count = _replace_warnings(self._s, job_id, step_executions)
             _replace_affected_schemas(self._s, job_id, affected_records)
             _replace_affected_records(self._s, job_id, affected_records)
             self._s.flush()
@@ -319,6 +322,7 @@ class LocalWorkflowJobRepository:
             # step_executions, so the audit trail doesn't hide real writes.
             row.affected_records = affected_records or None
             _replace_step_executions(self._s, job_id, step_executions)
+            row.warning_count = _replace_warnings(self._s, job_id, step_executions)
             _replace_affected_schemas(self._s, job_id, affected_records)
             _replace_affected_records(self._s, job_id, affected_records)
             self._s.flush()
@@ -393,6 +397,36 @@ class LocalWorkflowJobRepository:
         return [
             WorkflowJob.status.in_(("completed", "failed", "cancelled")),
             func.coalesce(WorkflowJob.finished_at, WorkflowJob.created_at) < before,
+        ]
+
+    def warnings_for_record(self, record_id: str, limit: int = 50) -> list[dict]:
+        """What runs flagged about this record (`civex warn --record`), newest
+        run first: [{job_id, workflow_name, status, finished_at, level, step,
+        message, record}]."""
+        record_id = _record_key(record_id) or ""
+        rows = (
+            self._s.query(JobWarning, WorkflowJob)
+            .join(WorkflowJob, WorkflowJob.id == JobWarning.job_id)
+            .filter(JobWarning.record_id == record_id)
+            .order_by(
+                func.coalesce(WorkflowJob.finished_at, WorkflowJob.created_at).desc(),
+                JobWarning.position,
+            )
+            .limit(limit)
+            .all()
+        )
+        return [
+            {
+                "job_id": str(j.id),
+                "workflow_name": j.workflow_name,
+                "status": j.status,
+                "finished_at": j.finished_at,
+                "level": w.level,
+                "step": w.step_id,
+                "message": w.message,
+                "record": w.record_id,
+            }
+            for w, j in rows
         ]
 
     def count_finished_before(self, before: datetime) -> tuple[int, int]:
@@ -749,6 +783,40 @@ def _replace_step_executions(
         )
 
 
+def _record_key(record: object) -> str | None:
+    """A record id as the API writes it (a uuid with dashes) when it is one."""
+    if not record:
+        return None
+    try:
+        return str(uuid.UUID(str(record)))
+    except ValueError:
+        return str(record)[:64]
+
+
+def _replace_warnings(
+    session: Session, job_id: uuid.UUID, step_executions: list[dict] | None
+) -> int:
+    """Keep the notes the steps left (`outputs["warnings"]`, in step order) as
+    this run's `JobWarning` rows. How many of them are warnings (not failures)."""
+    session.query(JobWarning).filter_by(job_id=job_id).delete()
+    position = warned = 0
+    for step in step_executions or []:
+        for w in (step.get("outputs") or {}).get("warnings") or []:
+            session.add(
+                JobWarning(
+                    job_id=job_id,
+                    position=position,
+                    step_id=step["step_id"],
+                    level=w.get("level", "warn"),
+                    message=str(w.get("message", ""))[:2000],
+                    record_id=_record_key(w.get("record")),
+                )
+            )
+            position += 1
+            warned += w.get("level", "warn") == "warn"
+    return warned
+
+
 def _to_dto(row: WorkflowJob) -> WorkflowJobDTO:
     step_executions = (
         [
@@ -785,4 +853,14 @@ def _to_dto(row: WorkflowJob) -> WorkflowJobDTO:
         trigger_detail=row.trigger_detail,
         step_executions=step_executions,
         affected_records=row.affected_records,
+        warning_count=row.warning_count or 0,
+        warnings=[
+            {
+                "level": w.level,
+                "step": w.step_id,
+                "message": w.message,
+                "record": w.record_id,
+            }
+            for w in row.warnings
+        ],
     )

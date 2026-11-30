@@ -8,6 +8,19 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **`civex warn` and `civex fail` in `run:` steps.** `civex warn "message"
+  [--record ID]` flags something and lets the step go on: the run, when it
+  ends, is **completed with warnings** (a run outcome of its own,
+  `outcome: completed_with_warnings` and `warning_count` on a run, a `warnings`
+  field to filter the run list by, shown differently in the run list and on the
+  run page, which groups notes by record). `civex fail "message" [--record ID]`
+  stops the step and fails the run with that message instead of "exited with 1".
+  Notes that name a record are listed by `GET /jobs/warnings?record_id=ID` for
+  showing beside it. A lookup with `missing: skip` that leaves a record out now
+  leaves a warning for it. The steps write to `changes.jsonl` and civex reads it
+  after the step, so a host that runs steps elsewhere needs no change. A warning
+  or failure never blocks, holds back or rolls back the save that started the
+  run. New table `job_warnings` and column `workflow_jobs.warning_count`.
 - **Reusable steps: `step.yaml` and `uses: ./folder`.** A folder of the
   workflow's files with a `step.yaml` (`name`, `description`, optional `image` and
   `files`, `options` of type string, number, integer, boolean or choice, and

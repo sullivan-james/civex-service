@@ -6,20 +6,29 @@ import { runProblems } from '../../utils/runNarrative'
 export default function JobStatusBadge({
   status,
   problems = 0,
+  warnings = 0,
 }: {
   status: WorkflowJob['status']
   /** Things a completed run still got wrong (see `runProblems`). */
   problems?: number
+  /** Warnings the run's steps left (`civex warn`). */
+  warnings?: number
 }) {
   switch (status) {
     case 'completed':
-      if (problems > 0)
+      if (problems > 0 || warnings > 0) {
+        const parts = [
+          problems > 0 &&
+            `${problems} ${problems === 1 ? 'problem' : 'problems'}`,
+          warnings > 0 &&
+            `${warnings} ${warnings === 1 ? 'warning' : 'warnings'}`,
+        ].filter(Boolean)
         return (
           <Badge variant="attention" className="gap-1">
-            <XCircle size={12} /> completed with {problems}{' '}
-            {problems === 1 ? 'problem' : 'problems'}
+            <XCircle size={12} /> completed with {parts.join(' and ')}
           </Badge>
         )
+      }
       return (
         <Badge variant="success" className="gap-1">
           <Check size={12} /> completed

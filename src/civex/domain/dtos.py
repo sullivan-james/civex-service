@@ -1813,6 +1813,19 @@ class WorkflowJobDTO:
     # "caused_by": {job_id, workflow} | None}. None for a run started by hand,
     # or one that predates this field.
     trigger_detail: dict[str, Any] | None = None
+    # What the steps flagged (`civex warn`/`civex fail`): [{level: "warn" |
+    # "fail", step, message, record}], in order; `warning_count` is how many are
+    # warnings. A completed run with some is "completed with warnings".
+    warnings: list[dict[str, Any]] = field(default_factory=list)
+    warning_count: int = 0
+
+    @property
+    def outcome(self) -> str:
+        """`status`, except a completed run that left warnings is
+        "completed_with_warnings"."""
+        if self.status == "completed" and self.warning_count:
+            return "completed_with_warnings"
+        return self.status
 
     @property
     def duration_seconds(self) -> float | None:

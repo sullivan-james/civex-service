@@ -178,3 +178,49 @@ def test_deleting_every_run(client: TestClient) -> None:
 
     assert resp.json() == {"deleted": 4}
     assert client.get("/api/jobs").json() == []
+
+
+def test_a_run_that_left_warnings_says_so_and_they_list_by_record(
+    client: TestClient,
+) -> None:
+    from civex.config import load_config
+    from civex.context import build_local_context
+
+    client.post("/api/schemas", json={"name": "doc", "description": None})
+    client.post("/api/collections", json={"name": "study", "description": None})
+    record_id = client.post(
+        "/api/collections/study/records", json={"schema_name": "doc", "data": {}}
+    ).json()["id"]
+    ctx = build_local_context(load_config())
+    job = ctx.job_svc.enqueue_manual("w", ctx.record_svc.get(record_id))
+    ctx.job_svc.mark_completed(
+        job.id,
+        step_executions=[
+            {
+                "step_id": "a",
+                "plugin": "run",
+                "status": "success",
+                "outputs": {
+                    "warnings": [
+                        {"level": "warn", "message": "odd", "record": record_id},
+                        {"level": "warn", "message": "general", "record": None},
+                    ]
+                },
+            }
+        ],
+    )
+    ctx.commit()
+    ctx.close()
+
+    run = client.get(f"/api/jobs/{job.id}").json()
+    assert run["status"] == "completed"
+    assert run["outcome"] == "completed_with_warnings"
+    assert run["warning_count"] == 2
+    assert [w["message"] for w in run["warnings"]] == ["odd", "general"]
+    listed = client.get("/api/jobs/warnings", params={"record_id": record_id}).json()
+    assert [(w["message"], w["job_id"]) for w in listed] == [("odd", str(job.id))]
+    flagged = client.get(
+        "/api/jobs",
+        params={"filter": '{"and": [{"field": "warnings", "op": "gt", "value": 0}]}'},
+    ).json()
+    assert [j["id"] for j in flagged] == [str(job.id)]

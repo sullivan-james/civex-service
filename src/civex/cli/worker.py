@@ -97,7 +97,16 @@ def worker_run(
                     affected_records=affected_records,
                 )
                 ctx.commit()
-                console.print("    [success]✓ done[/success]")
+                warned = sum(
+                    len((x.get("outputs") or {}).get("warnings") or [])
+                    for x in step_executions or []
+                )
+                if warned:
+                    console.print(
+                        f"    [warning]⚠ done with {warned} warning(s)[/warning]"
+                    )
+                else:
+                    console.print("    [success]✓ done[/success]")
             else:
                 envelope = getattr(
                     failure, "envelope", None

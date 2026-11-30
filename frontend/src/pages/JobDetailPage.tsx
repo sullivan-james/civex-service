@@ -28,6 +28,7 @@ import StepExecutionCard from '../components/jobs/StepExecutionCard'
 import JobStepsDiagram from '../components/jobs/JobStepsDiagram'
 import JobStatusBadge from '../components/jobs/JobStatusBadge'
 import RunSummary from '../components/jobs/RunSummary'
+import RunWarnings from '../components/jobs/RunWarnings'
 import RecordsTouched from '../components/jobs/RecordsTouched'
 import FailureExplanation from '../components/jobs/FailureExplanation'
 import { RefreshCw } from '../components/ui/icons'
@@ -138,6 +139,7 @@ export default function JobDetailPage() {
           <JobStatusBadge
             status={job.status}
             problems={runProblems(job).total}
+            warnings={job.warning_count ?? 0}
           />
           {isActive && (
             <Button
@@ -170,6 +172,8 @@ export default function JobDetailPage() {
           <div className="border border-border rounded-md p-4 bg-canvas-subtle">
             <RunSummary job={job} />
           </div>
+
+          <RunWarnings notes={job.warnings ?? []} />
 
           {/* Failure, explained */}
           {job.status === 'failed' && <FailureExplanation job={job} />}

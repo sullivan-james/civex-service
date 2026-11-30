@@ -210,6 +210,7 @@ civex records create SCHEMA field=value ... [--collection C] [--parent ID]
 civex file get ID FIELD [--to PATH]         civex file put ID FIELD PATH [--name N]
 civex output name=value                     civex output get NAME
 civex log MESSAGE...
+civex warn MESSAGE... [--record ID]         civex fail MESSAGE... [--record ID]
 civex artifact upload NAME PATH...          civex artifact get NAME [DEST]
 ```
 
@@ -221,13 +222,41 @@ that isn't there, text for a number) fails that step with the reason, and later
 steps are not applied. A step that fails applies nothing. The changed count of a
 run counts what was applied.
 
+### Warnings and failures
+
+`civex warn "message" [--record ID]` flags something and lets the step go on. The
+warning is kept on the step and on the run, and a run that completed with
+warnings is shown as **completed with warnings** (`outcome`
+`completed_with_warnings` in the API, a `warnings` count to filter the run list
+on), not as a clean run. `civex fail "message" [--record ID]` stops the step
+(the script, under the default `bash -e`; a script that goes on anyway still
+fails afterwards) and fails the run with that message instead of "exited with
+1". Changes the failed step asked for are not applied, as for any failed step.
+
+With `--record`, the note is about that record: the run page groups notes by
+record, and `GET /jobs/warnings?record_id=ID` lists what runs flagged about one
+record, for showing beside it. A lookup with `missing: skip` that leaves a record
+out of the step now leaves a warning for it, instead of skipping silently.
+
+Both commands only write a line to `changes.jsonl` (`{"warn": [{"message",
+"record"}]}`, `{"fail": [...]}`), so they work the same wherever the step runs:
+a host that runs steps elsewhere only has to ship the step's out folder back, as
+it already does.
+
+**A warning or failure never blocks a save.** Workflows run after a record
+change has been saved; a note or a failed run is a record of what the workflow
+found, and never refuses, holds back or rolls back the change that started it.
+(A failed run drops its own writes, as any failed run does.) A check that must
+stop an edit is a validation on the schema, not a workflow.
+
 A tool with no `civex` needs only files. In `$CIVEX_OUT`:
 
 - `set.json`: `{"<record id>": {"field": value}}`.
 - `<record id>/<field>.<ext>`: attaches the file to that field of that record.
 - `changes.jsonl`: one change per line, each a piece of the step contract's answer
-  (`{"set": {...}}`, `{"create": [...]}`, `{"files": [...]}`) or
-  `{"output": {"name": "text"}}`; what `civex` writes.
+  (`{"set": {...}}`, `{"create": [...]}`, `{"files": [...]}`),
+  `{"warn": [...]}`, `{"fail": [...]}` or `{"output": {"name": "text"}}`; what
+  `civex` writes.
 
 Anything else in `$CIVEX_OUT` (loose files, other folders) is the step's scratch
 space and is ignored.

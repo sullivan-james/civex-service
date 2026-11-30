@@ -821,3 +821,161 @@ def test_find_pages_through_the_server(world, monkeypatch, capsys) -> None:
         shutil.rmtree(folder, ignore_errors=True)
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 5 and len({json.loads(x)["id"] for x in lines}) == 5
+
+
+# -- civex warn / civex fail -----------------------------------------------------------------
+
+
+def test_warn_and_fail_write_notes_and_fail_exits_1(step_dir, capsys) -> None:
+    assert cli("warn", "low", "volume") == 0
+    assert cli("warn", "odd", "--record", R2) == 0
+    assert cli("fail", "bad", "file", "--record", R1) == 1
+    assert "failed: bad file" in capsys.readouterr().err
+    answer = step_cli.read_out(step_dir / "out" / "step-0")
+    assert answer["warn"] == [
+        {"message": "low volume", "record": None},
+        {"message": "odd", "record": R2},
+    ]
+    assert answer["fail"] == [{"message": "bad file", "record": R1}]
+
+
+def test_a_note_needs_a_message_and_a_record_id(step_dir) -> None:
+    out = step_dir / "out" / "step-0"
+    out.mkdir(parents=True)
+    for bad in ({"warn": [{"message": " "}]}, {"fail": [{"message": "x", "record": 3}]}):
+        (out / "changes.jsonl").write_text(json.dumps(bad) + "\n")
+        with pytest.raises(step_cli.ChangesError):
+            step_cli.read_out(out)
+
+
+def _notes(outputs: dict[str, Any]) -> list[tuple[str, str, Any]]:
+    return [(w["level"], w["message"], w["record"]) for w in outputs["warnings"]]
+
+
+def test_a_warning_lets_the_step_go_on_and_is_recorded(world) -> None:
+    go, recs, ctx = world
+    out, _ = go(
+        [
+            {
+                "id": "a",
+                "run": {
+                    "command": (
+                        'civex warn "careful"\n'
+                        'civex warn "this one" --record "$CIVEX_RECORD_ID"\n'
+                        'civex records set "$CIVEX_RECORD_ID" note=kept\n'
+                    )
+                },
+            }
+        ]
+    )
+    assert out[0]["status"] == "success"
+    assert _notes(out[0]["outputs"]) == [
+        ("warn", "careful", None),
+        ("warn", "this one", str(recs[0].id)),
+    ]
+    assert _data(ctx, recs[0])["note"] == "kept"  # the step's change was applied
+
+
+def test_a_failure_stops_the_step_with_its_own_message(world) -> None:
+    go, recs, ctx = world
+    with pytest.raises(StepExecutionError, match="bad audio") as e:
+        go(
+            [
+                {
+                    "id": "a",
+                    "run": {
+                        "command": (
+                            'civex records set "$CIVEX_RECORD_ID" note=x\n'
+                            'civex warn "earlier"\n'
+                            'civex fail "bad audio" --record "$CIVEX_RECORD_ID"\n'
+                            "echo not-reached > /dev/null\n"
+                        )
+                    },
+                }
+            ]
+        )
+    assert "exited with" not in str(e.value)
+    assert _data(ctx, recs[0]).get("note") is None  # its changes are not applied
+    steps = e.value.step_executions  # type: ignore[attr-defined]
+    assert _notes(steps[0]["outputs"]) == [
+        ("warn", "earlier", None),
+        ("fail", "bad audio", str(recs[0].id)),
+    ]
+
+
+def test_a_failure_counts_even_if_the_script_carries_on(world) -> None:
+    go, recs, ctx = world
+    with pytest.raises(StepExecutionError, match="stop here"):
+        go([{"id": "a", "run": {"command": 'civex fail "stop here" || true'}}])
+
+
+def test_a_failure_under_continue_on_error_goes_on(world) -> None:
+    go, recs, ctx = world
+    out, _ = go(
+        [
+            {
+                "id": "a",
+                "run": {"command": 'civex fail "meh"', "continue-on-error": True},
+            },
+            {"id": "b", "run": {"command": "true"}},
+        ]
+    )
+    assert [s["status"] for s in out] == ["failed", "success"]
+    assert _notes(out[0]["outputs"]) == [("fail", "meh", None)]
+
+
+def test_a_lookup_that_skips_a_record_leaves_a_warning(world, make_collection) -> None:
+    go, recs, ctx = world
+    out, _ = go(
+        [
+            {
+                "id": "a",
+                "run": {
+                    "command": "true",
+                    "lookup": {
+                        "m": {
+                            "from": "study",
+                            "where": {"title": "nothing-has-this"},
+                            "file": "att",
+                            "schema": "doc",
+                            "missing": "skip",
+                        }
+                    },
+                },
+            }
+        ]
+    )
+    assert out[0]["status"] == "success"
+    [(level, message, record)] = _notes(out[0]["outputs"])
+    assert (level, record) == ("warn", str(recs[0].id))
+    assert message.startswith("skipped: no ")
+
+
+def test_a_run_with_warnings_is_its_own_outcome_and_notes_are_kept(
+    ctx, make_schema, make_collection
+) -> None:
+    from civex.domain.dtos import WorkflowJobDTO
+
+    make_schema("doc", fields=[("title", "string")])
+    make_collection("study")
+    rec = ctx.record_svc.add("study", "doc", {"title": "t"})
+    job = ctx.job_svc.enqueue_manual("w", rec)
+    steps = [
+        {
+            "step_id": "a",
+            "plugin": "run",
+            "status": "success",
+            "outputs": {
+                "warnings": [
+                    {"level": "warn", "message": "hm", "record": str(rec.id)}
+                ]
+            },
+        }
+    ]
+    ctx.job_svc.mark_completed(job.id, step_executions=steps)
+    ctx.commit()
+    dto = ctx.job_svc.get_job(job.id)
+    assert isinstance(dto, WorkflowJobDTO)
+    assert dto.outcome == "completed_with_warnings" and dto.warning_count == 1
+    assert dto.warnings[0]["record"] == str(rec.id)
+    assert ctx.job_svc.warnings_for_record(str(rec.id))[0]["message"] == "hm"

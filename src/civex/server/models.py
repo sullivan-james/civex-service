@@ -2308,6 +2308,27 @@ class WorkflowTrialResponse(BaseModel):
 # --- Jobs ---
 
 
+class RunNoteResponse(BaseModel):
+    """One thing a workflow step flagged: `civex warn` (level `warn`, the step
+    went on) or `civex fail` (level `fail`, the step stopped)."""
+
+    level: Literal["warn", "fail"]
+    step: str
+    message: str
+    record: str | None = Field(
+        default=None, description="The record it is about, when the step named one."
+    )
+
+
+class RunWarningResponse(RunNoteResponse):
+    """A note with the run it came from, for showing beside a record."""
+
+    job_id: str
+    workflow_name: str
+    status: str
+    finished_at: datetime | None = None
+
+
 class WorkflowJobResponse(BaseModel):
     id: str
     workflow_name: str
@@ -2349,6 +2370,24 @@ class WorkflowJobResponse(BaseModel):
         ),
     )
 
+    outcome: str = Field(
+        default="",
+        description=(
+            "`status`, except a run that completed but left warnings "
+            "(`civex warn`) is `completed_with_warnings`."
+        ),
+    )
+    warning_count: int = Field(
+        default=0, description="How many warnings (not failures) the run's steps left."
+    )
+    warnings: list[RunNoteResponse] = Field(
+        default_factory=list,
+        description=(
+            "What the steps flagged with `civex warn` / `civex fail`, in order. "
+            "Notes on the run only: they never held back a record change."
+        ),
+    )
+
     @classmethod
     def from_dto(cls, dto: WorkflowJobDTO) -> WorkflowJobResponse:
         return cls(
@@ -2368,6 +2407,9 @@ class WorkflowJobResponse(BaseModel):
             finished_at=dto.finished_at,
             depth=dto.depth,
             trigger_detail=dto.trigger_detail,
+            outcome=dto.outcome,
+            warning_count=dto.warning_count,
+            warnings=[RunNoteResponse(**w) for w in dto.warnings],
         )
 
 

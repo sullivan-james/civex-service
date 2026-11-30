@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from civex.db.models import StepExecution, WorkflowJob
+from civex.db.models import JobWarning, StepExecution, WorkflowJob
 
 
 def bulk_delete_jobs(session: Session, *criteria: Any) -> None:
@@ -20,4 +20,5 @@ def bulk_delete_jobs(session: Session, *criteria: Any) -> None:
     """
     job_ids = select(WorkflowJob.id).where(*criteria)
     session.execute(delete(StepExecution).where(StepExecution.job_id.in_(job_ids)))
+    session.execute(delete(JobWarning).where(JobWarning.job_id.in_(job_ids)))
     session.execute(delete(WorkflowJob).where(*criteria))

@@ -94,6 +94,24 @@ export interface TriggerDetail {
   caused_by: { job_id: string; workflow: string | null } | null
 }
 
+/** Something a step flagged: `civex warn` (the step went on) or `civex fail`
+ * (it stopped). */
+export interface RunNote {
+  level: 'warn' | 'fail'
+  step: string
+  message: string
+  /** The record it is about, when the step named one. */
+  record: string | null
+}
+
+/** A note with the run it came from, as listed for one record. */
+export interface RecordRunWarning extends RunNote {
+  job_id: string
+  workflow_name: string
+  status: string
+  finished_at: string | null
+}
+
 export interface WorkflowJob {
   id: string
   workflow_name: string
@@ -114,6 +132,13 @@ export interface WorkflowJob {
   depth: number
   /** Null for a run started by hand, or one from before this was recorded. */
   trigger_detail: TriggerDetail | null
+  /** `status`, but a completed run that left warnings is
+   * `completed_with_warnings`. */
+  outcome?: string
+  /** How many warnings (not failures) the run's steps left. */
+  warning_count?: number
+  /** What the steps flagged, in order. */
+  warnings?: RunNote[]
 }
 
 export interface WorkflowTemplate {
@@ -521,6 +546,12 @@ export const runsApi = {
 }
 
 export const jobsApi = {
+  /** What runs flagged about one record (`civex warn --record`), newest run
+   * first: for showing beside the record. */
+  warningsFor: (recordId: string, limit = 50) =>
+    api.get<RecordRunWarning[]>(
+      `/jobs/warnings?record_id=${encodeURIComponent(recordId)}&limit=${limit}`,
+    ),
   list: (
     status?: string,
     recordId?: string,

@@ -81,6 +81,13 @@ function WhatHappened({ job }: { job: WorkflowJob }) {
   if (job.status === 'cancelled')
     return <span className="text-fg-subtle">Stopped</span>
   if (job.status === 'pending' || job.status === 'running') return null
+  const warned = (job.warnings ?? []).find((w) => w.level === 'warn')
+  if (job.status === 'completed' && warned)
+    return (
+      <span className="block max-w-sm text-fg-muted" title={warned.message}>
+        {truncate(warned.message)}
+      </span>
+    )
   const summary = summarizeRun(job)
   return summary.length === 0 ? (
     <span className="text-fg-subtle">No records changed</span>
@@ -364,6 +371,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
           <JobStatusBadge
             status={job.status}
             problems={runProblems(job).total}
+            warnings={job.warning_count ?? 0}
           />
           <span className="text-xs">
             <WhatHappened job={job} />
