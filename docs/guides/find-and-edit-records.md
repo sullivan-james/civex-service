@@ -11,7 +11,7 @@ an author, a category, a date and a status (On shelf, On loan, Repair, Lost).
     ![The books collection: a search box, a Filter button and the list of books](../assets/screens/find-and-edit/01-books.png)
 
 2. Type a word into **Search book…**. The list keeps only the books that
-   contain it, in any field.
+   match it.
 
     ![Searching for "dark" leaves one book](../assets/screens/find-and-edit/02-search.png)
 
@@ -66,8 +66,8 @@ left. To put a value back, see [Undo mistakes](../how-to/undo-mistakes.md).
 
     ```bash
     civex record find --in books --search dark          # search
-    civex record find --in books --where status="On loan"   # filter
+    civex record find --in books --schema book --where "status=On loan"   # filter
     civex record show <record id>                       # a short prefix will do
     civex record update <record id>                     # asks for each field
-    civex history                                       # what changed
+    civex history record <record id>                    # what changed
     ```

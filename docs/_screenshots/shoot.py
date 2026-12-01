@@ -4,7 +4,8 @@ Starts a civex server on a free port in 8130-8139 with a throwaway project,
 drives the app in headless Chromium and writes PNGs to
 ``docs/assets/screens/<guide>/NN-name.png`` (1280x800, light theme).
 
-Run it with ``make docs-screens`` (or ``make docs-screens GUIDES=first-project``).
+Guides: ``first-project``, ``find-and-edit``. Run them with ``make docs-screens``
+(or ``make docs-screens GUIDES=first-project``).
 It needs ``frontend/dist`` (``make frontend-build``) and Playwright's Chromium
 (``uv run --with playwright==1.63.0 playwright install chromium``). Where
 Chromium is missing system libraries, point ``CIVEX_SHOTS_LIBS`` at a folder

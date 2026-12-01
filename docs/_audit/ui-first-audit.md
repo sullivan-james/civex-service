@@ -204,12 +204,22 @@ What the site already does:
   `name.html` linked relatively, so it works under any prefix (and from
   `file://`).
 - The `privacy` plugin downloads Google Fonts and the mermaid script at build
-  time into `assets/external/`: no runtime fetch. Checked on this branch's
-  build: no `fonts.googleapis`, `cdn`, `unpkg` reference in any page.
+  time into `assets/external/`; no page refers to `fonts.googleapis`, a CDN or
+  `unpkg` (but see `site_url` below).
 - Screenshots are under `docs/assets/screens/` and copied into the site.
-- `site_url` only feeds the canonical link and `sitemap.xml`. A host build
-  should set its own (`site_url: ""` or the host's address) so pages don't
-  point at the public site.
+- **`site_url` must be blank in a host build.** With civex's `site_url` the
+  privacy plugin writes an absolute
+  `https://civexdata.github.io/civex-docs/assets/external/.../mermaid.min.js`
+  into Material's script, so every page with a diagram fetches it from the
+  public site; each page's canonical link points there too. Built with an
+  `INHERIT`ing config that sets `site_url: ""`, the script path is relative.
+- **`404.html` uses root paths** (`/civex-docs/assets/...` with civex's
+  `site_url`, `/assets/...` without), so it breaks under `/help`. The host
+  should answer a missing help page with its own 404, not serve this file.
+
+Checked on this branch: built with `site_url: ""`, served under `/help/` and
+loaded in Chromium (pages, search, a page with diagrams, a guide's screenshots):
+no failed request, nothing fetched from another site.
 
 Size: the whole site is 25 MB (5 MB gzipped); the HTTP API reference page is
 10 MB of that, search 2 MB, screenshots 1.3 MB. A host flavour leaves out the
@@ -259,6 +269,14 @@ docs-screens`) runs `docs/_screenshots/shoot.py`:
   directory to the library path.
 - needs a built frontend (`cd frontend && npm run build`).
 
+Cropping to the New schema dialog renders it faded (a full-screen capture at
+the same moment is fine; a Chromium quirk, not the app), so that shot is full
+screen. The guide tells readers to reload if their first collection is not
+listed (UI problem 1); the tool reloads too.
+
+The start screen's folder icon draws as an empty box: headless Chromium here has
+no emoji font. Install one (e.g. Noto Color Emoji) before shooting that page.
+
 Re-running replaces a guide's pictures; they come out the same unless the UI
 changed (times shown as "just now" and record ids in History differ between
 runs). Hosted screenshots need a hub with its own database; left for the
@@ -280,9 +298,6 @@ Working together pages.
    every book."
 6. The app says "hub" (Home, Connect, file views, command palette, sync
    settings); see finding 8.
-7. Cropping a screenshot to the New schema dialog renders it faded, though a
-   full-screen capture at the same moment is fine. Likely a Chromium
-   compositing quirk, not the app; the page uses the full screen there.
 
 ## What the full rewrite takes
 
