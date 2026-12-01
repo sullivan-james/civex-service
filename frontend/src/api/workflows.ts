@@ -602,6 +602,8 @@ export interface TrialResult {
   changes: TrialRecordChange[]
   /** Records it touched beyond `changes` (only the first are listed). */
   more_changes?: number
+  /** `changes` are pending: no Apply step ran after the steps tried. */
+  unapplied?: boolean
   /** Runs its saves would start, by workflow name. */
   would_start: Record<string, number>
   error: ErrorDetails | null

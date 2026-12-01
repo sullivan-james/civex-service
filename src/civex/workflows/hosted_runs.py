@@ -350,6 +350,8 @@ class HostTrialRecord:
     log: str | None = None
     problem: str | None = None
     more_changes: int = 0
+    # `TrialResult.unapplied`: the changes are pending, no Apply ran after them.
+    unapplied: bool = False
     # The record was made up for the trial (`TrialRequest.made_up`).
     made_up: bool = False
 

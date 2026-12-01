@@ -1074,6 +1074,7 @@ def _host_row(r: HostTrialRecord) -> TrialOnRecord:
             steps=clamp_steps(r.steps),
             changes=[TrialRecordChange.model_validate(c) for c in changes],
             more_changes=more,
+            unapplied=r.unapplied,
             would_start=r.would_start,
             error=r.error,
             log=r.log[-MAX_LOG_CHARS:] if r.log else r.log,
