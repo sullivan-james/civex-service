@@ -240,6 +240,11 @@ class StepRun(BaseModel):
     # log; the step passes when the commands exit 0. `env` adds to the
     # environment (the workflow's `env` first, the step's over it).
     command: str | None = None
+    # `file: clean.py`: the step's code is that file of the workflow's folder,
+    # run by what its extension says (`workflows.languages`: `python
+    # clean.py`), in that language's image when neither the step nor the
+    # workflow names one. `command` is then the line that runs it.
+    file: str | None = None
     shell: str | None = None
     working_directory: str | None = Field(default=None, alias="working-directory")
     env: dict[str, str] = {}
@@ -293,6 +298,20 @@ class StepRun(BaseModel):
     def _refuse_removed_kinds(cls, data: Any) -> Any:
         if isinstance(data, dict) and ("script" in data or "cmd" in data):
             raise ValueError(REFUSED_PLUGIN_MESSAGE)
+        if isinstance(data, dict) and data.get("file") is not None:
+            from civex.workflows.languages import command_for, file_problem
+
+            problem = file_problem(data["file"])
+            if problem:
+                raise ValueError(problem)
+            if data.get("working-directory", data.get("working_directory")):
+                raise ValueError(
+                    "a step with `file:` runs in the workflow's folder: give the "
+                    "file's path there, not a `working-directory`"
+                )
+            # The line that runs it; one given already is this same line (a
+            # spec handed on, `model_dump()` then validated again).
+            data = {**data, "command": command_for(data["file"])}
         return data
 
     @field_validator("children", mode="before")
@@ -409,9 +428,22 @@ class StepRun(BaseModel):
                 raise ValueError(
                     "`group_by` must be `context.<name>` of a `context` entry"
                 )
-        if self.setup and self.image is None and self.uses is None:
+        if (
+            self.setup
+            and self.image is None
+            and self.uses is None
+            and self.default_image() is None
+        ):
             raise ValueError("`setup` goes with `image`")
         return self
+
+    def default_image(self) -> str | None:
+        """The image a `file:` step's language runs in by default, or None."""
+        if self.file is None:
+            return None
+        from civex.workflows.languages import language_of
+
+        return language_of(self.file).image
 
     def setup_hash(self) -> str | None:
         """What names the image built by `setup`: a hash of the base image and
@@ -467,7 +499,17 @@ class StepDef(BaseModel):
             return data
         if "uses" in data and "run" in data and not isinstance(data["run"], str):
             raise ValueError("a step can't have both `uses:` and `run:`")
-        if not isinstance(data.get("run"), str) and "uses" not in data:
+        if "file" in data and ("run" in data or "uses" in data):
+            other = "run" if "run" in data else "uses"
+            raise ValueError(
+                f"step '{data.get('id')}': a step has its code in `file:` or "
+                f"`{other}:`, not both"
+            )
+        if (
+            not isinstance(data.get("run"), str)
+            and "uses" not in data
+            and "file" not in data
+        ):
             return data
         own = {"id", "plugin", "run", "config", "inputs", "timeout", "if", "for_each"}
         data = dict(data)
@@ -664,8 +706,8 @@ def effective_run(wf: WorkflowDef, spec: StepRun) -> StepRun:
     """The step's `run:` as it is run: the workflow's `image` for a step that names none, and the workflow's `env` under the step's own.
     The one place a host and the executor read these from."""
     update: dict[str, Any] = {}
-    if spec.image is None and wf.image:
-        update["image"] = wf.image
+    if spec.image is None and (wf.image or spec.default_image()):
+        update["image"] = wf.image or spec.default_image()
     if wf.env:
         update["env"] = {**wf.env, **spec.env}
     if wf.children and not spec.children:
@@ -751,6 +793,34 @@ def set_enabled_text(content: str, enabled: bool) -> str:
     at = next((i for i, line in enumerate(lines) if re.match(r"^name\s*:", line)), 0)
     lines.insert(at, f"enabled: {value}\n")
     return "".join(lines)
+
+
+def write_step_image(content: str, step_id: str, image: str) -> str:
+    """`content` with `image: <image>` added to the step `step_id`, every other
+    line as it was: just under its `id:` line, at that key's indent. Raises
+    ValueError when the step can't be found that way (a step written in flow
+    style, `{id: a, file: x.py}`)."""
+    lines = content.splitlines(keepends=True)
+    key = re.compile(rf"^(\s*)(-\s+)?id\s*:\s*(['\"]?){re.escape(step_id)}\3\s*(#.*)?$")
+    for i, line in enumerate(lines):
+        m = key.match(line.rstrip("\r\n"))
+        if m:
+            indent = " " * (len(m.group(1)) + len(m.group(2) or ""))
+            end = "" if line.endswith("\n") else "\n"
+            lines[i] = line + end
+            lines.insert(i + 1, f"{indent}image: {image}\n")
+            changed = "".join(lines)
+            try:
+                step = next(s for s in parse_workflow(changed).steps if s.id == step_id)
+            except Exception:  # noqa: BLE001 - told below
+                break
+            if step.run is not None and step.run.image == image:
+                return changed
+            break
+    raise ValueError(
+        f"step '{step_id}': couldn't write its image into the workflow; add "
+        f"`image: {image}` to the step"
+    )
 
 
 def parse_workflow(text: str) -> WorkflowDef:

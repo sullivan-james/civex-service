@@ -1,4 +1,5 @@
 import type { FilterTreeWire } from './filterTree'
+import { fileLine } from './stepLanguage'
 import {
   isMap,
   isScalar,
@@ -38,7 +39,10 @@ export interface DraftStep {
 }
 
 export interface DraftRun {
+  /** The line that runs it; for a `file:` step, the one civex derives. */
   command: string
+  /** `file: clean.py`: the step's code is that file of the workflow's folder. */
+  file?: string
   /** The container image it runs in; '' = the workflow's, or this machine. */
   image: string
   /** Lines run once on top of the image (`pip install …`). */
@@ -145,10 +149,13 @@ function strings(value: unknown): string[] {
 /** What a `run:` step holds: `run: |` text with its other keys beside it, or
  * `run:` as a mapping (`command`, `image`, …). */
 function readRun(step: Record<string, unknown>): DraftRun {
-  const held = typeof step.run === 'string' ? step : plain(step.run)
+  const file = typeof step.file === 'string' ? step.file : undefined
+  const held =
+    typeof step.run === 'string' || file !== undefined ? step : plain(step.run)
   const command = typeof step.run === 'string' ? step.run : held.command
   return {
-    command: text(command),
+    command: file !== undefined ? fileLine(file) : text(command),
+    ...(file !== undefined ? { file } : {}),
     image: text(held.image),
     setup:
       typeof held.setup === 'string'
@@ -219,7 +226,8 @@ export function readDraft(content: string): ReadResult {
       ...(typeof step.uses === 'string'
         ? { uses: step.uses, with: { ...plain(step.with) } }
         : {}),
-      ...(step.run !== undefined && step.uses === undefined
+      ...((step.run !== undefined || typeof step.file === 'string') &&
+      step.uses === undefined
         ? { run: readRun(step) }
         : {}),
       ...(typeof step.for_each === 'string' ? { forEach: step.for_each } : {}),
@@ -345,10 +353,15 @@ function putSetup(doc: Doc, map: YAMLMap, setup: string[]) {
 /** A `run:` step's keys. `run: |` keeps its other keys beside it; `run:` as a
  * mapping keeps them inside, the commands under `command`. */
 function writeRun(doc: Doc, node: YAMLMap, run: DraftRun) {
+  if (run.file !== undefined) {
+    // The file says how it runs: no `run:` beside it.
+    node.delete('run')
+    put(doc, node, 'file', run.file)
+  } else node.delete('file')
   const held = node.get('run', true)
   const inside = isMap(held)
   const holder = inside ? (held as YAMLMap) : node
-  if (!inside) put(doc, node, 'run', run.command)
+  if (run.file === undefined && !inside) put(doc, node, 'run', run.command)
   if (inside) put(doc, holder, 'command', run.command)
   put(doc, holder, 'image', run.image || undefined)
   putSetup(doc, holder, run.setup)

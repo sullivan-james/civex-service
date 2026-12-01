@@ -179,3 +179,35 @@ describe('a step that uses a folder', () => {
     expect(out.steps[0]).toEqual({ id: 's', plugin: 'civex.load_file' })
   })
 })
+
+describe('a step whose code is a file', () => {
+  const yaml = 'name: w\nsteps:\n  - id: clean\n    file: clean.py\n'
+
+  it('reads `file:` as a commands step with the line civex runs', () => {
+    const run = draftOf(yaml).steps[0].run
+    expect(run).toMatchObject({ file: 'clean.py', command: 'python clean.py' })
+  })
+
+  it('writes `file:` and no run line, and back again', () => {
+    const draft = draftOf(yaml)
+    const out = writeDraft(yaml, draft)
+    expect(parse(out).steps[0]).toEqual({ id: 'clean', file: 'clean.py' })
+    const run = { ...draft.steps[0].run!, file: undefined, command: 'echo hi' }
+    const back = writeDraft(yaml, {
+      ...draft,
+      steps: [{ ...draft.steps[0], run }],
+    })
+    expect(parse(back).steps[0]).toEqual({ id: 'clean', run: 'echo hi' })
+  })
+
+  it('turns a run line into `file:`', () => {
+    const hand = 'name: w\nsteps:\n  - id: clean\n    run: python clean.py\n'
+    const draft = draftOf(hand)
+    const run = { ...draft.steps[0].run!, file: 'clean.py' }
+    const out = writeDraft(hand, {
+      ...draft,
+      steps: [{ ...draft.steps[0], run }],
+    })
+    expect(parse(out).steps[0]).toEqual({ id: 'clean', file: 'clean.py' })
+  })
+})

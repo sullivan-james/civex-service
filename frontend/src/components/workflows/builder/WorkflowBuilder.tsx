@@ -41,7 +41,6 @@ import { NetworkField } from '../editor/NetworkField'
 import { flowOf } from '../../../utils/workflowFlow'
 import type { FlowFocus } from './StepFlow'
 import { Menu } from '../../ui/Menu'
-import { DEFAULT_ENVIRONMENT } from '../../../utils/workflowEnvironments'
 import type { Problems } from '../../../utils/workflowChecks'
 
 interface Props {
@@ -296,11 +295,10 @@ export function WorkflowBuilder({
       'run',
       draft.steps.map((s) => s.id),
     )
-    // A commands step runs in Python unless the workflow says otherwise: nobody
-    // has to choose an environment to get started.
+    // Its code file runs in its language's environment: nobody has to choose
+    // one to get started.
     onChange({
       ...draft,
-      image: draft.image || DEFAULT_ENVIRONMENT,
       steps: [
         ...draft.steps,
         {

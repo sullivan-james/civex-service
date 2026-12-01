@@ -20,7 +20,7 @@ vi.mock('../../../api/records', async (original) => ({
 }))
 
 describe('Add a step', () => {
-  it('hands the new step on so the editor opens it, and commands start in Python', async () => {
+  it('hands the new step on so the editor opens it, without choosing an environment for the workflow', async () => {
     window.matchMedia ??= ((q: string) => ({
       matches: false,
       media: q,
@@ -56,6 +56,6 @@ describe('Add a step', () => {
     expect(onAdded).toHaveBeenCalledWith('run')
     const next = onChange.mock.calls[0][0]
     expect(next.steps[0].id).toBe('run')
-    expect(next.image).toMatch(/^python:3\.12-slim@sha256:[0-9a-f]{64}$/)
+    expect(next.image).toBe('')
   })
 })

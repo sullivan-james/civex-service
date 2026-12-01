@@ -130,6 +130,39 @@ step starts with `CIVEX_WORKSPACE`, `CIVEX_WORKFLOW`, `CIVEX_STEP` and
 `CIVEX_RUN_ID` set; `env` names starting `CIVEX_` are reserved. Records and
 changes come to a shell step in a later release: for now it answers with its log.
 
+### A step whose code is a file
+
+Code longer than a line or two goes in a file of the workflow's folder
+(`steps/<workflow>/`), named by `file:`. Its extension says how it runs and
+where:
+
+| Extension | Runs with | In (when neither the step nor the workflow names an image) |
+|---|---|---|
+| `.py` | `python` | `python:3.12-slim` |
+| `.R`, `.r` | `Rscript` | `rocker/r-ver:4.4` |
+| `.js` | `node` | `node:22-slim` |
+| `.jl` | `julia` | `julia:1.11` |
+| `.sh` | `sh` | none: the workflow's image, or this machine |
+
+```yaml
+steps:
+  - id: clean
+    file: clean.py            # runs `python clean.py` in python:3.12-slim
+  - id: fit
+    file: models/fit.R
+    image: rocker/tidyverse:4.4@sha256:...   # its own image wins
+```
+
+A step's own `image` wins, then the workflow's, then the file's. The default
+images are pinned by digest; a host writes the one a step runs in into the
+saved workflow, so a later civex with newer defaults does not change what a
+saved version runs. On this machine a newer civex's default applies at the next
+run. `file:` takes no `run:`, `uses:` or `working-directory:`; `setup:` goes
+with any step that has an image, the file's included. Java runs from a `.sh`
+file (`java Main.java`) in a Java image; any other extension is refused. The
+file is not checked to exist when the workflow is saved: a missing file fails
+the step when it runs.
+
 ### The workspace
 
 Each `run:` step starts in a workspace, `$CIVEX_WORKSPACE`, its working

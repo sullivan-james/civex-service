@@ -6,6 +6,7 @@ import type { StarterIo } from '../../../utils/starterCode'
 import type { DraftRun } from '../../../utils/workflowModel'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import type { Problems } from '../../../utils/workflowChecks'
+import { defaultImageOf } from '../../../utils/stepLanguage'
 import { EnvironmentSelect } from './EnvironmentSelect'
 
 /** What runs once before the commands, then is reused for every record: one
@@ -96,12 +97,22 @@ export function RunStepFields({
   onChange: (run: DraftRun) => void
 }) {
   const [picking, setPicking] = useState(false)
+  // A code file runs in its language's image unless the step or the
+  // workflow names one.
+  const fileImage = run.file ? defaultImageOf(run.file) : ''
+  const inherits = workflowImage || fileImage
+  const effective = run.image || inherits
+  const label = (image: string) => environmentOf(image)?.label ?? image
   const inherited = workflowImage
-    ? `Same as workflow (${environmentOf(workflowImage)?.label ?? workflowImage})`
-    : 'Same as workflow (this computer)'
+    ? `Same as workflow (${label(workflowImage)})`
+    : fileImage
+      ? `For this file (${label(fileImage)})`
+      : 'Same as workflow (this computer)'
+  // Nothing to say while a file runs where its language does.
+  const plain = !!fileImage && effective === fileImage && !picking
   return (
     <div className="space-y-3">
-      {(run.image || workflowImage) && (
+      {effective && (
         <PrepareBox
           setup={run.setup}
           error={problems[`${id}/setup`]}
@@ -121,27 +132,36 @@ export function RunStepFields({
         onChange={onChange}
       />
       <div className="space-y-2">
-        <p className="flex flex-wrap items-center gap-2 text-sm">
-          Runs in{' '}
-          {environmentOf(run.image || workflowImage)?.label ??
-            (run.image || workflowImage || 'this computer (no container)')}
+        {plain ? (
           <button
             type="button"
-            className="text-accent"
-            onClick={() => setPicking((p) => !p)}
+            className="text-sm text-accent"
+            onClick={() => setPicking(true)}
           >
-            Change
+            Environment…
           </button>
-          {run.image && run.image !== workflowImage && onUseForAll && (
+        ) : (
+          <p className="flex flex-wrap items-center gap-2 text-sm">
+            Runs in{' '}
+            {effective ? label(effective) : 'this computer (no container)'}
             <button
               type="button"
               className="text-accent"
-              onClick={() => onUseForAll(run.image)}
+              onClick={() => setPicking((p) => !p)}
             >
-              Use for all steps
+              Change
             </button>
-          )}
-        </p>
+            {run.image && run.image !== workflowImage && onUseForAll && (
+              <button
+                type="button"
+                className="text-accent"
+                onClick={() => onUseForAll(run.image)}
+              >
+                Use for all steps
+              </button>
+            )}
+          </p>
+        )}
         {picking && (
           <EnvironmentSelect
             value={run.image}

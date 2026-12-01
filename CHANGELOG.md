@@ -8,6 +8,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A step's code in a file.** `file: clean.py` runs a file of the
+  workflow's folder by its extension (`.py`, `.R`, `.js`, `.jl`, `.sh`), in that
+  language's pinned image unless the step or the workflow names one. A host
+  writes that image into the saved workflow. The builder asks a new code step
+  for its language or a file name, starts the file with working code, and names
+  the step's card after the file; a new code step no longer sets an image for
+  the whole workflow.
 - **Build and Test, side by side.** A workflow's Steps tab is split: Build
   on the left, where a step's settings open inside its card, and a Test pane
   on the right, headed "Test run · nothing is saved", with the record to test
