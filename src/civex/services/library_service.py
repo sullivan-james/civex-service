@@ -163,15 +163,17 @@ class LibraryService:
         who: Principal | None,
         items: list[LibraryItemDTO],
         latest: bool = False,
+        by_person: bool = False,
     ) -> PublishResult:
         """Take a publish: every item, or none of them. `who` is the device
         that sent it, or None for this computer (the authority's own person,
         who may always publish). `latest`: a save in the editor, where text
         equal to an older version is still the newest save, and the oldest
         versions of what is saved are dropped so editing never fills the
-        library (`KEEP_EDITED`)."""
+        library (`KEEP_EDITED`). `by_person`: a host has already checked the
+        person the device acts for, so the device's own allowance is not asked."""
         if who is not None:
-            self._may_publish(who, items)
+            self._may_publish(who, items, by_person)
         if not items:
             raise ValidationError("Nothing to publish")
         if len(items) > MAX_BUNDLE:
@@ -228,9 +230,11 @@ class LibraryService:
         name: str,
         version: int | None = None,
         force: bool = False,
+        by_person: bool = False,
     ) -> None:
-        """Take one version, or every version, out of the library."""
-        if who is not None and not self._device_may_publish(who):
+        """Take one version, or every version, out of the library.
+        `by_person` as for `accept`."""
+        if who is not None and not by_person and not self._device_may_publish(who):
             raise NotAllowedError(
                 "This device may not change the library: the server's admin can "
                 "allow it (civex sync device allow-publish)"
@@ -238,11 +242,13 @@ class LibraryService:
         self.item(kind, name, version)
         self._repo.remove(kind, name, version)
 
-    def _may_publish(self, who: Principal, items: list[LibraryItemDTO]) -> None:
+    def _may_publish(
+        self, who: Principal, items: list[LibraryItemDTO], by_person: bool = False
+    ) -> None:
         mode = self._config.sync.library
         if mode == OFF:
             raise NotAllowedError("This server doesn't take shared workflows")
-        if not self._device_may_publish(who):
+        if not by_person and not self._device_may_publish(who):
             raise NotAllowedError(
                 f"The device '{who.name}' may not publish to this server's library: "
                 "its admin can allow it (civex sync device allow-publish)"
