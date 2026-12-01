@@ -2596,6 +2596,17 @@ class WorkflowRunStepResponse(BaseModel):
         description="What the step ran in (an image and its digest, or this "
         "machine's OS and tools), when the host says.",
     )
+    error: str | None = Field(
+        default=None, description="Why it failed (one record's reason, for many)."
+    )
+    records: dict[str, int] = Field(
+        default_factory=dict,
+        description="For a run on many records: how many records the step "
+        "ended in each status (success, failed, skipped).",
+    )
+    longest_seconds: float | None = Field(
+        default=None, description="The longest it took on one record, for many."
+    )
 
 
 class ArtifactResponse(BaseModel):
@@ -2725,8 +2736,28 @@ class WorkflowRunResponse(BaseModel):
     )
     warnings: list[RunNoteResponse] | None = Field(
         default=None,
-        description="The warnings a host's run left, in order, when it keeps "
-        "them (at most 100; `warning_count` is the total).",
+        description="The warnings a run left, in order, when known (at most "
+        "100; `warning_count` is the total).",
+    )
+    started_by: str | None = Field(
+        default=None, description="Who started it, when the host says."
+    )
+    minutes: float | None = Field(
+        default=None,
+        description="Minutes its steps ran on the host's runners, when it says.",
+    )
+    runner_class: str | None = Field(
+        default=None, description="The kind of runner it ran on, when the host says."
+    )
+    can_undo: bool = Field(
+        default=False,
+        description="Whether `POST /runs/{id}/undo` may be asked (each change is "
+        "still checked against the caller's rights).",
+    )
+    may_see_details: bool = Field(
+        default=True,
+        description="Whether `/runs/{id}/changes` and `/runs/{id}/steps/{step}` "
+        "answer for the caller.",
     )
 
     @classmethod
@@ -2825,6 +2856,11 @@ class WorkflowRunResponse(BaseModel):
             artifacts=[ArtifactResponse.from_host(a) for a in artifacts]
             if artifacts is not None
             else None,
+            started_by=run.started_by,
+            minutes=run.minutes or None,
+            runner_class=run.runner_class,
+            can_undo=detail.can_undo if detail is not None else False,
+            may_see_details=detail.may_see_details if detail is not None else False,
         )
 
     @classmethod
@@ -2850,16 +2886,91 @@ class WorkflowRunResponse(BaseModel):
                     plugin=x["plugin"],
                     status=x["status"],
                     duration_seconds=x.get("duration_seconds") or 0.0,
+                    error=x.get("error"),
                 )
                 for x in steps
             ]
             if detail
             else None,
+            warnings=[
+                RunNoteResponse(
+                    level="fail" if w.get("level") == "fail" else "warn",
+                    step=str(w.get("step") or ""),
+                    message=str(w.get("message") or ""),
+                    record=str(w["record"]) if w.get("record") else None,
+                )
+                for w in dto.warnings[:MAX_WARNINGS]
+            ]
+            if detail
+            else None,
+            warning_count=dto.warning_count,
+            outcome=dto.outcome,
+            can_undo=dto.status == "completed" and bool(dto.records_touched),
             log=dto.log if detail else None,
             failed_at=failed_at(dto.error, dto.log, steps)
             if detail and dto.status == "failed"
             else None,
         )
+
+
+class RunKindChangesResponse(BaseModel):
+    kind: str | None = Field(description="The kind of record; None: gone for good.")
+    added: int = 0
+    changed: int = 0
+    deleted: int = 0
+    restored: int = 0
+
+
+class RunFieldChangesResponse(BaseModel):
+    kind: str | None = None
+    field: str
+    label: str
+    count: int = Field(description="How many of the records read it set.")
+
+
+class RunRecordChangeResponse(BaseModel):
+    record_id: str
+    action: str = Field(description="added, changed, deleted or restored.")
+    name: str | None = None
+    kind: str | None = None
+    status: str | None = Field(
+        default=None, description="Where the record is now (deleted: in the bin)."
+    )
+    fields: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Its fields the run set, before and after (at most 8).",
+    )
+    more_fields: int = 0
+
+
+class RunChangesResponse(BaseModel):
+    """What a run wrote: whole counts per kind, the fields it set, and the
+    first records it changed."""
+
+    kinds: list[RunKindChangesResponse]
+    fields: list[RunFieldChangesResponse]
+    fields_partial: bool = Field(
+        description="The field counts are over the first changes only."
+    )
+    records: list[RunRecordChangeResponse]
+    more_records: int
+    total: int = Field(description="Record changes in all.")
+
+
+class RunStepDetailResponse(BaseModel):
+    """One step of a run on one record: what it took in and what it gave,
+    long values cut (`clipped`)."""
+
+    job_id: str
+    record_id: str | None = None
+    step_id: str
+    plugin: str
+    status: str
+    duration_seconds: float = 0.0
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    outputs: dict[str, Any] | None = None
+    error: str | None = None
+    clipped: bool = False
 
 
 class RerunJobsRequest(BaseModel):

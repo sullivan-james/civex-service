@@ -67,6 +67,18 @@ REVERTIBLE_BATCHES = ("edit", "delete", "restore", "workflow", "undo")
 # their undo is a batch of its own kind.
 _UNDO_KIND = {"edit": "edit", "delete": "restore", "restore": "delete"}
 _BATCH_PAGE = 500
+# What a run's page shows of what it changed: this many records named, the
+# fields counted over at most this many of its changes (the counts per kind
+# are always whole), and the batches read for both.
+RUN_SAMPLE = 30
+RUN_FIELD_SCAN = 2000
+_RUN_BATCHES = 2000
+_RUN_ACTIONS = {
+    "create": "added",
+    "update": "changed",
+    "delete": "deleted",
+    "restore": "restored",
+}
 
 
 def _fingerprint(where: Any, search: str | None, batch_id: Any) -> str:
@@ -264,6 +276,86 @@ class AuditService:
         """The batch a workflow run's writes were logged as (None: it wrote
         nothing, or did not get to the end): what "Undo this run" undoes."""
         return self._audit.batch_by_ref("workflow", run_id)
+
+    def batches_of_runs(self, run_ids: list[str]) -> list[AuditBatchDTO]:
+        """The batches these workflow runs wrote (a host makes one civex run per
+        record, so one of its runs may have many), oldest first."""
+        return self._audit.batches_by_refs("workflow", run_ids)
+
+    def run_changes(
+        self,
+        batch_ids: list[uuid.UUID],
+        sample: int = RUN_SAMPLE,
+        scan: int = RUN_FIELD_SCAN,
+    ) -> dict[str, Any]:
+        """What a run changed, for its page: records added, changed, deleted
+        and restored per kind (whole counts), the fields it set per kind with
+        how often (`fields_partial` when only the first `scan` changes were
+        read), and the first `sample` record changes with their fields' before
+        and after and where the record is now. Reads a bounded number of rows
+        however large the run."""
+        kinds: dict[str, dict[str, Any]] = {}
+        for name, action, n in self._audit.record_counts(batch_ids):
+            row = kinds.setdefault(
+                name or "",
+                {"kind": name, "added": 0, "changed": 0, "deleted": 0, "restored": 0},
+            )
+            key = _RUN_ACTIONS.get(action)
+            if key:
+                row[key] += n
+        ids = batch_ids[:_RUN_BATCHES]
+        fields: dict[tuple[str, str], dict[str, Any]] = {}
+        records: list[dict[str, Any]] = []
+        read = 0
+        total = sum(r[k] for r in kinds.values() for k in _RUN_ACTIONS.values())
+        while ids and read < min(scan, total):
+            page = self._with_changes(
+                self._audit.list_audit(
+                    limit=min(_BATCH_PAGE, scan - read),
+                    offset=read,
+                    sort="timestamp:asc",
+                    entity_type="record",
+                    batch_ids=ids,
+                )
+            )
+            if not page:
+                break
+            read += len(page)
+            for e in page:
+                now = e.now or {}
+                kind = now.get("schema_name") or ""
+                for c in e.changes:
+                    fkey = (kind, c["field"])
+                    f = fields.setdefault(
+                        fkey,
+                        {
+                            "kind": now.get("schema_name"),
+                            "field": c["field"],
+                            "label": c.get("label") or c["field"],
+                            "count": 0,
+                        },
+                    )
+                    f["count"] += 1
+                if len(records) < sample:
+                    records.append(
+                        {
+                            "record_id": str(e.entity_id),
+                            "action": _RUN_ACTIONS.get(e.action, e.action),
+                            "name": now.get("name"),
+                            "kind": now.get("schema_name"),
+                            "status": now.get("status"),
+                            "fields": e.changes[:8],
+                            "more_fields": max(0, len(e.changes) - 8),
+                        }
+                    )
+        return {
+            "kinds": sorted(kinds.values(), key=lambda r: r["kind"] or ""),
+            "fields": sorted(fields.values(), key=lambda f: (-f["count"], f["field"])),
+            "fields_partial": read < total,
+            "records": records,
+            "more_records": max(0, total - len(records)),
+            "total": total,
+        }
 
     def scope_of(self, kind: str, ref: str) -> dict[str, Any]:
         """The `page` / `count` scope for one thing's history: a `record` (id or
@@ -872,6 +964,29 @@ class AuditService:
             force,
             dry_run,
             skip_deleted_again=True,
+        )
+
+    def revert_run_chunks(
+        self,
+        run_ids: list[str],
+        label: str,
+        force: bool = False,
+        dry_run: bool = True,
+    ) -> Generator[BatchRevertDTO, None, None]:
+        """Undo every change a run wrote, where a host made it as many civex
+        runs (one batch each): all their changes, newest first, through the one
+        engine of `revert_batch_chunks`, as ONE event. Yields as that does."""
+        batches = self.batches_of_runs(run_ids)
+        if not batches:
+            raise NotFoundError(
+                "This run changed nothing, so there is nothing to undo."
+            )
+        entries: list[tuple[uuid.UUID, str, str, uuid.UUID]] = []
+        for b in reversed(batches):
+            entries += self._audit.batch_entries(b.id)
+        result = BatchRevertDTO(batch_id=batches[-1].id)
+        yield from self._revert_entries(
+            entries, "undo", label, result, force, dry_run, skip_deleted_again=True
         )
 
     def revert_after(
