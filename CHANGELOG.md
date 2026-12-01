@@ -144,6 +144,17 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   running, saving), records a minute, the slowest step and peak memory and
   CPU against what the step was given. `GET /runs/{id}/records` rows carry
   `batch` (the batch's size).
+- The authority refuses an upload of a file every live record names as a kind
+  it doesn't store: `415` with `X-Civex-Code: file_not_stored` on
+  `PUT /sync/v1/files/{sha}`, `POST .../parts` and `POST .../upload`, and
+  `code: "file_not_stored"` for that file in a `POST /files/pack` answer. A
+  device of this version keeps such a file; an older device counts it as
+  refused and tries it again on its next pass. A file no record cites yet is
+  taken (its kind can't be told from its bytes).
+- `SyncRepository.kept_on_devices` takes the rule and answers a dict (file ->
+  the kind not stored, or None when its field doesn't upload) instead of a
+  set. A new `sync_meta.stores_files` column (migration `a4c7e2b9d6f3`):
+  a host migrates its projects' schemas before serving this version.
 
 ### Fixed
 
