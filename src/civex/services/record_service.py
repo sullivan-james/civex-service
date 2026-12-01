@@ -14,7 +14,7 @@ from civex.domain.bundle import plain_data
 from civex.domain.charts import Chart
 from civex.domain.cursor import decode_cursor, encode_cursor
 from civex.domain import permissions
-from civex.domain.file_refs import collect_sha256_refs
+from civex.domain.file_refs import accepted_extensions, collect_sha256_refs
 from civex.domain import notes as note_rules
 from civex.domain.permissions import EVERYTHING, Permissions
 from civex.domain.file_refs import without_file_locations
@@ -315,15 +315,7 @@ def _check_restrictions(
         refs = value if isinstance(value, list) else [value]  # checked above
         accept = restrictions.get("accept")
         max_size = restrictions.get("max_size")
-        allowed_exts = (
-            {
-                e.strip().lower().lstrip(".")
-                for e in accept.split(",")
-                if e.strip().startswith(".")
-            }
-            if accept
-            else set()
-        )
+        allowed_exts = accepted_extensions(accept)
         for ref in refs:
             if allowed_exts:
                 ext = Path(ref.get("filename", "")).suffix.lstrip(".").lower()

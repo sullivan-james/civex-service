@@ -733,7 +733,7 @@ describe('Runs table: stopping and what started a run', () => {
     ]
     renderIt()
 
-    expect(await screen.findByText('Done with 2 problems')).toBeInTheDocument()
+    expect(await screen.findByTitle('2 problems')).toBeInTheDocument()
     // the clean one still says plainly that it completed
     expect(screen.getAllByText('Done').some((el) => el.closest('td'))).toBe(
       true,

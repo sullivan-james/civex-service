@@ -20,6 +20,7 @@ from civex.workflows.workflow_context import StepResult, WorkflowContext
 from civex.workflows.builtins import run_builtin
 from civex.workflows.builtins.base import BuiltinStep
 from civex.workflows.run_folder import new_run_dir
+from civex.workflows import not_saved
 from civex.workflows.conditions import (
     SKIPPED_OUTPUTS,
     condition_refs,
@@ -534,17 +535,40 @@ def _with_input_defaults(
 
 def _with_skip_warning(outputs: dict[str, Any]) -> dict[str, Any]:
     """A step that skipped rows is never a silent success: its outputs gain a
-    warning naming how many and the first reasons ("11 rows not saved: ...")."""
-    n = outputs.get("skipped")
-    if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+    warning naming how many and why, once per reason ("8 files not saved: no
+    name matched `...` · e.g. a.wav (and 7 more)")."""
+    message = not_saved.summary(outputs)
+    if message is None:
         return outputs
-    why = [str(w) for w in (outputs.get("skipped_rows") or [])][:3]
-    more = " …" if n > len(why) else ""
-    note = {
-        "level": "warn",
-        "message": f"{n} row{'s' if n != 1 else ''} not saved: {'; '.join(why)}{more}",
-    }
+    note = {"level": "warn", "message": message}
     return {**outputs, "warnings": [*(outputs.get("warnings") or []), note]}
+
+
+def _with_nothing_saved(step_executions: list[dict[str, Any]]) -> None:
+    """A run whose saving steps were given something and saved none of it is
+    not a plain success: when no step said so already, the last saving step
+    gains a warning saying nothing was saved."""
+    nothing = not_saved.saved_nothing(step_executions)
+    if nothing is None or any(
+        (x.get("outputs") or {}).get("warnings") for x in step_executions
+    ):
+        return
+    n = nothing["given"]
+    things = f"{n:,} file{'' if n == 1 else 's'}"
+    message = (
+        f"Nothing was saved: none of the {things} is of a type these steps take"
+        if nothing["passed_over"]
+        else "Nothing was saved"
+    )
+    last = next(
+        x for x in reversed(step_executions) if not_saved.is_saving(x.get("outputs"))
+    )
+    outputs = dict(last.get("outputs") or {})
+    outputs["warnings"] = [
+        *(outputs.get("warnings") or []),
+        {"level": "warn", "message": message},
+    ]
+    last["outputs"] = outputs
 
 
 def _result_of(step: StepDef, changes: Any) -> StepResult | Exception:
@@ -1186,5 +1210,6 @@ def _run(
     # Nothing is committed here: whoever ran the workflow keeps its writes
     # with the run's outcome, or drops them all if it failed
     # (`AppContext.all_or_nothing`).
+    _with_nothing_saved(step_executions)
     log.debug("✓ done (%.3fs total)", time.perf_counter() - wf_start)
     return step_executions

@@ -46,7 +46,7 @@ const plural = (n: number, word: string) =>
   `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 /** "118 records · 2 failed": how a step went on a run's records. */
-function recordsText(records: Record<string, number> | undefined) {
+export function recordsText(records: Record<string, number> | undefined) {
   if (!records) return ''
   const total = Object.values(records).reduce((a, b) => a + b, 0)
   if (total <= 1) return ''
@@ -58,7 +58,13 @@ function recordsText(records: Record<string, number> | undefined) {
 
 /** What one step gave, read when it is opened (on many records, a failed
  * one's). */
-function StepGaveFor({ runId, stepId }: { runId: string; stepId: string }) {
+export function StepGaveFor({
+  runId,
+  stepId,
+}: {
+  runId: string
+  stepId: string
+}) {
   const { data, error, isLoading } = useQuery({
     queryKey: ['run-step', runId, stepId],
     queryFn: () => runsApi.step(runId, stepId),

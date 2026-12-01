@@ -106,6 +106,96 @@ def test_a_local_run_shows_its_steps_changes_and_one_steps_values(
     assert client.get(f"/api/runs/{job}/steps/nope").status_code == 404
 
 
+def test_each_step_says_what_it_got_gave_and_left_out(client: TestClient) -> None:
+    """The run of an upload of 8 wavs to three file steps: the wav step saves
+    them, the contour step's pattern matches none (each listed by reason),
+    the ctr step passes them over."""
+    from civex.workflows import not_saved
+
+    rid = _world(client)[0]
+    names = [f"a_sel_{n:02d}.wav" for n in range(1, 9)]
+    files = [{"sha256": f"{n:064d}", "filename": x} for n, x in enumerate(names)]
+    pattern = r"^sel_(\d+)_contour\.csv$"
+    reason = f"no name matched `{pattern}`"
+    contours = {
+        "created": 0,
+        "updated": 0,
+        "unchanged": 0,
+        "skipped": 8,
+        "unmatched": names,
+        "ambiguous": [],
+        "skipped_rows": [],
+        "not_saved": [{"reason": reason, "count": 8, "examples": names[:3]}],
+        "not_for_step": 0,
+    }
+    contours["warnings"] = [{"level": "warn", "message": not_saved.summary(contours)}]
+    ctx = build_local_context(load_config())
+    try:
+        job = ctx.job_svc.enqueue_manual("w", ctx.record_svc.get(rid))
+        ctx.commit()
+        ctx.job_svc.mark_completed(
+            job.id,
+            log="",
+            step_executions=[
+                {
+                    "step_id": "files",
+                    "plugin": "civex.files@1",
+                    "status": "success",
+                    "inputs": {"provided": files},
+                    "outputs": {"files": files},
+                    "duration_seconds": 0.1,
+                    "depends_on": [],
+                },
+                {
+                    "step_id": "save-wavs",
+                    "plugin": "civex.save_records@1",
+                    "status": "success",
+                    "inputs": {"files": files},
+                    "outputs": {
+                        "created": 8,
+                        "updated": 0,
+                        "unchanged": 0,
+                        "skipped": 0,
+                        "unmatched": [],
+                        "not_for_step": 0,
+                    },
+                    "duration_seconds": 0.2,
+                    "depends_on": ["files"],
+                },
+                {
+                    "step_id": "save-contours",
+                    "plugin": "civex.save_records@1",
+                    "status": "success",
+                    "inputs": {"files": files},
+                    "outputs": contours,
+                    "duration_seconds": 0.2,
+                    "depends_on": ["files"],
+                },
+            ],
+            affected_records=[],
+        )
+        ctx.commit()
+    finally:
+        ctx.close()
+
+    run = client.get(f"/api/runs/{job.id}").json()
+
+    assert run["outcome"] == "completed_with_warnings"
+    files_step, wavs, contour_step = run["steps"]
+    assert files_step["got"] == [{"name": "provided", "count": 8}]
+    assert wavs["depends_on"] == ["files"]
+    assert wavs["got"] == [{"name": "files", "count": 8}]
+    assert wavs["saved"]["created"] == 8 and wavs["saved"]["unit"] == "file"
+    assert wavs["problems"] == []
+    assert contour_step["saved"]["not_saved"] == 8
+    assert contour_step["problems"] == [
+        {"reason": reason, "count": 8, "examples": names[:3]}
+    ]
+    assert run["warnings"][0]["message"] == (
+        f"8 files not saved: {reason} · e.g. a_sel_01.wav (and 7 more)"
+    )
+
+
 class JobsHost:
     """A host whose run `r1` was made as the civex runs in `jobs`."""
 

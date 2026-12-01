@@ -85,9 +85,13 @@ export function StepFlow({
   saves,
   updates,
   takes,
+  start = 'the record',
 }: {
   /** A code step's changes to records, given to Apply ("Changes"): shown, never picked. */
   updates?: string
+  /** What something not from a step comes from ("the record", "the
+   * upload"). */
+  start?: string
   /** What a Save to record step takes, in one line ("Saves what step 1
    * (ctr) made: 54 fields"). */
   takes?: string
@@ -137,7 +141,7 @@ export function StepFlow({
             const where =
               g.from && at(g.from) >= 0
                 ? ` · from step ${at(g.from) + 1}`
-                : ' · from the record'
+                : ` · from ${start}`
             return (
               <span
                 key={i}

@@ -150,4 +150,113 @@ describe('RunPage', () => {
     expect(await screen.findByText('boom')).toBeInTheDocument()
     expect(await screen.findByLabelText('What it changed')).toBeInTheDocument()
   })
+
+  describe('steps', () => {
+    const ocean = {
+      workflow: 'match',
+      steps: [
+        {
+          step_id: 'files',
+          status: 'success',
+          duration_seconds: 1,
+          records: null,
+          error: null,
+          log: ['listed 8 files'],
+          got: [{ name: 'provided', count: 8 }],
+          depends_on: [],
+          outputs: { files: ['a.wav'] },
+        },
+        {
+          step_id: 'save-wavs',
+          status: 'success',
+          duration_seconds: 2,
+          records: null,
+          error: null,
+          got: [{ name: 'files', count: 8 }],
+          depends_on: ['files'],
+          outputs: {
+            created: 8,
+            updated: 0,
+            skipped: 0,
+            records_saved: [{ id: 'rec-9', action: 'created' }],
+          },
+          saved: {
+            created: 8,
+            updated: 0,
+            unchanged: 0,
+            not_saved: 0,
+            not_for_step: 0,
+            unit: 'file',
+          },
+          problems: [],
+        },
+        {
+          step_id: 'save-ctr',
+          status: 'success',
+          duration_seconds: 1,
+          records: null,
+          error: null,
+          log: ['secret raw line'],
+          got: [{ name: 'files', count: 8 }],
+          depends_on: ['files'],
+          outputs: { created: 0, updated: 0, skipped: 2 },
+          saved: {
+            created: 0,
+            updated: 0,
+            unchanged: 0,
+            not_saved: 2,
+            not_for_step: 6,
+            unit: 'file',
+          },
+          problems: [
+            {
+              reason: 'no name matched `sel_(\\d+)\\.ctr$`',
+              count: 2,
+              examples: ['x_sel_01.ctr'],
+            },
+          ],
+        },
+      ],
+    }
+
+    it('shows each step as a card: what it got, from where, and what it saved', async () => {
+      page(answer(ocean))
+      const first = await screen.findByLabelText('Step 1')
+      expect(
+        within(first).getByText('Got 8 files from the upload'),
+      ).toBeInTheDocument()
+      const second = screen.getByLabelText('Step 2')
+      expect(
+        within(second).getByText(/Got 8 files from step 1/),
+      ).toBeInTheDocument()
+      expect(within(second).getByLabelText('Saved')).toHaveTextContent(
+        '8 created',
+      )
+      expect(
+        within(second).getByRole('link', { name: /rec-9/ }),
+      ).toHaveAttribute('href', '/records/rec-9')
+    })
+
+    it('groups why files were not saved, and keeps the raw log folded', async () => {
+      page(answer(ocean))
+      const third = await screen.findByLabelText('Step 3')
+      expect(within(third).getByLabelText('Saved')).toHaveTextContent(
+        '2 not saved · 6 files not for this step',
+      )
+      const why = within(third).getByLabelText('Not saved')
+      expect(why).toHaveTextContent('2 files not saved:')
+      expect(why).toHaveTextContent('e.g. x_sel_01.ctr (and 1 more)')
+      expect(within(third).getByText('Full log')).toBeInTheDocument()
+      expect(screen.queryByText('secret raw line')).toBeNull()
+      await userEvent.click(within(third).getByText('Full log'))
+      expect(screen.getByText('secret raw line')).toBeVisible()
+    })
+
+    it('says a run that left files out finished with problems', async () => {
+      page(answer({ ...ocean, warning_count: 1 }))
+      expect(
+        await screen.findByText(/Finished with problems/),
+      ).toBeInTheDocument()
+    })
+  })
 })
