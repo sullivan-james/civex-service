@@ -23,7 +23,7 @@ import {
 import type { FileRef } from '../../api/files'
 import { isPendingFile, splitPendingFiles } from '../records/pendingFiles'
 import { MADE_UP_PARENT, MadeUpForm, type MadeUpDraft } from './MadeUpForm'
-import { RecordSearchPicker } from '../records/RecordSearchPicker'
+import { RecordsExplorer } from '../explorer/RecordsExplorer'
 import { useRecord } from '../../hooks/useRecords'
 import { useFeatures } from '../../hooks/useFeatures'
 import { useStepTrial } from '../../hooks/useWorkflows'
@@ -769,36 +769,22 @@ export function SampleBar({
   )
 }
 
-/** The page where the sample is searched for. */
+/** The page where the sample is chosen: the records of the workflow's kind,
+ * with the same search, filters, saved filters and columns as anywhere else. */
 export function SampleChoice({ onDone }: { onDone: () => void }) {
   const s = useSample()
-  const qc = useQueryClient()
   return (
-    <div className="max-w-lg space-y-2">
+    <div className="space-y-2">
       <p className="text-sm text-fg-muted">
         Every test uses this {s.kind}. A test changes nothing.
       </p>
-      <RecordSearchPicker
-        schemaName={s.schema}
-        value={s.chosen ?? undefined}
-        onChange={(next) => {
-          if (!next) return
-          void qc
-            .fetchQuery({
-              queryKey: ['workflow-sample-name', next],
-              queryFn: () => recordsApi.get(next),
-            })
-            .then(
-              (r) => r.natural_name,
-              () => null,
-            )
-            .then((name) => {
-              s.set(next, name)
-              onDone()
-            })
+      <RecordsExplorer
+        lockedSchema={s.schema}
+        pickLabel="Test on this"
+        onPick={(r) => {
+          s.set(r.id, r.natural_name)
+          onDone()
         }}
-        aria-label="Sample record"
-        placeholder={`Search ${s.kind} records`}
       />
     </div>
   )

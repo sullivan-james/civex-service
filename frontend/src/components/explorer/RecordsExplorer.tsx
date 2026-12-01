@@ -121,6 +121,12 @@ export interface RecordsExplorerProps extends ExplorerScope {
   /** Extra buttons on the toolbar (e.g. Import). */
   toolbarActions?: ReactNode
   /** Shown instead of the table when there is nothing in scope at all. */
+  /** Choosing a record (e.g. the one a workflow test runs on): a row click
+   * and each row's own button call this instead of opening the record, and
+   * the tools that change, export, release or pin records are hidden. */
+  onPick?: (row: RecordsTableRow) => void
+  /** The label of each row's button when `onPick` is set. */
+  pickLabel?: string
 }
 
 /** The one way records are browsed: a collection, a single record's
@@ -145,6 +151,8 @@ function pickKind(what: string): string {
 export function RecordsExplorer({
   scopeLabel,
   toolbarActions,
+  onPick,
+  pickLabel = 'Choose',
   ...scope
 }: RecordsExplorerProps) {
   const x = useExplorer(scope)
@@ -498,7 +506,7 @@ export function RecordsExplorer({
   const recentKey = pinTarget?.key
   const recentLabel = pinTarget?.label
   useEffect(() => {
-    if (!pinTarget || !listed) return
+    if (!pinTarget || !listed || onPick) return
     // A plain, un-drilled list is just the collection or schema page again.
     if (
       pinTarget.kind === 'place' &&
@@ -606,6 +614,7 @@ export function RecordsExplorer({
       ]
     : []
   const newMenu =
+    !onPick &&
     newItems.length > 0 &&
     (mayWrite ? (
       <Menu
@@ -713,7 +722,7 @@ export function RecordsExplorer({
           <ScopeTrail items={trail} heading={listedLabel} />
         )}
         {/* Runs you started, under the heading and above the list. */}
-        <RunsBar />
+        {!onPick && <RunsBar />}
         {inside && kindsInside.length > 0 && (
           // What it contains, a kind at a time: the section's own heading.
           <div
@@ -772,7 +781,7 @@ export function RecordsExplorer({
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {toolbarActions}
             {/* The record's own page has its star. */}
-            {pinTarget && !inside && (
+            {pinTarget && !inside && !onPick && (
               <PinButton
                 target={pinTarget}
                 noun={
@@ -860,15 +869,17 @@ export function RecordsExplorer({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <FileAccessActions
-              label="Export"
-              selection={exportContext()}
-              folderName={folderName}
-              presets={canExportFiles ? exportPresets : []}
-              scopeSchema={listedName ?? undefined}
-              builderTo={builderHref}
-              leading={chartItems}
-            />
+            {!onPick && (
+              <FileAccessActions
+                label="Export"
+                selection={exportContext()}
+                folderName={folderName}
+                presets={canExportFiles ? exportPresets : []}
+                scopeSchema={listedName ?? undefined}
+                builderTo={builderHref}
+                leading={chartItems}
+              />
+            )}
           </div>
         </div>
 
@@ -1073,7 +1084,7 @@ export function RecordsExplorer({
                     />
                   ) : (
                     <>
-                      {dataset && (
+                      {dataset && !onPick && (
                         <SelectionBar
                           selectedCount={selected.size}
                           pageCount={rows.length}
@@ -1230,16 +1241,22 @@ export function RecordsExplorer({
                             columns={columns}
                             rows={rows}
                             schemas={x.schemas}
-                            recordLink={(r) =>
-                              openNotesView
-                                ? `/records/${r.id}?tab=notes`
-                                : `/records/${r.id}`
+                            recordLink={
+                              onPick
+                                ? undefined
+                                : (r) =>
+                                    openNotesView
+                                      ? `/records/${r.id}?tab=notes`
+                                      : `/records/${r.id}`
                             }
+                            onRowClick={onPick}
                             idHeader={allKinds ? 'Name' : undefined}
                             showAddedColumn={!allKinds}
                             sort={sort}
                             onSortChange={toggleSort}
-                            selection={dataset ? picked.table : undefined}
+                            selection={
+                              dataset && !onPick ? picked.table : undefined
+                            }
                             totals={
                               !inside && totalsAsk.length > 0 && totals.data
                                 ? {
@@ -1251,16 +1268,31 @@ export function RecordsExplorer({
                                   }
                                 : undefined
                             }
-                            trailing={{
-                              header: 'Contains',
-                              render: (row) => (
-                                <DrillLinks
-                                  counts={row.child_counts}
-                                  byName={x.byName}
-                                  onDrill={(child) => drill(row, child)}
-                                />
-                              ),
-                            }}
+                            trailing={
+                              onPick
+                                ? {
+                                    header: '',
+                                    render: (row) => (
+                                      <Button
+                                        size="sm"
+                                        onClick={() => onPick(row)}
+                                        aria-label={`${pickLabel}: ${row.natural_name ?? row.id.slice(0, 8)}`}
+                                      >
+                                        {pickLabel}
+                                      </Button>
+                                    ),
+                                  }
+                                : {
+                                    header: 'Contains',
+                                    render: (row) => (
+                                      <DrillLinks
+                                        counts={row.child_counts}
+                                        byName={x.byName}
+                                        onDrill={(child) => drill(row, child)}
+                                      />
+                                    ),
+                                  }
+                            }
                           />
                           <Pagination
                             page={state.page}

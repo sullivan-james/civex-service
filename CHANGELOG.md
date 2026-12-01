@@ -10,6 +10,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- The record a workflow test runs on is chosen from the records explorer, with
+  the same search, filters, saved filters, columns and sort as a collection,
+  across every collection. A row click (or its "Test on this" button) picks
+  it; tools that change, export or release records are not shown there. The
+  search box also clears and types normally while a record is chosen (it
+  used to snap back to the chosen record's name). `RecordsExplorer` takes an
+  `onPick` for this, and works the same in a host's embed.
 - The records inside a record show the same tools as a collection: filters,
   saved filters, columns and export are there at once, with no Filter button
   to open them first.
