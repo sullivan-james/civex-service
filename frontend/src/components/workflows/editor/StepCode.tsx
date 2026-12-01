@@ -2,6 +2,7 @@ import { useEffect, useState, type MutableRefObject } from 'react'
 import { workflowsApi } from '../../../api/workflows'
 import { Button, Disclosure, Field, Input, Select } from '../../ui'
 import { languageFor } from '../../../utils/editorLanguages'
+import { starterCode, type StarterIo } from '../../../utils/starterCode'
 import {
   STEP_LANGUAGES,
   fileFor,
@@ -46,6 +47,7 @@ export function StepCode({
   error,
   failedLine,
   insertRef,
+  io,
   onChange,
 }: {
   id: string
@@ -56,6 +58,8 @@ export function StepCode({
   error?: string
   failedLine?: number | null
   insertRef?: MutableRefObject<((text: string) => void) | null>
+  /** What the step gets and gives, for the code it can start from. */
+  io?: StarterIo
   onChange: (run: DraftRun) => void
 }) {
   const { files, folder, failure } = useWorkflowFiles()
@@ -109,11 +113,13 @@ export function StepCode({
     onChange({ ...run, command: runLine(to, name) })
   }
 
-  function moveToFile() {
-    const to = looksLike(run.command) ?? languageById('shell')
-    const name = freeName(id, to, files)
-    onScripts({ ...scripts, [folder + name]: run.command })
-    onChange({ ...run, command: runLine(to, name) })
+  // Code that reads what the step gets and writes what it gives, for the
+  // language on screen: offered, never put over what is already written.
+  const starter = io ? starterCode(lang.id, io) : null
+  function useStarter() {
+    if (!starter) return
+    if (!text.trim() && !inline) return typed(starter)
+    insertRef?.current?.(starter)
   }
 
   const warning = !file ? inlineWarning(run.command) : null
@@ -166,11 +172,32 @@ export function StepCode({
               </span>
             )}
             {inline && (
-              <Button size="sm" onClick={moveToFile}>
-                Move to a file
+              <span className="text-fg-muted">
+                Put this code in a file in the step’s folder.
+              </span>
+            )}
+            {starter && !inline && (
+              <Button size="sm" variant="ghost" onClick={useStarter}>
+                {text.trim()
+                  ? 'Insert reading/writing code'
+                  : 'Start from working code'}
               </Button>
             )}
           </div>
+          <Disclosure summary="How your code reads them">
+            <div className="space-y-1 p-3 text-xs text-fg-muted">
+              <p>
+                Everything under Gets is in the folder named by{' '}
+                <code>CIVEX_IN</code>: a table as <code>name.csv</code>, files
+                in a folder <code>name/</code>, a value as a file{' '}
+                <code>name</code>.
+              </p>
+              <p>
+                Write results the same way into the folder named by{' '}
+                <code>CIVEX_OUT</code>; each is kept under its name.
+              </p>
+            </div>
+          </Disclosure>
           {warning && (
             <p role="alert" className="text-sm text-attention">
               {warning}

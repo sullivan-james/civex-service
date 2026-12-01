@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { StepInfo } from '../../../api/steps'
 import { Badge, Card, IconButton } from '../../ui'
@@ -19,6 +19,17 @@ import type { Schema } from '../../../api/schemas'
 import { displayLabel } from '../../../utils/naming'
 import { StepFlow, type FlowFocus } from './StepFlow'
 import { stepColor } from '../../../utils/stepColors'
+
+/** The time now, ticking each second while `on`. */
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!on) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [on])
+  return now
+}
 
 export function Arrow() {
   return (
@@ -72,17 +83,30 @@ function StepState({
   stale,
   fallback,
   running,
+  waiting,
+  since,
 }: {
   ran?: StepRan
   stale: boolean
   /** What the server remembers of an earlier Run, when this page has none. */
   fallback?: 'ran' | 'stale' | 'new'
   running: boolean
+  /** Its turn comes after the step running now. */
+  waiting?: boolean
+  /** When the running step started, for its timer. */
+  since?: number | null
 }) {
+  const now = useNow(running)
   const status = ran?.exec.status
-  const [mark, text] = running
-    ? ['…', 'Running']
-    : ran && stale
+  const secs = running && since ? Math.max(0, (now - since) / 1000) : 0
+  if (running || waiting)
+    return (
+      <span className="text-xs text-fg-muted" role="status">
+        {running ? `Running · ${secs.toFixed(0)} s` : 'Waiting'}
+      </span>
+    )
+  const [mark, text] =
+    ran && stale
       ? ['●', 'Out of date']
       : status === 'failed'
         ? ['✗', 'Failed']
@@ -103,7 +127,7 @@ function StepState({
       role="img"
     >
       {mark}
-      {status === 'success' && !stale && !running && (
+      {status === 'success' && !stale && (
         <span aria-hidden> {ran!.exec.duration_seconds.toFixed(1)} s</span>
       )}
     </span>
@@ -137,12 +161,15 @@ export function PipelineView({
   schemas,
   result,
   highlight = null,
+  selected = null,
   readOnly = false,
   onMove,
 }: {
   /** Move step `i` up (-1) or down (1); steps are named by id, so what refers
    * to a step follows it. */
   onMove?: (i: number, by: -1 | 1) => void
+  /** What is open beside the pipeline: `start`, or a step's place from 0. */
+  selected?: 'start' | number | null
   /** The step to mark for a moment (the one just added). */
   highlight?: string | null
   /** What the latest run did at a step, shown when its card is clicked. */
@@ -217,8 +244,12 @@ export function PipelineView({
         }
         action={
           readOnly ? undefined : (
-            <Link to={`${base}/start`} className="text-sm text-accent">
-              Change
+            <Link
+              to={selected === 'start' ? base : `${base}/start`}
+              className="text-sm text-accent"
+              aria-current={selected === 'start' ? 'true' : undefined}
+            >
+              {selected === 'start' ? 'Close' : 'Change'}
             </Link>
           )
         }
@@ -246,9 +277,8 @@ export function PipelineView({
         const group = groups?.find((g) => g.id === step.id)
         const before = i > 0 ? draft.steps[i - 1] : null
         const runningThis =
-          sample.running === step.id ||
-          (sample.running === 'all' && !ran) ||
-          (sample.running === 'all' && stale)
+          sample.running === step.id || sample.running === 'all'
+        const waiting = sample.queued.includes(step.id)
         const last = i === draft.steps.length - 1
         return (
           <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
@@ -260,6 +290,11 @@ export function PipelineView({
                   sample.steps[before.id].key !== key
                 }
                 saves={savesOf(before)}
+                writes={groups?.find((g) => g.id === before.id)?.writes}
+                kind={kind}
+                to={flows[i]?.gets
+                  .filter((g) => g.from === before.id && g.output)
+                  .map((g) => g.output as string)}
               />
             ) : (
               <Arrow />
@@ -274,7 +309,7 @@ export function PipelineView({
               })()}
             >
               <div
-                className={`rounded-md border-l-4 transition-shadow ${highlight === step.id ? 'ring-2 ring-accent' : ''}`}
+                className={`rounded-md border-l-4 transition-shadow ${highlight === step.id || selected === i ? 'ring-2 ring-accent' : ''}`}
                 style={{ borderLeftColor: stepColor(i + 1).edge }}
               >
                 <Card
@@ -287,6 +322,8 @@ export function PipelineView({
                           stale={stale}
                           fallback={group?.state}
                           running={runningThis}
+                          waiting={waiting}
+                          since={sample.since}
                         />
                       )}
                       {title}
@@ -318,10 +355,11 @@ export function PipelineView({
                           }
                         />
                         <Link
-                          to={`${base}/steps/${i + 1}`}
+                          to={selected === i ? base : `${base}/steps/${i + 1}`}
                           className="text-sm text-accent"
+                          aria-current={selected === i ? 'true' : undefined}
                         >
-                          Edit
+                          {selected === i ? 'Close' : 'Edit'}
                         </Link>
                         {onMove && (
                           <Menu
@@ -342,6 +380,17 @@ export function PipelineView({
                   }
                 >
                   <div className="space-y-2" data-step={step.id}>
+                    {!readOnly && sample.toFix[step.id] && (
+                      <p className="whitespace-pre-wrap text-xs text-danger">
+                        {sample.toFix[step.id]}{' '}
+                        <Link
+                          to={`${base}/steps/${i + 1}`}
+                          className="underline"
+                        >
+                          Fix this step
+                        </Link>
+                      </p>
+                    )}
                     {!readOnly && ran?.exec.status === 'failed' && (
                       <p
                         className={`text-xs ${stale ? 'text-fg-muted' : 'text-danger'}`}
@@ -367,7 +416,13 @@ export function PipelineView({
               </div>
             </Loop>
             {last && !readOnly && ran && (
-              <StepGave ran={ran} stale={stale} saves={savesOf(step)} />
+              <StepGave
+                ran={ran}
+                stale={stale}
+                saves={savesOf(step)}
+                writes={group?.writes}
+                kind={kind}
+              />
             )}
           </div>
         )

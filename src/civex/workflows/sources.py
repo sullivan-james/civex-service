@@ -89,7 +89,6 @@ def sources_for(
     want: str | None = None,
     children: list[dict[str, Any]] | None = None,
     status: dict[str, dict[str, Any]] | None = None,
-    stand_ins: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """The groups of things step number `step_index` (from 0) could refer to.
     `record` and `schema` are the sample record and its kind, `kept` the last
@@ -166,11 +165,9 @@ def sources_for(
         for name, declared in outs:
             value = got.get(name)
             kind = kind_of(value) or declared
-            made = entry(
-                f"{s.id}.{name}", name, kind, preview_of(value), j > step_index
+            entries.append(
+                entry(f"{s.id}.{name}", name, kind, preview_of(value), j > step_index)
             )
-            made["stand_in"] = f"{s.id}.{name}" in (stand_ins or {})
-            entries.append(made)
         groups.append(
             {
                 "origin": "step",

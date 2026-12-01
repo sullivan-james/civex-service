@@ -51,15 +51,20 @@ const exec = (step_id: string, outputs: Record<string, unknown>) => ({
   depends_on: [],
 })
 
-function show(content: string) {
+function show(content: string, asks: { name: string; label: string }[] = []) {
   const steps = [run('read'), run('clean')]
   const draft = { ...emptyDraft(), name: 'W', schema: 'r', steps }
   return (
     <QueryClientProvider client={new QueryClient()}>
       <ThemeProvider>
         <MemoryRouter>
-          <SampleProvider stem="w" schema="r" kind="Recording">
-            <SampleBar base="/w" content={content} scripts={{}} />
+          <SampleProvider stem="w" schema="r" kind="Recording" asks={asks}>
+            <SampleBar
+              base="/w"
+              content={content}
+              scripts={{}}
+              stepIds={['read', 'clean']}
+            />
             <PipelineView
               draft={draft}
               kind="Recording"
@@ -85,6 +90,70 @@ function show(content: string) {
 }
 
 describe('running on the sample from the pipeline', () => {
+  it('asks for the files a workflow is started with, and gives them to every Run', async () => {
+    window.matchMedia ??= ((q: string) => ({
+      matches: false,
+      media: q,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    localStorage.clear()
+    tryMany.mockReset()
+    tryMany.mockResolvedValue({ sampled: false, trials: [] })
+    render(show('v1', [{ name: 'files', label: 'Selection tables' }]))
+    const user = userEvent.setup()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Run all/ })).toBeEnabled(),
+    )
+    await user.click(screen.getByRole('button', { name: /Run all/ }))
+    expect(
+      await screen.findByText('Add the files this workflow is started with.'),
+    ).toBeInTheDocument()
+    expect(tryMany).not.toHaveBeenCalled()
+    const file = new File(['a\tb'], 'one.txt')
+    await user.upload(screen.getByLabelText('Files for Selection tables'), file)
+    expect(
+      screen.getByText('with 1 file · Selection tables'),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Run all/ }))
+    await waitFor(() => expect(tryMany).toHaveBeenCalled())
+    expect(tryMany.mock.calls[0][2]).toEqual({ files: [file] })
+  })
+
+  it('pins what a step needs fixed on its card, and never shows a status code', async () => {
+    window.matchMedia ??= ((q: string) => ({
+      matches: false,
+      media: q,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    localStorage.clear()
+    const { ApiError } = await import('../../../api/client')
+    tryMany.mockRejectedValue(
+      new ApiError(
+        [{ step: 'clean', message: "Step 'clean' uses a plugin that is gone" }],
+        422,
+      ),
+    )
+    render(show('v1'))
+    const user = userEvent.setup()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Run all/ })).toBeEnabled(),
+    )
+    await user.click(screen.getByRole('button', { name: /Run all/ }))
+    expect(
+      await screen.findByText('Can’t run: 1 step needs fixing'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Step 'clean' uses a plugin that is gone/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Fix this step' })).toHaveAttribute(
+      'href',
+      '/w/steps/2',
+    )
+    expect(screen.queryByText(/HTTP/)).toBeNull()
+  })
+
   it('names the sample, runs it, and shows what each step gave between the cards', async () => {
     window.matchMedia ??= ((q: string) => ({
       matches: false,
@@ -93,6 +162,7 @@ describe('running on the sample from the pipeline', () => {
       removeEventListener: () => {},
     })) as unknown as typeof window.matchMedia
     localStorage.clear()
+    tryMany.mockReset()
     tryMany.mockResolvedValue({
       sampled: false,
       trials: [
@@ -137,8 +207,9 @@ describe('running on the sample from the pipeline', () => {
       expect(screen.getByRole('button', { name: /Run all/ })).toBeEnabled(),
     )
     await user.click(screen.getByRole('button', { name: /Run all/ }))
-    const line = await screen.findByText('table · 4 rows × 2 columns')
-    expect(tryMany).toHaveBeenCalledWith('v1', ['rec-1'], {}, 1, {}, undefined)
+    const line = await screen.findByText('table · 4 rows × 2 cols')
+    // Run all goes step by step, so each card shows its own start and end.
+    expect(tryMany.mock.calls.map((c) => c[5])).toEqual(['read', 'clean'])
     expect(screen.getByText('Annotation: Y')).toBeInTheDocument()
     // One line by default; the first rows on a click.
     expect(screen.queryByText('Selection')).toBeNull()

@@ -42,6 +42,10 @@ import { RunStepFields } from '../editor/RunStepFields'
 import { RunStepWiring } from '../editor/RunStepWiring'
 import { ComesFrom, HowOften } from '../editor/ComesFrom'
 import { RunThisStep } from '../editor/RunThisStep'
+import { findSource, useSources } from '../editor/SourceChooser'
+import { useSample } from '../Sample'
+import { gaveOf } from '../../../utils/stepGave'
+import type { IoKind, StarterIo } from '../../../utils/starterCode'
 import type { Problems } from '../../../utils/workflowChecks'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import { StepNumber } from './PipelineView'
@@ -279,6 +283,37 @@ export function StepCard(props: Props) {
   // The line of the commands the last "Run this step" failed on.
   const [failedLine, setFailedLine] = useState<number | null>(null)
   const insertRef = useRef<((text: string) => void) | null>(null)
+  // What a commands step gets and gives, with each one's kind, for the code
+  // it can start from: the kinds come from the sources and the last Run.
+  const { data: sourceGroups } = useSources(content, scripts, index)
+  const ranHere = useSample().steps[step.id]
+  const io: StarterIo | undefined = step.run
+    ? (() => {
+        const gets = Object.entries(step.inputs)
+          .filter(([, ref]) => ref)
+          .map(([name, ref]) => {
+            const found = findSource(sourceGroups, ref)
+            return {
+              name,
+              kind: (found?.entry.kind ?? 'value') as IoKind,
+              from:
+                found?.group.origin === 'step'
+                  ? `step ${found.group.step}`
+                  : undefined,
+            }
+          })
+        const gave = gaveOf(ranHere?.exec)
+        return {
+          gets,
+          gives: step.run.outputs.map((name) => ({
+            name,
+            kind: (gave.find((g) => g.name === name)?.kind ??
+              gets.find((g) => g.name === name)?.kind ??
+              'value') as IoKind,
+          })),
+        }
+      })()
+    : undefined
   // A step just added opens with its first control focused.
   const focusFirst = (useLocation().state as { focus?: boolean } | null)?.focus
   const firstControl = (el: HTMLDivElement | null) => {
@@ -424,6 +459,7 @@ export function StepCard(props: Props) {
               problems={runCtx.problems}
               failedLine={failedLine}
               insertRef={insertRef}
+              io={io}
               scripts={scripts}
               onScripts={onScripts}
               onUseForAll={onUseForAll}

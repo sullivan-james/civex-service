@@ -17,6 +17,7 @@ from civex.workflows.failure_place import failed_at
 from civex.workflows.logs import collapse, rest_of_log
 from civex.workflows.step_environment import bounded as bounded_environment
 from civex.workflows.hosted_runs import (
+    STAGES,
     MAX_STEP_LOG_LINES,
     MAX_WARNINGS,
     HostArtifact,
@@ -2225,14 +2226,6 @@ class SourcesRequest(BaseModel):
     )
 
 
-class StandInRequest(SourcesRequest):
-    input: str = Field(description="The input of the step to stand in for.")
-    kind: str = Field(default="value", description="table (pasted CSV) or value.")
-    text: str | None = Field(
-        default=None, description="The made-up input; null removes it."
-    )
-
-
 class FilePreviewRequest(BaseModel):
     names: list[str] = Field(max_length=20, description="Example file names.")
     schema_name: str = Field(alias="schema", description="The kind of record saved.")
@@ -2637,6 +2630,21 @@ class WorkflowRunResponse(BaseModel):
         description="`status`, except a completed run that left warnings is "
         "`completed_with_warnings`.",
     )
+    stage: str | None = Field(
+        default=None,
+        description="Where a run that has not ended stands: queued, "
+        "waiting_for_runner, preparing (a runner is setting up) or running. "
+        "Null when the host cannot say.",
+    )
+    mine: bool | None = Field(
+        default=None,
+        description="Whether the caller started this run; null when not known.",
+    )
+    failed: int | None = Field(
+        default=None, description="Records it did not get done so far, when counted."
+    )
+    chunks_done: int | None = None
+    chunks_total: int | None = None
     warning_count: int = Field(
         default=0, description="How many warnings the run's steps left (`civex warn`)."
     )
@@ -2708,6 +2716,11 @@ class WorkflowRunResponse(BaseModel):
             else None,
             url=run.url,
             counts=dict(run.counts),
+            stage=run.stage if run.stage in STAGES else None,
+            mine=run.mine,
+            failed=run.failed,
+            chunks_done=run.chunks_done,
+            chunks_total=run.chunks_total,
             can_cancel=detail.can_cancel if detail is not None else False,
             can_rerun=detail.can_rerun if detail is not None else False,
             rerun_options=list(detail.rerun_options) if detail is not None else [],

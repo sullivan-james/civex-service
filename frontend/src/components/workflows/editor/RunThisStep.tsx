@@ -1,6 +1,9 @@
 import { lazy, Suspense, useState } from 'react'
 import { Button } from '../../ui'
-import { useSample } from '../Sample'
+import { runKey, useSample } from '../Sample'
+import { GavePreview } from '../builder/StepGave'
+import { gaveOf as gaveList, gaveLine } from '../../../utils/stepGave'
+import { Disclosure } from '../../ui'
 import { useSources } from './SourceChooser'
 import { useHasFeature } from '../../../hooks/useFeatures'
 import { Outcome } from '../TrialPanel'
@@ -14,38 +17,12 @@ const XTerm = lazy(() =>
   import('../../terminal/XTerm').then((m) => ({ default: m.XTerm })),
 )
 
-/** What a step gave that a later step can use, as `name: value`. */
-const BUILT_IN = new Set([
-  'undeclared',
-  'notes',
-  'log',
-  'warnings',
-  'resolved',
-  'environment',
-  'exit_code',
-  'items',
-  'items_failed',
-  'ok',
-  'error',
-])
-export function gaveOf(result: TrialResult, step: string) {
-  const outputs = result.steps.find((s) => s.step_id === step)?.outputs ?? {}
-  return Object.entries(outputs).filter(
-    ([k]) => !BUILT_IN.has(k) && !k.startsWith('records_') && k !== 'files',
-  )
-}
-
 /** The line of the commands a failed run names (`at line 3 of the commands`). */
 export function failedLine(
   result: TrialResult | null | undefined,
 ): number | null {
   const m = /at line (\d+) of the commands/.exec(result?.error?.message ?? '')
   return m ? Number(m[1]) : null
-}
-
-const short = (v: unknown) => {
-  const t = typeof v === 'string' ? v : JSON.stringify(v)
-  return t.length > 80 ? `${t.slice(0, 80)}…` : t
 }
 
 /** "Run this step": a Try narrowed to this step, asked only by the button
@@ -76,17 +53,18 @@ export function RunThisStep({
   onDeclare: (names: string[]) => void
 }) {
   const { files, setFailure } = useWorkflowFiles()
-  const { id: sample, run, running, problem } = useSample()
+  const { id: sample, run, running, since, problem, toFix, steps } = useSample()
+  const ran = steps[step]
+  const stale = !!ran && ran.key !== runKey(content, scripts)
+  const printed = ((ran?.exec.outputs?.log as string[] | undefined) ?? []).join(
+    '\n',
+  )
   const [answer, setAnswer] = useState<TrialMany | null>(null)
   const { data: groups } = useSources(content, scripts, index)
   // What has to run first for this step to have its inputs for this sample.
   const first = (groups ?? [])
     .filter(
-      (g) =>
-        g.origin === 'step' &&
-        (g.step ?? 0) <= index &&
-        g.state !== 'ran' &&
-        !g.entries.some((e) => e.stand_in),
+      (g) => g.origin === 'step' && (g.step ?? 0) <= index && g.state !== 'ran',
     )
     .map((g) => g.step as number)
   const label =
@@ -99,7 +77,6 @@ export function RunThisStep({
   const hasFeature = useHasFeature()
   const one = answer?.trials[0]
   const result = one?.result ?? null
-  const gave = result ? gaveOf(result, step) : []
   return (
     <div className="space-y-2">
       <Button
@@ -163,20 +140,38 @@ export function RunThisStep({
           />
         </Suspense>
       )}
-      {problem && <p className="text-sm text-danger">{problem}</p>}
-      {result && (
-        <div className="space-y-2">
-          <Outcome result={result} plugins={plugins} />
-          {gave.length > 0 && (
-            <ul className="space-y-0.5 text-xs">
-              {gave.map(([k, v]) => (
-                <li key={k}>
-                  <span className="font-mono">{k}</span>: {short(v)}
-                </li>
-              ))}
-            </ul>
+      {(toFix[step] ?? problem) && (
+        <p className="whitespace-pre-wrap text-sm text-danger">
+          {toFix[step] ?? problem}
+        </p>
+      )}
+      {running === step && since && (
+        <p className="text-sm text-fg-muted" role="status">
+          Running…
+        </p>
+      )}
+      {result && <Outcome result={result} plugins={plugins} />}
+      {ran && ran.exec.status === 'success' && (
+        <div className={`space-y-2 ${stale ? 'opacity-60' : ''}`}>
+          {stale && (
+            <p className="text-xs text-fg-muted">
+              Out of date: from before the last change.
+            </p>
           )}
+          {gaveList(ran.exec).map((g) => (
+            <div key={g.name} className="space-y-1">
+              <p className="text-xs font-medium">{gaveLine(g)}</p>
+              {g.kind !== 'value' && <GavePreview gave={g} />}
+            </div>
+          ))}
         </div>
+      )}
+      {printed && (
+        <Disclosure summary="What it printed">
+          <pre className="max-h-64 overflow-auto p-3 font-mono text-xs">
+            {printed}
+          </pre>
+        </Disclosure>
       )}
     </div>
   )

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 def test_a_workflows_files_are_listed_and_saved_as_scripts(client: TestClient) -> None:
     empty = client.get("/api/workflows/build/files").json()
-    assert empty == {"folder": "steps/build/", "files": []}
+    assert empty == {"folder": "steps/build/", "files": [], "binaries": []}
     for path, text in {
         "steps/build/tools/make.py": "print(1)\n",
         "steps/build/requirements.txt": "rich\n",
@@ -113,34 +113,3 @@ def test_sources_and_input_columns_answer_without_a_try(
         json={"content": yaml, "step": 1, "input": "rows"},
     ).json()
     assert cols == {"source": "a.rows", "rows": None, "columns": None}
-
-
-def test_a_made_up_input_is_listed_as_a_sample_input_and_can_be_removed(
-    client, ctx, make_schema, make_collection, make_record
-) -> None:
-    make_schema("doc", fields=[("title", "string")])
-    make_collection("c")
-    make_record("c", "doc", {"title": "t"})
-    ctx.commit()
-    yaml = (
-        "name: standin\nrecord_schema: doc\nsteps:\n"
-        "  - id: a\n    run: ls\n    outputs: [rows]\n"
-        "  - id: b\n    run: ls\n    inputs: {rows: a.rows}\n"
-    )
-    base = {"content": yaml, "step": 1, "input": "rows"}
-    put = client.post(
-        "/api/workflows/stand-in",
-        json={**base, "kind": "table", "text": "n,x\n1,a\n2,b\n"},
-    )
-    assert put.status_code == 200, put.text
-    groups = client.post(
-        "/api/workflows/sources", json={"content": yaml, "step": 1}
-    ).json()
-    (entry,) = next(g for g in groups if g.get("id") == "a")["entries"]
-    assert entry["stand_in"] is True and entry["preview"].startswith("2 rows")
-    client.post("/api/workflows/stand-in", json={**base, "text": None})
-    groups = client.post(
-        "/api/workflows/sources", json={"content": yaml, "step": 1}
-    ).json()
-    (entry,) = next(g for g in groups if g.get("id") == "a")["entries"]
-    assert entry["stand_in"] is False

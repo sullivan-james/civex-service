@@ -557,38 +557,47 @@ nothing) and opens the **builder**. The builder is a form:
   gives. For files matched to records, names that would give the same key are
   marked. **Write the pattern yourself** takes a regular expression.
 
-**YAML** at the top switches to the file itself, and back: the builder changes
-only what it shows, so comments and anything else in the file are kept. What
-is wrong shows beside its field (a schedule that isn't a schedule, an image
-name with a space, setup with no environment), before saving. Switching a
-workflow on or off is in its Settings tab, not the editor. A
-schema's **Automations** tab has **New workflow for these**, which starts with
-that schema chosen.
+A workflow has one page, where it is looked at, changed and tested: tabs
+**Steps**, **Runs** and **Settings**. The first line says what it runs on and
+what starts it ("Runs on Selections · when you start it, or when Contour File
+changes"). **Edit** on a card opens that step beside the pipeline (under it on
+a narrow screen), so the other steps stay in sight. **Save** and **Discard**
+appear once something has changed. **See as text** in the page's menu shows the
+file itself, and back: the builder changes only what it shows, so comments and
+anything else in the file are kept. What is wrong shows beside its field (a
+schedule that isn't a schedule, an image name with a space, setup with no
+environment), before saving. The on/off switch is beside the title and under
+Settings. A schema's **Automations** tab has **New workflow for these**, which
+starts with that schema chosen.
 
-### Try it
+A step that runs code shows what it **Gets** and **Gives** by name. **Start
+from working code** writes code that reads each thing it gets and writes each
+thing it gives, in the step's language, using only the language's own library;
+**How your code reads them** says where they are.
 
-**Try it** beside the builder runs what is on screen, saved or not, when you
-press **Try**: on the five records of its kind changed last, or on records you
-pick with **Choose records…** (up to ten). It does not run by itself; on a
-host a try takes a while. If you edit afterwards it says so and waits for
-**Try again**. Nothing is saved. For each record it says in a line what it
-would set or where it fails, and opens to the full account:
+### Testing on a sample
 
-- each record it would add, change or delete, with every changed value as
-  *now* and *after* (the first ten, then **Show all**; a very long value is cut
-  short);
-- the files it would add, replace or remove, with name, kind and size, and a
-  look at a small text file or image (never an SVG);
-- what its steps flagged (`civex warn`, `civex fail`), what each printed and
-  what it ran in, as a run's page shows them;
-- a record it left out because a file it needs is **not on the host yet**
-  (kept on a device);
-- files that matched no record, and other workflows its saves would start.
+The page tests on one record, named on screen: "Testing on *2021-02-18_0810*".
+It is the record you last used for this workflow, else the newest one that
+holds what the workflow starts on; the menu has the recent ones and
+**Choose…**. A workflow that is started with files asks for them on the same
+line and keeps them while the page is open (not on a host yet).
 
-At most 50 records, 100 values each and five file previews are returned; it
-says how many more there were. Everything it did is undone each time. A
-workflow that asks for files when it starts shows a place to give some. Each
-workflow's page has the same Try as a tab.
+**Run all** runs every step on the sample, one after the other, as they are
+on screen, saved or not; **Run** on a card runs up to that step. Nothing runs
+by itself and nothing is saved: everything a Run did is undone. While it
+runs, each card reads Waiting, Running (with a timer), then how long it took
+or the first line of why it failed. Between two cards one line says what the
+upper step gave ("table · 4 rows × 11 columns", "3 files", "Annotation: Y",
+"1 Selection added, 3 changed"); a click opens the first rows, the file names
+or the value. After an edit these are greyed and marked out of date until the
+next Run. Something a step needs fixed before anything can run is shown in red
+on its card.
+
+To run a workflow on many records, select them in the records list and pick
+it under **Run workflow on N**: it starts at once, and a bar above the list
+shows each run (Queued, Waiting for a runner, Preparing, Running, Done, Failed,
+Stopped; "37 of 120 records"), with Stop and a link to the run.
 
 From the command line, a try runs on one record:
 

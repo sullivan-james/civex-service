@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ApiError, stepProblems } from '../../api/client'
 import { recordsApi } from '../../api/records'
 import type {
   StepExecution,
@@ -48,20 +49,35 @@ interface Value {
   kind: string
   /** The fields the workflow starts on, which the sample should hold. */
   needs: string[]
+  /** The files the workflow is started with, by input name and its label. */
+  asks: { name: string; label: string }[]
+  /** The files chosen for each, kept while the page is open. */
+  files: Record<string, File[]>
+  setFiles: (name: string, files: File[]) => void
+  /** Whether Run goes to a host, which takes no files with a trial yet. */
+  onHost: boolean
   /** Each step's last result for this sample, by step id. */
   steps: Record<string, StepRan>
   /** What the last whole run would change. */
   changes: { key: string; list: TrialRecordChange[] } | null
-  /** The step being run up to, `all`, or null. */
+  /** The step being run now (`all` when every step runs in one go), or null. */
   running: string | null
+  /** The steps waiting for the one running, in order. */
+  queued: string[]
+  /** When the step running now started. */
+  since: number | null
   /** Why the last run could not happen. */
   problem: string | null
+  /** What has to be fixed in a step before anything can run, by step id. */
+  toFix: Record<string, string>
   /** When anything last ran. */
   at: number | null
   run: (
     content: string,
     scripts: Record<string, string>,
     step?: string,
+    /** For a run of every step: their ids, in order. */
+    order?: string[],
   ) => Promise<TrialMany | null>
 }
 
@@ -73,10 +89,17 @@ const Ctx = createContext<Value>({
   schema: '',
   kind: 'record',
   needs: [],
+  asks: [],
+  files: {},
+  setFiles: () => {},
+  onHost: false,
   steps: {},
   changes: null,
   running: null,
+  queued: [],
+  since: null,
   problem: null,
+  toFix: {},
   at: null,
   run: async () => null,
 })
@@ -135,8 +158,11 @@ export function SampleProvider({
   schema = '',
   kind = 'record',
   needs = [],
+  asks = [],
   children,
 }: {
+  /** The files inputs the workflow asks for when it is started. */
+  asks?: { name: string; label: string }[]
   /** The workflow's file name: the sample is remembered under it. */
   stem?: string
   schema?: string
@@ -154,9 +180,20 @@ export function SampleProvider({
   const [steps, setSteps] = useState<Record<string, StepRan>>({})
   const [changes, setChanges] = useState<Value['changes']>(null)
   const [running, setRunning] = useState<string | null>(null)
+  const [queued, setQueued] = useState<string[]>([])
+  const [since, setSince] = useState<number | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const [toFix, setToFix] = useState<Record<string, string>>({})
   const [at, setAt] = useState<number | null>(null)
-  const { mutateAsync } = useStepTrial(triesOnHost(useFeatures()))
+  const onHost = triesOnHost(useFeatures())
+  const { mutateAsync } = useStepTrial(onHost)
+  const [files, setAllFiles] = useState<Record<string, File[]>>({})
+  const setFiles = useCallback(
+    (name: string, list: File[]) =>
+      setAllFiles((prev) => ({ ...prev, [name]: list })),
+    [],
+  )
+  const asksKey = JSON.stringify(asks)
   const qc = useQueryClient()
   const id = kept.id ?? newest.data?.id ?? null
 
@@ -183,51 +220,91 @@ export function SampleProvider({
       setSteps({})
       setChanges(null)
       setProblem(null)
+      setToFix({})
       setAt(null)
     },
     [stem],
   )
 
   const run = useCallback<Value['run']>(
-    async (content, scripts, step) => {
+    async (content, scripts, step, order) => {
       if (!id) return null
-      setRunning(step ?? 'all')
+      setToFix({})
+      const asked = JSON.parse(asksKey) as { name: string; label: string }[]
+      if (asked.some((a) => !files[a.name]?.length)) {
+        setProblem(
+          onHost
+            ? 'This workflow is started with files, which can’t be given to a test here yet.'
+            : 'Add the files this workflow is started with.',
+        )
+        return null
+      }
       setProblem(null)
       const key = runKey(content, scripts)
+      // Run all goes step by step (each uses what the ones before it gave),
+      // so every card shows its own start and end as it happens.
+      const todo = step ? [step] : order?.length ? order : [undefined]
+      let last: TrialMany | null = null
       try {
-        const data = await mutateAsync({
-          content,
-          scripts,
-          step,
-          recordIds: [id],
-        })
-        const one = data.trials[0]
-        const now = Date.now()
-        setAt(now)
-        if (one?.problem) setProblem(one.problem)
-        const result = one?.result
-        if (result) {
-          setSteps((prev) => ({
-            ...prev,
-            ...Object.fromEntries(
-              result.steps.map((s) => [s.step_id, { exec: s, key, at: now }]),
-            ),
-          }))
-          if (!step) setChanges({ key, list: result.changes })
-          if (!result.ok && !result.steps.some((s) => s.status === 'failed'))
-            setProblem(result.error?.message ?? 'It stopped.')
+        for (let n = 0; n < todo.length; n++) {
+          const now = todo[n]
+          setRunning(now ?? 'all')
+          setQueued(todo.slice(n + 1).filter((x): x is string => !!x))
+          setSince(Date.now())
+          const data = await mutateAsync({
+            content,
+            scripts,
+            step: now,
+            recordIds: [id],
+            files,
+          })
+          last = data
+          const one = data.trials[0]
+          const at = Date.now()
+          setAt(at)
+          const result = one?.result
+          if (result) {
+            setSteps((prev) => ({
+              ...prev,
+              ...Object.fromEntries(
+                result.steps.map((x) => [x.step_id, { exec: x, key, at }]),
+              ),
+            }))
+            if (n === todo.length - 1 && !step)
+              setChanges({ key, list: result.changes })
+          }
+          void qc.invalidateQueries({ queryKey: ['workflow-sources'] })
+          void qc.invalidateQueries({ queryKey: ['workflow-input-columns'] })
+          if (one?.problem) {
+            setProblem(one.problem)
+            break
+          }
+          if (result && !result.ok) {
+            if (!result.steps.some((x) => x.status === 'failed'))
+              setProblem(result.error?.message ?? 'It stopped.')
+            break
+          }
         }
-        void qc.invalidateQueries({ queryKey: ['workflow-sources'] })
-        void qc.invalidateQueries({ queryKey: ['workflow-input-columns'] })
-        return data
+        return last
       } catch (e) {
-        setProblem(e instanceof Error ? e.message : 'It could not run.')
+        const fix = e instanceof ApiError ? stepProblems(e.detail) : {}
+        const n = Object.keys(fix).length
+        setToFix(fix)
+        setProblem(
+          n > 0
+            ? `Can’t run: ${n} step${n === 1 ? ' needs' : 's need'} fixing`
+            : e instanceof Error
+              ? e.message
+              : 'It could not run.',
+        )
         return null
       } finally {
         setRunning(null)
+        setQueued([])
+        setSince(null)
       }
     },
-    [id, mutateAsync, qc],
+    [id, mutateAsync, qc, files, asksKey, onHost],
   )
 
   const needsKey = needs.join(',')
@@ -240,10 +317,17 @@ export function SampleProvider({
       schema,
       kind,
       needs: needsKey ? needsKey.split(',') : [],
+      asks: JSON.parse(asksKey) as { name: string; label: string }[],
+      files,
+      setFiles,
+      onHost,
       steps,
       changes,
       running,
+      queued,
+      since,
       problem,
+      toFix,
       at,
       run,
     }),
@@ -254,10 +338,17 @@ export function SampleProvider({
       schema,
       kind,
       needsKey,
+      asksKey,
+      files,
+      setFiles,
+      onHost,
       steps,
       changes,
       running,
+      queued,
+      since,
       problem,
+      toFix,
       at,
       run,
     ],
@@ -280,8 +371,11 @@ export function SampleBar({
   content,
   scripts,
   canRun = true,
+  stepIds,
   labelOf = (f) => f,
 }: {
+  /** The steps, in order: Run all runs them one after the other. */
+  stepIds?: string[]
   /** The workflow's own path; "Choose…" opens `<base>/sample`. */
   base: string
   /** Given on the pipeline: Run all runs every step as it is on screen. */
@@ -326,6 +420,34 @@ export function SampleBar({
             </Button>
           )}
         />
+        {!s.onHost &&
+          s.asks.map((a) => {
+            const n = s.files[a.name]?.length ?? 0
+            return (
+              <label
+                key={a.name}
+                className="inline-flex cursor-pointer items-center gap-1 rounded border border-border px-2 py-0.5 text-xs hover:bg-canvas-subtle"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  s.setFiles(a.name, [...e.dataTransfer.files])
+                }}
+              >
+                <input
+                  type="file"
+                  multiple
+                  className="sr-only"
+                  aria-label={`Files for ${a.label}`}
+                  onChange={(e) =>
+                    s.setFiles(a.name, [...(e.target.files ?? [])])
+                  }
+                />
+                {n > 0
+                  ? `with ${n} file${n === 1 ? '' : 's'} · ${a.label}`
+                  : `Add files · ${a.label}`}
+              </label>
+            )
+          })}
         {content !== undefined && (
           <span className="ml-auto flex items-center gap-2">
             {s.at && !s.running && (
@@ -335,10 +457,12 @@ export function SampleBar({
               size="sm"
               variant="primary"
               disabled={!s.id || !canRun || s.running !== null}
-              onClick={() => void s.run(content, scripts ?? {})}
+              onClick={() =>
+                void s.run(content, scripts ?? {}, undefined, stepIds)
+              }
             >
               <Play size={14} aria-hidden />
-              {s.running === 'all' ? 'Running…' : 'Run all'}
+              {s.running !== null ? 'Running…' : 'Run all'}
             </Button>
           </span>
         )}

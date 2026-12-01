@@ -32,24 +32,12 @@ export function RunStepWiring({
   const set = (outputs: string[]) =>
     onChange({ ...step, run: { ...run, outputs } })
   return (
-    <section aria-label="Results" className="space-y-2">
-      <h3 className="text-xs font-semibold uppercase text-fg-subtle">
-        Results
-      </h3>
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span>Save results in</span>
-        <code className="text-xs">$CIVEX_OUT</code>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => void navigator.clipboard?.writeText('$CIVEX_OUT')}
-        >
-          Copy
-        </Button>
-      </div>
+    <section aria-label="Gives" className="space-y-2">
+      <h3 className="text-xs font-semibold uppercase text-fg-subtle">Gives</h3>
       {run.outputs.length === 0 ? (
         <p className="text-sm text-fg-muted">
-          Run this step to see its results
+          Whatever the code writes as a result is kept by name. Run the step to
+          see it here.
         </p>
       ) : (
         run.outputs.map((name, i) => (
@@ -65,15 +53,8 @@ export function RunStepWiring({
             />
             <code className="min-w-0 flex-1 truncate text-xs text-fg-muted">
               {mine?.entries.find((e) => e.name === name)?.preview ??
-                `$CIVEX_OUT/${name}`}
+                'not run yet'}
             </code>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => insertRef.current?.(`"$CIVEX_OUT/${name}"`)}
-            >
-              Insert
-            </Button>
             <Button
               size="sm"
               variant="ghost"

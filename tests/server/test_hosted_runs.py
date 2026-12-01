@@ -457,3 +457,27 @@ def test_trying_in_this_process_is_refused_where_the_host_runs_workflows(
         ).status_code
         == 501
     )
+
+
+def test_where_a_live_run_stands_and_whose_it_is_pass_through(setup) -> None:
+    """`stage`, `mine`, `failed` and the chunk counts are the host's to give; a
+    stage civex does not know is left out."""
+    c, host, _ = setup
+    got = c.get("/api/runs").json()[0]
+    assert got["stage"] is None and got["mine"] is None and got["failed"] is None
+    base = host._run()
+    host.list_runs = lambda workflow, limit: [  # type: ignore[method-assign]
+        dataclasses.replace(
+            base,
+            stage="preparing",
+            mine=True,
+            failed=2,
+            chunks_done=1,
+            chunks_total=5,
+        ),
+        dataclasses.replace(base, id="r2", stage="warming up", mine=False),
+    ]
+    one, two = c.get("/api/runs").json()
+    assert (one["stage"], one["mine"], one["failed"]) == ("preparing", True, 2)
+    assert (one["chunks_done"], one["chunks_total"]) == (1, 5)
+    assert two["stage"] is None and two["mine"] is False

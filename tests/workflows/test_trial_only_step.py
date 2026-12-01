@@ -189,23 +189,6 @@ def test_what_a_step_could_refer_to_and_the_columns_of_a_kept_table(world) -> No
     assert sources.preview_of(table) == "4 rows · columns n, x"
 
 
-def test_a_made_up_input_stands_in_for_a_step_that_was_never_run(world) -> None:
-    from civex.workflows import trial_cache
-
-    ctx, rec, ran = world
-    wf = parse_workflow(_WF)
-    key = ("w", str(rec.id))
-    trial_cache.set_stand_in(key, "a.out", "made up")
-    try:
-        result = try_workflow(ctx, wf, str(rec.id), only_step="b")
-        assert result.ok and ran == ["b"]  # `a` never ran: its output was made up
-        fps = trial_cache.fingerprints(wf, rec, {})
-        states = trial_cache.status(key, wf, fps)
-        assert states["a"]["state"] == "new" and states["b"]["state"] == "ran"
-    finally:
-        trial_cache.set_stand_in(key, "a.out", None)
-
-
 def test_a_step_is_out_of_date_when_something_before_it_changed(world) -> None:
     from civex.workflows import trial_cache
 
@@ -223,8 +206,8 @@ def test_a_step_is_out_of_date_when_something_before_it_changed(world) -> None:
 
 
 def test_a_workflow_is_built_up_step_by_step_on_one_sample(world) -> None:
-    """Step 2 first, on a pasted table; then step 3 from step 2's kept result;
-    each run touches only the step asked for."""
+    """Step 2 runs step 1 first (nothing is kept for it yet); then step 3 from
+    step 2's kept result: each later run touches only the step asked for."""
     from civex.workflows import trial_cache
 
     ctx, rec, ran = world
@@ -244,22 +227,19 @@ steps:
 """
     wf = parse_workflow(yaml)
     key = ("notebook", str(rec.id))
-    trial_cache.set_stand_in(key, "read.out", "n\n1\n2\n")  # step 1 not written yet
-    try:
+    if True:
         assert try_workflow(ctx, wf, str(rec.id), only_step="clean").ok
-        assert ran == ["clean"]
+        assert ran == ["read", "clean"]
         ran.clear()
         assert try_workflow(ctx, wf, str(rec.id), only_step="save").ok
         assert ran == ["save"]  # clean's result was kept: nothing before it reruns
         fps = trial_cache.fingerprints(wf, rec, {})
         states = trial_cache.status(key, wf, fps)
         assert [states[s]["state"] for s in ("read", "clean", "save")] == [
-            "new",
+            "ran",
             "ran",
             "ran",
         ]
-    finally:
-        trial_cache.set_stand_in(key, "read.out", None)
 
 
 def test_a_shared_folder_keeps_a_try_for_another_process(world, tmp_path) -> None:
@@ -277,8 +257,13 @@ def test_a_shared_folder_keeps_a_try_for_another_process(world, tmp_path) -> Non
     ran.clear()
     result = try_workflow(ctx, wf, str(rec.id), only_step="b")
     assert result.ok and ran == ["b"]  # `a` came from the folder
-    assert trial_cache.seed(("w", str(rec.id)), wf, ["x", "y"], "b", shared) == {}  # other fingerprints: not served
+    assert (
+        trial_cache.seed(("w", str(rec.id)), wf, ["x", "y"], "b", shared) == {}
+    )  # other fingerprints: not served
     for n in range(trial_cache.MAX_ENTRIES + 3):  # bounded: the oldest entries go
         trial_cache.remember(("w", f"r{n}"), ["x"], wf, [], keep=False, store=shared)
         trial_cache._save(shared, ("w", f"r{n}"), {"a": ("x", {})}, set())
-    assert len([d for d in shared.iterdir() if (d / "data.json").is_file()]) <= trial_cache.MAX_ENTRIES
+    assert (
+        len([d for d in shared.iterdir() if (d / "data.json").is_file()])
+        <= trial_cache.MAX_ENTRIES
+    )

@@ -41,7 +41,6 @@ from civex.server.deps import (
     requires_any,
 )
 from civex.server.models import (
-    StandInRequest,
     SourcesRequest,
     FilePreviewRequest,
     FilePreviewRow,
@@ -437,7 +436,6 @@ def _sample(ctx: AppContext, body: SourcesRequest):
         kept = trial_cache.seed((wf.name, str(record.id)), wf, fps)
         info = {
             "status": trial_cache.status((wf.name, str(record.id)), wf, fps),
-            "stand_ins": trial_cache.stand_ins((wf.name, str(record.id))),
         }
     return wf, record, kept, info
 
@@ -480,52 +478,7 @@ def step_sources(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
         want=body.want,
         children=children,
         status=info.get("status"),
-        stand_ins=info.get("stand_ins"),
     )
-
-
-@router.post("/stand-in", dependencies=[reads_whole_project(), edits_workflows()])
-def set_stand_in(body: StandInRequest, ctx: AppContext = Depends(get_ctx)):
-    """Use a table (pasted CSV) or a value in place of an input of step `step`
-    for this sample's step runs, until it is removed (`text` null). Kept with the
-    trial cache, never with the workflow."""
-    import csv
-    import io
-
-    from civex.workflows import trial_cache
-
-    wf, record, _, _ = _sample(ctx, body)
-    if record is None or not 0 <= body.step < len(wf.steps):
-        raise HTTPException(422, detail="Choose a sample record and a step first.")
-    ref = wf.steps[body.step].inputs.get(body.input, "")
-    src = ref.partition(".")[0]
-    if not ref or src.startswith("__"):
-        raise HTTPException(
-            422, detail="Only what an earlier step gives can be made up."
-        )
-    value: Any = None
-    if body.text is not None:
-        if body.kind == "table":
-            rows = list(csv.reader(io.StringIO(body.text.strip())))[:5001]
-            if not rows:
-                raise HTTPException(422, detail="That table has no rows.")
-            heads = rows[0]
-            value = {
-                "encoding": "inline",
-                "columns": heads,
-                "dtypes": {h: "string" for h in heads},
-                "data": {
-                    h: [r[i] if i < len(r) else "" for r in rows[1:]]
-                    for i, h in enumerate(heads)
-                },
-            }
-        else:
-            value = body.text
-    try:
-        trial_cache.set_stand_in((wf.name, str(record.id)), ref, value)
-    except ValueError as e:
-        raise HTTPException(422, detail=str(e))
-    return {"ref": ref, "set": value is not None}
 
 
 @router.post("/input-columns", dependencies=[reads_whole_project(), edits_workflows()])
@@ -808,6 +761,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                 "record_ids": [str(v) for v in form.getlist("record_ids") if v],
                 "sample": int(str(form.get("sample") or 5)),
                 "scripts": json.loads(str(form.get("scripts") or "{}")),
+                "only_step": str(form.get("only_step") or "") or None,
             }
         else:
             raw = await request.json()

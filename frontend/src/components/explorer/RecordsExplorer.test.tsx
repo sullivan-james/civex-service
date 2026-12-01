@@ -833,7 +833,7 @@ describe('RecordsExplorer', () => {
     })
     const where = () => screen.getByTestId('where').textContent
 
-    it('offers only the workflows that fit these records and need nothing per run, and opens the Run on… page with the ticked records', async () => {
+    it('offers only the workflows that fit these records and need nothing per run, and starts it on the ticked records at once', async () => {
       const user = userEvent.setup()
       renderExplorer({}, '/collections/hb?schema=selection&within=r1')
       await screen.findByText('a.txt')
@@ -857,10 +857,19 @@ describe('RecordsExplorer', () => {
 
       await user.click(screen.getByRole('menuitem', { name: 'contour-stats' }))
 
-      const state = JSON.parse(where() ?? '{}')
-      expect(state.path).toBe('/workflows/contour-stats/run')
-      expect(state.count).toBe(2)
-      expect([...state.selection.ids].sort()).toEqual(['s1', 's2'])
+      // No page in between: the run is asked for, and the list stays.
+      await waitFor(() =>
+        expect(
+          calls.some((c) => c.path === '/api/workflows/contour-stats/run-many'),
+        ).toBe(true),
+      )
+      const sent = calls.find(
+        (c) => c.path === '/api/workflows/contour-stats/run-many',
+      )!
+      expect(
+        [...(sent.body as { record_ids: string[] }).record_ids].sort(),
+      ).toEqual(['s1', 's2'])
+      expect(JSON.parse(where() ?? '{}').path).toBe('/collections/hb')
     })
 
     it("with every matching record selected, hands over the list's query and the full count", async () => {
@@ -885,17 +894,22 @@ describe('RecordsExplorer', () => {
         screen.getByRole('button', { name: 'Run workflow on 3,412' }),
       )
       await user.click(
-        await screen.findByRole('menuitem', { name: 'contour-stats' }),
+        await screen.findByRole('menuitem', {
+          name: /contour-stats.*Runs on 3,412 records/,
+        }),
       )
 
-      const state = JSON.parse(where() ?? '{}')
-      expect(state.count).toBe(3412)
-      expect(state.selection.collection).toBe('hb')
-      expect(state.selection.query).toMatchObject({
-        schema: 'selection',
-        within: 'r1',
-        search: 'a',
-      })
+      await waitFor(() =>
+        expect(
+          calls.some((c) => c.path === '/api/workflows/contour-stats/run-many'),
+        ).toBe(true),
+      )
+      const sent = calls.find(
+        (c) => c.path === '/api/workflows/contour-stats/run-many',
+      )!
+      expect(sent.body).toMatchObject({ schema_name: 'selection' })
+      // From 500 records on, the menu says how many it runs on.
+      expect(sent.body).not.toHaveProperty('record_ids')
     })
   })
 

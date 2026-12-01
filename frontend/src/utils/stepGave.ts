@@ -52,7 +52,7 @@ const isFiles = (v: unknown): v is { name: string }[] =>
   )
 
 /** How many rows of a table are kept for the preview. */
-export const PREVIEW_ROWS = 5
+export const PREVIEW_ROWS = 50
 
 /** What a step gave on the sample, one entry per named result. */
 export function gaveOf(exec: StepExecution | undefined): Gave[] {
@@ -108,7 +108,7 @@ export function gaveLine(g: Gave): string {
   if (g.kind === 'table')
     return g.total === null
       ? `${g.name} · a table`
-      : `${g.name} · ${n(g.total, 'row')} × ${n(g.columns.length, 'column')}`
+      : `${g.name} · ${n(g.total, 'row')} × ${n(g.columns.length, 'col')}`
   if (g.kind === 'files')
     return g.files.length === 1 ? cut(g.files[0]) : n(g.files.length, 'file')
   return `${g.name}: ${cut(g.text)}`
