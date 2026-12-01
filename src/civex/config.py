@@ -20,7 +20,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Mapping, Protocol
 
-from civex.domain.exceptions import ConfigError
+from civex.domain.exceptions import ConfigError, ValidationError
+from civex.domain.file_types import normalise_rule
 
 
 @dataclass
@@ -72,6 +73,15 @@ def _hours(value: object) -> int:
         return max(0, int(value))  # type: ignore[call-overload]
     except (TypeError, ValueError):
         return 24
+
+
+def _stores_files(value: object) -> str:
+    """The kinds of file an authority stores; a rule that can't be read
+    stores everything (as before it was set), never nothing."""
+    try:
+        return normalise_rule(str(value)) if value else ""
+    except ValidationError:
+        return ""
 
 
 @dataclass
@@ -151,6 +161,13 @@ class SyncConfig:
     # folder too, which are code that a person who installs them runs. Only devices allowed to publish may (`civex sync
     # device allow-publish`); downloading needs only being a device.
     library: str = "workflows"
+    # Serving: "Files this repo stores", the kinds of file this authority
+    # keeps (`civex.domain.file_types`): extensions and media types as a file
+    # field's "File types accepted" writes them (".raw,image/*"); empty keeps
+    # every file. Devices learn it when they sync and keep the bytes of other
+    # kinds to themselves (their records still sync). It applies to uploads
+    # from then on: nothing already stored is removed.
+    stores_files: str = ""
 
 
 DOWNLOAD_MODES = ("all", "opened")
@@ -632,6 +649,7 @@ def parse_config(data: dict, root: Path) -> Config:
             if sync_data.get("library") in LIBRARY_MODES
             else "workflows"
         ),
+        stores_files=_stores_files(sync_data.get("stores_files")),
     )
 
     return Config(
@@ -809,6 +827,7 @@ def render_config(config: Config) -> str:
         or sync.arriving_hours != 24
         or sync.download_files != "all"
         or sync.library != "workflows"
+        or sync.stores_files
     ):
         lines.append("\n[sync]\n")
         if sync.remote:
@@ -825,6 +844,8 @@ def render_config(config: Config) -> str:
             lines.append(f"download_files = {_tv(sync.download_files)}\n")
         if sync.library != "workflows":
             lines.append(f"library = {_tv(sync.library)}\n")
+        if sync.stores_files:
+            lines.append(f"stores_files = {_tv(sync.stores_files)}\n")
     if sync.collection_files:
         lines.append("\n[sync.collection_files]\n")
         for cid, mode in sorted(sync.collection_files.items()):

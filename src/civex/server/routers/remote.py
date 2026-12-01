@@ -217,6 +217,15 @@ class FilesWaitingResponse(BaseModel):
     offline: list[OfflineDriveFiles] = Field(
         description="Files only on drives that can't be read right now."
     )
+    staying: int = Field(
+        default=0,
+        description="Files that stay on this computer because the server doesn't "
+        "store files of their kind (their records sync).",
+    )
+    staying_kinds: list[str] = Field(
+        default_factory=list,
+        description="Those kinds, by extension (`.raw`; empty: no extension).",
+    )
 
 
 class SyncResultResponse(BaseModel):
@@ -476,6 +485,8 @@ def _status(ctx: AppContext) -> RemoteStatusResponse:
                     OfflineDriveFiles(volume=v, files=n, reason=r)
                     for v, n, r in w.offline
                 ],
+                staying=w.staying,
+                staying_kinds=w.staying_kinds,
             )
             if (w := s.files_waiting)
             else None
@@ -861,6 +872,12 @@ class AuthorityResponse(BaseModel):
         description="What devices allowed to publish may share through this "
         "server's library: off, workflows, or all (a workflow's own files too, which are code).",
     )
+    stores_files: str = Field(
+        default="",
+        description="Files this repo stores: the kinds of file it keeps, written "
+        "as a file field's accepted types are (`.raw,image/*`); empty: every file. "
+        "Devices keep files of other kinds to themselves.",
+    )
 
 
 class AuthorityUpdateRequest(BaseModel):
@@ -869,6 +886,11 @@ class AuthorityUpdateRequest(BaseModel):
     )
     library: str | None = Field(
         default=None, description="off, workflows or all: what the library takes."
+    )
+    stores_files: str | None = Field(
+        default=None,
+        description="The kinds of file this repo stores from now on (`.raw,image/*`; "
+        "empty: every file). Nothing already stored is removed.",
     )
 
 
@@ -921,6 +943,7 @@ def _authority(ctx: AppContext) -> AuthorityResponse:
             for r in keys_svc.pending_logins()
         ],
         library=ctx.sync_svc.library_mode,
+        stores_files=ctx.sync_svc.file_rule().accept,
     )
 
 
@@ -946,6 +969,8 @@ def update_authority(body: AuthorityUpdateRequest, ctx: AppContext = Depends(get
     try:
         if body.library is not None:
             ctx.sync_svc.set_library(body.library)
+        if body.stores_files is not None:
+            ctx.sync_svc.set_stores_files(body.stores_files)
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
     if body.serving is not None:

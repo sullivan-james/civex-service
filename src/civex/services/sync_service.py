@@ -47,6 +47,7 @@ from civex.domain.audit_diff import (
     entry_snapshots,
 )
 from civex.domain.rates import RateWindow
+from civex.domain.file_types import FileTypeRule, normalise_rule
 from civex.domain.exceptions import (
     NotFoundError,
     CivexError,
@@ -84,6 +85,8 @@ from civex.domain.sync import (
     REJECTED,
     SENDING,
     Hello,
+    FILE_NOT_STORED,
+    NotStored,
     SyncConflictDTO,
     SyncEntry,
     SyncError,
@@ -387,6 +390,11 @@ class FilesWaiting:
 
     ready: int = 0
     offline: list[tuple[str, int, str]] = field(default_factory=list)
+    # Files held here that stay on this computer because the authority doesn't
+    # store their kind ("Files this repo stores"), and those kinds (`kind_of`):
+    # never sent, never owed.
+    staying: int = 0
+    staying_kinds: list[str] = field(default_factory=list)
 
 
 _F = TypeVar("_F", bound=Callable[..., Any])
@@ -599,8 +607,11 @@ class SyncService:
         status: dict[str, Any] = {}
         offline: dict[str, int] = {}
         copies = self._repo.unconfirmed_copies(limit)
-        kept = self._repo.kept_on_devices(copies)
+        kept = self._repo.kept_on_devices(copies, self.file_rule())
         copies = {sha: v for sha, v in copies.items() if sha not in kept}
+        kinds = {k for k in kept.values() if k is not None}
+        waiting.staying = sum(1 for k in kept.values() if k is not None)
+        waiting.staying_kinds = sorted(kinds)
         for volumes in copies.values():
             if not volumes:
                 continue
@@ -646,7 +657,11 @@ class SyncService:
                 if self._files.size_of(s) is None
             )
         # Kept on devices on purpose (the field doesn't upload): not missing.
-        left_out = self._repo.kept_on_devices(candidates) if candidates else set()
+        left_out = (
+            self._repo.kept_on_devices(candidates, self.file_rule())
+            if candidates
+            else {}
+        )
         candidates = [s for s in candidates if s not in left_out]
         report = MissingFilesReport()
         if candidates and self.configured and self.fetches_files:
@@ -1127,6 +1142,9 @@ class SyncService:
                 FOLLOWED,
             )
             self._commit()
+        # Before anything is sent: files of kinds it doesn't store stay here.
+        self._learn_rule(hello)
+        self._commit()
         self._config.sync.remote = url
         if mode == "joined":
             # A new copy fetches files when they are opened (it was `all`:
@@ -1203,6 +1221,26 @@ class SyncService:
     @property
     def library_mode(self) -> str:
         return self._config.sync.library
+
+    def file_rule(self) -> FileTypeRule:
+        """The kinds of file the authority stores ("Files this repo stores"):
+        what the authority this project follows last said (every file before
+        it has said), else this project's own rule."""
+        if self.configured and not self._config.sync.serve:
+            return FileTypeRule(self._repo.stores_files())
+        return FileTypeRule(self._config.sync.stores_files)
+
+    def set_stores_files(self, accept: str) -> None:
+        """Which kinds of file this authority stores, from now on: extensions
+        and media types as a file field's accepted types are written; empty
+        stores every file. Nothing already stored is removed."""
+        self._config.sync.stores_files = normalise_rule(accept)
+        self._config_store.save(self._config)
+
+    def _learn_rule(self, hello: Hello) -> None:
+        """Keep what the authority said it stores, so files of other kinds are
+        never sent from here (an authority that doesn't say stores all)."""
+        self._repo.set_stores_files(hello.stores_files or "")
 
     def set_library(self, mode: str) -> None:
         """What devices may publish to this authority's library: nothing,
@@ -1410,6 +1448,7 @@ class SyncService:
             raise SyncError(
                 "The server holds a different project from this one", retryable=False
             )
+        self._learn_rule(hello)
         if meta.cursor == JOINING:
             raise SyncError(
                 "Copying the project from the server did not finish. Connect again "
@@ -2533,6 +2572,22 @@ class SyncService:
                 trim()
             say(force=True)
 
+        def stays(sha: str, why: str) -> None:
+            """The authority doesn't store files of this kind: the file stays
+            here, neither sent nor owed, and leaves the totals."""
+            nonlocal total_files, total_bytes, inflight
+            size = sizes.pop(sha, None)
+            log.debug("file %s stays here: %s", sha[:12], why)
+            total_files = max(done + unread, total_files - 1)
+            total_bytes = max(settled_bytes, total_bytes - (size or 0))
+            with bytes_lock:
+                inflight = max(0, inflight - (size or 0))
+            entry = tracked.get(sha)
+            if entry is not None:
+                entry[1] = True
+                trim()
+            say(force=True)
+
         # Small files go through `add`: opened here (the store's session is not
         # for other threads), sent by the pool where the transport allows it
         # (many to a request where it takes packs), and confirmed and committed
@@ -2572,6 +2627,11 @@ class SyncService:
                 return {sha: None}
             except UploadStopped:
                 return {}  # left for the next pass; the parts sent are kept
+            except SyncError as e:
+                if e.code != FILE_NOT_STORED:
+                    failed.set()
+                    raise
+                return {sha: NotStored(str(e))}
             except VolumeUnavailableError as e:
                 return {sha: _Local(str(e))}
             except FileNotFoundError:
@@ -2605,6 +2665,8 @@ class SyncService:
                 said_ = answer[sha]
                 if said_ is None:
                     arrived.append(sha)
+                elif isinstance(said_, NotStored):
+                    stays(sha, said_)
                 elif isinstance(said_, _Local):
                     settle(sha, str(said_))
                 else:
@@ -2765,6 +2827,11 @@ class SyncService:
             else:
                 try:
                     transport.upload_file(sha, _Counting(f, went), size)
+                except SyncError as e:
+                    if e.code != FILE_NOT_STORED:
+                        raise
+                    stays(sha, str(e))
+                    return
                 finally:
                     f.close()
                     inflight = 0  # counted as settled when it is confirmed
@@ -2784,9 +2851,9 @@ class SyncService:
             last = ""
             while raw:
                 last = raw[-1]
-                kept = self._repo.kept_on_devices(raw)
+                kept = self._repo.kept_on_devices(raw, rule)
                 if kept and progress:
-                    owed_up = self._repo.unconfirmed_of(kept)
+                    owed_up = self._repo.unconfirmed_of(set(kept))
                     total_files -= len(owed_up)
                     total_bytes -= sum(
                         max((v for _, v in rows), default=0)
@@ -2802,6 +2869,7 @@ class SyncService:
                 )
             return [], last
 
+        rule = self.file_rule()
         page, scanned = sendable(page)
         say(force=True)
         try:
@@ -2880,7 +2948,10 @@ class SyncService:
                         self._commit()  # each file's arrival is kept, whatever follows
                         report.sent += 1
                         log.debug("sent file %s", sha[:12])
-                    settle(sha, why)
+                    if isinstance(why, NotStored):
+                        stays(sha, why)
+                    else:
+                        settle(sha, why)
                 # No pause here: the next slice is asked about while this one's
                 # packs and big files are still on their way.
                 page, scanned = sendable(
@@ -2915,8 +2986,9 @@ class SyncService:
         size: int | None = None,
     ) -> str | None:
         """Upload one file: None once it is sent, else why no copy here could
-        be read (a failure of the upload itself raises). `size` is the size
-        already looked up, if it was."""
+        be read, or `NotStored` when the authority doesn't store its kind (any
+        other failure of the upload itself raises). `size` is the size already
+        looked up, if it was."""
         try:
             if size is None:
                 size = self._files.size_of(sha)
@@ -2928,6 +3000,10 @@ class SyncService:
             return str(e)
         except FileNotFoundError:
             return "its copy here couldn't be read"
+        except SyncError as e:
+            if e.code != FILE_NOT_STORED:
+                raise
+            return NotStored(str(e))
         return None
 
     def _note(
@@ -3504,8 +3580,11 @@ class SyncService:
         changed)."""
         lacked = self._repo.lacked_files()
         kept: set[str] = set()
+        rule = self.file_rule()
         for at in range(0, len(lacked), 500):
-            kept |= self._repo.kept_on_devices(s for s, _ in lacked[at : at + 500])
+            kept.update(
+                self._repo.kept_on_devices((s for s, _ in lacked[at : at + 500]), rule)
+            )
         return kept, [(s, t) for s, t in lacked if s not in kept]
 
     def files_missing(self) -> int:

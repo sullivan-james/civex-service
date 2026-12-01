@@ -92,6 +92,16 @@ export function serverFilesTasks(
     })
   }
 
+  const staying = waiting?.staying ?? 0
+  if (staying > 0)
+    tasks.push({
+      id: 'server-files-staying',
+      tone: 'info',
+      icon: Upload,
+      title: `${plural(staying, 'file')} ${staying === 1 ? 'stays' : 'stay'} on this computer`,
+      detail: `${notTaken(waiting?.staying_kinds ?? [])}.`,
+    })
+
   const arriving = copying ? 0 : (data.files_arriving ?? 0)
   if (arriving > 0)
     tasks.push({
@@ -156,4 +166,18 @@ export function whyWaiting(w: FilesWaiting): string {
 
 function plural(n: number, what: string): string {
   return `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`
+}
+
+/** Why files stay on this computer, as the server says it: "This repo
+ * doesn't take .raw files". */
+export function notTaken(kinds: string[]): string {
+  const words = [...new Set(kinds)].sort().map((k) => k || 'extensionless')
+  if (words.length === 0) return 'This repo doesn’t take files of that kind'
+  if (words.length === 1)
+    return words[0] === 'extensionless'
+      ? 'This repo doesn’t take files without an extension'
+      : `This repo doesn’t take ${words[0]} files`
+  if (words.length > 3)
+    return `This repo doesn’t take ${words.slice(0, 3).join(', ')} or ${words.length - 3} more kinds of file`
+  return `This repo doesn’t take ${words.slice(0, -1).join(', ')} or ${words[words.length - 1]} files`
 }

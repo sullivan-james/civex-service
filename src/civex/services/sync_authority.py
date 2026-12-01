@@ -35,6 +35,7 @@ from civex.domain.audit_diff import (
     identity,
 )
 from civex.domain.exceptions import ValidationError
+from civex.domain.file_types import FileTypeRule, not_taken
 from civex.domain.file_refs import collect_sha256_refs
 from civex.domain.permissions import FILE_UNAVAILABLE, file_changes
 from civex.domain.merge import LIFECYCLE_KEYS, DERIVED_KEYS, merge
@@ -131,8 +132,12 @@ class SyncAuthorityService:
         sees: Callable[[Any], bool] | None = None,
         scope: Callable[[], ReadScope] | None = None,
         uses: Callable[[list[str]], dict[str, tuple[bool, bool]]] | None = None,
+        stores: Callable[[], FileTypeRule] | None = None,
     ) -> None:
         self._repo = repo
+        # "Files this repo stores": which kinds of file it keeps (read when
+        # asked, so a change applies at once).
+        self._stores = stores or FileTypeRule
         # Whether the device may see a collection, None when it may see all.
         self._sees = sees
         # Whether a file may be given to this device, None when it may have
@@ -234,7 +239,23 @@ class SyncAuthorityService:
             capabilities=list(self._capabilities),
             protocol_retiring=PROTOCOL_RETIRING,
             readable=readable,
+            stores_files=self._stores().accept,
         )
+
+    def refuses_file(self, sha256: str) -> str | None:
+        """Why this authority won't take a file's bytes, or None: a rule of
+        the kinds it stores is set and every live record citing the file names
+        it as a kind the rule leaves out. A file no record cites yet is taken
+        (its kind can't be told from its bytes)."""
+        rule = self._stores()
+        if rule.everything:
+            return None
+        with self._unscoped():
+            kept = self._repo.kept_on_devices([sha256], rule)
+        kind = kept.get(sha256)
+        if kind is None:  # taken, or kept by its field (not this rule's to refuse)
+            return None
+        return f"Not stored: {not_taken([kind])}"
 
     def snapshot(
         self,
