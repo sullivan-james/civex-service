@@ -8,6 +8,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **One page for a workflow.** `/workflows/{name}` is the pipeline you look at and the one you
+  change: tabs Steps · Runs · Settings, with Start, each step and the sample as subpages
+  (`/start`, `/steps/N`, `/sample`). Save and Discard appear once something has changed, and
+  saving stays on the page. The YAML is "See as text" in the page's menu instead of a mode
+  switch; the on/off switch is beside the title; sharing and "Starts by itself" are under
+  Settings. `/workflows/{name}/edit…` redirects.
 - **A workflow is tested on one named record, with one Run.** The editor says "Testing on
   *2021-02-18_0810*" (the record you last used for this workflow, else the newest one that holds
   what the workflow starts on; "Choose…" is a page) and never "the latest Recording". Run all
