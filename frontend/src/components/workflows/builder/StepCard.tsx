@@ -31,6 +31,9 @@ import {
   type DraftInput,
   type DraftChild,
   type DraftStep,
+  APPLY_STEP,
+  applyHint,
+  savesChangesFrom,
 } from '../../../utils/workflowModel'
 import type { StepFolder } from '../../../api/workflows'
 import { SettingControl, type SettingContext } from './SettingControl'
@@ -41,18 +44,19 @@ import { StepSays } from './StepSays'
 import { RunStepFields } from '../editor/RunStepFields'
 import { RunStepWiring } from '../editor/RunStepWiring'
 import { ComesFrom, HowOften } from '../editor/ComesFrom'
-import { RunThisStep } from '../editor/RunThisStep'
+import { findSource, useSources } from '../editor/SourceChooser'
+import { useSample } from '../Sample'
+import { gaveOf } from '../../../utils/stepGave'
+import type { IoKind, StarterIo } from '../../../utils/starterCode'
 import type { Problems } from '../../../utils/workflowChecks'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import { StepNumber } from './PipelineView'
 
-/** The groups of built-in steps, in the order they are offered. */
-const CATEGORY_LABELS: Record<string, string> = {
-  'bring-in': 'Bring in',
-  'work-out': 'Work out',
-  save: 'Save',
-}
-const GROUP_ORDER = [...Object.values(CATEGORY_LABELS), 'Other', 'Your plugins']
+import { CATEGORY_LABELS, GROUP_ORDER } from './StepChooser'
+
+/** What a step loaded without a kind says (nothing in the builder makes one). */
+export const KINDLESS =
+  "This step doesn't say what it does: choose it here or remove the step."
 
 /** The actions to choose from, grouped by what they do, each by its name. */
 export function ActionSelect({
@@ -82,7 +86,8 @@ export function ActionSelect({
       value={value}
       onChange={(e) => onChange(e.target.value)}
     >
-      <option value="">— choose what this step does —</option>
+      {/* Only a step loaded without a kind has none; nothing makes one. */}
+      {!value && <option value="">—</option>}
       {value &&
         !plugins.some((p) => p.id === value) &&
         !folders.some((f) => `uses:./${f.path}` === value) && (
@@ -142,7 +147,10 @@ interface Props {
   /** The step folders of the workflow (`step.yaml`), for `uses:` steps. */
   folders?: StepFolder[]
   /** The outputs of the steps before this one. */
-  /** The YAML on screen and the scripts being edited, for "Run this step". */
+  /** The line of the commands the last test failed on, and its setter. */
+  failedLine?: number | null
+  onFailedLine?: (line: number | null) => void
+  /** The YAML on screen and the scripts being edited. */
   content?: string
   scripts?: Record<string, string>
   onScripts?: (scripts: Record<string, string>) => void
@@ -270,15 +278,47 @@ export function StepCard(props: Props) {
     content = '',
     scripts = {},
     onScripts = () => {},
+    failedLine = null,
+    onFailedLine = () => {},
   } = props
   const usedFolder =
     step.uses !== undefined
       ? folders.find((f) => `./${f.path}` === step.uses)
       : undefined
   const plugin = plugins.find((p) => p.id === step.plugin)
-  // The line of the commands the last "Run this step" failed on.
-  const [failedLine, setFailedLine] = useState<number | null>(null)
+  const applyNote = applyHint(steps, index, (children ?? []).length > 0)
   const insertRef = useRef<((text: string) => void) | null>(null)
+  // What a commands step gets and gives, with each one's kind, for the code
+  // it can start from: the kinds come from the sources and the last Run.
+  const { data: sourceGroups } = useSources(content, scripts, index)
+  const ranHere = useSample().steps[step.id]
+  const io: StarterIo | undefined = step.run
+    ? (() => {
+        const gets = Object.entries(step.inputs)
+          .filter(([, ref]) => ref)
+          .map(([name, ref]) => {
+            const found = findSource(sourceGroups, ref)
+            return {
+              name,
+              kind: (found?.entry.kind ?? 'value') as IoKind,
+              from:
+                found?.group.origin === 'step'
+                  ? `step ${found.group.step}`
+                  : undefined,
+            }
+          })
+        const gave = gaveOf(ranHere?.exec)
+        return {
+          gets,
+          gives: step.run.outputs.map((name) => ({
+            name,
+            kind: (gave.find((g) => g.name === name)?.kind ??
+              gets.find((g) => g.name === name)?.kind ??
+              'value') as IoKind,
+          })),
+        }
+      })()
+    : undefined
   // A step just added opens with its first control focused.
   const focusFirst = (useLocation().state as { focus?: boolean } | null)?.focus
   const firstControl = (el: HTMLDivElement | null) => {
@@ -344,13 +384,13 @@ export function StepCard(props: Props) {
     <Card
       variant={errors.length ? 'danger' : 'static'}
       title={
-        <span className="flex items-center gap-2">
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
           <StepNumber n={index + 1} />
           {step.run !== undefined
             ? 'Run commands'
             : step.uses !== undefined
               ? (usedFolder?.name ?? step.uses)
-              : (plugin?.name ?? (step.plugin || 'New step'))}
+              : (plugin?.name ?? (step.plugin || 'Step without a kind'))}
           {step.run?.image && (
             <Badge variant="default">
               {environmentOf(step.run.image)?.label ?? step.run.image}
@@ -395,12 +435,22 @@ export function StepCard(props: Props) {
               ? undefined
               : (plugin?.inputs ?? []).filter(
                   (spec) =>
-                    !twoModes ||
-                    (filesMode
-                      ? spec.name === 'files'
-                      : spec.name === 'rows' ||
-                        (spec.name === 'earlier' && !!step.inputs.earlier)),
+                    // civex fills it with what is chosen at the run.
+                    spec.name !== 'provided' &&
+                    (!twoModes ||
+                      (filesMode
+                        ? spec.name === 'files'
+                        : spec.name === 'rows' ||
+                          (spec.name === 'earlier' && !!step.inputs.earlier))),
                 )
+          }
+          given={
+            step.plugin === APPLY_STEP
+              ? savesChangesFrom(steps, index)
+              : plugin?.inputs?.some((i) => i.name === 'provided') &&
+                  (step.config.source ?? 'run') === 'run'
+                ? 'The files chosen each time the workflow is run.'
+                : undefined
           }
           onChange={onChange}
         />
@@ -424,11 +474,12 @@ export function StepCard(props: Props) {
               problems={runCtx.problems}
               failedLine={failedLine}
               insertRef={insertRef}
+              io={io}
               scripts={scripts}
               onScripts={onScripts}
               onUseForAll={onUseForAll}
               onChange={(run) => {
-                if (run.command !== step.run?.command) setFailedLine(null)
+                if (run.command !== step.run?.command) onFailedLine(null)
                 onChange({
                   ...step,
                   run,
@@ -443,25 +494,6 @@ export function StepCard(props: Props) {
               fileFields={runCtx.fileFields}
               insertRef={insertRef}
               onChange={onChange}
-            />
-            <RunThisStep
-              step={step.id}
-              index={index}
-              content={content}
-              scripts={scripts}
-              plugins={plugins}
-              schema={ctx.schema}
-              onFailedLine={setFailedLine}
-              declared={step.run.outputs}
-              onDeclare={(names) =>
-                onChange({
-                  ...step,
-                  run: {
-                    ...step.run!,
-                    outputs: [...step.run!.outputs, ...names],
-                  },
-                })
-              }
             />
           </>
         ) : (
@@ -481,9 +513,7 @@ export function StepCard(props: Props) {
                 label="What it does"
                 info={plugin?.description || undefined}
                 error={
-                  showMissing && !step.plugin && step.uses === undefined
-                    ? 'Choose what this step does.'
-                    : undefined
+                  !step.plugin && step.uses === undefined ? KINDLESS : undefined
                 }
               >
                 <ActionSelect
@@ -571,7 +601,7 @@ export function StepCard(props: Props) {
           <div className="space-y-3 p-3">
             {advanced.map(control)}
             {step.inputs.earlier && (
-              <p className="flex items-center gap-2 text-sm">
+              <p className="flex flex-wrap items-center gap-2 text-sm">
                 Also treat the rows of {step.inputs.earlier.split('.')[1]} as
                 already saved
                 <button
@@ -598,6 +628,7 @@ export function StepCard(props: Props) {
           </div>
         </Disclosure>
 
+        {applyNote && <p className="text-xs text-warning">{applyNote}</p>}
         {errors.length > 0 && (
           <ul className="list-disc pl-5 text-xs text-danger">
             {errors.map((e, i) => (

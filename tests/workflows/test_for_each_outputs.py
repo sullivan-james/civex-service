@@ -251,6 +251,11 @@ def test_what_a_step_does_to_records_is_listed_with_old_and_new(world) -> None: 
     assert up["records"] == 1 and up["fields"] == ["title", "note"]
     first = up["preview"][0]
     assert (first["field"], first["old"], first["new"]) == ("title", "t0", "new")
+    (group,) = up["kinds"]
+    assert group["kind"] == recs[0].schema_name and group["updated"] == 1
+    assert group["fields"] == ["title", "note"]
+    (row,) = group["rows"]
+    assert row["op"] == "update" and row["values"]["title"] == {"old": "t0", "new": "new"}
 
 
 def test_a_csv_a_step_gives_is_read_with_the_types_a_file_table_gets(tmp_path) -> None:

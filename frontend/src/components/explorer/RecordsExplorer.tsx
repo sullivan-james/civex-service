@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router'
+import { useLocation, useSearchParams } from 'react-router'
 import { hostRelease } from '../../utils/host'
 import {
   useDeleteManyRecords,
@@ -83,6 +83,7 @@ import { totalsCells, totalsMeasures } from '../../utils/totals'
 import { useStored } from '../../hooks/useStored'
 import { useBulkSelection } from '../../hooks/useBulkSelection'
 import { BulkRunWorkflow, bulkRunnable } from '../workflows/BulkRunWorkflow'
+import { RunsBar } from '../workflows/RunsBar'
 import { FileAccessActions } from '../files/FileAccessActions'
 import { selectionFor } from '../../api/fileAccess'
 import { useAvailableExports } from '../../hooks/useExportDefinitions'
@@ -547,7 +548,6 @@ export function RecordsExplorer({
   // counts, so a schema with no records yet has none, and without these there
   // would be no way to create the first of its kind. A collection holds
   // records of every schema.
-  const navigate = useNavigate()
   // What this person may do here: the controls stay, off, saying why.
   const { can, why } = usePermissions()
   const hasFeature = useHasFeature()
@@ -580,25 +580,19 @@ export function RecordsExplorer({
               {
                 label: `New ${listedLabel.toLowerCase()}`,
                 icon: Plus,
-                onClick: () => navigate(newRecordHref),
+                to: newRecordHref,
               },
             ]
           : []),
         ...childStarters.map((s) => ({
           label: `New ${displayLabel(s.name, s.label).toLowerCase()}`,
           icon: Plus,
-          onClick: () =>
-            navigate(
-              `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name, parent: x.rootId! })}`,
-            ),
+          to: `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name, parent: x.rootId! })}`,
         })),
         ...otherStarters.map((s) => ({
           label: `New ${displayLabel(s.name, s.label).toLowerCase()}`,
           icon: Plus,
-          onClick: () =>
-            navigate(
-              `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name })}`,
-            ),
+          to: `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name })}`,
         })),
         // Inside a record there is no spreadsheet to put in: an import is of
         // records at the top of a collection.
@@ -608,14 +602,11 @@ export function RecordsExplorer({
               {
                 label: 'Import spreadsheet',
                 icon: Upload,
-                onClick: () =>
-                  navigate(
-                    `/collections/${dataset}/import${
-                      listed
-                        ? `?${new URLSearchParams({ schema: listed.name })}`
-                        : ''
-                    }`,
-                  ),
+                to: `/collections/${dataset}/import${
+                  listed
+                    ? `?${new URLSearchParams({ schema: listed.name })}`
+                    : ''
+                }`,
               },
             ]),
       ]
@@ -727,6 +718,8 @@ export function RecordsExplorer({
         {(!inside || !!state.within) && (
           <ScopeTrail items={trail} heading={listedLabel} />
         )}
+        {/* Runs you started, under the heading and above the list. */}
+        <RunsBar />
         {inside && kindsInside.length > 0 && (
           // What it contains, a kind at a time: the section's own heading.
           <div
@@ -751,8 +744,12 @@ export function RecordsExplorer({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-[14rem] max-w-xl flex-1">
+        {/* On a phone the search has its own row, the buttons wrap below
+            it, and every control is at least 40px tall. */}
+        <div
+          className={`flex flex-wrap items-center gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10`}
+        >
+          <div className="w-full sm:w-auto sm:min-w-[14rem] sm:max-w-xl sm:flex-1">
             <Field label="Search records" hideLabel>
               <Input
                 type="search"
@@ -811,9 +808,9 @@ export function RecordsExplorer({
             record's page they open with the list's other tools. */}
         <div
           hidden={quiet}
-          className={`flex flex-wrap items-start gap-2 ${quiet ? 'hidden' : ''}`}
+          className={`flex flex-wrap items-start gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10 ${quiet ? 'hidden' : ''}`}
         >
-          <div className="min-w-0 flex-1">
+          <div className="w-full min-w-0 sm:w-auto sm:flex-1">
             {/* A saved filter belongs to one kind of record. */}
             {!allKinds && (
               <SavedViewBar

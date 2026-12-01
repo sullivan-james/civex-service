@@ -475,7 +475,7 @@ describe('RecordsExplorer', () => {
     expect(within(rail).getByText('Recording')).toBeInTheDocument()
     expect(within(rail).getByText('Selection')).toBeInTheDocument()
     expect(
-      within(rail).getByRole('button', { name: /Encounter/ }),
+      within(rail).getByRole('link', { name: /Encounter/ }),
     ).toHaveAttribute('aria-current', 'true')
   })
 
@@ -520,7 +520,7 @@ describe('RecordsExplorer', () => {
     await screen.findByText('a.txt')
 
     const rail = screen.getByRole('navigation', { name: 'Data hierarchy' })
-    await user.click(within(rail).getByRole('button', { name: /Encounter/ }))
+    await user.click(within(rail).getByRole('link', { name: /Encounter/ }))
 
     await waitFor(() => expect(search().get('schema')).toBe('encounter'))
     expect(search().get('within')).toBeNull()
@@ -669,7 +669,7 @@ describe('RecordsExplorer', () => {
       screen.getByRole('columnheader', { name: /Last edited/ }),
     ).toBeInTheDocument()
     // The kind list offers All kinds, and it is the one picked.
-    expect(screen.getByRole('button', { name: 'All kinds' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'All kinds' })).toHaveAttribute(
       'aria-current',
       'true',
     )
@@ -681,7 +681,7 @@ describe('RecordsExplorer', () => {
     expect(screen.getByRole('button', { name: 'Run workflow' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Move to…' })).toBeEnabled()
     // Picking a kind lists that kind as before.
-    await user.click(screen.getByRole('button', { name: /^Recording/ }))
+    await user.click(screen.getByRole('link', { name: /^Recording/ }))
     await waitFor(() => expect(search().get('schema')).toBe('recording'))
   })
 
@@ -833,7 +833,7 @@ describe('RecordsExplorer', () => {
     })
     const where = () => screen.getByTestId('where').textContent
 
-    it('offers only the workflows that fit these records and need nothing per run, and opens the Run on… page with the ticked records', async () => {
+    it('offers only the workflows that fit these records and need nothing per run, and starts it on the ticked records at once', async () => {
       const user = userEvent.setup()
       renderExplorer({}, '/collections/hb?schema=selection&within=r1')
       await screen.findByText('a.txt')
@@ -857,10 +857,19 @@ describe('RecordsExplorer', () => {
 
       await user.click(screen.getByRole('menuitem', { name: 'contour-stats' }))
 
-      const state = JSON.parse(where() ?? '{}')
-      expect(state.path).toBe('/workflows/contour-stats/run')
-      expect(state.count).toBe(2)
-      expect([...state.selection.ids].sort()).toEqual(['s1', 's2'])
+      // No page in between: the run is asked for, and the list stays.
+      await waitFor(() =>
+        expect(
+          calls.some((c) => c.path === '/api/workflows/contour-stats/run-many'),
+        ).toBe(true),
+      )
+      const sent = calls.find(
+        (c) => c.path === '/api/workflows/contour-stats/run-many',
+      )!
+      expect(
+        [...(sent.body as { record_ids: string[] }).record_ids].sort(),
+      ).toEqual(['s1', 's2'])
+      expect(JSON.parse(where() ?? '{}').path).toBe('/collections/hb')
     })
 
     it("with every matching record selected, hands over the list's query and the full count", async () => {
@@ -885,17 +894,22 @@ describe('RecordsExplorer', () => {
         screen.getByRole('button', { name: 'Run workflow on 3,412' }),
       )
       await user.click(
-        await screen.findByRole('menuitem', { name: 'contour-stats' }),
+        await screen.findByRole('menuitem', {
+          name: /contour-stats.*Runs on 3,412 records/,
+        }),
       )
 
-      const state = JSON.parse(where() ?? '{}')
-      expect(state.count).toBe(3412)
-      expect(state.selection.collection).toBe('hb')
-      expect(state.selection.query).toMatchObject({
-        schema: 'selection',
-        within: 'r1',
-        search: 'a',
-      })
+      await waitFor(() =>
+        expect(
+          calls.some((c) => c.path === '/api/workflows/contour-stats/run-many'),
+        ).toBe(true),
+      )
+      const sent = calls.find(
+        (c) => c.path === '/api/workflows/contour-stats/run-many',
+      )!
+      expect(sent.body).toMatchObject({ schema_name: 'selection' })
+      // From 500 records on, the menu says how many it runs on.
+      expect(sent.body).not.toHaveProperty('record_ids')
     })
   })
 
@@ -907,7 +921,7 @@ describe('RecordsExplorer', () => {
     expect(lastRecordCall().params.get('schema')).toBe('recording')
     const rail = screen.getByRole('navigation', { name: 'Data hierarchy' })
     expect(
-      within(rail).getByRole('button', { name: /Encounter/ }),
+      within(rail).getByRole('link', { name: /Encounter/ }),
     ).toHaveAttribute('aria-current', 'true')
     expect(within(rail).getByText('Selection')).toBeInTheDocument()
   })
@@ -969,7 +983,7 @@ describe('RecordsExplorer', () => {
     await screen.findByText('b.txt') // the mock's filtered answer
 
     const rail = screen.getByRole('navigation', { name: 'Data hierarchy' })
-    await user.click(within(rail).getByRole('button', { name: /Recording/ }))
+    await user.click(within(rail).getByRole('link', { name: /Recording/ }))
     await waitFor(() =>
       expect(lastRecordCall().params.get('schema')).toBe('recording'),
     )
@@ -1015,12 +1029,12 @@ describe('RecordsExplorer', () => {
       name: 'Data hierarchy',
     })
     await user.click(
-      await within(rail).findByRole('button', { name: /Selection/ }),
+      await within(rail).findByRole('link', { name: /Selection/ }),
     )
     await waitFor(() => expect(search().get('schema')).toBe('selection'))
     expect(search().get('within')).toBe('r1')
 
-    await user.click(within(rail).getByRole('button', { name: /Encounter/ }))
+    await user.click(within(rail).getByRole('link', { name: /Encounter/ }))
     await waitFor(() => expect(search().get('schema')).toBe('encounter'))
     expect(search().get('within')).toBeNull()
   })

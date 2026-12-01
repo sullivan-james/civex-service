@@ -1,11 +1,9 @@
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { useSteps } from '../hooks/useSteps'
 import { useLibrary, useLibraryItem, useRemoteStatus } from '../hooks/useRemote'
 import {
   useDeleteWorkflow,
   useSetWorkflowEnabled,
-  useWorkflow,
   useWorkflows,
 } from '../hooks/useWorkflows'
 import { errorMessage } from '../lib/errors'
@@ -17,13 +15,9 @@ import {
 import {
   Badge,
   Button,
-  CheckRow,
   ConfirmDialog,
   ErrorState,
   Page,
-  TabNav,
-  TabPanel,
-  useTabParam,
   type PageMenuAction,
 } from '../components/ui'
 import { LibraryInstallDialog } from '../components/workflows/LibraryInstallDialog'
@@ -31,20 +25,13 @@ import { PublishDialog } from '../components/workflows/PublishDialog'
 import { RecentRuns } from '../components/workflows/RecentRuns'
 import { WorkflowHealth } from '../components/workflows/WorkflowHealth'
 import { WorkflowSharing } from '../components/workflows/WorkflowSharing'
-import { WorkflowPipeline } from '../components/workflows/WorkflowPipeline'
-import { TrialPanel } from '../components/workflows/TrialPanel'
+import WorkflowEditorPage from './WorkflowEditorPage'
+import { startsText } from '../utils/startsText'
+import { useSchemas } from '../hooks/useSchemas'
+import { StoppedNotice } from '../components/workflows/StoppedNotice'
 import { Slot } from '../components/host/Slot'
 import { useFeatures } from '../hooks/useFeatures'
 import { workflowsInLibrary } from '../utils/features'
-import { runOnHref } from '../utils/runOn'
-
-const TABS = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'try', label: 'Try it' },
-  { id: 'sharing', label: 'Sharing' },
-  { id: 'settings', label: 'Settings' },
-] as const
-type TabId = (typeof TABS)[number]['id']
 
 /** One workflow: what it does, and how it stands with the library (its
  * versions, publishing, installing). A workflow only in the library has a page
@@ -52,16 +39,14 @@ type TabId = (typeof TABS)[number]['id']
 export default function WorkflowPage() {
   const { stem = '' } = useParams()
   const navigate = useNavigate()
-  const [tab, setTab] = useTabParam<TabId>(TABS, 'overview')
   const { data: local, isLoading, error } = useWorkflows()
   const { data: status } = useRemoteStatus()
   const inLibrary = workflowsInLibrary(useFeatures())
   const sharing = !inLibrary && !!status && (status.serving || !!status.remote)
   const { data: library = [] } = useLibrary()
-  const { data: plugins = [] } = useSteps()
+  const { data: schemas = [] } = useSchemas()
   const deleteWf = useDeleteWorkflow()
   const setEnabled = useSetWorkflowEnabled()
-  const { data: detail } = useWorkflow(tab === 'try' ? stem : '')
   const [installing, setInstalling] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -97,11 +82,6 @@ export default function WorkflowPage() {
   const off = !!row.local && !row.local.enabled && row.triggers.length > 0
   const toggle = (enabled: boolean) => setEnabled.mutate({ stem, enabled })
   if (row.local) {
-    secondary.push({
-      label: 'See its runs',
-      onClick: () =>
-        navigate(`/runs?workflow=${encodeURIComponent(row.local!.name)}`),
-    })
     if (sharing && (state === 'not-shared' || state === 'changed')) {
       secondary.push({
         label: state === 'changed' ? 'Publish changes…' : 'Publish…',
@@ -118,95 +98,8 @@ export default function WorkflowPage() {
     })
   }
 
-  return (
-    <Page
-      breadcrumbs={[...breadcrumbs, { label: row.name }]}
-      title={row.name}
-      meta={
-        (off || sharing) && (
-          <span className="flex flex-wrap items-center gap-2 text-sm">
-            {off && <Badge variant="attention">Off</Badge>}
-            {sharing && <Badge variant={badge.variant}>{badge.label}</Badge>}
-          </span>
-        )
-      }
-      action={
-        <>
-          <Slot name="workflow.actions" props={{ workflow: stem }} />
-          {row.local ? (
-            <>
-              <Button to={`/workflows/${encodeURIComponent(stem)}/edit`}>
-                Edit
-              </Button>
-              <Button variant="primary" to={runOnHref(stem)}>
-                Run on…
-              </Button>
-            </>
-          ) : (
-            <Button variant="primary" onClick={() => setInstalling(true)}>
-              Install…
-            </Button>
-          )}
-        </>
-      }
-      secondaryActions={secondary}
-    >
-      <TabNav
-        label="Workflow"
-        tabs={TABS.filter(
-          (t) =>
-            (!inLibrary || t.id !== 'sharing') &&
-            (t.id !== 'settings' || (!!row.local && row.triggers.length > 0)),
-        )}
-        value={tab}
-        onChange={setTab}
-      />
-      <TabPanel id="overview" value={tab}>
-        {row.local ? (
-          <div className="flex max-w-3xl flex-col gap-6">
-            <WorkflowPipeline stem={stem} plugins={plugins} />
-            <WorkflowHealth workflow={row.local.name} />
-            <RecentRuns workflow={row.local.name} />
-          </div>
-        ) : (
-          <LibraryOverview stem={stem} />
-        )}
-      </TabPanel>
-      <TabPanel id="try" value={tab}>
-        {row.local && detail ? (
-          <div className="max-w-3xl">
-            <TrialPanel
-              content={detail.content}
-              schema={detail.record_schema ?? ''}
-              inputs={detail.inputs ?? {}}
-              plugins={plugins}
-            />
-          </div>
-        ) : row.local ? (
-          <p className="text-sm text-fg-muted">Loading…</p>
-        ) : (
-          <p className="text-sm text-fg-muted">
-            Install it first to try it on a record here.
-          </p>
-        )}
-      </TabPanel>
-      <TabPanel id="settings" value={tab}>
-        {row.local && (
-          <div className="max-w-xl">
-            <CheckRow
-              title="Starts by itself"
-              description={row.triggers.join('; ')}
-              checked={!off}
-              disabled={setEnabled.isPending}
-              onChange={toggle}
-            />
-          </div>
-        )}
-      </TabPanel>
-      <TabPanel id="sharing" value={tab}>
-        <WorkflowSharing row={row} sharing={sharing} />
-      </TabPanel>
-
+  const dialogs = (
+    <>
       {installing && (
         <LibraryInstallDialog
           kind="workflow"
@@ -244,7 +137,75 @@ export default function WorkflowPage() {
           }}
         />
       )}
-    </Page>
+    </>
+  )
+  if (!row.local) {
+    return (
+      <Page
+        breadcrumbs={[...breadcrumbs, { label: row.name }]}
+        title={row.name}
+        meta={sharing && <Badge variant={badge.variant}>{badge.label}</Badge>}
+        action={
+          <Button variant="primary" onClick={() => setInstalling(true)}>
+            Install…
+          </Button>
+        }
+      >
+        <LibraryOverview stem={stem} />
+        {dialogs}
+      </Page>
+    )
+  }
+  const starts = row.triggers.length > 0
+  return (
+    <>
+      <WorkflowEditorPage
+        shell={{
+          meta: (sharing || row.local.stopped) && (
+            <span className="flex flex-wrap items-center gap-2 text-sm">
+              {row.local.stopped && (
+                <StoppedNotice stem={stem} reason={row.local.stopped} />
+              )}
+              {sharing && <Badge variant={badge.variant}>{badge.label}</Badge>}
+            </span>
+          ),
+          toggle: (
+            <>
+              <Slot name="workflow.actions" props={{ workflow: stem }} />
+              {starts && (
+                <Button
+                  aria-pressed={!off}
+                  title={startsText(row.triggers, schemas).join(' · ')}
+                  disabled={setEnabled.isPending}
+                  onClick={() => toggle(off)}
+                >
+                  {off ? 'Off · Turn on' : 'On · Turn off'}
+                </Button>
+              )}
+            </>
+          ),
+          secondary,
+          runs: (
+            <div className="flex max-w-3xl flex-col gap-6">
+              <WorkflowHealth workflow={row.local.name} />
+              <RecentRuns workflow={row.local.name} />
+            </div>
+          ),
+          settings: (!starts || !inLibrary) && (
+            <div className="flex max-w-xl flex-col gap-6">
+              {!starts && (
+                <p className="text-sm text-fg-muted">
+                  It starts only when you start it. Choose what else starts it
+                  under Steps.
+                </p>
+              )}
+              {!inLibrary && <WorkflowSharing row={row} sharing={sharing} />}
+            </div>
+          ),
+        }}
+      />
+      {dialogs}
+    </>
   )
 }
 

@@ -5,6 +5,7 @@ import {
   type ExportProblem,
   type DownloadResult,
   type FilePick,
+  type FileProgress,
   type FilePlanSummary,
   type FileSelection,
 } from '../../api/fileAccess'
@@ -14,6 +15,7 @@ import { exportDest, folderMode } from '../../utils/exportFolder'
 import { errorMessage } from '../../lib/errors'
 import { describeAmounts } from '../../utils/amounts'
 import { percentDone } from '../../utils/transfers'
+import type { TaskProgress } from '../../utils/backgroundTasks'
 import { reportExport } from './reportExport'
 
 export type Kind = 'open' | 'copy' | 'zip'
@@ -77,34 +79,60 @@ export const newProgressId = () =>
  * on the job: the stage as its title, and a bar once it knows how many steps
  * there are. Returns how to stop. The request may not have begun yet, or be forgotten,
  * so a failed ask is just ignored. */
+/** What the bar shows for one progress report. An action that declared its
+ * stages gets one bar for all of it (`overall`), held at the highest it has
+ * reached (`high`), so it never goes back; the label is the stage it is in. One
+ * that declared none shows its current stage's count, as it always has. */
+export function barFromReport(
+  p: FileProgress,
+  high: number,
+): TaskProgress | undefined {
+  const count =
+    p.total > 0
+      ? describeAmounts({
+          done: p.done,
+          total: p.total,
+          unit: p.bytes_total ? 'files' : undefined,
+          bytesDone: p.bytes_done,
+          bytesTotal: p.bytes_total,
+          rate: p.rate,
+          eta: p.eta,
+        })
+      : undefined
+  if (p.overall != null && p.stages && p.stages.length > 0) {
+    const current = p.stages.find((s) => s.state === 'current')
+    return {
+      fraction: Math.min(1, Math.max(high, p.overall)),
+      label: p.phase || 'Progress',
+      count,
+      stages: p.stages,
+      waiting: !!current && p.total <= 0 && !p.bytes_total && !p.finished,
+    }
+  }
+  if (p.total <= 0) return undefined
+  return {
+    fraction: Math.min(1, p.done / p.total),
+    label: p.phase || 'Progress',
+    count,
+  }
+}
+
 function watchProgress(j: JobHandle, id: string, every: number): () => void {
   let stopped = false
+  let high = 0
   const ask = async () => {
     try {
       const p = await fileAccessApi.progress(id)
       if (stopped) return
+      const bar = barFromReport(p, high)
+      if (bar?.stages) high = bar.fraction
       j.update({
         // The stage is what the job is called while it lasts.
         ...(p.phase ? { title: `${p.phase}…` } : {}),
-        progress:
-          p.total > 0
-            ? {
-                fraction: Math.min(1, p.done / p.total),
-                label: p.phase || 'Progress',
-                count: describeAmounts({
-                  done: p.done,
-                  total: p.total,
-                  unit: p.bytes_total ? 'files' : undefined,
-                  bytesDone: p.bytes_done,
-                  bytesTotal: p.bytes_total,
-                  rate: p.rate,
-                  eta: p.eta,
-                }),
-              }
-            : undefined,
+        progress: bar,
       })
     } catch {
-      /* not begun yet, or already forgotten */
+      /* not begun yet, or already forgotten: the bar stays as it was */
     }
   }
   const timer = setInterval(() => void ask(), every)

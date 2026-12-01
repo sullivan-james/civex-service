@@ -71,7 +71,7 @@ export function WorkflowFilesProvider({
       .files(workflow)
       .then((r) => {
         if (!live) return
-        setListed(r.files)
+        setListed(r.files ?? [])
         setBins(r.binaries ?? [])
       })
       .catch(() => {})

@@ -1,34 +1,64 @@
 import { useState, type MutableRefObject } from 'react'
-import { Field, Textarea, type TextareaProps } from '../../ui'
+import { Button, Field, Textarea } from '../../ui'
+import { useWorkflowFiles } from '../WorkflowFiles'
 import { StepCode } from './StepCode'
+import type { StarterIo } from '../../../utils/starterCode'
 import type { DraftRun } from '../../../utils/workflowModel'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import type { Problems } from '../../../utils/workflowChecks'
+import { defaultImageOf } from '../../../utils/stepLanguage'
 import { EnvironmentSelect } from './EnvironmentSelect'
 
-/** The setup lines as typed: the text is kept here, so a new line can be
- * started; the step gets the lines that have something on them. */
-function SetupText({
-  lines,
+/** What runs once before the commands, then is reused for every record: one
+ * shell script, kept as typed. Folded away while there is none. */
+function PrepareBox({
+  setup,
+  error,
   onChange,
-  ...rest
 }: {
-  lines: string[]
-  onChange: (lines: string[]) => void
-} & Omit<TextareaProps, 'value' | 'onChange'>) {
-  const [text, setText] = useState(lines.join('\n'))
+  setup: string[]
+  error?: string
+  onChange: (setup: string[]) => void
+}) {
+  const { files } = useWorkflowFiles()
+  const [open, setOpen] = useState(setup.length > 0)
+  const [text, setText] = useState(setup.join('\n'))
+  const requirements = files.includes('requirements.txt')
+  if (!open)
+    return (
+      <p className="flex flex-wrap items-center gap-2 text-sm">
+        <Button size="sm" variant="link" onClick={() => setOpen(true)}>
+          + Prepare the environment
+        </Button>
+        {requirements && (
+          <span className="text-fg-muted">Installs requirements.txt</span>
+        )}
+      </p>
+    )
   return (
-    <Textarea
-      {...rest}
-      rows={2}
-      className="font-mono text-xs"
-      value={text}
-      placeholder="pip install numpy"
-      onChange={(e) => {
-        setText(e.target.value)
-        onChange(e.target.value.split('\n').filter((l) => l.trim() !== ''))
-      }}
-    />
+    <Field
+      label={
+        <>
+          Prepare{' '}
+          <span className="font-normal text-fg-muted">
+            · runs once, then reused for every record
+            {requirements && ' · installs requirements.txt'}
+          </span>
+        </>
+      }
+      error={error}
+    >
+      <Textarea
+        rows={3}
+        className="font-mono text-xs"
+        value={text}
+        placeholder="pip install numpy"
+        onChange={(e) => {
+          setText(e.target.value)
+          onChange(e.target.value.trim() ? [e.target.value] : [])
+        }}
+      />
+    </Field>
   )
 }
 
@@ -43,6 +73,7 @@ export function RunStepFields({
   problems,
   failedLine,
   insertRef,
+  io,
   onUseForAll,
   scripts,
   onScripts,
@@ -59,17 +90,35 @@ export function RunStepFields({
   /** The line of the commands a run failed on. */
   failedLine?: number | null
   insertRef?: MutableRefObject<((text: string) => void) | null>
+  io?: StarterIo
   /** The workflow's files edited and not saved yet, and how to change them. */
   scripts: Record<string, string>
   onScripts: (scripts: Record<string, string>) => void
   onChange: (run: DraftRun) => void
 }) {
   const [picking, setPicking] = useState(false)
+  // A code file runs in its language's image unless the step or the
+  // workflow names one.
+  const fileImage = run.file ? defaultImageOf(run.file) : ''
+  const inherits = workflowImage || fileImage
+  const effective = run.image || inherits
+  const label = (image: string) => environmentOf(image)?.label ?? image
   const inherited = workflowImage
-    ? `Same as workflow (${environmentOf(workflowImage)?.label ?? workflowImage})`
-    : 'Same as workflow (this computer)'
+    ? `Same as workflow (${label(workflowImage)})`
+    : fileImage
+      ? `For this file (${label(fileImage)})`
+      : 'Same as workflow (this computer)'
+  // Nothing to say while a file runs where its language does.
+  const plain = !!fileImage && effective === fileImage && !picking
   return (
     <div className="space-y-3">
+      {effective && (
+        <PrepareBox
+          setup={run.setup}
+          error={problems[`${id}/setup`]}
+          onChange={(setup) => onChange({ ...run, setup })}
+        />
+      )}
       <StepCode
         id={id}
         run={run}
@@ -79,30 +128,40 @@ export function RunStepFields({
         error={problems[`${id}/command`]}
         failedLine={failedLine}
         insertRef={insertRef}
+        io={io}
         onChange={onChange}
       />
       <div className="space-y-2">
-        <p className="flex flex-wrap items-center gap-2 text-sm">
-          Runs in{' '}
-          {environmentOf(run.image || workflowImage)?.label ??
-            (run.image || workflowImage || 'this computer (no container)')}
+        {plain ? (
           <button
             type="button"
-            className="text-accent"
-            onClick={() => setPicking((p) => !p)}
+            className="text-sm text-accent"
+            onClick={() => setPicking(true)}
           >
-            Change
+            Environment…
           </button>
-          {run.image && run.image !== workflowImage && onUseForAll && (
+        ) : (
+          <p className="flex flex-wrap items-center gap-2 text-sm">
+            Runs in{' '}
+            {effective ? label(effective) : 'this computer (no container)'}
             <button
               type="button"
               className="text-accent"
-              onClick={() => onUseForAll(run.image)}
+              onClick={() => setPicking((p) => !p)}
             >
-              Use for all steps
+              Change
             </button>
-          )}
-        </p>
+            {run.image && run.image !== workflowImage && onUseForAll && (
+              <button
+                type="button"
+                className="text-accent"
+                onClick={() => onUseForAll(run.image)}
+              >
+                Use for all steps
+              </button>
+            )}
+          </p>
+        )}
         {picking && (
           <EnvironmentSelect
             value={run.image}
@@ -112,17 +171,6 @@ export function RunStepFields({
           />
         )}
       </div>
-      {(run.image || workflowImage) && (
-        <Field
-          label="Setup (one line each, run once)"
-          error={problems[`${id}/setup`]}
-        >
-          <SetupText
-            lines={run.setup}
-            onChange={(setup) => onChange({ ...run, setup })}
-          />
-        </Field>
-      )}
     </div>
   )
 }

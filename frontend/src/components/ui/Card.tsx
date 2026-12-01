@@ -62,7 +62,7 @@ export function Card({
           children ? 'border-b border-border' : ''
         }`}
       >
-        <h2 className="flex items-center gap-2 text-base font-semibold text-fg">
+        <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold text-fg [overflow-wrap:anywhere]">
           {title}
           {info && <InfoTip>{info}</InfoTip>}
           {count !== undefined && (

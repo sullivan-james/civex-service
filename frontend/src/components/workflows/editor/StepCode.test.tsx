@@ -52,52 +52,63 @@ beforeAll(() => {
 })
 
 describe('a commands step’s code in a file', () => {
-  it('warns when inline code looks like another language and moves it to a file in one click', () => {
-    const { onScripts, onChange } = show({
-      ...base,
-      command: 'import csv\nprint(1)',
-    })
+  it('says to put inline code in a file, with no button to do it', () => {
+    show({ ...base, command: 'import csv\nprint(1)' })
     expect(
-      screen.getByText(
-        'This looks like Python, but it runs as shell commands. Move it to a .py file.',
-      ),
+      screen.getByText('Put this code in a file in the step’s folder.'),
     ).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Move to a file' }))
-    expect(onScripts).toHaveBeenCalledWith({
-      'steps/w/clean.py': 'import csv\nprint(1)',
-    })
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ command: 'python clean.py' }),
-    )
-  })
-
-  it('moves inline shell to a .sh file run with sh', () => {
-    const { onScripts, onChange } = show({ ...base, command: 'echo hi' })
-    fireEvent.click(screen.getByRole('button', { name: 'Move to a file' }))
-    expect(onScripts).toHaveBeenCalledWith({ 'steps/w/clean.sh': 'echo hi' })
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ command: 'sh clean.sh' }),
-    )
-  })
-
-  it('offers nothing to move for a step with no code yet, and starts in its environment’s language', () => {
-    show(base, {}, 'python:3.12-slim@sha256:x')
     expect(screen.queryByRole('button', { name: 'Move to a file' })).toBeNull()
-    expect(screen.getByLabelText('Language')).toHaveValue('python')
   })
 
-  it('shows the run line under code that is in a file, and renames the file with the language', async () => {
-    const { onScripts, onChange } = show(
+  it('asks a new step for its language, its environment’s first, and starts the file', () => {
+    const { onScripts, onChange } = show(base, {}, 'rocker/r-ver:4.4@sha256:x')
+    expect(screen.queryByRole('button', { name: 'Move to a file' })).toBeNull()
+    const buttons = screen
+      .getAllByRole('button')
+      .map((b) => b.textContent)
+      .filter((t) => ['Python', 'R', 'Node', 'Julia', 'Shell'].includes(t!))
+    expect(buttons[0]).toBe('R')
+    expect(buttons).not.toContain('Java')
+    fireEvent.click(screen.getByRole('button', { name: 'Python' }))
+    expect(onScripts).toHaveBeenCalledWith({ 'steps/w/clean.py': '' })
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ file: 'clean.py', command: 'python clean.py' }),
+    )
+  })
+
+  it('takes a file name and refuses one civex cannot run', () => {
+    const { onChange } = show(base)
+    const name = screen.getByLabelText('File name')
+    fireEvent.change(name, { target: { value: 'Main.java' } })
+    expect(screen.getByText(/Run Java from a \.sh file/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Use' })).toBeDisabled()
+    fireEvent.change(name, { target: { value: 'tools/fit.jl' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Use' }))
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        file: 'tools/fit.jl',
+        command: 'julia tools/fit.jl',
+      }),
+    )
+  })
+
+  it('shows a file step’s code under its name, with no run line to edit', async () => {
+    const { onScripts } = show(
+      { ...base, file: 'clean.py', command: 'python clean.py' },
+      { 'steps/w/clean.py': 'print(1)' },
+    )
+    expect(await screen.findByText('clean.py')).toBeInTheDocument()
+    expect(screen.queryByText('More')).toBeNull()
+    expect(screen.queryByLabelText('Language')).toBeNull()
+    expect(onScripts).not.toHaveBeenCalled()
+  })
+
+  it('keeps the run line of a step written by hand under More', async () => {
+    show(
       { ...base, command: 'python clean.py' },
       { 'steps/w/clean.py': 'print(1)' },
     )
     expect(await screen.findByText('clean.py')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Language'), {
-      target: { value: 'r' },
-    })
-    expect(onScripts).toHaveBeenCalledWith({ 'steps/w/clean.R': 'print(1)' })
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ command: 'Rscript clean.R' }),
-    )
+    expect(screen.getByText('More')).toBeInTheDocument()
   })
 })

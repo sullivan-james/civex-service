@@ -1294,6 +1294,10 @@ class RecordChangesDTO:
     restore: list[uuid.UUID] = field(default_factory=list)
     # record -> field name -> new value (None clears the field)
     update: dict[uuid.UUID, dict[str, Any]] = field(default_factory=dict)
+    # Undoing a workflow run: {job_id, workflow, undo: True}. The runs the
+    # updates start say it started them, and the undone workflow is not
+    # started again by its own undo.
+    cause: dict[str, Any] | None = None
 
 
 @dataclass
@@ -1799,7 +1803,9 @@ class WorkflowJobDTO:
     workflow_name: str
     record_id: uuid.UUID | None  # None: a run that isn't about a record
     schema_name: str  # resolved via record_id -> schemas.name, not stored (CIVEX-171)
-    trigger: str  # record_created | record_updated | manual
+    trigger: (
+        str  # record_created | record_updated | schedule | workflow_finished | manual
+    )
     status: str  # pending | running | completed | failed
     error: str | None  # human-readable message; == error_details["message"] when set
     error_details: dict[str, Any] | None  # ErrorEnvelope.to_dict(), when known

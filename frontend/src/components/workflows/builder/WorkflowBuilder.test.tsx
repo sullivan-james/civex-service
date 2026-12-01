@@ -15,9 +15,15 @@ import { MemoryRouter } from 'react-router'
 import { useState } from 'react'
 import type { StepInfo } from '../../../api/steps'
 import type { Schema } from '../../../api/schemas'
-import { emptyDraft, type WorkflowDraft } from '../../../utils/workflowModel'
+import {
+  emptyDraft,
+  readDraft,
+  writeDraft,
+  type WorkflowDraft,
+} from '../../../utils/workflowModel'
 import { checkDraft } from '../../../utils/workflowChecks'
-import { WorkflowBuilder } from './WorkflowBuilder'
+import { WorkflowBuilder, type BuilderView } from './WorkflowBuilder'
+import { workflowsApi, type Workflow } from '../../../api/workflows'
 
 const plugin = (over: Partial<StepInfo>): StepInfo => ({
   id: 'x',
@@ -153,14 +159,29 @@ let latest: WorkflowDraft
 const keep = (d: WorkflowDraft) => {
   latest = d
 }
-function Harness({ initial, stem }: { initial: WorkflowDraft; stem?: string }) {
+function Harness({
+  initial,
+  stem,
+  view = 'all',
+  test,
+  yaml = false,
+}: {
+  initial: WorkflowDraft
+  stem?: string
+  view?: BuilderView
+  test?: { canRun: boolean }
+  /** Each change goes through the YAML and back, as the editor page does. */
+  yaml?: boolean
+}) {
   const [draft, setDraft] = useState(initial)
   return (
     <WorkflowBuilder
       draft={draft}
       onChange={(next) => {
-        keep(next)
-        setDraft(next)
+        const read = yaml ? readDraft(writeDraft('', next)) : null
+        const now = read?.ok ? read.draft : next
+        keep(now)
+        setDraft(now)
       }}
       plugins={PLUGINS}
       schemas={SCHEMAS}
@@ -168,19 +189,25 @@ function Harness({ initial, stem }: { initial: WorkflowDraft; stem?: string }) {
       errors={new Map()}
       problems={checkDraft(draft, null)}
       showMissing={false}
-      view="all"
+      view={view}
       stem={stem}
+      content="name: w"
+      test={test}
     />
   )
 }
 
-function renderIt(initial: WorkflowDraft, stem?: string) {
+function renderIt(
+  initial: WorkflowDraft,
+  stem?: string,
+  more: { view?: BuilderView; test?: { canRun: boolean }; yaml?: boolean } = {},
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
       <ThemeProvider>
         <MemoryRouter>
-          <Harness initial={initial} stem={stem} />
+          <Harness initial={initial} stem={stem} {...more} />
         </MemoryRouter>
       </ThemeProvider>
     </QueryClientProvider>,
@@ -196,10 +223,14 @@ beforeAll(() => {
   })) as unknown as typeof window.matchMedia
 })
 
-/** The Add a step menu, then one of its items. */
+/** Add a step, then pick one kind in the chooser (by its name). */
 async function add(user: ReturnType<typeof userEvent.setup>, item: string) {
-  await user.click(screen.getByRole('button', { name: /Add a step/ }))
-  await user.click(screen.getByRole('menuitem', { name: item }))
+  await user.click(screen.getByRole('button', { name: /^Add a step/ }))
+  await user.click(
+    await screen.findByRole('button', {
+      name: new RegExp(`^${item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+    }),
+  )
 }
 
 describe('WorkflowBuilder', () => {
@@ -207,14 +238,8 @@ describe('WorkflowBuilder', () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Tables', schema: 'recording' })
 
-    await add(user, 'Another step')
-    await user.selectOptions(
-      screen.getByLabelText('What it does'),
-      'civex.load_file',
-    )
-    await add(user, 'Another step')
-    const second = screen.getAllByLabelText('What it does')[1]
-    await user.selectOptions(second, 'civex.parse_table')
+    await add(user, 'Read a file')
+    await add(user, 'Read a table from a file')
 
     expect(latest.steps.map((s) => s.id)).toEqual([
       'read_a_file',
@@ -400,12 +425,7 @@ describe('WorkflowBuilder', () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'W', schema: 'recording' }, 'w')
 
-    await add(user, 'Another step')
-    await screen.findByRole('option', { name: 'Contour statistics' })
-    await user.selectOptions(
-      screen.getByLabelText('What it does'),
-      'uses:./contour',
-    )
+    await add(user, 'Contour statistics')
     expect(latest.steps[0].uses).toBe('./contour')
     expect(screen.getByLabelText('Threshold')).toHaveValue(0.5)
     expect(screen.getByLabelText('Mode')).toHaveValue('fast')
@@ -422,11 +442,14 @@ describe('the editor: Starts when, Runs for, steps', () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
 
-    await add(user, 'Run commands')
+    await add(user, 'Code file')
     expect(screen.getByLabelText('Commands')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Change' }))
     await user.selectOptions(screen.getByLabelText('Environment'), 'python')
-    await user.type(screen.getByLabelText(/Setup/), 'pip install numpy')
+    await user.click(
+      screen.getByRole('button', { name: '+ Prepare the environment' }),
+    )
+    await user.type(screen.getByLabelText(/Prepare/), 'pip install numpy')
 
     const run = latest.steps[0].run
     expect(run).toEqual({
@@ -442,7 +465,7 @@ describe('the editor: Starts when, Runs for, steps', () => {
   it('takes an image of your own', async () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
-    await add(user, 'Run commands')
+    await add(user, 'Code file')
     await user.click(screen.getByRole('button', { name: 'Change' }))
     await user.selectOptions(screen.getByLabelText('Environment'), 'own')
     await user.type(screen.getByLabelText('Image'), 'ghcr.io/me/tool:1')
@@ -463,11 +486,125 @@ describe('the editor: Starts when, Runs for, steps', () => {
     expect(screen.getByText(/outside 0-59/)).toBeInTheDocument()
   })
 
+  it('puts the schedule’s records under the schedule, with no count', async () => {
+    const user = userEvent.setup()
+    renderIt({ ...emptyDraft(), name: 'Nightly', schema: 'recording' })
+    expect(screen.queryByText(/Each time the schedule comes round/)).toBeNull()
+    await user.click(screen.getByRole('checkbox', { name: 'On a schedule' }))
+    expect(
+      screen.getByRole('checkbox', {
+        name: /Each time the schedule comes round/,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Which ones')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Which ones' })).toBeNull()
+  })
+
+  it('starts after another workflow, chosen from the others', async () => {
+    const row = (name: string): Workflow => ({
+      name,
+      description: null,
+      steps: 1,
+      filename: `${name}.yaml`,
+      stem: name,
+      record_schema: null,
+      inputs: null,
+      runs_on: [],
+      enabled: true,
+    })
+    vi.spyOn(workflowsApi, 'list').mockResolvedValue([
+      row('Stats'),
+      row('Import'),
+    ])
+    vi.spyOn(workflowsApi, 'get').mockResolvedValue({
+      ...row('Import'),
+      content: 'name: Import\nruns_on: server\nsteps: []\n',
+      step_list: [],
+      triggers: null,
+    })
+    const user = userEvent.setup()
+    renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
+    await user.click(
+      screen.getByRole('checkbox', { name: 'When another workflow finishes' }),
+    )
+    const pick = screen.getByRole('combobox', { name: 'Workflow' })
+    await screen.findByRole('option', { name: 'Import' })
+    expect(within(pick).queryByRole('option', { name: 'Stats' })).toBeNull() // not itself
+    await user.selectOptions(pick, 'Import')
+    expect(latest.after).toEqual({ workflow: 'Import', when: 'succeeded' })
+    await user.click(screen.getByRole('radio', { name: 'either way' }))
+    expect(latest.after).toEqual({ workflow: 'Import', when: 'finished' })
+    // It runs on a host, this one on this computer.
+    expect(
+      await screen.findByText(/runs on a host and this one on this computer/),
+    ).toBeInTheDocument()
+    vi.restoreAllMocks()
+  })
+
+  it('holds what starts by itself to a filter, only with a kind of record', async () => {
+    const user = userEvent.setup()
+    const { unmount } = renderIt({ ...emptyDraft(), name: 'Loose' })
+    expect(screen.queryByRole('checkbox', { name: /Only for/ })).toBeNull()
+    unmount()
+    renderIt(
+      { ...emptyDraft(), name: 'Stats', schema: 'recording' },
+      undefined,
+      { yaml: true },
+    )
+    const row = screen.getByRole('checkbox', {
+      name: 'Only for Recordings where…',
+    })
+    await user.click(row)
+    // Nothing chosen yet: nothing written, and it stays ticked.
+    expect(
+      screen.getByText(/skipped when it starts by itself/),
+    ).toBeInTheDocument()
+    expect(row).toBeChecked()
+    expect(latest.onlyWhere).toBeNull()
+    await user.click(row)
+    expect(screen.queryByText(/skipped when it starts by itself/)).toBeNull()
+  })
+
   it('shows what the checks find beside the field they are about', () => {
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
     // (server answers are placed by key: see workflowChecks.test)
-    expect(screen.getByText('Start')).toBeInTheDocument()
-    expect(screen.getByText(/by hand/)).toBeInTheDocument()
+    expect(screen.getByText(/· when you start it/)).toBeInTheDocument()
+  })
+
+  it('builds on the left and tests on the right, saying a test saves nothing', async () => {
+    const user = userEvent.setup()
+    const first = renderIt({
+      ...emptyDraft(),
+      name: 'Stats',
+      schema: 'recording',
+    })
+    await add(user, 'Code file')
+    first.unmount()
+    renderIt(latest, undefined, { view: { step: 0 }, test: { canRun: true } })
+    const build = screen.getByRole('region', { name: 'Build' })
+    const test = screen.getByRole('region', { name: 'Test' })
+    // The open step's editor is in its card, in Build.
+    expect(
+      within(build).getByRole('link', { name: 'Close' }),
+    ).toBeInTheDocument()
+    expect(
+      within(test).getByText('Test run · nothing is saved'),
+    ).toBeInTheDocument()
+    expect(
+      within(test).getByText(
+        /shows what it would do\. Your project is not changed/,
+      ),
+    ).toBeInTheDocument()
+    // The open step is tested from the Test side; nothing runs for real here.
+    expect(
+      within(test).getByRole('button', {
+        name: /Test this step|then this one/,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(build).queryByRole('button', { name: /Test this step/ }),
+    ).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Run/ })).toBeNull()
   })
 
   it('has no on/off switch: that lives in Settings', () => {

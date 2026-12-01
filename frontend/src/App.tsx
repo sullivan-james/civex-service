@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Routes, Route, Navigate } from 'react-router'
+import { Routes, Route, Navigate, useParams } from 'react-router'
 import Layout from './components/Layout'
 import HomePage from './pages/HomePage'
 import { useDateFormat } from './hooks/useDateFormat'
@@ -24,10 +24,10 @@ const ConnectPage = lazy(() => import('./pages/ConnectPage'))
 const WorkflowsPage = lazy(() => import('./pages/WorkflowsPage'))
 const WorkflowEditorPage = lazy(() => import('./pages/WorkflowEditorPage'))
 const WorkflowPage = lazy(() => import('./pages/WorkflowPage'))
-const WorkflowRunOnPage = lazy(() => import('./pages/WorkflowRunOnPage'))
 const JobsPage = lazy(() => import('./pages/JobsPage'))
 const HostedRunsPage = lazy(() => import('./pages/HostedRunsPage'))
-const HostedRunDetailPage = lazy(() => import('./pages/HostedRunDetailPage'))
+const RunPage = lazy(() => import('./pages/RunPage'))
+const StartRunPage = lazy(() => import('./pages/StartRunPage'))
 const HealthPage = lazy(() => import('./pages/HealthPage'))
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'))
 /** The old Recently Deleted address: history showing what is deleted. */
@@ -42,7 +42,6 @@ const DELETED_VIEW = `/activity?activity.filter=${encodeURIComponent(
 const ActivityPage = lazy(() => import('./pages/ActivityPage'))
 const ExportsPage = lazy(() => import('./pages/ExportsPage'))
 const ExportEditorPage = lazy(() => import('./pages/ExportEditorPage'))
-const JobDetailPage = lazy(() => import('./pages/JobDetailPage'))
 const TerminalPage = lazy(() => import('./pages/TerminalPage'))
 const AiPage = lazy(() => import('./pages/AiPage'))
 const VolumePage = lazy(
@@ -77,15 +76,26 @@ const AdvancedSection = lazy(
 )
 const LegalPage = lazy(() => import('./pages/LegalPage'))
 
+/** The editor's old address: the workflow's page is where it is edited now. */
+function OldEdit() {
+  const { stem = '', '*': rest = '' } = useParams()
+  return (
+    <Navigate
+      replace
+      to={`/workflows/${encodeURIComponent(stem)}${rest ? `/${rest}` : ''}`}
+    />
+  )
+}
+
 /** Runs made on this machine have the full list; where the host makes them,
  * the list is the host's (each run links to its page there). */
 function RunsRoute({ detail }: { detail?: boolean }) {
   const has = useHasFeature()
   if (has('hosted_runs') && !has('local_workflows'))
-    return detail ? <HostedRunDetailPage /> : <HostedRunsPage />
+    return detail ? <RunPage hosted /> : <HostedRunsPage />
   return (
     <Gated feature="local_workflows">
-      {detail ? <JobDetailPage /> : <JobsPage />}
+      {detail ? <RunPage hosted={false} /> : <JobsPage />}
     </Gated>
   )
 }
@@ -123,6 +133,7 @@ export default function App() {
               element={<ViewRedirect />}
             />
             <Route path="/records/:id" element={<RecordDetailPage />} />
+            <Route path="/records/:id/run/:stem" element={<StartRunPage />} />
             <Route
               path="/trash"
               element={<Navigate to={DELETED_VIEW} replace />}
@@ -144,6 +155,7 @@ export default function App() {
               }
             >
               <Route path="start" element={null} />
+              <Route path="sample" element={null} />
               <Route path="steps/:n" element={null} />
             </Route>
             <Route
@@ -153,26 +165,12 @@ export default function App() {
                   <WorkflowPage />
                 </Gated>
               }
-            />
-            <Route
-              path="/workflows/:stem/run"
-              element={
-                <Gated feature="workflows">
-                  <WorkflowRunOnPage />
-                </Gated>
-              }
-            />
-            <Route
-              path="/workflows/:stem/edit"
-              element={
-                <Gated feature="workflows">
-                  <WorkflowEditorPage />
-                </Gated>
-              }
             >
               <Route path="start" element={null} />
+              <Route path="sample" element={null} />
               <Route path="steps/:n" element={null} />
             </Route>
+            <Route path="/workflows/:stem/edit/*" element={<OldEdit />} />
             <Route path="/runs" element={<RunsRoute />} />
             <Route path="/runs/:id" element={<RunsRoute detail />} />
             <Route path="/analytics" element={<AnalyticsPage />} />

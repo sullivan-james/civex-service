@@ -8,6 +8,11 @@ One module, so a host never reaches into civex's internals:
 - `match_triggers(project, definitions, after, through=)`: which workflows a
   range of the project's feed starts, and on which records.
 - `next_fire(cron, after)`: when a schedule next comes due.
+- `passing(project, definition, record_ids)`: which records a workflow's
+  `triggers.where` lets it start on by itself. Every automatic start is held
+  to it (`match_triggers` and `enqueue_scheduled` already are); a host calls
+  it for the followers it starts (`triggers.workflow_finished`). A run started
+  by hand is not held to it.
 - `enqueue`-side helpers live on `AppContext.job_svc` (`enqueue_run`,
   `enqueue_scheduled`).
 - `Project.hosted_runs` (`HostedRuns`): where a host makes the runs itself
@@ -55,6 +60,7 @@ it), read by `list_definitions`. A host that keeps them elsewhere passes
 from __future__ import annotations
 
 import hashlib
+import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -72,6 +78,10 @@ from civex.workflows.hosted_runs import (
     MAX_WARNINGS,
     RERUN_FRESH,
     RERUN_ONLY_FAILED,
+    STAGE_PREPARING,
+    STAGE_QUEUED,
+    STAGE_RUNNING,
+    STAGE_WAITING,
     CancelsRuns,
     HostArtifact,
     HostedRuns,
@@ -123,6 +133,10 @@ __all__ = [
     "MAX_RUN_RECORDS",
     "RERUN_FRESH",
     "RERUN_ONLY_FAILED",
+    "STAGE_PREPARING",
+    "STAGE_QUEUED",
+    "STAGE_RUNNING",
+    "STAGE_WAITING",
     "CancelsRuns",
     "Definition",
     "HostArtifact",
@@ -149,6 +163,7 @@ __all__ = [
     "try_for_host",
     "list_definitions",
     "match_triggers",
+    "passing",
     "feed_head",
     "keep_artifacts",
     "list_artifacts",
@@ -305,8 +320,10 @@ def match_triggers(
     per record; stops after `max_entries` entries (`more` says so; call again
     from `through`). Only enabled workflows that run in `place`. Entries made
     by an actor in `ignore_actors` (the host's own bot) are skipped, so a run's
-    writes don't start itself again."""
+    writes don't start itself again, and the undo of a run does not start that
+    run's workflow."""
     from civex.context import build_context
+    from civex.services.audit_service import undo_ref
 
     ignored = set(ignore_actors)
     wfs = [d.workflow for d in definitions if d.workflow.runs_on == place]
@@ -321,25 +338,48 @@ def match_triggers(
         names = {str(s.id): s.name for s in schemas}
         # Records keep values under field ids; a trigger names fields.
         field_names = {str(f.id): f.name for s in schemas for f in s.fields}
+        reached = False  # past `through`: the range is done
         while seen < max_entries:
             page = ctx.authority_svc.feed(last, min(500, max_entries - seen))
             for e in page.entries:
                 seq = e.hub_seq or last
                 if through is not None and seq > through:
-                    return TriggerScan(list(matches.values()), last, False)
+                    reached = True
+                    break
                 last = seq
                 seen += 1
                 if e.entity_type == "record" and e.actor not in ignored:
-                    _match_entry(e, names, field_names, wfs, matches)
+                    # The undo of a run does not start that run's workflow again.
+                    undone = (
+                        e.batch.ref
+                        if e.batch is not None and e.batch.kind == "undo"
+                        else None
+                    )
+                    _match_entry(
+                        e,
+                        names,
+                        field_names,
+                        [w for w in wfs if undo_ref(w.name) != undone]
+                        if undone
+                        else wfs,
+                        matches,
+                    )
             if not page.entries and page.through and page.through > last:
                 last = page.through  # a hidden stretch was looked past
-            if not page.more:
+            if reached or not page.more:
                 break
         else:
             more = True
+        # Held to each workflow's `triggers.where`: one query per workflow
+        # (in chunks), not one per record.
+        by_name = {w.name: w for w in wfs}
+        for m in matches.values():
+            wf = by_name[m.workflow]
+            if wf.triggers is not None and wf.triggers.where is not None:
+                m.record_ids = ctx.job_svc._passes(wf, m.record_ids)
     finally:
         ctx.close()
-    return TriggerScan(list(matches.values()), last, more)
+    return TriggerScan([m for m in matches.values() if m.record_ids], last, more)
 
 
 def _match_entry(
@@ -389,6 +429,30 @@ def _match_entry(
                 m.record_ids.append(rid)
 
 
+def passing(
+    project: Project,
+    definition: Definition | WorkflowDef,
+    record_ids: list[str],
+) -> list[str]:
+    """The ids among `record_ids` whose records satisfy the workflow's
+    `triggers.where`, in the order given; all of them, unchanged, when it has
+    none (nothing is read then). A host calls it for every automatic start it
+    makes itself (a finished workflow's followers; `match_triggers` and
+    `enqueue_scheduled` already apply it), never for a run started by hand.
+    Raises `ValidationError` when the filter can't be run (a field renamed)."""
+    wf = definition.workflow if isinstance(definition, Definition) else definition
+    where = wf.triggers.where if wf.triggers else None
+    if not record_ids or (where is None and wf.record_schema is None):
+        return list(record_ids)
+    from civex.context import build_context
+
+    ctx = build_context(project, read_only=True)
+    try:
+        return ctx.job_svc.passing(wf, list(record_ids), same_kind=True)
+    finally:
+        ctx.close()
+
+
 def feed_head(project: Project) -> int:
     """The project's change-feed head: the number of the newest entry, in one
     cheap read (no paging), for a host to start its trigger cursor from."""
@@ -409,6 +473,22 @@ def next_fire(cron: str, after: datetime) -> datetime:
     return parse_cron(cron).next_after(after)
 
 
+def _live_for(
+    on_step: Callable[[str, list[dict[str, Any]]], None] | None, record_id: str
+) -> Any:
+    """The steps of one record's test, each change told to the host."""
+    from civex.workflows.live import LiveSteps
+
+    if on_step is None:
+        return None
+    tell = on_step
+
+    def changed(steps: list[dict[str, Any]]) -> None:
+        tell(record_id, steps)
+
+    return LiveSteps(changed)
+
+
 def try_for_host(
     project: Project,
     content: str,
@@ -419,6 +499,8 @@ def try_for_host(
     should_stop: Callable[[], bool] | None = None,
     on_record: Callable[[HostTrialRecord], None] | None = None,
     only_step: str | None = None,
+    made_up: Mapping[str, Any] | None = None,
+    on_step: Callable[[str, list[dict[str, Any]]], None] | None = None,
 ) -> list[HostTrialRecord]:
     """Try the workflow `content` (as on screen, saved or not) on each record,
     one after the other, as `POST /workflows/try` does on a machine: it runs as
@@ -427,10 +509,21 @@ def try_for_host(
     have done. A record it can't run on is answered with `problem`. `should_stop`
     is asked before each record and each step; once it says yes the records
     not yet tried are left out. `on_record` is told each answer as it comes.
-    `only_step` runs just that step (`try_workflow`).
+    `only_step` runs just that step (`try_workflow`). `made_up` (`TrialRequest.
+    made_up`) is a record made up for the trial: it is created first, in the
+    same rolled-back transaction, whatever the workflow may do (the person who
+    asked for it was checked then), and tried on in place of `record_ids`.
+    `on_step(record_id, steps)` is told the steps of the record being tried
+    each time one of them starts or ends (`civex.workflows.live`: `{id, state,
+    started, seconds, log}`, `started` on this process's clock): a host keeps
+    the latest as `HostTrial.live` while the trial runs. It is told no log
+    lines; the host has its runner's.
     Raises `WorkflowValidationError` when `content` does not pass its checks."""
     from civex.context import build_context
-    from civex.domain.exceptions import NotFoundError, ValidationError
+    from civex.domain.exceptions import (
+        NotFoundError,
+        ValidationError,
+    )
     from civex.workflows.trial import try_workflow
 
     stop = should_stop or (lambda: False)
@@ -444,10 +537,23 @@ def try_for_host(
     ctx = build_context(project)
     try:
         wf_def = ctx.workflow_svc.check(content)
+        if made_up is not None:
+            record_ids = [str(made_up["id"])]
         for record_id in record_ids:
             if stop():
                 break
             try:
+                if made_up is not None:
+                    # The person who asked was checked then (`may_make_up`): the
+                    # record is theirs, not the workflow's, so a workflow that
+                    # only reads is tested on one too.
+                    ctx.record_svc.add_made_up(
+                        str(made_up["collection"]),
+                        str(made_up["schema_name"]),
+                        dict(made_up.get("data") or {}),
+                        parent_record_id=made_up.get("parent_record_id"),
+                        record_id=uuid.UUID(str(made_up["id"])),
+                    )
                 result = try_workflow(
                     ctx,
                     wf_def,
@@ -456,10 +562,19 @@ def try_for_host(
                     dict(scripts or {}),
                     should_stop,
                     only_step,
+                    wrote=made_up is not None,
+                    live=_live_for(on_step, record_id),
                 )
                 name = ctx.record_svc.get(record_id).natural_name
             except (ValidationError, NotFoundError) as e:
-                answer(HostTrialRecord(record_id=record_id, ok=False, problem=str(e)))
+                answer(
+                    HostTrialRecord(
+                        record_id=record_id,
+                        ok=False,
+                        problem=str(e),
+                        made_up=made_up is not None,
+                    )
+                )
                 continue
             finally:
                 ctx.rollback()
@@ -472,9 +587,11 @@ def try_for_host(
                     steps=got["steps"],
                     changes=got["changes"],
                     more_changes=got["more_changes"],
+                    unapplied=got["unapplied"],
                     would_start=got["would_start"],
                     error=got["error"],
                     log=got["log"],
+                    made_up=made_up is not None,
                 )
             )
     finally:

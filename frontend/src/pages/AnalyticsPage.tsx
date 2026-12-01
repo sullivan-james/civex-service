@@ -66,6 +66,8 @@ const STATUS_OPTIONS = [
 const TRIGGER_OPTIONS = [
   { value: 'record_created', label: 'Record created' },
   { value: 'record_updated', label: 'Record updated' },
+  { value: 'schedule', label: 'Schedule' },
+  { value: 'workflow_finished', label: 'Another workflow finished' },
   { value: 'manual', label: 'Manual' },
 ]
 

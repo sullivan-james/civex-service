@@ -145,10 +145,6 @@ def test_scripts_are_library_versions_too(host: TestClient, project_dir: Path) -
 
 def test_what_runs_on_a_machine_is_off_on_a_host(host: TestClient) -> None:
     assert host.post("/api/workflows/cs/run", json={}).status_code == 501
-    assert host.get("/api/workflows/cs/tests").status_code == 501
-    assert (
-        host.put("/api/workflows/cs/tests", json={"content": "[]"}).status_code == 501
-    )
 
 
 def test_try_runs_builtin_steps_in_process_and_program_steps_need_a_runner(

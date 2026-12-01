@@ -1,12 +1,12 @@
 import { useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { Link, type To } from 'react-router'
 import { portalRoot } from '../../utils/host'
 import { useAnchoredPosition } from '../../hooks/useAnchoredPosition'
 import { useDismiss } from '../../hooks/useDismiss'
 
-export interface MenuItem {
+export type MenuItem = {
   label: string
-  onClick: () => void
   icon?: ComponentType<{
     size?: number
     className?: string
@@ -16,7 +16,11 @@ export interface MenuItem {
   variant?: 'default' | 'danger'
   /** A line of explanation under the label, for choices that need one. */
   hint?: string
-}
+} & (
+  | { onClick: () => void; to?: never }
+  /** A page to go to: the item is a real link, so it can open in a new tab. */
+  | { to: To; onClick?: never }
+)
 
 /** A small label that starts a group of items. */
 export interface MenuHeading {
@@ -94,24 +98,15 @@ export function Menu({
                   />
                 )
               const danger = entry.variant === 'danger'
-              return (
-                <button
-                  key={entry.label}
-                  type="button"
-                  role="menuitem"
-                  disabled={entry.disabled}
-                  onClick={() => {
-                    setOpen(false)
-                    entry.onClick()
-                  }}
-                  className={`flex w-full items-center gap-3 text-left px-3 text-sm disabled:opacity-50 disabled:cursor-not-allowed ${
-                    entry.hint ? 'py-2.5' : 'py-2'
-                  } ${
-                    danger
-                      ? 'text-danger hover:bg-danger-subtle'
-                      : 'text-fg hover:bg-canvas-subtle'
-                  }`}
-                >
+              const className = `flex w-full items-center gap-3 text-left px-3 text-sm disabled:opacity-50 disabled:cursor-not-allowed ${
+                entry.hint ? 'py-2.5' : 'py-2'
+              } ${
+                danger
+                  ? 'text-danger hover:bg-danger-subtle'
+                  : 'text-fg hover:bg-canvas-subtle'
+              }`
+              const content = (
+                <>
                   {entry.icon && (
                     <span
                       className={`flex h-6 w-6 shrink-0 items-center justify-center ${
@@ -131,6 +126,33 @@ export function Menu({
                   ) : (
                     entry.label
                   )}
+                </>
+              )
+              if (entry.to !== undefined && !entry.disabled)
+                return (
+                  <Link
+                    key={entry.label}
+                    to={entry.to}
+                    role="menuitem"
+                    onClick={() => setOpen(false)}
+                    className={className}
+                  >
+                    {content}
+                  </Link>
+                )
+              return (
+                <button
+                  key={entry.label}
+                  type="button"
+                  role="menuitem"
+                  disabled={entry.disabled}
+                  onClick={() => {
+                    setOpen(false)
+                    entry.onClick?.()
+                  }}
+                  className={className}
+                >
+                  {content}
                 </button>
               )
             })}

@@ -35,6 +35,12 @@ export const ENVIRONMENTS: Environment[] = [
     image:
       'node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb',
   },
+  {
+    id: 'julia',
+    label: 'Julia',
+    image:
+      'julia:1.11@sha256:d5ee107d21db337c1d5b32c1c1abb4d5711fc13d8339bee35d48d1512efe0917',
+  },
 ]
 
 /** The environment new commands steps start in (Python). */

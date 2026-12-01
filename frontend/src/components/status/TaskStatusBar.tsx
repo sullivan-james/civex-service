@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
 import { useBackgroundTasks } from '../../hooks/useBackgroundTasks'
 import type { BackgroundTask, TaskAction } from '../../utils/backgroundTasks'
+import { isMounted } from '../../utils/host'
 import { Button, ProgressBar } from '../ui'
 
 function Action({ action }: { action: TaskAction }) {
@@ -45,6 +46,8 @@ function TaskRow({ task }: { task: BackgroundTask }) {
             <ProgressBar
               fraction={task.progress.fraction}
               label={task.progress.label}
+              stages={task.progress.stages}
+              waiting={task.progress.waiting}
             />
             {/* The numbers stay in view: how many of how many, else how far. */}
             <span className="tabular-nums text-fg-muted">
@@ -76,7 +79,11 @@ export function StatusBar({ tasks }: { tasks: BackgroundTask[] }) {
       <div
         role="status"
         aria-live="polite"
-        className="shrink-0 divide-y divide-border border-t border-border"
+        // In a host's page the app has no screen of its own to sit at the
+        // bottom of: the bar keeps to the bottom of the window instead.
+        className={`shrink-0 divide-y divide-border border-t border-border ${
+          isMounted() ? 'sticky bottom-0 z-20 bg-canvas' : ''
+        }`}
       >
         {tasks.map((t) => (
           <TaskRow key={t.id} task={t} />

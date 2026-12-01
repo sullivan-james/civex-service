@@ -9,6 +9,8 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from civex.domain.exceptions import ValidationError as CivexValidationError
+from civex.domain.filters import parse_filter_tree
 from civex.workflows import upgrades
 from civex.workflows.schedule import parse_cron
 
@@ -240,6 +242,11 @@ class StepRun(BaseModel):
     # log; the step passes when the commands exit 0. `env` adds to the
     # environment (the workflow's `env` first, the step's over it).
     command: str | None = None
+    # `file: clean.py`: the step's code is that file of the workflow's folder,
+    # run by what its extension says (`workflows.languages`: `python
+    # clean.py`), in that language's image when neither the step nor the
+    # workflow names one. `command` is then the line that runs it.
+    file: str | None = None
     shell: str | None = None
     working_directory: str | None = Field(default=None, alias="working-directory")
     env: dict[str, str] = {}
@@ -262,10 +269,13 @@ class StepRun(BaseModel):
     # them). Name them, so a step that needs one audio field is not given every
     # large file on the record.
     files: list[str] | None = None
-    # Lines run once on top of `image` (`pip install librosa`): the result is
-    # kept, found again by `setup_hash()` (the lines and the base image), so a
-    # change to either builds it again and nothing else does. Building it
-    # somewhere else is the host's business; here civex builds it with docker.
+    # Run once on top of `image` (`pip install librosa`), as one shell script
+    # that stops at the first command that fails: a block of text (`setup: |`)
+    # or a list, read as its lines. The result is kept, found again by
+    # `setup_hash()` (the text and the base image), so a change to either builds
+    # it again and nothing else does. Building it somewhere else is the host's
+    # business; here civex builds it with docker. A block is held as a list of
+    # one entry, so a host is handed the same shape either way.
     setup: list[str] = []
     cache: StepCache | None = None
     # Fields of the records above the input, one `name: schema.field` each
@@ -290,6 +300,20 @@ class StepRun(BaseModel):
     def _refuse_removed_kinds(cls, data: Any) -> Any:
         if isinstance(data, dict) and ("script" in data or "cmd" in data):
             raise ValueError(REFUSED_PLUGIN_MESSAGE)
+        if isinstance(data, dict) and data.get("file") is not None:
+            from civex.workflows.languages import command_for, file_problem
+
+            problem = file_problem(data["file"])
+            if problem:
+                raise ValueError(problem)
+            if data.get("working-directory", data.get("working_directory")):
+                raise ValueError(
+                    "a step with `file:` runs in the workflow's folder: give the "
+                    "file's path there, not a `working-directory`"
+                )
+            # The line that runs it; one given already is this same line (a
+            # spec handed on, `model_dump()` then validated again).
+            data = {**data, "command": command_for(data["file"])}
         return data
 
     @field_validator("children", mode="before")
@@ -364,11 +388,11 @@ class StepRun(BaseModel):
     def _image_ref(cls, v: str | None) -> str | None:
         return check_image(v)
 
-    @field_validator("setup")
+    @field_validator("setup", mode="before")
     @classmethod
-    def _one_line_each(cls, v: list[str]) -> list[str]:
-        if any("\n" in line or "\r" in line for line in v):
-            raise ValueError("each `setup` entry is one line")
+    def _block_or_lines(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return [v] if v.strip() else []
         return v
 
     @model_validator(mode="after")
@@ -406,9 +430,22 @@ class StepRun(BaseModel):
                 raise ValueError(
                     "`group_by` must be `context.<name>` of a `context` entry"
                 )
-        if self.setup and self.image is None and self.uses is None:
+        if (
+            self.setup
+            and self.image is None
+            and self.uses is None
+            and self.default_image() is None
+        ):
             raise ValueError("`setup` goes with `image`")
         return self
+
+    def default_image(self) -> str | None:
+        """The image a `file:` step's language runs in by default, or None."""
+        if self.file is None:
+            return None
+        from civex.workflows.languages import language_of
+
+        return language_of(self.file).image
 
     def setup_hash(self) -> str | None:
         """What names the image built by `setup`: a hash of the base image and
@@ -464,7 +501,17 @@ class StepDef(BaseModel):
             return data
         if "uses" in data and "run" in data and not isinstance(data["run"], str):
             raise ValueError("a step can't have both `uses:` and `run:`")
-        if not isinstance(data.get("run"), str) and "uses" not in data:
+        if "file" in data and ("run" in data or "uses" in data):
+            other = "run" if "run" in data else "uses"
+            raise ValueError(
+                f"step '{data.get('id')}': a step has its code in `file:` or "
+                f"`{other}:`, not both"
+            )
+        if (
+            not isinstance(data.get("run"), str)
+            and "uses" not in data
+            and "file" not in data
+        ):
             return data
         own = {"id", "plugin", "run", "config", "inputs", "timeout", "if", "for_each"}
         data = dict(data)
@@ -527,10 +574,44 @@ class ScheduleTrigger(BaseModel):
         return v
 
 
+class WorkflowFinishedTrigger(BaseModel):
+    """Starts the workflow when another one (`workflow`, by name) finishes:
+    `when: succeeded` (the default) after it ends without failing, `finished`
+    after it ends either way. A stopped run starts nothing. The follower runs
+    on the finished run's records: for `succeeded` only those that did not
+    fail, for `finished` all of them; a run about no record starts a follower
+    about no record, and only one that has no kind of record.
+
+    On a device civex starts followers itself (`runs_on: device`). A host
+    starts the followers of the runs it runs (`runs_on: server`) itself: with
+    the parent's records (minus the failed ones for `succeeded`), held to
+    `triggers.where` (`civex.workflows.host.passing`), and never a workflow
+    already in the chain of runs that led to it (no repeats)."""
+
+    workflow: str = Field(min_length=1)
+    when: Literal["succeeded", "finished"] = "succeeded"
+
+
 class Triggers(BaseModel):
     record_created: RecordEventTrigger | None = None
     record_updated: RecordEventTrigger | None = None
     schedule: ScheduleTrigger | None = None
+    workflow_finished: WorkflowFinishedTrigger | None = None
+    # Only records matching this filter tree (`civex.domain.filters` wire
+    # shape, as a schedule's `where`) start it by itself: every automatic
+    # start (a record added or changed, a schedule, another workflow
+    # finishing) is held to it. A run started by hand is not.
+    where: dict | None = None
+
+    @field_validator("where")
+    @classmethod
+    def _where(cls, v: dict | None) -> dict | None:
+        if v is not None:
+            try:
+                parse_filter_tree(v)
+            except CivexValidationError as e:
+                raise ValueError(f"triggers.where: {e}") from e
+        return v
 
 
 class WorkflowInput(BaseModel):
@@ -578,21 +659,6 @@ class Needs(BaseModel):
     resources: Resources = Resources()
 
 
-class TestSet(BaseModel):
-    """The records a workflow is tested on: Try runs on all of them and each is
-    compared with what it should become. What a record should become is what
-    it holds now, unless `expect` pins a value (`{record id: {field: value}}`)."""
-
-    # Not a test class for pytest.
-    __test__ = False
-
-    records: list[str] = []
-    # More records, by a filter tree on the kind the workflow runs on.
-    where: dict | None = None
-    expect: dict[str, dict[str, Any]] = {}
-    limit: int = Field(default=50, ge=1, le=200)
-
-
 class WorkflowDef(BaseModel):
     name: str
     description: str | None = None
@@ -625,8 +691,6 @@ class WorkflowDef(BaseModel):
         None  # schema the anchor record must have; enforced on manual runs
     )
     inputs: dict[str, WorkflowInput] | None = None
-    # The records it is tested on (`civex workflow test`, the editor's Test).
-    test: TestSet | None = None
     steps: list[StepDef]
 
     @field_validator("env", mode="before")
@@ -664,27 +728,76 @@ class WorkflowDef(BaseModel):
                 "a schedule needs `runs_on: server`: a device has no clock to "
                 "start it by"
             )
-        if self.batch and (t is None or not (t.record_created or t.record_updated)):
+        if self.batch and (
+            t is None
+            or not (t.record_created or t.record_updated or t.workflow_finished)
+        ):
             raise ValueError(
-                "`batch: true` groups the records a record_created or "
-                "record_updated trigger matches, and this workflow has none"
+                "`batch: true` groups the records a record_created, "
+                "record_updated or workflow_finished trigger starts it on, and "
+                "this workflow has none"
+            )
+        if t is not None and t.workflow_finished is not None:
+            if t.workflow_finished.workflow == self.name:
+                raise ValueError(
+                    "`workflow_finished` names this workflow itself: it can't "
+                    "start when it finishes"
+                )
+        if t is not None and t.where is not None and record_kind(self) is None:
+            raise ValueError(
+                "`triggers.where` needs a kind of record (`record_schema`) to filter"
             )
         if self.needs.secrets and self.runs_on != "server":
             raise ValueError("secrets are only available to `runs_on: server`")
         return self
 
 
+def record_kind(wf: WorkflowDef) -> str | None:
+    """The kind of record the workflow works on: its `record_schema`, else the
+    kind one of its triggers names; None when it has none."""
+    t = wf.triggers
+    if wf.record_schema:
+        return wf.record_schema
+    if t is None:
+        return None
+    for trig in (t.record_created, t.record_updated, t.schedule):
+        if trig is not None and trig.schema_name:
+            return trig.schema_name
+    return None
+
+
 def effective_run(wf: WorkflowDef, spec: StepRun) -> StepRun:
     """The step's `run:` as it is run: the workflow's `image` for a step that names none, and the workflow's `env` under the step's own.
     The one place a host and the executor read these from."""
     update: dict[str, Any] = {}
-    if spec.image is None and wf.image:
-        update["image"] = wf.image
+    if spec.image is None and (wf.image or spec.default_image()):
+        update["image"] = wf.image or spec.default_image()
     if wf.env:
         update["env"] = {**wf.env, **spec.env}
     if wf.children and not spec.children:
         update["children"] = wf.children
     return spec.model_copy(update=update) if update else spec
+
+
+#: A file of the workflow's own folder that is installed with pip, after the
+#: step's `setup`, for every step that runs in an image.
+REQUIREMENTS = "requirements.txt"
+_REQUIREMENTS_END = "CIVEX_REQUIREMENTS"
+
+
+def with_requirements(spec: StepRun, text: str | None) -> StepRun:
+    """`spec` with the workflow folder's `requirements.txt` (`text`; None when
+    there is none) installed after its own `setup`: part of the setup, so it
+    is built once, kept, and built again when the file changes. Only for a
+    step that runs its own commands in an image."""
+    if text is None or spec.image is None or spec.command is None:
+        return spec
+    body = text if text.endswith("\n") else text + "\n"
+    install = (
+        f"cat > /tmp/{REQUIREMENTS} <<'{_REQUIREMENTS_END}'\n{body}{_REQUIREMENTS_END}\n"
+        f"pip install --no-cache-dir -r /tmp/{REQUIREMENTS}"
+    )
+    return spec.model_copy(update={"setup": [*spec.setup, install]})
 
 
 def run_inputs(wf: WorkflowDef) -> dict[str, WorkflowInput]:
@@ -703,6 +816,29 @@ def run_inputs(wf: WorkflowDef) -> dict[str, WorkflowInput]:
     return {**asked, **(wf.inputs or {})}
 
 
+#: The most text one value given at start may hold.
+MAX_VALUE_TEXT = 10_000
+
+
+def given_values(wf: WorkflowDef, raw: dict[str, Any] | None) -> dict[str, Any]:
+    """The `value` inputs a person gave when starting `wf`, checked: each one
+    declared, a number, yes/no or text. A blank is "not given", so the input's
+    `default` stands. Raises ValueError naming what is wrong."""
+    asked = {k for k, v in (wf.inputs or {}).items() if v.type == "value"}
+    out: dict[str, Any] = {}
+    for name, value in (raw or {}).items():
+        if name not in asked:
+            raise ValueError(f"'{name}' isn't a value this workflow asks for.")
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
+        if not isinstance(value, (bool, int, float, str)):
+            raise ValueError(f"'{name}' must be a number, yes/no or text.")
+        if isinstance(value, str) and len(value) > MAX_VALUE_TEXT:
+            raise ValueError(f"'{name}' is too long.")
+        out[name] = value
+    return out
+
+
 def trigger_summaries(wf: WorkflowDef) -> list[str]:
     """What starts a workflow by itself, one line per trigger ("record_created
     on sample (site, depth)"): what the list and the library show."""
@@ -717,6 +853,10 @@ def trigger_summaries(wf: WorkflowDef) -> list[str]:
         if trigger.fields:
             text += f" ({', '.join(trigger.fields)})"
         out.append(text)
+    after = wf.triggers.workflow_finished if wf.triggers else None
+    if after is not None:
+        verb = "succeeds" if after.when == "succeeded" else "finishes"
+        out.append(f"after {after.workflow} {verb}")
     return out
 
 
@@ -744,6 +884,34 @@ def set_enabled_text(content: str, enabled: bool) -> str:
     at = next((i for i, line in enumerate(lines) if re.match(r"^name\s*:", line)), 0)
     lines.insert(at, f"enabled: {value}\n")
     return "".join(lines)
+
+
+def write_step_image(content: str, step_id: str, image: str) -> str:
+    """`content` with `image: <image>` added to the step `step_id`, every other
+    line as it was: just under its `id:` line, at that key's indent. Raises
+    ValueError when the step can't be found that way (a step written in flow
+    style, `{id: a, file: x.py}`)."""
+    lines = content.splitlines(keepends=True)
+    key = re.compile(rf"^(\s*)(-\s+)?id\s*:\s*(['\"]?){re.escape(step_id)}\3\s*(#.*)?$")
+    for i, line in enumerate(lines):
+        m = key.match(line.rstrip("\r\n"))
+        if m:
+            indent = " " * (len(m.group(1)) + len(m.group(2) or ""))
+            end = "" if line.endswith("\n") else "\n"
+            lines[i] = line + end
+            lines.insert(i + 1, f"{indent}image: {image}\n")
+            changed = "".join(lines)
+            try:
+                step = next(s for s in parse_workflow(changed).steps if s.id == step_id)
+            except Exception:  # noqa: BLE001 - told below
+                break
+            if step.run is not None and step.run.image == image:
+                return changed
+            break
+    raise ValueError(
+        f"step '{step_id}': couldn't write its image into the workflow; add "
+        f"`image: {image}` to the step"
+    )
 
 
 def parse_workflow(text: str) -> WorkflowDef:

@@ -52,7 +52,6 @@ describe('moving a step', () => {
               focus={null}
               onFocus={() => {}}
               base="/w"
-              add={null}
               content=""
               scripts={{}}
               schemas={[]}

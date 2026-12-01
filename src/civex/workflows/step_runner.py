@@ -26,7 +26,7 @@ from typing import Any
 from civex.config import ConfigError
 from civex.domain.exceptions import StepExecutionError, StepTimeoutError
 from civex.processes import new_group_kwargs, no_window_kwargs, terminate_tree  # noqa: F401
-from civex.workflows import step_environment, step_find
+from civex.workflows import live, step_environment, step_find
 from civex.workflows.run_folder import kill_process_group
 
 _ERR_TAIL = 2000
@@ -42,6 +42,7 @@ _SOCK = "/work/sock"
 
 _MAX_ANSWER = 16 * 1024 * 1024  # most a step may answer with
 _MAX_ERR = 64 * 1024  # most of its stderr kept
+_TAIL_EVERY = 0.5  # seconds between looks at a watched step's log
 
 
 def sandboxed_env() -> dict[str, str]:
@@ -126,12 +127,15 @@ def _exec(
     kill: Callable[[subprocess.Popen], None],
     label: str,
     log_only: bool = False,
+    tail: Callable[[list[str]], None] | None = None,
 ) -> tuple[str, str]:
     """Run `argv`, feeding it `stdin_text`. Output goes to temporary files, not
     memory, and only a bounded part is read back: a step that prints without end
     costs disk (bounded by the scratch limit and its timeout), not RAM.
     `log_only`: stdout and stderr are one stream, the step's log (a shell step
-    answers with nothing else); the last part of it is returned as stderr."""
+    answers with nothing else); the last part of it is returned as stderr.
+    `tail`: told the last lines of the log about twice a second while it runs
+    (a test being watched)."""
 
     with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
         err_out = out_f if log_only else err_f  # one stream for both, or two
@@ -151,7 +155,10 @@ def _exec(
         timer = threading.Timer(timeout, kill, args=(proc,))
         timer.start()
         try:
-            proc.communicate(stdin_text)
+            if tail is None:
+                proc.communicate(stdin_text)
+            else:
+                _wait_telling(proc, stdin_text, err_out.fileno(), tail)
         finally:
             timer.cancel()
         if getattr(proc, "_civex_timed_out", False):
@@ -175,6 +182,36 @@ def _exec(
             )
         out_f.seek(0)
         return out_f.read().decode("utf-8", "replace"), stderr
+
+
+def _wait_telling(
+    proc: subprocess.Popen, stdin_text: str, fd: int, tail: Callable[[list[str]], None]
+) -> None:
+    """`proc.communicate(stdin_text)` for output that goes to a file (`fd`),
+    telling `tail` the last lines of it as they come."""
+    assert proc.stdin is not None
+    try:
+        if stdin_text:
+            proc.stdin.write(stdin_text)
+        proc.stdin.close()
+    except (BrokenPipeError, OSError):
+        pass  # it didn't read its input: as `communicate` does
+    told = -1
+    while True:
+        try:
+            proc.wait(timeout=_TAIL_EVERY)
+            ended = True
+        except subprocess.TimeoutExpired:
+            ended = False
+        try:
+            size = os.fstat(fd).st_size
+            if size != told:
+                told = size
+                tail(live.tail_of(fd))
+        except Exception:  # noqa: BLE001 - looking on never fails the step
+            pass
+        if ended:
+            return
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
@@ -283,6 +320,7 @@ class LocalStepRunner:
                 out_name = str(item.get("out") or "")
                 left = min(float(item["timeout"]), deadline - time.monotonic())
                 started = time.monotonic()
+                live.say(item["id"], "running")
                 try:
                     if left <= 0:
                         raise StepTimeoutError(
@@ -299,6 +337,7 @@ class LocalStepRunner:
                         prior=tuple(done),
                     )
                     done.append(out_name)
+                    live.say(item["id"], "done", time.monotonic() - started)
                     results.append(
                         {
                             "id": item["id"],
@@ -309,6 +348,7 @@ class LocalStepRunner:
                         }
                     )
                 except StepExecutionError as e:
+                    live.say(item["id"], "failed", time.monotonic() - started)
                     results.append(
                         {
                             "id": item["id"],
@@ -400,7 +440,7 @@ class LocalStepRunner:
                     }
                 ),
                 "--",
-                self._image(spec),
+                self._image(spec, request["context"].get("step")),
                 "sh",
                 "-c",
                 f'PATH="{_SDK}/bin:$PATH"; export PATH; exec "$@"',
@@ -446,6 +486,15 @@ class LocalStepRunner:
         argv, env, run_cwd, kill, sock_path, label = self._shell_plan(
             spec, request, work, scratch, ws, out_name, prior
         )
+        # Read here: the step may run in a thread of its own (`serve_find`),
+        # which doesn't see this one's test.
+        watched = live.current()
+        step_id = request["context"].get("step")
+        tail = (
+            (lambda lines: watched.tail(step_id, lines))
+            if watched is not None and step_id
+            else None
+        )
 
         def go() -> Any:
             return _exec(
@@ -457,6 +506,7 @@ class LocalStepRunner:
                 kill=kill,
                 label=label,
                 log_only=True,
+                tail=tail,
             )
 
         try:
@@ -657,9 +707,10 @@ class LocalStepRunner:
 
         return kill
 
-    def _image(self, spec: Any) -> str:
+    def _image(self, spec: Any, step: str | None = None) -> str:
         """The image to run: the base, or, with `setup`, the image built from it
-        once (tagged by `setup_hash`, so an unchanged setup is never rebuilt)."""
+        once (tagged by `setup_hash`, so an unchanged setup is never rebuilt).
+        Building it is the step's `preparing` phase for a test being watched."""
         digest = spec.setup_hash()
         if digest is None:
             return spec.image
@@ -675,15 +726,13 @@ class LocalStepRunner:
         except subprocess.TimeoutExpired as e:
             raise StepTimeoutError("docker didn't answer in time") from e
         if have.returncode != 0:
-            dockerfile = "\n".join(
-                [f"FROM {spec.image}", *(f"RUN {line}" for line in spec.setup)]
-            )
+            if step:
+                live.say(step, "preparing")
             try:
                 built = subprocess.run(
                     [docker, "build", "-t", tag, "-"],
-                    input=dockerfile,
+                    input=setup_context(spec.image, spec.setup),
                     capture_output=True,
-                    text=True,
                     timeout=_BUILD_SECONDS,
                 )
             except subprocess.TimeoutExpired as e:
@@ -691,10 +740,13 @@ class LocalStepRunner:
                     f"building the step image took over {_BUILD_SECONDS}s"
                 ) from e
             if built.returncode != 0:
+                said = built.stderr.decode("utf-8", "replace")
                 raise StepExecutionError(
-                    f"building the step image failed: {built.stderr[-_ERR_TAIL:].strip()}",
+                    f"building the step image failed: {said[-_ERR_TAIL:].strip()}",
                     kind="setup_failed",
                 )
+            if step:
+                live.say(step, "running")
         return tag
 
     def _cache_mounts(
@@ -766,6 +818,32 @@ def _stem(rec: dict[str, Any]) -> str:
     for rel in rec["files"].values():
         return Path(rel).stem
     return rec["id"]
+
+
+SETUP_SCRIPT = "civex-setup.sh"
+
+
+def setup_context(image: str, setup: list[str]) -> bytes:
+    """The build context (a tar, for `docker build -`) of the image `setup`
+    makes from `image`: its entries run as ONE shell script, stopping at the
+    first command that fails, as a host's runner runs them."""
+    import io
+    import tarfile
+
+    script = ("set -e\n" + "\n".join(setup) + "\n").encode()
+    dockerfile = (
+        f"FROM {image}\n"
+        f"COPY {SETUP_SCRIPT} /tmp/{SETUP_SCRIPT}\n"
+        f"RUN sh /tmp/{SETUP_SCRIPT} && rm -f /tmp/{SETUP_SCRIPT}\n"
+    ).encode()
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        for name, data in (("Dockerfile", dockerfile), (SETUP_SCRIPT, script)):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return out.getvalue()
 
 
 def cache_key(spec: Any, civex_dir: Path | None, scope: str | None = None) -> str:

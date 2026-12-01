@@ -224,12 +224,22 @@ class Step(BuiltinStep):
             frames.append(_read_one(pd, ctx, ref, config))
         df = frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True)
         log.info(
-            "Read table: %d rows x %d columns %s",
+            "Read %d row%s and %d column%s from %s",
             len(df),
+            "" if len(df) == 1 else "s",
             len(df.columns),
-            list(df.columns),
+            "" if len(df.columns) == 1 else "s",
+            _named(refs),
         )
         return {"table": df}
+
+
+def _named(refs: list[FileRef]) -> str:
+    """The files a table was read from, by name: one name, or "3 files"."""
+    names = [r.filename for r in refs if getattr(r, "filename", None)]
+    if len(names) == 1:
+        return names[0]
+    return f"{len(refs)} files"
 
 
 def _files_to_read(
@@ -407,7 +417,7 @@ def _read_one(pd: Any, ctx: WorkflowContext, ref: FileRef, config: Any) -> Any:
         )
         text = _sample_text(path, encoding)
         delims, merge = resolve_delimiters(config, text)
-        log.info("Read '%s' as separated by %r", filename, delims)
+        log.debug("Read '%s' as separated by %r", filename, delims)
         with unified_source(path, encoding, delims, merge) as (source, sep):
             return _read_part(
                 pd,

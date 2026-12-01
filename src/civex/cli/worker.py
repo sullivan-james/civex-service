@@ -29,7 +29,8 @@ def _caused_by(job) -> str | None:
     cause = (job.trigger_detail or {}).get("caused_by")
     if not cause:
         return None
-    return f"run {str(cause['job_id'])[:8]}… of '{cause.get('workflow')}'"
+    run = f"run {str(cause['job_id'])[:8]}… of '{cause.get('workflow')}'"
+    return f"undoing {run}" if cause.get("undo") else run
 
 
 @app.command("run")

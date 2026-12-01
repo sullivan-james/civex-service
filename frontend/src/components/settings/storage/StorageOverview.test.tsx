@@ -165,7 +165,7 @@ describe('Storage page', () => {
     renderAt('/settings/storage?tab=tasks')
     const alert = await screen.findByLabelText('Needs attention')
     expect(alert).toHaveTextContent('usb: path missing: /media/usb')
-    await userEvent.click(screen.getByRole('button', { name: 'Open Drives' }))
+    await userEvent.click(screen.getByRole('link', { name: 'Open Drives' }))
     expect(screen.getByRole('tab', { name: 'Drives' })).toHaveAttribute(
       'aria-selected',
       'true',

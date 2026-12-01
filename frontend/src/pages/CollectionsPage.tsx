@@ -1,4 +1,3 @@
-import { useNavigate } from 'react-router'
 import { useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCollections, useCreateCollection } from '../hooks/useCollections'
@@ -72,7 +71,6 @@ function CreateCollectionModal({ onClose }: { onClose: () => void }) {
 export default function CollectionsPage() {
   const { data, isLoading, error } = useCollections()
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
   const [showCreate, setShowCreate] = useState(false)
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
@@ -83,7 +81,7 @@ export default function CollectionsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   // The collections, or every collection's records (and their files) in the
   // one explorer, so the whole project can be searched and triaged at once.
-  const [tab, setTab] = useTabParam(TABS, 'list')
+  const [tab, setTab, tabHref] = useTabParam(TABS, 'list')
 
   async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -110,6 +108,7 @@ export default function CollectionsPage() {
           label="Collections"
           value={tab}
           onChange={setTab}
+          hrefFor={tabHref}
           tabs={[
             { id: 'list' as const, label: 'Collections' },
             { id: 'records' as const, label: 'All records' },
@@ -124,7 +123,7 @@ export default function CollectionsPage() {
       secondaryActions={[
         {
           label: 'Import spreadsheet',
-          onClick: () => navigate('/import'),
+          to: '/import',
         },
         {
           label: 'Copy to another project…',

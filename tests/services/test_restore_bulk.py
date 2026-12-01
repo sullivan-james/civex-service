@@ -151,9 +151,10 @@ def test_the_restore_is_a_few_dozen_statements_not_one_per_record(world: AppCont
         ctx, lambda: ctx.history_svc.restore_all(batch_id=batch)
     )
     ctx.commit()
-    # 12,000 records at 2,000 entries and 5,000 ids per statement.
+    # 12,000 records at 2,000 entries and 5,000 ids per statement (the
+    # restore writes 500 at a time, so its bar moves as it goes).
     assert plan_statements < 60
-    assert restore_statements < 60
+    assert restore_statements < 100
 
 
 def test_a_record_under_a_parent_deleted_outside_the_batch_stays_and_is_counted(

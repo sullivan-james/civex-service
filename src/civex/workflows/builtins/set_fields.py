@@ -44,6 +44,7 @@ class Step(BuiltinStep):
         model_config = ConfigDict(json_schema_extra=says("Sets fields on this record."))
         fields: dict[str, Any] = Field(
             title="Fields to set",
+            json_schema_extra=hint("field_values"),
             default_factory=dict,
             description="The fields to set and what to put in each: a value, "
             "or {from_field: other_field} to copy another field of this record.",

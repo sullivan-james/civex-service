@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useLeaveGuard } from '../hooks/useLeaveGuard'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import {
   useLocation,
   useNavigate,
@@ -21,10 +30,12 @@ import { useCollections } from '../hooks/useCollections'
 import { useCloseOrBack } from '../hooks/useCloseOrBack'
 import {
   Button,
-  Disclosure,
   Input,
   Page,
   SegmentedControl,
+  TabNav,
+  useTabParam,
+  type PageMenuAction,
 } from '../components/ui'
 import { AutocompleteMenu } from '../components/workflows/YamlAutocomplete'
 import {
@@ -32,14 +43,19 @@ import {
   type BuilderView,
 } from '../components/workflows/builder/WorkflowBuilder'
 import { TemplatePicker } from '../components/workflows/builder/TemplatePicker'
-import { TrialPanel } from '../components/workflows/TrialPanel'
 import { StepScripts } from '../components/workflows/StepScripts'
 import { WorkflowFilesProvider } from '../components/workflows/WorkflowFiles'
-import { SampleBar, SampleProvider } from '../components/workflows/Sample'
+import {
+  SampleBar,
+  SampleChoice,
+  SampleProvider,
+  runKey,
+} from '../components/workflows/Sample'
+import { TestPane } from '../components/workflows/builder/TestPane'
+import { displayLabel } from '../utils/naming'
 import { saveScripts, runsOn, defaultToServer } from '../utils/stepScripts'
 import { useFeatures } from '../hooks/useFeatures'
 import { workflowsInLibrary } from '../utils/features'
-import { WorkflowTestsPanel } from '../components/workflows/WorkflowTestsPanel'
 import {
   getAutocompleteContext,
   getSuggestions,
@@ -62,7 +78,6 @@ import { fieldsWithInherited } from '../utils/schemaFields'
 import { WORKFLOW_TEMPLATES } from '../utils/workflowTemplates'
 import { missingSettings } from '../utils/pluginSettings'
 import type { StepInfo } from '../api/steps'
-import type { WorkflowInput } from '../api/workflows'
 import { ApiError } from '../api/client'
 import { useTheme } from '../hooks/useTheme'
 
@@ -249,13 +264,37 @@ function YamlEditor({
   )
 }
 
+/** What the page of a workflow that is here adds around its steps. */
+export interface WorkflowShell {
+  /** Facts under the title (stopped, how it stands with the library). */
+  meta?: ReactNode
+  /** The on/off switch, beside Save. */
+  toggle?: ReactNode
+  secondary: PageMenuAction[]
+  runs: ReactNode
+  /** Nothing: no Settings tab. */
+  settings?: ReactNode
+}
+
+const TABS = [
+  { id: 'steps', label: 'Steps' },
+  { id: 'runs', label: 'Runs' },
+  { id: 'settings', label: 'Settings' },
+] as const
+
 interface WorkflowEditorPageProps {
   isNew?: boolean
+  shell?: WorkflowShell
 }
 
 export default function WorkflowEditorPage({
   isNew = false,
+  shell,
 }: WorkflowEditorPageProps) {
+  const [tab, setTab, tabHref] = useTabParam<(typeof TABS)[number]['id']>(
+    TABS,
+    'steps',
+  )
   const { stem: routeStem } = useParams<{ stem: string }>()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -266,8 +305,6 @@ export default function WorkflowEditorPage({
   const [mode, setMode] = useState<Mode>('builder')
   const [issues, setIssues] = useState<WorkflowValidationIssue[] | null>(null)
   const [showMissing, setShowMissing] = useState(false)
-  // Try is asked for from the header: nothing runs (or costs quota) until then.
-  const [tryOpen, setTryOpen] = useState(false)
   // The step just added is marked on the pipeline for a moment.
   const [added, setAdded] = useState<string | null>(null)
   const viewRef = useRef<EditorView | null>(null)
@@ -277,6 +314,7 @@ export default function WorkflowEditorPage({
   // so edits survive moving between them.
   const { pathname } = useLocation()
   const stepAt = /\/steps\/(\d+)$/.exec(pathname)
+  const choosing = pathname.endsWith('/sample')
   const view: BuilderView = pathname.endsWith('/start')
     ? 'start'
     : stepAt
@@ -307,7 +345,17 @@ export default function WorkflowEditorPage({
   const template = WORKFLOW_TEMPLATES.find(
     (t) => t.id === params.get('template'),
   )
-  if (!isNew && detail && content === null) setContent(detail.content)
+  // What is saved, to tell whether anything has changed since.
+  const [savedKey, setSavedKey] = useState<string | null>(null)
+  // Leaving asks first while something is unsaved (a made-up record is not).
+  const leaveQuestion = useLeaveGuard(
+    content !== null && runKey(content, scripts) !== savedKey,
+    isNew ? '/workflows/new' : `/workflows/${encodeURIComponent(initialStem)}`,
+  )
+  if (!isNew && detail && content === null) {
+    setContent(detail.content)
+    setSavedKey(runKey(detail.content, {}))
+  }
   if (isNew && template && content === null) {
     setContent(template.build(params.get('schema') ?? ''))
   }
@@ -386,7 +434,7 @@ export default function WorkflowEditorPage({
         navigate(`/workflows/${encodeURIComponent(saved.stem)}`, {
           replace: true,
         })
-      else closeOrBack()
+      else setSavedKey(runKey(content, scripts))
     } catch (err) {
       // Contract violations (CIVEX-109) arrive as structured per-step
       // issues; anything else (bad stem, unparseable YAML) is a plain
@@ -421,31 +469,26 @@ export default function WorkflowEditorPage({
   const name = detail?.name ?? initialStem
   const base = isNew
     ? '/workflows/new'
-    : `/workflows/${encodeURIComponent(initialStem)}/edit`
-  const sub =
-    view === 'start'
-      ? 'Start'
-      : typeof view === 'object'
-        ? `Step ${view.step + 1}`
-        : null
+    : `/workflows/${encodeURIComponent(initialStem)}`
+  const sub = choosing ? 'Sample' : null
   const breadcrumbs = [
     { label: 'Workflows', to: '/workflows' },
     ...(isNew
       ? [{ label: 'New workflow', ...(sub ? { to: base } : {}) }]
-      : [
-          { label: name, to: `/workflows/${encodeURIComponent(initialStem)}` },
-          { label: 'Edit', ...(sub ? { to: base } : {}) },
-        ]),
+      : [{ label: name, ...(sub ? { to: base } : {}) }]),
     ...(sub ? [{ label: sub }] : []),
   ]
-  const pipeline = view === 'pipeline'
+  // The pipeline stays on screen while its start or a step is edited beside it.
+  const pipeline = !choosing
   useEffect(() => {
     if (!pipeline || added === null) return
     const t = setTimeout(() => setAdded(null), 2500)
     return () => clearTimeout(t)
   }, [pipeline, added])
 
-  if (isNew && !template) {
+  // Only before anything is chosen: the builder's own links (a step, Add
+  // step, the sample) leave the query, and must not bring the picker back.
+  if (isNew && !template && content === null) {
     return (
       <Page
         breadcrumbs={breadcrumbs}
@@ -468,39 +511,83 @@ export default function WorkflowEditorPage({
     )
   }
 
-  // What it asks for when run: its own value inputs, and each Files step set
-  // to be chosen then (named by the step).
-  const inputs: Record<string, WorkflowInput> = {
-    ...Object.fromEntries(
-      (draft?.steps ?? [])
-        .filter(
-          (s) =>
-            s.plugin.startsWith('civex.files') &&
-            (s.config.source ?? 'run') === 'run',
-        )
-        .map((s) => [
-          s.id,
-          {
-            type: 'files',
-            label: typeof s.config.label === 'string' ? s.config.label : s.id,
-            description: null,
-          },
-        ]),
-    ),
-    ...Object.fromEntries(
-      (draft?.inputs ?? []).map((i) => [
-        i.key,
-        { type: i.type, label: i.label || null, description: null },
-      ]),
-    ),
+  const own = schemas.find((x) => x.name === draft?.schema)
+  const kind = own ? displayLabel(own.name, own.label) : 'record'
+  const labelOf = (f: string) =>
+    displayLabel(f, own?.fields.find((x) => x.name === f)?.label)
+  // Save and Discard appear once something has changed.
+  const dirty =
+    isNew || (content !== null && runKey(content, scripts) !== savedKey)
+  const discard = () => {
+    if (isNew) return closeOrBack()
+    setIssues(null)
+    setShowMissing(false)
+    setScripts({})
+    setContent(detail?.content ?? null)
+    setSavedKey(runKey(detail?.content ?? '', {}))
   }
+  const onSteps = !shell || tab === 'steps' || !pipeline
+  const secondary: PageMenuAction[] = [
+    ...(shell && draft
+      ? [
+          {
+            label: effectiveMode === 'yaml' ? 'See as steps' : 'See as text',
+            onClick: () => {
+              setTab('steps')
+              setMode(effectiveMode === 'yaml' ? 'builder' : 'yaml')
+            },
+          },
+        ]
+      : []),
+    ...(shell?.secondary ?? []),
+  ]
 
   return (
-    <SampleProvider>
+    <SampleProvider
+      stem={isNew ? '' : initialStem}
+      schema={draft?.schema ?? ''}
+      kind={kind}
+      needs={draft?.onUpdated ? draft.watchFields : []}
+      asks={(draft?.steps ?? [])
+        .filter(
+          (x) =>
+            x.plugin.startsWith('civex.files') &&
+            (x.config.source ?? 'run') === 'run',
+        )
+        .map((x) => ({
+          name: x.id,
+          label: typeof x.config.label === 'string' ? x.config.label : x.id,
+        }))
+        .concat(
+          (draft?.inputs ?? [])
+            .filter((i) => i.type === 'files')
+            .map((i) => ({ name: i.key, label: i.label || i.key })),
+        )}
+      values={(draft?.inputs ?? [])
+        .filter((i) => i.type === 'value')
+        .map((i) => ({
+          name: i.key,
+          label: i.label || i.key,
+          default: i.default ?? null,
+        }))}
+    >
       <WorkflowFilesProvider workflow={stem || undefined} scripts={scripts}>
         <Page
           breadcrumbs={breadcrumbs}
           title={isNew ? 'New workflow' : name}
+          meta={shell?.meta}
+          secondaryActions={secondary}
+          tabs={
+            shell && pipeline ? (
+              <TabNav
+                label="Workflow"
+                tabs={TABS.filter((t) => t.id !== 'settings' || shell.settings)}
+                value={tab}
+                onChange={setTab}
+                hrefFor={tabHref}
+              />
+            ) : undefined
+          }
           action={
             <div className="flex items-center gap-2">
               {showMissing && toFinish > 0 && (
@@ -508,35 +595,45 @@ export default function WorkflowEditorPage({
                   {toFinish} thing{toFinish === 1 ? '' : 's'} to choose
                 </span>
               )}
-              {pipeline && (
-                <Button onClick={() => setTryOpen((t) => !t)}>Try</Button>
+              {!dirty && pipeline && shell?.toggle}
+              {dirty && (
+                <>
+                  <Button onClick={discard}>
+                    {isNew ? 'Cancel' : 'Discard'}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    onClick={handleSave}
+                    disabled={save.isPending || !stem.trim()}
+                  >
+                    {save.isPending ? 'Saving…' : 'Save'}
+                  </Button>
+                </>
               )}
-              <Button onClick={() => closeOrBack()}>Cancel</Button>
-              <Button
-                variant="primary"
-                onClick={handleSave}
-                disabled={save.isPending || !stem.trim()}
-              >
-                {save.isPending ? 'Saving…' : 'Save'}
-              </Button>
             </div>
           }
         >
-          {isLoading ? (
+          {shell && pipeline && tab === 'runs' && shell.runs}
+          {shell && pipeline && tab === 'settings' && shell.settings}
+          {!onSteps ? null : isLoading ? (
             <p className="text-sm text-fg-muted">Loading…</p>
           ) : (
             <div className="grid items-start gap-4">
-              <SampleBar
-                schema={draft?.schema ?? ''}
-                kind={
-                  schemas.find((x) => x.name === draft?.schema)?.label ??
-                  draft?.schema ??
-                  'record'
-                }
-              />
-              <div className="flex min-w-0 flex-col gap-3">
+              {!choosing && !(effectiveMode === 'builder' && draft) && (
+                <TestPane>
+                  <SampleBar base={base} labelOf={labelOf} />
+                </TestPane>
+              )}
+              {choosing && (
+                <TestPane>
+                  <SampleChoice onDone={() => navigate(base)} />
+                </TestPane>
+              )}
+              <div
+                className={`flex min-w-0 flex-col gap-3 ${choosing ? 'hidden' : ''}`}
+              >
                 <div
-                  className={`flex flex-wrap items-center justify-between gap-2 ${pipeline ? '' : 'hidden'}`}
+                  className={`flex flex-wrap items-center justify-between gap-2 ${pipeline && isNew ? '' : 'hidden'}`}
                 >
                   <SegmentedControl
                     label="Edit as"
@@ -570,13 +667,17 @@ export default function WorkflowEditorPage({
                     view={view}
                     base={base}
                     highlight={added}
-                    onAdded={(id) => {
+                    onAdded={(id, at) => {
                       setAdded(id)
-                      const n = (draft?.steps.length ?? 0) + 1
-                      navigate(`${base}/steps/${n}`, { state: { focus: true } })
+                      navigate(`${base}/steps/${at + 1}`, {
+                        state: { focus: true },
+                      })
                     }}
                     onScripts={setScripts}
                     onLeave={() => navigate(base)}
+                    {...(pipeline
+                      ? { test: { canRun: toFinish === 0, labelOf } }
+                      : {})}
                   />
                 ) : (
                   <>
@@ -660,33 +761,11 @@ export default function WorkflowEditorPage({
                   </>
                 )}
               </div>
-              {pipeline && tryOpen && (
-                <TrialPanel
-                  content={content ?? ''}
-                  schema={draft?.schema ?? ''}
-                  inputs={inputs}
-                  plugins={plugins}
-                  scripts={scripts}
-                  ready={!!draft && toFinish === 0}
-                  waiting={
-                    draft
-                      ? `Choose ${toFinish} more thing${toFinish === 1 ? '' : 's'} first and you can try it.`
-                      : 'Fix the YAML and you can try it.'
-                  }
-                  onInvalid={setIssues}
-                />
-              )}
-              {pipeline && routeStem && (
-                <Disclosure summary="Test cases">
-                  <div className="p-3">
-                    <WorkflowTestsPanel stem={routeStem} />
-                  </div>
-                </Disclosure>
-              )}
             </div>
           )}
         </Page>
       </WorkflowFilesProvider>
+      {leaveQuestion}
     </SampleProvider>
   )
 }

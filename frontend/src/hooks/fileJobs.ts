@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import type { TaskProgress } from '../utils/backgroundTasks'
 
 /** Something a person asked of their files that takes a while: working out what
  * is where, moving files onto one drive, building a folder. It lives outside
@@ -9,7 +10,7 @@ export interface FileJob {
   title: string
   detail?: string
   /** How far along, when that is known (a move). */
-  progress?: { fraction: number; label: string; count?: string }
+  progress?: TaskProgress
   startedAt: number
   /** Only waiting on work that shows itself (a move has its own row in the
    * status bar): not shown twice. */

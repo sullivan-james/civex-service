@@ -1,8 +1,11 @@
 import type { FilterTreeWire } from './filterTree'
+import { fileLine } from './stepLanguage'
 import {
   isMap,
+  isScalar,
   isSeq,
   parseDocument,
+  type Scalar,
   type Document,
   YAMLMap,
   YAMLSeq,
@@ -36,7 +39,10 @@ export interface DraftStep {
 }
 
 export interface DraftRun {
+  /** The line that runs it; for a `file:` step, the one civex derives. */
   command: string
+  /** `file: clean.py`: the step's code is that file of the workflow's folder. */
+  file?: string
   /** The container image it runs in; '' = the workflow's, or this machine. */
   image: string
   /** Lines run once on top of the image (`pip install …`). */
@@ -48,6 +54,8 @@ export interface DraftRun {
   /** `context:` and `lookup:` as written: shown as inputs, kept as they are. */
   context?: Record<string, unknown>
   lookup?: Record<string, unknown>
+  /** It names child records of its own (`children:`), kept as written. */
+  ownChildren?: boolean
 }
 
 /** The child records of the run's records a step is given (`children:`). */
@@ -68,11 +76,21 @@ export interface DraftSchedule {
   limit: number | null
 }
 
+/** `triggers.workflow_finished`: start it when another workflow finishes. */
+export interface DraftAfter {
+  workflow: string
+  /** `succeeded`: on the records that did not fail; `finished`: either way. */
+  when: 'succeeded' | 'finished'
+}
+
 export interface DraftInput {
   /** The key steps use: `__input__.<key>`. */
   key: string
   type: 'files' | 'value'
   label: string
+  /** For a value: what it is when none is given (a number or text, as
+   * written); null: none. */
+  default?: unknown
 }
 
 export interface WorkflowDraft {
@@ -86,6 +104,9 @@ export interface WorkflowDraft {
   /** The fields whose change starts it; empty = any field. */
   watchFields: string[]
   schedule: DraftSchedule | null
+  after: DraftAfter | null
+  /** `triggers.where`: what starts it by itself skips records not matching. */
+  onlyWhere: FilterTreeWire | null
   /** `runs_on: server`: a host runs it, not this computer. */
   runsOn: 'device' | 'server'
   /** The addresses it may reach; null = no internet (`network: none`). */
@@ -111,6 +132,8 @@ export function emptyDraft(): WorkflowDraft {
     onUpdated: false,
     watchFields: [],
     schedule: null,
+    after: null,
+    onlyWhere: null,
     runsOn: 'device',
     network: null,
     image: '',
@@ -143,16 +166,25 @@ function strings(value: unknown): string[] {
 /** What a `run:` step holds: `run: |` text with its other keys beside it, or
  * `run:` as a mapping (`command`, `image`, …). */
 function readRun(step: Record<string, unknown>): DraftRun {
-  const held = typeof step.run === 'string' ? step : plain(step.run)
+  const file = typeof step.file === 'string' ? step.file : undefined
+  const held =
+    typeof step.run === 'string' || file !== undefined ? step : plain(step.run)
   const command = typeof step.run === 'string' ? step.run : held.command
   return {
-    command: text(command),
+    command: file !== undefined ? fileLine(file) : text(command),
+    ...(file !== undefined ? { file } : {}),
     image: text(held.image),
-    setup: strings(held.setup),
+    setup:
+      typeof held.setup === 'string'
+        ? held.setup.trim()
+          ? [held.setup]
+          : []
+        : strings(held.setup),
     files: strings(held.files),
     outputs: strings(held.outputs),
     ...(held.context ? { context: plain(held.context) } : {}),
     ...(held.lookup ? { lookup: plain(held.lookup) } : {}),
+    ...(held.children ? { ownChildren: true } : {}),
   }
 }
 
@@ -201,6 +233,9 @@ export function readDraft(content: string): ReadResult {
     ? plain(triggers.record_updated)
     : null
   const sched = triggers.schedule ? plain(triggers.schedule) : null
+  const after = triggers.workflow_finished
+    ? plain(triggers.workflow_finished)
+    : null
   const steps = ((wf.steps as unknown[]) ?? []).map((s) => {
     const step = plain(s)
     return {
@@ -212,18 +247,22 @@ export function readDraft(content: string): ReadResult {
       ...(typeof step.uses === 'string'
         ? { uses: step.uses, with: { ...plain(step.with) } }
         : {}),
-      ...(step.run !== undefined && step.uses === undefined
+      ...((step.run !== undefined || typeof step.file === 'string') &&
+      step.uses === undefined
         ? { run: readRun(step) }
         : {}),
       ...(typeof step.for_each === 'string' ? { forEach: step.for_each } : {}),
     }
   })
+  const given =
+    Array.isArray(wf.children) || Object.keys(plain(wf.children)).length > 0
   const inputs = Object.entries(plain(wf.inputs)).map(([key, v]) => {
     const decl = plain(v)
     return {
       key,
       type: decl.type === 'value' ? ('value' as const) : ('files' as const),
       label: text(decl.label),
+      default: decl.default ?? null,
     }
   })
   return {
@@ -253,14 +292,97 @@ export function readDraft(content: string): ReadResult {
             limit: typeof sched.limit === 'number' ? sched.limit : null,
           }
         : null,
+      after: after
+        ? {
+            workflow: text(after.workflow),
+            when: after.when === 'finished' ? 'finished' : 'succeeded',
+          }
+        : null,
+      onlyWhere:
+        triggers.where && typeof triggers.where === 'object'
+          ? (triggers.where as FilterTreeWire)
+          : null,
       runsOn: wf.runs_on === 'server' ? 'server' : 'device',
       network: readNetwork(wf.needs),
       image: text(wf.image),
       children: readChildren(wf.children),
       inputs,
-      steps,
+      steps: withImplicitApply(steps, given),
     },
   }
+}
+
+/** The built-in step that writes what the code steps above it would change. */
+export const APPLY_STEP = 'civex.apply@1'
+
+/** A step whose code runs (commands, a file, a step folder). */
+export const isCode = (s: DraftStep) => !!s.run || s.uses !== undefined
+
+/** What an Apply step at `index` takes: "Saves changes from: a, b" (the code
+ * steps since the Apply before it), or that there are none yet. */
+export function savesChangesFrom(steps: DraftStep[], index: number): string {
+  const from: string[] = []
+  for (let i = index - 1; i >= 0; i--) {
+    if (steps[i].plugin === APPLY_STEP) break
+    if (isCode(steps[i])) from.unshift(steps[i].id)
+  }
+  return from.length
+    ? `Saves changes from: ${from.join(', ')}`
+    : 'No code step above to save changes from.'
+}
+
+/** A code step handed records read from the project (`children:`). */
+const readsProject = (s: DraftStep, children: boolean) =>
+  !!s.run && (!!s.run.ownChildren || children)
+
+/** A step that should come after an Apply: a built-in, or code handed
+ * records from the project. */
+const needsApplied = (s: DraftStep, children: boolean) =>
+  s.plugin !== APPLY_STEP && (!isCode(s) || readsProject(s, children))
+
+/** `steps` of a workflow written before Apply steps, with Apply where civex
+ * runs one (and the builder writes it on the next save): before a built-in
+ * after code, before code handed child records after code, and at the end
+ * when code is last. A workflow with an Apply is left as it is. */
+export function withImplicitApply(
+  steps: DraftStep[],
+  children = false,
+): DraftStep[] {
+  if (steps.some((s) => s.plugin === APPLY_STEP)) return steps
+  const taken = new Set(steps.map((s) => s.id))
+  const apply = (): DraftStep => {
+    const id = newStepId('apply', taken)
+    taken.add(id)
+    return { id, plugin: APPLY_STEP, config: {}, inputs: {}, condition: '' }
+  }
+  const out: DraftStep[] = []
+  let dirty = false
+  for (const s of steps) {
+    if (dirty && needsApplied(s, children)) {
+      out.push(apply())
+      dirty = false
+    }
+    out.push(s)
+    dirty = dirty || isCode(s)
+  }
+  if (dirty) out.push(apply())
+  return out.length === steps.length ? steps : out
+}
+
+/** What a step should say about the Apply before it: a step that needs
+ * what code above it changed, with no Apply between them. */
+export function applyHint(
+  steps: DraftStep[],
+  index: number,
+  children = false,
+): string | null {
+  const step = steps[index]
+  if (!step || !needsApplied(step, children)) return null
+  for (let i = index - 1; i >= 0; i--) {
+    if (steps[i].plugin === APPLY_STEP) return null
+    if (isCode(steps[i])) return "Doesn't see the changes above until Apply."
+  }
+  return null
 }
 
 type Doc = Document.Parsed | Document
@@ -318,16 +440,38 @@ function putList(doc: Doc, map: YAMLMap, key: string, list: string[]) {
   map.delete(key)
 }
 
+/** `setup:` as a block of text (`setup: |`) once it is one entry, as the
+ * Prepare box writes it; a list nobody changed stays a list. */
+function putSetup(doc: Doc, map: YAMLMap, setup: string[]) {
+  if (setup.length !== 1) return putList(doc, map, 'setup', setup)
+  const current = map.get('setup', true)
+  if (isScalar(current) && current.value === setup[0]) return
+  if (
+    isSeq(current) &&
+    current.items.length === 1 &&
+    String(current.toJSON()[0]) === setup[0]
+  )
+    return
+  const node = doc.createNode(setup[0]) as Scalar
+  if (setup[0].includes('\n')) node.type = 'BLOCK_LITERAL'
+  map.set('setup', node)
+}
+
 /** A `run:` step's keys. `run: |` keeps its other keys beside it; `run:` as a
  * mapping keeps them inside, the commands under `command`. */
 function writeRun(doc: Doc, node: YAMLMap, run: DraftRun) {
+  if (run.file !== undefined) {
+    // The file says how it runs: no `run:` beside it.
+    node.delete('run')
+    put(doc, node, 'file', run.file)
+  } else node.delete('file')
   const held = node.get('run', true)
   const inside = isMap(held)
   const holder = inside ? (held as YAMLMap) : node
-  if (!inside) put(doc, node, 'run', run.command)
+  if (run.file === undefined && !inside) put(doc, node, 'run', run.command)
   if (inside) put(doc, holder, 'command', run.command)
   put(doc, holder, 'image', run.image || undefined)
-  putList(doc, holder, 'setup', run.setup)
+  putSetup(doc, holder, run.setup)
   putList(doc, holder, 'files', run.files)
   putList(doc, holder, 'outputs', run.outputs)
 }
@@ -402,7 +546,21 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
 
   const wantCreated = !!draft.schema && draft.onCreated
   const wantUpdated = !!draft.schema && draft.onUpdated
-  if (wantCreated || wantUpdated || draft.schedule) {
+  // An empty group is no condition: nothing is written until one is chosen.
+  const w = draft.onlyWhere as { and?: unknown[]; or?: unknown[] } | null
+  const wantWhere =
+    !!draft.schema &&
+    w !== null &&
+    !(Array.isArray(w.and) && w.and.length === 0) &&
+    !(Array.isArray(w.or) && w.or.length === 0)
+  if (
+    wantCreated ||
+    wantUpdated ||
+    draft.schedule ||
+    draft.after ||
+    wantWhere ||
+    isMap(root.get('triggers', true))
+  ) {
     addTop('triggers')
     const triggers = mapAt(doc, root, 'triggers')
     if (wantCreated) {
@@ -426,7 +584,23 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
       put(doc, sch, 'where', s.where ?? undefined)
       put(doc, sch, 'limit', s.limit ?? undefined)
     } else triggers.delete('schedule')
-  } else root.delete('triggers')
+    if (draft.after) {
+      const fin = mapAt(doc, triggers, 'workflow_finished')
+      put(doc, fin, 'workflow', draft.after.workflow)
+      // `succeeded` is the default: written only when it was already there.
+      put(
+        doc,
+        fin,
+        'when',
+        draft.after.when === 'finished' || fin.has('when')
+          ? draft.after.when
+          : undefined,
+      )
+    } else triggers.delete('workflow_finished')
+    put(doc, triggers, 'where', wantWhere ? draft.onlyWhere : undefined)
+    // Keys the form doesn't own stay; with none left, no `triggers` at all.
+    if (triggers.items.length === 0) root.delete('triggers')
+  }
 
   if (draft.runsOn === 'server') {
     addTop('runs_on')
@@ -459,6 +633,15 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
       const decl = mapAt(doc, inputs, input.key)
       put(doc, decl, 'type', input.type)
       put(doc, decl, 'label', input.label || undefined)
+      if (input.type === 'value')
+        put(
+          doc,
+          decl,
+          'default',
+          input.default == null || input.default === ''
+            ? undefined
+            : input.default,
+        )
     }
   } else root.delete('inputs')
 
@@ -524,6 +707,41 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
 
 /** An id for a new step from its action's name, not used by another step:
  * `read_a_file`, `read_a_file_2`, … */
+/** `steps` with every mention of the reference `from` (`__input__.n`) made
+ * `to`: in inputs, `for_each`, the `if:` text and any text in the step's
+ * settings, as civex's own upgrades retarget a reference. */
+export function renameRef(
+  steps: DraftStep[],
+  from: string,
+  to: string,
+): DraftStep[] {
+  const pat = new RegExp(
+    `(?<![\\w.-])${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`,
+    'g',
+  )
+  const swap = (v: unknown): unknown =>
+    typeof v === 'string'
+      ? v.replace(pat, to)
+      : Array.isArray(v)
+        ? v.map(swap)
+        : v && typeof v === 'object'
+          ? Object.fromEntries(
+              Object.entries(v as Record<string, unknown>).map(([k, x]) => [
+                k,
+                swap(x),
+              ]),
+            )
+          : v
+  return steps.map((s) => ({
+    ...s,
+    inputs: swap(s.inputs) as Record<string, string>,
+    condition: s.condition.replace(pat, to),
+    config: swap(s.config) as Record<string, unknown>,
+    ...(s.with ? { with: swap(s.with) as Record<string, unknown> } : {}),
+    ...(s.forEach ? { forEach: s.forEach.replace(pat, to) } : {}),
+  }))
+}
+
 export function newStepId(base: string, taken: Iterable<string>): string {
   const slug =
     base

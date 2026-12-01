@@ -214,7 +214,8 @@ class AnalyticsService:
         self, filters: AnalyticsFilters
     ) -> list[TriggerBreakdownPoint]:
         """Job counts grouped by trigger type (record_created /
-        record_updated / manual) -- a snapshot over the filtered range, not
+        record_updated / schedule / workflow_finished / manual)
+        -- a snapshot over the filtered range, not
         a time series. Applies `start`, `end`, `workflow_id`, `status`,
         `trigger` (narrows to a single trigger)."""
         rows = self._jobs.trigger_counts(

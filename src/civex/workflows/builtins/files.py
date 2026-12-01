@@ -34,8 +34,8 @@ class Step(BuiltinStep):
             name=PROVIDED,
             type="any",
             required=False,
-            description="What was chosen when the workflow was run. Filled in "
-            "by civex; leave it out.",
+            description="The files chosen each time the workflow is run. civex "
+            "fills it in; leave it out.",
         )
     ]
     outputs = [
@@ -94,7 +94,7 @@ class Step(BuiltinStep):
             description="Also take files in the folders inside the folder.",
         )
         field: str | None = Field(
-            title="Field",
+            title="File field",
             json_schema_extra=when(
                 "source", "field", extra=hint("field", dtypes=["file", "file_list"])
             ),

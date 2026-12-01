@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import String, and_, cast, func, or_, select, update
@@ -150,6 +151,12 @@ def _now() -> datetime:
 class LocalWorkflowJobRepository:
     def __init__(self, session: Session) -> None:
         self._s = session
+
+    def savepoint(self) -> Any:
+        """A SQL SAVEPOINT as a context manager: what is done inside it is
+        rolled back on an exception (and the session stays usable), kept
+        otherwise."""
+        return self._s.begin_nested()
 
     def enqueue(
         self,
@@ -571,6 +578,70 @@ class LocalWorkflowJobRepository:
         )
         return _to_dto(row) if row else None
 
+    def step_totals(self, job_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
+        """How each step went across these runs: per step, its place, kind of
+        step, how many runs it ended in each status, the seconds they took in
+        all and the longest, and one error. A chunk of runs per query."""
+        out: dict[str, dict[str, Any]] = {}
+        for i in range(0, len(job_ids), _STEP_CHUNK):
+            rows = (
+                self._s.query(
+                    StepExecution.step_id,
+                    StepExecution.plugin,
+                    StepExecution.status,
+                    func.min(StepExecution.position),
+                    func.count(StepExecution.id),
+                    func.sum(StepExecution.duration_seconds),
+                    func.max(StepExecution.duration_seconds),
+                    func.max(StepExecution.error),
+                )
+                .filter(StepExecution.job_id.in_(job_ids[i : i + _STEP_CHUNK]))
+                .group_by(
+                    StepExecution.step_id, StepExecution.plugin, StepExecution.status
+                )
+                .all()
+            )
+            for step, plugin, status, pos, n, secs, longest, error in rows:
+                st = out.setdefault(
+                    step,
+                    {
+                        "step_id": step,
+                        "plugin": plugin,
+                        "position": pos,
+                        "statuses": {},
+                        "seconds": 0.0,
+                        "longest": 0.0,
+                        "error": None,
+                    },
+                )
+                st["position"] = min(st["position"], pos)
+                st["statuses"][status] = st["statuses"].get(status, 0) + n
+                st["seconds"] += secs or 0.0
+                st["longest"] = max(st["longest"], longest or 0.0)
+                if error and status == "failed" and st["error"] is None:
+                    st["error"] = error
+        return sorted(out.values(), key=lambda st: st["position"])
+
+    def job_with_step(
+        self, job_ids: list[uuid.UUID], step_id: str, record_id: uuid.UUID | None
+    ) -> uuid.UUID | None:
+        """One of these runs that has `step_id` (about `record_id` when given):
+        a failed one first, else the first made. Reads the first chunk only."""
+        q = (
+            self._s.query(WorkflowJob.id)
+            .join(StepExecution, StepExecution.job_id == WorkflowJob.id)
+            .filter(
+                WorkflowJob.id.in_(job_ids[:_STEP_CHUNK]),
+                StepExecution.step_id == step_id,
+            )
+        )
+        if record_id is not None:
+            q = q.filter(WorkflowJob.record_id == record_id)
+        row = q.order_by(
+            (StepExecution.status != "failed"), WorkflowJob.created_at
+        ).first()
+        return row[0] if row else None
+
     def count_active_for_workflow(self, workflow_name: str) -> int:
         """Pending or running jobs queued against this workflow name -- these
         would fail to find their workflow definition mid-run if the file
@@ -692,6 +763,9 @@ class LocalWorkflowJobRepository:
         if end is not None:
             q = q.filter(WorkflowJob.created_at < end)
         return [d for (d,) in q.all() if d is not None]
+
+
+_STEP_CHUNK = 500
 
 
 def _touches_schema(schema_name: str):

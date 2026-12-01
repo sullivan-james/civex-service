@@ -84,9 +84,12 @@ export function StepFlow({
   preview,
   saves,
   updates,
+  takes,
 }: {
-  /** "Updates 3 Selections", from the last Try: a step that writes to records says so. */
+  /** A code step's changes to records, given to Apply ("Changes"): shown, never picked. */
   updates?: string
+  /** What an Apply step takes, in words ("Saves changes from: a, b"). */
+  takes?: string
   /** The last Try's short preview of `step.output` ("18 rows"), if any. */
   preview?: (ref: string) => string | null
   /** A built-in step that saves records says so in one chip ("Saves Selections"). */
@@ -114,13 +117,14 @@ export function StepFlow({
     ? flow.gives
     : [...usedHere, ...flow.gives.filter((o) => !usedHere.includes(o))]
   const limit = own?.run ? 8 : usedHere.length
-  const chip = 'rounded border px-1.5 py-0.5 text-xs'
+  const chip =
+    'max-w-full rounded border px-1.5 py-0.5 text-xs [overflow-wrap:anywhere]'
   const on = 'ring-2 ring-offset-1 ring-fg'
   return (
     <div className="space-y-1 text-xs text-fg-muted">
       {flow.gets.length > 0 && (
         <Chips
-          label="Inputs"
+          label="Gets"
           items={flow.gets.map((g) => g.name)}
           limit={8}
           render={(n, i) => {
@@ -131,8 +135,8 @@ export function StepFlow({
               focus.output === g.output
             const where =
               g.from && at(g.from) >= 0
-                ? ` · step ${at(g.from) + 1}`
-                : ' · record'
+                ? ` · from step ${at(g.from) + 1}`
+                : ' · from the record'
             return (
               <span
                 key={i}
@@ -152,17 +156,23 @@ export function StepFlow({
           }}
         />
       )}
+      {takes && (
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <span className="w-16 shrink-0">Gets</span>
+          <span>{takes}</span>
+        </div>
+      )}
       {updates && !saves && (
-        <div className="flex items-center gap-1">
-          <span className="w-16">Results</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <span className="w-16 shrink-0">Gives</span>
           <span className={chip} style={chipStyle(at(step) + 1)}>
             {at(step) + 1} · {updates}
           </span>
         </div>
       )}
       {saves && (
-        <div className="flex items-center gap-1">
-          <span className="w-16">Results</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <span className="w-16 shrink-0">Gives</span>
           <span className={chip} style={chipStyle(at(step) + 1)}>
             {at(step) + 1} · {saves}
           </span>
@@ -170,7 +180,7 @@ export function StepFlow({
       )}
       {!saves && gives.length > 0 && (
         <Chips
-          label="Results"
+          label="Gives"
           items={gives}
           limit={limit}
           render={(o) => {

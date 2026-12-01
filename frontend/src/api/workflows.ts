@@ -1,12 +1,16 @@
 import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
-import { queryBody, type RecordSelection } from './records'
+import type { BatchRevert } from './audit'
+import { queryBody, type FileUpload, type RecordSelection } from './records'
 import { apiUrl, hostFetch } from '../utils/host'
+import { fileBatches, filesApi, type FileRef } from './files'
 
 export interface WorkflowInput {
   type: string
   label: string | null
   description: string | null
+  /** For a value: what it is when none is given. */
+  default?: unknown
 }
 
 export interface Workflow {
@@ -21,11 +25,19 @@ export interface Workflow {
   runs_on: string[]
   /** Off: its triggers start nothing; it runs only when someone starts it. */
   enabled: boolean
+  /** Why the host no longer starts it by itself ("Stopped after 5 failures");
+   * null or absent while it starts as usual. */
+  stopped?: string | null
 }
 
 export interface WorkflowTrigger {
-  schema_name: string
+  /** Null for a trigger about no kind of record (`workflow_finished`). */
+  schema_name: string | null
   fields: string[] | null
+  /** `workflow_finished`: the workflow whose end starts it. */
+  workflow?: string | null
+  /** `workflow_finished`: `succeeded` or `finished` (either way). */
+  when?: string | null
 }
 
 /** A folder on the computer civex runs on, to read the files of a step from. */
@@ -150,12 +162,6 @@ export interface WorkflowTemplate {
   script: string | null
 }
 
-export interface TestCaseResult {
-  name: string
-  ok: boolean
-  problems: string[]
-}
-
 /** One option of a reusable step (`step.yaml`), shown as a form field. */
 export interface StepOption {
   name: string
@@ -190,21 +196,10 @@ export const workflowsApi = {
     api.get<{ language: string; source: string }>(
       `/workflows/types/${encodeURIComponent(schema)}?language=${language}`,
     ),
-  tests: (stem: string) =>
-    api.get<{ content: string }>(
-      `/workflows/${encodeURIComponent(stem)}/tests`,
-    ),
-  saveTests: (stem: string, content: string) =>
-    api.put<{ content: string }>(
-      `/workflows/${encodeURIComponent(stem)}/tests`,
-      { content },
-    ),
-  runTests: (stem: string) =>
-    api.post<TestCaseResult[]>(
-      `/workflows/${encodeURIComponent(stem)}/tests/run`,
-      {},
-    ),
   list: () => api.get<Workflow[]>('/workflows'),
+  /** Let a workflow the host stopped (after repeated failures) start again. */
+  startAgain: (stem: string) =>
+    api.post<void>(`/workflows/${encodeURIComponent(stem)}/start-again`, {}),
   get: (stem: string) =>
     api.get<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`),
   save: (stem: string, content: string, baseVersion?: number | null) =>
@@ -218,18 +213,32 @@ export const workflowsApi = {
     ),
   /** One run of a workflow per record (or per batch), in one request: for
    * the ticked records, or every record a list's query shows. */
-  runMany: (name: string, selection: RecordSelection) =>
-    api.post<RerunResult>(
-      `/workflows/${encodeURIComponent(name)}/run-many`,
-      'ids' in selection
+  /** `values`: what it asks for when started, by name (left out: defaults). */
+  runMany: (
+    name: string,
+    selection: RecordSelection,
+    values?: Record<string, unknown>,
+  ) =>
+    api.post<RerunResult>(`/workflows/${encodeURIComponent(name)}/run-many`, {
+      ...('ids' in selection
         ? { record_ids: selection.ids }
-        : queryBody(selection.query, selection.collection),
-    ),
-  run: (name: string, record_id: string) =>
+        : queryBody(selection.query, selection.collection)),
+      ...(values && Object.keys(values).length > 0 ? { values } : {}),
+    }),
+  run: (
+    name: string,
+    record_id: string,
+    values?: Record<string, unknown>,
+    /** Files it is started with, already stored, by input name: how a host
+     * takes them (`storeForTest`). */
+    inputs?: Record<string, FileRef[]>,
+  ) =>
     api.post<WorkflowJob | HostedRun>(
       `/workflows/${encodeURIComponent(name)}/run`,
       {
         record_id,
+        ...(values && Object.keys(values).length > 0 ? { values } : {}),
+        ...(inputs && Object.keys(inputs).length > 0 ? { inputs } : {}),
       },
     ),
 
@@ -246,25 +255,48 @@ export const workflowsApi = {
     sample = 5,
     scripts: Record<string, string> = {},
     onlyStep?: string,
+    madeUp?: MadeUpRecord,
+    /** The values it is started with, by name. */
+    values: Record<string, unknown> = {},
+    /** A word naming this test, to follow its steps (`watchTry`). */
+    watch?: string,
   ) => {
     const files = Object.entries(fileInputs).filter(([, f]) => f.length > 0)
-    if (files.length === 0)
+    const madeUpFiles = madeUp?.files ?? []
+    const madeUpBody = madeUp ? madeUpWire(madeUp) : undefined
+    if (files.length === 0 && madeUpFiles.length === 0)
       return api.post<TrialMany>('/workflows/try-many', {
         content,
         record_ids: recordIds,
         sample,
         ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
         ...(onlyStep ? { only_step: onlyStep } : {}),
+        ...(madeUpBody ? { made_up: madeUpBody } : {}),
+        ...(Object.keys(values).length > 0 ? { values } : {}),
+        ...(watch ? { watch } : {}),
       })
     const form = new FormData()
     form.append('content', content)
     form.append('scripts', JSON.stringify(scripts))
     form.append('sample', String(sample))
     if (onlyStep) form.append('only_step', onlyStep)
+    if (madeUpBody) form.append('made_up', JSON.stringify(madeUpBody))
+    if (Object.keys(values).length > 0)
+      form.append('values', JSON.stringify(values))
+    if (watch) form.append('watch', watch)
     for (const id of recordIds) form.append('record_ids', id)
     for (const [name, list] of files) for (const f of list) form.append(name, f)
+    for (const { field, file } of madeUpFiles)
+      form.append(`made_up.${field}`, file, file.name)
     return api.upload<TrialMany>('/workflows/try-many', form)
   },
+
+  /** How far the test started with `watch` has got, step by step; empty
+   * when it isn't running (yet, or any more). */
+  watchTry: (watch: string) =>
+    api.get<TrialLive>(
+      `/workflows/try-many/${encodeURIComponent(watch)}/steps`,
+    ),
 
   /** Try it where the host runs workflows: ask the host for a trial (it runs on
    * the host's runner, nothing is applied or kept), then poll it until it has
@@ -278,6 +310,13 @@ export const workflowsApi = {
     signal?: AbortSignal,
     pollMs = TRIAL_POLL_MS,
     onlyStep?: string,
+    madeUp?: MadeUpRecord,
+    /** Files it is started with, by input name, already stored
+     * (`storeForTest`). */
+    inputs: Record<string, FileRef[]> = {},
+    values: Record<string, unknown> = {},
+    /** Told how far it has got each time it is asked, null once over. */
+    onLive?: (live: TrialLive | null) => void,
   ): Promise<TrialMany> => {
     const started = await api.post<HostedTrial>('/workflows/trials', {
       content,
@@ -285,6 +324,9 @@ export const workflowsApi = {
       sample,
       ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
       ...(onlyStep ? { only_step: onlyStep } : {}),
+      ...(madeUp ? { made_up: madeUpWire(madeUp) } : {}),
+      ...(Object.keys(inputs).length > 0 ? { inputs } : {}),
+      ...(Object.keys(values).length > 0 ? { values } : {}),
     })
     const done = (t: HostedTrial) => TRIAL_FINISHED.includes(t.status)
     if (!started.id || done(started))
@@ -296,6 +338,7 @@ export const workflowsApi = {
         throw new DOMException('Cancelled', 'AbortError')
       }
       const now = await api.get<HostedTrial>(`/workflows/trials/${id}`)
+      onLive?.(done(now) ? null : (now.live ?? null))
       if (done(now)) {
         if (now.error) throw new Error(now.error)
         return {
@@ -385,17 +428,8 @@ export const workflowsApi = {
     want?: string | null
     record_id?: string | null
     scripts?: Record<string, string>
+    values?: Record<string, unknown>
   }) => api.post<SourceGroup[]>('/workflows/sources', body),
-  /** Use a pasted table or a value in place of an input of a step, for this
-   * sample's step runs (null text removes it). */
-  standIn: (body: {
-    content: string
-    step: number
-    input: string
-    kind: 'table' | 'value'
-    text: string | null
-    record_id?: string | null
-  }) => api.post<{ ref: string; set: boolean }>('/workflows/stand-in', body),
   /** The columns of the table a step gets from the last Try, three values each. */
   inputColumns: (body: {
     content: string
@@ -420,9 +454,12 @@ export const workflowsApi = {
     recordId: string,
     fileInputs: Record<string, File[]>,
     folders: Record<string, FolderChoice> = {},
+    values: Record<string, unknown> = {},
   ): Promise<WorkflowJob> => {
     const form = new FormData()
     form.append('record_id', recordId)
+    if (Object.keys(values).length > 0)
+      form.append('values', JSON.stringify(values))
     // A folder on this computer is read by the server itself: only its path
     // is sent, nothing is uploaded.
     if (Object.keys(folders).length > 0)
@@ -441,7 +478,7 @@ export const workflowsApi = {
     )
     if (!res.ok) {
       const body = await res.json().catch(() => ({}))
-      throw new Error(body.detail ?? `HTTP ${res.status}`)
+      throw new ApiError(body.detail, res.status, body)
     }
     return res.json()
   },
@@ -460,6 +497,28 @@ export interface HostedTrial {
   error: string | null
   trials: TrialOnRecord[]
   sampled: boolean
+  /** While it runs: how far the record being tried has got. */
+  live?: TrialLive | null
+}
+
+/** Where a step of a test is: not started, handed to a runner that hasn't
+ * taken it, getting ready, running, or over. */
+export type LiveState =
+  'waiting' | 'queued' | 'preparing' | 'running' | 'done' | 'failed' | 'skipped'
+
+/** One step of a test while it runs: `seconds` so far (or taken, once
+ * over), and the last lines it printed. */
+export interface LiveStep {
+  id: string
+  state: LiveState
+  seconds: number | null
+  log: string[]
+}
+
+/** A running test's steps, for the record being tried now. */
+export interface TrialLive {
+  record_id: string | null
+  steps: LiveStep[]
 }
 
 /** One value a trial run would change. */
@@ -502,6 +561,46 @@ export interface TrialOnRecord {
   /** Null when it can't run there; `problem` says why. */
   result: TrialResult | null
   problem: string | null
+  /** The record was made up for the test and never kept. */
+  made_up?: boolean
+}
+
+/** A record made up to test on: created inside the test and never kept. Its
+ * `id` stays the same while it is edited, so steps already tested on it can
+ * be reused. */
+export interface MadeUpRecord {
+  id: string
+  collection: string
+  schema_name: string
+  data: Record<string, unknown>
+  parent_record_id?: string
+  /** Files chosen for its file fields, sent with the test. */
+  files: FileUpload[]
+}
+
+const storedForTest = new WeakMap<File, FileRef>()
+
+/** Stores files a test where the host runs it is given (a host takes them
+ * stored, then named), each file once while the page is open: testing again
+ * sends nothing new. Rejects with the reason one couldn't be stored. */
+export async function storeForTest(files: File[]): Promise<FileRef[]> {
+  const todo = files.filter((f) => !storedForTest.has(f))
+  for (const batch of fileBatches(todo)) {
+    const got = await filesApi.uploadBatch(batch)
+    got.files.forEach((ref, i) => storedForTest.set(batch[i], ref))
+    if (got.stopped) throw new Error(got.stopped.message)
+  }
+  return files.map((f) => storedForTest.get(f) as FileRef)
+}
+
+function madeUpWire(m: MadeUpRecord) {
+  return {
+    id: m.id,
+    collection: m.collection,
+    schema_name: m.schema_name,
+    data: m.data,
+    ...(m.parent_record_id ? { parent_record_id: m.parent_record_id } : {}),
+  }
 }
 
 export interface TrialMany {
@@ -516,6 +615,8 @@ export interface TrialResult {
   changes: TrialRecordChange[]
   /** Records it touched beyond `changes` (only the first are listed). */
   more_changes?: number
+  /** `changes` are pending: no Apply step ran after the steps tried. */
+  unapplied?: boolean
   /** Runs its saves would start, by workflow name. */
   would_start: Record<string, number>
   error: ErrorDetails | null
@@ -611,6 +712,15 @@ export interface RunRow {
   artifacts?: RunArtifact[] | null
   /** What a host's run came to: `records` it ran on, `changed` it wrote. */
   counts?: Record<string, number>
+  /** Where a run that has not ended stands: `queued`, `waiting_for_runner`,
+   * `preparing` or `running`; null when the host cannot say. */
+  stage?: string | null
+  /** Whether the person asking started it; null when not known. */
+  mine?: boolean | null
+  /** Records it did not get done so far, when counted. */
+  failed?: number | null
+  chunks_done?: number | null
+  chunks_total?: number | null
   /** What the host lets this page do with the run. */
   can_cancel?: boolean
   can_rerun?: boolean
@@ -638,8 +748,60 @@ export interface RunRow {
         notes?: string[]
         /** What it ran in (image and digest, or this machine's tools). */
         environment?: Record<string, string>
+        /** The kind of step. */
+        plugin?: string
+        /** Why it failed (one record's reason, for many). */
+        error?: string | null
+        /** On many records: how many it ended in each status. */
+        records?: Record<string, number>
+        longest_seconds?: number | null
+        /** A host's runs: the wait for a runner and the getting ready,
+         * apart from `duration_seconds`. */
+        waited_seconds?: number | null
+        prepared_seconds?: number | null
       }[]
     | null
+  /** The record a run on one record was for. */
+  record_id?: string | null
+  /** Who started it, when known. */
+  started_by?: string | null
+  /** Minutes on the host's runners, and their kind, when it says. */
+  minutes?: number | null
+  runner_class?: string | null
+  /** Whether undo may be asked. */
+  can_undo?: boolean
+  /** Whether what it changed and what each step gave may be read. */
+  may_see_details?: boolean
+}
+
+/** What a run wrote (`GET /runs/{id}/changes`). */
+export interface RunChanges {
+  kinds: {
+    kind: string | null
+    added: number
+    changed: number
+    deleted: number
+    restored: number
+  }[]
+  fields: { kind: string | null; field: string; label: string; count: number }[]
+  fields_partial: boolean
+  records: {
+    record_id: string
+    action: string
+    name: string | null
+    kind: string | null
+    status: string | null
+    fields: {
+      field: string
+      label: string
+      before: unknown
+      after: unknown
+      deleted?: boolean
+    }[]
+    more_fields: number
+  }[]
+  more_records: number
+  total: number
 }
 
 export interface RunFailedRecord {
@@ -682,6 +844,26 @@ export const runsApi = {
     api.get<RunRow[]>(
       `/runs${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`,
     ),
+  changes: (id: string) =>
+    api.get<RunChanges>(`/runs/${encodeURIComponent(id)}/changes`),
+  /** One step's inputs and outputs (on many records: `record`'s, else a
+   * failed one's, else the first). */
+  step: (id: string, step: string, record?: string) =>
+    api.get<
+      StepExecution & {
+        job_id: string
+        record_id: string | null
+        clipped: boolean
+      }
+    >(
+      `/runs/${encodeURIComponent(id)}/steps/${encodeURIComponent(step)}${
+        record ? `?record=${encodeURIComponent(record)}` : ''
+      }`,
+    ),
+  planUndo: (id: string, force = false) =>
+    api.get<BatchRevert>(`/runs/${encodeURIComponent(id)}/undo?force=${force}`),
+  undo: (id: string, force = false) =>
+    api.post<BatchRevert>(`/runs/${encodeURIComponent(id)}/undo`, { force }),
 }
 
 export const jobsApi = {
@@ -806,8 +988,6 @@ export const automationApi = {
 
 /** One thing a step could refer to (`workflows/sources`). */
 export interface SourceEntry {
-  /** A made-up input stands in for this ("sample input"). */
-  stand_in?: boolean
   ref: string
   name: string
   kind: 'table' | 'files' | 'value' | null
@@ -820,6 +1000,26 @@ export interface SourceEntry {
   reason: string | null
 }
 
+/** What a step or run does to one kind of record. */
+export interface KindChanges {
+  kind: string | null
+  created: number
+  updated: number
+  deleted: number
+  restored?: number
+  files: number
+  /** The fields it sets, as shown. */
+  fields: string[]
+  rows: ChangeRow[]
+}
+
+export interface ChangeRow {
+  record: string | null
+  name: string | null
+  op: 'create' | 'update' | 'delete' | 'restore' | string
+  values: Record<string, { old: unknown; new: unknown }>
+}
+
 /** What a step did to records in the last Try (`updates` of its result). */
 export interface RecordWrites {
   records: number
@@ -827,6 +1027,8 @@ export interface RecordWrites {
   created: number
   deleted: number
   files: number
+  /** The same per kind of record, with rows for a table. */
+  kinds?: KindChanges[]
   preview: {
     record: string
     name: string | null
@@ -843,7 +1045,7 @@ export interface SourceGroup {
   at?: number | null
   /** What the step did to records, from the last Try. */
   writes?: RecordWrites | null
-  origin: 'record' | 'step' | 'loop'
+  origin: 'record' | 'step' | 'loop' | 'start'
   label?: string
   /** For a step: its number (from 1) and id. */
   step?: number

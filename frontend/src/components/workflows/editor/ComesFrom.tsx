@@ -1,8 +1,5 @@
 import { useState } from 'react'
-import { Button, SegmentedControl } from '../../ui'
-import { useQueryClient } from '@tanstack/react-query'
-import { workflowsApi } from '../../../api/workflows'
-import { useSample } from '../Sample'
+import { Button, SegmentedControl, TriggerPopover } from '../../ui'
 import type { IOSpec } from '../../../api/steps'
 import type {
   DraftChild,
@@ -13,17 +10,12 @@ import type { Schema } from '../../../api/schemas'
 import { displayLabel } from '../../../utils/naming'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
 import { inputLabel } from '../../../utils/pluginSettings'
-import {
-  findSource,
-  SourceCard,
-  SourceChooser,
-  useSources,
-} from './SourceChooser'
+import { findSource, InputSlot, SourceMenu, useSources } from './SourceChooser'
 
-/** What a step uses, each read in full ("calls: a table from Step 1 · find ·
- * 18 rows") with the one chooser behind Change and + Add input, and what it
- * repeats over. A built-in step has fixed inputs (`specs`); commands choose
- * their own. */
+/** What a step uses, each input a slot ("contour: [ table from Read CSV ▾ ]")
+ * that opens the grouped menu of what is available; + Add input picks from
+ * the same menu and names the input after what was picked. A built-in step
+ * has fixed inputs (`specs`); commands choose their own. */
 export function ComesFrom({
   step,
   index,
@@ -35,7 +27,10 @@ export function ComesFrom({
   schemas = [],
   onChildren,
   onChange,
+  given,
 }: {
+  /** What civex gives the step itself, said in words (not a slot). */
+  given?: string
   /** What a record is called here ("Selection"). */
   kind?: string
   /** The records beneath the record that every step of the workflow is given
@@ -51,143 +46,62 @@ export function ComesFrom({
   specs?: IOSpec[]
   onChange: (step: DraftStep) => void
 }) {
-  // Which input the chooser is open for: a name, '+' for a new one, or the loop.
-  const [open, setOpen] = useState<string | null>(null)
-  const want =
-    specs?.find((s) => s.name === open)?.type === 'table'
-      ? 'table'
-      : specs?.find((s) => s.name === open)?.type === 'files'
-        ? 'files'
-        : null
-  const { data: groups } = useSources(content, scripts, index, want)
-  const [standIn, setStandIn] = useState<string | null>(null)
-  const [text, setText] = useState('')
-  const [kindOf, setKindOf] = useState<'table' | 'value'>('table')
-  const { id: sample } = useSample()
-  const qc = useQueryClient()
-  async function sendStandIn(input: string, body: string | null) {
-    await workflowsApi.standIn({
-      content,
-      step: index,
-      input,
-      kind: kindOf,
-      text: body,
-      record_id: sample,
-    })
-    void qc.invalidateQueries({ queryKey: ['workflow-sources'] })
-    setStandIn(null)
-    setText('')
-  }
+  // One listing for every slot; a slot greys out what is the wrong kind.
+  const { data: groups } = useSources(content, scripts, index)
   const names = specs
     ? specs.map((s) => s.name)
     : Object.keys(step.inputs).filter((n) => step.inputs[n])
-  // An input's name is said only when there is more than one, as a plain label.
-  const plain = (n: string) => {
-    const spec = specs?.find((s) => s.name === n)
-    return spec
-      ? inputLabel(spec)
-      : n.charAt(0).toUpperCase() + n.slice(1).replace(/_/g, ' ')
+  const specOf = (n: string) => specs?.find((s) => s.name === n)
+  const kindsOf = (n: string) => {
+    const t = specOf(n)?.type
+    return t === 'table' ? ['table'] : t === 'files' ? ['files'] : undefined
+  }
+  // An input's name is said only when there is more than one, as a plain label;
+  // a commands step's input is always named (the code reads it by that name).
+  const label = (n: string) => {
+    const spec = specOf(n)
+    if (!spec) return n
+    return names.length > 1 ? inputLabel(spec) : undefined
   }
 
-  function pick(ref: string) {
+  function pick(name: string | null, ref: string) {
     if (ref.startsWith('__children__.')) {
       const schema = ref.slice('__children__.'.length)
       if (!children.some((c) => c.schema === schema))
         onChildren?.([...children, { schema, files: [] }])
-      setOpen(null)
       return
     }
-    const name =
-      open === '+' || open === null
-        ? uniqueName(ref.split('.')[1], Object.keys(step.inputs))
-        : open
-    onChange({ ...step, inputs: { ...step.inputs, [name]: ref } })
-    setOpen(null)
+    const key =
+      name ?? uniqueName(ref.split('.')[1] ?? 'input', Object.keys(step.inputs))
+    onChange({ ...step, inputs: { ...step.inputs, [key]: ref } })
+  }
+
+  function remove(name: string) {
+    const rest = { ...step.inputs }
+    delete rest[name]
+    onChange({ ...step, inputs: rest })
   }
 
   return (
-    <section aria-label="Inputs" className="space-y-2">
-      <h3 className="text-xs font-semibold uppercase text-fg-subtle">Inputs</h3>
-      {names.map((n) => {
-        const ref = step.inputs[n]
-        return (
-          <div key={n} className="flex flex-wrap items-center gap-2">
-            {ref ? (
-              <>
-                <SourceCard
-                  name={names.length > 1 ? plain(n) : undefined}
-                  refValue={ref}
-                  groups={groups}
-                  onChange={() => setOpen(n)}
-                />
-                {findSource(groups, ref)?.entry.stand_in ? (
-                  <>
-                    <span className="rounded border border-attention-muted bg-attention-subtle px-1.5 py-0.5 text-xs">
-                      sample input
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => void sendStandIn(n, null)}
-                    >
-                      Remove
-                    </Button>
-                  </>
-                ) : (
-                  !ref.startsWith('__') && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setStandIn(standIn === n ? null : n)}
-                    >
-                      Use a sample instead
-                    </Button>
-                  )
-                )}
-                {standIn === n && (
-                  <div className="w-full space-y-2 rounded-md border border-border p-2">
-                    <SegmentedControl
-                      size="sm"
-                      label="Kind of sample"
-                      value={kindOf}
-                      options={[
-                        { value: 'table', label: 'A table (paste CSV)' },
-                        { value: 'value', label: 'A value' },
-                      ]}
-                      onChange={setKindOf}
-                    />
-                    <textarea
-                      aria-label="Sample input"
-                      className="h-24 w-full rounded border border-border bg-canvas p-2 font-mono text-xs"
-                      placeholder={
-                        kindOf === 'table'
-                          ? 'number,start,end\n1,0.84,0.94'
-                          : 'a value'
-                      }
-                      value={text}
-                      onChange={(e) => setText(e.target.value)}
-                    />
-                    <Button
-                      size="sm"
-                      disabled={!text.trim()}
-                      onClick={() => void sendStandIn(n, text)}
-                    >
-                      Use this for my runs
-                    </Button>
-                  </div>
-                )}
-              </>
-            ) : (
-              <Button size="sm" onClick={() => setOpen(n)}>
-                Choose{' '}
-                {specs?.find((s) => s.name === n)
-                  ? inputLabel(specs.find((s) => s.name === n)!).toLowerCase()
-                  : n}
-              </Button>
-            )}
-          </div>
-        )
-      })}
+    <section aria-label="Gets" className="space-y-2">
+      <h3 className="text-xs font-semibold uppercase text-fg-subtle">Gets</h3>
+      {given && <p className="text-sm text-fg-muted">{given}</p>}
+      {names.map((n) => (
+        <InputSlot
+          key={n}
+          name={label(n)}
+          refValue={step.inputs[n] || undefined}
+          groups={groups}
+          kinds={kindsOf(n)}
+          empty={
+            specOf(n)
+              ? `Choose ${inputLabel(specOf(n)!).toLowerCase()}`
+              : 'Choose'
+          }
+          onPick={(ref) => pick(n, ref)}
+          onRemove={specs ? undefined : () => remove(n)}
+        />
+      ))}
       {!specs &&
         children.map((c) => {
           const child = schemas.find((s) => s.name === c.schema)
@@ -203,7 +117,7 @@ export function ComesFrom({
               className="space-y-1 rounded-md border bg-canvas px-3 py-2 text-sm"
             >
               <p className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs">
+                <span className="font-mono text-xs [overflow-wrap:anywhere]">
                   {c.schema.toLowerCase()}s
                 </span>
                 <span className="text-fg-muted">
@@ -261,20 +175,30 @@ export function ComesFrom({
           <p className="text-sm text-fg-muted">Uses nothing yet</p>
         )}
       {!specs && (
-        <button
-          type="button"
-          className="text-sm text-accent"
-          onClick={() => setOpen('+')}
+        <TriggerPopover
+          label="Add input"
+          trigger={({ toggle, open }) => (
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={open}
+              className="text-sm text-accent"
+              onClick={toggle}
+            >
+              + Add input
+            </button>
+          )}
         >
-          + Use data from the record or an earlier step
-        </button>
-      )}
-      {open !== null && (
-        <SourceChooser
-          groups={groups}
-          onPick={pick}
-          onClose={() => setOpen(null)}
-        />
+          {(close) => (
+            <SourceMenu
+              groups={groups}
+              onPick={(ref) => {
+                pick(null, ref)
+                close()
+              }}
+            />
+          )}
+        </TriggerPopover>
       )}
     </section>
   )
@@ -298,13 +222,15 @@ function RecordInputs({ run, kind }: { run: DraftRun; kind: string }) {
     <div className="space-y-1">
       {reads && (
         <p className={line}>
-          <span className="font-mono text-xs">$CIVEX_RECORDS</span>{' '}
+          <span className="text-xs">record</span>{' '}
           <span className="text-fg-muted">this {kind}’s fields</span>
         </p>
       )}
       {context.map(([name, from]) => (
         <p key={name} className={line}>
-          <span className="font-mono text-xs">{name}</span>{' '}
+          <span className="font-mono text-xs [overflow-wrap:anywhere]">
+            {name}
+          </span>{' '}
           <span className="text-fg-muted">found from {asText(from)}</span>
         </p>
       ))}
@@ -315,7 +241,9 @@ function RecordInputs({ run, kind }: { run: DraftRun; kind: string }) {
           .join(', ')
         return (
           <p key={name} className={line}>
-            <span className="font-mono text-xs">{name}</span>{' '}
+            <span className="font-mono text-xs [overflow-wrap:anywhere]">
+              {name}
+            </span>{' '}
             <span className="text-fg-muted">
               {l.file ? `${asText(l.file)} of ` : 'a record of '}
               <b className="font-semibold text-fg">{asText(l.from)}</b>
@@ -334,11 +262,9 @@ function uniqueName(base: string, taken: string[]): string {
     if (!taken.includes(`${base}_${n}`)) return `${base}_${n}`
 }
 
-const ITEM = { table: 'row of', files: 'file in' } as const
-
 /** How often a commands step runs: once, or once for each row of a table (or
- * file of a set, or item of a list) an earlier step gave. Choosing the second
- * opens the one chooser, limited to those; what each run gets is listed. */
+ * file of a set) an earlier step gave, chosen in a slot from the same menu,
+ * limited to those; what each run gets is listed. */
 export function HowOften({
   step,
   index,
@@ -352,7 +278,7 @@ export function HowOften({
   scripts: Record<string, string>
   onChange: (step: DraftStep) => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [each, setEach] = useState(!!step.forEach)
   const { data: groups } = useSources(content, scripts, index)
   const found = step.forEach ? findSource(groups, step.forEach) : null
   const kind = found?.entry.kind
@@ -369,36 +295,30 @@ export function HowOften({
       <SegmentedControl
         size="sm"
         label="How often it runs"
-        value={step.forEach ? 'each' : 'once'}
+        value={each || step.forEach ? 'each' : 'once'}
         options={[
           { value: 'once', label: 'Once' },
-          {
-            value: 'each',
-            label: found
-              ? `Once for each ${kind && kind in ITEM ? ITEM[kind as keyof typeof ITEM] : 'item of'} ${found.entry.name} (Step ${found.group.step})`
-              : 'Once for each…',
-          },
+          { value: 'each', label: 'Once for each…' },
         ]}
         onChange={(v) => {
+          setEach(v === 'each')
           if (v === 'once') onChange({ ...step, forEach: undefined })
-          else setOpen(true)
         }}
       />
+      {(each || step.forEach) && (
+        <InputSlot
+          name={kind === 'files' ? 'Each file in' : 'Each row of'}
+          refValue={step.forEach}
+          groups={groups}
+          kinds={['table', 'files']}
+          empty="Choose a table or files"
+          onPick={(ref) => onChange({ ...step, forEach: ref })}
+        />
+      )}
       {step.forEach && gets.length > 0 && (
         <p className="text-xs text-fg-muted">
           Each run gets <code>{gets.join(', ')}</code>
         </p>
-      )}
-      {open && (
-        <SourceChooser
-          groups={groups}
-          kinds={['table', 'files']}
-          onPick={(ref) => {
-            onChange({ ...step, forEach: ref })
-            setOpen(false)
-          }}
-          onClose={() => setOpen(false)}
-        />
       )}
     </section>
   )

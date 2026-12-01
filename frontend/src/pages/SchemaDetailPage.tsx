@@ -146,7 +146,7 @@ export default function SchemaDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const [editing, setEditing] = useState(false)
-  const [tabParam, setTab] = useTabParam<TabId>(TABS, 'fields')
+  const [tabParam, setTab, tabHref] = useTabParam<TabId>(TABS, 'fields')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const { can } = usePermissions()
 
@@ -249,7 +249,13 @@ export default function SchemaDetailPage() {
         <MetaEditor schema={schema} onDone={() => setEditing(false)} />
       )}
 
-      <TabNav label="Schema" tabs={[...TABS]} value={tab} onChange={setTab} />
+      <TabNav
+        label="Schema"
+        tabs={[...TABS]}
+        value={tab}
+        onChange={setTab}
+        hrefFor={tabHref}
+      />
       <TabPanel id="fields" value={tab}>
         <SchemaFieldsSection schema={schema} allSchemas={allSchemas} />
       </TabPanel>

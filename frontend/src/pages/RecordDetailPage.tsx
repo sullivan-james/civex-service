@@ -84,7 +84,7 @@ export default function RecordDetailPage() {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [showDeleted, setShowDeleted] = useState(false)
   const [allFieldsShown, setAllFieldsShown] = useState(false)
-  const [tab, setTab] = useTabParam(RECORD_TABS, 'fields')
+  const [tab, setTab, tabHref] = useTabParam(RECORD_TABS, 'fields')
 
   const { data: record, isLoading, error } = useRecord(id, 3000)
   const { data: collection } = useCollection(record?.dataset_id ?? '')
@@ -308,15 +308,13 @@ export default function RecordDetailPage() {
         }
         secondaryActions={[
           // The files of this record and of what is inside it.
-          ...(showContains
-            ? [{ label: 'Files', onClick: () => navigate('?show=files') }]
-            : []),
+          ...(showContains ? [{ label: 'Files', to: '?show=files' }] : []),
           // Which fields a kind has is the schema's page, not a record's.
           ...(schema
             ? [
                 {
                   label: 'Edit fields',
-                  onClick: () => navigate(`/schemas/${schema.id}`),
+                  to: `/schemas/${schema.id}`,
                 },
               ]
             : []),
@@ -340,6 +338,7 @@ export default function RecordDetailPage() {
             label="Record"
             value={shownTab}
             onChange={setTab}
+            hrefFor={tabHref}
             tabs={[
               { id: 'fields' as const, label: 'Fields' },
               ...(showResolve

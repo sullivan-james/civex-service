@@ -15,6 +15,7 @@ from typing import Any
 from civex.workflows.io_convert import table_rows
 
 RECORD = "__record__"
+INPUT = "__input__"
 _DTYPE_KIND = {"file": "files", "file_list": "files"}
 _IO_KIND = {"table": "table", "files": "files", "bytes": "files"}
 
@@ -89,7 +90,6 @@ def sources_for(
     want: str | None = None,
     children: list[dict[str, Any]] | None = None,
     status: dict[str, dict[str, Any]] | None = None,
-    stand_ins: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """The groups of things step number `step_index` (from 0) could refer to.
     `record` and `schema` are the sample record and its kind, `kept` the last
@@ -148,6 +148,18 @@ def sources_for(
         )
     groups.append({"origin": "record", "label": "This record", "entries": fields})
 
+    # The values the workflow asks for when it starts (`inputs:`), which a step
+    # reads as `__input__.<name>`; the preview is the default. (Files asked for
+    # at start are a Files step, listed with the steps.)
+    asked = []
+    for name, spec in (getattr(wf, "inputs", None) or {}).items():
+        if spec.type == "files":
+            continue
+        pv = None if spec.default is None else str(spec.default)[:60]
+        asked.append(entry(f"{INPUT}.{name}", name, "value", pv, False))
+    if asked:
+        groups.append({"origin": "start", "label": "Given at start", "entries": asked})
+
     for j, s in enumerate(steps):
         if j == step_index:
             continue
@@ -166,16 +178,20 @@ def sources_for(
         for name, declared in outs:
             value = got.get(name)
             kind = kind_of(value) or declared
-            made = entry(
-                f"{s.id}.{name}", name, kind, preview_of(value), j > step_index
+            entries.append(
+                entry(f"{s.id}.{name}", name, kind, preview_of(value), j > step_index)
             )
-            made["stand_in"] = f"{s.id}.{name}" in (stand_ins or {})
-            entries.append(made)
+        given = (
+            s.plugin.partition("@")[0] == "civex.files"
+            and (s.config or {}).get("source") == "run"
+        )
         groups.append(
             {
                 "origin": "step",
                 "step": j + 1,
                 "id": s.id,
+                # files someone gives when they start it
+                **({"label": "Given at start"} if given else {}),
                 "entries": entries,
                 # what it did to records in the last Try (never hidden)
                 "writes": got.get("updates"),

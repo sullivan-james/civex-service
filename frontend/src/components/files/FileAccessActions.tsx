@@ -54,7 +54,7 @@ export function FileAccessActions({
 }) {
   // Folders already made are on a drive: a host has none to manage.
   const hosted = useHostedFiles()
-  const { navigate, openExport, dialogs } = useExportHost({
+  const { openExport, dialogs } = useExportHost({
     selection,
     folderName,
     scopeSchema,
@@ -96,7 +96,7 @@ export function FileAccessActions({
                   label: 'Set up exports…',
                   hint: 'Save exports with this kind of record.',
                   icon: SlidersHorizontal,
-                  onClick: () => navigate(builderTo),
+                  to: builderTo,
                 },
               ]
             : []),
@@ -107,7 +107,7 @@ export function FileAccessActions({
                   label: 'Manage exports…',
                   hint: 'Folders already made.',
                   icon: FolderTree,
-                  onClick: () => navigate('/exports?tab=made'),
+                  to: '/exports?tab=made',
                 },
               ]),
         ]}

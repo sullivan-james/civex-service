@@ -261,3 +261,25 @@ body {
 * {
   box-sizing: border-box;
 }
+
+/* A table row's first cell lies over the row's link (`DataTable`): its text
+   lets pointer events through, so right-click and middle-click on the name
+   reach the link, while controls and tooltips inside it still take them. */
+.row-link-content {
+  pointer-events: none;
+}
+.row-link-content
+  :is(
+    a,
+    button,
+    input,
+    select,
+    textarea,
+    label,
+    [role='button'],
+    [title],
+    [data-tooltip],
+    [data-infotip]
+  ) {
+  pointer-events: auto;
+}

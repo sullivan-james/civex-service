@@ -164,6 +164,7 @@ def test_a_stopped_delete_keeps_whole_trees_and_says_how_many(ctx, forest, monke
 def test_a_delete_reports_records_of_records(ctx, forest, monkeypatch):
     trees = forest("a")
     monkeypatch.setattr(record_service, "_APPLY_CHUNK", 7)
+    monkeypatch.setattr(record_service, "_WRITE_SLICE", 7)
     progress = progress_registry.start("count-delete-1")
     seen: list[tuple[str, int, int]] = []
     advance = progress_module.Progress.advance

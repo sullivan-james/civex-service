@@ -68,6 +68,23 @@ Creating a record also fires `record_updated` for each field given a value, so a
 `record_updated` trigger on `reading` covers a sample created with its reading
 already attached. You don't need both.
 
+To start one workflow when another finishes, name it. It runs on the records
+the other ran on and those it created or updated, keeping only those of its own
+kind (`record_schema`): with `when: succeeded` (the default) only after a
+success, with `when: finished` either way. If none are left, it doesn't start.
+
+```yaml
+record_schema: sample
+triggers:
+  workflow_finished: {workflow: read-sample-time, when: succeeded}
+  where: {field: reading, op: is_null, value: false}   # only these records
+```
+
+`where` holds every start that happens by itself (a record added or changed, a
+schedule, another workflow finishing) to a filter on the workflow's kind of
+record; records that don't match are skipped. Running it by hand runs on what
+you chose.
+
 Changes that arrive by [sync](sync.md) never trigger workflows. A chain of
 workflows triggering each other stops after 10 hops. See
 [Stopping automation](automation.md#stopping-automation).
@@ -129,6 +146,39 @@ keys. (`run:` may also be a block, `run: {command: ..., image: ...}`.) A shell
 step starts with `CIVEX_WORKSPACE`, `CIVEX_WORKFLOW`, `CIVEX_STEP` and
 `CIVEX_RUN_ID` set; `env` names starting `CIVEX_` are reserved. Records and
 changes come to a shell step in a later release: for now it answers with its log.
+
+### A step whose code is a file
+
+Code longer than a line or two goes in a file of the workflow's folder
+(`steps/<workflow>/`), named by `file:`. Its extension says how it runs and
+where:
+
+| Extension | Runs with | In (when neither the step nor the workflow names an image) |
+|---|---|---|
+| `.py` | `python` | `python:3.12-slim` |
+| `.R`, `.r` | `Rscript` | `rocker/r-ver:4.4` |
+| `.js` | `node` | `node:22-slim` |
+| `.jl` | `julia` | `julia:1.11` |
+| `.sh` | `sh` | none: the workflow's image, or this machine |
+
+```yaml
+steps:
+  - id: clean
+    file: clean.py            # runs `python clean.py` in python:3.12-slim
+  - id: fit
+    file: models/fit.R
+    image: rocker/tidyverse:4.4@sha256:...   # its own image wins
+```
+
+A step's own `image` wins, then the workflow's, then the file's. The default
+images are pinned by digest; a host writes the one a step runs in into the
+saved workflow, so a later civex with newer defaults does not change what a
+saved version runs. On this machine a newer civex's default applies at the next
+run. `file:` takes no `run:`, `uses:` or `working-directory:`; `setup:` goes
+with any step that has an image, the file's included. Java runs from a `.sh`
+file (`java Main.java`) in a Java image; any other extension is refused. The
+file is not checked to exist when the workflow is saved: a missing file fails
+the step when it runs.
 
 ### The workspace
 
@@ -197,7 +247,7 @@ with the same image, with no `group_by`, that don't read each other through
 A built-in step, or a different image, ends the job; the
 next commands start from the workflow's files in a new sandbox. A job's steps are
 given the records as they were when it began (`$CIVEX_RECORDS`, below), and what
-they ask to change is applied after the job, in step order. A host's `StepRunner`
+they ask to change is held until the workflow's Apply step (below). A host's `StepRunner`
 opts in with `run_job(job, request, work, timeout)`; one without it runs the
 steps one by one.
 
@@ -233,12 +283,43 @@ civex artifact upload NAME PATH...          civex artifact get NAME [DEST]
 ```
 
 The command never talks to a server: it reads the files above and appends to
-`$CIVEX_OUT/changes.jsonl` and `$CIVEX_OUT/files/`. After the step, civex reads
-them and applies them through the run's own account, like any step's changes:
-validation, history and triggers all apply, and a change it refuses (a field
-that isn't there, text for a number) fails that step with the reason, and later
-steps are not applied. A step that fails applies nothing. The changed count of a
-run counts what was applied.
+`$CIVEX_OUT/changes.json` and `$CIVEX_OUT/files/`. After the step, civex reads
+and checks them (a record the step wasn't given, a file that isn't there, an
+`@ref` nothing made fails that step with the reason), and keeps them. Nothing is
+written yet.
+
+### Apply changes
+
+A code step never writes to the project. What it asks for is written by the
+workflow's **Apply changes** step (`plugin: civex.apply@1`), through the run's
+own account: validation, history and triggers all apply, and a change it
+refuses (a field that isn't there, text for a number) fails the run there. The
+changed count of a run counts what was applied.
+
+```yaml
+steps:
+  - id: measure
+    file: measure.py
+  - id: apply
+    plugin: civex.apply@1
+  - id: tag
+    plugin: civex.set_field@1
+```
+
+- Apply is per record: a record whose run fails before its Apply saves nothing
+  of what its code steps asked for. A `batch` step's changes are grouped by the
+  record they name; a failure not tied to one record holds back the whole batch.
+- A code step after another sees what the earlier one asked for (`civex records
+  get`, `civex file get`, its `$CIVEX_RECORDS`) before Apply. `civex records
+  find`, child records (`children:`) and built-in steps read the project, so
+  they see a change only once an Apply has written it.
+- Testing a workflow shows what each step would change; a test up to one code
+  step says the changes are "not written until Apply".
+- A workflow with no Apply step gets one where its code steps' changes used to
+  be written: before a built-in that follows code, before a code step that is
+  given child records after code, and at the end when code is last. They are
+  named `apply`, `apply_2`, … and written into the file the next time it is
+  saved.
 
 ### Warnings and failures
 
@@ -256,8 +337,8 @@ record, and `GET /jobs/warnings?record_id=ID` lists what runs flagged about one
 record, for showing beside it. A lookup with `missing: skip` that leaves a record
 out of the step now leaves a warning for it, instead of skipping silently.
 
-Both commands only write a line to `changes.jsonl` (`{"warn": [{"message",
-"record"}]}`, `{"fail": [...]}`), so they work the same wherever the step runs:
+Both commands only write a line to `changes.json` (`{"op": "warn", "message",
+"record"}`, `{"op": "fail", ...}`), so they work the same wherever the step runs:
 a host that runs steps elsewhere only has to ship the step's out folder back, as
 it already does.
 
@@ -271,10 +352,19 @@ A tool with no `civex` needs only files. In `$CIVEX_OUT`:
 
 - `set.json`: `{"<record id>": {"field": value}}`.
 - `<record id>/<field>.<ext>`: attaches the file to that field of that record.
-- `changes.jsonl`: one change per line, each a piece of the step contract's answer
-  (`{"set": {...}}`, `{"create": [...]}`, `{"files": [...]}`),
-  `{"warn": [...]}`, `{"fail": [...]}` or `{"output": {"name": "text"}}`; what
-  `civex` writes.
+- `changes.json`: one change per line (or one JSON list of them), what `civex`
+  writes:
+  - `{"op": "update", "record": ID, "set": {"field": value}, "unset": ["field"]}`
+  - `{"op": "create", "kind": K, "fields": {...}, "collection": C, "parent": ID,
+    "ref": "name"}`: other lines name the new record `"@name"`; as a
+    `parent`, it must be created first.
+  - `{"op": "attach", "record": ID or "@name", "field": F, "path": P,
+    "filename": N}`: the file at `P` in `$CIVEX_OUT`.
+  - `{"op": "delete", "record": ID}`
+  - `{"op": "warn" or "fail", "message": M, "record": ID}`, `{"op": "log",
+    "message": M}`
+
+  A step names only the records it was given and the ones it creates.
 
 Anything else in `$CIVEX_OUT` (loose files, other folders) is the step's scratch
 space and is ignored.
@@ -316,8 +406,8 @@ fails with a message saying so, never a partial set.
 `civex records list --children` (or `--schema selection`) lists them; plain
 `list` stays the run's own records. `records get`, `records set`, `records
 create --parent` and `file get|put` take a child's id, and what a step changes
-on a child is applied after it exactly like a record's change (validation,
-history, triggers, as the workflow's account). A step may name only the records
+on a child is applied at the Apply step exactly like a record's change
+(validation, history, triggers, as the workflow's account). A step may name only the records
 and children it was given. Saving refuses a `children` schema that isn't directly
 beneath `record_schema`, or a `children` without a `record_schema`.
 
@@ -332,7 +422,7 @@ path, size and sha256 (`civex.workflows.step_cli.artifact_manifest`).
 
 `civex artifact get NAME [DEST]` copies an artifact back (default `./NAME`), from
 the same job or from an earlier job of the same run: a step after an `if:` or a
-plugin step starts a new job, and is given what the jobs before it kept. A file
+built-in step starts a new job, and is given what the jobs before it kept. A file
 that no longer matches its manifest is refused. `civex artifact list` names what
 can be had. A job that fails keeps what it uploaded.
 
@@ -384,9 +474,14 @@ runs them on this machine (a step with an `image` needs `docker`, and has no
 network unless `needs.network` lists hosts). A host that runs steps only in
 containers may require the image: a step without one is then refused when the
 workflow is saved or tried. A step names only the file fields it reads
-(`files: [audio]`). A step with an `image` may have `setup:` lines (`pip install
-librosa`) run once on top of the image and kept, named by `setup_hash()` (the
-lines and the base image), and `cache: {dirs: [/root/.cache/pip], key:
+(`files: [audio]`). A step with an `image` may have a `setup:` script (`pip
+install librosa`; a block, `setup: |`, or a list read as its lines) run once on
+top of the image as one shell script that stops at the first failing command,
+and kept, named by `setup_hash()` (the script and the base image). The editor
+shows it as **Prepare**, above the step's code. If the workflow's folder
+(`_civex/steps/<workflow>/`) holds `requirements.txt`, every step with an
+image installs it after its setup (`pip install -r`), and a change to the file
+prepares the image again; and `cache: {dirs: [/root/.cache/pip], key:
 [requirements.txt]}` for directories kept between runs, named by the key files'
 contents (never shared between projects). Installed workflows start off until
 you turn them on. `needs.resources.timeout` and a step's `timeout` are one
@@ -422,22 +517,21 @@ page's preview) shows each record's resolved context and lookups.
 `workflows.step_contract.preview_step` runs a step and returns what it
 proposes without writing anything.
 
-## Trying and testing
+## What a run logs
+
+A run's log is kept short. Each step says what it read and what it saved in a line
+("Read 4 rows and 11 columns from selections.txt", "Saved Selection: 1 added, 3
+changed, 0 unchanged"), rows a save left out are named once with their reason, and a
+failed commands step ends with the file and line it stopped at. A line repeated in a
+row is written once with `×N`; lines that differ only by a record id count as the
+same, so a step that prints a line per record stays readable. What your own code
+prints is kept as it is, apart from that.
+
+## Trying
 
 - `civex workflow run NAME --sample 20 --dry-run` tries the workflow on the 20
   most recently changed records it is for and prints what it would change; with
   no `--dry-run` it runs on them for real. `civex workflow try` does one record.
-- Saved test cases live in `_civex/workflow-tests/<name>.yaml`:
-
-  ```yaml
-  - name: trims the title
-    fields: {title: "  hello "}
-    expect: {title: hello}
-  ```
-
-  `civex workflow test` makes each record, runs the workflow on it, checks the
-  record against `expect` and keeps nothing. The workflow page has the same
-  Test cases panel.
 - `GET /workflows/types/{schema}` gives a TypedDict (or `?language=typescript`
   interface) for a schema, for completion while writing step code.
 
@@ -484,6 +578,31 @@ workflow with a Files step set to be chosen when it is run asks for them first
 (drop files in, or, on your own computer, choose a folder: nothing is uploaded and
 it is faster for many files), and others start at once. To
 run on many records, tick them in a list and choose **Run workflow on N**.
+
+### Values asked for at start
+
+A workflow can ask for a few plain values each time someone starts it by hand:
+a threshold, a label, a yes/no. Declare them under `inputs:` with a default,
+and read one in a step as `__input__.<name>`:
+
+```yaml
+inputs:
+  cutoff: {type: value, label: Cutoff, default: 40}
+steps:
+  - id: grade
+    run: {command: python grade.py}
+    inputs:
+      cutoff: __input__.cutoff
+```
+
+In the builder they are under **Asks for** in Start. **Run** on a record, and
+**Run workflow on N** in a list, ask for them filled in with their defaults; a
+value left blank is its default. The Test pane has a field for each next to
+the sample, and a test with other values is out of date. A value given is a
+number, yes/no or text (up to 10,000 characters), and only the names the
+workflow declares are taken. A run that starts by itself always uses the
+defaults. Through the API, send them as `values` (`{"cutoff": 55}`) to `/run`,
+`/run-many`, `/try-many` and `/trials`.
 
 ## The built-in steps
 
@@ -558,38 +677,71 @@ nothing) and opens the **builder**. The builder is a form:
   gives. For files matched to records, names that would give the same key are
   marked. **Write the pattern yourself** takes a regular expression.
 
-**YAML** at the top switches to the file itself, and back: the builder changes
-only what it shows, so comments and anything else in the file are kept. What
-is wrong shows beside its field (a schedule that isn't a schedule, an image
-name with a space, setup with no environment), before saving. Switching a
-workflow on or off is in its Settings tab, not the editor. A
-schema's **Automations** tab has **New workflow for these**, which starts with
-that schema chosen.
+A workflow has one page, where it is looked at, changed and tested: tabs
+**Steps**, **Runs** and **Settings**. The first line says what it runs on and
+what starts it ("Runs on Selections · when you start it, or when Contour File
+changes"). **Edit** on a card opens that step beside the pipeline (under it on
+a narrow screen), so the other steps stay in sight. **Save** and **Discard**
+appear once something has changed. **See as text** in the page's menu shows the
+file itself, and back: the builder changes only what it shows, so comments and
+anything else in the file are kept. What is wrong shows beside its field (a
+schedule that isn't a schedule, an image name with a space, setup with no
+environment), before saving. The on/off switch is beside the title and under
+Settings. A schema's **Automations** tab has **New workflow for these**, which
+starts with that schema chosen.
 
-### Try it
+A step that runs code shows what it **Gets** and **Gives** by name. **Start
+from working code** writes code that reads each thing it gets and writes each
+thing it gives, in the step's language, using only the language's own library;
+**How your code reads them** says where they are.
 
-**Try it** beside the builder runs what is on screen, saved or not, when you
-press **Try**: on the five records of its kind changed last, or on records you
-pick with **Choose records…** (up to ten). It does not run by itself; on a
-host a try takes a while. If you edit afterwards it says so and waits for
-**Try again**. Nothing is saved. For each record it says in a line what it
-would set or where it fails, and opens to the full account:
+### Build and Test
 
-- each record it would add, change or delete, with every changed value as
-  *now* and *after* (the first ten, then **Show all**; a very long value is cut
-  short);
-- the files it would add, replace or remove, with name, kind and size, and a
-  look at a small text file or image (never an SVG);
-- what its steps flagged (`civex warn`, `civex fail`), what each printed and
-  what it ran in, as a run's page shows them;
-- a record it left out because a file it needs is **not on the host yet**
-  (kept on a device);
-- files that matched no record, and other workflows its saves would start.
+The Steps tab has two sides. **Build**, on the left, is the pipeline: a card
+for each step, and clicking **Edit** opens that step's settings inside its
+card. **Test**, on the right (under Build on a narrow screen), is headed
+"Test run · nothing is saved": a test tries the workflow on one record and
+shows what it would do, and your project is not changed.
 
-At most 50 records, 100 values each and five file previews are returned; it
-says how many more there were. Everything it did is undone each time. A
-workflow that asks for files when it starts shows a place to give some. Each
-workflow's page has the same Try as a tab.
+The test record is named on screen: "Test on: *2021-02-18_0810*". It is the
+record you last used for this workflow, else the newest one that holds what
+the workflow starts on; the menu has the recent ones and **Choose…**. A
+workflow that is started with files asks for them in the Test pane and keeps
+them while the page is open (not on a host yet).
+
+**Make one up…** in the same menu opens the usual record form for the
+workflow's kind inside the Test pane, every field included: files, and
+references that pick a real record. **Test on it** makes it the test record,
+"A made-up Selection · not saved". Each test makes it inside the test, runs on
+it and throws it away with everything else, so it is never in your project,
+and what making it would start is not counted; results read "would change …
+on the made-up Selection". It is kept while the page is open, not saved with
+the workflow. Where a host runs the test, its files (and the files the
+workflow is started with) are sent to the project once, before the first test
+that needs them. Making one up needs your own right to add that kind of
+record there (and to add files, if it has any); the workflow's rights are not
+asked, so a workflow that only reads can be tested on one.
+
+**Test** tries every step on the record, as they are on screen, saved or not;
+the button on a card tests up to that step, and **Test this step** in the Test
+pane tests the step that is open, with what it gave, what it printed and a
+terminal in its sandbox. Nothing runs by itself and nothing is saved. While a
+test runs, the cards read Testing… (with a timer); then each says how long it
+took or the first line of why it failed. Between two cards a strip marked
+"test" says what the upper step gave ("table · 4 rows × 11 columns", "3 files",
+"Annotation: Y", "would add 1 Selection, change 3"); a click opens the first
+rows, the file names or the value. The Test pane says what the whole test
+would do ("Would change 56 fields on Selection 2, create 3 Calls"). After an
+edit these are greyed and marked out of date until the next test. Something a
+step needs fixed before anything can be tested is shown in red on its card.
+
+Real runs are started from the records list, the Runs tab or a run's page,
+never from the Steps tab.
+
+To run a workflow on many records, select them in the records list and pick
+it under **Run workflow on N**: it starts at once, and a bar above the list
+shows each run (Queued, Waiting for a runner, Preparing, Running, Done, Failed,
+Stopped; "37 of 120 records"), with Stop and a link to the run.
 
 From the command line, a try runs on one record:
 

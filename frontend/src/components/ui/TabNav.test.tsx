@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { Tabs } from './TabNav'
 
 const TABS = [
@@ -58,5 +59,27 @@ describe('Tabs', () => {
     expect(onChange).toHaveBeenLastCalledWith('c')
     await user.keyboard('{Home}')
     expect(onChange).toHaveBeenLastCalledWith('a')
+  })
+
+  it('with hrefFor, each tab is a link a plain click switches', async () => {
+    const onChange = vi.fn()
+    render(
+      <MemoryRouter initialEntries={['/thing?x=1']}>
+        <Tabs
+          label="Things"
+          tabs={[...TABS]}
+          value="a"
+          onChange={onChange}
+          hrefFor={(id) => ({ search: `?x=1&tab=${id}` })}
+        />
+      </MemoryRouter>,
+    )
+
+    const beta = screen.getByRole('tab', { name: 'Beta' })
+    expect(beta.tagName).toBe('A')
+    expect(beta).toHaveAttribute('href', '/thing?x=1&tab=b')
+    expect(beta).toHaveAttribute('aria-selected', 'false')
+    await userEvent.click(beta)
+    expect(onChange).toHaveBeenLastCalledWith('b')
   })
 })

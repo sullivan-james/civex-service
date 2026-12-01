@@ -149,9 +149,12 @@ export function DataTable<T>({
   function rowActivate(row: T, e: MouseEvent<HTMLTableRowElement>) {
     const href = rowHref?.(row)
     if (href) {
-      if (e.metaKey || e.ctrlKey) window.open(href, '_blank', 'noopener')
-      // The row's own link does the routing, so no router hook is needed here.
-      else e.currentTarget.querySelector<HTMLAnchorElement>('a[href]')?.click()
+      // The row's own link does the routing (and knows the app's base path),
+      // so no router hook is needed here.
+      const link = e.currentTarget.querySelector<HTMLAnchorElement>('a[href]')
+      if (e.metaKey || e.ctrlKey) {
+        if (link) window.open(link.href, '_blank', 'noopener')
+      } else link?.click()
     } else onRowClick?.(row)
   }
 
@@ -370,7 +373,9 @@ export function DataTable<T>({
                               // A real link for keyboard, middle-click and
                               // screen readers, laid under the content so
                               // links and tooltips inside the cell still work.
-                              // A click on the text reaches the row handler.
+                              // The text lets the pointer through to it
+                              // (`row-link-content`), so right-click and
+                              // middle-click on the name act on the link.
                               <>
                                 <Link
                                   to={href}
@@ -379,7 +384,7 @@ export function DataTable<T>({
                                 />
                                 <span
                                   id={`${tableId}-${id}`}
-                                  className={`relative ${cut}`}
+                                  className={`row-link-content relative ${cut}`}
                                 >
                                   {content}
                                 </span>

@@ -57,7 +57,7 @@ export default function CollectionDetailPage() {
   const [descriptionValue, setDescriptionValue] = useState('')
   const [scopeValue, setScopeValue] = useState<CollectionScope>('local')
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [tab, setTab] = useTabParam(COLLECTION_TABS, 'records')
+  const [tab, , tabHref] = useTabParam(COLLECTION_TABS, 'records')
   const [params, setParams] = useSearchParams()
   // The Storage tab became the records list's "Their files" view: its old
   // links land there.
@@ -191,16 +191,17 @@ export default function CollectionDetailPage() {
             // (and still in the address, so old `?tab=` links work).
             {
               label: 'Files',
-              onClick: () =>
-                setParams((prev) => {
-                  const out = new URLSearchParams(prev)
+              to: {
+                search: (() => {
+                  const out = new URLSearchParams(params)
                   out.delete('tab')
                   out.set('show', 'files')
-                  return out
-                }),
+                  return `?${out}`
+                })(),
+              },
             },
-            { label: 'Exports', onClick: () => setTab('exports') },
-            { label: 'Activity', onClick: () => setTab('activity') },
+            { label: 'Exports', to: tabHref('exports') },
+            { label: 'Activity', to: tabHref('activity') },
             {
               label: 'Edit details',
               onClick: startEditing,
@@ -277,11 +278,7 @@ export default function CollectionDetailPage() {
               <Subheading as="h2">
                 {shownTab === 'exports' ? 'Exports' : 'Activity'}
               </Subheading>
-              <Button
-                size="sm"
-                variant="link"
-                onClick={() => setTab('records')}
-              >
+              <Button size="sm" variant="link" to={tabHref('records')}>
                 Back to records
               </Button>
             </div>

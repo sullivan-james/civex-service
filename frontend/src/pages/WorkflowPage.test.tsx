@@ -81,6 +81,15 @@ beforeEach(() => {
       if (url.pathname === '/api/remote/library/workflow/from-elsewhere')
         return json(shared('from-elsewhere'))
       if (url.pathname === '/api/steps') return json([])
+      if (url.pathname === '/api/workflows/tidy')
+        return json({
+          stem: 'tidy',
+          name: 'Tidy',
+          content: 'name: Tidy\nsteps: []\n',
+          version: 1,
+        })
+      if (['/api/schemas', '/api/collections'].includes(url.pathname))
+        return json([])
       return json({})
     }),
   )
@@ -104,7 +113,7 @@ function renderAt(url: string) {
 
 describe('WorkflowPage', () => {
   it('shows every version, which one is here, and what each uses', async () => {
-    renderAt('/workflows/tidy?tab=sharing')
+    renderAt('/workflows/tidy?tab=settings')
     expect(await screen.findAllByText('v2 here · v3 available')).toHaveLength(2)
     const rows = (await screen.findAllByRole('row')).slice(1)
     const [v3, v2, v1] = rows
@@ -114,7 +123,8 @@ describe('WorkflowPage', () => {
       within(v2).queryByRole('button', { name: /Update|Roll back/ }),
     ).toBeNull()
     expect(within(v1).getByRole('button', { name: 'Roll back…' })).toBeTruthy()
-    expect(screen.getByText('Run on…')).toBeTruthy()
+    // (many records are run on from the records list, not from here)
+    expect(screen.queryByText('Run on…')).toBeNull()
   })
 
   it('has a page for a workflow only in the library, to install it from', async () => {

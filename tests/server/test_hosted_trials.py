@@ -97,7 +97,7 @@ class TrialHost:
             if self.asked
             else []
         )
-        return HostTrial(self._run(), records)
+        return HostTrial(self._run(), records, live=getattr(self, "live", None))
 
     def cancel_trial(self, trial_id: str) -> None:
         self.cancelled.append(trial_id)
@@ -318,3 +318,157 @@ def test_what_a_host_sends_is_held_to_the_limits_of_a_local_trial(setup) -> None
     assert out["log"][-1] == "line 4999" and len(out["log"]) == 1000
     assert len(out["warnings"]) == 200 and out["environment"] == {"where": "the host"}
     assert len(res["log"]) == 200_000
+
+
+def test_a_made_up_record_goes_to_the_host_with_the_trial(setup) -> None:
+    import uuid
+
+    c, hook, ids, _ = setup
+    made = {
+        "id": str(uuid.uuid4()),
+        "collection": "study",
+        "schema_name": "doc",
+        "data": {},
+    }
+    r = c.post("/api/workflows/trials", json={"content": WF, "made_up": made})
+    assert r.status_code == 202, r.text
+    (asked,) = hook.asked
+    assert asked.record_ids == (made["id"],)
+    assert asked.made_up == {**made, "parent_record_id": None}
+    taken = {**made, "id": ids[0]}
+    r = c.post("/api/workflows/trials", json={"content": WF, "made_up": taken})
+    assert r.status_code == 422
+
+
+WF_FILES = (
+    "name: w\nrecord_schema: doc\ninputs:\n  scans: {type: files}\n"
+    "steps:\n  - id: s\n    run: {command: python a.py, image: img:1}\n"
+)
+
+
+def test_files_go_to_the_host_stored_first(setup) -> None:
+    """A host takes files with a trial as files already stored: the start
+    files by reference, and a made-up record's file values the same way."""
+    import uuid
+
+    c, hook, ids, _ = setup
+    ref = c.put("/api/files/stream?filename=scan.txt", content=b"scan bytes").json()
+    r = c.post(
+        "/api/workflows/trials",
+        json={"content": WF_FILES, "record_ids": [ids[0]], "inputs": {"scans": [ref]}},
+    )
+    assert r.status_code == 202, r.text
+    assert hook.asked[0].inputs == {"__input__": {"scans": [ref]}}
+
+    # Values asked for at start go with the files, under the same name space.
+    asks = WF_FILES.replace("{type: files}\n", "{type: files}\n  n: {type: value}\n")
+    r = c.post(
+        "/api/workflows/trials",
+        json={
+            "content": asks,
+            "record_ids": [ids[0]],
+            "inputs": {"scans": [ref]},
+            "values": {"n": 2},
+        },
+    )
+    assert r.status_code == 202, r.text
+    assert hook.asked[-1].inputs == {"__input__": {"scans": [ref], "n": 2}}
+    hook.asked.pop()
+
+    made = {
+        "id": str(uuid.uuid4()),
+        "collection": "study",
+        "schema_name": "doc",
+        "data": {"scan": ref},
+    }
+    r = c.post("/api/workflows/trials", json={"content": WF, "made_up": made})
+    assert r.status_code == 202, r.text
+    assert hook.asked[1].made_up["data"] == {"scan": ref}
+
+
+def test_a_file_that_isnt_here_or_isnt_asked_for_is_refused(setup) -> None:
+    import uuid
+
+    c, hook, ids, _ = setup
+    gone = {"sha256": "0" * 64, "filename": "x", "size": 1, "volume": "default"}
+    for body in (
+        {"content": WF_FILES, "record_ids": [ids[0]], "inputs": {"scans": [gone]}},
+        {"content": WF, "record_ids": [ids[0]], "inputs": {"scans": []}},
+        {
+            "content": WF,
+            "made_up": {
+                "id": str(uuid.uuid4()),
+                "collection": "study",
+                "schema_name": "doc",
+                "data": {"scan": gone},
+            },
+        },
+    ):
+        r = c.post("/api/workflows/trials", json=body)
+        assert r.status_code == 422, r.text
+    assert hook.asked == []
+
+
+def test_a_made_up_record_is_the_testers_so_their_own_rights_are_asked(
+    setup, project_dir: Path
+) -> None:
+    """The record is made up by the person testing, not by the workflow: they
+    must be able to add one there (and files, when it carries any)."""
+    import uuid
+
+    from civex.domain.permissions import EDIT_WORKFLOWS, WRITE_RECORDS
+
+    c, hook, _, _ = setup
+    ref = c.put("/api/files/stream?filename=scan.txt", content=b"scan bytes").json()
+
+    def made(**data):
+        return {
+            "id": str(uuid.uuid4()),
+            "collection": "study",
+            "schema_name": "doc",
+            "data": data,
+        }
+
+    reader = _client(project_dir, hook, Permissions.of(READ, EDIT_WORKFLOWS))
+    r = reader.post("/api/workflows/trials", json={"content": WF, "made_up": made()})
+    assert r.status_code == 403
+    assert r.json()["detail"] == (
+        "You can't add Docs here, so you can't make one up to test on."
+    )
+    writer = _client(
+        project_dir, hook, Permissions.of(READ, EDIT_WORKFLOWS, WRITE_RECORDS)
+    )
+    r = writer.post(
+        "/api/workflows/trials", json={"content": WF, "made_up": made(scan=ref)}
+    )
+    assert r.status_code == 403
+    r = writer.post("/api/workflows/trials", json={"content": WF, "made_up": made()})
+    assert r.status_code == 202, r.text
+
+
+def test_while_it_runs_the_host_says_how_far_each_step_has_got(setup) -> None:
+    c, hook, ids, _ = setup
+    c.post("/api/workflows/trials", json={"content": WF, "record_ids": [ids[0]]})
+    hook.live = {
+        "record_id": ids[0],
+        "steps": [
+            {"id": "read", "state": "done", "seconds": 0.2, "log": []},
+            {
+                "id": "code",
+                "state": "running",
+                "started": 1.0,
+                "log": [f"line {n}" for n in range(100)],
+            },
+            {"id": "save", "state": "nonsense"},
+        ],
+    }
+    got = c.get("/api/workflows/trials/t1").json()["live"]
+    assert got["record_id"] == ids[0]
+    assert [(s["id"], s["state"]) for s in got["steps"]] == [
+        ("read", "done"),
+        ("code", "running"),
+        ("save", "waiting"),
+    ]
+    assert len(got["steps"][1]["log"]) == 40 and got["steps"][1]["seconds"] > 0
+    hook.status = "completed"
+    assert c.get("/api/workflows/trials/t1").json()["live"] is None

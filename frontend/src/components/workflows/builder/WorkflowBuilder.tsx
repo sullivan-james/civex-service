@@ -8,6 +8,7 @@ import {
   Disclosure,
   Field,
   FormGrid,
+  IconButton,
   Input,
   Textarea,
 } from '../../ui'
@@ -24,19 +25,23 @@ import {
   type DraftStep,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
-import { useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { workflowsApi } from '../../../api/workflows'
 import { StepCard } from './StepCard'
 import { Arrow, Loop, PipelineView } from './PipelineView'
 import { StepScripts } from '../StepScripts'
+import { SampleBar, useSample } from '../Sample'
+import { useWorkflowFiles } from '../WorkflowFiles'
+import { failedPlace } from '../../../utils/editorLanguages'
+import { RunThisStep, failedLine } from '../editor/RunThisStep'
+import { LiveLog, TestOutcome, TestPane } from './TestPane'
 import { Link } from 'react-router'
 import { StartCard } from './StartCard'
 import { NetworkField } from '../editor/NetworkField'
 import { flowOf } from '../../../utils/workflowFlow'
 import type { FlowFocus } from './StepFlow'
-import { Menu } from '../../ui/Menu'
-import { DEFAULT_ENVIRONMENT } from '../../../utils/workflowEnvironments'
+import { StepChooser, type StepKind } from './StepChooser'
 import type { Problems } from '../../../utils/workflowChecks'
 
 interface Props {
@@ -62,8 +67,9 @@ interface Props {
   /** The editor's own path, which the pages hang from. */
   base?: string
   onScripts?: (scripts: Record<string, string>) => void
-  /** Called with the new step's id after Add a step: the editor opens it. */
-  onAdded?: (id: string) => void
+  /** Called with the new step's id and place (from 0) once it is added: the
+   * editor opens it. */
+  onAdded?: (id: string, at: number) => void
   /** The step to mark on the pipeline for a moment (the one just added). */
   highlight?: string | null
   /** Called after the step on show is removed. */
@@ -72,6 +78,12 @@ interface Props {
   readOnly?: boolean
   /** With `readOnly`: what the latest run did at a step. */
   result?: (step: DraftStep) => React.ReactNode
+  /** Given: the Test pane is shown beside Build, testing on the sample. */
+  test?: {
+    /** Whether the workflow is whole enough to test. */
+    canRun: boolean
+    labelOf?: (field: string) => string
+  }
 }
 
 export type BuilderView = 'pipeline' | 'start' | 'all' | { step: number }
@@ -133,7 +145,58 @@ export function WorkflowBuilder({
   highlight = null,
   readOnly = false,
   result,
+  test,
 }: Props) {
+  const sample = useSample()
+  const { files: openFiles, setFailure } = useWorkflowFiles()
+  // The line of a commands step the last test failed on, by step.
+  const [failed, setFailed] = useState<{ step: string; line: number } | null>(
+    null,
+  )
+  // The draft now, for what a test gave once it is back (it may have changed
+  // while the test ran).
+  const latest = useRef(draft)
+  useEffect(() => {
+    latest.current = draft
+  })
+  /** Test every step (no `step`) or up to one; then keep what it found: the
+   * results a commands step left without declaring them, the line it failed
+   * on, and the file an error names. */
+  const runTest = (step?: string) =>
+    void sample.run(content ?? '', scripts ?? {}, step).then((data) => {
+      const result = data?.trials[0]?.result
+      if (!result) return
+      const adopt: Record<string, string[]> = {}
+      for (const ex of result.steps) {
+        const left = ex.outputs?.undeclared
+        if (!Array.isArray(left)) continue
+        adopt[ex.step_id] = (left as { name: string; adoptable?: boolean }[])
+          .filter((u) => u?.adoptable)
+          .map((u) => u.name)
+      }
+      const now = latest.current
+      const grown = now.steps.map((s) => {
+        const add = (adopt[s.id] ?? []).filter(
+          (k) => s.run && !s.run.outputs.includes(k),
+        )
+        return add.length && s.run
+          ? { ...s, run: { ...s.run, outputs: [...s.run.outputs, ...add] } }
+          : s
+      })
+      if (grown.some((s, i) => s !== now.steps[i]))
+        onChange({ ...now, steps: grown })
+      const bad = result.steps.find((x) => x.status === 'failed')
+      const line = failedLine(result)
+      setFailed(bad && line !== null ? { step: bad.step_id, line } : null)
+      const logs = result.steps
+        .flatMap((x) => (x.outputs?.log as string[] | undefined) ?? [])
+        .join('\n')
+      setFailure(
+        result.error
+          ? failedPlace(`${result.error.message}\n${logs}`, openFiles)
+          : null,
+      )
+    })
   const { data: folders = [] } = useQuery({
     queryKey: ['workflows', stem, 'step-folders'],
     queryFn: () => workflowsApi.stepFolders(stem ?? ''),
@@ -144,6 +207,8 @@ export function WorkflowBuilder({
   const schema = schemas.find((s) => s.name === draft.schema)
   const kind = schema ? displayLabel(schema.name, schema.label) : 'record'
   const [focus, setFocus] = useState<FlowFocus | null>(null)
+  // Where the step chooser is open (one at a time), if anywhere.
+  const [chooserAt, setChooserAt] = useState<number | null>(null)
   const writes =
     draft.steps.some((s) => s.run !== undefined) ||
     draft.steps.some((s) =>
@@ -229,41 +294,49 @@ export function WorkflowBuilder({
     setSteps(steps)
   }
 
-  function addRunStep() {
-    const id = newStepId(
-      'run',
-      draft.steps.map((s) => s.id),
-    )
-    // A commands step runs in Python unless the workflow says otherwise: nobody
-    // has to choose an environment to get started.
-    onChange({
-      ...draft,
-      image: draft.image || DEFAULT_ENVIRONMENT,
-      steps: [
-        ...draft.steps,
-        {
-          id,
-          plugin: '',
-          config: {},
-          inputs: {},
-          condition: '',
-          run: { command: '', image: '', setup: [], files: [], outputs: [] },
-        },
-      ],
-    })
-    onAdded?.(id)
-  }
-
-  function addStep() {
-    const id = newStepId(
-      'step',
-      draft.steps.map((s) => s.id),
-    )
-    setSteps([
-      ...draft.steps,
-      { id, plugin: '', config: {}, inputs: {}, condition: '' },
-    ])
-    onAdded?.(id)
+  /** Make a step already of its kind at `at` and open it. Only the new
+   * step is wired; every other step stays exactly as it was. */
+  function insertStep(at: number, pick: StepKind) {
+    const taken = draft.steps.map((s) => s.id)
+    let step: DraftStep
+    if (pick.kind === 'code') {
+      // Its code file runs in its language's environment: nobody has to
+      // choose one to get started.
+      step = {
+        id: newStepId('run', taken),
+        plugin: '',
+        config: {},
+        inputs: {},
+        condition: '',
+        run: { command: '', image: '', setup: [], files: [], outputs: [] },
+      }
+    } else if (pick.kind === 'folder') {
+      const f = folders.find((x) => x.path === pick.path)
+      step = {
+        id: newStepId(f?.name || pick.path, taken),
+        plugin: '',
+        config: {},
+        inputs: {},
+        condition: '',
+        uses: `./${pick.path}`,
+        with: {},
+      }
+    } else {
+      const plugin = plugins.find((p) => p.id === pick.id)
+      step = {
+        id: newStepId(plugin?.name ?? 'step', taken),
+        plugin: pick.id,
+        config: {},
+        inputs: {},
+        condition: '',
+      }
+    }
+    const steps = [...draft.steps]
+    steps.splice(at, 0, step)
+    steps[at] = autoWire(step, at, steps, draft.inputs, plugins)
+    setChooserAt(null)
+    setSteps(steps)
+    onAdded?.(step.id, at)
   }
 
   const general = errors.get('') ?? []
@@ -304,20 +377,32 @@ export function WorkflowBuilder({
     const pl = plugins.find((p) => p.id === st.plugin)
     return !st.plugin || missingSettings(st, pl).length > 0
   }
-  const addMenu = (
-    <Menu
-      align="left"
-      items={[
-        { label: 'Run commands', onClick: addRunStep },
-        { label: 'Another step', onClick: addStep },
-      ]}
-      trigger={({ toggle }) => (
-        <Button onClick={toggle}>
+  /** Where a step can be added (`at`, from 0): a "+" that opens the
+   * chooser in place. The last place is the "Add a step" button. */
+  const addAt = (at: number) =>
+    chooserAt === at ? (
+      <StepChooser
+        plugins={plugins}
+        folders={folders}
+        onPick={(pick) => insertStep(at, pick)}
+        onCancel={() => setChooserAt(null)}
+      />
+    ) : at === draft.steps.length ? (
+      <div>
+        <Button onClick={() => setChooserAt(at)}>
           <Plus size={14} aria-hidden /> Add a step
         </Button>
-      )}
-    />
-  )
+      </div>
+    ) : (
+      <div className="flex justify-center">
+        <IconButton
+          icon={Plus}
+          size="sm"
+          aria-label={`Insert a step before step ${at + 1}`}
+          onClick={() => setChooserAt(at)}
+        />
+      </div>
+    )
   const generalErrors = general.length > 0 && (
     <ul className="list-disc rounded-md border border-danger-subtle-border bg-danger-subtle p-3 pl-7 text-xs text-danger">
       {general.map((e, i) => (
@@ -405,6 +490,10 @@ export function WorkflowBuilder({
         }}
         errors={errors.get(step.id) ?? []}
         showMissing={showMissing}
+        failedLine={failed?.step === step.id ? failed.line : null}
+        onFailedLine={(line) =>
+          setFailed(line === null ? null : { step: step.id, line })
+        }
         onChange={(next) =>
           setSteps(draft.steps.map((s, j) => (j === i ? next : s)))
         }
@@ -429,65 +518,22 @@ export function WorkflowBuilder({
     )
   }
 
-  if (view === 'pipeline')
-    return (
-      <div className="flex flex-col gap-4">
-        <PipelineView
-          draft={draft}
-          kind={kind}
-          plugins={plugins}
-          flows={flows}
-          loopOf={loopOf}
-          needs={needsStep}
-          startNeeds={!draft.name.trim() || !draft.schema}
-          focus={focus}
-          onFocus={setFocus}
-          base={base}
-          add={readOnly ? null : addMenu}
-          content={content ?? ''}
-          scripts={scripts ?? {}}
-          schemas={schemas}
-          readOnly={readOnly}
-          onMove={readOnly ? undefined : move}
-          highlight={highlight}
-          result={result}
-        />
-        {generalErrors}
-      </div>
-    )
-  if (view === 'start')
-    return (
-      <div className="flex flex-col gap-4">
+  const selected =
+    view === 'start' ? 'start' : typeof view === 'object' ? view.step : null
+  const at = typeof view === 'object' ? view.step : null
+  const openStep = at !== null ? draft.steps[at] : undefined
+  // What is being edited opens inside its own card, at the column's width.
+  const open =
+    view === 'start' ? (
+      <>
         {about}
         {startCard}
         {moreOptions}
-        {generalErrors}
-      </div>
-    )
-  if (typeof view === 'object') {
-    const i = view.step
-    const step = draft.steps[i]
-    if (!step)
-      return (
-        <p className="text-sm text-fg-muted">
-          There is no step {i + 1}.{' '}
-          <Link to={base} className="text-accent">
-            Back to the pipeline
-          </Link>
-        </p>
-      )
-    const usedBy = draft.steps.flatMap((s, j) =>
-      j !== i && flows[j].gets.some((g) => g.from === step.id) ? [j] : [],
-    )
-    const link = (j: number) => (
-      <Link key={j} to={`${base}/steps/${j + 1}`} className="text-accent">
-        step {j + 1}
-      </Link>
-    )
-    return (
-      <div className="flex flex-col gap-4">
-        {stepCard(i)}
-        {step.run && onScripts && (
+      </>
+    ) : openStep && at !== null ? (
+      <>
+        {stepCard(at)}
+        {openStep.run && onScripts && (
           <StepScripts
             content={content ?? ''}
             scripts={scripts ?? {}}
@@ -495,43 +541,106 @@ export function WorkflowBuilder({
             workflow={stem}
           />
         )}
-        {usedBy.length > 0 && (
-          <p className="text-sm text-fg-muted">
-            Used by{' '}
-            {usedBy.map((j, n) => (
-              <span key={j}>
-                {n > 0 && ', '}
-                {link(j)}
-              </span>
-            ))}
-            .
-          </p>
-        )}
-      </div>
-    )
-  }
-  return (
-    <div className="flex flex-col gap-4">
-      {about}
-      {startCard}
-      <section className="flex flex-col gap-1" aria-label="Steps">
-        {draft.steps.length === 0 && (
-          <p className="text-sm text-fg-muted">
-            No steps yet. A step runs commands, reads a file, sets a field or
-            makes records.
-          </p>
-        )}
-        {draft.steps.map((step, i) => (
-          <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
-            <Arrow />
-            <Loop label={loopOf(step)}>{stepCard(i)}</Loop>
-          </div>
-        ))}
-        <Arrow />
-        <div>{addMenu}</div>
-      </section>
-      {moreOptions}
+      </>
+    ) : null
+  const pipeline = (
+    <div className="flex min-w-0 flex-col gap-4">
+      <PipelineView
+        draft={draft}
+        kind={kind}
+        plugins={plugins}
+        flows={flows}
+        loopOf={loopOf}
+        needs={needsStep}
+        startNeeds={!draft.name.trim() || !draft.schema}
+        focus={focus}
+        onFocus={setFocus}
+        base={base}
+        addAt={readOnly ? undefined : addAt}
+        content={content ?? ''}
+        scripts={scripts ?? {}}
+        schemas={schemas}
+        readOnly={readOnly}
+        onMove={readOnly ? undefined : move}
+        highlight={highlight}
+        result={result}
+        selected={selected}
+        open={open}
+        onTest={test ? (step) => runTest(step) : undefined}
+      />
       {generalErrors}
     </div>
   )
+  if (view === 'all') return everything()
+  if (!test || readOnly) return pipeline
+  // Build on the left, Test on the right (under Build on a narrow screen):
+  // plainly two things, so testing is never taken for running.
+  const label = (name: string) => {
+    const t = schemas.find((x) => x.name === name)
+    return t ? displayLabel(t.name, t.label) : name
+  }
+  return (
+    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(20rem,2fr)]">
+      <section aria-label="Build" className="flex min-w-0 flex-col gap-2">
+        <h2 className="text-sm font-semibold">Build</h2>
+        {pipeline}
+      </section>
+      <TestPane>
+        <SampleBar
+          base={base}
+          content={content ?? ''}
+          scripts={scripts ?? {}}
+          canRun={test.canRun}
+          labelOf={test.labelOf}
+          onRun={() => runTest()}
+        />
+        <LiveLog step={openStep?.id} index={at ?? undefined} />
+        <TestOutcome
+          content={content ?? ''}
+          scripts={scripts ?? {}}
+          plugins={plugins}
+          label={label}
+        />
+        {openStep && at !== null && (
+          <div className="space-y-2 border-t border-border pt-3">
+            <h3 className="text-sm font-semibold">Step {at + 1}</h3>
+            <RunThisStep
+              step={openStep.id}
+              index={at}
+              content={content ?? ''}
+              scripts={scripts ?? {}}
+              plugins={plugins}
+              onTest={(id) => runTest(id)}
+            />
+          </div>
+        )}
+      </TestPane>
+    </div>
+  )
+  function everything() {
+    return (
+      <div className="flex flex-col gap-4">
+        {about}
+        {startCard}
+        <section className="flex flex-col gap-1" aria-label="Steps">
+          {draft.steps.length === 0 && (
+            <p className="text-sm text-fg-muted">
+              No steps yet. A step runs commands, reads a file, sets a field or
+              makes records.
+            </p>
+          )}
+          {draft.steps.map((step, i) => (
+            <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
+              <Arrow />
+              <Loop label={loopOf(step)}>{stepCard(i)}</Loop>
+            </div>
+          ))}
+          <Arrow />
+          {addAt(draft.steps.length)}
+        </section>
+        {moreOptions}
+        {generalErrors}
+      </div>
+    )
+  }
 }

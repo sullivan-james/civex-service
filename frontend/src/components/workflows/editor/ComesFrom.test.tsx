@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { readDraft, writeDraft } from '../../../utils/workflowModel'
 import { ComesFrom } from './ComesFrom'
@@ -24,6 +25,8 @@ steps:
     run: |
       sh deps.sh
       sh classify.sh
+  - id: apply
+    plugin: civex.apply@1
 `
 
 describe('a step with a lookup and a context', () => {
@@ -83,5 +86,85 @@ describe('a step with a lookup and a context', () => {
     )
     expect(container.textContent).not.toMatch(/table\.table/)
     expect(container.textContent).toMatch(/Table from Table/i)
+  })
+})
+
+describe('inputs as slots', () => {
+  it('says what each slot holds and offers the rest in groups', async () => {
+    const { workflowsApi } = await import('../../../api/workflows')
+    vi.mocked(workflowsApi.sources).mockResolvedValue([
+      {
+        origin: 'record',
+        label: 'This record',
+        entries: [
+          {
+            ref: '__record__.title',
+            name: 'title',
+            kind: 'value',
+            preview: 'Dive 4',
+            sees: '$CIVEX_IN/title',
+            used_by: 0,
+            available: true,
+            reason: null,
+          },
+        ],
+      },
+      {
+        origin: 'step',
+        step: 1,
+        id: 'read_csv',
+        state: 'ran',
+        entries: [
+          {
+            ref: 'read_csv.table',
+            name: 'table',
+            kind: 'table',
+            preview: '139 rows · columns a, b',
+            sees: '$CIVEX_IN/table.csv',
+            used_by: 1,
+            available: true,
+            reason: null,
+          },
+        ],
+      },
+    ])
+    const step = {
+      id: 'count',
+      plugin: 'civex.run@1',
+      config: {},
+      inputs: { contour: 'read_csv.table' },
+      condition: '',
+      run: {
+        command: 'python count.py',
+        image: '',
+        setup: [],
+        files: [],
+        outputs: [],
+      },
+    }
+    const user = userEvent.setup()
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ComesFrom
+          step={step}
+          index={1}
+          content={YAML}
+          scripts={{}}
+          onChange={() => {}}
+        />
+      </QueryClientProvider>,
+    )
+    expect(
+      await screen.findByText('table from Read csv · 139 rows'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('contour:')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '+ Add input' }))
+    expect(
+      screen.getByRole('region', { name: 'From the record' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('region', { name: 'From Read csv' }),
+    ).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/CIVEX_IN/)
   })
 })

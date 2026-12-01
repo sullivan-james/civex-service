@@ -1,3 +1,4 @@
+import type { To } from 'react-router'
 import {
   useStorageAttention,
   type StorageTab,
@@ -20,9 +21,9 @@ const TAB_LABEL: Record<StorageTab, string> = {
 /** What needs a look, above whichever tab is open, each with a way to it. Shown
  * only when there is something to say. */
 export function StorageAttention({
-  onGo,
+  hrefFor,
 }: {
-  onGo: (tab: StorageTab) => void
+  hrefFor: (tab: StorageTab) => To
 }) {
   const items = useStorageAttention()
   if (items.length === 0) return null
@@ -43,7 +44,7 @@ export function StorageAttention({
             )}
             {item.text}
           </span>
-          <Button size="sm" variant="link" onClick={() => onGo(item.tab)}>
+          <Button size="sm" variant="link" to={hrefFor(item.tab)}>
             Open {TAB_LABEL[item.tab]}
           </Button>
         </li>

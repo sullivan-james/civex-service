@@ -25,6 +25,7 @@ from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.features import LOCAL_WORKFLOWS
 from civex.domain.file_refs import without_file_locations
 from civex.workflows import trial_cache
+from civex.workflows.logs import collapse
 
 if TYPE_CHECKING:
     from civex.context import AppContext
@@ -119,6 +120,10 @@ class TrialResult:
     log: str | None = None
     # Records the run touched beyond `MAX_CHANGES`, not shown.
     more_changes: int = 0
+    # The changes shown are what the steps tried would change: no Apply step
+    # ran after them (a test of one code step), so a run would write them
+    # only at its Apply.
+    unapplied: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -126,6 +131,7 @@ class TrialResult:
             "steps": self.steps,
             "changes": [c.to_dict() for c in self.changes],
             "more_changes": self.more_changes,
+            "unapplied": self.unapplied,
             "would_start": self.would_start,
             "error": self.error,
             "log": self.log,
@@ -140,8 +146,14 @@ def try_workflow(
     scripts: dict[str, str] | None = None,
     should_stop: Callable[[], bool] | None = None,
     only_step: str | None = None,
+    wrote: bool = False,
+    live: Any = None,
 ) -> TrialResult:
     """Run `wf` on the record `record_id` and undo it, reporting what it did.
+    `wrote`: the caller has written in this transaction already (a record
+    made up for the trial), so it must be held while a step waits.
+    `live` (`civex.workflows.live.LiveSteps`) is told each step's state as it
+    goes, and a step's last lines while it runs here.
 
     `only_step`: run just that step (and, when the last Try's outputs for them
     are not kept or have gone stale, the steps it needs before it): "run this
@@ -154,7 +166,8 @@ def try_workflow(
     from civex.workflows.builtins import BUILTINS
     from civex.workflows.workflow_context import WorkflowContext
     from civex.workflows import executor
-    from civex.workflows.logs import capture_output
+    from civex.workflows.live import watching
+    from civex.workflows.logs import capture_output, concise
 
     record = ctx.record_svc.get(record_id)
     if record.deleted_at is not None:
@@ -171,7 +184,12 @@ def try_workflow(
         raise NotFoundError("The record's collection was not found")
 
     key = (wf.name, str(record.id))
-    fps = trial_cache.fingerprints(wf, record, scripts)
+    given = (input_data or {}).get("__input__") or {}
+    declared = wf.inputs or {}
+    values = {
+        k: v for k, v in given.items() if k in declared and declared[k].type == "value"
+    }
+    fps = trial_cache.fingerprints(wf, record, scripts, values)
     store = getattr(ctx.project, "trial_cache_dir", None)
     kept = (
         trial_cache.seed(key, wf, fps, only_step, store)
@@ -180,6 +198,7 @@ def try_workflow(
     )
     steps: list[dict[str, Any]] = []
     error: dict[str, Any] | None = None
+    unapplied = False
     after: dict[str, RecordDTO | None] = {}
     would_start: dict[str, int] = {}
     with capture_output() as log_buf:
@@ -202,18 +221,23 @@ def try_workflow(
                 trial_scope=scope,
                 # Files the caller stored for the run's inputs are not yet
                 # committed anywhere: the transaction can't be let go of.
-                wrote=bool(input_data),
+                wrote=wrote or bool(input_data),
             )
             try:
-                steps = executor.run(
-                    wf,
-                    wf_ctx,
-                    plugins,
-                    initial_outputs={**(input_data or {}), **kept} or None,
-                    default_timeout_seconds=ctx.config.workflows.step_timeout,
-                    should_stop=should_stop,
-                    only_step=only_step,
-                )
+                with watching(live):
+                    steps = executor.run(
+                        wf,
+                        wf_ctx,
+                        plugins,
+                        initial_outputs={**(input_data or {}), **kept} or None,
+                        default_timeout_seconds=ctx.config.workflows.step_timeout,
+                        should_stop=should_stop,
+                        only_step=only_step,
+                    )
+                if wf_ctx.pending:
+                    # Shown as the step would leave them; rolled back below.
+                    unapplied = True
+                    wf_ctx.pending.apply(wf_ctx)
             except Exception as e:
                 steps = getattr(e, "step_executions", None) or []
                 envelope = getattr(e, "envelope", None) or ErrorEnvelope.from_exception(
@@ -244,8 +268,9 @@ def try_workflow(
         steps=steps,
         changes=[c for c in changes if c is not None],
         would_start=would_start,
+        unapplied=unapplied,
         error=error,
-        log=log_buf.getvalue() or None,
+        log=concise(log_buf.getvalue()) or None,
         more_changes=more_changes,
     )
 
@@ -498,7 +523,12 @@ def clamp_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if isinstance(o, dict):
             o = dict(o)
             if isinstance(o.get("log"), list):
-                o["log"] = [str(x)[:MAX_VALUE_CHARS] for x in o["log"][-MAX_LOG_LINES:]]
+                lines = collapse([str(x) for x in o["log"]])
+                o["log"] = [x[:MAX_VALUE_CHARS] for x in lines[-MAX_LOG_LINES:]]
+            # What the runner did on the way (a reused sandbox, a restored
+            # cache) matters only when the step failed.
+            if st.get("status") != "failed":
+                o.pop("notes", None)
             if isinstance(o.get("warnings"), list):
                 o["warnings"] = o["warnings"][:MAX_NOTES]
             st = {**st, "outputs": o}

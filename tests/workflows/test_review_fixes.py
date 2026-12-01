@@ -49,13 +49,27 @@ def setup(ctx, make_schema, make_collection):
     return ds, recs
 
 
+def _untar(data: bytes) -> dict[str, str]:
+    import io
+    import tarfile
+
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        return {
+            m.name: tar.extractfile(m).read().decode()  # type: ignore[union-attr]
+            for m in tar.getmembers()
+        }
+
+
 # 1
 def test_image_is_a_reference_not_an_option(tmp_path) -> None:
     for bad in ("--privileged", "a b", "-v", "img\nFROM x", ""):
         with pytest.raises(ValueError):
             StepRun(command="true", image=bad)
-    with pytest.raises(ValueError):
-        StepRun(command="true", image="ok", setup=["a\nRUN b"])
+    # A setup is a script, never Dockerfile lines: a newline in it can't add one.
+    from civex.workflows.step_runner import setup_context
+
+    built = _untar(setup_context("ok", ["a\nRUN b"]))
+    assert built["Dockerfile"].count("\n") == 3 and "RUN b" in built["civex-setup.sh"]
     StepRun(command="true", image="ghcr.io/x/y:1.2@sha256:abc")
 
 

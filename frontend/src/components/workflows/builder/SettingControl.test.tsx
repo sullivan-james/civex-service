@@ -85,3 +85,77 @@ describe('a setting naming several fields', () => {
     expect(onChange).toHaveBeenCalledWith(['number', 'channel'])
   })
 })
+
+const FIELDS_TO_SET: Setting = {
+  key: 'fields',
+  title: 'Fields to set',
+  description: '',
+  type: 'object',
+  required: false,
+  default: undefined,
+  hint: { kind: 'field_values' },
+}
+
+function renderSetting(
+  setting: Setting,
+  value: unknown,
+  onChange: (v: unknown) => void,
+  schema = 'selection',
+) {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SettingControl
+        setting={setting}
+        value={value}
+        onChange={onChange}
+        onChangeSome={() => {}}
+        ctx={{ ...ctx({}), schema, settings: [setting] }}
+      />
+    </QueryClientProvider>,
+  )
+}
+
+describe('fields to set', () => {
+  it('chooses fields of the kind by label and sets a value or a copy', async () => {
+    const onChange = vi.fn()
+    renderSetting(FIELDS_TO_SET, { number: '3' }, onChange)
+
+    expect(screen.getByRole('combobox', { name: 'Field' })).toHaveValue(
+      'number',
+    )
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Add a field to set' }),
+      'Channel',
+    )
+    expect(onChange).toHaveBeenLastCalledWith({ number: '3', channel: '' })
+
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'How Number is set' }),
+      'copied from',
+    )
+    expect(onChange).toHaveBeenLastCalledWith({ number: { from_field: '' } })
+  })
+
+  it('offers no free text before the kind of record is chosen', () => {
+    renderSetting(FIELDS_TO_SET, {}, () => {}, '')
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(
+      screen.getByRole('option', {
+        name: 'Choose what the workflow runs on first',
+      }),
+    ).toBeInTheDocument()
+  })
+})
+
+describe('a setting naming one field', () => {
+  it('is a disabled choice, not a text box, until there is a kind', () => {
+    const one: Setting = {
+      ...MATCH_ON,
+      type: 'string',
+      hint: { kind: 'field' },
+    }
+    renderSetting(one, null, () => {}, '')
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.getByRole('combobox')).toBeDisabled()
+  })
+})

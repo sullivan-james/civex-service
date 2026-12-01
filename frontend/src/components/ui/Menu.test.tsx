@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { Menu, type MenuEntry } from './Menu'
 import { Archive, FolderOpen } from './icons'
 
@@ -95,6 +96,23 @@ describe('Menu', () => {
 
     await userEvent.keyboard('{Escape}')
 
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('makes an item that goes to a page a real link', async () => {
+    render(
+      <MemoryRouter>
+        <Menu
+          items={[{ label: 'Import', to: '/import' }]}
+          trigger={({ toggle }) => <button onClick={toggle}>Open</button>}
+        />
+      </MemoryRouter>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }))
+
+    const item = screen.getByRole('menuitem', { name: 'Import' })
+    expect(item).toHaveAttribute('href', '/import')
+    await userEvent.click(item)
     expect(screen.queryByRole('menu')).toBeNull()
   })
 })

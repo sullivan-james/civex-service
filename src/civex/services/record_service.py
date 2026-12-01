@@ -420,6 +420,24 @@ def _audit_batch(audit: AuditRepository | None, kind: str, many: bool):
 
 # Records deleted, and their history written, per statement.
 _APPLY_CHUNK = 5000
+# Records written per statement inside a chunk: what the progress bar moves
+# by, so a chunk of thousands is not one jump at its end.
+_WRITE_SLICE = 500
+# Each action's stages and their shares of the bar (`Progress.plan`).
+_DELETE_STAGES = (
+    ("Finding the records", 1),
+    ("Counting what goes with them", 2),
+    ("Deleting records", 7),
+)
+RESTORE_STAGES = (
+    ("Reading the records", 2),
+    ("Checking what was deleted with them", 1),
+    ("Finding what came back with them", 1),
+    ("Deciding what can come back", 1),
+    ("Restoring records", 5),
+)
+_MOVE_STAGES = (("Finding the records", 1), ("Moving records", 9))
+_EDIT_STAGES = (("Finding the records", 1), ("Changing records", 9))
 # Records permanently removed per statement and per commit.
 _PURGE_CHUNK = 500
 # Records read and saved at a time by a bulk edit.
@@ -450,6 +468,14 @@ _CATALOGUED_DTYPES = frozenset({"file", "file_list", "reference", "reference_lis
 def _as_uuid(raw: Any) -> uuid.UUID:
     """An id as the database gave it (text on SQLite), as an id."""
     return raw if isinstance(raw, uuid.UUID) else uuid.UUID(str(raw))
+
+
+def _record_uuid(raw: Any) -> uuid.UUID:
+    """A record id a query names, as an id; a ValidationError when it isn't one."""
+    try:
+        return _as_uuid(raw)
+    except ValueError:
+        raise ValidationError(f"'{raw}' isn't a record id")
 
 
 def _bulk_edit_problem(shape: ResolvedSchema | None, fields: list[str]) -> str | None:
@@ -931,6 +957,32 @@ class RecordService:
                     raise ValidationError(permissions.FILE_UNAVAILABLE)
         if held - wanted:
             self._permissions.require(permissions.DELETE_FILES, dataset_id)
+
+    def add_made_up(
+        self,
+        collection: str,
+        schema_name: str,
+        data: dict[str, Any],
+        *,
+        record_id: uuid.UUID,
+        parent_record_id: str | None = None,
+    ) -> RecordDTO:
+        """Make the record a trial is tried on, inside the trial's transaction
+        (always rolled back). It is the tester's, not the workflow's: whoever
+        asked for the trial was checked when they asked (`may_make_up`), so it
+        is made here whatever the workflow itself may do."""
+        saved = self._permissions
+        self._permissions = EVERYTHING
+        try:
+            return self.add(
+                collection,
+                schema_name,
+                data,
+                parent_record_id=parent_record_id,
+                record_id=record_id,
+            )
+        finally:
+            self._permissions = saved
 
     def _require_each(self, action: str, records: Iterable[Any]) -> None:
         """`action` in every collection these records are in, before any of
@@ -2961,6 +3013,7 @@ class RecordService:
             created_after=query.created_after,
             created_before=query.created_before,
             sort=self._resolve_sort(schema, query.sort),
+            ids=None if query.ids is None else [_record_uuid(i) for i in query.ids],
         )
 
     def text_search(
@@ -4357,6 +4410,7 @@ class RecordService:
     ) -> Generator[tuple[int, int], None, None]:
         """`delete_many` a chunk of trees at a time (`_delete_chunks`): yields
         (records deleted in their own right, records written) after each."""
+        _begin(progress, _DELETE_STAGES)
         yield from self._delete_chunks(
             self._live_ids(record_ids), force, progress=progress
         )
@@ -4365,6 +4419,7 @@ class RecordService:
         self, record_id: str, force: bool = False, progress: Progress | None = None
     ) -> Generator[tuple[int, int], None, None]:
         """Delete one record with everything beneath it, as `delete_many_chunks`."""
+        _begin(progress, _DELETE_STAGES)
         record = self.get(record_id)
         yield from self._delete_chunks([record.id], force, progress=progress)
 
@@ -4381,6 +4436,9 @@ class RecordService:
         records beneath them counted a level at a time (no total: it isn't
         known until the walk ends)."""
         if progress:
+            progress.plan(
+                ("Finding the records", 1), ("Counting what goes with them", 3)
+            )
             progress.phase("Finding the records", len(ids) if ids is not None else 0)
         if ids is not None:
             full: list[uuid.UUID] = []
@@ -4424,6 +4482,7 @@ class RecordService:
         progress: Progress | None = None,
     ) -> Generator[tuple[int, int], None, None]:
         """`delete_matching` a chunk of trees at a time, as `delete_many_chunks`."""
+        _begin(progress, _DELETE_STAGES)
         yield from self._delete_chunks(
             self._records.list_ids(self.resolve(query)), force, progress=progress
         )
@@ -4478,7 +4537,9 @@ class RecordService:
                         "values were taken meanwhile.",
                     )
             if changes.update and not dry_run:
-                chunk = self._update_chunk(changes.update, unset=True)
+                chunk = self._update_chunk(
+                    changes.update, unset=True, cause=changes.cause
+                )
                 out.updated, out.runs = chunk.changing, chunk.runs
                 for record_id in chunk.gone:
                     leave(record_id, "This record no longer exists, or is deleted.")
@@ -4627,8 +4688,8 @@ class RecordService:
                     force,
                     exclude=doomed,
                 )
-                for start in range(0, len(chunk), _APPLY_CHUNK):
-                    part = chunk[start : start + _APPLY_CHUNK]
+                for start in range(0, len(chunk), _WRITE_SLICE):
+                    part = chunk[start : start + _WRITE_SLICE]
                     held = (
                         {r.id: r for r in self._records.list_by_ids(part)}
                         if self._audit
@@ -4713,6 +4774,7 @@ class RecordService:
         any other edit. Files are not copied anywhere: they are stored by
         content, not by collection. Refuses (`ValidationError`) with the plan's
         problems rather than doing part of it."""
+        _begin(progress, _MOVE_STAGES)
         plan, roots, records, target = self._move_plan(to, parent, ids=ids, query=query)
         if plan.problems:
             raise ValidationError(" ".join(plan.problems))
@@ -4756,45 +4818,66 @@ class RecordService:
                 ftree = _tree_actions(frecords)
                 by_id = {r.id: r for r in frecords}
                 froot_ids = {r.id for r in froots}
-                if self._audit:
-                    for rid in _by_tree(list(by_id), ftree):
-                        record = by_id[rid]
-                        after = dataclasses.replace(
-                            record,
-                            dataset_id=ftarget.id,
-                            parent_record_id=(
-                                fplan.parent_id
-                                if rid in froot_ids
-                                else record.parent_record_id
-                            ),
-                            updated_at=stamp,
-                        )
-                        self._audit.log_change(
-                            "update",
-                            "record",
-                            rid,
-                            self._snapshot(record),
-                            self._snapshot(after),
-                            timestamp=stamp,
-                            op=ftree[rid],
-                        )
-                if frecords:
-                    self._records.move(
-                        list(by_id),
+                total += len(frecords) - len(chunk)
+                # Written a slice at a time inside the chunk (it commits whole),
+                # so the bar moves as it goes.
+                in_order = _by_tree(list(by_id), ftree)
+                for start in range(0, len(in_order), _WRITE_SLICE):
+                    part = in_order[start : start + _WRITE_SLICE]
+                    self._move_part(
+                        part,
+                        by_id,
+                        ftree,
+                        froot_ids,
                         ftarget.id,
-                        list(froot_ids),
                         fplan.parent_id,
                         stamp,
                     )
-                total += len(frecords) - len(chunk)
-                moved += len(frecords)
+                    moved += len(part)
+                    if progress:
+                        progress.advance(moved, total)
                 moved_roots += len(froot_ids)
-                if progress:
-                    progress.advance(moved, total)
                 self.chunks_left = len(chunks) - number - 1
                 yield RecordMoveResultDTO(
                     roots=moved_roots, records=moved, collection=target.name
                 )
+
+    def _move_part(
+        self,
+        part: list[uuid.UUID],
+        by_id: dict[uuid.UUID, RecordDTO],
+        ftree: dict[uuid.UUID, uuid.UUID],
+        froot_ids: set[uuid.UUID],
+        target_id: uuid.UUID,
+        parent_id: uuid.UUID | None,
+        stamp: _dt,
+    ) -> None:
+        """Move these records (whole trees or the next part of one, parents
+        first) and write their history entries."""
+        if self._audit:
+            for rid in part:
+                record = by_id[rid]
+                after = dataclasses.replace(
+                    record,
+                    dataset_id=target_id,
+                    parent_record_id=(
+                        parent_id if rid in froot_ids else record.parent_record_id
+                    ),
+                    updated_at=stamp,
+                )
+                self._audit.log_change(
+                    "update",
+                    "record",
+                    rid,
+                    self._snapshot(record),
+                    self._snapshot(after),
+                    timestamp=stamp,
+                    op=ftree[rid],
+                )
+        if part:
+            self._records.move(
+                part, target_id, [r for r in part if r in froot_ids], parent_id, stamp
+            )
 
     def move(
         self,
@@ -5262,6 +5345,7 @@ class RecordService:
         fields = list(changes)
         if not fields:
             raise ValidationError("Choose a field to set or clear")
+        _begin(progress, _EDIT_STAGES)
         chosen = self._chosen_ids(ids, query, "edit")
         for dataset_id in self._records.collections_of(chosen):
             self._permissions.require(permissions.WRITE_RECORDS, dataset_id)
@@ -5466,6 +5550,7 @@ class RecordService:
         datasets: dict[uuid.UUID, DatasetDTO | None] | None = None,
         starts: dict[tuple[str, frozenset[str]], bool] | None = None,
         paused: bool | None = None,
+        cause: dict[str, Any] | None = None,
     ) -> _UpdateChunk:
         """Set these fields (by name; None clears one) on each of these records:
         the one chunk of field changes, whatever asked for it (a bulk edit, the
@@ -5531,7 +5616,7 @@ class RecordService:
                 out.failed[rid] = str(e)
                 continue
             out.changing += 1
-        out.runs += self._write_together(together, shapes, paused, starts)
+        out.runs += self._write_together(together, shapes, paused, starts, cause)
         return out
 
     @staticmethod
@@ -5557,6 +5642,7 @@ class RecordService:
         shapes: SchemaResolver,
         paused: bool,
         starts: dict[tuple[str, frozenset[str]], bool],
+        cause: dict[str, Any] | None = None,
     ) -> int:
         """Save a chunk's checked records at once: one statement for the
         records, one for their history entries (an entry each, as a save
@@ -5610,7 +5696,7 @@ class RecordService:
                         changed_fields=set(changed),
                         depth=0,
                         changes={k: (before.get(k), after.get(k)) for k in changed},
-                        cause=None,
+                        cause=cause,
                     )
                 )
         return runs
@@ -6297,6 +6383,8 @@ class RecordService:
         the update and the history entries are written a chunk at a time, so it
         is a few dozen statements however many records there are. Those held
         back are returned in `left`."""
+        if progress:
+            progress.plan(*RESTORE_STAGES)
         plan = self.plan_restore_set([str(i) for i in ids], progress=progress)
         if plan.coming and dry_run:
             self._require_restore(plan.coming, plan.rows)
@@ -6360,28 +6448,34 @@ class RecordService:
         chunks = list(_whole_trees(ids, ops, _APPLY_CHUNK))
         with _audit_batch(self._audit, "restore", len(ids) > 1):
             for number, chunk in enumerate(chunks):
-                # Only what this write brought back is put in history: a record
-                # someone else restored first is theirs.
-                got = self._records.restore_many(chunk)
-                if self._audit and got:
-                    self._audit.log_changes(
-                        "restore",
-                        "record",
-                        (
+                got: set[uuid.UUID] = set()
+                # A slice per statement inside the chunk (it commits whole), so
+                # the bar moves as it goes.
+                for start in range(0, len(chunk), _WRITE_SLICE):
+                    part = chunk[start : start + _WRITE_SLICE]
+                    # Only what this write brought back is put in history: a
+                    # record someone else restored first is theirs.
+                    won = self._records.restore_many(part)
+                    got |= won
+                    if self._audit and won:
+                        self._audit.log_changes(
+                            "restore",
+                            "record",
                             (
-                                i,
-                                _place(rows[i], rows[i].deleted_at),
-                                _place(rows[i], None),
-                            )
-                            for i in chunk
-                            if i in got
-                        ),
-                        timestamp=stamp,
-                        ops=ops,
-                    )
-                done += len(chunk)
-                if progress:
-                    progress.advance(done)
+                                (
+                                    i,
+                                    _place(rows[i], rows[i].deleted_at),
+                                    _place(rows[i], None),
+                                )
+                                for i in part
+                                if i in won
+                            ),
+                            timestamp=stamp,
+                            ops=ops,
+                        )
+                    done += len(part)
+                    if progress:
+                        progress.advance(done)
                 self.chunks_left = len(chunks) - number - 1
                 yield got  # this chunk's only: nothing here grows with the lot
 
@@ -6431,6 +6525,7 @@ class RecordService:
         above a chosen one come back too, each by itself; without it such a
         record is left. One held back by a deleted collection or schema is left
         either way. Planned and written by the same code as every restore."""
+        _begin(progress, (("Finding the records", 1), *RESTORE_STAGES))
         wanted: list[uuid.UUID] = []
         for raw in ids:
             try:
@@ -6549,6 +6644,7 @@ class RecordService:
         by deleted records above it come back anyway, bringing those back too,
         each by itself, so its siblings stay deleted. Restoring one selection of
         a deleted recording then doesn't bring back all of them."""
+        _begin(progress, (("Checking what can come back", 1), ("Restoring records", 4)))
         record = self._deleted_record(record_id)
         self._permissions.require(permissions.WRITE_RECORDS, record.dataset_id)
         plan = self.restore_plan(str(record.id))
@@ -6824,6 +6920,13 @@ def _tree_ops(
             root = parent_of[root]  # type: ignore[assignment]
         out[rid] = ops.setdefault(root, uuid.uuid4())
     return out
+
+
+def _begin(progress: Progress | None, stages: tuple[tuple[str, int], ...]) -> None:
+    """Declare an action's stages and enter the first (`Progress.plan`)."""
+    if progress:
+        progress.plan(*stages)
+        progress.phase(stages[0][0])
 
 
 def _whole_trees(

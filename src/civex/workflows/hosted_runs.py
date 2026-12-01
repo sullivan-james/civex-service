@@ -87,6 +87,31 @@ class HostRun:
     # with some shows as "completed with warnings"; 0: none, or the host does
     # not say.
     warning_count: int = 0
+    # Where a run that has not ended stands, in more detail than `status`: one
+    # of `STAGES` (queued, waiting for a runner, preparing: a runner has it and
+    # is setting up, running). None: the host cannot say.
+    stage: str | None = None
+    # Whether the person asking started this run; None: the host does not say.
+    mine: bool | None = None
+    # How many records it did not get done so far; None: not tracked.
+    failed: int | None = None
+    # For a run made in chunks: how many are done, and how many there are.
+    chunks_done: int | None = None
+    chunks_total: int | None = None
+    # Who started it, as the host names them; None for a run that started by
+    # itself, or when the host does not say.
+    started_by: str | None = None
+    # What the run cost on the host's runners: minutes its steps ran, and the
+    # runner class they ran on. None (or 0 minutes): not reported, not shown.
+    minutes: float | None = None
+    runner_class: str | None = None
+
+
+STAGE_QUEUED = "queued"
+STAGE_WAITING = "waiting_for_runner"
+STAGE_PREPARING = "preparing"
+STAGE_RUNNING = "running"
+STAGES = (STAGE_QUEUED, STAGE_WAITING, STAGE_PREPARING, STAGE_RUNNING)
 
 
 @dataclass(frozen=True)
@@ -96,7 +121,14 @@ class HostStep:
     id: str
     # pending, running, completed, failed, cancelled or skipped.
     status: str
+    # How long the step itself ran: not counting the wait for a runner or
+    # getting its sandbox ready, which are given apart below.
     duration_seconds: float | None = None
+    # How long it waited for a runner to take it, and how long the runner took
+    # to get it ready (an image prepared, a sandbox started); the longest of
+    # its records for a step run on many. None: the host does not say.
+    waited_seconds: float | None = None
+    prepared_seconds: float | None = None
     # What the step itself printed, one line each (at most `MAX_STEP_LOG_LINES`,
     # the last ones when there were more).
     log: list[str] = field(default_factory=list)
@@ -180,6 +212,14 @@ class HostRunDetail:
     # `warning_count` says how many there were in all); None: the host does not
     # keep them.
     warnings: list[HostWarning] | None = None
+    # Whether the caller may see what the steps took in and gave (and the
+    # records and fields the run changed), read from civex's own runs
+    # (`ListsRunJobs`). A host that keeps logs from someone keeps these too.
+    may_see_details: bool = False
+    # Whether `POST /runs/{id}/undo` may be asked (the host's to decide, as
+    # for cancel and rerun); civex still checks each change against the
+    # caller's own rights.
+    can_undo: bool = False
 
 
 @runtime_checkable
@@ -203,6 +243,18 @@ class HostedRuns(Protocol):
 
 
 @runtime_checkable
+class ListsRunJobs(Protocol):
+    """What a host adds to `HostedRuns` so the run page can show a run's steps,
+    what each gave and what it changed from civex's own runs (jobs): the host
+    makes one civex run per record (or chunk) of each of its runs."""
+
+    def jobs_of(self, run_id: str) -> list[str] | None:
+        """The ids of the civex runs the host made for `run_id`, in the order
+        it made them (None: no such run, or the host cannot say)."""
+        ...
+
+
+@runtime_checkable
 class CancelsRuns(Protocol):
     """What a host adds to `HostedRuns` to let the page stop a run."""
 
@@ -219,6 +271,23 @@ class RerunsRuns(Protocol):
     def rerun(self, run_id: str, options: RerunOptions) -> HostRun:
         """A new run like `run_id`, as `options` ask. Raise
         `ValidationError`/`NotAllowedError` to refuse."""
+        ...
+
+
+@runtime_checkable
+class StopsWorkflows(Protocol):
+    """What a host adds to `HostedRuns` when it stops starting a workflow by
+    itself (say, after several failed runs in a row): the list says so, and
+    someone can let it start again."""
+
+    def stopped(self) -> dict[str, str]:
+        """The workflows the host has stopped starting by themselves, by name,
+        each with why in a few words ("Stopped after 5 failures")."""
+        ...
+
+    def start_again(self, workflow: str) -> None:
+        """Let `workflow` start by itself again. Raise `NotAllowedError` to
+        refuse."""
         ...
 
 
@@ -243,6 +312,12 @@ class TrialRequest:
     # Run only this step (and the steps it needs that have no kept outputs):
     # "run this step". `civex.workflows.host.try_for_host(only_step=...)` does it.
     only_step: str | None = None
+    # Try it on a record made up for the trial instead of `record_ids`
+    # ({id, collection, schema_name, data, parent_record_id}): created inside
+    # the trial's rolled-back transaction, so it is never kept. A host keeps
+    # it no longer than the trial's other text.
+    # `civex.workflows.host.try_for_host(made_up=...)` does it.
+    made_up: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -275,6 +350,10 @@ class HostTrialRecord:
     log: str | None = None
     problem: str | None = None
     more_changes: int = 0
+    # `TrialResult.unapplied`: the changes are pending, no Apply ran after them.
+    unapplied: bool = False
+    # The record was made up for the trial (`TrialRequest.made_up`).
+    made_up: bool = False
 
 
 @dataclass(frozen=True)
@@ -285,6 +364,12 @@ class HostTrial:
 
     run: HostRun
     records: list[HostTrialRecord] = field(default_factory=list)
+    # The record being tried now and its steps as they go, optional:
+    # `{record_id, steps}`, `steps` as `try_for_host`'s `on_step` gives them
+    # (`civex.workflows.live`), where the host may say more of a step its runner
+    # has: `queued` (no runner has taken it), `preparing` (its environment is
+    # being made), the last lines of its log. civex holds it to fixed limits.
+    live: dict[str, Any] | None = None
 
 
 @runtime_checkable

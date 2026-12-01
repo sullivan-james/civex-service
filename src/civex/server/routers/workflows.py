@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterator
-from pathlib import Path
+from collections.abc import Iterable, Iterator
 from typing import Any
 
-import yaml
 
+from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from fastapi import (
     APIRouter,
@@ -35,21 +34,23 @@ from starlette.concurrency import run_in_threadpool
 
 from civex.domain.features import HOSTED_RUNS, LOCAL_WORKFLOWS
 from civex.server.deps import (
+    current_project,
     edits_workflows,
     get_ctx,
     get_read_ctx,
     reads_whole_project,
-    requires,
     requires_any,
 )
 from civex.server.models import (
-    StandInRequest,
     SourcesRequest,
+    FileRefResponse,
     FilePreviewRequest,
     FilePreviewRow,
     RunManyRequest,
     HostedRunResponse,
     HostedTrialResponse,
+    LiveStepResponse,
+    TrialLiveResponse,
     RunManyResponse,
     SkippedJob,
     WorkflowDetailResponse,
@@ -64,6 +65,7 @@ from civex.server.models import (
     WorkflowResponse,
     WorkflowEnabledRequest,
     WorkflowSaveRequest,
+    MadeUpRecord,
     TrialOnRecord,
     TrialRecordChange,
     WorkflowTrialManyRequest,
@@ -71,11 +73,6 @@ from civex.server.models import (
     WorkflowTrialRequest,
     WorkflowTrialResponse,
     WorkflowStepResponse,
-    TestSetRequest,
-    TestSetResponse,
-    WorkflowTestCaseResultResponse,
-    WorkflowTestsRequest,
-    WorkflowTestsResponse,
     WorkflowTypesResponse,
     WorkflowTriggerResponse,
 )
@@ -84,10 +81,17 @@ from civex.workflows.hosted_runs import (
     HostTrial,
     HostTrialRecord,
     RunRequest,
+    StopsWorkflows,
     TriesWorkflows,
     TrialRequest,
 )
-from civex.workflows.definition import WorkflowDef, run_inputs, trigger_summaries
+from civex.workflows.definition import (
+    WorkflowDef,
+    given_values,
+    run_inputs,
+    trigger_summaries,
+)
+from civex.workflows import live as live_mod
 from civex.workflows.selection import count_matching, matching_record_ids, regroup
 from civex.workflows.trial import (
     MAX_LOG_CHARS,
@@ -97,6 +101,17 @@ from civex.workflows.trial import (
 )
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
+
+
+def _tries_here(request: Request) -> None:
+    """Refuse a trial in this process where the host tries workflows on its own
+    runner (`POST /workflows/trials`): the two would not run a step the same
+    way, so only the host's answer is given there."""
+    features = current_project(request).features
+    if HOSTED_RUNS in features and LOCAL_WORKFLOWS not in features:
+        raise HTTPException(
+            501, detail="Workflows are tried on the host here: POST /workflows/trials."
+        )
 
 
 def _step_list(wf: WorkflowDef) -> list[WorkflowStepResponse]:
@@ -127,12 +142,19 @@ def _triggers(wf: WorkflowDef) -> dict[str, WorkflowTriggerResponse] | None:
             schema_name=wf.triggers.record_updated.schema_name,
             fields=wf.triggers.record_updated.fields,
         )
+    if wf.triggers.workflow_finished:
+        triggers["workflow_finished"] = WorkflowTriggerResponse(
+            workflow=wf.triggers.workflow_finished.workflow,
+            when=wf.triggers.workflow_finished.when,
+        )
     return triggers or None
 
 
 def _inputs(wf: WorkflowDef) -> dict[str, WorkflowInputResponse] | None:
     return {
-        k: WorkflowInputResponse(type=v.type, label=v.label, description=v.description)
+        k: WorkflowInputResponse(
+            type=v.type, label=v.label, description=v.description, default=v.default
+        )
         for k, v in run_inputs(wf).items()
     } or None
 
@@ -167,6 +189,8 @@ def _detail(
     "", response_model=list[WorkflowResponse], dependencies=[reads_whole_project()]
 )
 def list_workflows(ctx: AppContext = Depends(get_ctx)):
+    hosted = ctx.project.hosted_runs
+    stopped = hosted.stopped() if isinstance(hosted, StopsWorkflows) else {}
     return [
         WorkflowResponse(
             name=wf.name,
@@ -178,9 +202,24 @@ def list_workflows(ctx: AppContext = Depends(get_ctx)):
             inputs=_inputs(wf),
             enabled=wf.enabled,
             runs_on=trigger_summaries(wf),
+            stopped=stopped.get(wf.name),
         )
         for path, wf in ctx.workflow_svc.list_defs()
     ]
+
+
+@router.post("/{stem}/start-again", status_code=204, dependencies=[edits_workflows()])
+def start_workflow_again(stem: str, ctx: AppContext = Depends(get_ctx)):
+    """Let a workflow the host stopped starting by itself (after repeated
+    failures) start again. 501 where the host never stops one."""
+    hosted = ctx.project.hosted_runs
+    if not isinstance(hosted, StopsWorkflows):
+        raise HTTPException(501, detail="Workflows are not stopped here.")
+    try:
+        _, wf_def, _ = ctx.workflow_svc.get(stem)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    hosted.start_again(wf_def.name)
 
 
 @router.get("/types/{schema}", response_model=WorkflowTypesResponse)
@@ -202,66 +241,6 @@ def schema_types(
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
-
-
-@router.get(
-    "/{stem}/tests",
-    response_model=WorkflowTestsResponse,
-    dependencies=[requires(LOCAL_WORKFLOWS)],
-)
-def get_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
-    from civex.workflows.authoring import tests_path
-
-    path = tests_path(ctx.config.civex_dir, Path(stem).name)
-    return WorkflowTestsResponse(
-        content=path.read_text(encoding="utf-8") if path.is_file() else ""
-    )
-
-
-@router.put(
-    "/{stem}/tests",
-    response_model=WorkflowTestsResponse,
-    dependencies=[requires(LOCAL_WORKFLOWS)],
-)
-def save_tests(
-    stem: str, body: WorkflowTestsRequest, ctx: AppContext = Depends(get_ctx)
-):
-    """Save a workflow's test cases (a YAML list of `{name, fields, expect}`);
-    refused when they don't parse."""
-    from civex.workflows.authoring import parse_cases, tests_path
-
-    try:
-        parse_cases(body.content)
-    except (ValidationError, yaml.YAMLError) as e:
-        raise HTTPException(422, detail=str(e))
-    path = tests_path(ctx.config.civex_dir, Path(stem).name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body.content, encoding="utf-8")
-    return WorkflowTestsResponse(content=body.content)
-
-
-@router.post(
-    "/{stem}/tests/run",
-    response_model=list[WorkflowTestCaseResultResponse],
-    dependencies=[requires(LOCAL_WORKFLOWS), reads_whole_project()],
-)
-def run_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
-    """Run the saved test cases on the saved workflow. Each makes a record,
-    tries the workflow on it and checks the result; nothing is kept."""
-    from civex.workflows.authoring import parse_cases, run_cases, tests_path
-
-    try:
-        _, wf, _ = ctx.workflow_svc.get(stem)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    path = tests_path(ctx.config.civex_dir, Path(stem).name)
-    if not path.is_file():
-        return []
-    try:
-        results = run_cases(ctx, wf, parse_cases(path.read_text(encoding="utf-8")))
-    finally:
-        ctx.rollback()
-    return [WorkflowTestCaseResultResponse(**r.to_dict()) for r in results]
 
 
 @router.get(
@@ -471,37 +450,16 @@ def _sample(ctx: AppContext, body: SourcesRequest):
     kept = {}
     info: dict[str, Any] = {}
     if record is not None:
-        fps = trial_cache.fingerprints(wf, record, scripts)
+        try:
+            values = given_values(wf, body.values)
+        except ValueError:
+            values = {}
+        fps = trial_cache.fingerprints(wf, record, scripts, values)
         kept = trial_cache.seed((wf.name, str(record.id)), wf, fps)
         info = {
             "status": trial_cache.status((wf.name, str(record.id)), wf, fps),
-            "stand_ins": trial_cache.stand_ins((wf.name, str(record.id))),
         }
     return wf, record, kept, info
-
-
-@router.post(
-    "/test-set",
-    response_model=TestSetResponse,
-    dependencies=[reads_whole_project(), edits_workflows()],
-)
-def run_test_set_endpoint(body: TestSetRequest, ctx: AppContext = Depends(get_ctx)):
-    """Try the workflow (the YAML and scripts sent, saved or not) on every record
-    of its `test:` set, saving nothing, and compare each record with what it
-    should become: what it holds now, unless the set pins a value."""
-    from civex.workflows.test_set import run_test_set
-
-    try:
-        wf = ctx.workflow_svc.check(body.content)
-    except WorkflowValidationError as e:
-        raise HTTPException(422, detail=e.errors)
-    try:
-        result = run_test_set(ctx, wf, _scripts(body.scripts))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
-    finally:
-        ctx.rollback()
-    return result.to_dict()
 
 
 @router.post("/sources", dependencies=[reads_whole_project(), edits_workflows()])
@@ -542,52 +500,7 @@ def step_sources(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
         want=body.want,
         children=children,
         status=info.get("status"),
-        stand_ins=info.get("stand_ins"),
     )
-
-
-@router.post("/stand-in", dependencies=[reads_whole_project(), edits_workflows()])
-def set_stand_in(body: StandInRequest, ctx: AppContext = Depends(get_ctx)):
-    """Use a table (pasted CSV) or a value in place of an input of step `step`
-    for this sample's step runs, until it is removed (`text` null). Kept with the
-    trial cache, never with the workflow."""
-    import csv
-    import io
-
-    from civex.workflows import trial_cache
-
-    wf, record, _, _ = _sample(ctx, body)
-    if record is None or not 0 <= body.step < len(wf.steps):
-        raise HTTPException(422, detail="Choose a sample record and a step first.")
-    ref = wf.steps[body.step].inputs.get(body.input, "")
-    src = ref.partition(".")[0]
-    if not ref or src.startswith("__"):
-        raise HTTPException(
-            422, detail="Only what an earlier step gives can be made up."
-        )
-    value: Any = None
-    if body.text is not None:
-        if body.kind == "table":
-            rows = list(csv.reader(io.StringIO(body.text.strip())))[:5001]
-            if not rows:
-                raise HTTPException(422, detail="That table has no rows.")
-            heads = rows[0]
-            value = {
-                "encoding": "inline",
-                "columns": heads,
-                "dtypes": {h: "string" for h in heads},
-                "data": {
-                    h: [r[i] if i < len(r) else "" for r in rows[1:]]
-                    for i, h in enumerate(heads)
-                },
-            }
-        else:
-            value = body.text
-    try:
-        trial_cache.set_stand_in((wf.name, str(record.id)), ref, value)
-    except ValueError as e:
-        raise HTTPException(422, detail=str(e))
-    return {"ref": ref, "set": value is not None}
 
 
 @router.post("/input-columns", dependencies=[reads_whole_project(), edits_workflows()])
@@ -751,6 +664,8 @@ async def _form_inputs(
 ) -> dict[str, Any] | None:
     """The files a form carries for each declared `files` input, stored, as
     the `__input__` outputs a run starts with (None when there are none)."""
+    from civex.server.routers.record_files import _Hashing, _read_chunks
+
     # Files uploaded as run inputs belong to the triggering record's
     # collection, whose home volume (if any) receives new content.
     input_collection: str | None = None
@@ -773,10 +688,12 @@ async def _form_inputs(
         refs = []
         for upload in form.getlist(input_name):
             if isinstance(upload, UploadFile):
-                data = await upload.read()
                 try:
-                    ref = ctx.file_svc.store_bytes(
-                        data, upload.filename or "upload", input_collection
+                    ref = await ctx.file_svc.store_stream(
+                        _Hashing(_read_chunks(upload), ctx.file_svc.exists),
+                        upload.filename or "upload",
+                        upload.size,
+                        input_collection,
                     )
                 except (AllVolumesFull, VolumeUnavailableError) as e:
                     raise HTTPException(507, detail=str(e))
@@ -786,10 +703,163 @@ async def _form_inputs(
     return {"__input__": resolved} if resolved else None
 
 
+def _cited(value: Any) -> list[str]:
+    """The stored files a field value names (a file, or a list of them)."""
+    items = value if isinstance(value, list) else [value]
+    return [str(v["sha256"]) for v in items if isinstance(v, dict) and "sha256" in v]
+
+
+def _check_held(ctx: AppContext, shas: Iterable[str]) -> None:
+    """Every file a trial is given by reference is one the caller may read and
+    that is stored here: else a step would be handed a file that isn't there."""
+    for sha in shas:
+        try:
+            ctx.file_svc.check_readable(sha)
+        except NotFoundError:
+            raise HTTPException(422, detail="A file given with it isn't here.")
+        if not ctx.file_svc.exists(sha):
+            raise HTTPException(422, detail="A file given with it isn't here.")
+
+
+_STORED_INPUTS = TypeAdapter(dict[str, list[FileRefResponse]])
+
+
+def _given_inputs(
+    given: dict[str, list[FileRefResponse]], wf_def: WorkflowDef, ctx: AppContext
+) -> dict[str, Any] | None:
+    """The files given by reference for each `files` input (`inputs`), checked,
+    as the `__input__` outputs a run starts with (None when there are none)."""
+    if not given:
+        return None
+    asked = {k for k, v in run_inputs(wf_def).items() if v.type == "files"}
+    resolved: dict[str, Any] = {}
+    for name, refs in given.items():
+        if name not in asked:
+            raise HTTPException(
+                422, detail=f"'{name}' isn't a file this workflow is started with."
+            )
+        _check_held(ctx, [r.sha256 for r in refs])
+        if refs:
+            resolved[name] = [r.model_dump() for r in refs]
+    return {"__input__": resolved} if resolved else None
+
+
+def _started_with(
+    wf_def: WorkflowDef, files: dict[str, Any] | None, values: Any
+) -> dict[str, Any] | None:
+    """What a run or trial starts with (`{"__input__": ...}`, None for nothing):
+    the files already resolved (`files`, in that form) and the `value` inputs
+    given, checked (422 for one the workflow doesn't ask for)."""
+    if values is not None and not isinstance(values, dict):
+        raise HTTPException(422, detail="`values` must name each value it gives.")
+    try:
+        checked = given_values(wf_def, values)
+    except ValueError as e:
+        raise HTTPException(422, detail=str(e))
+    merged = {**((files or {}).get("__input__") or {}), **checked}
+    return {"__input__": merged} if merged else None
+
+
+def _form_values(form: Any) -> Any:
+    """The `values` part of a form: JSON, so a number stays a number."""
+    try:
+        return json.loads(str(form.get("values") or "{}"))
+    except json.JSONDecodeError as e:
+        raise HTTPException(422, detail=f"Invalid values: {e}")
+
+
+MADE_UP_PART = "made_up."
+
+
+def _may_make_up(ctx: AppContext, spec: MadeUpRecord, with_files: bool) -> None:
+    """The made-up record is the tester's, not the workflow's: the person must
+    be able to add one of its kind in that collection (and add files when it
+    carries any), whatever the workflow itself may do."""
+    from civex.domain.file_access import pluralize
+    from civex.domain.naming import display_label
+    from civex.domain.permissions import ADD_FILES, WRITE_RECORDS
+
+    dataset = ctx.dataset_svc.get(spec.collection)
+    perms = ctx.project.permissions
+    if perms.can(WRITE_RECORDS, dataset.id) and (
+        not with_files or perms.can(ADD_FILES, dataset.id)
+    ):
+        return
+    schema = ctx.schema_svc.get(spec.schema_name)
+    kind = pluralize(display_label(schema.name, schema.label))
+    raise HTTPException(
+        403,
+        detail=f"You can't add {kind} here, so you can't make one up to test on.",
+    )
+
+
+async def _make_up(ctx: AppContext, form: Any, spec: MadeUpRecord) -> str:
+    """Create the record a trial is to run on, in the trial's own transaction
+    (which is always rolled back): its files are the form's `made_up.<field>`
+    parts, stored as `POST .../records/with-files` stores them. A value it
+    refuses is the same 422 as there. Its new file content is not removed
+    afterwards: something else may take the same bytes while the trial runs,
+    so it is left, unreferenced, for the store's clean-up."""
+    from civex.server.routers.record_files import (
+        _file_field,
+        _Hashing,
+        _read_chunks,
+        _with_file,
+    )
+
+    try:
+        record_id = uuid.UUID(spec.id)
+    except ValueError:
+        raise HTTPException(422, detail="The made-up record's id is not valid.")
+    dataset = ctx.dataset_svc.get(spec.collection)
+    data = dict(spec.data)
+    parts = [
+        key
+        for key, part in (form.multi_items() if form is not None else ())
+        if key.startswith(MADE_UP_PART) and isinstance(part, UploadFile)
+    ]
+    cited = [sha for v in data.values() for sha in _cited(v)]
+    _may_make_up(ctx, spec, bool(parts or cited))
+    _check_held(ctx, cited)
+    for key, part in form.multi_items() if form is not None else ():
+        if not key.startswith(MADE_UP_PART) or not isinstance(part, UploadFile):
+            continue
+        field = key[len(MADE_UP_PART) :]
+        dtype = _file_field(ctx, spec.schema_name, field)
+        try:
+            ref = await ctx.file_svc.store_stream(
+                _Hashing(_read_chunks(part), ctx.file_svc.exists),
+                part.filename or "upload",
+                part.size,
+                str(dataset.id),
+            )
+        except (AllVolumesFull, VolumeUnavailableError) as e:
+            raise HTTPException(507, detail=str(e))
+        data = _with_file(data, field, dtype, ref)
+    try:
+        ctx.record_svc.get(str(record_id))
+    except NotFoundError:
+        pass
+    else:
+        raise HTTPException(422, detail="That id is a real record's.")
+    dto = ctx.record_svc.add(
+        spec.collection,
+        spec.schema_name,
+        data,
+        parent_record_id=spec.parent_record_id,
+        record_id=record_id,
+    )
+    return str(dto.id)
+
+
 @router.post(
     "/try",
     response_model=WorkflowTrialResponse,
-    dependencies=[reads_whole_project(), edits_workflows()],
+    dependencies=[
+        Depends(_tries_here),
+        reads_whole_project(),
+        edits_workflows(),
+    ],
 )
 async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get_ctx)):
     """Try a workflow (saved or not: the YAML is sent) on one record without
@@ -841,7 +911,11 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
 @router.post(
     "/try-many",
     response_model=WorkflowTrialManyResponse,
-    dependencies=[reads_whole_project(), edits_workflows()],
+    dependencies=[
+        Depends(_tries_here),
+        reads_whole_project(),
+        edits_workflows(),
+    ],
 )
 async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(get_ctx)):
     """Try a workflow on several records at once, keeping nothing: each is
@@ -851,7 +925,10 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
     editor can show what a change would do without anyone choosing. JSON
     `{content, record_ids, sample}`, or a form with those (`record_ids`
     repeated) plus the files for each `files` input, given to every trial. A
-    record it can't run on is answered with `problem`, not an error."""
+    record it can't run on is answered with `problem`, not an error.
+    `made_up` tries it on a record made up for the trial instead (its files
+    as `made_up.<field>` parts): created first, inside the same rolled-back
+    transaction, so neither it nor what its creation would start is kept."""
     content_type = request.headers.get("content-type", "")
     form = None
     try:
@@ -862,6 +939,10 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                 "record_ids": [str(v) for v in form.getlist("record_ids") if v],
                 "sample": int(str(form.get("sample") or 5)),
                 "scripts": json.loads(str(form.get("scripts") or "{}")),
+                "only_step": str(form.get("only_step") or "") or None,
+                "made_up": json.loads(str(form.get("made_up") or "null")),
+                "values": json.loads(str(form.get("values") or "{}")),
+                "watch": str(form.get("watch") or "") or None,
             }
         else:
             raw = await request.json()
@@ -872,24 +953,36 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
         wf_def = ctx.workflow_svc.check(body.content)
     except WorkflowValidationError as e:
         raise HTTPException(422, detail=e.errors)
-    sampled = not body.record_ids
-    if sampled:
+    sampled = not body.record_ids and body.made_up is None
+    if body.made_up is not None:
+        ids: list[str] = []
+    elif sampled:
         if not wf_def.record_schema:
             raise HTTPException(
                 422, detail="Choose the kind of record it runs on to try it."
             )
-        ids: list[str] = [
+        ids = [
             str(r.id)
             for r in ctx.record_svc.recently_changed(wf_def.record_schema, body.sample)
         ]
     else:
         ids = body.record_ids
     trials: list[TrialOnRecord] = []
+    made_up: str | None = None
+    watched = live_mod.WATCHES.open(_watch_key(ctx), body.watch) if body.watch else None
     try:
-        input_data = (
-            await _form_inputs(form, wf_def, ids[0] if ids else "", ctx)
-            if form is not None
-            else None
+        if body.made_up is not None:
+            made_up = await _make_up(ctx, form, body.made_up)
+            ids = [made_up]
+        input_data = _started_with(
+            wf_def,
+            (
+                await _form_inputs(form, wf_def, ids[0] if ids else "", ctx)
+                if form is not None
+                else None
+            )
+            or _given_inputs(body.inputs, wf_def, ctx),
+            body.values,
         )
         for record_id in ids:
             try:
@@ -909,6 +1002,8 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                     _scripts(body.scripts),
                     None,
                     body.only_step,
+                    wrote=made_up is not None,
+                    live=watched,
                 )
             except (ValidationError, NotFoundError) as e:
                 trials.append(
@@ -916,6 +1011,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                         record_id=str(record.id),
                         name=record.natural_name,
                         problem=str(e),
+                        made_up=made_up is not None,
                     )
                 )
                 continue
@@ -924,11 +1020,40 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                     record_id=str(record.id),
                     name=record.natural_name,
                     result=WorkflowTrialResponse.model_validate(result.to_dict()),
+                    made_up=made_up is not None,
                 )
             )
     finally:
         ctx.rollback()
+        if body.watch:
+            live_mod.WATCHES.close(_watch_key(ctx), body.watch)
     return WorkflowTrialManyResponse(trials=trials, sampled=sampled)
+
+
+def _watch_key(ctx: AppContext) -> str:
+    return str(ctx.config.project_root)
+
+
+def _live_steps(steps: list[dict[str, Any]]) -> list[LiveStepResponse]:
+    return [LiveStepResponse.model_validate(s) for s in live_mod.answer(steps)]
+
+
+@router.get(
+    "/try-many/{watch}/steps",
+    response_model=TrialLiveResponse,
+    dependencies=[
+        Depends(_tries_here),
+        reads_whole_project(),
+        edits_workflows(),
+    ],
+)
+def watch_try(watch: str, ctx: AppContext = Depends(get_read_ctx)):
+    """The steps of a test started with `watch` (`POST /workflows/try-many`)
+    as they go: each one's state, how long it has taken and, while it runs,
+    the last lines it printed. Empty once the test has ended, or when this
+    process isn't the one running it."""
+    found = live_mod.WATCHES.get(_watch_key(ctx), watch[:64])
+    return TrialLiveResponse(steps=_live_steps(found.snapshot()) if found else [])
 
 
 def _trying(ctx: AppContext) -> TriesWorkflows:
@@ -946,16 +1071,20 @@ def _trying(ctx: AppContext) -> TriesWorkflows:
 def _host_row(r: HostTrialRecord) -> TrialOnRecord:
     """A host's answer for one record, held to the limits of a local trial."""
     if r.problem:
-        return TrialOnRecord(record_id=r.record_id, name=r.name, problem=r.problem)
+        return TrialOnRecord(
+            record_id=r.record_id, name=r.name, problem=r.problem, made_up=r.made_up
+        )
     changes, more = clamp_changes(r.changes, r.more_changes, first=r.record_id)
     return TrialOnRecord(
         record_id=r.record_id,
         name=r.name,
+        made_up=r.made_up,
         result=WorkflowTrialResponse(
             ok=r.ok,
             steps=clamp_steps(r.steps),
             changes=[TrialRecordChange.model_validate(c) for c in changes],
             more_changes=more,
+            unapplied=r.unapplied,
             would_start=r.would_start,
             error=r.error,
             log=r.log[-MAX_LOG_CHARS:] if r.log else r.log,
@@ -967,12 +1096,22 @@ def _trial_answer(
     trial: HostTrial, workflow: str, shown: list[TrialOnRecord] | None = None
 ) -> HostedTrialResponse:
     rows = [_host_row(r) for r in trial.records]
+    going = trial.run.status in ("pending", "running")
+    said = trial.live if going and isinstance(trial.live, dict) else None
     return HostedTrialResponse(
         id=trial.run.id,
         workflow=workflow,
         status=trial.run.status,
         error=trial.run.error,
         trials=[*(shown or []), *rows],
+        live=(
+            TrialLiveResponse(
+                record_id=str(said.get("record_id") or "")[:64] or None,
+                steps=_live_steps(list(said.get("steps") or [])),
+            )
+            if said is not None
+            else None
+        ),
     )
 
 
@@ -994,8 +1133,15 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
         wf_def = ctx.workflow_svc.check(body.content)
     except WorkflowValidationError as e:
         raise HTTPException(422, detail=e.errors)
-    sampled = not body.record_ids
-    if sampled:
+    made_up = body.made_up
+    sampled = not body.record_ids and made_up is None
+    if made_up is not None:
+        try:
+            uuid.UUID(made_up.id)
+        except ValueError:
+            raise HTTPException(422, detail="The made-up record's id is not valid.")
+        ids: list[str] = []
+    elif sampled:
         if not wf_def.record_schema:
             raise HTTPException(
                 422, detail="Choose the kind of record it runs on to try it."
@@ -1006,10 +1152,11 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
         ]
     else:
         ids = list(dict.fromkeys(body.record_ids))
-    if any(i.type == "files" for i in run_inputs(wf_def).values()):
-        raise HTTPException(
-            422, detail="This host can't take files with a trial; it needs none to try."
-        )
+    given = _started_with(wf_def, _given_inputs(body.inputs, wf_def, ctx), body.values)
+    if made_up is not None:
+        cited = [sha for v in made_up.data.values() for sha in _cited(v)]
+        _may_make_up(ctx, made_up, bool(cited))
+        _check_held(ctx, cited)
     problems: list[TrialOnRecord] = []
     valid: list[str] = []
     for raw in ids:
@@ -1033,6 +1180,13 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
                 record_id=str(record.id), name=record.natural_name, problem=problem
             )
         )
+    if made_up is not None:
+        try:
+            ctx.record_svc.get(made_up.id)
+        except NotFoundError:
+            valid = [made_up.id]
+        else:
+            raise HTTPException(422, detail="That id is a real record's.")
     if not valid:
         return HostedTrialResponse(
             id="",
@@ -1049,6 +1203,8 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
             scripts=_scripts(body.scripts),
             actor=ctx.project.actor,
             only_step=body.only_step,
+            made_up=made_up.model_dump() if made_up is not None else None,
+            inputs=given or {},
         )
     )
     return HostedTrialResponse(
@@ -1155,6 +1311,7 @@ def run_workflow_on_many(
             "run on several records at once.",
         )
     hosted = _hosted(ctx)
+    started_with = _started_with(wf_def, None, body.values)
     skipped: list[SkippedJob] = []
     if body.record_ids is not None:
         valid: list[str] = []
@@ -1200,11 +1357,13 @@ def run_workflow_on_many(
     runs = records = 0
     for chunk in chunks:
         if hosted is not None:
-            made = _hand_over(hosted, ctx, wf_def.name, chunk, {})
+            made = _hand_over(hosted, ctx, wf_def.name, chunk, started_with or {})
             first = first or made
             runs += 1
         else:
-            jobs = ctx.job_svc.enqueue_many(wf_def, [uuid.UUID(i) for i in chunk])
+            jobs = ctx.job_svc.enqueue_many(
+                wf_def, [uuid.UUID(i) for i in chunk], input_data=started_with
+            )
             ctx.commit()  # each page on its own: the transaction stays small
             runs += len(jobs)
             room = _MAX_STARTED_LISTED - len(started)
@@ -1247,11 +1406,16 @@ async def run_workflow(
         if hosted is not None:
             if any(isinstance(v, UploadFile) for v in form.values()):
                 raise ValidationError(
-                    "This host can't take files with a run; run it without them."
+                    "This host takes a run's files already stored: send them "
+                    "with PUT /files/batch, then name them in `inputs`."
                 )
-            input_data = {k: str(v) for k, v in form.items() if k != "record_id"}
+            input_data = _started_with(wf_def, None, _form_values(form))
         else:
-            input_data = await _form_inputs(form, wf_def, record_id, ctx)
+            input_data = _started_with(
+                wf_def,
+                await _form_inputs(form, wf_def, record_id, ctx),
+                _form_values(form),
+            )
     else:
         try:
             body = await request.json()
@@ -1259,12 +1423,20 @@ async def run_workflow(
             raise HTTPException(422, detail=f"Invalid JSON body: {e}")
         record_id = body.get("record_id", "")
         if hosted is not None:
-            given = body.get("inputs")
-            input_data = given if isinstance(given, dict) else {}
+            # A host's run takes its files already stored (`PUT /files/batch`)
+            # and named here, as a trial does: the run is made later, elsewhere.
+            try:
+                stored = _STORED_INPUTS.validate_python(body.get("inputs") or {})
+            except PydanticValidationError as e:
+                raise HTTPException(422, detail=f"Invalid inputs: {e}")
+            input_data = _started_with(
+                wf_def, _given_inputs(stored, wf_def, ctx), body.get("values")
+            )
         else:
             folders = _folder_choices(body.get("folders"), wf_def, ctx)
-            if folders:
-                input_data = {"__input__": folders}
+            input_data = _started_with(
+                wf_def, {"__input__": folders} if folders else None, body.get("values")
+            )
 
     if not record_id:
         raise HTTPException(422, detail="record_id is required")

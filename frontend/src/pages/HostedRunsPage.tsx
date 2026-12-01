@@ -17,6 +17,7 @@ import {
   isActive,
   useNow,
 } from './hostedRuns'
+import { triggerText } from '../utils/startsText'
 
 const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
   completed: 'success',
@@ -91,7 +92,9 @@ function Row({ run, now }: { run: RunRow; now: number }) {
         <RunBadge run={run} />
         {isActive(run) && <Progress run={run} now={now} />}
       </td>
-      <td className="px-3 py-2 text-sm text-fg-muted">{run.trigger}</td>
+      <td className="px-3 py-2 text-sm text-fg-muted">
+        {triggerText(run.trigger)}
+      </td>
       <td className="px-3 py-2 text-sm text-fg-muted">
         {run.batch_size.toLocaleString()}
       </td>

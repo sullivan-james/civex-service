@@ -54,6 +54,7 @@ import {
   watchedChanges,
 } from '../../utils/runNarrative'
 import { formatTimestamp } from '../../utils/dates'
+import { triggerText } from '../../utils/startsText'
 
 function duration(job: WorkflowJob): string {
   if (!job.started_at) return '—'
@@ -117,7 +118,7 @@ function Trigger({ job }: { job: WorkflowJob }) {
   const cause = causedBy(job)
   return (
     <div className="flex flex-col items-start gap-0.5">
-      <Badge variant="default">{job.trigger}</Badge>
+      <Badge variant="default">{triggerText(job.trigger)}</Badge>
       {fields.length > 0 && (
         <span className="font-mono text-xs text-fg-muted">
           {fields.join(', ')}

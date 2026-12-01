@@ -10,15 +10,17 @@ import {
   jobsApi,
   workflowsApi,
   type AutomationStatus,
+  type MadeUpRecord,
   type FolderChoice,
   type RunPick,
   type RunQuery,
+  type TrialLive,
   type WorkflowJob,
 } from '../api/workflows'
 import { useToast } from '../components/ui/ToastProvider'
 import type { FilterTreeWire } from '../utils/filterTree'
-import { recordsApi, type RecordSelection } from '../api/records'
-import { useDebouncedValue } from './useDebouncedValue'
+import type { RecordSelection } from '../api/records'
+import type { FileRef } from '../api/files'
 
 /** After anything that queues, finishes or stops runs: the lists, and the status
  * bar's tracker at once, instead of whenever it next polls (idle, that is every
@@ -134,8 +136,17 @@ export function useDeleteWorkflow() {
 export function useRunWorkflow() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ name, recordId }: { name: string; recordId: string }) =>
-      workflowsApi.run(name, recordId),
+    mutationFn: ({
+      name,
+      recordId,
+      values,
+      inputs,
+    }: {
+      name: string
+      recordId: string
+      values?: Record<string, unknown>
+      inputs?: Record<string, FileRef[]>
+    }) => workflowsApi.run(name, recordId, values, inputs),
     onSuccess: () => refreshRuns(qc),
   })
 }
@@ -147,10 +158,12 @@ export function useRunWorkflowOnMany() {
     mutationFn: ({
       name,
       selection,
+      values,
     }: {
       name: string
       selection: RecordSelection
-    }) => workflowsApi.runMany(name, selection),
+      values?: Record<string, unknown>
+    }) => workflowsApi.runMany(name, selection, values),
     onSuccess: () => refreshRuns(qc),
   })
 }
@@ -163,12 +176,15 @@ export function useRunWorkflowWithFiles() {
       recordId,
       fileInputs,
       folders,
+      values,
     }: {
       name: string
       recordId: string
       fileInputs: Record<string, File[]>
       folders?: Record<string, FolderChoice>
-    }) => workflowsApi.runWithFiles(name, recordId, fileInputs, folders),
+      values?: Record<string, unknown>
+    }) =>
+      workflowsApi.runWithFiles(name, recordId, fileInputs, folders, values),
     onSuccess: () => refreshRuns(qc),
   })
 }
@@ -394,41 +410,83 @@ export function useStepTrial(onHost: boolean) {
       scripts,
       step,
       recordIds = [],
+      files = {},
+      inputs,
+      values = {},
+      madeUp,
+      onLive,
     }: {
+      /** The values it is started with, by name. */
+      values?: Record<string, unknown>
+      /** Where the host runs it: the files it is started with, stored. */
+      inputs?: Record<string, FileRef[]>
+      /** Test on this made-up record instead of `recordIds`. */
+      madeUp?: MadeUpRecord
+      /** The files it is started with, by input name. */
+      files?: Record<string, File[]>
       content: string
       scripts: Record<string, string>
-      step: string
+      /** Run up to this step only; none: every step. */
+      step?: string
       /** The record to run it on; none: the one changed last. */
       recordIds?: string[]
-    }) =>
-      onHost
-        ? workflowsApi.tryOnHost(
-            content,
-            recordIds,
-            1,
-            scripts,
-            undefined,
-            undefined,
-            step,
-          )
-        : workflowsApi.tryMany(content, recordIds, {}, 1, scripts, step),
+      /** Told how far it has got, step by step, while it runs. */
+      onLive?: (live: TrialLive) => void
+    }) => {
+      if (onHost)
+        return workflowsApi.tryOnHost(
+          content,
+          recordIds,
+          1,
+          scripts,
+          undefined,
+          undefined,
+          step,
+          madeUp,
+          inputs,
+          values,
+          onLive ? (live) => live && onLive(live) : undefined,
+        )
+      const watch = onLive ? watchWord() : undefined
+      let over = false
+      if (onLive && watch)
+        void (async () => {
+          while (!over) {
+            await new Promise((r) => setTimeout(r, LIVE_POLL_MS))
+            if (over) break
+            try {
+              const live = await workflowsApi.watchTry(watch)
+              if (!over && live.steps.length > 0) onLive(live)
+            } catch {
+              // Following it is a convenience; the answer still comes.
+            }
+          }
+        })()
+      return workflowsApi
+        .tryMany(
+          content,
+          recordIds,
+          files,
+          1,
+          scripts,
+          step,
+          madeUp,
+          values,
+          watch,
+        )
+        .finally(() => {
+          over = true
+        })
+    },
   })
 }
 
-/** How many records of a kind there are now (those matching `where`, a filter
- * tree, when given): a count, never a Try; asked again as it changes. */
-export function useMatchingCount(schema: string, where: FilterTreeWire | null) {
-  const asked = useDebouncedValue(JSON.stringify(where), 400)
-  return useQuery({
-    queryKey: ['workflow-matching', schema, asked],
-    queryFn: async () =>
-      (
-        await recordsApi.counts('', {
-          schema,
-          filter: asked ? (JSON.parse(asked) as FilterTreeWire | null) : null,
-        })
-      )[schema] ?? 0,
-    enabled: !!schema,
-    staleTime: 15_000,
-  })
+/** How often a test run here is asked how far it has got. */
+const LIVE_POLL_MS = 750
+
+/** A short random word naming one test, so the page can follow it. */
+function watchWord(): string {
+  return (
+    Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
+  ).replace(/[^a-z0-9]/g, '')
 }

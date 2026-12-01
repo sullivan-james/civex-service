@@ -36,32 +36,8 @@ MAX_FOLDERS = 6  # file folders one pair may hold before it is dropped
 _lock = Lock()
 _root: Path | None = None  # where kept files live; made when first needed
 _folders: dict[tuple[str, str], list[Path]] = {}
-# When each kept step ran (by key and step id), and the inputs a person made up
-# in place of an earlier step's output (by key and `step.output`): held with the
-# entry, so a different sample has its own.
+# When each kept step ran (by key and step id).
 _stamps: dict[tuple[str, str], dict[str, float]] = {}
-_stand_ins: dict[tuple[str, str], dict[str, Any]] = {}
-MAX_STAND_IN_BYTES = 200_000
-
-
-def set_stand_in(key: tuple[str, str], ref: str, value: Any | None) -> None:
-    """Use `value` for `ref` (`step.output`) in this sample's step runs; None
-    removes it. Small, and kept with the cache, never with the workflow."""
-    if value is not None and len(json.dumps(value, default=str)) > MAX_STAND_IN_BYTES:
-        raise ValueError(f"a sample input is at most {MAX_STAND_IN_BYTES // 1000} KB")
-    with _lock:
-        held = _stand_ins.setdefault(key, {})
-        if value is None:
-            held.pop(ref, None)
-        else:
-            held[ref] = value
-        while len(_stand_ins) > MAX_ENTRIES:
-            _stand_ins.pop(next(iter(_stand_ins)))
-
-
-def stand_ins(key: tuple[str, str]) -> dict[str, Any]:
-    with _lock:
-        return dict(_stand_ins.get(key, {}))
 
 
 def status(key: tuple[str, str], wf: Any, fps: list[str]) -> dict[str, dict[str, Any]]:
@@ -144,10 +120,16 @@ _entries: OrderedDict[tuple[str, str], dict[str, tuple[str, dict[str, Any]]]] = 
 )
 
 
-def fingerprints(wf: Any, record: Any, scripts: dict[str, str] | None) -> list[str]:
+def fingerprints(
+    wf: Any,
+    record: Any,
+    scripts: dict[str, str] | None,
+    values: dict[str, Any] | None = None,
+) -> list[str]:
     """For each step of `wf`, in order, a hash of everything its outputs depend
-    on: the workflow outside its steps, the record, the scripts, and this step
-    and every one before it."""
+    on: the workflow outside its steps, the record, the scripts, the values it
+    was started with (none given: the same as before there were any), and this
+    step and every one before it."""
     base = hashlib.sha256(
         json.dumps(
             [
@@ -155,6 +137,7 @@ def fingerprints(wf: Any, record: Any, scripts: dict[str, str] | None) -> list[s
                 str(record.id),
                 record.updated_at.isoformat(),
                 scripts or {},
+                *([values] if values else []),
             ],
             sort_keys=True,
             default=str,
@@ -267,24 +250,15 @@ def seed(
     else:
         with _lock:
             held = _entries.get(key)  # type: ignore[assignment]
-            if held is None and key not in _stand_ins:
+            if held is None:
                 return {}
-            held = held or {}
             if key in _entries:
                 _entries.move_to_end(key)
-    got = {
+    return {
         sid: held[sid][1]
         for sid, fp in zip(before, fps)
         if sid in held and held[sid][0] == fp
     }
-    # What a person made up stands in for an earlier step's output.
-    with _lock:
-        made = dict(_stand_ins.get(key, {}))
-    for ref, value in made.items():
-        src, _, name = ref.partition(".")
-        if src in before:
-            got[src] = {**got.get(src, {}), name: value}
-    return got
 
 
 def remember(

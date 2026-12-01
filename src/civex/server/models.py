@@ -14,8 +14,10 @@ from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
 from civex.workflows.failure_place import failed_at
+from civex.workflows.logs import collapse, rest_of_log
 from civex.workflows.step_environment import bounded as bounded_environment
 from civex.workflows.hosted_runs import (
+    STAGES,
     MAX_STEP_LOG_LINES,
     MAX_WARNINGS,
     HostArtifact,
@@ -2065,6 +2067,9 @@ class WorkflowInputResponse(BaseModel):
     type: str
     label: str | None
     description: str | None
+    default: Any = Field(
+        None, description="For a `value` input: what it is when nobody gives one."
+    )
 
 
 class WorkflowResponse(BaseModel):
@@ -2085,11 +2090,30 @@ class WorkflowResponse(BaseModel):
         description="What starts it by itself, one line each "
         '("record_created on sample (site)"); empty if only run by hand.',
     )
+    stopped: str | None = Field(
+        default=None,
+        description='Why the host no longer starts it by itself ("Stopped after '
+        '5 failures"), until `POST /workflows/{stem}/start-again`; null while '
+        "it starts as usual.",
+    )
 
 
 class WorkflowTriggerResponse(BaseModel):
-    schema_name: str
+    schema_name: str | None = Field(
+        default=None,
+        description="The kind of record whose change starts it (record_created, "
+        "record_updated); none for workflow_finished.",
+    )
     fields: list[str] | None = None
+    workflow: str | None = Field(
+        default=None,
+        description="workflow_finished: the workflow whose finishing starts it.",
+    )
+    when: str | None = Field(
+        default=None,
+        description='workflow_finished: "succeeded" (only after it succeeds) or '
+        '"finished" (after it ends either way).',
+    )
 
 
 # Readable-summary counterpart to the raw YAML `content` — lets the UI
@@ -2105,63 +2129,6 @@ class WorkflowStepResponse(BaseModel):
         description="For a step that is a program: its `run:` block (script or "
         "image, cmd, params, outputs, files, setup, cache).",
     )
-
-
-class WorkflowTestCaseResultResponse(BaseModel):
-    name: str
-    ok: bool
-    problems: list[str]
-
-
-class WorkflowTestsResponse(BaseModel):
-    content: str = Field(
-        description="The saved test cases (YAML); empty when there are none."
-    )
-
-
-class TestSetRowResponse(BaseModel):
-    __test__ = False
-
-    field: str
-    label: str
-    now: Any = None
-    after: Any = None
-    expected: Any = None
-    pinned: bool
-    match: bool
-
-
-class TestSetRecordResponse(BaseModel):
-    __test__ = False
-
-    record_id: str
-    name: str | None = None
-    ran: bool
-    error: str | None = None
-    match: bool
-    rows: list[TestSetRowResponse]
-
-
-class TestSetResponse(BaseModel):
-    """A workflow tried on every record of its `test:` set, nothing saved."""
-
-    __test__ = False
-
-    summary: str = Field(description='"9 of 10 match · 1 differs"')
-    total: int
-    matching: int
-    results: list[TestSetRecordResponse]
-
-
-class TestSetRequest(BaseModel):
-    __test__ = False
-
-    content: str
-    scripts: dict[str, str] = {}
-
-
-class WorkflowTestsRequest(BaseModel):
-    content: str
 
 
 class WorkflowTypesResponse(BaseModel):
@@ -2270,16 +2237,14 @@ class SourcesRequest(BaseModel):
     want: str | None = Field(
         default=None, description="The kind the control needs: table, files or value."
     )
+    values: dict[str, Any] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="The values the last Try was started with: what it kept "
+        "is looked up for them.",
+    )
     input: str | None = Field(
         default=None, description="For columns: the input of the step to read."
-    )
-
-
-class StandInRequest(SourcesRequest):
-    input: str = Field(description="The input of the step to stand in for.")
-    kind: str = Field(default="value", description="table (pasted CSV) or value.")
-    text: str | None = Field(
-        default=None, description="The made-up input; null removes it."
     )
 
 
@@ -2353,6 +2318,20 @@ class WorkflowTrialRequest(BaseModel):
         return _checked_scripts(v)
 
 
+class MadeUpRecord(BaseModel):
+    """A record that exists only for one trial: created inside the trial's
+    rolled-back transaction, then tried on, so nothing of it is kept."""
+
+    id: str = Field(
+        description="An id for it, chosen by the caller and kept while it edits "
+        "the record, so steps already tried on it can be reused."
+    )
+    collection: str = Field(description="The collection it is made up in.")
+    schema_name: str
+    data: dict[str, Any] = Field(default_factory=dict)
+    parent_record_id: str | None = None
+
+
 class WorkflowTrialManyRequest(BaseModel):
     content: str = Field(
         description="The workflow's YAML: what is on screen, saved or not."
@@ -2378,11 +2357,63 @@ class WorkflowTrialManyRequest(BaseModel):
         description="Run only this step, on the outputs of the earlier steps from "
         "the last Try (the steps before it that have none are run first).",
     )
+    made_up: MadeUpRecord | None = Field(
+        default=None,
+        description="Try it on this record, made up for the trial and never "
+        "kept, instead of `record_ids`. Its file values may name files already "
+        "stored (`PUT /files/batch`).",
+    )
+    inputs: dict[str, list[FileRefResponse]] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="Files already stored (`PUT /files/batch`) for each `files` "
+        "input it is started with, by input name. Where the host runs the "
+        "trial, this is how files are given to it.",
+    )
+    values: dict[str, Any] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="The `value` inputs it is started with, by input name (a "
+        "number, yes/no or text); one left out, or blank, takes its `default`.",
+    )
+    watch: str | None = Field(
+        default=None,
+        min_length=8,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9_-]+$",
+        description="A token the page makes up to follow the test's steps while "
+        "it runs: `GET /workflows/try-many/{watch}/steps`.",
+    )
 
     @field_validator("scripts")
     @classmethod
     def _scripts_ok(cls, v: dict[str, str]) -> dict[str, str]:
         return _checked_scripts(v)
+
+
+class LiveStepResponse(BaseModel):
+    """A step of a test while it runs (`civex.workflows.live`)."""
+
+    id: str
+    state: str = Field(
+        description="waiting, queued (no runner has taken it yet), preparing (its "
+        "environment is being made), running, done, failed or skipped."
+    )
+    seconds: float | None = Field(
+        default=None,
+        description="How long it has been going, or took once it ended.",
+    )
+    log: list[str] = Field(
+        default_factory=list,
+        description="The last lines it printed, while it runs (at most 40).",
+    )
+
+
+class TrialLiveResponse(BaseModel):
+    record_id: str | None = Field(
+        default=None, description="The record being tried now."
+    )
+    steps: list[LiveStepResponse] = Field(default_factory=list)
 
 
 class TrialFieldChange(BaseModel):
@@ -2442,6 +2473,11 @@ class WorkflowTrialResponse(BaseModel):
     )
     more_changes: int = Field(
         0, description="Records it touched beyond those in `changes`."
+    )
+    unapplied: bool = Field(
+        False,
+        description="`changes` are what the steps tried would change: no Apply "
+        "step ran after them, so a run writes them only at its Apply.",
     )
     would_start: dict[str, int] = Field(
         default_factory=dict,
@@ -2578,6 +2614,27 @@ class WorkflowRunStepResponse(BaseModel):
         description="What the step ran in (an image and its digest, or this "
         "machine's OS and tools), when the host says.",
     )
+    error: str | None = Field(
+        default=None, description="Why it failed (one record's reason, for many)."
+    )
+    records: dict[str, int] = Field(
+        default_factory=dict,
+        description="For a run on many records: how many records the step "
+        "ended in each status (success, failed, skipped).",
+    )
+    longest_seconds: float | None = Field(
+        default=None, description="The longest it took on one record, for many."
+    )
+    waited_seconds: float | None = Field(
+        default=None,
+        description="A host's runs: how long the step waited for a runner "
+        "(the longest of its records), not counted in `duration_seconds`.",
+    )
+    prepared_seconds: float | None = Field(
+        default=None,
+        description="A host's runs: how long the runner took to get the step "
+        "ready (image, sandbox), not counted in `duration_seconds`.",
+    )
 
 
 class ArtifactResponse(BaseModel):
@@ -2687,13 +2744,48 @@ class WorkflowRunResponse(BaseModel):
         description="`status`, except a completed run that left warnings is "
         "`completed_with_warnings`.",
     )
+    stage: str | None = Field(
+        default=None,
+        description="Where a run that has not ended stands: queued, "
+        "waiting_for_runner, preparing (a runner is setting up) or running. "
+        "Null when the host cannot say.",
+    )
+    mine: bool | None = Field(
+        default=None,
+        description="Whether the caller started this run; null when not known.",
+    )
+    failed: int | None = Field(
+        default=None, description="Records it did not get done so far, when counted."
+    )
+    chunks_done: int | None = None
+    chunks_total: int | None = None
     warning_count: int = Field(
         default=0, description="How many warnings the run's steps left (`civex warn`)."
     )
     warnings: list[RunNoteResponse] | None = Field(
         default=None,
-        description="The warnings a host's run left, in order, when it keeps "
-        "them (at most 100; `warning_count` is the total).",
+        description="The warnings a run left, in order, when known (at most "
+        "100; `warning_count` is the total).",
+    )
+    started_by: str | None = Field(
+        default=None, description="Who started it, when the host says."
+    )
+    minutes: float | None = Field(
+        default=None,
+        description="Minutes its steps ran on the host's runners, when it says.",
+    )
+    runner_class: str | None = Field(
+        default=None, description="The kind of runner it ran on, when the host says."
+    )
+    can_undo: bool = Field(
+        default=False,
+        description="Whether `POST /runs/{id}/undo` may be asked (each change is "
+        "still checked against the caller's rights).",
+    )
+    may_see_details: bool = Field(
+        default=True,
+        description="Whether `/runs/{id}/changes` and `/runs/{id}/steps/{step}` "
+        "answer for the caller.",
     )
 
     @classmethod
@@ -2730,8 +2822,12 @@ class WorkflowRunResponse(BaseModel):
                     plugin="",
                     status=x.status,
                     duration_seconds=x.duration_seconds or 0.0,
-                    log=x.log[-MAX_STEP_LOG_LINES:],
-                    notes=x.notes[-MAX_STEP_LOG_LINES:],
+                    waited_seconds=x.waited_seconds,
+                    prepared_seconds=x.prepared_seconds,
+                    log=collapse(x.log)[-MAX_STEP_LOG_LINES:],
+                    # What the runner did on the way (a reused sandbox, a
+                    # restored cache) is said only for a step that failed.
+                    notes=x.notes[-MAX_STEP_LOG_LINES:] if x.status == "failed" else [],
                     environment=bounded_environment(x.environment),
                 )
                 for x in detail.steps
@@ -2743,9 +2839,24 @@ class WorkflowRunResponse(BaseModel):
                 for x in (detail.steps or [] if detail is not None else [])
                 if x.status in ("completed", "failed", "running")
             ),
-            log="\n".join(log) if log is not None else None,
+            log="\n".join(
+                rest_of_log(
+                    log,
+                    {
+                        x.id: [*x.log, *x.notes]
+                        for x in (detail.steps or [] if detail is not None else [])
+                    },
+                )
+            )
+            if log is not None
+            else None,
             url=run.url,
             counts=dict(run.counts),
+            stage=run.stage if run.stage in STAGES else None,
+            mine=run.mine,
+            failed=run.failed,
+            chunks_done=run.chunks_done,
+            chunks_total=run.chunks_total,
             can_cancel=detail.can_cancel if detail is not None else False,
             can_rerun=detail.can_rerun if detail is not None else False,
             rerun_options=list(detail.rerun_options) if detail is not None else [],
@@ -2775,6 +2886,11 @@ class WorkflowRunResponse(BaseModel):
             artifacts=[ArtifactResponse.from_host(a) for a in artifacts]
             if artifacts is not None
             else None,
+            started_by=run.started_by,
+            minutes=run.minutes or None,
+            runner_class=run.runner_class,
+            can_undo=detail.can_undo if detail is not None else False,
+            may_see_details=detail.may_see_details if detail is not None else False,
         )
 
     @classmethod
@@ -2800,16 +2916,91 @@ class WorkflowRunResponse(BaseModel):
                     plugin=x["plugin"],
                     status=x["status"],
                     duration_seconds=x.get("duration_seconds") or 0.0,
+                    error=x.get("error"),
                 )
                 for x in steps
             ]
             if detail
             else None,
+            warnings=[
+                RunNoteResponse(
+                    level="fail" if w.get("level") == "fail" else "warn",
+                    step=str(w.get("step") or ""),
+                    message=str(w.get("message") or ""),
+                    record=str(w["record"]) if w.get("record") else None,
+                )
+                for w in dto.warnings[:MAX_WARNINGS]
+            ]
+            if detail
+            else None,
+            warning_count=dto.warning_count,
+            outcome=dto.outcome,
+            can_undo=dto.status == "completed" and bool(dto.records_touched),
             log=dto.log if detail else None,
             failed_at=failed_at(dto.error, dto.log, steps)
             if detail and dto.status == "failed"
             else None,
         )
+
+
+class RunKindChangesResponse(BaseModel):
+    kind: str | None = Field(description="The kind of record; None: gone for good.")
+    added: int = 0
+    changed: int = 0
+    deleted: int = 0
+    restored: int = 0
+
+
+class RunFieldChangesResponse(BaseModel):
+    kind: str | None = None
+    field: str
+    label: str
+    count: int = Field(description="How many of the records read it set.")
+
+
+class RunRecordChangeResponse(BaseModel):
+    record_id: str
+    action: str = Field(description="added, changed, deleted or restored.")
+    name: str | None = None
+    kind: str | None = None
+    status: str | None = Field(
+        default=None, description="Where the record is now (deleted: in the bin)."
+    )
+    fields: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Its fields the run set, before and after (at most 8).",
+    )
+    more_fields: int = 0
+
+
+class RunChangesResponse(BaseModel):
+    """What a run wrote: whole counts per kind, the fields it set, and the
+    first records it changed."""
+
+    kinds: list[RunKindChangesResponse]
+    fields: list[RunFieldChangesResponse]
+    fields_partial: bool = Field(
+        description="The field counts are over the first changes only."
+    )
+    records: list[RunRecordChangeResponse]
+    more_records: int
+    total: int = Field(description="Record changes in all.")
+
+
+class RunStepDetailResponse(BaseModel):
+    """One step of a run on one record: what it took in and what it gave,
+    long values cut (`clipped`)."""
+
+    job_id: str
+    record_id: str | None = None
+    step_id: str
+    plugin: str
+    status: str
+    duration_seconds: float = 0.0
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    outputs: dict[str, Any] | None = None
+    error: str | None = None
+    clipped: bool = False
 
 
 class RerunJobsRequest(BaseModel):
@@ -2884,6 +3075,12 @@ class RunManyRequest(RecordQueryRequest):
         max_length=2000,
         description="Exactly these records (the query fields are then ignored). "
         "To go past 2000, send the query instead.",
+    )
+    values: dict[str, Any] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="The `value` inputs it is started with, by input name (a "
+        "number, yes/no or text); one left out, or blank, takes its `default`.",
     )
 
 
@@ -3888,7 +4085,10 @@ class StepFailureCountsResponse(BaseModel):
 
 
 class TriggerBreakdownPointResponse(BaseModel):
-    trigger: str = Field(description="One of: record_created, record_updated, manual.")
+    trigger: str = Field(
+        description="One of: record_created, record_updated, schedule, "
+        "workflow_finished, manual."
+    )
     count: int
 
     @classmethod
@@ -4431,6 +4631,9 @@ class TrialOnRecord(BaseModel):
         default=None,
         description="Why it can't run on this record (deleted, another kind).",
     )
+    made_up: bool = Field(
+        default=False, description="The record was made up for this trial."
+    )
 
 
 class WorkflowTrialManyResponse(BaseModel):
@@ -4465,6 +4668,11 @@ class HostedTrialResponse(BaseModel):
         default=False,
         description="On the first answer: the records were picked here, the most "
         "recently changed of the kind it runs on.",
+    )
+    live: TrialLiveResponse | None = Field(
+        default=None,
+        description="While it runs, when the host can tell: the record being "
+        "tried now and how far each of its steps has got.",
     )
 
 

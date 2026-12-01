@@ -15,6 +15,7 @@ from civex.workflows.host import (
     list_definitions,
     match_triggers,
     next_fire,
+    passing,
     run_pending,
 )
 
@@ -91,6 +92,36 @@ def test_match_triggers_reads_the_feed_range_in_bulk(project) -> None:
     assert limited.more
 
 
+def test_match_triggers_keeps_the_records_its_condition_lets_through(project) -> None:
+    ctx, proj = project
+    held = _WF.replace(
+        "  schedule:", '  where: {field: title, op: eq, value: "1"}\n  schedule:'
+    )
+    defs, problems = list_definitions(
+        {"tag": held, "other": _WF.replace("tag", "other")}
+    )
+    assert problems == {}
+    recs = [ctx.record_svc.add("c", "doc", {"title": str(i)}) for i in range(3)]
+    ctx.commit()
+    scan = match_triggers(proj, defs, after=0)
+    by = {m.workflow: m for m in scan.matches if m.event == "record_created"}
+    assert by["tag"].record_ids == [str(recs[1].id)]
+    assert len(by["other"].record_ids) == 3  # no condition: every record
+    ids = [str(r.id) for r in recs]
+    (tag,) = [d for d in defs if d.name == "tag"]
+    assert passing(proj, tag, ids) == [str(recs[1].id)]
+    (other,) = [d for d in defs if d.name == "other"]
+    assert passing(proj, other, ids) == ids
+    assert passing(proj, other.workflow, ids) == ids
+    none = held.replace('value: "1"', 'value: "9"')
+    defs, _ = list_definitions({"tag": none})
+    assert [
+        m
+        for m in match_triggers(proj, defs, after=0).matches
+        if m.event == "record_created"
+    ] == []
+
+
 def test_scheduled_runs_select_records_or_none(project) -> None:
     ctx, proj = project
     from civex.workflows.definition import parse_workflow
@@ -161,3 +192,36 @@ def test_an_edit_to_a_named_field_matches_record_updated(
     assert [(m.workflow, m.event, m.record_ids) for m in scan.matches] == [
         ("t", "record_updated", [str(rec.id)])
     ]
+
+
+def test_undoing_a_run_does_not_start_its_workflow_again(
+    ctx, make_schema, make_collection
+) -> None:
+    """A run's undo puts back the fields the run set: that change starts other
+    workflows watching those fields, but not the one whose run it undoes."""
+    make_schema("note", fields=[("title", "string")])
+    make_collection("n")
+    proj = Project(
+        config=load_config_at(ctx.config.project_root),
+        config_store=FileConfigStore(ctx.config.project_root),
+        actor="bot",
+        permissions=Permissions.of(p.READ, p.WRITE_RECORDS),
+    )
+    wf = (
+        "name: {}\nruns_on: server\ntriggers:\n  record_updated: {{schema: note, "
+        "fields: [title]}}\nsteps:\n  - id: s\n    run: {{command: ls, image: img:1}}\n"
+    )
+    defs, _ = list_definitions({"t": wf.format("t"), "other": wf.format("other")})
+    rec = ctx.record_svc.add("n", "note", {"title": "a"})
+    run = "00000000-0000-0000-0000-000000000001"
+    with ctx.history_svc.batch("workflow", "t", run):
+        ctx.record_svc.update(str(rec.id), {"title": "b"})
+    ctx.commit()
+    start = feed_head(proj)
+    for _ in ctx.history_svc.revert_run_chunks(
+        [run], "Undo t run", dry_run=False, undoes={"job_id": run, "workflow": "t"}
+    ):
+        ctx.commit()
+    assert ctx.record_svc.get(str(rec.id)).data["title"] == "a"
+    scan = match_triggers(proj, defs, after=start)
+    assert [m.workflow for m in scan.matches] == ["other"]

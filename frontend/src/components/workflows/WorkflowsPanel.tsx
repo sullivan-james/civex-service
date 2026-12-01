@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router'
 import type { Workflow } from '../../api/workflows'
 import { useListParams } from '../../hooks/useListParams'
 import { useLibrary, useRemoteStatus } from '../../hooks/useRemote'
@@ -35,7 +34,9 @@ import { LibraryInstallDialog } from './LibraryInstallDialog'
 import { PublishDialog } from './PublishDialog'
 import { useFeatures } from '../../hooks/useFeatures'
 import { workflowsInLibrary } from '../../utils/features'
-import { runOnHref } from '../../utils/runOn'
+import { useSchemas } from '../../hooks/useSchemas'
+import { startsText } from '../../utils/startsText'
+import { StoppedNotice } from './StoppedNotice'
 import { ago } from '../../utils/syncState'
 import { runStatusLabel } from '../../utils/glossary'
 
@@ -53,7 +54,6 @@ interface WorkflowsPanelProps {
  * with the library, and each a page of its own. Sharing is a row's actions,
  * not a separate place. */
 export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
-  const navigate = useNavigate()
   const { data: local, isLoading, error } = useWorkflows()
   const { data: status } = useRemoteStatus()
   const inLibrary = workflowsInLibrary(useFeatures())
@@ -62,6 +62,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
   const list = useListParams(ns, ['show'])
   const deleteWf = useDeleteWorkflow()
   const lastRuns = useLastRuns()
+  const { data: schemas = [] } = useSchemas()
 
   const [installing, setInstalling] = useState<WorkflowRow | null>(null)
   const [publishing, setPublishing] = useState<WorkflowRow | null>(null)
@@ -84,11 +85,9 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
   )
   const dir = list.sort?.dir === 'desc' ? -1 : 1
   const sorted = [...matching].sort((a, b) =>
-    list.sort?.field === 'steps'
-      ? dir * ((a.steps ?? -1) - (b.steps ?? -1))
-      : list.sort?.field === 'sharing'
-        ? dir * sharingLabel(a).label.localeCompare(sharingLabel(b).label)
-        : dir * a.name.localeCompare(b.name),
+    list.sort?.field === 'sharing'
+      ? dir * sharingLabel(a).label.localeCompare(sharingLabel(b).label)
+      : dir * a.name.localeCompare(b.name),
   )
   const shown = sorted.slice(list.page * list.size, (list.page + 1) * list.size)
   const filtered = !!wanted || !!list.picks.show
@@ -136,7 +135,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
     if (row.shared) {
       items.push({
         label: 'Versions…',
-        onClick: () => navigate(`${workflowHref(row.stem)}?tab=sharing`),
+        to: `${workflowHref(row.stem)}?tab=sharing`,
       })
     }
     if (row.local) {
@@ -163,37 +162,35 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
         <span className="flex flex-col">
           <span className="font-medium text-fg">{r.name}</span>
           {r.description && (
-            <span className="text-xs text-fg-muted">{r.description}</span>
+            <span
+              className="block max-w-md truncate text-xs text-fg-muted"
+              title={r.description}
+            >
+              {r.description}
+            </span>
           )}
         </span>
       ),
     },
     {
       key: 'runs',
-      header: 'Runs by itself',
-      render: (r) =>
-        r.triggers.length === 0 ? (
-          <span className="text-fg-muted">By hand</span>
-        ) : (
-          <span className="flex items-start gap-2 text-xs">
-            {r.local?.enabled === false && (
-              <span className="text-fg-muted">Off</span>
-            )}
-            <span className={r.local?.enabled === false ? 'text-fg-muted' : ''}>
-              {r.triggers.map((t) => (
-                <span key={t} className="block">
-                  {t}
-                </span>
-              ))}
-            </span>
-          </span>
-        ),
+      header: 'Starts',
+      render: (r) => (
+        <span
+          className={`block max-w-xs text-xs ${r.local?.enabled === false ? 'text-fg-muted' : ''}`}
+        >
+          {r.triggers.length > 0 && r.local?.enabled === false && 'Off · '}
+          {startsText(r.triggers, schemas).join(' · ')}
+        </span>
+      ),
     },
     {
       key: 'last',
       header: 'Last run',
       render: (r) => {
         const last = r.local ? lastRuns.get(r.local.name) : undefined
+        if (r.local?.stopped)
+          return <StoppedNotice stem={r.stem} reason={r.local.stopped} />
         return last ? (
           <span className="text-xs text-fg-muted">
             {ago(last.created_at)} · {runStatusLabel(last.status)}
@@ -204,14 +201,6 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
           </span>
         )
       },
-    },
-    {
-      key: 'steps',
-      header: 'Steps',
-      align: 'right',
-      width: '80px',
-      sortable: true,
-      render: (r) => <span className="text-fg-muted">{r.steps ?? '—'}</span>,
     },
     ...(sharing
       ? [
@@ -298,19 +287,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
         }
         actions={(r) => (
           <span className="inline-flex items-center justify-end gap-1">
-            {r.local ? (
-              <>
-                <Button
-                  size="sm"
-                  onClick={() => navigate(`${workflowHref(r.stem)}/edit`)}
-                >
-                  Edit
-                </Button>
-                <Button size="sm" onClick={() => navigate(runOnHref(r.stem))}>
-                  Run on…
-                </Button>
-              </>
-            ) : (
+            {!r.local && (
               <Button size="sm" onClick={() => setInstalling(r)}>
                 Install…
               </Button>
@@ -332,7 +309,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
           </span>
         )}
         actionsLabel="Actions"
-        actionsWidth="200px"
+        actionsWidth="120px"
       />
       <Pagination
         page={list.page}

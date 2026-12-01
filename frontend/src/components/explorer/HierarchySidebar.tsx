@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useSearchParams, type To } from 'react-router'
 import type { Schema } from '../../api/schemas'
 import { useRecord, useRecordCounts } from '../../hooks/useRecords'
 import { useSchemas } from '../../hooks/useSchemas'
@@ -36,8 +36,7 @@ export function HierarchySidebar({
   /** Set on a record page: that record is the scope. */
   recordId?: string
 }) {
-  const navigate = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [searchParams] = useSearchParams()
   const state = useMemo(() => parseExplorerState(searchParams), [searchParams])
   const { data: schemaList } = useSchemas()
   const schemas = schemaList ?? NO_SCHEMAS
@@ -80,17 +79,26 @@ export function HierarchySidebar({
   const allKinds =
     !recordId &&
     listsAllKinds(state, { collection: dataset, record: recordId ?? null })
-  function pickAll() {
-    // Everything beneath the record in view (on a record page, that one).
-    const patch = { schema: ALL_KINDS, within: recordId ?? state.within, q: '' }
+  // Picking a level is a link: to the collection from a record page, else
+  // this page with the explorer's address changed.
+  function hrefWith(patch: Parameters<typeof applyExplorerPatch>[1]): To {
     if (recordId && collectionId)
-      navigate(
-        `/collections/${collectionId}?${applyExplorerPatch(new URLSearchParams(), patch)}`,
-      )
-    else setSearchParams((prev) => applyExplorerPatch(prev, patch))
+      return `/collections/${collectionId}?${applyExplorerPatch(new URLSearchParams(), patch)}`
+    const search = applyExplorerPatch(
+      new URLSearchParams(searchParams),
+      patch,
+    ).toString()
+    return { search: search ? `?${search}` : '' }
   }
 
-  function pick(target: Schema) {
+  // Everything beneath the record in view (on a record page, that one).
+  const allKindsHref = hrefWith({
+    schema: ALL_KINDS,
+    within: recordId ?? state.within,
+    q: '',
+  })
+
+  function hrefFor(target: Schema): To {
     // Stay inside the nearest record above the target's level.
     const above = new Set(ancestorSchemas(target, byId).map((s) => s.id))
     const chain = scopeRecord
@@ -99,12 +107,7 @@ export function HierarchySidebar({
     const holder = [...chain]
       .reverse()
       .find((r) => above.has(byName.get(r.schema_name)?.id ?? ''))
-    const patch = { schema: target.name, within: holder?.id ?? null, q: '' }
-    if (recordId && collectionId)
-      navigate(
-        `/collections/${collectionId}?${applyExplorerPatch(new URLSearchParams(), patch)}`,
-      )
-    else setSearchParams((prev) => applyExplorerPatch(prev, patch))
+    return hrefWith({ schema: target.name, within: holder?.id ?? null, q: '' })
   }
 
   const { can, why } = usePermissions()
@@ -134,8 +137,8 @@ export function HierarchySidebar({
     <HierarchyRail
       levels={levels}
       current={current}
-      onPick={pick}
-      allKinds={{ active: allKinds, onPick: pickAll }}
+      hrefFor={hrefFor}
+      allKinds={{ active: allKinds, to: allKindsHref }}
       footer={footer}
     />
   )

@@ -160,6 +160,13 @@ triggers:
   record_updated:
     schema: SchemaName
     fields: [field1]
+  workflow_finished:           # start when another workflow finishes
+    workflow: other-workflow   # its name (never this workflow's own)
+    when: succeeded            # succeeded (default) | finished (either way); runs on its records
+  where:                       # only records matching this filter start it by itself
+    field: status              # (same shape as a view's filter; a run by hand ignores it)
+    op: eq
+    value: ready
 steps:
   - id: unique-kebab-id        # must be unique; referenced as id.output_name
     plugin: civex.step_name@1  # built-in steps are named with their version

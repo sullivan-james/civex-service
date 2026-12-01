@@ -93,7 +93,7 @@ def setup(project_dir: Path):
 
 def test_run_hands_over_and_answers_202_with_the_ref(setup) -> None:
     c, hook, ids = setup
-    r = c.post("/api/workflows/w/run", json={"record_id": ids[0], "inputs": {"a": 1}})
+    r = c.post("/api/workflows/w/run", json={"record_id": ids[0]})
     assert r.status_code == 202, r.text
     assert r.json() == {
         "id": "r1",
@@ -102,7 +102,30 @@ def test_run_hands_over_and_answers_202_with_the_ref(setup) -> None:
         "url": "https://host.example/runs/r1",
         "record_count": 1,
     }
-    assert hook.asked == [RunRequest("w", (ids[0],), {"a": 1}, "ann")]
+    assert hook.asked == [RunRequest("w", (ids[0],), {}, "ann")]
+
+
+def test_the_values_it_asks_for_reach_the_host_checked(setup) -> None:
+    c, hook, ids = setup
+    asks = WF.replace("steps:", "inputs:\n  n: {type: value, default: 3}\nsteps:")
+    assert c.put("/api/workflows/w", json={"content": asks}).status_code == 200
+    r = c.post("/api/workflows/w/run", json={"record_id": ids[0], "values": {"n": 7}})
+    assert r.status_code == 202, r.text
+    r = c.post(
+        "/api/workflows/w/run-many", json={"record_ids": ids, "values": {"n": 8}}
+    )
+    assert r.status_code == 202, r.text
+    assert [a.inputs for a in hook.asked] == [
+        {"__input__": {"n": 7}},
+        {"__input__": {"n": 8}},
+    ]
+    # Not one it asks for, or not a plain value: refused, nothing handed over.
+    for body in (
+        {"record_id": ids[0], "values": {"m": 1}},
+        {"record_id": ids[0], "inputs": {"a": 1}, "values": {"n": {"x": 1}}},
+    ):
+        assert c.post("/api/workflows/w/run", json=body).status_code == 422
+    assert len(hook.asked) == 2
 
 
 def test_run_many_hands_over_one_run_and_skips_missing(setup) -> None:
@@ -186,11 +209,6 @@ def test_without_the_hook_runs_are_unchanged(project_dir: Path) -> None:
     )
 
 
-def test_tests_routes_stay_local_only(setup) -> None:
-    c, _, _ = setup
-    assert c.post("/api/workflows/w/tests/run").status_code == 501
-
-
 # -- what a host adds to its runs: counts, steps, failed records, stop and run again --
 
 
@@ -247,7 +265,8 @@ def test_a_run_carries_counts_steps_failed_records_and_what_may_be_done(
     assert [s["step_id"] for s in got["steps"]] == ["fit", "plot"]
     assert got["steps"][0]["status"] == "completed" and got["steps_run"] == 1
     assert got["steps"][0]["log"] == ["epoch 1", "epoch 2"]
-    assert got["steps"][0]["notes"] == ["cache restored"]
+    # What the runner did on the way is said only for a step that failed.
+    assert got["steps"][0]["notes"] == []
     assert got["steps"][0]["environment"] == {
         "where": "image",
         "digest": "py@sha256:ab",
@@ -417,3 +436,97 @@ def test_a_host_run_without_warnings_is_unchanged(setup) -> None:
     got = c.get("/api/runs/r1").json()
     assert got["warning_count"] == 0 and got["warnings"] is None
     assert got["outcome"] == got["status"]
+
+
+class StoppingHost(FakeHost):
+    def __init__(self) -> None:
+        super().__init__()
+        self.held = {"w": "Stopped after 5 failures"}
+
+    def stopped(self) -> dict[str, str]:
+        return dict(self.held)
+
+    def start_again(self, workflow: str) -> None:
+        self.held.pop(workflow, None)
+
+
+def test_a_workflow_the_host_stopped_says_so_and_can_start_again(
+    project_dir: Path,
+) -> None:
+    hook = StoppingHost()
+    c = _client(project_dir, hook)
+    assert c.put("/api/workflows/w", json={"content": WF}).status_code == 200
+    assert c.get("/api/workflows").json()[0]["stopped"] == "Stopped after 5 failures"
+    assert c.post("/api/workflows/w/start-again").status_code == 204
+    assert c.get("/api/workflows").json()[0]["stopped"] is None
+    assert c.post("/api/workflows/nope/start-again").status_code == 404
+
+
+def test_a_host_that_never_stops_one_says_nothing(setup) -> None:
+    c, _, _ = setup
+    assert c.get("/api/workflows").json()[0]["stopped"] is None
+    assert c.post("/api/workflows/w/start-again").status_code == 501
+
+
+def test_trying_in_this_process_is_refused_where_the_host_runs_workflows(
+    setup,
+) -> None:
+    c, _, ids = setup
+    body = {"content": WF, "record_ids": ids[:1]}
+    assert c.post("/api/workflows/try-many", json=body).status_code == 501
+    assert (
+        c.post(
+            "/api/workflows/try", json={"content": WF, "record_id": ids[0]}
+        ).status_code
+        == 501
+    )
+
+
+def test_where_a_live_run_stands_and_whose_it_is_pass_through(setup) -> None:
+    """`stage`, `mine`, `failed` and the chunk counts are the host's to give; a
+    stage civex does not know is left out."""
+    c, host, _ = setup
+    got = c.get("/api/runs").json()[0]
+    assert got["stage"] is None and got["mine"] is None and got["failed"] is None
+    base = host._run()
+    host.list_runs = lambda workflow, limit: [  # type: ignore[method-assign]
+        dataclasses.replace(
+            base,
+            stage="preparing",
+            mine=True,
+            failed=2,
+            chunks_done=1,
+            chunks_total=5,
+        ),
+        dataclasses.replace(base, id="r2", stage="warming up", mine=False),
+    ]
+    one, two = c.get("/api/runs").json()
+    assert (one["stage"], one["mine"], one["failed"]) == ("preparing", True, 2)
+    assert (one["chunks_done"], one["chunks_total"]) == (1, 5)
+    assert two["stage"] is None and two["mine"] is False
+
+
+def test_a_runs_files_reach_the_host_stored_first(setup) -> None:
+    """A host's run takes its files as a trial does: already stored, named in
+    `inputs`; files sent with the run itself are refused with how to do it."""
+    c, hook, ids = setup
+    asks = WF.replace("steps:", "inputs:\n  scans: {type: files}\nsteps:")
+    assert c.put("/api/workflows/w", json={"content": asks}).status_code == 200
+    ref = c.put("/api/files/stream?filename=scan.txt", content=b"scan bytes").json()
+    r = c.post(
+        "/api/workflows/w/run", json={"record_id": ids[0], "inputs": {"scans": [ref]}}
+    )
+    assert r.status_code == 202, r.text
+    assert hook.asked[-1].inputs == {"__input__": {"scans": [ref]}}
+
+    gone = {**ref, "sha256": "0" * 64}
+    for inputs in ({"scans": [gone]}, {"other": [ref]}, {"scans": "x"}):
+        r = c.post("/api/workflows/w/run", json={"record_id": ids[0], "inputs": inputs})
+        assert r.status_code == 422, r.text
+    r = c.post(
+        "/api/workflows/w/run",
+        data={"record_id": ids[0]},
+        files={"scans": ("a.txt", b"a")},
+    )
+    assert r.status_code == 422 and "PUT /files/batch" in r.text
+    assert len(hook.asked) == 1
