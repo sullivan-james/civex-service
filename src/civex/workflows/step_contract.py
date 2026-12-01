@@ -311,23 +311,43 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
     if not isinstance(sets, dict):
         raise StepContractError("'set' must map record ids to fields")
     for rid, fields in sets.items():
+        if rid.startswith("@"):
+            raise StepContractError(
+                f"'update' names {rid}: give a new record's fields in its 'create'"
+            )
         if rid not in given:
             raise StepContractError(f"'set' names record {rid}, which wasn't given")
         if not isinstance(fields, dict):
             raise StepContractError(f"'set' for record {rid} must be an object")
     changes.set = sets
     creates = raw.get("create") or []
+    refs: set[str] = set()  # `@name`s of the records created so far
     for c in creates:
         if not isinstance(c, dict) or not isinstance(c.get("schema"), str):
-            raise StepContractError("each 'create' needs a 'schema'")
+            raise StepContractError("each 'create' needs a 'kind'")
         if not isinstance(c.get("fields", {}), dict):
             raise StepContractError("'create' fields must be an object")
-        if c.get("parent") is not None and c["parent"] not in given:
-            raise StepContractError(f"'create' names parent {c['parent']}, not given")
+        parent = c.get("parent")
+        if parent is not None and not (
+            parent in given or (parent.startswith("@") and parent[1:] in refs)
+        ):
+            raise StepContractError(
+                f"'create' names parent {parent}: not a record of the step, "
+                "nor a record created before it"
+            )
+        if c.get("ref") is not None:
+            if c["ref"] in refs:
+                raise StepContractError(f"two records are created as '@{c['ref']}'")
+            refs.add(str(c["ref"]))
     changes.create = creates
     for f in raw.get("files") or []:
-        if not isinstance(f, dict) or f.get("record") not in given:
-            raise StepContractError("each 'files' entry must name a given record")
+        target = f.get("record") if isinstance(f, dict) else None
+        if not isinstance(target, str) or not (
+            target in given or (target.startswith("@") and target[1:] in refs)
+        ):
+            raise StepContractError(
+                "each 'attach' must name a record of the step or one it creates"
+            )
         if not isinstance(f.get("field"), str) or not isinstance(f.get("path"), str):
             raise StepContractError("each 'files' entry needs 'field' and 'path'")
         p = Path(f["path"])
@@ -1300,12 +1320,15 @@ def apply_changes(
         ref = ctx.store_path(path, name)
         patches.setdefault(f["record"], {})[f["field"]] = ref.to_dict()
     for rid, fields in patches.items():
-        if rid in going:  # no use setting what is about to go
+        if rid in going or rid.startswith("@"):  # going, or not made yet
             continue
         ctx.patch_record(rid, fields)
+    made: dict[str, str] = {}  # `@ref` -> the id of the record created
     for c in changes.create:
         dataset = c.get("collection")
         parent = c.get("parent")
+        if parent and parent.startswith("@"):
+            parent = made[parent]
         if dataset is None:
             anchor = (
                 (by_id.get(parent) or ctx.get_record(parent))
@@ -1317,7 +1340,12 @@ def apply_changes(
             )
         if dataset is None:
             raise StepContractError("'create' needs a 'collection' here")
-        ctx.create_record(dataset, c["schema"], c.get("fields", {}), parent)
+        fields = dict(c.get("fields", {}))
+        if c.get("ref") is not None:
+            fields.update(patches.get("@" + str(c["ref"]), {}))
+        rec = ctx.create_record(dataset, c["schema"], fields, parent)
+        if c.get("ref") is not None:
+            made["@" + str(c["ref"])] = str(rec.id)
     for rid in changes.delete:
         ctx.delete_record(rid)
 

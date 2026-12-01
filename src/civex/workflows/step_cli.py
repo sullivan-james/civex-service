@@ -31,22 +31,31 @@ A step is told where things are by environment variables:
   ``find_records`` or ``read``): a unix socket the host serves for this step,
   for ``civex records find`` (below). No other command uses it.
 
-The commands read the files above and append to ``$CIVEX_OUT/changes.jsonl``
-and ``$CIVEX_OUT/files/``; the host applies what is there after the step,
-through civex (validation, history, triggers) as the workflow's own account.
-Only ``records find`` talks to anything, and only to that socket. The answer is
-made of:
+The commands read the files above and append to ``$CIVEX_OUT/changes.json``
+and ``$CIVEX_OUT/files/``. Nothing is written to the project by the step: what
+it leaves is what it would change, and the workflow's Apply changes step
+applies it, through civex (validation, history, triggers) as the workflow's own
+account. Only ``records find`` talks to anything, and only to that socket. The
+answer is made of:
 
-- ``changes.jsonl``: one change per line, each a piece of the step contract's
-  answer (``{"set": {id: {field: value}}}``, ``{"create": [{schema, fields,
-  collection, parent}]}``, ``{"files": [{record, field, path, filename}]}``,
-  ``{"log": [line]}``, ``{"delete": [id, ...]}``: records of the step, removed
-  after it, when ``needs.capabilities`` lists ``delete_record`` or ``delete``),
-  ``{"warn": [{message, record}]}`` and ``{"fail": [{message, record}]}`` (below).
-  Lines are merged in
-  order, a later ``set`` of a field wins. (``civex log`` only writes to stderr,
-  which is the step's log.)
-- ``set.json``: ``{id: {field: value}}``, applied before the lines.
+- ``changes.json``: the changes, one JSON object per line (or one JSON list of
+  them), in order:
+
+  - ``{"op": "update", "record": id, "set": {field: value}, "unset": [field]}``
+  - ``{"op": "create", "kind": k, "fields": {..}, "collection": c, "parent":
+    id | "@ref", "ref": "name"}``: ``ref`` names the new record for the lines
+    after it (``"@name"``), which have no id for it yet.
+  - ``{"op": "attach", "record": id | "@ref", "field": f, "path": p,
+    "filename": n}``: the file at ``p`` (in ``$CIVEX_OUT``) goes in that field.
+  - ``{"op": "delete", "record": id}``: a record of the step, removed when the
+    workflow's ``needs.capabilities`` lists ``delete_record`` or ``delete``.
+  - ``{"op": "warn" | "fail", "message": m, "record": id | null}`` (below) and
+    ``{"op": "log", "message": m}``: notes on the run, never held for Apply.
+
+  A step may name only the records it was given, and the ones it creates by
+  their ``@ref``. A later ``set`` of a field wins. (``civex log`` only writes to
+  stderr, which is the step's log.)
+- ``set.json``: ``{id: {field: value}}``, before the lines.
 - ``<record id>/<field>.<ext>``: the file is attached to that field of that
   record (the filename is the file's own). A top-level file or a folder that is
   not a record id is the step's scratch space and is ignored.
@@ -57,7 +66,7 @@ the run, when it ends, is "completed with warnings" with the message (on the
 step, and next to the record when one is named). ``civex fail "message"
 [--record ID]`` leaves a failure and exits 1: the step stops (the script, under
 ``bash -e``) and the run fails with that message instead of "exited with 1".
-Both only write to ``changes.jsonl``, so they work the same on a remote runner:
+Both only write to ``changes.json``, so they work the same on a remote runner:
 what comes back is the step's out folder. A warning or failure never holds back
 or undoes the record change that started the run; it is a note on the run.
 
@@ -107,7 +116,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-CHANGES = "changes.jsonl"
+CHANGES = "changes.json"
 SET_FILE = "set.json"
 FILES_DIR = "files"
 RECORDS_FILE = "_records.jsonl"  # where a host stages CIVEX_RECORDS, under in/
@@ -118,7 +127,7 @@ ARTIFACTS_IN = "_artifacts"  # where a host stages earlier artifacts, under in/
 ARTIFACT_MANIFEST = "manifest.json"  # in a kept artifact's folder
 ARTIFACT_FILES = "files"  # in a kept artifact's folder
 
-MAX_CHANGES_BYTES = 64 * 1024 * 1024  # of changes.jsonl a step may leave
+MAX_CHANGES_BYTES = 64 * 1024 * 1024  # of changes.json a step may leave
 MAX_LINE_BYTES = 8 * 1024 * 1024  # of one line
 MAX_OUTPUT_VALUE = 64 * 1024  # of one `output`
 MAX_DELETES = 100_000  # record ids a step may name for deletion
@@ -144,7 +153,17 @@ RESERVED_OUTPUTS = frozenset(
     | {"exit_code"}
 )
 _OUTPUT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_ANSWER_KEYS = ("set", "create", "files", "log", "delete", "warn", "fail")
+_OPS = ("update", "create", "attach", "delete", "warn", "fail", "log")
+_OP_KEYS = {
+    "update": {"record", "set", "unset"},
+    "create": {"kind", "fields", "collection", "parent", "ref"},
+    "attach": {"record", "field", "path", "filename"},
+    "delete": {"record"},
+    "warn": {"message", "record"},
+    "fail": {"message", "record"},
+    "log": {"message"},
+}
+_REF = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$")
 MAX_NOTES = 1000  # warnings (and failures) one step may leave
 MAX_NOTE_CHARS = 2000  # of one message
 _RECORD_ID = re.compile(r"^[0-9a-fA-F-]{32,36}$")
@@ -200,7 +219,11 @@ def merge(into: dict[str, Any], part: dict[str, Any]) -> None:
         if not isinstance(fields, dict):
             raise ChangesError(f"'set' for record {rid} must be an object")
         into["set"].setdefault(rid, {}).update(fields)
-    into["create"] += list(part.get("create") or [])
+    for c in part.get("create") or []:
+        ref = c.get("ref") if isinstance(c, dict) else None
+        if ref is not None and any(x.get("ref") == ref for x in into["create"]):
+            raise ChangesError(f"two records are created as '@{ref}'")
+        into["create"].append(c)
     into["files"] += list(part.get("files") or [])
     into["log"] += [str(x) for x in (part.get("log") or [])]
     for key in ("warn", "fail"):
@@ -216,14 +239,20 @@ def merge(into: dict[str, Any], part: dict[str, Any]) -> None:
         raise ChangesError(f"'delete' names over {MAX_DELETES} records")
 
 
-def _lines(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
-    if path.is_symlink() or not path.is_file():
-        return
-    if path.stat().st_size > MAX_CHANGES_BYTES:
-        raise ChangesError(
-            f"{CHANGES} is {path.stat().st_size} bytes: the most is {MAX_CHANGES_BYTES}"
-        )
+def _ops(path: Path) -> Iterator[tuple[int, Any]]:
+    """The lines of ``changes.json`` (or the items of the one list it holds)."""
     with path.open("rb") as f:
+        head = f.read(64).lstrip()
+        f.seek(0)
+        if head.startswith(b"["):
+            try:
+                items = json.loads(f.read().decode("utf-8", "replace"))
+            except json.JSONDecodeError as e:
+                raise ChangesError(f"{CHANGES} isn't JSON: {e}") from e
+            if not isinstance(items, list):
+                raise ChangesError(f"{CHANGES} must be a list of changes")
+            yield from enumerate(items, 1)
+            return
         for n, raw in enumerate(f, 1):
             if len(raw) > MAX_LINE_BYTES:
                 raise ChangesError(f"{CHANGES} line {n} is over {MAX_LINE_BYTES} bytes")
@@ -231,17 +260,86 @@ def _lines(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
             if not text:
                 continue
             try:
-                change = json.loads(text)
+                yield n, json.loads(text)
             except json.JSONDecodeError as e:
                 raise ChangesError(f"{CHANGES} line {n} isn't JSON: {e}") from e
-            if not isinstance(change, dict):
-                raise ChangesError(f"{CHANGES} line {n} must be a JSON object")
-            unknown = set(change) - set(_ANSWER_KEYS)
-            if unknown:
+
+
+def _target(value: Any, what: str) -> str:
+    if not isinstance(value, str) or not value or value == "@":
+        raise ChangesError(f"'{what}' must be a record id (or '@ref')")
+    return value
+
+
+def part_of(op: Any) -> dict[str, Any]:
+    """One change as written in ``changes.json``, as a piece of the answer."""
+    if not isinstance(op, dict):
+        raise ChangesError("a change must be a JSON object")
+    kind = op.get("op")
+    if kind not in _OPS:
+        raise ChangesError(f"'op' must be one of {', '.join(_OPS)}")
+    unknown = set(op) - _OP_KEYS[kind] - {"op"}
+    if unknown:
+        raise ChangesError(f"a '{kind}' has unknown keys: {sorted(unknown)}")
+    if kind == "update":
+        rid = _target(op.get("record"), "record")
+        fields = op.get("set") or {}
+        unset = op.get("unset") or []
+        if not isinstance(fields, dict):
+            raise ChangesError("'set' must map fields to values")
+        if not isinstance(unset, list) or not all(isinstance(f, str) for f in unset):
+            raise ChangesError("'unset' must be a list of fields")
+        return {"set": {rid: {**fields, **dict.fromkeys(unset)}}}
+    if kind == "create":
+        if not isinstance(op.get("kind"), str) or not op["kind"]:
+            raise ChangesError("a 'create' needs a 'kind'")
+        change: dict[str, Any] = {
+            "schema": op["kind"],
+            "fields": op.get("fields") or {},
+        }
+        if not isinstance(change["fields"], dict):
+            raise ChangesError("a 'create''s fields must be an object")
+        for key in ("collection", "parent"):
+            if op.get(key) is not None:
+                change[key] = _target(op[key], key)
+        ref = op.get("ref")
+        if ref is not None:
+            if not isinstance(ref, str) or not _REF.match(ref.lstrip("@")):
                 raise ChangesError(
-                    f"{CHANGES} line {n} has unknown keys: {sorted(unknown)}"
+                    f"'ref' {ref!r} isn't a name (letters, digits, _ . -)"
                 )
-            yield n, change
+            change["ref"] = ref.lstrip("@")
+        return {"create": [change]}
+    if kind == "attach":
+        if not isinstance(op.get("field"), str) or not isinstance(op.get("path"), str):
+            raise ChangesError("an 'attach' needs 'field' and 'path'")
+        f = {
+            "record": _target(op.get("record"), "record"),
+            "field": op["field"],
+            "path": op["path"],
+        }
+        if op.get("filename") is not None:
+            f["filename"] = str(op["filename"])
+        return {"files": [f]}
+    if kind == "delete":
+        return {"delete": [_target(op.get("record"), "record")]}
+    if kind == "log":
+        return {"log": [str(op.get("message", ""))]}
+    return {kind: [{"message": op.get("message"), "record": op.get("record")}]}
+
+
+def _lines(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
+    if path.is_symlink() or not path.is_file():
+        return
+    if path.stat().st_size > MAX_CHANGES_BYTES:
+        raise ChangesError(
+            f"{CHANGES} is {path.stat().st_size} bytes: the most is {MAX_CHANGES_BYTES}"
+        )
+    for n, op in _ops(path):
+        try:
+            yield n, part_of(op)
+        except ChangesError as e:
+            raise ChangesError(f"{CHANGES} line {n}: {e}") from e
 
 
 def read_out(out: Path, given: set[str] | None = None) -> dict[str, Any]:
@@ -487,21 +585,26 @@ def _cmd_records(a: argparse.Namespace) -> None:
         raise _Fail(f"no record {a.id} in this step's records")
     elif a.action == "set":
         _known(a.id)
-        _append({"set": {a.id: _pairs(a.pairs)}})
+        _append({"op": "update", "record": a.id, "set": _pairs(a.pairs)})
     elif a.action == "find":
         _find(a)
     elif a.action == "delete":
         for rid in a.ids:
             _known(rid)
-        _append({"delete": list(dict.fromkeys(a.ids))})
+        for rid in dict.fromkeys(a.ids):
+            _append({"op": "delete", "record": rid})
     elif a.action == "create":
-        change: dict[str, Any] = {"schema": a.schema, "fields": _pairs(a.pairs)}
+        change: dict[str, Any] = {
+            "op": "create",
+            "kind": a.schema,
+            "fields": _pairs(a.pairs),
+        }
         if a.collection:
             change["collection"] = a.collection
         if a.parent:
             _known(a.parent)
             change["parent"] = a.parent
-        _append({"create": [change]})
+        _append(change)
 
 
 def _find(a: argparse.Namespace) -> None:
@@ -646,14 +749,11 @@ def _cmd_file(a: argparse.Namespace) -> None:
         shutil.copyfile(src, dest)
         _append(
             {
-                "files": [
-                    {
-                        "record": a.id,
-                        "field": a.field,
-                        "path": rel.as_posix(),
-                        "filename": name,
-                    }
-                ]
+                "op": "attach",
+                "record": a.id,
+                "field": a.field,
+                "path": rel.as_posix(),
+                "filename": name,
             }
         )
 
@@ -749,13 +849,13 @@ def _find_artifact(name: str) -> tuple[Path, dict[str, Any] | None]:
 
 def _cmd_warn(a: argparse.Namespace) -> None:
     text = " ".join(a.message)
-    _append({"warn": [note(text, a.record)]})
+    _append({"op": "warn", **note(text, a.record)})
     print(f"warning: {text}", file=sys.stderr, flush=True)
 
 
 def _cmd_fail(a: argparse.Namespace) -> None:
     text = " ".join(a.message)
-    _append({"fail": [note(text, a.record)]})
+    _append({"op": "fail", **note(text, a.record)})
     print(f"failed: {text}", file=sys.stderr, flush=True)
     raise _Exit(1)
 
