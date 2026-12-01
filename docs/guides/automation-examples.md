@@ -1,12 +1,12 @@
 # Examples
 
-Six workflows for a small library: **books** with a cover, an ISBN, a
+Workflows for a small library: **books** with a cover, an ISBN, a
 publisher and a year, and **loans** that say which book, who borrowed it, when
 it is due and when it came back. Each one is a whole workflow file; to use one,
 go to **Workflows → New workflow**, switch to **YAML** and paste it, or put the
 file in the project's `_civex/workflows/` folder.
 
-![Workflows: the six examples, with what starts each one and its last run](../assets/screens/automate/04-workflows.png)
+![Workflows: the examples, with what starts each one and its last run](../assets/screens/automate/04-workflows.png)
 
 The steps that run a program use `image: python:3.12-slim`, so the computer that
 runs them needs Docker (see [Steps](steps.md)). A step can't reach the internet
@@ -23,7 +23,9 @@ Runs page beside the loan.
 ```
 
 In the builder, the same workflow is two steps: the program, then **Apply
-changes**, which civex adds after a program step.
+changes**, which saves what the program asked for. A workflow with no Apply
+step gets one after its last program step; write it yourself, as the next
+examples do, to decide where it goes.
 
 ![The check-loan workflow in the builder: runs on Loans when Due or Returned changes; Check, then Apply changes](../assets/screens/automate/05-editor.png)
 
@@ -42,7 +44,7 @@ schema's own rules (required fields, allowed values, ranges): see
 Open a workflow and use the **Test run** pane on the right. Pick a record under
 **Test on** (**Choose…** searches them), then click **Test**. The workflow runs
 on that record and shows what it would change and any warnings; nothing is
-saved. Each step's ▷ button tests the workflow up to that step.
+saved. A step's ▷ button tests the workflow up to that step.
 
 ![The check-loan workflow with the Test run pane: tested on Mei Lin, one warning, would change nothing](../assets/screens/automate/06-test.png)
 
@@ -50,7 +52,7 @@ saved. Each step's ▷ button tests the workflow up to that step.
 
 When a book's cover changes, a step shrinks it to a 200-pixel thumbnail and
 puts it in the book's `thumbnail` field. Its last step, **Apply changes**,
-saves what the earlier steps asked for; without it a run changes nothing.
+saves what the earlier steps asked for.
 
 ```yaml
 --8<-- "_screenshots/loans/cover-thumbnail.yaml"
@@ -112,19 +114,11 @@ overdue-report**. The file is under **Artifacts** on the run's page.
     ```
 <!-- /host -->
 
-## Add loans from a spreadsheet
+## Add records from a spreadsheet
 
-Three built-in steps and no code: the person who starts it picks a file, the
-table step reads its rows, and the last step saves each row as a loan. Column
-headings are matched to the loan's fields by name or label.
-
-```yaml
---8<-- "_screenshots/loans/import-loans.yaml"
-```
-
-For a one-off spreadsheet, **Import** does the same with a preview (see
-[Import a spreadsheet](../how-to/import-data.md)). A workflow is for the same
-kind of file again and again.
+Use **Import** (see [Import a spreadsheet](../how-to/import-data.md)): it shows
+a preview and says which rows it can't save. For the same kind of file again
+and again, that page also has a workflow that does the import.
 
 ## Read a run's page
 
@@ -132,8 +126,9 @@ Click a run on **Runs** (or a workflow's **Runs** tab) to open it. From the top:
 
 - **Status**, how long it took, **Why it ran** (by hand, a record changed, a
   schedule) and the record it ran on.
-- **Steps**: each one's time and result; click one to see its output.
-- **What it changed**: the records the run saved, field by field.
+- **Steps**: each one's time and result; click one to open it.
+- **What it changed**: how many records of each kind, the fields it set, and
+  the first records before and after, with **Undo** to take the run back.
 - **Problems**: the warnings and failures, each with the record it is about.
 - **Artifacts**: files the run kept, to download.
 - **Log**: everything the steps printed.
