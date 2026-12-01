@@ -1,3 +1,7 @@
+---
+audience: desktop
+---
+
 # Hosting civex
 
 A host that serves many projects serves the same built frontend at

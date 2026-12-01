@@ -1,3 +1,7 @@
+---
+audience: desktop
+---
+
 # Run your own sync server
 
 **Goal:** one of your own computers (the **authority**) holds the shared copy of
