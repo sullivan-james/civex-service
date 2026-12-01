@@ -1,5 +1,6 @@
 import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
+import type { BatchRevert } from './audit'
 import { queryBody, type FileUpload, type RecordSelection } from './records'
 import { apiUrl, hostFetch } from '../utils/host'
 import { fileBatches, filesApi, type FileRef } from './files'
@@ -732,8 +733,56 @@ export interface RunRow {
         notes?: string[]
         /** What it ran in (image and digest, or this machine's tools). */
         environment?: Record<string, string>
+        /** The kind of step. */
+        plugin?: string
+        /** Why it failed (one record's reason, for many). */
+        error?: string | null
+        /** On many records: how many it ended in each status. */
+        records?: Record<string, number>
+        longest_seconds?: number | null
       }[]
     | null
+  /** The record a run on one record was for. */
+  record_id?: string | null
+  /** Who started it, when known. */
+  started_by?: string | null
+  /** Minutes on the host's runners, and their kind, when it says. */
+  minutes?: number | null
+  runner_class?: string | null
+  /** Whether undo may be asked. */
+  can_undo?: boolean
+  /** Whether what it changed and what each step gave may be read. */
+  may_see_details?: boolean
+}
+
+/** What a run wrote (`GET /runs/{id}/changes`). */
+export interface RunChanges {
+  kinds: {
+    kind: string | null
+    added: number
+    changed: number
+    deleted: number
+    restored: number
+  }[]
+  fields: { kind: string | null; field: string; label: string; count: number }[]
+  fields_partial: boolean
+  records: {
+    record_id: string
+    action: string
+    name: string | null
+    kind: string | null
+    status: string | null
+    fields: {
+      field: string
+      label: string
+      before: unknown
+      after: unknown
+      deleted?: boolean
+    }[]
+    more_fields: number
+  }[]
+  more_records: number
+  total: number
 }
 
 export interface RunFailedRecord {
@@ -776,6 +825,26 @@ export const runsApi = {
     api.get<RunRow[]>(
       `/runs${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`,
     ),
+  changes: (id: string) =>
+    api.get<RunChanges>(`/runs/${encodeURIComponent(id)}/changes`),
+  /** One step's inputs and outputs (on many records: `record`'s, else a
+   * failed one's, else the first). */
+  step: (id: string, step: string, record?: string) =>
+    api.get<
+      StepExecution & {
+        job_id: string
+        record_id: string | null
+        clipped: boolean
+      }
+    >(
+      `/runs/${encodeURIComponent(id)}/steps/${encodeURIComponent(step)}${
+        record ? `?record=${encodeURIComponent(record)}` : ''
+      }`,
+    ),
+  planUndo: (id: string, force = false) =>
+    api.get<BatchRevert>(`/runs/${encodeURIComponent(id)}/undo?force=${force}`),
+  undo: (id: string, force = false) =>
+    api.post<BatchRevert>(`/runs/${encodeURIComponent(id)}/undo`, { force }),
 }
 
 export const jobsApi = {

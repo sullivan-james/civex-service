@@ -26,7 +26,8 @@ const WorkflowEditorPage = lazy(() => import('./pages/WorkflowEditorPage'))
 const WorkflowPage = lazy(() => import('./pages/WorkflowPage'))
 const JobsPage = lazy(() => import('./pages/JobsPage'))
 const HostedRunsPage = lazy(() => import('./pages/HostedRunsPage'))
-const HostedRunDetailPage = lazy(() => import('./pages/HostedRunDetailPage'))
+const RunPage = lazy(() => import('./pages/RunPage'))
+const StartRunPage = lazy(() => import('./pages/StartRunPage'))
 const HealthPage = lazy(() => import('./pages/HealthPage'))
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'))
 /** The old Recently Deleted address: history showing what is deleted. */
@@ -41,7 +42,6 @@ const DELETED_VIEW = `/activity?activity.filter=${encodeURIComponent(
 const ActivityPage = lazy(() => import('./pages/ActivityPage'))
 const ExportsPage = lazy(() => import('./pages/ExportsPage'))
 const ExportEditorPage = lazy(() => import('./pages/ExportEditorPage'))
-const JobDetailPage = lazy(() => import('./pages/JobDetailPage'))
 const TerminalPage = lazy(() => import('./pages/TerminalPage'))
 const AiPage = lazy(() => import('./pages/AiPage'))
 const VolumePage = lazy(
@@ -92,10 +92,10 @@ function OldEdit() {
 function RunsRoute({ detail }: { detail?: boolean }) {
   const has = useHasFeature()
   if (has('hosted_runs') && !has('local_workflows'))
-    return detail ? <HostedRunDetailPage /> : <HostedRunsPage />
+    return detail ? <RunPage hosted /> : <HostedRunsPage />
   return (
     <Gated feature="local_workflows">
-      {detail ? <JobDetailPage /> : <JobsPage />}
+      {detail ? <RunPage hosted={false} /> : <JobsPage />}
     </Gated>
   )
 }
@@ -133,6 +133,7 @@ export default function App() {
               element={<ViewRedirect />}
             />
             <Route path="/records/:id" element={<RecordDetailPage />} />
+            <Route path="/records/:id/run/:stem" element={<StartRunPage />} />
             <Route
               path="/trash"
               element={<Navigate to={DELETED_VIEW} replace />}

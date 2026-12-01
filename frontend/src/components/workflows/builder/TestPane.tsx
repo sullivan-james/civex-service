@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { runKey, useSample } from '../Sample'
-import { Outcome } from '../TrialPanel'
+import { Outcome } from '../Outcome'
 import { wouldDo } from '../../../utils/stepGave'
 import type { StepInfo } from '../../../api/steps'
 

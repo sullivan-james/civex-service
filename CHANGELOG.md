@@ -8,6 +8,16 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **One run page.** A run, made here or by a host, has one page: who started
+  it, how long it took (and, on a host, its runner minutes), each step with
+  how many records it went through and how many failed, what a step was given
+  and gave (on many records, a failed one first), what the run changed (counts
+  per kind, the fields it set, the first records with before and after), and
+  Undo, which says what it would put back first and undoes the whole run as
+  one event in history, on a host too. A workflow that asks for files or
+  values before it starts on a record asks on a page of its own; one that asks
+  nothing starts at once.
+
 - **A test as it goes.** While a workflow is tested, each step's card says
   where it is: Waiting, Waiting for a runner…, Preparing… (first run only)
   while a Prepare box is built, Testing… with its time, then ✓ or ✗. The Test

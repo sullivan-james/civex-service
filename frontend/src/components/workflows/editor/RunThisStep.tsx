@@ -6,7 +6,7 @@ import { gaveOf as gaveList, gaveLine } from '../../../utils/stepGave'
 import { Disclosure } from '../../ui'
 import { useSources } from './SourceChooser'
 import { useHasFeature } from '../../../hooks/useFeatures'
-import { Outcome } from '../TrialPanel'
+import { Outcome } from '../Outcome'
 import type { StepInfo } from '../../../api/steps'
 import type { TrialResult } from '../../../api/workflows'
 

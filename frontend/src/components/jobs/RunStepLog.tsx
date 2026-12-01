@@ -1,4 +1,8 @@
-import { Badge, Disclosure } from '../ui'
+import { useQuery } from '@tanstack/react-query'
+import { Badge, Disclosure, Spinner } from '../ui'
+import { runsApi } from '../../api/workflows'
+import { gaveLine, gaveOf } from '../../utils/stepGave'
+import { GavePreview } from '../workflows/builder/StepGave'
 import { GLOSSARY, stepStatusLabel } from '../../utils/glossary'
 import StepEnvironment from './StepEnvironment'
 import { formatElapsed } from '../../pages/hostedRuns'
@@ -13,6 +17,53 @@ export interface StepLogEntry {
   notes?: string[]
   /** What it ran in. */
   environment?: Record<string, string>
+  /** Why it failed. */
+  error?: string | null
+  /** On many records: how many it ended in each status. */
+  records?: Record<string, number>
+}
+
+const plural = (n: number, word: string) =>
+  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
+
+/** "118 records · 2 failed": how a step went on a run's records. */
+function recordsText(records: Record<string, number> | undefined) {
+  if (!records) return ''
+  const total = Object.values(records).reduce((a, b) => a + b, 0)
+  if (total <= 1) return ''
+  const parts = [plural(total, 'record')]
+  if (records.failed) parts.push(`${records.failed.toLocaleString()} failed`)
+  if (records.skipped) parts.push(`${records.skipped.toLocaleString()} skipped`)
+  return parts.join(' · ')
+}
+
+/** What one step gave, read when it is opened (on many records, a failed
+ * one's). */
+function StepGaveFor({ runId, stepId }: { runId: string; stepId: string }) {
+  const { data, error, isLoading } = useQuery({
+    queryKey: ['run-step', runId, stepId],
+    queryFn: () => runsApi.step(runId, stepId),
+    staleTime: Infinity,
+  })
+  if (isLoading) return <Spinner />
+  if (error || !data) return null
+  const gave = gaveOf(data)
+  if (gave.length === 0) return null
+  return (
+    <div>
+      <h3 className="mb-1 font-medium text-fg-muted">
+        Gave{data.record_id ? ' (one record)' : ''}
+      </h3>
+      <div className="flex flex-col gap-2">
+        {gave.map((g) => (
+          <div key={g.name}>
+            <p className="mb-1">{gaveLine(g)}</p>
+            <GavePreview gave={g} />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
@@ -23,17 +74,26 @@ const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
 }
 
 /** Each step of a run with its own output, and the host's lines for it, so
- * what an install printed is on the run's page. A step that failed opens by
- * itself. */
-export default function RunStepLog({ steps }: { steps: StepLogEntry[] }) {
+ * what an install printed is on the run's page; with `runId`, what it gave
+ * (read when opened) and on how many records it went how. A step that failed
+ * opens by itself. */
+export default function RunStepLog({
+  steps,
+  runId,
+}: {
+  steps: StepLogEntry[]
+  /** With it, an opened step shows what it gave. */
+  runId?: string
+}) {
   if (steps.length === 0) return null
   return (
     <section aria-label="Steps" className="mb-3 flex flex-col gap-2">
       {steps.map((st) => {
         const log = st.log ?? []
         const notes = st.notes ?? []
-        const has = log.length > 0 || notes.length > 0
+        const has = log.length > 0 || notes.length > 0 || !!st.error
         const env = st.environment ?? {}
+        const counts = recordsText(st.records)
         return (
           <Disclosure
             key={st.step_id}
@@ -42,6 +102,7 @@ export default function RunStepLog({ steps }: { steps: StepLogEntry[] }) {
               <span className="flex w-full items-center justify-between gap-3">
                 <span className="font-mono">{st.step_id}</span>
                 <span className="flex items-center gap-2">
+                  {counts && <span className="text-fg-muted">{counts}</span>}
                   {st.duration_seconds > 0 && (
                     <span className="text-fg-muted">
                       {formatElapsed(st.duration_seconds * 1000)}
@@ -55,6 +116,14 @@ export default function RunStepLog({ steps }: { steps: StepLogEntry[] }) {
             }
           >
             <div className="flex flex-col gap-3 px-4 py-3 text-xs">
+              {st.error && (
+                <p className="whitespace-pre-wrap break-words text-danger">
+                  {st.error}
+                </p>
+              )}
+              {runId && st.status !== 'skipped' && (
+                <StepGaveFor runId={runId} stepId={st.step_id} />
+              )}
               {notes.length > 0 && (
                 <div>
                   <h3 className="mb-1 font-medium text-fg-muted">
@@ -74,7 +143,7 @@ export default function RunStepLog({ steps }: { steps: StepLogEntry[] }) {
                 >
                   {log.join('\n')}
                 </pre>
-              ) : (
+              ) : runId ? null : (
                 <p className="text-fg-muted">No output.</p>
               )}
               <StepEnvironment environment={env} />
