@@ -1624,7 +1624,15 @@ class CreateRecordRequest(BaseModel):
 
 
 class UpdateRecordRequest(BaseModel):
-    data: dict[str, Any]
+    data: dict[str, Any] = Field(
+        description="The record's whole data, by field name: a field left out "
+        "is cleared. With `merge`, only the fields to change."
+    )
+    merge: bool = Field(
+        default=False,
+        description="Change only the fields in `data` (null clears one); every "
+        "other field keeps the value it holds when the change is applied.",
+    )
 
 
 # --- Files ---
