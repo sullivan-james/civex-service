@@ -271,7 +271,8 @@ export interface WorkflowShell {
   toggle?: ReactNode
   secondary: PageMenuAction[]
   runs: ReactNode
-  settings: ReactNode
+  /** Nothing: no Settings tab. */
+  settings?: ReactNode
 }
 
 const TABS = [
@@ -571,7 +572,7 @@ export default function WorkflowEditorPage({
             shell && pipeline ? (
               <TabNav
                 label="Workflow"
-                tabs={[...TABS]}
+                tabs={TABS.filter((t) => t.id !== 'settings' || shell.settings)}
                 value={tab}
                 onChange={setTab}
               />
