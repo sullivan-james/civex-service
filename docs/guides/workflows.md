@@ -144,8 +144,10 @@ log. The whole text sits beside `run:` the way GitHub writes it: `image`,
 `shell`, `env`, `working-directory`, `setup` and `cache` are the step's own
 keys. (`run:` may also be a block, `run: {command: ..., image: ...}`.) A shell
 step starts with `CIVEX_WORKSPACE`, `CIVEX_WORKFLOW`, `CIVEX_STEP` and
-`CIVEX_RUN_ID` set; `env` names starting `CIVEX_` are reserved. Records and
-changes come to a shell step in a later release: for now it answers with its log.
+`CIVEX_RUN_ID` set; `env` names starting `CIVEX_` are reserved. The records the
+run is on are in `CIVEX_RECORDS` (a file, one record per line, as JSON), and the
+step asks for changes with the `civex` command ([Steps](steps.md)); see
+[Examples](automation-examples.md).
 
 ### A step whose code is a file
 
@@ -260,7 +262,7 @@ A `run:` step is told where its records are by environment variables:
 | `CIVEX_RECORDS` | `records.jsonl`: one `{"id", "schema", "fields"}` per line, as they were when the job began |
 | `CIVEX_RECORD_ID` | the record's id, when the step has exactly one record |
 | `CIVEX_RECORD_COUNT` | how many records |
-| `CIVEX_CHILDREN` | with [`children:`](#children-records-beneath-the-run-records) only: `_children.jsonl`, one `{"id", "schema", "parent", "fields"}` per line; `CIVEX_CHILD_COUNT` is how many |
+| `CIVEX_CHILDREN` | with [`children:`](#children-records-beneath-the-runs-records) only: `_children.jsonl`, one `{"id", "schema", "parent", "fields"}` per line; `CIVEX_CHILD_COUNT` is how many |
 | `CIVEX_INPUT_DIR` | the staged files, `<record id>/<field>/<filename>` |
 | `CIVEX_PARAMS` | the step's `params` as JSON |
 | `CIVEX_IN`, `CIVEX_IN_<NAME>` | what the step gets (`inputs:`): a file, CSV or folder for each name; a small value, or the path of the rest, in the variable |
@@ -303,7 +305,7 @@ steps:
   - id: apply
     plugin: civex.apply@1
   - id: tag
-    plugin: civex.set_field@1
+    plugin: civex.set_fields@1
 ```
 
 - Apply is per record: a record whose run fails before its Apply saves nothing

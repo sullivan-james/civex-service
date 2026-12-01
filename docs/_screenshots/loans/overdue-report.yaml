@@ -1,0 +1,22 @@
+name: overdue-report
+description: A spreadsheet of the loans that are overdue.
+record_schema: loan
+enabled: false          # only when someone starts it
+batch: true             # all the loans it is started on, in one run
+triggers:
+  record_updated: {schema: loan}
+steps:
+  - id: report
+    image: python:3.12-slim
+    shell: python
+    run: |
+      import csv, datetime, json, os, subprocess
+      today = datetime.date.today().isoformat()
+      with open("overdue.csv", "w", newline="") as out:
+          sheet = csv.writer(out)
+          sheet.writerow(["Borrower", "Due"])
+          for line in open(os.environ["CIVEX_RECORDS"]):
+              f = json.loads(line)["fields"]
+              if f.get("due") and not f.get("returned") and f["due"] < today:
+                  sheet.writerow([f.get("borrower"), f["due"]])
+      subprocess.run(["civex", "artifact", "upload", "overdue", "overdue.csv"], check=True)

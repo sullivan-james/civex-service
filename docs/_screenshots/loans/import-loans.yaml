@@ -1,0 +1,19 @@
+name: import-loans
+description: Add the loans in a spreadsheet.
+steps:
+  - id: sheet
+    plugin: civex.files@1
+    config:
+      source: run
+      label: Loans spreadsheet
+  - id: rows
+    plugin: civex.table@1
+    inputs:
+      files: sheet.files
+  - id: save
+    plugin: civex.save_records@1
+    config:
+      schema: loan
+      if_exists: add_new
+    inputs:
+      rows: rows.table
