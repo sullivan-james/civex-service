@@ -255,7 +255,6 @@ export default function RecordDetailPage() {
               {record.natural_name ?? (
                 <span className="font-mono">{record.id.slice(0, 8)}</span>
               )}
-              <RecordSyncBadge recordId={record.id} />
             </span>
             <RecordSyncBadge recordId={record.id} />
           </span>
