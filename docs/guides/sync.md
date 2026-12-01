@@ -35,8 +35,11 @@ civex sync connect https://… --invite civex_inv_…   # an existing project
   ABCD-2345 laptop` (or Settings → Sync → *Asking to join*) lets it in by name,
   `civex sync device deny` turns it away, and a code nobody approves in 15
   minutes lapses. The device is then a device like any invited one. When the
-  server has a page for it (a host does), the device shows that address with
-  the code instead: open it and enter the code. `civex clone <address>` does
+  server has a page for it (a host does), the device opens that page in the
+  browser and prints it with the code (`--no-browser` only prints; nothing
+  opens off a terminal, under CI or with no display): enter the code there. If
+  the host later asks this device to sign in again (it answers
+  `sign_in_required`), `civex sync now` does the same and retries once. `civex clone <address>` does
   the same without `--invite`, and `civex auth status` shows this device's
   name, id, whether it has joined, and the last sync error.
 - **Keys:** joining makes the device a key pair. It then signs in with its key for
