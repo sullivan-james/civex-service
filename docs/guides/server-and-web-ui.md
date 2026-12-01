@@ -1,3 +1,7 @@
+---
+audience: desktop
+---
+
 # Server & web UI
 
 `civex serve` starts civex's web app and HTTP API for the project you're in. It

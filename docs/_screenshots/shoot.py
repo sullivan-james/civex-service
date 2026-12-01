@@ -623,6 +623,20 @@ def guide_undo(page: Page, base: str) -> None:
     shot("activity-deleted")
 
 
+SETTINGS_SECTIONS = ["appearance", "storage", "retention", "updates"]
+
+
+def guide_settings(page: Page, base: str) -> None:
+    """One picture per settings section that people use most."""
+    shot = Shots(page, "settings")
+    seed_library(Api(base))
+    for section in SETTINGS_SECTIONS:
+        page.goto(base + f"/settings/{section}")
+        page.locator("main h1, main h2").first.wait_for()
+        page.wait_for_timeout(800)
+        shot(section)
+
+
 GUIDES: dict[str, Callable[[Page, str], None]] = {
     "first-project": guide_first_project,
     "find-and-edit": guide_find_and_edit,
@@ -630,6 +644,7 @@ GUIDES: dict[str, Callable[[Page, str], None]] = {
     "around": guide_around,
     "import": guide_import,
     "undo": guide_undo,
+    "settings": guide_settings,
 }
 
 

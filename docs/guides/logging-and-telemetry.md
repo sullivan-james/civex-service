@@ -1,3 +1,7 @@
+---
+audience: desktop
+---
+
 # Logging & telemetry
 
 civex writes **structured logs** locally and can optionally send **crash reports** to an error-tracking service. The two are separate:

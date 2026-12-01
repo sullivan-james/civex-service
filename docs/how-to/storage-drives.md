@@ -1,3 +1,7 @@
+---
+audience: desktop
+---
+
 # Put files on another drive
 
 **Goal:** keep a collection's files on an external or network drive, move the

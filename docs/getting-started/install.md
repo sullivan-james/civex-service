@@ -1,3 +1,7 @@
+---
+audience: desktop
+---
+
 # Install
 
 The civex app runs on your own computer and opens in its own window. You don't

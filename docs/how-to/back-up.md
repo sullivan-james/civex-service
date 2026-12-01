@@ -1,3 +1,7 @@
+---
+audience: desktop
+---
+
 # Back up a project
 
 **Goal:** a copy you can restore everything from: records, history, settings and
