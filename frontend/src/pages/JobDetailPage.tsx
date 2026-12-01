@@ -191,7 +191,7 @@ export default function JobDetailPage() {
                   )
                   return wf ? (
                     <Link
-                      to={`/workflows/${encodeURIComponent(wf.stem)}/edit`}
+                      to={`/workflows/${encodeURIComponent(wf.stem)}`}
                       className="text-accent hover:underline"
                     >
                       {job.workflow_name}

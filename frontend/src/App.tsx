@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Routes, Route, Navigate } from 'react-router'
+import { Routes, Route, Navigate, useParams } from 'react-router'
 import Layout from './components/Layout'
 import HomePage from './pages/HomePage'
 import { useDateFormat } from './hooks/useDateFormat'
@@ -76,6 +76,17 @@ const AdvancedSection = lazy(
   () => import('./components/settings/AdvancedSection'),
 )
 const LegalPage = lazy(() => import('./pages/LegalPage'))
+
+/** The editor's old address: the workflow's page is where it is edited now. */
+function OldEdit() {
+  const { stem = '', '*': rest = '' } = useParams()
+  return (
+    <Navigate
+      replace
+      to={`/workflows/${encodeURIComponent(stem)}${rest ? `/${rest}` : ''}`}
+    />
+  )
+}
 
 /** Runs made on this machine have the full list; where the host makes them,
  * the list is the host's (each run links to its page there). */
@@ -154,7 +165,11 @@ export default function App() {
                   <WorkflowPage />
                 </Gated>
               }
-            />
+            >
+              <Route path="start" element={null} />
+              <Route path="sample" element={null} />
+              <Route path="steps/:n" element={null} />
+            </Route>
             <Route
               path="/workflows/:stem/run"
               element={
@@ -163,18 +178,7 @@ export default function App() {
                 </Gated>
               }
             />
-            <Route
-              path="/workflows/:stem/edit"
-              element={
-                <Gated feature="workflows">
-                  <WorkflowEditorPage />
-                </Gated>
-              }
-            >
-              <Route path="start" element={null} />
-              <Route path="sample" element={null} />
-              <Route path="steps/:n" element={null} />
-            </Route>
+            <Route path="/workflows/:stem/edit/*" element={<OldEdit />} />
             <Route path="/runs" element={<RunsRoute />} />
             <Route path="/runs/:id" element={<RunsRoute detail />} />
             <Route path="/analytics" element={<AnalyticsPage />} />

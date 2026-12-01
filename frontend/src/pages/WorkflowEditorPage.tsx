@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import {
   useLocation,
   useNavigate,
@@ -21,10 +29,12 @@ import { useCollections } from '../hooks/useCollections'
 import { useCloseOrBack } from '../hooks/useCloseOrBack'
 import {
   Button,
-  Disclosure,
   Input,
   Page,
   SegmentedControl,
+  TabNav,
+  useTabParam,
+  type PageMenuAction,
 } from '../components/ui'
 import { AutocompleteMenu } from '../components/workflows/YamlAutocomplete'
 import {
@@ -38,6 +48,7 @@ import {
   SampleBar,
   SampleChoice,
   SampleProvider,
+  runKey,
 } from '../components/workflows/Sample'
 import { displayLabel } from '../utils/naming'
 import { saveScripts, runsOn, defaultToServer } from '../utils/stepScripts'
@@ -251,13 +262,33 @@ function YamlEditor({
   )
 }
 
+/** What the page of a workflow that is here adds around its steps. */
+export interface WorkflowShell {
+  /** Facts under the title (stopped, how it stands with the library). */
+  meta?: ReactNode
+  /** The on/off switch, beside Save. */
+  toggle?: ReactNode
+  secondary: PageMenuAction[]
+  runs: ReactNode
+  settings: ReactNode
+}
+
+const TABS = [
+  { id: 'steps', label: 'Steps' },
+  { id: 'runs', label: 'Runs' },
+  { id: 'settings', label: 'Settings' },
+] as const
+
 interface WorkflowEditorPageProps {
   isNew?: boolean
+  shell?: WorkflowShell
 }
 
 export default function WorkflowEditorPage({
   isNew = false,
+  shell,
 }: WorkflowEditorPageProps) {
+  const [tab, setTab] = useTabParam<(typeof TABS)[number]['id']>(TABS, 'steps')
   const { stem: routeStem } = useParams<{ stem: string }>()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -308,7 +339,12 @@ export default function WorkflowEditorPage({
   const template = WORKFLOW_TEMPLATES.find(
     (t) => t.id === params.get('template'),
   )
-  if (!isNew && detail && content === null) setContent(detail.content)
+  // What is saved, to tell whether anything has changed since.
+  const [savedKey, setSavedKey] = useState<string | null>(null)
+  if (!isNew && detail && content === null) {
+    setContent(detail.content)
+    setSavedKey(runKey(detail.content, {}))
+  }
   if (isNew && template && content === null) {
     setContent(template.build(params.get('schema') ?? ''))
   }
@@ -387,7 +423,7 @@ export default function WorkflowEditorPage({
         navigate(`/workflows/${encodeURIComponent(saved.stem)}`, {
           replace: true,
         })
-      else closeOrBack()
+      else setSavedKey(runKey(content, scripts))
     } catch (err) {
       // Contract violations (CIVEX-109) arrive as structured per-step
       // issues; anything else (bad stem, unparseable YAML) is a plain
@@ -422,7 +458,7 @@ export default function WorkflowEditorPage({
   const name = detail?.name ?? initialStem
   const base = isNew
     ? '/workflows/new'
-    : `/workflows/${encodeURIComponent(initialStem)}/edit`
+    : `/workflows/${encodeURIComponent(initialStem)}`
   const sub =
     view === 'start'
       ? 'Start'
@@ -435,10 +471,7 @@ export default function WorkflowEditorPage({
     { label: 'Workflows', to: '/workflows' },
     ...(isNew
       ? [{ label: 'New workflow', ...(sub ? { to: base } : {}) }]
-      : [
-          { label: name, to: `/workflows/${encodeURIComponent(initialStem)}` },
-          { label: 'Edit', ...(sub ? { to: base } : {}) },
-        ]),
+      : [{ label: name, ...(sub ? { to: base } : {}) }]),
     ...(sub ? [{ label: sub }] : []),
   ]
   const pipeline = view === 'pipeline' && !choosing
@@ -475,6 +508,31 @@ export default function WorkflowEditorPage({
   const kind = own ? displayLabel(own.name, own.label) : 'record'
   const labelOf = (f: string) =>
     displayLabel(f, own?.fields.find((x) => x.name === f)?.label)
+  // Save and Discard appear once something has changed.
+  const dirty =
+    isNew || (content !== null && runKey(content, scripts) !== savedKey)
+  const discard = () => {
+    if (isNew) return closeOrBack()
+    setIssues(null)
+    setShowMissing(false)
+    setScripts({})
+    setContent(detail?.content ?? null)
+  }
+  const onSteps = !shell || tab === 'steps' || !pipeline
+  const secondary: PageMenuAction[] = [
+    ...(shell && draft
+      ? [
+          {
+            label: effectiveMode === 'yaml' ? 'See as steps' : 'See as text',
+            onClick: () => {
+              setTab('steps')
+              setMode(effectiveMode === 'yaml' ? 'builder' : 'yaml')
+            },
+          },
+        ]
+      : []),
+    ...(shell?.secondary ?? []),
+  ]
 
   return (
     <SampleProvider
@@ -487,6 +545,18 @@ export default function WorkflowEditorPage({
         <Page
           breadcrumbs={breadcrumbs}
           title={isNew ? 'New workflow' : name}
+          meta={shell?.meta}
+          secondaryActions={secondary}
+          tabs={
+            shell && pipeline ? (
+              <TabNav
+                label="Workflow"
+                tabs={[...TABS]}
+                value={tab}
+                onChange={setTab}
+              />
+            ) : undefined
+          }
           action={
             <div className="flex items-center gap-2">
               {showMissing && toFinish > 0 && (
@@ -494,18 +564,27 @@ export default function WorkflowEditorPage({
                   {toFinish} thing{toFinish === 1 ? '' : 's'} to choose
                 </span>
               )}
-              <Button onClick={() => closeOrBack()}>Cancel</Button>
-              <Button
-                variant="primary"
-                onClick={handleSave}
-                disabled={save.isPending || !stem.trim()}
-              >
-                {save.isPending ? 'Saving…' : 'Save'}
-              </Button>
+              {!dirty && pipeline && shell?.toggle}
+              {dirty && (
+                <>
+                  <Button onClick={discard}>
+                    {isNew ? 'Cancel' : 'Discard'}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    onClick={handleSave}
+                    disabled={save.isPending || !stem.trim()}
+                  >
+                    {save.isPending ? 'Saving…' : 'Save'}
+                  </Button>
+                </>
+              )}
             </div>
           }
         >
-          {isLoading ? (
+          {shell && pipeline && tab === 'runs' && shell.runs}
+          {shell && pipeline && tab === 'settings' && shell.settings}
+          {!onSteps ? null : isLoading ? (
             <p className="text-sm text-fg-muted">Loading…</p>
           ) : (
             <div className="grid items-start gap-4">
@@ -524,7 +603,7 @@ export default function WorkflowEditorPage({
                 className={`flex min-w-0 flex-col gap-3 ${choosing ? 'hidden' : ''}`}
               >
                 <div
-                  className={`flex flex-wrap items-center justify-between gap-2 ${pipeline ? '' : 'hidden'}`}
+                  className={`flex flex-wrap items-center justify-between gap-2 ${pipeline && isNew ? '' : 'hidden'}`}
                 >
                   <SegmentedControl
                     label="Edit as"

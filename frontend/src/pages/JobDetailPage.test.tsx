@@ -224,7 +224,7 @@ describe('a run’s page', () => {
     renderAt(`/runs/${RUN}`)
 
     const link = await screen.findByRole('link', { name: 'Import contours' })
-    expect(link).toHaveAttribute('href', '/workflows/import_contours/edit')
+    expect(link).toHaveAttribute('href', '/workflows/import_contours')
   })
 
   it('says up front what a completed run still got wrong, and names the files', async () => {
