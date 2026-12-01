@@ -134,9 +134,13 @@ class Api:
     def upload(self, filename: str, content: bytes) -> Any:
         boundary = "civexdocsshots"
         body = (
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
-            f'filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n'
-        ).encode() + content + f"\r\n--{boundary}--\r\n".encode()
+            (
+                f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+                f'filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n'
+            ).encode()
+            + content
+            + f"\r\n--{boundary}--\r\n".encode()
+        )
         req = urllib.request.Request(
             self.base + "/files",
             data=body,
@@ -160,8 +164,15 @@ def png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
 
     row = b"\x00" + bytes(rgb) * width
     raw = zlib.compress(row * height)
-    head = width.to_bytes(4, "big") + height.to_bytes(4, "big") + b"\x08\x02\x00\x00\x00"
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", raw) + chunk(b"IEND", b"")
+    head = (
+        width.to_bytes(4, "big") + height.to_bytes(4, "big") + b"\x08\x02\x00\x00\x00"
+    )
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", head)
+        + chunk(b"IDAT", raw)
+        + chunk(b"IEND", b"")
+    )
 
 
 AUTHORS = [
@@ -175,7 +186,14 @@ AUTHORS = [
 BOOKS = [
     ("A Wizard of Earthsea", 0, "Fiction", "2024-03-02", "On shelf", ""),
     ("The Left Hand of Darkness", 0, "Fiction", "2024-03-02", "On loan", ""),
-    ("The Dispossessed", 0, "Fiction", "2025-01-15", "On shelf", "Second copy on order"),
+    (
+        "The Dispossessed",
+        0,
+        "Fiction",
+        "2025-01-15",
+        "On shelf",
+        "Second copy on order",
+    ),
     ("Things Fall Apart", 1, "Fiction", "2023-11-20", "On shelf", ""),
     ("There Was a Country", 1, "History", "2025-06-08", "On loan", ""),
     ("The Summer Book", 2, "Fiction", "2024-07-30", "Repair", "Spine is loose"),
@@ -191,7 +209,11 @@ STATUSES = ["On shelf", "On loan", "Repair", "Lost"]
 
 def seed_library(api: Api) -> dict[str, str]:
     """Authors and books, through the API. Returns book title -> record id."""
-    api.call("POST", "/collections", {"name": "authors", "description": "Writers", "scope": "global"})
+    api.call(
+        "POST",
+        "/collections",
+        {"name": "authors", "description": "Writers", "scope": "global"},
+    )
     api.call(
         "POST",
         "/collections",
@@ -321,7 +343,9 @@ class Shots:
         if target is None:
             self.page.screenshot(path=path, full_page=full)
             return
-        boxes = [t.bounding_box() for t in (target if isinstance(target, list) else [target])]
+        boxes = [
+            t.bounding_box() for t in (target if isinstance(target, list) else [target])
+        ]
         assert all(boxes), f"{name}: target not visible"
         left = min(b["x"] for b in boxes)
         top = min(b["y"] for b in boxes)
@@ -407,7 +431,9 @@ def guide_first_project(page: Page, base: str) -> None:
     page.get_by_text("What kind of field?").wait_for()
     shot("field-types")
 
-    def add_field(kind: str, label: str, fill: Callable[[], None] | None = None) -> None:
+    def add_field(
+        kind: str, label: str, fill: Callable[[], None] | None = None
+    ) -> None:
         if page.get_by_text("What kind of field?").count() == 0:
             page.get_by_role("button", name="Add field").first.click()
         page.get_by_role("button", name=kind).first.click()
@@ -522,7 +548,9 @@ def main() -> None:
         raise SystemExit("frontend/dist is missing: run `make frontend-build` first.")
     libs = os.environ.get("CIVEX_SHOTS_LIBS")
     if libs:
-        os.environ["LD_LIBRARY_PATH"] = libs + ":" + os.environ.get("LD_LIBRARY_PATH", "")
+        os.environ["LD_LIBRARY_PATH"] = (
+            libs + ":" + os.environ.get("LD_LIBRARY_PATH", "")
+        )
     WORK.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("TMPDIR", str(WORK / "tmp"))
     Path(os.environ["TMPDIR"]).mkdir(parents=True, exist_ok=True)
@@ -554,7 +582,9 @@ def main() -> None:
                         GUIDES[name](page, base)
                     except Exception:
                         page.screenshot(path=WORK / f"{name}-failed.png")
-                        print(f"{name}: failed at {page.url}; see {WORK}/{name}-failed.png")
+                        print(
+                            f"{name}: failed at {page.url}; see {WORK}/{name}-failed.png"
+                        )
                         raise
                     finally:
                         ctx.close()
