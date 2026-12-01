@@ -1,6 +1,6 @@
 import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
-import { queryBody, type RecordSelection } from './records'
+import { queryBody, type FileUpload, type RecordSelection } from './records'
 import { apiUrl, hostFetch } from '../utils/host'
 
 export interface WorkflowInput {
@@ -232,23 +232,30 @@ export const workflowsApi = {
     sample = 5,
     scripts: Record<string, string> = {},
     onlyStep?: string,
+    madeUp?: MadeUpRecord,
   ) => {
     const files = Object.entries(fileInputs).filter(([, f]) => f.length > 0)
-    if (files.length === 0)
+    const madeUpFiles = madeUp?.files ?? []
+    const madeUpBody = madeUp ? madeUpWire(madeUp) : undefined
+    if (files.length === 0 && madeUpFiles.length === 0)
       return api.post<TrialMany>('/workflows/try-many', {
         content,
         record_ids: recordIds,
         sample,
         ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
         ...(onlyStep ? { only_step: onlyStep } : {}),
+        ...(madeUpBody ? { made_up: madeUpBody } : {}),
       })
     const form = new FormData()
     form.append('content', content)
     form.append('scripts', JSON.stringify(scripts))
     form.append('sample', String(sample))
     if (onlyStep) form.append('only_step', onlyStep)
+    if (madeUpBody) form.append('made_up', JSON.stringify(madeUpBody))
     for (const id of recordIds) form.append('record_ids', id)
     for (const [name, list] of files) for (const f of list) form.append(name, f)
+    for (const { field, file } of madeUpFiles)
+      form.append(`made_up.${field}`, file, file.name)
     return api.upload<TrialMany>('/workflows/try-many', form)
   },
 
@@ -264,6 +271,7 @@ export const workflowsApi = {
     signal?: AbortSignal,
     pollMs = TRIAL_POLL_MS,
     onlyStep?: string,
+    madeUp?: MadeUpRecord,
   ): Promise<TrialMany> => {
     const started = await api.post<HostedTrial>('/workflows/trials', {
       content,
@@ -271,6 +279,7 @@ export const workflowsApi = {
       sample,
       ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
       ...(onlyStep ? { only_step: onlyStep } : {}),
+      ...(madeUp ? { made_up: madeUpWire(madeUp) } : {}),
     })
     const done = (t: HostedTrial) => TRIAL_FINISHED.includes(t.status)
     if (!started.id || done(started))
@@ -478,6 +487,31 @@ export interface TrialOnRecord {
   /** Null when it can't run there; `problem` says why. */
   result: TrialResult | null
   problem: string | null
+  /** The record was made up for the test and never kept. */
+  made_up?: boolean
+}
+
+/** A record made up to test on: created inside the test and never kept. Its
+ * `id` stays the same while it is edited, so steps already tested on it can
+ * be reused. */
+export interface MadeUpRecord {
+  id: string
+  collection: string
+  schema_name: string
+  data: Record<string, unknown>
+  parent_record_id?: string
+  /** Files chosen for its file fields, sent with the test. */
+  files: FileUpload[]
+}
+
+function madeUpWire(m: MadeUpRecord) {
+  return {
+    id: m.id,
+    collection: m.collection,
+    schema_name: m.schema_name,
+    data: m.data,
+    ...(m.parent_record_id ? { parent_record_id: m.parent_record_id } : {}),
+  }
 }
 
 export interface TrialMany {

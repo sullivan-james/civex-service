@@ -14,6 +14,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   on, **Test**, what the test would do and the open step's output and log.
   Test results always say what would happen ("Would create 3 Calls"); the
   strips between cards are marked "test". Below 1280 px wide the two stack.
+- **Test on a made-up record.** "Make one up…" under "Test on:" opens the
+  record form for the workflow's kind in the Test pane. The test makes the
+  record inside itself and keeps nothing, and nothing its making would start
+  is counted. A host takes its fields, not its files yet.
 - **A step's inputs are slots.** Each input reads "contour: [ table from Read CSV · 139 rows ▾ ]";
   the slot opens a menu of what is available, grouped by where it comes from ("From the record",
   "From Read CSV", "Given at start"), each with its kind and a short preview. "+ Add input" picks

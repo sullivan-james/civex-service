@@ -204,7 +204,15 @@ describe('running on the sample from the pipeline', () => {
     await user.click(screen.getByRole('button', { name: /^Test$/ }))
     const line = await screen.findByText('table · 4 rows × 2 cols')
     // Test is one trial of every step, as a real run is.
-    expect(tryMany).toHaveBeenCalledWith('v1', ['rec-1'], {}, 1, {}, undefined)
+    expect(tryMany).toHaveBeenCalledWith(
+      'v1',
+      ['rec-1'],
+      {},
+      1,
+      {},
+      undefined,
+      undefined,
+    )
     expect(screen.getByText('Annotation: Y')).toBeInTheDocument()
     // One line by default; the first rows on a click.
     expect(screen.queryByText('Selection')).toBeNull()
@@ -212,7 +220,15 @@ describe('running on the sample from the pipeline', () => {
     expect(screen.getByText('Selection')).toBeInTheDocument()
     // A card's own Run runs up to that step.
     await user.click(screen.getByRole('button', { name: 'Test up to step 1' }))
-    expect(tryMany).toHaveBeenLastCalledWith('v1', ['rec-1'], {}, 1, {}, 'read')
+    expect(tryMany).toHaveBeenLastCalledWith(
+      'v1',
+      ['rec-1'],
+      {},
+      1,
+      {},
+      'read',
+      undefined,
+    )
     // Once the workflow has changed, what it gave is marked out of date.
     rerender(show('v2'))
     expect(screen.getAllByText('· out of date').length).toBeGreaterThan(0)

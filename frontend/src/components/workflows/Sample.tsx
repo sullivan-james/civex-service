@@ -11,11 +11,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, stepProblems } from '../../api/client'
 import { recordsApi } from '../../api/records'
 import type {
+  MadeUpRecord,
   StepExecution,
   TrialMany,
   TrialRecordChange,
   TrialResult,
 } from '../../api/workflows'
+import { splitPendingFiles } from '../records/pendingFiles'
+import { MADE_UP_PARENT, MadeUpForm, type MadeUpDraft } from './MadeUpForm'
 import { RecordSearchPicker } from '../records/RecordSearchPicker'
 import { useRecord } from '../../hooks/useRecords'
 import { useFeatures } from '../../hooks/useFeatures'
@@ -45,6 +48,10 @@ interface Value {
   /** The record chosen by the person (null: the newest one is used). */
   chosen: string | null
   set: (id: string | null, name?: string | null) => void
+  /** A record made up to test on instead of a real one; kept while the page
+   * is open, never saved. */
+  madeUp: MadeUpDraft | null
+  setMadeUp: (draft: MadeUpDraft) => void
   recent: Recent[]
   schema: string
   kind: string
@@ -89,6 +96,8 @@ const Ctx = createContext<Value>({
   id: null,
   chosen: null,
   set: () => {},
+  madeUp: null,
+  setMadeUp: () => {},
   recent: [],
   schema: '',
   kind: 'record',
@@ -216,10 +225,30 @@ export function SampleProvider({
   )
   const asksKey = JSON.stringify(asks)
   const qc = useQueryClient()
-  const id = kept.id ?? newest.data?.id ?? null
+  const [madeUp, setMadeUpNow] = useState<MadeUpDraft | null>(null)
+  const id = madeUp?.id ?? kept.id ?? newest.data?.id ?? null
+
+  const forget = useCallback(() => {
+    // Another record: nothing has run for it.
+    setSteps({})
+    setChanges(null)
+    setLast(null)
+    setProblem(null)
+    setToFix({})
+    setAt(null)
+  }, [])
+
+  const setMadeUp = useCallback(
+    (draft: MadeUpDraft) => {
+      setMadeUpNow(draft)
+      forget()
+    },
+    [forget],
+  )
 
   const set = useCallback(
     (next: string | null, name?: string | null) => {
+      setMadeUpNow(null)
       setKept((prev) => {
         const recent = next
           ? [
@@ -237,15 +266,9 @@ export function SampleProvider({
         }
         return value
       })
-      // Another record: nothing has run for it.
-      setSteps({})
-      setChanges(null)
-      setLast(null)
-      setProblem(null)
-      setToFix({})
-      setAt(null)
+      forget()
     },
-    [stem],
+    [stem, forget],
   )
 
   const run = useCallback<Value['run']>(
@@ -260,6 +283,23 @@ export function SampleProvider({
             : 'Add the files this workflow is started with.',
         )
         return null
+      }
+      let made: MadeUpRecord | undefined
+      if (madeUp) {
+        const { [MADE_UP_PARENT]: parent, ...rest } = madeUp.values
+        const { data, files: held } = splitPendingFiles(rest)
+        if (onHost && held.length) {
+          setProblem('Files can’t be sent with a test here yet.')
+          return null
+        }
+        made = {
+          id: madeUp.id,
+          collection: madeUp.collection,
+          schema_name: schema,
+          data,
+          ...(typeof parent === 'string' ? { parent_record_id: parent } : {}),
+          files: held,
+        }
       }
       setProblem(null)
       const key = runKey(content, scripts)
@@ -279,11 +319,12 @@ export function SampleProvider({
             content,
             scripts,
             step: now,
-            recordIds: [id],
+            recordIds: made ? [] : [id],
             files,
+            madeUp: made,
           })
           last = data
-          const one = data.trials[0]
+          const one = madeUpNamed(data.trials[0], kind)
           const at = Date.now()
           setAt(at)
           const result = one?.result
@@ -333,15 +374,17 @@ export function SampleProvider({
         setSince(null)
       }
     },
-    [id, mutateAsync, qc, files, asksKey, onHost],
+    [id, mutateAsync, qc, files, asksKey, onHost, madeUp, schema, kind],
   )
 
   const needsKey = needs.join(',')
   const value = useMemo<Value>(
     () => ({
       id,
-      chosen: kept.id,
+      chosen: madeUp ? null : kept.id,
       set,
+      madeUp,
+      setMadeUp,
       recent: kept.recent,
       schema,
       kind,
@@ -365,6 +408,8 @@ export function SampleProvider({
       id,
       kept,
       set,
+      madeUp,
+      setMadeUp,
       schema,
       kind,
       needsKey,
@@ -385,6 +430,25 @@ export function SampleProvider({
     ],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
+/** The made-up record is named as such wherever a change to it is told. */
+function madeUpNamed<T extends TrialMany['trials'][number] | undefined>(
+  one: T,
+  kind: string,
+): T {
+  if (!one?.made_up || !one.result) return one
+  const name = `the made-up ${kind}`
+  return {
+    ...one,
+    name,
+    result: {
+      ...one.result,
+      changes: one.result.changes.map((c) =>
+        c.record_id === one.record_id ? { ...c, name } : c,
+      ),
+    },
+  }
 }
 
 const empty = (v: unknown) =>
@@ -419,10 +483,13 @@ export function SampleBar({
   labelOf?: (field: string) => string
 }) {
   const s = useSample()
-  const { data } = useRecord(s.id)
+  const { data } = useRecord(s.madeUp ? null : s.id)
   const navigate = useNavigate()
+  const [making, setMaking] = useState(false)
   if (!s.schema) return null
-  const name = data?.natural_name ?? (s.id ? '…' : null)
+  const name = s.madeUp
+    ? `A made-up ${s.kind} · not saved`
+    : (data?.natural_name ?? (s.id ? '…' : null))
   // Said only when the workflow starts on a few fields: with many, any one
   // of them starts it and a record rarely holds them all.
   const missing =
@@ -438,6 +505,10 @@ export function SampleBar({
       .filter((r) => r.id !== s.id)
       .map((r) => ({ label: r.name, onClick: () => s.set(r.id, r.name) })),
     { label: 'Choose…', onClick: () => navigate(`${base}/sample`) },
+    {
+      label: s.madeUp ? 'Change the made-up one…' : 'Make one up…',
+      onClick: () => setMaking(true),
+    },
   ]
   return (
     <div className="space-y-1">
@@ -508,6 +579,19 @@ export function SampleBar({
           </span>
         )}
       </div>
+      {making && (
+        <MadeUpForm
+          key={s.madeUp?.id ?? 'new'}
+          schema={s.schema}
+          draft={s.madeUp}
+          noFiles={s.onHost}
+          onDone={(draft) => {
+            s.setMadeUp(draft)
+            setMaking(false)
+          }}
+          onCancel={() => setMaking(false)}
+        />
+      )}
       {missing.length > 0 && (
         <p className="text-sm text-attention">
           {name} has no {missing.map(labelOf).join(' or ')}. Choose another.
