@@ -207,7 +207,7 @@ def test_a_later_step_sees_the_files_and_env_of_the_job(run_wf) -> None:
             ],
         }
     )
-    assert [o["status"] for o in out] == ["success", "success"]
+    assert [o["status"] for o in out] == ["success"] * 3  # with the Apply
     assert out[1]["outputs"]["log"] == ["job", "deep", "env=job step"]
 
 
@@ -248,6 +248,7 @@ def test_continue_on_error_goes_on(run_wf) -> None:
     assert [(o["step_id"], o["status"]) for o in out] == [
         ("a", "failed"),
         ("b", "success"),
+        ("apply", "success"),
     ]
     assert out[0]["outputs"]["ok"] is False and out[1]["outputs"]["log"] == ["a.txt"]
 
@@ -281,6 +282,7 @@ def test_a_runner_without_jobs_runs_steps_one_by_one_and_honours_continue_on_err
     assert [(o["step_id"], o["status"]) for o in out] == [
         ("a", "failed"),
         ("b", "success"),
+        ("apply", "success"),
     ]
 
 
@@ -296,4 +298,5 @@ def test_a_step_whose_condition_is_false_is_skipped(run_wf) -> None:
     assert [(o["step_id"], o["status"]) for o in out] == [
         ("a", "success"),
         ("b", "skipped"),
+        ("apply", "success"),
     ]

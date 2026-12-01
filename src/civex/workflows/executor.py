@@ -29,6 +29,7 @@ from civex.workflows.contract_validation import validate_workflow_contracts
 from civex.workflows.definition import StepDef, WorkflowDef, effective_run, size_bytes
 from civex.workflows import jobs as jobs_mod
 from civex.workflows.artifacts import ARTIFACTS_FOLDER
+from civex.workflows.pending import APPLY_STEP, with_implicit_apply
 from civex.workflows.progress import RUNS
 from civex.workflows import live
 
@@ -81,6 +82,13 @@ def _build_dependency_graph(
                     )
                 if source_id in ids:
                     deps[step.id].add(source_id)
+    # An Apply step stays where it is written: after every step above it, and
+    # before every step below.
+    for i, step in enumerate(steps):
+        if step.plugin == APPLY_STEP:
+            deps[step.id] |= {s.id for s in steps[:i]}
+            for later in steps[i + 1 :]:
+                deps[later.id].add(step.id)
     return deps
 
 
@@ -281,7 +289,7 @@ def run(
 
     # `uses:` steps become the `run:` steps they stand for, before anything
     # (segments, requests, a host's runner) looks at the steps.
-    wf = resolve_for_run(wf, ctx)
+    wf = with_implicit_apply(resolve_for_run(wf, ctx))
     job_id = getattr(ctx, "job_id", None)
     ctx.capabilities = wf.needs.capabilities
     # One folder for the whole run: files plugins ask for and values too
@@ -385,7 +393,9 @@ def _program_call(
     (the workflow's `image` for a step that names none, its `env` first and the
     step's own over it), the run's records (the whole batch of a batch run), and
     the rest of its arguments."""
-    records = ctx.batch or ([ctx.record] if ctx.record is not None else [])
+    records = ctx.pending.overlay(
+        ctx.batch or ([ctx.record] if ctx.record is not None else [])
+    )
     spec = step.run
     assert spec is not None
     spec = run_as_given(wf, spec, ctx)
@@ -760,7 +770,9 @@ def _run_segment(
             raise _out_of_time(lead, budget, step_executions)
     inputs: dict[str, Any] = {}
     try:
-        records = ctx.batch or ([ctx.record] if ctx.record is not None else [])
+        records = ctx.pending.overlay(
+            ctx.batch or ([ctx.record] if ctx.record is not None else [])
+        )
         job_steps: list[jobs_mod.JobStep] = []
         for n, step in enumerate(live):
             assert step.run is not None
@@ -962,6 +974,10 @@ def _run(
     job_id: str | None,
     only_step: str | None = None,
 ) -> list[dict[str, Any]]:
+    if APPLY_STEP not in plugins:  # always offered, whatever else is
+        from civex.workflows.builtins import BUILTINS
+
+        plugins = {**plugins, APPLY_STEP: BUILTINS[APPLY_STEP]}
     _validate_contracts(wf, plugins)
     initial_outputs = _with_input_defaults(wf, initial_outputs)
     virtual_ids = {*(initial_outputs or {}), "__record__"}

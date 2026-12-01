@@ -275,7 +275,7 @@ def test_a_uses_step_runs_in_its_folder_with_params_and_shares_the_job(run_wf) -
         ],
         {"c/step.yaml": STEP},
     )
-    assert [o["status"] for o in out] == ["success"] * 3
+    assert [o["status"] for o in out] == ["success"] * 4  # with the Apply
     log = out[1]["outputs"]["log"]
     assert log[0] == 'params={"threshold": 0.7, "mode": "fast"}'
     assert log[1] == "cwd=c"

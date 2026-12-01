@@ -222,7 +222,7 @@ class JobRunner:
         asked is invalid) is marked failed with the reason, `fatal` (even under
         `continue-on-error`), and the steps after it are dropped, unapplied."""
         from civex.workflows.step_contract import (
-            apply_changes,
+            hold_changes,
             failure_of,
             parse_response,
             read_step_out,
@@ -270,7 +270,7 @@ class JobRunner:
                     step.id,
                     list(step.spec.get("outputs") or []),
                 )
-                apply_changes(self._ctx, changes, out, self._records)
+                hold_changes(self._ctx, changes, out, self._records, step.id)
             except Exception as e:  # noqa: BLE001 - whatever was wrong with the change
                 r["status"] = "failed"
                 r["error"] = f"what the step changed was refused: {e}"

@@ -93,11 +93,11 @@ def test_a_step_says_what_it_printed_while_it_runs(world, needs) -> None:
         watched,
         **needs,
     )
-    assert [s["status"] for s in out] == ["success", "success"]
+    assert [s["status"] for s in out] == ["success"] * 3  # with the Apply
     assert ["first"] in watched.told  # before it printed the rest
     served = "socket:yes" in out[0]["outputs"]["log"]
     assert served == bool(needs)
-    assert [s["state"] for s in watched.snapshot()] == ["done", "done"]
+    assert [s["state"] for s in watched.snapshot()] == ["done"] * 3
     assert watched.snapshot()[0]["seconds"] >= 1.0
 
 
@@ -108,6 +108,7 @@ def test_a_failed_step_and_the_ones_after_it(world) -> None:
     assert [(s["id"], s["state"]) for s in watched.snapshot()] == [
         ("bad", "failed"),
         ("next", "waiting"),
+        ("apply", "waiting"),
     ]
 
 

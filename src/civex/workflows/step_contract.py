@@ -1154,7 +1154,7 @@ def execute_step(
     work = new_run_dir()
     try:
         changes, _ = preview_step(ctx, runner, spec, records, work=work, **kw)
-        apply_changes(ctx, changes, work / "out", records)
+        hold_changes(ctx, changes, work / "out", records, str(kw.get("step") or ""))
         return changes
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -1212,7 +1212,16 @@ def execute_items(
             n, root, gen, fut, ready = window.popleft()
             outcome: StepChanges | Exception
             try:
-                outcome = _finish_item(ctx, runner, gen, fut, ready, root, records)
+                outcome = _finish_item(
+                    ctx,
+                    runner,
+                    gen,
+                    fut,
+                    ready,
+                    root,
+                    records,
+                    str(kw.get("step") or ""),
+                )
             except (StepExecutionError, StepContractError) as e:
                 outcome = e
             finally:
@@ -1233,6 +1242,7 @@ def _finish_item(
     ready: Any,
     root: Path,
     records: list[Any],
+    step: str = "",
 ) -> StepChanges:
     """Take an item's process answer back into its staging generator (any
     further requests of a `group_by` step run here, one by one) and apply what
@@ -1247,7 +1257,7 @@ def _finish_item(
             fut.result,
         )
     changes, _ = ready
-    apply_changes(ctx, changes, root / "out", records)
+    hold_changes(ctx, changes, root / "out", records, step)
     return changes  # type: ignore[no-any-return]
 
 
@@ -1295,17 +1305,33 @@ def summarize_updates(
     )
 
 
-def apply_changes(
-    ctx: Any, changes: StepChanges, out_dir: Path, records: list[Any]
-) -> None:
+@dataclass
+class Proposal:
+    """What a step would change, ready for the workflow's Apply step
+    (`workflows.pending`): files already stored, so `set` and the created
+    records' fields hold their file references. Nothing is written by making one."""
+
+    step: str
+    set: dict[str, dict[str, Any]]
+    create: list[dict[str, Any]]
+    delete: list[str]
+    anchor: dict[str, str | None]  # given record id -> its collection
+    updates: dict[str, Any] | None = None
+
+
+def propose_changes(
+    ctx: Any, changes: StepChanges, out_dir: Path, records: list[Any], step: str = ""
+) -> Proposal:
+    """`changes` checked as the step that made them and made ready to apply:
+    what it would delete is allowed, its files are regular files under its out
+    folder and are stored now (the folder goes when the step ends). The records
+    themselves are not touched: `apply_proposal` does that."""
     changes.updates = summarize_updates(changes, records)
-    by_id = {str(r.id): r for r in records}
     if changes.delete and not _may_delete(ctx):
         raise StepContractError(
             "the step deleted records, but the workflow's `needs.capabilities` "
             "doesn't allow it: add 'delete' (or 'delete_record')"
         )
-    going = set(changes.delete)
     patches: dict[str, dict[str, Any]] = {
         rid: dict(f) for rid, f in changes.set.items()
     }
@@ -1319,35 +1345,86 @@ def apply_changes(
         name = f.get("filename") or path.name
         ref = ctx.store_path(path, name)
         patches.setdefault(f["record"], {})[f["field"]] = ref.to_dict()
-    for rid, fields in patches.items():
-        if rid in going or rid.startswith("@"):  # going, or not made yet
+    creates = []
+    for c in changes.create:
+        c = dict(c)
+        if c.get("ref") is not None:
+            c["fields"] = {
+                **(c.get("fields") or {}),
+                **patches.pop("@" + str(c["ref"]), {}),
+            }
+        creates.append(c)
+    return Proposal(
+        step=step,
+        set=patches,
+        create=creates,
+        delete=list(changes.delete),
+        anchor={str(r.id): getattr(r, "dataset_name", None) for r in records},
+        updates=changes.updates,
+    )
+
+
+def apply_proposal(ctx: Any, proposal: Proposal) -> None:
+    """Write what `proposal` holds through the run's context (validation,
+    history, triggers): fields, then new records, then deletes. A refusal
+    names the step that proposed the change."""
+    try:
+        _apply_proposal(ctx, proposal)
+    except Exception as e:
+        if not proposal.step:
+            raise
+        raise StepContractError(
+            f"what step '{proposal.step}' changed was refused: {e}"
+        ) from e
+
+
+def _apply_proposal(ctx: Any, proposal: Proposal) -> None:
+    going = set(proposal.delete)
+    for rid, fields in proposal.set.items():
+        if rid in going:  # no use setting what is about to go
             continue
         ctx.patch_record(rid, fields)
     made: dict[str, str] = {}  # `@ref` -> the id of the record created
-    for c in changes.create:
+    for c in proposal.create:
         dataset = c.get("collection")
         parent = c.get("parent")
         if parent and parent.startswith("@"):
             parent = made[parent]
         if dataset is None:
-            anchor = (
-                (by_id.get(parent) or ctx.get_record(parent))
-                if parent
-                else next(iter(by_id.values()), None)
-            )
-            dataset = (anchor.dataset_name if anchor else None) or (
-                ctx.dataset.name if ctx.dataset else None
-            )
+            if parent in proposal.anchor:
+                dataset = proposal.anchor[parent]
+            elif parent:
+                found = ctx.get_record(parent)
+                dataset = found.dataset_name if found else None
+            else:
+                dataset = next(iter(proposal.anchor.values()), None)
+            dataset = dataset or (ctx.dataset.name if ctx.dataset else None)
         if dataset is None:
             raise StepContractError("'create' needs a 'collection' here")
-        fields = dict(c.get("fields", {}))
-        if c.get("ref") is not None:
-            fields.update(patches.get("@" + str(c["ref"]), {}))
-        rec = ctx.create_record(dataset, c["schema"], fields, parent)
+        rec = ctx.create_record(dataset, c["schema"], c.get("fields", {}), parent)
         if c.get("ref") is not None:
             made["@" + str(c["ref"])] = str(rec.id)
-    for rid in changes.delete:
+    for rid in proposal.delete:
         ctx.delete_record(rid)
+
+
+def hold_changes(
+    ctx: Any, changes: StepChanges, out_dir: Path, records: list[Any], step: str = ""
+) -> None:
+    """A step's changes, checked and kept for the run's Apply step (applied at
+    once where there is no run to hold them)."""
+    pending = getattr(ctx, "pending", None)
+    if pending is None:
+        apply_changes(ctx, changes, out_dir, records)
+    else:
+        pending.add(propose_changes(ctx, changes, out_dir, records, step))
+
+
+def apply_changes(
+    ctx: Any, changes: StepChanges, out_dir: Path, records: list[Any]
+) -> None:
+    """`propose_changes` and `apply_proposal` at once (a step outside a run)."""
+    apply_proposal(ctx, propose_changes(ctx, changes, out_dir, records))
 
 
 def _may_delete(ctx: Any) -> bool:

@@ -220,7 +220,7 @@ def test_the_step_goes_through_the_executor_with_the_workflow_files(
         workflow_name="w",
     )
     out = executor.run(wf, wf_ctx, {})
-    assert [o["status"] for o in out] == ["success", "success"]
+    assert [o["status"] for o in out] == ["success"] * 3  # with the Apply
     assert out[0]["outputs"]["log"] == ["workflow from the helper"]
     assert out[1]["outputs"]["log"] == ["step from the helper"]
 
