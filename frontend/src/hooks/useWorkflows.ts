@@ -14,6 +14,7 @@ import {
   type FolderChoice,
   type RunPick,
   type RunQuery,
+  type TrialLive,
   type WorkflowJob,
 } from '../api/workflows'
 import { useToast } from '../components/ui/ToastProvider'
@@ -412,6 +413,7 @@ export function useStepTrial(onHost: boolean) {
       inputs,
       values = {},
       madeUp,
+      onLive,
     }: {
       /** The values it is started with, by name. */
       values?: Record<string, unknown>
@@ -427,31 +429,65 @@ export function useStepTrial(onHost: boolean) {
       step?: string
       /** The record to run it on; none: the one changed last. */
       recordIds?: string[]
-    }) =>
-      onHost
-        ? workflowsApi.tryOnHost(
-            content,
-            recordIds,
-            1,
-            scripts,
-            undefined,
-            undefined,
-            step,
-            madeUp,
-            inputs,
-            values,
-          )
-        : workflowsApi.tryMany(
-            content,
-            recordIds,
-            files,
-            1,
-            scripts,
-            step,
-            madeUp,
-            values,
-          ),
+      /** Told how far it has got, step by step, while it runs. */
+      onLive?: (live: TrialLive) => void
+    }) => {
+      if (onHost)
+        return workflowsApi.tryOnHost(
+          content,
+          recordIds,
+          1,
+          scripts,
+          undefined,
+          undefined,
+          step,
+          madeUp,
+          inputs,
+          values,
+          onLive ? (live) => live && onLive(live) : undefined,
+        )
+      const watch = onLive ? watchWord() : undefined
+      let over = false
+      if (onLive && watch)
+        void (async () => {
+          while (!over) {
+            await new Promise((r) => setTimeout(r, LIVE_POLL_MS))
+            if (over) break
+            try {
+              const live = await workflowsApi.watchTry(watch)
+              if (!over && live.steps.length > 0) onLive(live)
+            } catch {
+              // Following it is a convenience; the answer still comes.
+            }
+          }
+        })()
+      return workflowsApi
+        .tryMany(
+          content,
+          recordIds,
+          files,
+          1,
+          scripts,
+          step,
+          madeUp,
+          values,
+          watch,
+        )
+        .finally(() => {
+          over = true
+        })
+    },
   })
+}
+
+/** How often a test run here is asked how far it has got. */
+const LIVE_POLL_MS = 750
+
+/** A short random word naming one test, so the page can follow it. */
+function watchWord(): string {
+  return (
+    Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
+  ).replace(/[^a-z0-9]/g, '')
 }
 
 /** How many records of a kind there are now (those matching `where`, a filter

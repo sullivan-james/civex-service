@@ -34,7 +34,7 @@ import { SampleBar, useSample } from '../Sample'
 import { useWorkflowFiles } from '../WorkflowFiles'
 import { failedPlace } from '../../../utils/editorLanguages'
 import { RunThisStep, failedLine } from '../editor/RunThisStep'
-import { TestOutcome, TestPane } from './TestPane'
+import { LiveLog, TestOutcome, TestPane } from './TestPane'
 import { Link } from 'react-router'
 import { StartCard } from './StartCard'
 import { NetworkField } from '../editor/NetworkField'
@@ -569,6 +569,7 @@ export function WorkflowBuilder({
           labelOf={test.labelOf}
           onRun={() => runTest()}
         />
+        <LiveLog step={openStep?.id} index={at ?? undefined} />
         <TestOutcome
           content={content ?? ''}
           scripts={scripts ?? {}}
