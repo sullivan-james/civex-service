@@ -14,6 +14,15 @@ fixes that change neither. A change to the wire protocol itself also bumps
 
 ## Unreleased
 
+- A step writes to the folder its request names (`context.out`), so a request
+  split into groups keeps each group's outputs apart.
+
+- `Record.context` and `Record.lookup`: the fields of records above the record
+  and the files its `lookup:` fetched, for a step that declares them.
+
+- `civex_plugin_sdk.step`: `@step` and `handle` for a workflow program step
+  (the step contract: a JSON request on stdin, one JSON answer on stdout).
+
 ## v0.3.0 (2026-11-18)
 
 - `PROTOCOL_VERSION` is 3: `RunRequest.run_dir` names the run's folder,

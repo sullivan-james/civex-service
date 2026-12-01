@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -101,6 +103,23 @@ class WorkflowContext:
     # ends): files a plugin asks for, and values too large to send inline, are
     # kept here for every step of the run.
     run_dir: Path | None = None
+    # Every record of a batch run (`batch: true` workflows), the anchor
+    # `record` first; None for a run of one record.
+    batch: list[RecordDTO] | None = None
+    # Who runs the steps that are programs (`workflows.step_contract`); None:
+    # the project's `step_runner`, else a `LocalStepRunner`.
+    step_runner: Any = None
+    # Where this run is: "server" for a host. A run on a server never falls back
+    # to running program steps on the machine it happens to be in.
+    place: str = "device"
+    # A trial's scope (`AppContext.validation_scope`), and whether the run has
+    # written anything yet (a record, a file): with nothing written, a step that
+    # waits on something outside lets the transaction go meanwhile.
+    trial_scope: Any = None
+    wrote: bool = False
+    # Step scripts being tried that are not saved yet (`{path under _civex:
+    # text}`), which win over the files and the library.
+    script_overrides: dict[str, str] = field(default_factory=dict)
     _affected_at: dict[str, int] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -111,7 +130,19 @@ class WorkflowContext:
                 self.record, data=without_file_locations(self.record.data)
             )
 
+    @contextmanager
+    def idle_connection(self) -> Iterator[None]:
+        """Around a step's wait on something outside civex (a host's step
+        runner): in a trial that has written nothing, no transaction is open
+        during it; otherwise nothing changes."""
+        if self.trial_scope is None or self.wrote:
+            yield
+            return
+        with self.trial_scope.paused():
+            yield
+
     def _note_affected(self, dto: RecordDTO, action: str) -> None:
+        self.wrote = True
         # Only the record's id and schema, never its name: a name is worked out
         # from the record when someone looks (`RecordService.labels`), so a
         # rename or a change of name template shows in old runs too, instead of
@@ -146,11 +177,13 @@ class WorkflowContext:
         return self._app_ctx.file_svc.retrieve(sha256)
 
     def store_file(self, data: bytes, filename: str) -> FileRef:
+        self.wrote = True
         return self._app_ctx.file_svc.store_bytes(
             data, filename, str(self.get_context_dataset().id)
         )
 
     def store_path(self, path: Path, filename: str) -> FileRef:
+        self.wrote = True
         """Store the file at `path` (read in chunks, never whole) in the run's
         collection, named `filename`."""
         return self._app_ctx.file_svc.store(
@@ -160,6 +193,7 @@ class WorkflowContext:
     def store_folder(
         self, folder: str, pattern: str = "*", subfolders: bool = False
     ) -> dict[str, Any]:
+        self.wrote = True
         """Store the files of a folder on this computer in the run's collection,
         the host reading them from disk itself (nothing is uploaded). A file
         whose content is already stored is not copied again. Says how far it
@@ -197,6 +231,30 @@ class WorkflowContext:
             new += stored
         self.progress(len(paths), len(paths), "")
         return {"files": refs, "stored": new, "already_stored": len(refs) - new}
+
+    def step_script(self, path: str) -> str | None:
+        """The text of a `run.script` step's file, for a runner with no project
+        folder: a script being tried, else (on a machine) the file under
+        `_civex/steps` here, else the one published to the project's library
+        with this workflow (its pinned version); None when there is
+        none (a local runner then finds the file itself, or says it is missing)."""
+        if path in self.script_overrides:
+            return self.script_overrides[path]
+        from civex.domain.features import workflows_in_library
+
+        # A host with no project folder never reads one (its `_civex` is a
+        # scratch place, shared by nothing it should run); the version the
+        # workflow was saved with is the one it runs.
+        if not workflows_in_library(self._app_ctx.project.features):
+            base = self._app_ctx.config.civex_dir.resolve()
+            local = (base / path).resolve()
+            if local.is_relative_to(base / "steps") and local.is_file():
+                try:
+                    return local.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
+                    return None
+        found = self._app_ctx.library_svc.script_text(path, self.workflow_name)
+        return found[0] if found else None
 
     def copy_file(self, sha256: str, dest: Path) -> None:
         """Write a stored file's bytes to `dest`, a chunk at a time."""
@@ -289,6 +347,10 @@ class WorkflowContext:
 
     def get_record(self, record_id: str) -> RecordDTO:
         return self._app_ctx.record_svc.get(record_id)
+
+    def get_records(self, record_ids: list[str]) -> list[RecordDTO]:
+        """These live records, in a fixed number of queries."""
+        return self._app_ctx.record_svc.get_many(record_ids)
 
     def find_records(
         self,

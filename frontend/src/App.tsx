@@ -6,6 +6,7 @@ import { useDateFormat } from './hooks/useDateFormat'
 import { RouteErrorBoundary } from './components/RouteErrorBoundary'
 import { LoadingState } from './components/ui/States'
 import { Gated, GatedFollowsRemote } from './components/FeatureGate'
+import { useHasFeature } from './hooks/useFeatures'
 import { SETTINGS_SECTION_FEATURES } from './utils/features'
 
 const CollectionsPage = lazy(() => import('./pages/CollectionsPage'))
@@ -24,6 +25,8 @@ const WorkflowsPage = lazy(() => import('./pages/WorkflowsPage'))
 const WorkflowEditorPage = lazy(() => import('./pages/WorkflowEditorPage'))
 const WorkflowPage = lazy(() => import('./pages/WorkflowPage'))
 const JobsPage = lazy(() => import('./pages/JobsPage'))
+const HostedRunsPage = lazy(() => import('./pages/HostedRunsPage'))
+const HostedRunDetailPage = lazy(() => import('./pages/HostedRunDetailPage'))
 const HealthPage = lazy(() => import('./pages/HealthPage'))
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'))
 /** The old Recently Deleted address: history showing what is deleted. */
@@ -78,6 +81,19 @@ const AdvancedSection = lazy(
 )
 const LegalPage = lazy(() => import('./pages/LegalPage'))
 
+/** Runs made on this machine have the full list; where the host makes them,
+ * the list is the host's (each run links to its page there). */
+function RunsRoute({ detail }: { detail?: boolean }) {
+  const has = useHasFeature()
+  if (has('hosted_runs') && !has('local_workflows'))
+    return detail ? <HostedRunDetailPage /> : <HostedRunsPage />
+  return (
+    <Gated feature="local_workflows">
+      {detail ? <JobDetailPage /> : <JobsPage />}
+    </Gated>
+  )
+}
+
 export default function App() {
   // Every date on screen is written in the chosen pattern; reading it here
   // re-renders the whole app when it changes (nothing below is memoised).
@@ -118,7 +134,7 @@ export default function App() {
             <Route
               path="/workflows"
               element={
-                <Gated feature="local_workflows">
+                <Gated feature="workflows">
                   <WorkflowsPage />
                 </Gated>
               }
@@ -126,7 +142,7 @@ export default function App() {
             <Route
               path="/workflows/new"
               element={
-                <Gated feature="local_workflows">
+                <Gated feature="workflows">
                   <WorkflowEditorPage isNew />
                 </Gated>
               }
@@ -134,7 +150,7 @@ export default function App() {
             <Route
               path="/workflows/:stem"
               element={
-                <Gated feature="local_workflows">
+                <Gated feature="workflows">
                   <WorkflowPage />
                 </Gated>
               }
@@ -142,27 +158,13 @@ export default function App() {
             <Route
               path="/workflows/:stem/edit"
               element={
-                <Gated feature="local_workflows">
+                <Gated feature="workflows">
                   <WorkflowEditorPage />
                 </Gated>
               }
             />
-            <Route
-              path="/runs"
-              element={
-                <Gated feature="local_workflows">
-                  <JobsPage />
-                </Gated>
-              }
-            />
-            <Route
-              path="/runs/:id"
-              element={
-                <Gated feature="local_workflows">
-                  <JobDetailPage />
-                </Gated>
-              }
-            />
+            <Route path="/runs" element={<RunsRoute />} />
+            <Route path="/runs/:id" element={<RunsRoute detail />} />
             <Route path="/analytics" element={<AnalyticsPage />} />
             <Route path="/health" element={<HealthPage />} />
             <Route path="/activity" element={<ActivityPage />} />

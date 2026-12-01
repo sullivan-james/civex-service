@@ -10,6 +10,7 @@ from sqlalchemy.exc import OperationalError
 from civex.config import load_config
 from civex.context import AppContext, build_context
 from civex.domain import features as features_
+from civex.domain.permissions import EDIT_WORKFLOWS
 from civex.domain.exceptions import (
     ConfigError,
     DatabaseUnavailableError,
@@ -152,6 +153,21 @@ def requires(feature: str):  # noqa: ANN201 - a FastAPI dependency marker
     return Depends(check)
 
 
+def requires_any(*wanted: str):  # noqa: ANN201 - a FastAPI dependency marker
+    """Like `requires`, for a route that does its work in more than one way:
+    501 only when the host offers none of `wanted`."""
+
+    def check(request: Request) -> None:
+        try:
+            project = current_project(request)
+        except ConfigError:
+            return
+        if all(features_.lacks(project.features, w) for w in wanted):
+            raise FeatureUnavailableError(wanted[0])
+
+    return Depends(check)
+
+
 def get_ctx(request: Request) -> Generator[AppContext, None, None]:
     project = current_project(request)
     ctx = _build_context_with_recovery(project)
@@ -225,6 +241,21 @@ def allows(action: str):  # noqa: ANN201 - a FastAPI dependency marker
 
     def check(request: Request) -> None:
         current_project(request).permissions.require(action)
+
+    return Depends(check)
+
+
+def edits_workflows():  # noqa: ANN201 - a FastAPI dependency marker
+    """On a route that writes a workflow or a step script, or tries one: where
+    they are kept in the project's library (`features.WORKFLOW_LIBRARY`), 403
+    unless the caller holds `EDIT_WORKFLOWS`: it runs code with the host's access,
+    so it is not folded into changing the project's structure. On a machine
+    (`LOCAL_WORKFLOWS`) the person at it may, as ever."""
+
+    def check(request: Request) -> None:
+        project = current_project(request)
+        if features_.workflows_in_library(project.features):
+            project.permissions.require(EDIT_WORKFLOWS)
 
     return Depends(check)
 

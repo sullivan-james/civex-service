@@ -5,14 +5,15 @@ DTOs (domain/dtos.py) stay as plain dataclasses throughout the service layer.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
+from civex.workflows.hosted_runs import HostRun
 from civex.domain.table_import import ColumnChoice, ImportSpec
 from civex.domain.dtos import (
     POINTS_DEFAULT_LIMIT,
@@ -2091,6 +2092,44 @@ class WorkflowStepResponse(BaseModel):
     config: dict
     inputs: dict[str, str]  # input_name -> "step_id.output_name"
     condition: str | None = None
+    run: dict | None = Field(
+        default=None,
+        description="For a step that is a program: its `run:` block (script or "
+        "image, cmd, params, outputs, files, setup, cache).",
+    )
+
+
+class WorkflowTemplateResponse(BaseModel):
+    id: str
+    title: str
+    description: str
+    workflow: str = Field(
+        description="The workflow YAML; SCHEMA and FIELD are for the author to fill in."
+    )
+    script: str | None = Field(
+        description="The step script it uses, saved as steps/<id>.py."
+    )
+
+
+class WorkflowTestCaseResultResponse(BaseModel):
+    name: str
+    ok: bool
+    problems: list[str]
+
+
+class WorkflowTestsResponse(BaseModel):
+    content: str = Field(
+        description="The saved test cases (YAML); empty when there are none."
+    )
+
+
+class WorkflowTestsRequest(BaseModel):
+    content: str
+
+
+class WorkflowTypesResponse(BaseModel):
+    language: str
+    source: str
 
 
 class WorkflowDetailResponse(BaseModel):
@@ -2104,19 +2143,61 @@ class WorkflowDetailResponse(BaseModel):
     content: str  # raw YAML
     step_list: list[WorkflowStepResponse] = []
     triggers: dict[str, WorkflowTriggerResponse] | None = None
+    place: str = Field(default="device", description="Where it runs: device or server.")
+    batch: bool = False
+    needs: dict | None = None
     enabled: bool = Field(
         True,
         description="Whether its triggers start runs. Off, it runs only when "
         "someone starts or tries it.",
     )
+    version: int | None = Field(
+        None, description="On a host: the library version this is."
+    )
 
 
 class WorkflowSaveRequest(BaseModel):
     content: str  # raw YAML
+    base_version: int | None = Field(
+        None,
+        description="On a host (workflows in the library): the version this "
+        "edit started from. Refused (409) when a newer one has been saved.",
+    )
 
 
 class WorkflowEnabledRequest(BaseModel):
     enabled: bool = Field(description="On: its triggers start runs. Off: they don't.")
+    base_version: int | None = Field(
+        None, description="As for a save: refused (409) when it is not the newest."
+    )
+
+
+class WorkflowScriptResponse(BaseModel):
+    path: str = Field(description="Under _civex, as a step's `script:` names it.")
+    content: str | None = Field(
+        description="The file's text; null when there is no such file yet."
+    )
+    version: int | None = Field(
+        None, description="On a host: the library version this is (0: none yet)."
+    )
+
+
+class WorkflowScriptSave(BaseModel):
+    content: str
+    base_version: int | None = Field(
+        None, description="As for a save: refused (409) when it is not the newest."
+    )
+
+
+def _checked_scripts(given: dict[str, str]) -> dict[str, str]:
+    """Step scripts sent with a trial: the paths and sizes a publish allows."""
+    from civex.domain.library import SCRIPT, content_problem, name_problem
+
+    for path, text in given.items():
+        problem = name_problem(SCRIPT, path) or content_problem(SCRIPT, path, text)
+        if problem:
+            raise ValueError(problem)
+    return given
 
 
 class WorkflowTrialRequest(BaseModel):
@@ -2124,6 +2205,17 @@ class WorkflowTrialRequest(BaseModel):
         description="The workflow's YAML: what is on screen, saved or not."
     )
     record_id: str = Field(description="The record to try it on (an id or prefix).")
+    scripts: dict[str, str] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="Step scripts being edited and not saved yet ({path under "
+        "_civex: text}); the trial runs these in place of the saved ones.",
+    )
+
+    @field_validator("scripts")
+    @classmethod
+    def _scripts_ok(cls, v: dict[str, str]) -> dict[str, str]:
+        return _checked_scripts(v)
 
 
 class WorkflowTrialManyRequest(BaseModel):
@@ -2139,6 +2231,17 @@ class WorkflowTrialManyRequest(BaseModel):
     sample: int = Field(
         5, ge=1, le=10, description="How many records to take when none are named."
     )
+    scripts: dict[str, str] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="Step scripts being edited and not saved yet ({path under "
+        "_civex: text}); the trial runs these in place of the saved ones.",
+    )
+
+    @field_validator("scripts")
+    @classmethod
+    def _scripts_ok(cls, v: dict[str, str]) -> dict[str, str]:
+        return _checked_scripts(v)
 
 
 class TrialFieldChange(BaseModel):
@@ -2188,7 +2291,7 @@ class WorkflowTrialResponse(BaseModel):
 class WorkflowJobResponse(BaseModel):
     id: str
     workflow_name: str
-    record_id: str
+    record_id: str | None
     schema_name: str
     trigger: str
     status: str
@@ -2231,7 +2334,7 @@ class WorkflowJobResponse(BaseModel):
         return cls(
             id=str(dto.id),
             workflow_name=dto.workflow_name,
-            record_id=str(dto.record_id),
+            record_id=str(dto.record_id) if dto.record_id else None,
             schema_name=dto.schema_name,
             trigger=dto.trigger,
             status=dto.status,
@@ -2245,6 +2348,120 @@ class WorkflowJobResponse(BaseModel):
             finished_at=dto.finished_at,
             depth=dto.depth,
             trigger_detail=dto.trigger_detail,
+        )
+
+
+class WorkflowRunStepResponse(BaseModel):
+    step_id: str
+    plugin: str
+    status: str
+    duration_seconds: float
+
+
+class WorkflowRunResponse(BaseModel):
+    """One run of a workflow, as a host reads it (`GET /runs`): the stable,
+    small form of a job. `log` and `steps` are only in the single-run read."""
+
+    id: str
+    workflow: str
+    status: str = Field(description="pending, running, completed, failed or cancelled.")
+    trigger: str
+    record_id: str | None
+    batch_size: int = Field(
+        description="Records the run was started for (more than 1 for a batch run)."
+    )
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    duration_seconds: float | None = Field(
+        description="Null until the run has finished."
+    )
+    records_touched: int | None = Field(
+        description="Records it created, updated or deleted. Null until finished."
+    )
+    steps_run: int = 0
+    error: str | None = None
+    steps: list[WorkflowRunStepResponse] | None = None
+    log: str | None = None
+    url: str | None = Field(
+        default=None,
+        description="Where the host that made the run shows it; null for a run "
+        "made here.",
+    )
+    step: str | None = Field(
+        default=None, description="The step a running run is on, when known."
+    )
+    done: int | None = Field(
+        default=None, description="Records done so far, when the host knows."
+    )
+    total: int | None = Field(
+        default=None, description="Records to do in all, when the host knows."
+    )
+    steps_done: int | None = None
+    steps_total: int | None = None
+
+    @classmethod
+    def from_host(
+        cls, run: HostRun, log: list[str] | None = None
+    ) -> WorkflowRunResponse:
+        now = datetime.now(UTC)
+        created = run.created_at or run.started_at or now
+        duration = (
+            (run.finished_at - run.started_at).total_seconds()
+            if run.finished_at and run.started_at
+            else None
+        )
+        return cls(
+            id=run.id,
+            workflow=run.workflow,
+            status=run.status,
+            trigger=run.trigger,
+            record_id=None,
+            batch_size=run.record_count,
+            created_at=created,
+            started_at=run.started_at,
+            finished_at=run.finished_at,
+            duration_seconds=duration,
+            records_touched=None,
+            error=run.error,
+            log="\n".join(log) if log is not None else None,
+            url=run.url,
+            step=run.step,
+            done=run.done,
+            total=run.total,
+            steps_done=run.steps_done,
+            steps_total=run.steps_total,
+        )
+
+    @classmethod
+    def from_dto(cls, dto: WorkflowJobDTO, detail: bool = False) -> WorkflowRunResponse:
+        steps = dto.step_executions or []
+        return cls(
+            id=str(dto.id),
+            workflow=dto.workflow_name,
+            status=dto.status,
+            trigger=dto.trigger,
+            record_id=str(dto.record_id) if dto.record_id else None,
+            batch_size=dto.batch_size,
+            created_at=dto.created_at,
+            started_at=dto.started_at,
+            finished_at=dto.finished_at,
+            duration_seconds=dto.duration_seconds,
+            records_touched=dto.records_touched,
+            steps_run=sum(1 for x in steps if x.get("status") != "skipped"),
+            error=dto.error,
+            steps=[
+                WorkflowRunStepResponse(
+                    step_id=x["step_id"],
+                    plugin=x["plugin"],
+                    status=x["status"],
+                    duration_seconds=x.get("duration_seconds") or 0.0,
+                )
+                for x in steps
+            ]
+            if detail
+            else None,
+            log=dto.log if detail else None,
         )
 
 
@@ -2317,13 +2534,32 @@ class RunManyRequest(BaseModel):
     )
 
 
+class HostedRunResponse(BaseModel):
+    """A run the host started in place of running it here (202)."""
+
+    id: str
+    workflow: str
+    status: str = Field(description="pending, running, completed, failed or cancelled.")
+    url: str | None = Field(
+        default=None, description="Where to see the run, when the host has a page."
+    )
+    record_count: int = 0
+
+
 class RunManyResponse(BaseModel):
     started: list[WorkflowJobResponse] = Field(
-        description="The runs that were queued, in the order asked."
+        default_factory=list,
+        description="The runs that were queued, in the order asked.",
+    )
+    hosted: HostedRunResponse | None = Field(
+        default=None,
+        description="Set instead of `started` when the host makes the runs "
+        "itself: one run for all the records.",
     )
     skipped: list[SkippedJob] = Field(
+        default_factory=list,
         description="Records the workflow was not run on, each with why: not "
-        "found, or not the schema the workflow is for."
+        "found, or not the schema the workflow is for.",
     )
 
 
@@ -2674,6 +2910,11 @@ class RevertFieldResponse(BaseModel):
 
 
 class RestoreAllRequest(BaseModel):
+    plan_key: str | None = Field(
+        default=None,
+        description="The `key` of the plan made for this same filter: what it "
+        "found is reused if history has not moved since, else it is found again.",
+    )
     filter: dict[str, Any] | None = Field(
         default=None,
         description="The history filter tree whose matches are restored (the one "
@@ -2700,6 +2941,12 @@ class RestoreAllPlanResponse(BaseModel):
     blocked: int = Field(
         description="Matched, but under something deleted that is not in the set "
         "(for a field, also one whose name has since been taken)."
+    )
+    key: str | None = Field(
+        default=None,
+        description="Send this as `plan_key` to restore with what was found here "
+        "instead of searching again (used only while history has not moved, "
+        "and for a short while).",
     )
 
     @classmethod

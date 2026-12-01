@@ -18,6 +18,7 @@ from civex.db.models import LibraryItem
 from civex.domain.exceptions import NotAllowedError, ValidationError
 from civex.domain.library import ABSENT, DIFFERENT, OLDER, PLUGIN, SAME, WORKFLOW
 from civex.plugins import registry
+from civex.workflows.definition import strip_enabled_text
 
 from civex.testing.peers import connect, device
 
@@ -307,7 +308,7 @@ def test_a_file_changed_here_is_never_overwritten_unless_asked(authority, pair):
     assert phone.workflow_svc.get("tidy-sites")[2] == mine
 
     phone.library_svc.install(WORKFLOW, "tidy-sites", replace=True)
-    assert phone.workflow_svc.get("tidy-sites")[2] == _BUILTIN_ONLY
+    assert strip_enabled_text(phone.workflow_svc.get("tidy-sites")[2]) == _BUILTIN_ONLY
 
 
 def test_every_version_is_kept_and_an_older_one_installs(authority, pair):
@@ -328,7 +329,7 @@ def test_every_version_is_kept_and_an_older_one_installs(authority, pair):
     [listed] = phone.library_svc.browse()
     assert (listed.version, listed.here, listed.local_version) == (2, OLDER, 1)
     phone.library_svc.install(WORKFLOW, "tidy-sites")  # the update: no replace needed
-    assert phone.workflow_svc.get("tidy-sites")[2] == newer_text
+    assert strip_enabled_text(phone.workflow_svc.get("tidy-sites")[2]) == newer_text
 
     # Republishing an old text is that old version, not a new one.
     laptop.workflow_svc.save("tidy-sites", _BUILTIN_ONLY)
@@ -480,3 +481,50 @@ def test_a_project_that_shares_with_nobody_has_no_library(project):
     assert not alone.library_svc.sharing()
     with pytest.raises(ValidationError, match="no library"):
         alone.library_svc.browse()
+
+
+_LOOKS_UP = """\
+name: looks-up
+triggers:
+  record_created: {schema: encounter}
+steps:
+  - id: s
+    run:
+      script: steps/s.py
+      context: {site: encounter.site}
+      lookup: {m: {from: classifiers, where: {site: "{context.site}"}, file: f}}
+"""
+
+
+def test_an_installed_workflow_is_off_and_still_compares_as_the_same(authority, pair):
+    laptop, phone = pair
+    _allow(authority, "laptop")
+    laptop.workflow_svc.save("tidy-sites", _BUILTIN_ONLY)
+    laptop.library_svc.publish(WORKFLOW, "tidy-sites")
+
+    phone.library_svc.install(WORKFLOW, "tidy-sites")
+
+    assert phone.workflow_svc.find_by_name("tidy-sites").enabled is False
+    [listed] = phone.library_svc.browse()
+    assert listed.here == SAME
+    # Turning it on is the person's choice here, and isn't a change to the text.
+    phone.workflow_svc.set_enabled("tidy-sites", True)
+    [listed] = phone.library_svc.browse()
+    assert listed.here == SAME
+
+
+def test_installing_checks_the_lookups_even_when_forced(authority, pair):
+    laptop, phone = pair
+    _allow(authority, "laptop", mode="all")  # its step script is code
+    script = laptop.config.civex_dir / "steps" / "s.py"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("pass\n")
+    laptop.dataset_svc.create("classifiers")
+    laptop.commit()
+    laptop.workflow_svc.save("looks-up", _LOOKS_UP)
+    laptop.library_svc.publish(WORKFLOW, "looks-up")
+    assert not any(d.name == "classifiers" for d in phone.dataset_svc.list_all())
+
+    with pytest.raises(ValidationError, match="no collection"):
+        phone.library_svc.install(WORKFLOW, "looks-up", force=True)
+    assert _project_files(phone, "workflows") == []

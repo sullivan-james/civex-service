@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
+
+import yaml
 
 from pydantic import ValidationError as PydanticValidationError
 from fastapi import (
@@ -19,19 +22,33 @@ from civex.domain.exceptions import (
     AllVolumesFull,
     FeatureUnavailableError,
     NotFoundError,
+    StaleVersionError,
     ValidationError,
     VolumeUnavailableError,
     WorkflowValidationError,
 )
 from civex.server.background import run_pending_jobs
-from civex.server.deps import get_ctx, reads_whole_project
+from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
+
+from civex.domain.features import HOSTED_RUNS, LOCAL_WORKFLOWS
+from civex.server.deps import (
+    edits_workflows,
+    get_ctx,
+    reads_whole_project,
+    requires,
+    requires_any,
+)
 from civex.server.models import (
     RunManyRequest,
+    HostedRunResponse,
     RunManyResponse,
     SkippedJob,
     WorkflowDetailResponse,
     WorkflowInputResponse,
     WorkflowJobResponse,
+    WorkflowScriptResponse,
+    WorkflowScriptSave,
     WorkflowResponse,
     WorkflowEnabledRequest,
     WorkflowSaveRequest,
@@ -41,8 +58,14 @@ from civex.server.models import (
     WorkflowTrialRequest,
     WorkflowTrialResponse,
     WorkflowStepResponse,
+    WorkflowTemplateResponse,
+    WorkflowTestCaseResultResponse,
+    WorkflowTestsRequest,
+    WorkflowTestsResponse,
+    WorkflowTypesResponse,
     WorkflowTriggerResponse,
 )
+from civex.workflows.hosted_runs import HostedRuns, RunRequest
 from civex.workflows.definition import WorkflowDef, run_inputs, trigger_summaries
 from civex.workflows.trial import try_workflow
 
@@ -57,6 +80,7 @@ def _step_list(wf: WorkflowDef) -> list[WorkflowStepResponse]:
             config=s.config,
             inputs=s.inputs,
             condition=s.if_,
+            run=s.run.model_dump(exclude_none=True) if s.run else None,
         )
         for s in wf.steps
     ]
@@ -86,8 +110,15 @@ def _inputs(wf: WorkflowDef) -> dict[str, WorkflowInputResponse] | None:
     } or None
 
 
-def _detail(stem: str, filename: str, wf: WorkflowDef, content: str):
+def _detail(
+    stem: str,
+    filename: str,
+    wf: WorkflowDef,
+    content: str,
+    version: int | None = None,
+):
     return WorkflowDetailResponse(
+        version=version,
         name=wf.name,
         description=wf.description,
         steps=len(wf.steps),
@@ -99,10 +130,15 @@ def _detail(stem: str, filename: str, wf: WorkflowDef, content: str):
         content=content,
         step_list=_step_list(wf),
         triggers=_triggers(wf),
+        place=wf.runs_on,
+        batch=wf.batch,
+        needs=wf.needs.model_dump(exclude_defaults=True) or None,
     )
 
 
-@router.get("", response_model=list[WorkflowResponse])
+@router.get(
+    "", response_model=list[WorkflowResponse], dependencies=[reads_whole_project()]
+)
 def list_workflows(ctx: AppContext = Depends(get_ctx)):
     return [
         WorkflowResponse(
@@ -120,7 +156,161 @@ def list_workflows(ctx: AppContext = Depends(get_ctx)):
     ]
 
 
-@router.get("/{stem}", response_model=WorkflowDetailResponse)
+@router.get("/templates", response_model=list[WorkflowTemplateResponse])
+def list_templates():
+    """Starting points: a workflow (and the step script it uses) to begin from."""
+    from civex.workflows.authoring import TEMPLATES
+
+    return [WorkflowTemplateResponse(**t.__dict__) for t in TEMPLATES]
+
+
+@router.get("/types/{schema}", response_model=WorkflowTypesResponse)
+def schema_types(
+    schema: str,
+    language: str = "python",
+    ctx: AppContext = Depends(get_ctx),
+):
+    """Source typing a record of `schema` (a TypedDict, or a TypeScript
+    interface), for the editor's completion while writing step code."""
+    from civex.workflows import authoring
+
+    try:
+        return WorkflowTypesResponse(
+            language=language,
+            source=authoring.schema_types(ctx, schema, language),
+        )
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+
+
+@router.get(
+    "/{stem}/tests",
+    response_model=WorkflowTestsResponse,
+    dependencies=[requires(LOCAL_WORKFLOWS)],
+)
+def get_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
+    from civex.workflows.authoring import tests_path
+
+    path = tests_path(ctx.config.civex_dir, Path(stem).name)
+    return WorkflowTestsResponse(
+        content=path.read_text(encoding="utf-8") if path.is_file() else ""
+    )
+
+
+@router.put(
+    "/{stem}/tests",
+    response_model=WorkflowTestsResponse,
+    dependencies=[requires(LOCAL_WORKFLOWS)],
+)
+def save_tests(
+    stem: str, body: WorkflowTestsRequest, ctx: AppContext = Depends(get_ctx)
+):
+    """Save a workflow's test cases (a YAML list of `{name, fields, expect}`);
+    refused when they don't parse."""
+    from civex.workflows.authoring import parse_cases, tests_path
+
+    try:
+        parse_cases(body.content)
+    except (ValidationError, yaml.YAMLError) as e:
+        raise HTTPException(422, detail=str(e))
+    path = tests_path(ctx.config.civex_dir, Path(stem).name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body.content, encoding="utf-8")
+    return WorkflowTestsResponse(content=body.content)
+
+
+@router.post(
+    "/{stem}/tests/run",
+    response_model=list[WorkflowTestCaseResultResponse],
+    dependencies=[requires(LOCAL_WORKFLOWS), reads_whole_project()],
+)
+def run_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
+    """Run the saved test cases on the saved workflow. Each makes a record,
+    tries the workflow on it and checks the result; nothing is kept."""
+    from civex.workflows.authoring import parse_cases, run_cases, tests_path
+
+    try:
+        _, wf, _ = ctx.workflow_svc.get(stem)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    path = tests_path(ctx.config.civex_dir, Path(stem).name)
+    if not path.is_file():
+        return []
+    try:
+        results = run_cases(ctx, wf, parse_cases(path.read_text(encoding="utf-8")))
+    finally:
+        ctx.rollback()
+    return [WorkflowTestCaseResultResponse(**r.to_dict()) for r in results]
+
+
+@router.get(
+    "/scripts/{path:path}",
+    response_model=WorkflowScriptResponse,
+    dependencies=[reads_whole_project()],
+)
+def get_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
+    """A step script (`run.script: steps/clean.py`) as the editor shows it."""
+    try:
+        return WorkflowScriptResponse(
+            path=path,
+            content=ctx.workflow_svc.read_script(path),
+            version=ctx.workflow_svc.script_version_of(path),
+        )
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+
+
+def _saving(ctx: AppContext):
+    """Run a save, answering 409 when another save won (a stale `base_version`,
+    or two saves taking the same version at once)."""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def guard():
+        try:
+            yield
+        except StaleVersionError as e:
+            ctx.rollback()
+            raise HTTPException(409, detail=str(e))
+        except IntegrityError:
+            ctx.rollback()
+            raise HTTPException(
+                409,
+                detail="Someone saved at the same moment. Reload it, then make "
+                "your change again.",
+            )
+
+    return guard()
+
+
+@router.put(
+    "/scripts/{path:path}",
+    response_model=WorkflowScriptResponse,
+    dependencies=[edits_workflows()],
+)
+def save_step_script(
+    path: str, body: WorkflowScriptSave, ctx: AppContext = Depends(get_ctx)
+):
+    try:
+        with _saving(ctx):
+            ctx.workflow_svc.write_script(path, body.content, body.base_version)
+            ctx.commit()  # (a library version on a host; nothing on a machine)
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+    return WorkflowScriptResponse(
+        path=path,
+        content=body.content,
+        version=ctx.workflow_svc.script_version_of(path),
+    )
+
+
+@router.get(
+    "/{stem}",
+    response_model=WorkflowDetailResponse,
+    dependencies=[reads_whole_project()],
+)
 def get_workflow(stem: str, ctx: AppContext = Depends(get_ctx)):
     try:
         path, wf, content = ctx.workflow_svc.get(stem)
@@ -128,23 +318,29 @@ def get_workflow(stem: str, ctx: AppContext = Depends(get_ctx)):
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
-    return _detail(path.stem, path.name, wf, content)
+    return _detail(path.stem, path.name, wf, content, ctx.workflow_svc.version_of(stem))
 
 
-@router.put("/{stem}", response_model=WorkflowDetailResponse)
+@router.put(
+    "/{stem}", response_model=WorkflowDetailResponse, dependencies=[edits_workflows()]
+)
 def save_workflow(
     stem: str, body: WorkflowSaveRequest, ctx: AppContext = Depends(get_ctx)
 ):
     try:
-        path, wf = ctx.workflow_svc.save(stem, body.content)
+        with _saving(ctx):
+            path, wf = ctx.workflow_svc.save(stem, body.content, body.base_version)
+            ctx.commit()
     except WorkflowValidationError as e:
         raise HTTPException(422, detail=e.errors)
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
-    return _detail(stem, path.name, wf, body.content)
+    return _detail(stem, path.name, wf, body.content, ctx.workflow_svc.version_of(stem))
 
 
-@router.patch("/{stem}", response_model=WorkflowDetailResponse)
+@router.patch(
+    "/{stem}", response_model=WorkflowDetailResponse, dependencies=[edits_workflows()]
+)
 def set_workflow_enabled(
     stem: str, body: WorkflowEnabledRequest, ctx: AppContext = Depends(get_ctx)
 ):
@@ -152,17 +348,21 @@ def set_workflow_enabled(
     someone starts or tries it). Only the file's `enabled:` line changes. 422
     when the workflow no longer passes its checks."""
     try:
-        path, wf, content = ctx.workflow_svc.set_enabled(stem, body.enabled)
+        with _saving(ctx):
+            path, wf, content = ctx.workflow_svc.set_enabled(
+                stem, body.enabled, body.base_version
+            )
+            ctx.commit()
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     except WorkflowValidationError as e:
         raise HTTPException(422, detail=e.errors)
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
-    return _detail(stem, path.name, wf, content)
+    return _detail(stem, path.name, wf, content, ctx.workflow_svc.version_of(stem))
 
 
-@router.delete("/{stem}", status_code=204)
+@router.delete("/{stem}", status_code=204, dependencies=[edits_workflows()])
 def delete_workflow(stem: str, force: bool = False, ctx: AppContext = Depends(get_ctx)):
     # ValidationError (e.g. workflow still has active jobs, force=False)
     # isn't caught here -- see the matching comment on store.remove_volume:
@@ -171,6 +371,7 @@ def delete_workflow(stem: str, force: bool = False, ctx: AppContext = Depends(ge
         ctx.workflow_svc.delete(stem, force=force)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
+    ctx.commit()
 
 
 def _folder_choices(raw: Any, wf_def: WorkflowDef, ctx: AppContext) -> dict[str, Any]:
@@ -193,6 +394,18 @@ def _folder_choices(raw: Any, wf_def: WorkflowDef, ctx: AppContext) -> dict[str,
             "subfolders": bool(spec.get("subfolders")),
         }
     return chosen
+
+
+def _scripts(given: dict[str, str]) -> dict[str, str]:
+    """The step scripts a trial was sent (unsaved text), checked as a publish
+    would: a path under _civex and a bounded text."""
+    from civex.domain.library import SCRIPT, content_problem, name_problem
+
+    for path, text in given.items():
+        problem = name_problem(SCRIPT, path) or content_problem(SCRIPT, path, text)
+        if problem:
+            raise HTTPException(422, detail=problem)
+    return given
 
 
 async def _form_inputs(
@@ -238,7 +451,7 @@ async def _form_inputs(
 @router.post(
     "/try",
     response_model=WorkflowTrialResponse,
-    dependencies=[reads_whole_project()],
+    dependencies=[reads_whole_project(), edits_workflows()],
 )
 async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get_ctx)):
     """Try a workflow (saved or not: the YAML is sent) on one record without
@@ -252,16 +465,20 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
     that fails is not an error but `ok: false` with `error`."""
     content_type = request.headers.get("content-type", "")
     form = None
-    if "multipart/form-data" in content_type:
-        form = await request.form()
-        content = str(form.get("content", ""))
-        record_id = str(form.get("record_id", ""))
-    else:
-        try:
-            body = WorkflowTrialRequest.model_validate(await request.json())
-        except (json.JSONDecodeError, PydanticValidationError) as e:
-            raise HTTPException(422, detail=f"Invalid request: {e}")
-        content, record_id = body.content, body.record_id
+    try:
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            raw = {
+                "content": str(form.get("content", "")),
+                "record_id": str(form.get("record_id", "")),
+                "scripts": json.loads(str(form.get("scripts") or "{}")),
+            }
+        else:
+            raw = await request.json()
+        body = WorkflowTrialRequest.model_validate(raw)
+    except (json.JSONDecodeError, PydanticValidationError) as e:
+        raise HTTPException(422, detail=f"Invalid request: {e}")
+    content, record_id, body_scripts = body.content, body.record_id, body.scripts
     if not record_id:
         raise HTTPException(422, detail="Choose a record to try it on.")
     try:
@@ -272,7 +489,10 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
         await _form_inputs(form, wf_def, record_id, ctx) if form is not None else None
     )
     try:
-        result = try_workflow(ctx, wf_def, record_id, input_data)
+        # Off the event loop: a trial can run for minutes on a host.
+        result = await run_in_threadpool(
+            try_workflow, ctx, wf_def, record_id, input_data, _scripts(body_scripts)
+        )
     finally:
         # Nothing of a trial stays, not even the files it was given.
         ctx.rollback()
@@ -282,7 +502,7 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
 @router.post(
     "/try-many",
     response_model=WorkflowTrialManyResponse,
-    dependencies=[reads_whole_project()],
+    dependencies=[reads_whole_project(), edits_workflows()],
 )
 async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(get_ctx)):
     """Try a workflow on several records at once, keeping nothing: each is
@@ -295,21 +515,19 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
     record it can't run on is answered with `problem`, not an error."""
     content_type = request.headers.get("content-type", "")
     form = None
-    if "multipart/form-data" in content_type:
-        form = await request.form()
-        raw = {
-            "content": str(form.get("content", "")),
-            "record_ids": [str(v) for v in form.getlist("record_ids") if v],
-            "sample": int(str(form.get("sample") or 5)),
-        }
-    else:
-        try:
-            raw = await request.json()
-        except json.JSONDecodeError as e:
-            raise HTTPException(422, detail=f"Invalid request: {e}")
     try:
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            raw = {
+                "content": str(form.get("content", "")),
+                "record_ids": [str(v) for v in form.getlist("record_ids") if v],
+                "sample": int(str(form.get("sample") or 5)),
+                "scripts": json.loads(str(form.get("scripts") or "{}")),
+            }
+        else:
+            raw = await request.json()
         body = WorkflowTrialManyRequest.model_validate(raw)
-    except PydanticValidationError as e:
+    except (json.JSONDecodeError, ValueError, PydanticValidationError) as e:
         raise HTTPException(422, detail=f"Invalid request: {e}")
     try:
         wf_def = ctx.workflow_svc.check(body.content)
@@ -343,7 +561,14 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                 )
                 continue
             try:
-                result = try_workflow(ctx, wf_def, str(record.id), input_data)
+                result = await run_in_threadpool(
+                    try_workflow,
+                    ctx,
+                    wf_def,
+                    str(record.id),
+                    input_data,
+                    _scripts(body.scripts),
+                )
             except (ValidationError, NotFoundError) as e:
                 trials.append(
                     TrialOnRecord(
@@ -365,11 +590,46 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
     return WorkflowTrialManyResponse(trials=trials, sampled=sampled)
 
 
+def _hosted(ctx: AppContext) -> HostedRuns | None:
+    """The host's way of making runs, when it makes them in place of this
+    machine (`workflows.hosted_runs`)."""
+    project = ctx.project
+    if HOSTED_RUNS in project.features and project.hosted_runs is not None:
+        return project.hosted_runs
+    if LOCAL_WORKFLOWS not in project.features:
+        raise FeatureUnavailableError(LOCAL_WORKFLOWS)
+    return None
+
+
+def _hand_over(
+    hosted: HostedRuns,
+    ctx: AppContext,
+    name: str,
+    record_ids: list[str],
+    inputs: dict[str, Any],
+) -> HostedRunResponse:
+    run = hosted.submit(
+        RunRequest(
+            workflow=name,
+            record_ids=tuple(record_ids),
+            inputs=inputs,
+            actor=ctx.project.actor,
+        )
+    )
+    return HostedRunResponse(
+        id=run.id,
+        workflow=run.workflow,
+        status=run.status,
+        url=run.url,
+        record_count=run.record_count or len(record_ids),
+    )
+
+
 @router.post(
     "/{name}/run-many",
     response_model=RunManyResponse,
     status_code=202,
-    dependencies=[reads_whole_project()],
+    dependencies=[requires_any(LOCAL_WORKFLOWS, HOSTED_RUNS), reads_whole_project()],
 )
 def run_workflow_on_many(
     name: str,
@@ -392,8 +652,10 @@ def run_workflow_on_many(
             detail=f"Workflow '{name}' needs files for each run, so it can't be "
             "run on several records at once.",
         )
+    hosted = _hosted(ctx)
     started = []
     skipped = []
+    valid: list[str] = []
     for raw in dict.fromkeys(body.record_ids):
         try:
             record = ctx.record_svc.get(raw)
@@ -409,7 +671,16 @@ def run_workflow_on_many(
                 )
             )
             continue
+        if hosted is not None:
+            valid.append(raw)
+            continue
         started.append(ctx.job_svc.enqueue_manual(name, record))
+    if hosted is not None:
+        if not valid:
+            return RunManyResponse(skipped=skipped)
+        return RunManyResponse(
+            hosted=_hand_over(hosted, ctx, name, valid, {}), skipped=skipped
+        )
     ctx.commit()
     if started:
         background_tasks.add_task(run_pending_jobs, context_factory(ctx.project))
@@ -420,9 +691,9 @@ def run_workflow_on_many(
 
 @router.post(
     "/{name}/run",
-    response_model=WorkflowJobResponse,
+    response_model=WorkflowJobResponse | HostedRunResponse,
     status_code=202,
-    dependencies=[reads_whole_project()],
+    dependencies=[requires_any(LOCAL_WORKFLOWS, HOSTED_RUNS), reads_whole_project()],
 )
 async def run_workflow(
     name: str,
@@ -433,6 +704,7 @@ async def run_workflow(
     wf_def = ctx.workflow_svc.find_by_name(name)
     if wf_def is None:
         raise HTTPException(404, detail=f"Workflow '{name}' not found")
+    hosted = _hosted(ctx)
 
     # Accept both JSON (simple run) and multipart/form-data (batch run with files).
     content_type = request.headers.get("content-type", "")
@@ -444,16 +716,27 @@ async def run_workflow(
     ):
         form = await request.form()
         record_id = str(form.get("record_id", ""))
-        input_data = await _form_inputs(form, wf_def, record_id, ctx)
+        if hosted is not None:
+            if any(isinstance(v, UploadFile) for v in form.values()):
+                raise ValidationError(
+                    "This host can't take files with a run; run it without them."
+                )
+            input_data = {k: str(v) for k, v in form.items() if k != "record_id"}
+        else:
+            input_data = await _form_inputs(form, wf_def, record_id, ctx)
     else:
         try:
             body = await request.json()
         except json.JSONDecodeError as e:
             raise HTTPException(422, detail=f"Invalid JSON body: {e}")
         record_id = body.get("record_id", "")
-        folders = _folder_choices(body.get("folders"), wf_def, ctx)
-        if folders:
-            input_data = {"__input__": folders}
+        if hosted is not None:
+            given = body.get("inputs")
+            input_data = given if isinstance(given, dict) else {}
+        else:
+            folders = _folder_choices(body.get("folders"), wf_def, ctx)
+            if folders:
+                input_data = {"__input__": folders}
 
     if not record_id:
         raise HTTPException(422, detail="record_id is required")
@@ -470,6 +753,10 @@ async def run_workflow(
             f"got {record.schema_name}",
         )
 
+    if hosted is not None:
+        return await run_in_threadpool(
+            _hand_over, hosted, ctx, name, [str(record_id)], input_data or {}
+        )
     job = ctx.job_svc.enqueue_manual(name, record, input_data=input_data)
     ctx.commit()
     background_tasks.add_task(run_pending_jobs, context_factory(ctx.project))

@@ -345,7 +345,7 @@ class AppContext:
                 nested.commit()
 
     @contextmanager
-    def validation_scope(self) -> Iterator[None]:
+    def validation_scope(self) -> Iterator[ValidationScope]:
         """Run code inside a SQL SAVEPOINT that is always rolled back on exit,
         even on success -- for validating a real service call's side effects
         (existence checks, dtype/restriction rules) without persisting them.
@@ -354,11 +354,38 @@ class AppContext:
         caller (currently AiService's act-tool proposal builders) may reach
         into _session; everywhere else, go through a service.
         """
-        nested = self._session.begin_nested()
+        scope = ValidationScope(self._session)
+        try:
+            yield scope
+        finally:
+            scope.rollback()
+
+
+class ValidationScope:
+    """The SAVEPOINT of `AppContext.validation_scope`. `paused()` lets work that
+    waits on something outside (a remote step) run with no transaction open:
+    only for a scope in which nothing has been written yet (the caller says
+    so), since what a rollback discards could not be seen afterwards."""
+
+    def __init__(self, session: Any) -> None:
+        self._session = session
+        self._nested = session.begin_nested()
+
+    def rollback(self) -> None:
+        if self._nested.is_active:
+            self._nested.rollback()
+
+    @contextmanager
+    def paused(self) -> Iterator[None]:
+        """Roll back and give the connection back (no row locks held, no
+        connection checked out) for the length of the block, then open a new
+        savepoint, so what follows is rolled back as the rest is."""
+        self.rollback()
+        self._session.rollback()
         try:
             yield
         finally:
-            nested.rollback()
+            self._nested = self._session.begin_nested()
 
 
 def _frame_query(
@@ -397,6 +424,24 @@ def local_context() -> AppContext:
     from civex.config import load_config
 
     return build_local_context(load_config())
+
+
+def _lookup_checker(dataset_svc: Any, may: Permissions) -> Callable[[str], str | None]:
+    """Why a workflow can't look files up in a collection: it is missing, or the
+    person saving the workflow may not read it (a run uses their permissions)."""
+    from civex.domain import permissions as perms
+    from civex.domain.exceptions import NotFoundError
+
+    def check(name: str) -> str | None:
+        try:
+            dataset = dataset_svc.get(name)
+        except NotFoundError:
+            return f"there is no collection '{name}' (or you can't read it)"
+        if not may.can(perms.READ, dataset.id):
+            return f"there is no collection '{name}' (or you can't read it)"
+        return None
+
+    return check
 
 
 def context_factory(project: Project) -> ContextFactory:
@@ -612,6 +657,7 @@ def build_context(
         audit_repo,
         permissions=may,
     )
+    job_svc._records = lambda query, limit: record_svc.query_records(query, limit=limit)
     schema_svc.use_chart_check(record_svc.check_chart)
     note_svc = NoteService(
         LocalNoteRepository(session),
@@ -700,10 +746,23 @@ def build_context(
     analytics_svc = AnalyticsService(
         record_repo, job_repo, audit_repo, ai_usage_svc, schema_svc, dataset_svc
     )
-    workflow_svc = WorkflowService(
+    from civex.domain.features import workflows_in_library
+
+    # A host with no project folder keeps workflows in the library, never in
+    # `_civex/` (`domain/features.WORKFLOW_LIBRARY`).
+    in_library = workflows_in_library(project.features)
+    if in_library:
+        from civex.services.library_workflow_service import LibraryWorkflowService
+
+        workflow_cls: type[WorkflowService] = LibraryWorkflowService
+    else:
+        workflow_cls = WorkflowService
+    workflow_svc = workflow_cls(
         config.civex_dir,
         plugins_provider=_plugins_provider(config.civex_dir),
         active_job_counter=job_svc.count_active_for_workflow,
+        lookup_checker=_lookup_checker(dataset_svc, may),
+        require_step_image=project.require_step_image,
     )
     plugin_svc = PluginService(
         config.civex_dir, workflows_provider=workflow_svc.list_defs
@@ -894,6 +953,9 @@ def build_context(
         transport=lambda: _sync().transport(),
         author=lambda: project.actor,
     )
+
+    if in_library:
+        workflow_svc.library = library_svc  # type: ignore[attr-defined]
 
     ctx: AppContext = AppContext(
         schema_svc=schema_svc,

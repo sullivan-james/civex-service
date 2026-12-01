@@ -4,6 +4,7 @@ import json
 import logging
 import uuid
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from civex.config import ConfigStore
@@ -12,7 +13,7 @@ from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.filters import FilterNode
 from civex.domain.run_filters import parse_run_filter
 from civex.repositories.protocols import WorkflowJobRepository
-from civex.workflows.definition import WorkflowDef, load_workflow
+from civex.workflows.definition import MAX_RUN_RECORDS, WorkflowDef, load_workflow
 from civex.workflows.progress import RUNS
 
 log = logging.getLogger(__name__)
@@ -68,6 +69,8 @@ class WorkflowJobService:
         # Where the kill switch is kept (config.toml locally), asked fresh each
         # time so a Stop in another process is seen at once.
         self._config_store = config_store
+        # Reads the records a schedule is about: (query, limit) -> records.
+        self._records: Callable[[Any, int], list[RecordDTO]] | None = None
         self._loaded: tuple[tuple, list[WorkflowDef]] | None = None
 
     def _load_workflows(self) -> list[WorkflowDef]:
@@ -246,17 +249,69 @@ class WorkflowJobService:
             jobs.append(job)
         return jobs
 
+    def trigger_for_batch(
+        self,
+        records: list[RecordDTO],
+        event: str,
+        depth: int = 0,
+        place: str = "device",
+        cause: dict | None = None,
+    ) -> list[WorkflowDef]:
+        """Enqueue the runs for many records that changed together (a push,
+        an import, a bulk edit): a `batch: true` workflow gets one run holding
+        every matching record (`trigger_detail["record_ids"]`, the first as its
+        anchor), any other one run per record, as `trigger_for_record`. Returns
+        the workflows that were started."""
+        if self.is_paused() or depth >= MAX_JOB_DEPTH or not records:
+            return []
+        started: dict[str, WorkflowDef] = {}
+        by_schema: dict[str, list[RecordDTO]] = {}
+        for r in records:
+            by_schema.setdefault(r.schema_name, []).append(r)
+        for schema_name, group in by_schema.items():
+            for wf in self.triggered_by(schema_name, event, place=place):
+                started[wf.name] = wf
+                if wf.batch:
+                    for i in range(0, len(group), MAX_RUN_RECORDS):
+                        part = group[i : i + MAX_RUN_RECORDS]
+                        self._repo.enqueue(
+                            wf.name,
+                            part[0].id,
+                            event,
+                            depth=depth,
+                            trigger_detail={
+                                "record_ids": [str(r.id) for r in part],
+                                "caused_by": cause,
+                            },
+                        )
+                else:
+                    for r in group:
+                        self._repo.enqueue(
+                            wf.name,
+                            r.id,
+                            event,
+                            depth=depth,
+                            trigger_detail={"caused_by": cause},
+                        )
+        return list(started.values())
+
     def triggered_by(
-        self, schema_name: str, event: str, changed_fields: set[str] | None = None
+        self,
+        schema_name: str,
+        event: str,
+        changed_fields: set[str] | None = None,
+        place: str = "device",
     ) -> list[WorkflowDef]:
         """The enabled workflows `event` on a record of `schema_name` starts,
         with `changed_fields` (for `record_updated`) held to a trigger's
         `fields:` list. The one matching rule: `trigger_for_record` enqueues a
         run for each, and a plan (a bulk edit's) counts them without enqueuing.
+        Only workflows that run in `place` (`runs_on`: "device" here, "server"
+        for a host that runs those) are matched.
         Pausing and the chain depth are the caller's to ask."""
         matched: list[WorkflowDef] = []
         for wf in self._load_workflows():
-            if wf.triggers is None or not wf.enabled:
+            if wf.triggers is None or not wf.enabled or wf.runs_on != place:
                 continue
             trigger_def = getattr(wf.triggers, event, None)
             if trigger_def is None or trigger_def.schema_name != schema_name:
@@ -275,6 +330,11 @@ class WorkflowJobService:
     ) -> WorkflowJobDTO:
         if self.is_paused():
             raise ValidationError(PAUSED_MESSAGE)
+        wf = self.find_workflow(workflow_name)
+        if wf is not None and wf.runs_on != "device":
+            raise ValidationError(
+                f"'{wf.name}' runs on a {wf.runs_on}, not on this device."
+            )
         return self._repo.enqueue(
             workflow_name,
             record.id,
@@ -282,13 +342,103 @@ class WorkflowJobService:
             input_data=input_data,
         )
 
-    def claim_pending(self) -> WorkflowJobDTO | None:
+    def enqueue_run(
+        self,
+        wf: WorkflowDef,
+        records: list[RecordDTO],
+        trigger: str = "manual",
+        *,
+        place: str = "device",
+        depth: int = 0,
+        input_data: dict | None = None,
+    ) -> WorkflowJobDTO:
+        """Queue one run of `wf` over `records` (one run holding them all when
+        there are several: the first is its anchor, the rest in
+        `trigger_detail["record_ids"]`). For a host that decides itself what to
+        run (an API call, a schedule's tick) rather than waiting for a record
+        trigger; the run executes later through `workflows.run.run_pending`.
+        Refused for a paused project, an empty selection, or a workflow that
+        runs in another place."""
+        if self.is_paused():
+            raise ValidationError(PAUSED_MESSAGE)
+        if not records:
+            raise ValidationError("A run needs at least one record.")
+        if wf.runs_on != place:
+            raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
+        if depth >= MAX_JOB_DEPTH:
+            raise ValidationError("Too many runs started by runs in a chain.")
+        if len(records) > MAX_RUN_RECORDS:
+            raise ValidationError(
+                f"A run holds at most {MAX_RUN_RECORDS} records; this has {len(records)}."
+            )
+        detail = (
+            {"record_ids": [str(r.id) for r in records]} if len(records) > 1 else None
+        )
+        return self._repo.enqueue(
+            wf.name,
+            records[0].id,
+            trigger,
+            depth=depth,
+            input_data=input_data,
+            trigger_detail=detail,
+        )
+
+    def enqueue_scheduled(
+        self, wf: WorkflowDef, place: str = "server"
+    ) -> list[WorkflowJobDTO]:
+        """Queue the run(s) a workflow's schedule asks for now (the host's tick
+        decides *when*, see `workflows.schedule`). With the schedule's `schema`
+        the run is about the records of that kind that match its `where`, at most
+        its `limit`: one run holding them all for a `batch` workflow, else one
+        each; nothing matching, nothing runs. Without `schema` there is one run
+        about no record. Paused automation queues nothing."""
+        from civex.domain.query import RecordQuery
+
+        schedule = wf.triggers.schedule if wf.triggers else None
+        if schedule is None:
+            raise ValidationError(f"'{wf.name}' has no schedule.")
+        if self.is_paused() or not wf.enabled:
+            return []
+        if wf.runs_on != place:
+            raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
+        if schedule.schema_name is None:
+            return [self._repo.enqueue(wf.name, None, "schedule")]
+        if self._records is None:
+            raise ValidationError("This service can't read records.")
+        records = self._records(
+            RecordQuery(schema=schedule.schema_name, filter_tree=schedule.where),
+            schedule.limit,
+        )
+        if not records:
+            return []
+        if wf.batch:
+            return [
+                self.enqueue_run(
+                    wf, records[i : i + MAX_RUN_RECORDS], "schedule", place=place
+                )
+                for i in range(0, len(records), MAX_RUN_RECORDS)
+            ]
+        return [self.enqueue_run(wf, [r], "schedule", place=place) for r in records]
+
+    def claim_pending(
+        self,
+        place: str = "device",
+        names: list[str] | None = None,
+        job_ids: list[uuid.UUID] | None = None,
+    ) -> WorkflowJobDTO | None:
         """The next waiting run, marked running; None when there is none or
         automation is paused. Every drain loop (server and terminal) takes its
-        work from here, so pausing stops them all at once."""
+        work from here, so pausing stops them all at once. With `job_ids`, only
+        those runs can be claimed (a host running exactly the run it queued)."""
         if self.is_paused():
             return None
-        return self._repo.claim_pending()
+        if names is not None:
+            return self._repo.claim_pending(only=names, job_ids=job_ids)
+        # The project's own workflows: never take a run of one that runs
+        # somewhere else (a server drain doesn't take device runs, nor the
+        # reverse).
+        elsewhere = [w.name for w in self._load_workflows() if w.runs_on != place]
+        return self._repo.claim_pending(skip=elsewhere, job_ids=job_ids)
 
     def mark_cancelled(
         self,

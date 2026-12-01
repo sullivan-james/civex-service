@@ -529,10 +529,14 @@ class RecordRepository(Protocol):
     def restore(self, id: uuid.UUID) -> RecordDTO: ...
     def purge(self, id: uuid.UUID) -> None: ...
     def subtree_levels(
-        self, root_ids: list[uuid.UUID], deleted: bool | None = None
+        self,
+        root_ids: list[uuid.UUID],
+        deleted: bool | None = None,
+        on_level: Callable[[int], None] | None = None,
     ) -> list[list[uuid.UUID]]:
         """Records under `root_ids` a level at a time (roots first), one query
-        per level. `deleted`: False = live only, True = deleted only."""
+        per level. `deleted`: False = live only, True = deleted only.
+        `on_level` hears how many records have been reached after each level."""
         ...
 
     def purgeable_deleted(
@@ -557,7 +561,10 @@ class RecordRepository(Protocol):
         ...
 
     def restore_rows(
-        self, ids: list[uuid.UUID], deleted_only: bool = False
+        self,
+        ids: list[uuid.UUID],
+        deleted_only: bool = False,
+        on_chunk: Callable[[int], None] | None = None,
     ) -> list[RestoreRow]:
         """The columns a restore is decided from (no values), chunked."""
         ...
@@ -570,7 +577,11 @@ class RecordRepository(Protocol):
         """When each of these records that exists was deleted (None if live)."""
         ...
 
-    def count_deleted_with(self, parent_ids: list[uuid.UUID]) -> int:
+    def count_deleted_with(
+        self,
+        parent_ids: list[uuid.UUID],
+        on_chunk: Callable[[int], None] | None = None,
+    ) -> int:
         """How many records sit directly under these and were deleted with
         them, counted without reading them."""
         ...
@@ -622,13 +633,18 @@ class WorkflowJobRepository(Protocol):
     def enqueue(
         self,
         workflow_name: str,
-        record_id: uuid.UUID,
+        record_id: uuid.UUID | None,
         trigger: str,
         input_data: dict | None = None,
         depth: int = 0,
         trigger_detail: dict | None = None,
     ) -> WorkflowJobDTO: ...
-    def claim_pending(self) -> WorkflowJobDTO | None: ...
+    def claim_pending(
+        self,
+        only: list[str] | None = None,
+        skip: list[str] | None = None,
+        job_ids: list[uuid.UUID] | None = None,
+    ) -> WorkflowJobDTO | None: ...
     def status_of(self, job_id: uuid.UUID) -> str | None: ...
     def cancel(self, job_id: uuid.UUID, reason: str) -> WorkflowJobDTO | None: ...
     def cancel_all_active(self, reason: str) -> int: ...
@@ -810,6 +826,8 @@ class AuditRepository(Protocol):
     def entities(
         self, f: AuditFilter, limit: int | None = None
     ) -> tuple[list[tuple[str, uuid.UUID]], bool]: ...
+    def history_head(self) -> int: ...
+    def scope(self) -> str: ...
     def log_changes(
         self,
         action: str,
@@ -1340,7 +1358,11 @@ class LibraryRepository(Protocol):
     def count(self) -> int: ...
     def provider_of(self, plugin_id: str) -> str | None: ...
     def pinned_by(self, plugin_id: str, version: int | None = None) -> list[str]: ...
-    def add(self, item: LibraryItemDTO) -> tuple[LibraryItemDTO, bool]: ...
+    def add(
+        self, item: LibraryItemDTO, latest: bool = False
+    ) -> tuple[LibraryItemDTO, bool]: ...
+    def prune(self, kind: str, name: str, keep: int, protected: set[int]) -> int: ...
+    def pinned_scripts(self, path: str) -> set[int]: ...
     def remove(self, kind: str, name: str, version: int | None = None) -> int: ...
 
 

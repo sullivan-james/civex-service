@@ -50,6 +50,8 @@ class WorkflowService:
         civex_dir: Path,
         plugins_provider: PluginsProvider,
         active_job_counter: ActiveJobCounter,
+        lookup_checker: Callable[[str], str | None] | None = None,
+        require_step_image: bool = False,
     ) -> None:
         """`plugins_provider` is called per validation rather than held as a
         snapshot: a plugin edited (or added) since this service was built has
@@ -64,6 +66,12 @@ class WorkflowService:
         self._dir = civex_dir / "workflows"
         self._plugins_provider = plugins_provider
         self._active_job_counter = active_job_counter
+        # Why a collection a step looks files up in can't be used by whoever is
+        # saving (it isn't there, or they may not read it); None when fine.
+        self._lookup_checker = lookup_checker
+        # The host runs script steps in a container image only (`Project.
+        # require_step_image`): a script step must name one.
+        self._require_step_image = require_step_image
 
     def list_defs(self) -> list[tuple[Path, WorkflowDef]]:
         """Every parseable workflow file as (path, parsed def). Files that
@@ -166,6 +174,76 @@ class WorkflowService:
             )
         return self.check(content)
 
+    def _script_file(self, path: str) -> Path:
+        from civex.domain.library import SCRIPT, SCRIPT_FOLDER, name_problem
+
+        problem = name_problem(SCRIPT, path)
+        if problem:
+            raise ValidationError(problem)
+        base = self._dir.parent.resolve()
+        target = (base / path).resolve()
+        if not target.is_relative_to(base / SCRIPT_FOLDER):
+            raise ValidationError(f"'{path}' isn't a place for a step script")
+        return target
+
+    def read_script(self, path: str) -> str | None:
+        """The text of a step script under `_civex/`, or None when there is none."""
+        target = self._script_file(path)
+        if not target.is_file():
+            return None
+        try:
+            return target.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            raise ValidationError(f"'{path}' is not a text file")
+
+    def write_script(
+        self, path: str, content: str, base_version: int | None = None
+    ) -> None:
+        """Save a step script (a file a workflow's `run.script` names)."""
+        from civex.domain.library import SCRIPT, content_problem
+
+        problem = content_problem(SCRIPT, path, content)
+        if problem:
+            raise ValidationError(problem)
+        target = self._script_file(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    def lookup_errors(self, wf: WorkflowDef) -> list[ContractError]:
+        """The lookups of `wf` in a collection that isn't there, or that the
+        person saving (or installing) may not read."""
+        errors: list[ContractError] = []
+        if self._lookup_checker is None:
+            return errors
+        for step in wf.steps:
+            for name, lk in (step.run.lookup if step.run else {}).items():
+                why = self._lookup_checker(lk.from_)
+                if why:
+                    errors.append(
+                        ContractError(
+                            step=step.id,
+                            message=f"Step '{step.id}' lookup '{name}': {why}",
+                        )
+                    )
+        return errors
+
+    def image_errors(self, wf: WorkflowDef) -> list[ContractError]:
+        """The script steps with no `image`, where the host needs one."""
+        if not self._require_step_image:
+            return []
+        return [
+            ContractError(
+                step=step.id,
+                message=(
+                    f"Step '{step.id}' runs a script but names no image: add "
+                    "`image:` to its `run:` block, pinned with a digest (for "
+                    "example `image: python:3.12-slim@sha256:<64 hex digits>`)"
+                ),
+            )
+            for step in wf.steps
+            if step.run is not None and step.run.script and not step.run.image
+        ]
+
     def check(self, content: str) -> WorkflowDef:
         """Everything `validate` checks but the file name: what a workflow that
         isn't saved yet must pass before it is tried."""
@@ -177,6 +255,8 @@ class WorkflowService:
             raise ValidationError(f"Invalid workflow YAML: {e}")
 
         errors = validate_workflow_contracts(wf, self._plugins_provider())
+        errors += self.lookup_errors(wf)
+        errors += self.image_errors(wf)
 
         try:
             topological_sort(wf.steps, virtual_ids={INPUT_STEP_ID})
@@ -193,14 +273,25 @@ class WorkflowService:
             )
         return wf
 
-    def save(self, stem: str, content: str) -> tuple[Path, WorkflowDef]:
+    def version_of(self, stem: str) -> int | None:
+        """The library version a workflow is (a host); None for a file."""
+        return None
+
+    def script_version_of(self, path: str) -> int | None:
+        return None
+
+    def save(
+        self, stem: str, content: str, base_version: int | None = None
+    ) -> tuple[Path, WorkflowDef]:
         wf = self.validate(stem, content)
         path = self._dir / f"{stem}.yaml"
         # Written for older steps: saved as the steps it now uses.
         path.write_text(upgrade_text(content)[0], encoding="utf-8")
         return path, wf
 
-    def set_enabled(self, stem: str, enabled: bool) -> tuple[Path, WorkflowDef, str]:
+    def set_enabled(
+        self, stem: str, enabled: bool, base_version: int | None = None
+    ) -> tuple[Path, WorkflowDef, str]:
         """Switch a workflow's triggers on or off, changing only its `enabled:`
         line (`definition.set_enabled_text`). Checked like any save, so a
         workflow that no longer matches its plugins can't be switched on."""

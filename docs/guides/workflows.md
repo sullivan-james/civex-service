@@ -72,6 +72,135 @@ Changes that arrive by [sync](sync.md) never trigger workflows. A chain of
 workflows triggering each other stops after 10 hops. See
 [Stopping automation](automation.md#stopping-automation).
 
+## Where it runs, schedules, batches and needs
+
+A workflow runs in exactly one place. `runs_on: device` (the default) is what
+workflows have always done; `runs_on: server` marks one for a host that runs
+workflows for the project. A device leaves a `server` workflow alone and refuses
+to run it by hand.
+
+```yaml
+runs_on: server
+batch: true            # one run per push/import holding every matching record
+triggers:
+  record_created: {schema: recording}
+  schedule: {cron: "0 2 * * *"}   # UTC; needs runs_on: server
+needs:
+  capabilities: [read, write_records]   # the most its plugins may ask for
+  network: none                          # or a list of hosts
+  secrets: [REPORT_TOKEN]                # server only; the host supplies them
+  resources: {cpu: 1, memory: 512m, timeout: 300}
+```
+
+`capabilities` and `resources.timeout` (the whole run's seconds) are enforced
+wherever civex runs the steps; `network`, `secrets`, `cpu` and `memory` are
+requests that only a host that confines runs can honour. civex never starts a
+schedule itself: a host asks `workflows.schedule.parse_cron(...).next_after(t)`.
+
+## Steps that are programs
+
+A step may be a program instead of a built-in plugin: `run:` in place of
+`plugin:`. It is called with a batch of records and answers with the changes it
+wants; civex applies them (validation, history and triggers as for any write).
+
+```yaml
+steps:
+  - id: tidy
+    run:
+      script: steps/tidy.py               # Python, under _civex/
+      image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+  - id: lowrate
+    run:
+      image: ghcr.io/example/sox@sha256:...   # an existing program
+      cmd: [sox, "{in.audio}", "{out.low}", rate, "{param.hz}"]
+      outputs: {low: wav}                 # saved to the record's `low` field
+      params: {hz: 16000}
+```
+
+A script may name the `image` it runs in, pinned by digest: the environment the
+script needs. Where steps run in containers (a host's runner, or this machine
+when docker is found) the script is run with that image's `python`, so the image
+must provide what it imports (`setup: [pip install civex-plugin-sdk]` adds the
+SDK). Without docker, a script runs under uv as it does with no image. A host
+that runs scripts only in containers may require the image: a script step
+without one is then refused when the workflow is saved or tried.
+
+In Python, `civex_plugin_sdk.step` hides the JSON:
+
+```python
+from civex_plugin_sdk.step import step
+
+@step
+def run(rec):
+    rec.name = rec.name.strip()
+```
+
+Any language can speak the contract: one JSON request on stdin (`records` with
+`fields` and `files` paths, `params`, `inputs`, `context`), one JSON answer on
+stdout (`set`, `create`, `files`, `log`); stderr is added to the log. See
+`civex.workflows.step_contract`. A host may run steps itself by giving the
+project a `step_runner`; civex's own runs them on this machine (a container
+step needs `docker`, and has no network unless `needs.network` lists hosts).
+A step names only the file fields it reads (`files: [audio]`) and writes files
+under `out/`. An image step may have `setup:` lines (`pip install librosa`) run
+once on top of the image and kept, named by `setup_hash()` (the lines and the
+base image), and `cache: {dirs: [/root/.cache/pip], key: [requirements.txt]}`
+for directories kept between runs, named by the key files' contents (never
+shared between projects). Installed workflows start off until you turn them on. `needs.resources.timeout` and a step's `timeout` are one budget for all of a step's records and groups. `needs.resources.scratch` (e.g. `5g`) caps the disk a
+run's staged and written files may use.
+A step often needs something from outside its own records. `context` pulls
+fields from records above them (Selection, in a Recording, in an Encounter),
+and `lookup` fetches a file from another collection by a value; `group_by`
+runs the step once per value so the file is loaded once:
+
+```yaml
+steps:
+  - id: classify
+    run:
+      script: steps/classify.py
+      context: {location: encounter.location}   # on every record: context.location
+      lookup:
+        model:
+          from: classifiers                      # another collection
+          where: {location: "{context.location}"}
+          file: model_file
+          missing: skip                          # or fail (the default)
+      group_by: context.location
+```
+
+A lookup must match exactly one record (two matches is an error, not a pick). Staged input files are at `in/<record id>/<field>/<name>`, a lookup's at `in/lookup/<name>/<key hash>/<name>`, and with `group_by` each group writes to its own `out/g<n>/`. Context is looked up for the whole batch, one query per level of the tree, and
+each distinct lookup is fetched once (the file is at `rec.lookup["model"]` in the
+Python SDK, and `lookup.model` in the request). A record with no match fails
+with "no classifiers record where location = X", or is left out with `missing:
+skip`. Saving refuses a lookup in a collection you can't read, and a run reads
+with the permissions of whoever runs it. A dry run (`preview_step`, the workflow
+page's preview) shows each record's resolved context and lookups.
+`workflows.step_contract.preview_step` runs a step and returns what it
+proposes without writing anything.
+
+## Trying, testing and starting points
+
+- `civex workflow run NAME --sample 20 --dry-run` tries the workflow on the 20
+  most recently changed records it is for and prints what it would change; with
+  no `--dry-run` it runs on them for real. `civex workflow try` does one record.
+- Saved test cases live in `_civex/workflow-tests/<name>.yaml`:
+
+  ```yaml
+  - name: trims the title
+    fields: {title: "  hello "}
+    expect: {title: hello}
+  ```
+
+  `civex workflow test` makes each record, runs the workflow on it, checks the
+  record against `expect` and keeps nothing. The workflow page has the same
+  Test cases panel.
+- `civex workflow templates` lists starting points (clean a field, compute a
+  field, validate, webhook, nightly summary, run sox on attached audio) and
+  `civex workflow templates clean-text --schema sample --field title` writes
+  one, with its step script, into the project.
+- `GET /workflows/types/{schema}` gives a TypedDict (or `?language=typescript`
+  interface) for a schema, for completion while writing step code.
+
 ## Manual runs and inputs
 
 ```yaml

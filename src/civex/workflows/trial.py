@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from civex.domain.dtos import ErrorEnvelope, RecordDTO
 from civex.domain.exceptions import NotFoundError, ValidationError
+from civex.domain.features import LOCAL_WORKFLOWS
 from civex.domain.file_refs import without_file_locations
 
 if TYPE_CHECKING:
@@ -96,6 +97,7 @@ def try_workflow(
     wf: WorkflowDef,
     record_id: str,
     input_data: dict[str, dict[str, Any]] | None = None,
+    scripts: dict[str, str] | None = None,
 ) -> TrialResult:
     """Run `wf` on the record `record_id` and undo it, reporting what it did.
 
@@ -127,13 +129,25 @@ def try_workflow(
     with capture_output() as log_buf:
         plugin_registry.discover_user_plugins(ctx.config.civex_dir / "plugins")
         plugins = plugin_registry.all_plugins()
-        with ctx.validation_scope():
+        with ctx.validation_scope() as scope:
             pending_before = _pending_ids(ctx)
             wf_ctx = WorkflowContext(
                 record=record,
                 dataset=dataset,
                 _app_ctx=ctx,
                 workflow_name=wf.name,
+                # A server workflow tried here runs its built-in steps; its
+                # program steps wait for a host's runner (see `runner_for`).
+                # (a host that runs nothing on its own machine never falls
+                # back to it, whatever `runs_on` says).
+                place=wf.runs_on
+                if LOCAL_WORKFLOWS in ctx.project.features
+                else "server",
+                script_overrides=dict(scripts or {}),
+                trial_scope=scope,
+                # Files the caller stored for the run's inputs are not yet
+                # committed anywhere: the transaction can't be let go of.
+                wrote=bool(input_data),
             )
             try:
                 steps = executor.run(

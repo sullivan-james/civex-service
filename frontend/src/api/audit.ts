@@ -1,5 +1,6 @@
 import type { SyncConflict } from './remote'
 import { api } from './client'
+import { progressHeaders } from './fileAccess'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { Blocker } from './restore'
 import type { RunFilterField } from './workflows'
@@ -181,21 +182,35 @@ export const auditApi = {
     ),
 
   /** What restoring every deleted thing the filter matches would do. */
-  restoreAllPlan: (query: AuditEventQuery) => {
+  restoreAllPlan: (query: AuditEventQuery, progressId?: string) => {
     const qs = new URLSearchParams()
     if (query.filter) qs.set('filter', JSON.stringify(query.filter))
     if (query.search) qs.set('q', query.search)
     if (query.batch) qs.set('batch', query.batch)
-    return api.get<RestoreAllPlan>(`/audit/restore-all?${qs}`)
+    return api.get<RestoreAllPlan>(
+      `/audit/restore-all?${qs}`,
+      progressHeaders(progressId),
+    )
   },
 
   /** Restore every deleted thing the filter matches, as one event in history. */
-  restoreAll: (query: AuditEventQuery) =>
-    api.post<RestoreAllResult>('/audit/restore-all', {
-      filter: query.filter ?? null,
-      q: query.search ?? null,
-      batch: query.batch ?? null,
-    }),
+  restoreAll: (
+    query: AuditEventQuery,
+    progressId?: string,
+    planKey?: string | null,
+  ) =>
+    api.post<RestoreAllResult>(
+      '/audit/restore-all',
+      {
+        filter: query.filter ?? null,
+        q: query.search ?? null,
+        batch: query.batch ?? null,
+        // The plan just shown: restoring reuses what it found, unless
+        // history has moved since.
+        plan_key: planKey ?? null,
+      },
+      progressHeaders(progressId),
+    ),
 
   /** What undoing the entry would do, without doing it. */
   revertPlan: (id: string) => api.get<RevertPlan>(`/audit/${id}/revert`),
@@ -243,6 +258,8 @@ export interface RestoreAllPlan {
   restores: number
   /** Matched, but under something deleted that is not in the set. */
   blocked: number
+  /** Send back on restoring, to reuse what this plan found. */
+  key?: string | null
 }
 
 export interface RestoreAllResult {

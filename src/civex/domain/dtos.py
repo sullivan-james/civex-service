@@ -1483,6 +1483,9 @@ class RestoreAllPlanDTO:
     restores: int  # records that would come back in all, with what went with them
     blocked: int  # matched, but something above is deleted and not in the set
     fields: int = 0  # deleted fields matched
+    # Ask to restore with this and what was found here is not searched for again
+    # (while history has not moved); None when it was too big to keep.
+    key: str | None = None
 
     @property
     def things(self) -> int:
@@ -1497,6 +1500,7 @@ class RestoreAllPlanDTO:
             "restores": self.restores,
             "blocked": self.blocked,
             "things": self.things,
+            "key": self.key,
         }
 
 
@@ -1788,7 +1792,7 @@ class StepExecution:
 class WorkflowJobDTO:
     id: uuid.UUID
     workflow_name: str
-    record_id: uuid.UUID
+    record_id: uuid.UUID | None  # None: a run that isn't about a record
     schema_name: str  # resolved via record_id -> schemas.name, not stored (CIVEX-171)
     trigger: str  # record_created | record_updated | manual
     status: str  # pending | running | completed | failed
@@ -1814,6 +1818,28 @@ class WorkflowJobDTO:
     # "caused_by": {job_id, workflow} | None}. None for a run started by hand,
     # or one that predates this field.
     trigger_detail: dict[str, Any] | None = None
+
+    @property
+    def duration_seconds(self) -> float | None:
+        """How long the run took, from its start to its end; None until it has
+        both."""
+        if self.started_at is None or self.finished_at is None:
+            return None
+        return max(0.0, (self.finished_at - self.started_at).total_seconds())
+
+    @property
+    def records_touched(self) -> int | None:
+        """How many records the run created, updated or deleted; None until it
+        has finished."""
+        if self.affected_records is None:
+            return None
+        return len(self.affected_records)
+
+    @property
+    def batch_size(self) -> int:
+        """How many records the run was started for: more than one only for a
+        batch run."""
+        return len((self.trigger_detail or {}).get("record_ids") or [None])
 
 
 @dataclass

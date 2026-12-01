@@ -51,9 +51,22 @@ const SETTINGS_SECTIONS = [
   'settings_members',
 ]
 
+/** Whether workflows are kept in the project's library (a host with no
+ * project folder) rather than in a folder on this machine: then there is
+ * nothing to publish, a save is already in the library. */
+export function workflowsInLibrary(features: FeatureSet): boolean {
+  return features.has('workflow_library') && !features.has('local_workflows')
+}
+
 /** One feature on a server: a settings section is off whenever the `settings`
  * umbrella is (`domain/features.py` `enabled`, the same rule). */
 export function featureOn(features: FeatureSet, feature: Feature): boolean {
+  // Workflows are there to read and edit in a folder or in the library.
+  if (feature === 'workflows')
+    return features.has('local_workflows') || features.has('workflow_library')
+  // Runs are listed from this machine, or from the host that makes them.
+  if (feature === 'runs')
+    return features.has('local_workflows') || features.has('hosted_runs')
   if (SETTINGS_SECTIONS.includes(feature) && !features.has('settings'))
     return false
   return features.has(feature)

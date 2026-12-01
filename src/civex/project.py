@@ -13,7 +13,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from civex.config import Config, ConfigStore, FileConfigStore
 from civex.domain.accounts import Account
@@ -66,6 +66,23 @@ class Project:
     # attribute and count pushes (who sent them, how much) without reading its
     # own responses. A failure in it is logged and never fails the push.
     push_accepted: Callable[[PushAccepted], None] | None = None
+    # Runs the steps of a workflow that are programs (`workflows.step_contract.
+    # StepRunner`): a host that runs them elsewhere or under limits supplies
+    # one; None runs them on this machine (`workflows.step_runner`).
+    step_runner: Any = None
+    # Starts and lists workflow runs for a host that makes them itself
+    # (`workflows.hosted_runs.HostedRuns`), used only where the host also offers
+    # `features.HOSTED_RUNS`; None: runs happen on this machine.
+    hosted_runs: Any = None
+    # Names this project's step caches (`workflows.step_runner.cache_key`), so
+    # a host sharing one cache store between projects keeps them apart: its
+    # project id. None: the project's folder.
+    cache_scope: str | None = None
+    # A host that runs steps in containers of its own sets this: a workflow
+    # whose `run.script` step names no `image` is then refused when saved or
+    # tried (`WorkflowService.check`), since the host has no environment to run
+    # the script in. False: a script runs under uv on this machine.
+    require_step_image: bool = False
 
     @classmethod
     def local(cls, config: Config) -> Project:

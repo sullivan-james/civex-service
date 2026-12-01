@@ -9,8 +9,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 from civex.domain.dtos import ErrorEnvelope, StepExecution
-from civex.domain.exceptions import JobCancelled, PluginContractError
-from civex.plugins.base import WorkflowContext
+from civex.domain.exceptions import (
+    JobCancelled,
+    PluginExecutionError,
+    PluginContractError,
+    PluginTimeoutError,
+)
+from civex.plugins.base import StepResult, WorkflowContext
 from civex.plugins.registry import PluginRegistration
 from civex.plugins.runtime import new_run_dir
 from civex.workflows.conditions import (
@@ -19,7 +24,7 @@ from civex.workflows.conditions import (
     evaluate_condition,
 )
 from civex.workflows.contract_validation import validate_workflow_contracts
-from civex.workflows.definition import StepDef, WorkflowDef
+from civex.workflows.definition import StepDef, WorkflowDef, size_bytes
 from civex.workflows.progress import RUNS
 
 log = logging.getLogger(__name__)
@@ -275,6 +280,100 @@ def run(
             ctx.run_dir = None
 
 
+#: How many records' resolved context/lookups a program step's output keeps.
+_RESOLVED_SHOWN = 50
+
+
+def runner_for(ctx: WorkflowContext) -> Any:
+    """Who runs the program steps of this run: what the context carries, else
+    the project's `step_runner`, else this machine's."""
+    runner = ctx.step_runner or getattr(ctx._app_ctx.project, "step_runner", None)
+    if runner is None and ctx.place == "server":
+        raise PluginExecutionError(
+            "This host supplied no step runner, so program steps can't run here "
+            "(to try the workflow on this device, change `runs_on` to device)."
+        )
+    if runner is None:
+        from civex.workflows.step_runner import LocalStepRunner
+
+        runner = LocalStepRunner(ctx._app_ctx.config.civex_dir)
+    return runner
+
+
+def _has_from_field(value: Any) -> bool:
+    if _is_from_field(value):
+        return True
+    if isinstance(value, dict):
+        return any(_has_from_field(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_from_field(v) for v in value)
+    return False
+
+
+def _run_program_step(
+    wf: WorkflowDef,
+    step: StepDef,
+    ctx: WorkflowContext,
+    inputs: dict[str, Any],
+    timeout: float,
+    step_outputs: dict[str, dict[str, Any]],
+) -> StepResult:
+    """A step that is a program (`StepDef.run`): through the `StepRunner`, over
+    the run's records (the whole batch of a batch run), its changes applied."""
+    from civex.workflows.step_contract import execute_step
+
+    records = ctx.batch or ([ctx.record] if ctx.record is not None else [])
+    spec = step.run
+    assert spec is not None
+    if ctx.batch and _has_from_field(spec.params):
+        # `{from_field: x}` is one record's field; a batch has many.
+        raise ValueError(
+            f"step '{step.id}': `from_field` in params needs one record, and this "
+            f"run holds {len(ctx.batch)}. Use `context:` or read the field in the step."
+        )
+    changes = execute_step(
+        ctx,
+        runner_for(ctx),
+        spec,
+        records,
+        workflow=wf.name,
+        step=step.id,
+        params=resolve_from_fields(spec.params, ctx),
+        inputs=inputs,
+        network=wf.needs.network,
+        resources=wf.needs.resources.model_dump(exclude_none=True),
+        timeout=timeout,
+        scratch_bytes=(
+            size_bytes(wf.needs.resources.scratch)
+            if wf.needs.resources.scratch
+            else None
+        ),
+    )
+    for line in changes.log:
+        log.info("  [%s] %s", step.id, line)
+    return StepResult(
+        outputs={
+            **changes.counts(),
+            "log": changes.log,
+            # What the records were given (context, lookups); a long batch
+            # shows its first records.
+            "resolved": dict(list(changes.resolved.items())[:_RESOLVED_SHOWN]),
+        },
+        logs=changes.log,
+    )
+
+
+def _out_of_time(
+    step: StepDef, budget: int, step_executions: list[dict[str, Any]]
+) -> PluginTimeoutError:
+    e = PluginTimeoutError(
+        f"The workflow used its {budget} s time budget before step '{step.id}'."
+    )
+    e.envelope = ErrorEnvelope.from_exception(e, step=step.id)  # type: ignore[attr-defined]
+    e.step_executions = step_executions  # type: ignore[attr-defined]
+    return e
+
+
 def _run(
     wf: WorkflowDef,
     ctx: WorkflowContext,
@@ -296,7 +395,7 @@ def _run(
     log.info(
         "▶ workflow '%s' | record %s | %d step(s)",
         wf.name,
-        str(ctx.record.id)[:8],  # type: ignore[union-attr]  # a run is of a record
+        str(ctx.record.id)[:8] if ctx.record else "-",
         len(order),
     )
     wf_start = time.perf_counter()
@@ -307,8 +406,8 @@ def _run(
             cancelled = JobCancelled(f"Stopped before step '{step.id}'.")
             cancelled.step_executions = step_executions  # type: ignore[attr-defined]
             raise cancelled
-        registration = plugins.get(step.plugin)
-        if registration is None:
+        registration = plugins.get(step.plugin) if step.run is None else None
+        if registration is None and step.run is None:
             raise ValueError(f"Unknown plugin '{step.plugin}'")
 
         if step.if_ is not None and not evaluate_condition(step.if_, step_outputs):
@@ -332,10 +431,36 @@ def _run(
             RUNS.step_started(job_id, wf.name, step.id, step.plugin)
         t = time.perf_counter()
         timeout = step.timeout if step.timeout is not None else default_timeout_seconds
+        budget = wf.needs.resources.timeout
+        if budget is not None:
+            # `needs.resources.timeout` is the whole run's wall-clock budget:
+            # no step gets more than what is left of it.
+            left = budget - (time.perf_counter() - wf_start)
+            if left <= 0:
+                raise _out_of_time(step, budget, step_executions)
+            timeout = min(timeout, left)
         inputs: dict[str, Any] = {}
         try:
-            config = registration.config_model(**resolve_from_fields(step.config, ctx))
             inputs = _resolve_inputs(step.inputs, step_outputs)
+            if step.run is not None:
+                result = _run_program_step(wf, step, ctx, inputs, timeout, step_outputs)
+                _assert_json_safe_outputs(step.id, step.plugin, result.outputs)
+                step_outputs[step.id] = result.outputs
+                log.info("  [%s] ✓ %.3fs", step.id, time.perf_counter() - t)
+                step_executions.append(
+                    StepExecution(
+                        step_id=step.id,
+                        plugin=step.plugin,
+                        status="success",
+                        inputs=_json_safe(inputs),
+                        outputs=_json_safe(result.outputs),
+                        duration_seconds=time.perf_counter() - t,
+                        depends_on=sorted(dependency_graph[step.id]),
+                    ).to_dict()
+                )
+                continue
+            assert registration is not None
+            config = registration.config_model(**resolve_from_fields(step.config, ctx))
             # Only the run itself says what a Files step reads: never another
             # step's output or a record's field.
             inputs.pop(RUN_CHOICE_INPUT, None)

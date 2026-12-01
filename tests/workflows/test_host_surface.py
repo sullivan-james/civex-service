@@ -1,0 +1,162 @@
+"""The host surface: definitions, trigger matching over the feed, schedules."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+
+from civex.config import FileConfigStore, load_config_at
+from civex.domain import permissions as p
+from civex.domain.permissions import Permissions
+from civex.project import Project
+from civex.workflows.host import (
+    feed_head,
+    list_definitions,
+    match_triggers,
+    next_fire,
+    run_pending,
+)
+
+_WF = """
+name: tag
+runs_on: server
+batch: true
+needs: {secrets: [T], capabilities: [read]}
+triggers:
+  record_created: {schema: doc}
+  schedule: {cron: "0 2 * * *", schema: doc, limit: 10}
+steps:
+  - id: s
+    run:
+      image: img:1
+      setup: [pip install x]
+"""
+
+
+def test_definitions_have_summary_and_a_stable_hash() -> None:
+    defs, problems = list_definitions(
+        {"tag": _WF, "bad": "name: [", "dev": "name: d\nsteps: []"}
+    )
+    assert set(problems) == {"bad"}
+    tag = next(d for d in defs if d.name == "tag")
+    assert tag.runs_on == "server" and tag.schedule == "0 2 * * *" and tag.batch
+    assert tag.needs["secrets"] == ["T"] and tag.steps[0]["image"] == "img:1"
+    assert tag.steps[0]["setup"] == ["pip install x"]
+    again, _ = list_definitions({"tag": _WF})
+    assert again[0].sha256 == tag.sha256
+    changed, _ = list_definitions({"tag": _WF + "# x\n"})
+    assert changed[0].sha256 != tag.sha256
+
+
+def test_next_fire() -> None:
+    t = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+    assert next_fire("0 2 * * *", t) == datetime(2026, 12, 1, 2, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture()
+def project(ctx, make_schema, make_collection):
+    make_schema("doc", fields=[("title", "string")])
+    make_collection("c")
+    return ctx, Project(
+        config=load_config_at(ctx.config.project_root),
+        config_store=FileConfigStore(ctx.config.project_root),
+        actor="bot",
+        permissions=Permissions.of(p.READ, p.WRITE_RECORDS),
+    )
+
+
+def test_match_triggers_reads_the_feed_range_in_bulk(project) -> None:
+    ctx, proj = project
+    defs, _ = list_definitions({"tag": _WF})
+    recs = [ctx.record_svc.add("c", "doc", {"title": str(i)}) for i in range(3)]
+    ctx.commit()
+    scan = match_triggers(proj, defs, after=0)
+    created = next(m for m in scan.matches if m.event == "record_created")
+    assert created.workflow == "tag"
+    assert sorted(created.record_ids) == sorted(str(r.id) for r in recs)
+    assert not scan.more and scan.through > 0
+    # Nothing after the end; a device workflow isn't matched for "server".
+    assert match_triggers(proj, defs, after=scan.through).matches == []
+    dev, _ = list_definitions(
+        {
+            "d": _WF.replace("runs_on: server", "runs_on: device")
+            .replace('  schedule: {cron: "0 2 * * *", schema: doc, limit: 10}\n', "")
+            .replace("needs: {secrets: [T], capabilities: [read]}\n", "")
+        }
+    )
+    assert match_triggers(proj, dev, after=0).matches == []
+    limited = match_triggers(proj, defs, after=0, max_entries=1)
+    assert limited.more
+
+
+def test_scheduled_runs_select_records_or_none(project) -> None:
+    ctx, proj = project
+    from civex.workflows.definition import parse_workflow
+
+    wf = parse_workflow(_WF)
+    assert ctx.job_svc.enqueue_scheduled(wf) == []  # no docs yet: nothing to do
+    for i in range(3):
+        ctx.record_svc.add("c", "doc", {"title": str(i)})
+    ctx.commit()
+    jobs = ctx.job_svc.enqueue_scheduled(wf)
+    assert len(jobs) == 1 and jobs[0].batch_size == 3 and jobs[0].trigger == "schedule"
+    bare = parse_workflow(
+        "name: n\nruns_on: server\ntriggers:\n  schedule: {cron: '* * * * *'}\n"
+        "steps:\n  - id: s\n    plugin: civex.files@1\n    config: {source: run}\n"
+    )
+    (job,) = ctx.job_svc.enqueue_scheduled(bare)
+    ctx.commit()
+    assert job.record_id is None and job.schema_name == ""
+    got = ctx.job_svc.get_job(job.id)
+    assert got is not None and got.record_id is None
+
+
+def test_a_recordless_run_executes(project) -> None:
+    ctx, proj = project
+    from civex.workflows.definition import parse_workflow
+
+    wf = parse_workflow(
+        "name: n\nruns_on: server\ntriggers:\n  schedule: {cron: '* * * * *'}\n"
+        "steps:\n  - id: s\n    plugin: civex.files@1\n    config: {source: folder, folder: '.'}\n"
+    )
+    ctx.job_svc.enqueue_scheduled(wf)
+    ctx.commit()
+    (run,) = run_pending(proj, workflows={"n": wf}, place="server")
+    assert run.record_id is None and run.status in ("completed", "failed")
+
+
+def test_an_edit_to_a_named_field_matches_record_updated(
+    ctx, make_schema, make_collection
+) -> None:
+    """Records keep values under field ids and an edit travels as a delta; a
+    trigger names fields. The edit of `title` starts the workflow, an edit of
+    another field does not."""
+    make_schema("note", fields=[("title", "string"), ("body", "string")])
+    make_collection("n")
+    proj = Project(
+        config=load_config_at(ctx.config.project_root),
+        config_store=FileConfigStore(ctx.config.project_root),
+        actor="bot",
+        permissions=Permissions.of(p.READ, p.WRITE_RECORDS),
+    )
+    defs, _ = list_definitions(
+        {
+            "t": "name: t\nruns_on: server\ntriggers:\n  record_updated: {schema: note, fields: [title]}\n"
+            "steps:\n  - id: s\n    run: {image: img:1}\n"
+        }
+    )
+    rec = ctx.record_svc.add("n", "note", {"title": "a", "body": "x"})
+    ctx.commit()
+    start = feed_head(proj)
+    ctx.record_svc.update(str(rec.id), {"title": "a", "body": "y"})
+    ctx.commit()
+    after_body = match_triggers(proj, defs, after=start)
+    assert after_body.matches == []
+    mid = feed_head(proj)
+    ctx.record_svc.update(str(rec.id), {"title": "b", "body": "y"})
+    ctx.commit()
+    scan = match_triggers(proj, defs, after=mid)
+    assert [(m.workflow, m.event, m.record_ids) for m in scan.matches] == [
+        ("t", "record_updated", [str(rec.id)])
+    ]

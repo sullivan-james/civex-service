@@ -46,6 +46,8 @@ export interface WorkflowDetail extends Workflow {
   content: string
   step_list: WorkflowStep[]
   triggers: Record<string, WorkflowTrigger> | null
+  /** On a host: the library version this is, sent back as `base_version`. */
+  version?: number | null
 }
 
 export interface StepExecution {
@@ -114,13 +116,48 @@ export interface WorkflowJob {
   trigger_detail: TriggerDetail | null
 }
 
+export interface WorkflowTemplate {
+  id: string
+  title: string
+  description: string
+  workflow: string
+  script: string | null
+}
+
+export interface TestCaseResult {
+  name: string
+  ok: boolean
+  problems: string[]
+}
+
 export const workflowsApi = {
+  templates: () => api.get<WorkflowTemplate[]>('/workflows/templates'),
+  /** Source typing a record of `schema`, for completion in step code. */
+  types: (schema: string, language: 'python' | 'typescript' = 'python') =>
+    api.get<{ language: string; source: string }>(
+      `/workflows/types/${encodeURIComponent(schema)}?language=${language}`,
+    ),
+  tests: (stem: string) =>
+    api.get<{ content: string }>(
+      `/workflows/${encodeURIComponent(stem)}/tests`,
+    ),
+  saveTests: (stem: string, content: string) =>
+    api.put<{ content: string }>(
+      `/workflows/${encodeURIComponent(stem)}/tests`,
+      { content },
+    ),
+  runTests: (stem: string) =>
+    api.post<TestCaseResult[]>(
+      `/workflows/${encodeURIComponent(stem)}/tests/run`,
+      {},
+    ),
   list: () => api.get<Workflow[]>('/workflows'),
   get: (stem: string) =>
     api.get<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`),
-  save: (stem: string, content: string) =>
+  save: (stem: string, content: string, baseVersion?: number | null) =>
     api.put<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`, {
       content,
+      base_version: baseVersion ?? null,
     }),
   delete: (stem: string, force = false) =>
     api.delete<void>(
@@ -132,9 +169,12 @@ export const workflowsApi = {
       record_ids,
     }),
   run: (name: string, record_id: string) =>
-    api.post<WorkflowJob>(`/workflows/${encodeURIComponent(name)}/run`, {
-      record_id,
-    }),
+    api.post<WorkflowJob | HostedRun>(
+      `/workflows/${encodeURIComponent(name)}/run`,
+      {
+        record_id,
+      },
+    ),
 
   setEnabled: (stem: string, enabled: boolean) =>
     api.patch<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`, {
@@ -148,6 +188,7 @@ export const workflowsApi = {
     recordIds: string[],
     fileInputs: Record<string, File[]> = {},
     sample = 5,
+    scripts: Record<string, string> = {},
   ) => {
     const files = Object.entries(fileInputs).filter(([, f]) => f.length > 0)
     if (files.length === 0)
@@ -155,14 +196,28 @@ export const workflowsApi = {
         content,
         record_ids: recordIds,
         sample,
+        ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
       })
     const form = new FormData()
     form.append('content', content)
+    form.append('scripts', JSON.stringify(scripts))
     form.append('sample', String(sample))
     for (const id of recordIds) form.append('record_ids', id)
     for (const [name, list] of files) for (const f of list) form.append(name, f)
     return api.upload<TrialMany>('/workflows/try-many', form)
   },
+
+  /** A step script (`run.script`) under `_civex/`; `content` is null when
+   * there is no such file yet. */
+  getScript: (path: string) =>
+    api.get<{ path: string; content: string | null }>(
+      `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
+    ),
+  saveScript: (path: string, content: string) =>
+    api.put<{ path: string; content: string }>(
+      `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
+      { content },
+    ),
 
   runWithFiles: async (
     name: string,
@@ -276,6 +331,51 @@ export interface DeleteRunsResult {
 export interface RerunResult {
   started: WorkflowJob[]
   skipped: { id: string; reason: string }[]
+  /** Set instead of `started` where the host makes the runs itself. */
+  hosted?: HostedRun | null
+}
+
+/** A run the host started in place of this machine (answered 202). */
+export interface HostedRun {
+  id: string
+  workflow: string
+  status: string
+  /** Where the host shows the run. */
+  url: string | null
+  record_count: number
+}
+
+export const isHostedRun = (r: unknown): r is HostedRun =>
+  typeof r === 'object' && r !== null && 'record_count' in r
+
+/** One run in `GET /runs`: the host's own runs where it makes them. */
+export interface RunRow {
+  id: string
+  workflow: string
+  status: string
+  trigger: string
+  batch_size: number
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  duration_seconds: number | null
+  error: string | null
+  log: string | null
+  url: string | null
+  /** Progress, when the host knows it. */
+  step?: string | null
+  done?: number | null
+  total?: number | null
+  steps_done?: number | null
+  steps_total?: number | null
+}
+
+export const runsApi = {
+  get: (id: string) => api.get<RunRow>(`/runs/${encodeURIComponent(id)}`),
+  list: (workflow?: string) =>
+    api.get<RunRow[]>(
+      `/runs${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`,
+    ),
 }
 
 export const jobsApi = {

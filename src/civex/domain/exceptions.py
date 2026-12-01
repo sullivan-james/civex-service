@@ -91,6 +91,13 @@ class RuleBroken(ValidationError):
     that arrives by sync with such a value is taken in and flagged instead."""
 
 
+class StaleVersionError(CivexError):
+    """What was being saved is based on a version that is no longer the newest:
+    someone saved in between. Answered 409; reload and save again."""
+
+    kind = "stale_version"
+
+
 class ConflictMovedError(CivexError):
     """The value being put back has changed since the conflict was recorded, so
     what a person was shown is no longer what is there. `current` is what is

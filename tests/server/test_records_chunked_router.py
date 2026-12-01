@@ -263,3 +263,58 @@ def test_a_failure_after_some_chunks_answers_with_how_far_it_got(
     assert "points at it" in body["problem"]
     monkeypatch.setattr(record_service.RecordService, "_handle_referrers", real)
     assert sorted(_live(client, trials)) == [False, True, True, True]
+
+
+def _phases(monkeypatch) -> list[tuple[str, int]]:
+    """Every stage any tagged request reports, in order, with its total."""
+    seen: list[tuple[str, int]] = []
+    phase = progress_module.Progress.phase
+
+    def noting(self, label, total=0, total_bytes=0):
+        seen.append((label, total))
+        phase(self, label, total, total_bytes)
+
+    monkeypatch.setattr(progress_module.Progress, "phase", noting)
+    return seen
+
+
+def test_working_out_a_bulk_delete_reports_its_stages(
+    client: TestClient, trials, monkeypatch
+):
+    seen = _phases(monkeypatch)
+    headers = {"X-Civex-Progress": "staging-delete-1"}
+    resp = client.post(
+        "/api/records/delete-preview", json={"ids": trials}, headers=headers
+    )
+    assert resp.status_code == 200 and resp.json()["records"] == 4
+    assert seen == [("Finding the records", 4), ("Counting what goes with them", 0)]
+    state = client.get("/api/file-access/progress/staging-delete-1").json()
+    assert state["finished"] and state["done"] == 4
+
+
+def test_working_out_and_doing_a_restore_of_everything_reports_its_stages(
+    client: TestClient, trials, monkeypatch
+):
+    _post(client, "/api/records/bulk-delete", {"ids": trials})
+    seen = _phases(monkeypatch)
+    plan = client.get(
+        "/api/audit/restore-all", headers={"X-Civex-Progress": "staging-restore-1"}
+    )
+    assert plan.status_code == 200 and plan.json()["restores"] == 4
+    labels = [label for label, _ in seen]
+    assert labels[0] == "Finding what was deleted"
+    assert "Reading the records" in labels
+    assert labels[-1] == "Deciding what can come back"
+
+    seen.clear()
+    done = client.post(
+        "/api/audit/restore-all",
+        json={},
+        headers={"X-Civex-Progress": "doing-restore-1"},
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["restored"] == 4
+    assert [label for label, _ in seen][-1] == "Restoring records"
+    state = client.get("/api/file-access/progress/doing-restore-1").json()
+    assert state["finished"] and state["done"] == state["total"] == 4
+    assert all(_live(client, trials))

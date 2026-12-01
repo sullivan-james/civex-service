@@ -152,7 +152,7 @@ class LocalWorkflowJobRepository:
     def enqueue(
         self,
         workflow_name: str,
-        record_id: uuid.UUID,
+        record_id: uuid.UUID | None,
         trigger: str,
         input_data: dict | None = None,
         depth: int = 0,
@@ -171,18 +171,25 @@ class LocalWorkflowJobRepository:
         self._s.flush()
         return _to_dto(row)
 
-    def claim_pending(self) -> WorkflowJobDTO | None:
+    def claim_pending(
+        self,
+        only: list[str] | None = None,
+        skip: list[str] | None = None,
+        job_ids: list[uuid.UUID] | None = None,
+    ) -> WorkflowJobDTO | None:
         """Claim the oldest pending job by marking it running. The claim is a
         conditional UPDATE, so two workers (the server starts a drain per
         request) can't take the same job, and a job cancelled a moment ago
         isn't started."""
         while True:
-            row = (
-                self._s.query(WorkflowJob)
-                .filter_by(status="pending")
-                .order_by(WorkflowJob.created_at)
-                .first()
-            )
+            q = self._s.query(WorkflowJob).filter_by(status="pending")
+            if only is not None:
+                q = q.filter(WorkflowJob.workflow_name.in_(only))
+            if skip:
+                q = q.filter(WorkflowJob.workflow_name.not_in(skip))
+            if job_ids is not None:
+                q = q.filter(WorkflowJob.id.in_(job_ids))
+            row = q.order_by(WorkflowJob.created_at).first()
             if row is None:
                 return None
             taken = (
@@ -764,7 +771,7 @@ def _to_dto(row: WorkflowJob) -> WorkflowJobDTO:
         id=row.id,
         workflow_name=row.workflow_name,
         record_id=row.record_id,
-        schema_name=row.record.schema.name,
+        schema_name=row.record.schema.name if row.record else "",
         trigger=row.trigger,
         status=row.status,
         error=row.error,

@@ -41,7 +41,7 @@ import re
 import weakref
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from typing import Iterable
+from typing import Any, Iterable
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
@@ -432,7 +432,7 @@ def partition_audit_log(
     if _relkind(conn, "audit_log") != "r":
         return False
     today = _month_start((now or datetime.now(timezone.utc)).date())
-    lo = conn.execute(text('SELECT min("timestamp") FROM audit_log')).scalar_one()
+    lo: Any = conn.execute(text('SELECT min("timestamp") FROM audit_log')).scalar_one()
     first = today
     if lo is not None:
         first = min(today, _month_start(lo.astimezone(timezone.utc).date()))

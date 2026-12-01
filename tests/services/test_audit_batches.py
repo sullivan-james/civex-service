@@ -258,7 +258,9 @@ def test_describing_and_undoing_a_bulk_delete_costs_the_same_however_big_it_is(
     big_restore = _queries(ctx, lambda: ctx.history_svc.restore_all(batch_id=big))
     ctx.commit()
 
-    assert big_plan == small_plan <= 12
+    assert (
+        big_plan == small_plan <= 13
+    )  # one is the history head the plan's key is tied to
     assert big_restore == small_restore <= 20
     assert len(ctx.record_svc.find("c", "selection", limit=500)) == 63
 

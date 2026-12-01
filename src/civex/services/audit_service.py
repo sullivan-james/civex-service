@@ -53,6 +53,8 @@ from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.sync import SyncEntry
 from civex.repositories.protocols import AuditRepository, ObjectStore
 from civex.services.dataset_service import DatasetService
+from civex.services.progress import Progress
+from civex.services.restore_plans import restore_plans
 from civex.services.record_service import MAX_REPORTED, RecordService
 from civex.services.schema_service import SchemaResolver, SchemaService
 
@@ -63,6 +65,15 @@ DELETED_AGAIN = "Deleted again by another change."
 REVERTIBLE_BATCHES = ("edit", "delete", "restore")
 _UNDO_KIND = {"edit": "edit", "delete": "restore", "restore": "delete"}
 _BATCH_PAGE = 500
+
+
+def _fingerprint(where: Any, search: str | None, batch_id: Any) -> str:
+    """The filter a restore is asked for, as one comparable string."""
+    return json.dumps(
+        [where, search, str(batch_id) if batch_id else None],
+        sort_keys=True,
+        default=str,
+    )
 
 
 class AuditService:
@@ -483,18 +494,30 @@ class AuditService:
         where: Any = None,
         search: str | None = None,
         batch_id: uuid.UUID | str | None = None,
+        progress: Progress | None = None,
     ) -> RestoreAllPlanDTO:
         """What restoring everything deleted that a filter matches would do,
         without doing it. The filter is the one history is browsed with; only
         things that are deleted now, and whose history says they were deleted,
         count. With `batch_id`, only what that one bulk delete took (a record
         and everything beneath it, say), so it can be undone as the one event
-        it was."""
-        collections, schemas, fields, records = self._deleted_matching(
-            where, search, batch_id
+        it was. `progress` hears the stages: finding what the filter matches
+        (no total: one statement), the fields (of how
+        many), then the records (as `plan_restore_set` reports them). The plan
+        carries a `key`: restoring with it (`restore_all(plan_key=...)`) reuses
+        what was found here while history has not moved."""
+        head = self._audit.history_head()
+        found = self._deleted_matching(where, search, batch_id, progress)
+        collections, schemas, fields, records = found
+        key = restore_plans.put(
+            self._audit.scope(), _fingerprint(where, search, batch_id), head, found
         )
         blocked = 0
-        for schema_name, field_id in fields:
+        if progress and fields:
+            progress.phase("Checking fields", len(fields))
+        for number, (schema_name, field_id) in enumerate(fields, 1):
+            if progress:
+                progress.advance(number)
             plan = self._schema_svc.restore_field_plan(schema_name, field_id)
             b = plan.blocked_by
             covered = b is not None and b.kind == "schema" and b.name in schemas
@@ -502,7 +525,9 @@ class AuditService:
                 blocked += 1
         # Whether each can come back, and what comes back with it, is worked out
         # for all of them together: a record at a time was a dozen queries each.
-        wanted = self._records.plan_restore_set(records, set(collections), set(schemas))
+        wanted = self._records.plan_restore_set(
+            records, set(collections), set(schemas), progress=progress
+        )
         blocked += len(wanted.blocked)
         restores = len(wanted.coming)
         restores += sum(self._datasets.restore_plan(n).records for n in collections)
@@ -514,6 +539,7 @@ class AuditService:
             restores,
             blocked,
             fields=len(fields),
+            key=key,
         )
 
     def restore_all(
@@ -521,25 +547,47 @@ class AuditService:
         where: Any = None,
         search: str | None = None,
         batch_id: uuid.UUID | str | None = None,
+        progress: Progress | None = None,
+        plan_key: str | None = None,
     ) -> RestoreAllResultDTO:
         """Restore everything deleted that a filter matches, as one event in
         history. Collections and schemas first, then records parent-first; a
         record still under something deleted that is not in the set stays
-        deleted and is counted as blocked."""
-        collections, schemas, fields, records = self._deleted_matching(
-            where, search, batch_id
-        )
+        deleted and is counted as blocked. `progress` hears the stages: finding
+        what was deleted, the collections, schemas and fields (of how many),
+        then the records. One action, so it is not stopped part way. With the
+        `key` of a plan made for the same filter (`plan_restore_all`), what that
+        plan found is used as it is, unless history has moved since: then it is
+        found again."""
+        found = None
+        if plan_key:
+            found = restore_plans.get(
+                plan_key,
+                self._audit.scope(),
+                _fingerprint(where, search, batch_id),
+                self._audit.history_head(),
+            )
+        if found is None:
+            found = self._deleted_matching(where, search, batch_id, progress)
+        collections, schemas, fields, records = found
         restored = came_back = 0
         field_blocked = 0
+        things = len(collections) + len(schemas) + len(fields)
+        if progress and things:
+            progress.phase("Restoring collections, schemas and fields", things)
         with self._audit.batch("restore", "Restore all"):
             for name in collections:
                 came_back += self._datasets.restore_plan(name).records
                 self._datasets.restore(name)
                 restored += 1
+                if progress:
+                    progress.advance(restored)
             for name in schemas:
                 came_back += self._schema_svc.restore_plan(name).records
                 self._schema_svc.restore(name)
                 restored += 1
+                if progress:
+                    progress.advance(restored)
             for schema_name, field_id in fields:
                 try:
                     self._schema_svc.restore_field(schema_name, field_id)
@@ -547,12 +595,15 @@ class AuditService:
                     field_blocked += 1  # its name was taken, or it is already back
                     continue
                 restored += 1
+                if progress:
+                    progress.advance(restored)
             # Every record at once, however many: the set is worked out in
             # memory, parents first, and written a chunk at a time, as one
             # action; what is left is held back by something deleted that is
             # not in the set.
             done = self._records.apply_changes(
-                RecordChangesDTO(restore=[uuid.UUID(r) for r in records])
+                RecordChangesDTO(restore=[uuid.UUID(r) for r in records]),
+                progress=progress,
             )
             restored += done.restored
             came_back += done.came_back
@@ -563,10 +614,12 @@ class AuditService:
         where: Any,
         search: str | None,
         batch_id: uuid.UUID | str | None = None,
+        progress: Progress | None = None,
     ) -> tuple[list[str], list[str], list[tuple[str, uuid.UUID]], list[str]]:
         """Names of the deleted collections, names of the deleted schemas, the
         deleted fields as (schema name, field id) and ids of the deleted records
-        a history filter matches: all of them, however many."""
+        a history filter matches: all of them, however many. `progress` is told the
+        stage (it has no steps to count: it is one statement)."""
         tree = _parsed(where)
         scope: list[FilterNode] = [
             FilterCondition("now", "eq", "deleted"),
@@ -575,6 +628,10 @@ class AuditService:
         if tree is not None:
             scope.insert(0, self._resolve(tree))
         batch = _as_uuid(batch_id, "batch") if batch_id else None
+        if progress:
+            progress.phase("Finding what was deleted")
+        # One statement: the database groups the matching history by thing, and
+        # nothing it could report comes back before it is done.
         things, _ = self._audit.entities(
             AuditFilter(where=FilterGroup("and", scope), search=search, batch_id=batch)
         )

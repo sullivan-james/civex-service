@@ -8,6 +8,133 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A script step can name the image it runs in.** `run: {script: steps/x.py,
+  image: python:3.12-slim@sha256:...}` is allowed (a step still needs a script,
+  an image, or both; `cmd` stays with an image alone). The image is in the step
+  a host receives. On this machine a script with an image runs in that image
+  when docker is found, with the image's own `python` (it must provide what the
+  script imports; add it with `setup:`), and runs under uv as before when not.
+  A host that runs steps in containers sets `Project.require_step_image`: saving
+  or trying a workflow whose script step has no `image` is then refused, naming
+  the step. The workflow templates carry a pinned image on their script steps.
+
+- **A host can make workflow runs itself.** A host that supplies
+  `Project.hosted_runs` (`civex.workflows.host.HostedRuns`: `submit`,
+  `list_runs`, `get_run`) and offers `hosted_runs` gets "Run workflow" on chosen
+  records handed to it: `/workflows/{name}/run` and `/run-many` answer 202 with
+  the host's run (`id`, `status`, `url`) instead of running on this machine, and
+  the host can refuse with a `ValidationError`. `GET /runs` lists the host's runs
+  (`url` is new on a run), and the Runs page shows them with a "View run" link.
+  Without the hook nothing changes.
+
+- **Workflows on a host: review fixes.** A script's path is one rule (a script
+  file in `_civex/steps`) for publishing, installing and saving; a device
+  publishing or withdrawing a workflow or script on a host needs
+  `edit_workflows` and its workflow is stored off; an editor save is always the
+  newest version, a stale save answers 409 and old editor versions are pruned;
+  a workflow runs the script versions it was saved with, and the text a request
+  carries wins over a file. A step's request carries the workflow's declared
+  `needs.resources` as `context.resources`, and `context.project_folder`; the
+  project's cache scope wins over the runner's, and a host with no scope keeps no
+  cache. Trials run off the event loop; deleting a workflow deletes its scripts;
+  reading workflows needs the whole project.
+
+- **A host with no project folder can edit workflows in the app.** A host that
+  offers `workflow_library` (and not `local_workflows`) keeps workflows and their
+  step scripts in the project's library: each save, switch on or off and delete
+  is a library operation, nothing is written under `_civex`, and trying one
+  runs built-in steps in process and program steps on the host's step runner (or
+  says there is none). Saving and trying need the `edit_workflows`
+  permission. The workflow routes that run or test on a machine stay off, and
+  the editor hides Publish and Sharing there.
+
+- **A script step can run on a host with no project folder.** Publishing a
+  workflow to the library now publishes the files its `run.script` steps run
+  (stored as text, versioned and hashed like the workflow; code, so a server
+  must take plugins); `list_definitions` gives each step a `script_file`
+  (`path`, `sha256`, `text`, `version`); and a step's request carries the script
+  as `script: {path, sha256, text}` for a runner to write out and run. A project
+  that has the file runs it from the file. Installing a workflow writes its
+  scripts where none is. A host can set `Project.cache_scope` (or give a
+  `LocalStepRunner` a `cache_scope`) to name step caches per project; it is also
+  in the request as `context.cache_scope`. The workflow editor shows each
+  script beside the YAML, and the preview runs what is typed before it is saved.
+
+- **The workflow editor completes names and shows what a step is given.** In
+  the YAML, `record_schema`, trigger `schema`, `lookup` `from`/`schema`/`file`
+  and `where` keys, `context` values (`kind.field`), `group_by` and `{context.}`,
+  `{param.}`, `{out.}` and `{in.}` placeholders complete from the project's
+  collections, kinds and fields. Trying a workflow shows, for a program step,
+  the `context` values and `lookup` files each record is given, and why a record
+  is left out.
+
+- **Getting changes shows how much has arrived.** A pull or a copy of a project
+  says how many changes and how many bytes have come, in the app and on the
+  command line (`civex sync now` and `civex sync fetch` draw a bar, a moving
+  one with a running count where the total isn't known). Working out what a
+  bulk delete would take, or what a restore of everything would bring back,
+  shows a bar while it counts, and restoring everything shows its progress too.
+
+- **Program steps are safer and fairer to share.** An image must be a plain
+  reference; output files that are links or lead outside `out/` are refused; a
+  cmd template never re-reads values put into it; a host with no step runner
+  refuses program steps rather than running them on its own machine; a server
+  drain and a device drain take only their own workflows' runs; groups write to
+  their own folders and share one time budget; a lookup matches exactly one
+  record; an installed workflow starts off, and its lookups are checked.
+
+- **A host has one module for running workflows.** `civex.workflows.host` lists
+  a project's workflow definitions with a stable hash, says which workflows a
+  range of the project's changes starts and on which records, gives the next
+  time a schedule comes due, and runs waiting runs. A scheduled run can now be
+  about the records a schedule's `schema`/`where` selects, or about none (a run
+  no longer has to be about a record).
+
+- **A program step can read fields from records above its input and files from
+  another collection.** `context: {location: encounter.location}` gives every
+  record the field of its ancestor (one query per level for the whole batch);
+  `lookup:` fetches a file from another collection keyed on such a value, once
+  per distinct value, failing or skipping a record with no match; `group_by:`
+  runs the step once per value. Saving refuses a lookup in a collection the
+  saver can't read, and the dry run shows what each record was given.
+
+- **Writing workflows is easier.** `civex workflow run --sample N --dry-run`
+  tries a workflow on recent records and keeps nothing; saved test cases
+  (`civex workflow test`, and a Test cases panel on the workflow page) check
+  what it does to a record; `civex workflow templates` offers starting points
+  including running sox on attached audio; the API gives record types for step
+  code, the templates and the test cases.
+
+- **Program steps can name the files they read, set up their image, keep a
+  cache and cap their disk.** `files:` lists the file fields a step is given,
+  `setup:` lines are built once on the image and found again by a hash of the
+  lines and the image, `cache:` directories are kept per lockfile hash, and
+  `needs.resources.scratch` fails a run that uses more disk than it said.
+
+- **A host can run workflows for a project, and read their runs.**
+  `workflows.run.run_pending(project, workflows=..., place=...)` drains a
+  project's waiting runs with the project's actor and permissions, needing
+  neither a folder of workflows nor the local workflows feature;
+  `WorkflowJobService.enqueue_run` queues a run over chosen records. Runs now
+  report their duration and records touched, and `GET /runs` and
+  `GET /runs/{id}` (feature `workflow_runs`) give a small, stable read of them
+  with steps and log.
+
+- **A workflow step can be a program.** `run:` takes a Python `script` (with
+  `civex_plugin_sdk.step`'s `@step`) or a container `image`, optionally with a
+  `cmd` template that runs an existing program (sox, ffmpeg) on each record's
+  files and saves the files it writes. It speaks a language-neutral JSON
+  contract: records in, `set`/`create`/`files`/`log` changes out. A host can
+  supply its own `Project.step_runner`; a step can be previewed without
+  committing (`preview_step`).
+
+- **A workflow says where it runs and what it needs.** `runs_on: device`
+  (default) or `server`, a `schedule` trigger (cron, UTC) for a host that runs
+  workflows, `batch: true` (one run holding every record a push, import or bulk
+  edit matched), and `needs` (capabilities, network, secrets, cpu/memory/
+  timeout). A device ignores and refuses `server` workflows; capabilities and
+  the time budget are enforced locally.
+
 - **A host with files in a bucket no longer builds a new S3 client for every
   request.** Making the client took about 0.3 seconds of processor time, so a
   host serving files from a bucket managed about 3 files a second and held over

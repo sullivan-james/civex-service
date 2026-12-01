@@ -1,0 +1,195 @@
+"""A host's way to run workflows: `run_pending(project, ...)`, with an actor
+and permissions, no LOCAL_WORKFLOWS and no folder of workflows; and the run
+records and their read API."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import sys
+
+import pytest
+from fastapi.testclient import TestClient
+
+from civex.config import FileConfigStore, load_config_at
+from civex.context import build_context, build_local_context
+from civex.domain import features, permissions as p
+from civex.domain.permissions import Permissions
+from civex.project import Project, scaffold_project
+from civex.workflows.definition import WorkflowDef
+from civex.workflows.run import run_pending
+from civex.workflows.step_runner import LocalStepRunner
+
+_WF = {
+    "name": "tag",
+    "runs_on": "server",
+    "triggers": {"record_created": {"schema": "sample"}},
+    "batch": True,
+    "steps": [{"id": "s", "run": {"script": "steps/tag.py"}}],
+}
+
+_SCRIPT = """
+from civex_plugin_sdk.step import step
+
+@step
+def run(rec):
+    rec.label = "seen"
+"""
+
+
+def _py(path):
+    return [sys.executable, str(path)]
+
+
+@pytest.fixture()
+def host(tmp_path: Path):
+    root = tmp_path / "p"
+    scaffold_project(root)
+    owner = build_local_context(load_config_at(root))
+    owner.schema_svc.create("sample")
+    owner.schema_svc.add_field("sample", "label", "string")
+    owner.dataset_svc.create("c")
+    recs = [owner.record_svc.add("c", "sample", {"label": str(i)}) for i in range(3)]
+    owner.commit()
+    (root / "_civex" / "steps").mkdir(parents=True, exist_ok=True)
+    (root / "_civex" / "steps" / "tag.py").write_text(_SCRIPT)
+
+    def project(perms: Permissions, actor: str = "bot") -> Project:
+        return Project(
+            config=load_config_at(root),
+            config_store=FileConfigStore(root),
+            actor=actor,
+            permissions=perms,
+            features=frozenset({features.WORKFLOW_RUNS}),  # no LOCAL_WORKFLOWS
+            step_runner=LocalStepRunner(root / "_civex", script_argv=_py),
+        )
+
+    yield owner, recs, project, root
+    owner.close()
+
+
+def test_a_host_runs_a_batch_with_its_actor_and_gets_run_records(host) -> None:
+    owner, recs, project, _ = host
+    wf = WorkflowDef.model_validate(_WF)
+    ctx = build_context(project(Permissions.of(p.READ, p.WRITE_RECORDS)))
+    job = ctx.job_svc.enqueue_run(wf, recs, place="server")
+    ctx.commit()
+    ctx.close()
+    assert job.batch_size == 3
+
+    done = run_pending(
+        project(Permissions.of(p.READ, p.WRITE_RECORDS)),
+        workflows={"tag": wf},
+        place="server",
+    )
+    (run,) = done
+    assert run.status == "completed", run.error
+    assert run.records_touched == 3
+    assert run.duration_seconds is not None and run.duration_seconds >= 0
+    check = build_local_context(load_config_at(owner.config.project_root))
+    assert [check.record_svc.get(str(r.id)).data["label"] for r in recs] == ["seen"] * 3
+    check.close()
+
+
+def test_a_host_without_write_permission_gets_a_failed_run_and_no_change(host) -> None:
+    owner, recs, project, root = host
+    wf = WorkflowDef.model_validate(_WF)
+    ctx = build_context(project(Permissions.of(p.READ)))
+    ctx.job_svc.enqueue_run(wf, recs[:1], place="server")
+    ctx.commit()
+    ctx.close()
+    (run,) = run_pending(
+        project(Permissions.of(p.READ)), workflows={"tag": wf}, place="server"
+    )
+    assert run.status == "failed"
+    check = build_local_context(load_config_at(root))
+    assert check.record_svc.get(str(recs[0].id)).data["label"] == "0"
+    check.close()
+
+
+def test_a_workflow_for_another_place_is_not_run(host) -> None:
+    _, recs, project, _ = host
+    wf = WorkflowDef.model_validate({**_WF, "runs_on": "device"})
+    ctx = build_context(project(Permissions.of(p.READ, p.WRITE_RECORDS)))
+    from civex.domain.exceptions import ValidationError
+
+    with pytest.raises(ValidationError):
+        ctx.job_svc.enqueue_run(wf, recs, place="server")
+    ctx.close()
+
+
+def test_runs_are_readable_through_the_api(
+    project_dir, ctx, make_schema, make_collection
+) -> None:
+    make_schema("sample", fields=[("label", "string")])
+    make_collection("c")
+    rec = ctx.record_svc.add("c", "sample", {"label": "x"})
+    job = ctx.job_svc.enqueue_manual("w", rec)
+    ctx.commit()
+    ctx.job_svc.claim_pending()
+    ctx.job_svc.mark_completed(
+        job.id,
+        log="hello",
+        step_executions=[
+            {
+                "step_id": "a",
+                "plugin": "p",
+                "status": "success",
+                "inputs": {},
+                "outputs": {},
+                "duration_seconds": 0.5,
+            }
+        ],
+        affected_records=[{"record_id": "r"}],
+    )
+    ctx.commit()
+    from civex.server.app import create_app
+
+    client = TestClient(create_app())
+    rows = client.get("/api/runs").json()
+    assert rows[0]["records_touched"] == 1 and rows[0]["steps"] is None
+    one = client.get(f"/api/runs/{job.id}").json()
+    assert one["log"] == "hello" and one["steps"][0]["duration_seconds"] == 0.5
+    assert one["duration_seconds"] is not None and one["workflow"] == "w"
+    assert client.get("/api/runs/not-an-id").status_code == 400
+
+
+def test_a_host_runs_exactly_the_job_it_queued(host) -> None:
+    from civex.workflows.host import run_job
+
+    owner, recs, project, _ = host
+    wf = WorkflowDef.model_validate(_WF)
+    perms = Permissions.of(p.READ, p.WRITE_RECORDS)
+    ctx = build_context(project(perms))
+    other = ctx.job_svc.enqueue_run(wf, recs[:1], place="server")
+    mine = ctx.job_svc.enqueue_run(wf, recs[1:], place="server")
+    ctx.commit()
+    ctx.close()
+
+    done = run_job(project(perms), mine.id, workflows={"tag": wf})
+    assert done is not None and done.id == mine.id and done.status == "completed"
+    check = build_context(project(perms))
+    try:
+        # the other run of the same workflow was not claimed
+        assert check.job_svc.get_job(other.id).status == "pending"
+        assert check.job_svc.get_job(mine.id).status == "completed"
+    finally:
+        check.close()
+    # a job already taken is None, and a drain by ids takes only those
+    assert run_job(project(perms), mine.id, workflows={"tag": wf}) is None
+    ids = run_pending(
+        project(perms), workflows={"tag": wf}, place="server", job_ids=[str(other.id)]
+    )
+    assert [j.id for j in ids] == [other.id]
+
+
+def test_feed_head_is_the_newest_feed_entry_number(host) -> None:
+    from civex.workflows.host import feed_head
+
+    owner, recs, project, _ = host
+    perms = Permissions.of(p.READ, p.WRITE_RECORDS)
+    before = feed_head(project(perms))
+    assert before > 0
+    owner.record_svc.add("c", "sample", {"label": "new"})
+    owner.commit()
+    assert feed_head(project(perms)) > before

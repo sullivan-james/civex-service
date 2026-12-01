@@ -153,21 +153,31 @@ export function useRestoreAbove() {
 
 /** What restoring everything deleted that a filter matches would do. Only asked
  * for while "Deleted" is showing. */
-export function useRestoreAllPlan(query: AuditEventQuery, enabled: boolean) {
+export function useRestoreAllPlan(
+  query: AuditEventQuery,
+  enabled: boolean,
+  progressId?: string,
+) {
   return useQuery({
     queryKey: ['audit', 'restore-all-plan', query],
-    queryFn: () => auditApi.restoreAllPlan(query),
+    queryFn: () => auditApi.restoreAllPlan(query, progressId),
     enabled,
     gcTime: 0,
   })
 }
 
 /** Restore everything deleted that a filter matches, and say what came back. */
-export function useRestoreAll(onDone?: () => void) {
+export function useRestoreAll(onDone?: () => void, progressId?: string) {
   const qc = useQueryClient()
   const toast = useToast()
   return useMutation({
-    mutationFn: (query: AuditEventQuery) => auditApi.restoreAll(query),
+    mutationFn: ({
+      query,
+      planKey,
+    }: {
+      query: AuditEventQuery
+      planKey?: string | null
+    }) => auditApi.restoreAll(query, progressId, planKey),
     onSuccess: (result) => {
       const n = (c: number, w: string) =>
         `${c.toLocaleString()} ${w}${c === 1 ? '' : 's'}`

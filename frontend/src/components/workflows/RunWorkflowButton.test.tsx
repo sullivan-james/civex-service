@@ -30,10 +30,12 @@ const wf = (name: string, over: Partial<Workflow> = {}): Workflow => ({
 
 let calls: { method: string; path: string; body: unknown }[]
 let runStatus: number
+let runBody: unknown = { id: 'j1' }
 
 beforeEach(() => {
   calls = []
   runStatus = 200
+  runBody = { id: 'j1' }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -50,7 +52,7 @@ beforeEach(() => {
       })
       if (url.pathname.endsWith('/run'))
         return runStatus === 200
-          ? json({ id: 'j1' })
+          ? json(runBody, 202)
           : json({ detail: 'The queue is full' }, runStatus)
       return json({})
     }),
@@ -108,6 +110,32 @@ describe('RunWorkflowButton', () => {
     await user.click(await screen.findByRole('button', { name: 'View run' }))
 
     expect(onStarted).toHaveBeenCalled()
+  })
+
+  it('says "Run started" and links the host\'s page when the host makes the run', async () => {
+    runBody = {
+      id: 'r1',
+      workflow: 'ingest',
+      status: 'pending',
+      url: 'https://host.example/runs/r1',
+      record_count: 1,
+    }
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const onStarted = vi.fn()
+    const user = userEvent.setup()
+    renderIt([wf('ingest')], onStarted)
+
+    await user.click(screen.getByRole('button', { name: 'Run ingest' }))
+    expect(await screen.findByText('Run started.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'View run' }))
+
+    expect(open).toHaveBeenCalledWith(
+      'https://host.example/runs/r1',
+      '_blank',
+      'noopener',
+    )
+    expect(onStarted).not.toHaveBeenCalled()
+    open.mockRestore()
   })
 
   it('lists several workflows under one button, on the page', async () => {

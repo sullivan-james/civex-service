@@ -4,17 +4,199 @@ import copy
 import re
 from pathlib import Path
 
+from typing import Any, Literal
+
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from civex.workflows import upgrades
+from civex.workflows.schedule import parse_cron
+
+
+#: The plugin id of a step that is a program (`StepDef.run`), run through a
+#: `StepRunner` (`workflows.step_contract`) rather than a plugin.
+RUN_STEP_PLUGIN = "civex.step"
+
+
+def size_bytes(text: str) -> int:
+    """ "512m" -> bytes (k, m, g; a bare number is bytes)."""
+    unit = {"k": 1024, "m": 1024**2, "g": 1024**3}.get(text[-1], 1)
+    return int(text[:-1] if text[-1] in "kmg" else text) * unit
+
+
+#: Most records one run may hold: a longer list is split into several runs.
+MAX_RUN_RECORDS = 10_000
+
+_IMAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@+-]*$")
+_CACHE_DIR = re.compile(r"^/[A-Za-z0-9_./-]+$")
+
+
+class StepCache(BaseModel):
+    """Directories a step keeps between runs (a package cache), keyed by the
+    contents of `key` files (a lockfile, `requirements.txt`, relative to
+    `_civex/`) and the step's setup: change the lockfile and the cache starts
+    empty. Never shared between projects. civex mounts it for a container step
+    on this machine; a host stores and evicts it as it sees fit."""
+
+    dirs: list[str]
+    key: list[str] = []
+
+    @field_validator("dirs")
+    @classmethod
+    def _dirs(cls, v: list[str]) -> list[str]:
+        # Where it is mounted inside the container: a plain absolute path, no
+        # `:` or `,` (which `--volume` reads as options) and no `..`.
+        for d in v:
+            if not _CACHE_DIR.match(d) or ".." in d.split("/"):
+                raise ValueError(
+                    f"cache dir '{d}' must be a plain absolute path "
+                    "(letters, digits, `_ . / -`)"
+                )
+        return v
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: list[str]) -> list[str]:
+        # Files read to name the cache: inside the project's _civex folder.
+        for k in v:
+            parts = k.replace("\\", "/").split("/")
+            if k.startswith(("/", "\\")) or ".." in parts or ":" in k or not k:
+                raise ValueError(f"cache key file '{k}' must be a path inside _civex")
+        return v
+
+
+class Lookup(BaseModel):
+    """A file fetched from another collection, keyed on a value: `from` the
+    collection, the record whose fields equal `where` (a value may be
+    `"{context.name}"`, a value the step's `context` gives), and its `file`
+    field. Each distinct key is resolved once per run; the file is staged under
+    `in/lookup/<name>/<key>/`. With nothing matching, the record fails
+    (`missing: fail`) or is left out of the step (`missing: skip`)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    from_: str = Field(alias="from")
+    where: dict[str, Any]
+    file: str
+    # The kind of record to find, when more than one kind in the collection has
+    # the `where` fields and the `file` field.
+    schema_name: str | None = Field(default=None, alias="schema")
+    missing: Literal["fail", "skip"] = "fail"
+
+
+_PLACEHOLDER = re.compile(r"\{context\.([A-Za-z_][\w-]*)\}")
+_PATH = re.compile(r"^[A-Za-z_][\w-]*\.[A-Za-z_][\w-]*$")
+
+
+class StepRun(BaseModel):
+    """A step that is a program speaking the step contract: a `script` (a file,
+    relative to `_civex/`: Python with `civex_plugin_sdk.step`), an `image` (a
+    container image, ideally pinned by digest), or both. A script with an image
+    runs in that image (the environment it needs); where steps don't run in
+    containers the image is not used and the script runs under uv. An image
+    with no `script` and no `cmd` speaks the contract itself; with `cmd` it
+    is an existing program run once per record: `{in.<field>}` is that
+    record's file in a file field, `{out.<name>}` an output file, whose
+    extension `outputs` gives (`outputs: {audio: wav}`) and which is saved to
+    the record's field of that name, `{param.<name>}` a parameter, `{id}`
+    the record id."""
+
+    script: str | None = None
+    image: str | None = None
+    cmd: list[str] | None = None
+    params: dict = {}
+    outputs: dict[str, str] = {}
+    # Which file fields are staged for the step: only these (default: all of
+    # them). Name them, so a step that needs one audio field is not given every
+    # large file on the record.
+    files: list[str] | None = None
+    # Lines run once on top of `image` (`pip install librosa`): the result is
+    # kept, found again by `setup_hash()` (the lines and the base image), so a
+    # change to either builds it again and nothing else does. Building it
+    # somewhere else is the host's business; here civex builds it with docker.
+    setup: list[str] = []
+    cache: StepCache | None = None
+    # Fields of the records above the input, one `name: schema.field` each
+    # (`location: encounter.location`): every record the step gets carries
+    # `context.location`, looked up for the whole batch (one query per level of
+    # the tree, never one per record).
+    context: dict[str, str] = {}
+    lookup: dict[str, Lookup] = {}
+    # `context.<name>`: split a batch into groups sharing that value, the step
+    # run once per group (so a lookup's file is loaded once for its group).
+    group_by: str | None = None
+
+    @field_validator("image")
+    @classmethod
+    def _image_ref(cls, v: str | None) -> str | None:
+        if v is not None and not _IMAGE.match(v):
+            raise ValueError(
+                f"'{v}' isn't an image reference (no spaces, and it can't "
+                "start with '-')"
+            )
+        return v
+
+    @field_validator("setup")
+    @classmethod
+    def _one_line_each(cls, v: list[str]) -> list[str]:
+        if any("\n" in line or "\r" in line for line in v):
+            raise ValueError("each `setup` entry is one line")
+        return v
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> "StepRun":
+        if self.script is None and self.image is None:
+            raise ValueError("a `run` step needs a `script`, an `image`, or both")
+        if self.cmd is not None and (self.image is None or self.script is not None):
+            raise ValueError(
+                "`cmd` goes with `image` and no `script` (a script is the program)"
+            )
+        if self.outputs and self.cmd is None:
+            raise ValueError("`outputs` goes with `cmd`")
+        for name, path in self.context.items():
+            if not _PATH.match(path):
+                raise ValueError(
+                    f"context '{name}': '{path}' should look like schema.field"
+                )
+        for name, lk in self.lookup.items():
+            for value in lk.where.values():
+                for ref in (
+                    _PLACEHOLDER.findall(value) if isinstance(value, str) else []
+                ):
+                    if ref not in self.context:
+                        raise ValueError(
+                            f"lookup '{name}' uses {{context.{ref}}}, which `context` doesn't give"
+                        )
+        if self.group_by is not None:
+            if not self.group_by.startswith("context.") or (
+                self.group_by[len("context.") :] not in self.context
+            ):
+                raise ValueError(
+                    "`group_by` must be `context.<name>` of a `context` entry"
+                )
+        if self.setup and self.image is None:
+            raise ValueError("`setup` goes with `image`")
+        return self
+
+    def setup_hash(self) -> str | None:
+        """What names the image built by `setup`: a hash of the base image and
+        the lines; None when there is no setup (the image runs as it is)."""
+        if not self.setup:
+            return None
+        import hashlib
+        import json
+
+        data = json.dumps([self.image, self.setup], separators=(",", ":"))
+        return hashlib.sha256(data.encode()).hexdigest()
 
 
 class StepDef(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     id: str
-    plugin: str
+    plugin: str = RUN_STEP_PLUGIN
+    # Set: the step is a program (see StepRun), not a plugin.
+    run: StepRun | None = None
     config: dict = {}
     inputs: dict[str, str] = {}  # input_name → "step_id.output_name"
     # Wall-clock budget in seconds for this step's plugin run; overrides
@@ -26,6 +208,14 @@ class StepDef(BaseModel):
     # keyword, hence the alias.
     if_: str | None = Field(default=None, alias="if")
 
+    @model_validator(mode="after")
+    def _run_or_plugin(self) -> "StepDef":
+        if (self.run is not None) != (self.plugin == RUN_STEP_PLUGIN):
+            raise ValueError(
+                f"step '{self.id}': give either `plugin` or `run`, not both or neither"
+            )
+        return self
+
 
 class RecordEventTrigger(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
@@ -35,9 +225,33 @@ class RecordEventTrigger(BaseModel):
     )
 
 
+class ScheduleTrigger(BaseModel):
+    """Starts the workflow on a clock, in UTC (`workflows.schedule`). Only a
+    host that runs workflows for a project (`runs_on: server`) acts on it: it
+    ticks and starts the run. A device never does."""
+
+    cron: str
+    # The records a fired run is about: those of this kind (and matching
+    # `where`, a filter tree), at most `limit`. Without `schema` the run is
+    # about no record. One run holds them all when the workflow is `batch`,
+    # else there is one run each. With `schema` and nothing matching, nothing runs.
+    schema_name: str | None = Field(default=None, alias="schema")
+    where: dict | None = None
+    limit: int = Field(default=1000, ge=1, le=10_000)
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    @field_validator("cron")
+    @classmethod
+    def _cron(cls, v: str) -> str:
+        parse_cron(v)  # ValueError becomes a validation error
+        return v
+
+
 class Triggers(BaseModel):
     record_created: RecordEventTrigger | None = None
     record_updated: RecordEventTrigger | None = None
+    schedule: ScheduleTrigger | None = None
 
 
 class WorkflowInput(BaseModel):
@@ -52,6 +266,36 @@ class WorkflowInput(BaseModel):
     description: str | None = None
 
 
+class Resources(BaseModel):
+    """Caps a run asks for. `timeout` (seconds) is enforced by civex wherever
+    it runs steps; `cpu` (cores) and `memory` (e.g. "512m", "2g") are for a
+    host that confines a run, and ignored by a device."""
+
+    cpu: float | None = Field(default=None, gt=0)
+    memory: str | None = Field(default=None, pattern=r"^[1-9][0-9]*[kmg]?$")
+    timeout: int | None = Field(default=None, gt=0)
+    # Most disk a run's work folder (files staged in, files written out) may
+    # hold, e.g. "5g": a run that goes over fails.
+    scratch: str | None = Field(default=None, pattern=r"^[1-9][0-9]*[kmg]?$")
+
+
+class Needs(BaseModel):
+    """What the workflow declares it needs, so whoever runs it can grant
+    exactly that and refuse the rest.
+
+    `capabilities`: when given, the most any of its plugins may ask of the data
+    (`read`, `write_records`, ...); civex refuses a workflow whose plugin asks
+    for more. Left out, nothing is checked. `network`: "none" (the default) or
+    the hosts it may reach; civex can't confine a device, so this is for a host
+    that can. `secrets`: names of values the host injects; a device has none,
+    so only `runs_on: server` may name any."""
+
+    capabilities: list[str] | None = None
+    network: Literal["none"] | list[str] = "none"
+    secrets: list[str] = []
+    resources: Resources = Resources()
+
+
 class WorkflowDef(BaseModel):
     name: str
     description: str | None = None
@@ -60,12 +304,37 @@ class WorkflowDef(BaseModel):
     # data is one someone chose, after trying it. A file without the key is
     # on, as every workflow was before the key existed.
     enabled: bool = True
+    # Where it runs: on a person's device (the default: what a workflow has
+    # always done), or on a server that runs workflows for the project. In
+    # exactly one place: the other leaves it alone, and refuses to run it.
+    runs_on: Literal["device", "server"] = "device"
+    # A trigger that matches many records at once (a push, an import, a bulk
+    # edit) starts one run holding all of them, not one run per record.
+    batch: bool = False
+    needs: Needs = Needs()
     triggers: Triggers | None = None
     record_schema: str | None = (
         None  # schema the anchor record must have; enforced on manual runs
     )
     inputs: dict[str, WorkflowInput] | None = None
     steps: list[StepDef]
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "WorkflowDef":
+        t = self.triggers
+        if t is not None and t.schedule is not None and self.runs_on != "server":
+            raise ValueError(
+                "a schedule needs `runs_on: server`: a device has no clock to "
+                "start it by"
+            )
+        if self.batch and (t is None or not (t.record_created or t.record_updated)):
+            raise ValueError(
+                "`batch: true` groups the records a record_created or "
+                "record_updated trigger matches, and this workflow has none"
+            )
+        if self.needs.secrets and self.runs_on != "server":
+            raise ValueError("secrets are only available to `runs_on: server`")
+        return self
 
 
 def run_inputs(wf: WorkflowDef) -> dict[str, WorkflowInput]:
@@ -88,6 +357,8 @@ def trigger_summaries(wf: WorkflowDef) -> list[str]:
     """What starts a workflow by itself, one line per trigger ("record_created
     on sample (site, depth)"): what the list and the library show."""
     out = []
+    if wf.triggers is not None and wf.triggers.schedule is not None:
+        out.append(f"schedule {wf.triggers.schedule.cron}")
     for event in ("record_created", "record_updated"):
         trigger = getattr(wf.triggers, event, None) if wf.triggers else None
         if trigger is None:
@@ -97,6 +368,12 @@ def trigger_summaries(wf: WorkflowDef) -> list[str]:
             text += f" ({', '.join(trigger.fields)})"
         out.append(text)
     return out
+
+
+def strip_enabled_text(content: str) -> str:
+    """`content` without its top-level `enabled:` line: a workflow's text as
+    published, whether the person here has it on or off."""
+    return re.sub(r"(?m)^enabled\s*:.*\n?", "", content)
 
 
 def set_enabled_text(content: str, enabled: bool) -> str:

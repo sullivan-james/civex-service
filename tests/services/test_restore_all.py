@@ -109,3 +109,108 @@ def test_the_search_narrows_what_is_restored(ctx: AppContext, survey):
     assert result.restored == 1
     assert survey["recs"][1].id in _live(ctx)
     assert survey["recs"][0].id not in _live(ctx)
+
+
+class _Steps:
+    """A progress sink that records the stages and their totals."""
+
+    cancelled = False
+
+    def __init__(self) -> None:
+        self.stages: list[tuple[str, int]] = []
+        self.done: dict[str, int] = {}
+        self._now = ""
+
+    def phase(self, label: str, total: int = 0, total_bytes: int = 0) -> None:
+        self._now = label
+        self.stages.append((label, total))
+
+    def advance(self, done: int, total: int | None = None) -> None:
+        self.done[self._now] = done
+
+    def add_bytes(self, n: int) -> None:
+        pass
+
+
+def _deleted_survey(ctx: AppContext, survey) -> dict:
+    ctx.record_svc.delete_many([str(r.id) for r in survey["recs"]])
+    ctx.commit()
+    return {"and": [leaf("under", str(survey["enc"].id))]}
+
+
+def _count_finds(monkeypatch, ctx: AppContext) -> list[int]:
+    calls: list[int] = []
+    real = ctx.history_svc._audit.entities
+
+    def counted(*a, **k):
+        calls.append(1)
+        return real(*a, **k)
+
+    monkeypatch.setattr(ctx.history_svc._audit, "entities", counted)
+    return calls
+
+
+def test_restoring_with_the_plans_key_does_not_search_again(
+    ctx: AppContext, survey, monkeypatch
+):
+    where = _deleted_survey(ctx, survey)
+    plan = ctx.history_svc.plan_restore_all(where)
+    assert plan.key
+    finds = _count_finds(monkeypatch, ctx)
+    result = ctx.history_svc.restore_all(where, plan_key=plan.key)
+    ctx.commit()
+    assert finds == []
+    assert (result.restored, result.records, result.blocked) == (3, 3, 0)
+    assert {r.id for r in survey["recs"]} <= _live(ctx)
+
+
+def test_restoring_after_history_moved_searches_again(
+    ctx: AppContext, survey, monkeypatch
+):
+    where = _deleted_survey(ctx, survey)
+    plan = ctx.history_svc.plan_restore_all(where)
+    # Something else is deleted meanwhile: history has moved.
+    ctx.record_svc.delete(str(survey["other"].id))
+    ctx.commit()
+    finds = _count_finds(monkeypatch, ctx)
+    result = ctx.history_svc.restore_all(where, plan_key=plan.key)
+    ctx.commit()
+    assert finds == [1]
+    assert result.records == 3
+
+
+def test_a_key_is_for_the_filter_it_was_made_for_and_unknown_keys_search(
+    ctx: AppContext, survey, monkeypatch
+):
+    where = _deleted_survey(ctx, survey)
+    plan = ctx.history_svc.plan_restore_all(where)
+    finds = _count_finds(monkeypatch, ctx)
+    ctx.history_svc.restore_all({"and": [leaf("kind", "record")]}, plan_key=plan.key)
+    ctx.history_svc.restore_all(where, plan_key="no-such-key")
+    assert finds == [1, 1]
+
+
+def test_the_plan_cache_is_bounded_and_forgets_with_time():
+    from civex.services.restore_plans import RestorePlanCache
+
+    now = [0.0]
+    cache = RestorePlanCache(clock=lambda: now[0])
+    found = ([], [], [], ["a"])
+    keys = [cache.put("s", "f", 1, found) for _ in range(6)]
+    assert cache.get(keys[0], "s", "f", 1) is None  # the oldest went
+    assert cache.get(keys[-1], "s", "f", 1) == found
+    assert cache.get(keys[-1], "other", "f", 1) is None  # another project/person
+    assert cache.get(keys[-1], "s", "f", 2) is None  # history moved
+    now[0] = 10_000
+    assert cache.get(keys[-1], "s", "f", 1) is None  # too old
+
+
+def test_staging_reports_stages_with_totals(ctx: AppContext, survey):
+    where = _deleted_survey(ctx, survey)
+    steps = _Steps()
+    ctx.history_svc.plan_restore_all(where, progress=steps)
+    stages = dict(steps.stages)
+    assert "Finding what was deleted" in stages
+    assert stages["Reading the records"] == 3
+    assert steps.done["Reading the records"] == 3  # it advances, not just starts
+    assert stages["Deciding what can come back"] == 3

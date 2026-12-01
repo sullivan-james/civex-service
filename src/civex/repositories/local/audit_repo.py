@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import (
+    ColumnElement,
     exists,
     insert,
     String,
@@ -95,16 +96,21 @@ def _now_is(state: str):
         ("field", Field),
     ):
         about = AuditLog.entity_type == entity_type
+        # Correlated EXISTS, not `IN (SELECT ...)`: the planner turns it into a
+        # probe of the table's key whatever the statistics say. `IN` with stale
+        # statistics (just after a bulk delete) was planned as a scan of the
+        # subquery per history row, minutes on a large log.
+        test: ColumnElement[bool]
         if state == "live":
-            test = AuditLog.entity_id.in_(
-                select(table.id).where(table.deleted_at.is_(None))
+            test = exists().where(
+                table.id == AuditLog.entity_id, table.deleted_at.is_(None)
             )
         elif state == "deleted":
-            test = AuditLog.entity_id.in_(
-                select(table.id).where(table.deleted_at.is_not(None))
+            test = exists().where(
+                table.id == AuditLog.entity_id, table.deleted_at.is_not(None)
             )
         else:
-            test = AuditLog.entity_id.not_in(select(table.id))
+            test = ~exists().where(table.id == AuditLog.entity_id)
         parts.append(and_(about, test))
     return or_(*parts)
 
@@ -1027,6 +1033,22 @@ class LocalAuditRepository:
         if limit is None:
             return [(t, i) for t, i in rows], False
         return [(t, i) for t, i in rows[:limit]], len(rows) > limit
+
+    def history_head(self) -> int:
+        """Where history stands: the newest entry's write order here (0 when
+        there is none). It moves whenever anything is written, so a result worked
+        out at one head holds while the head is the same."""
+        return int(self._s.scalar(select(func.max(AuditLog.local_seq))) or 0)
+
+    def scope(self) -> str:
+        """Which project and person this is, for a result kept in memory that
+        only they may reuse: the database (and, on PostgreSQL, the schema the
+        request is routed to) and who is acting."""
+        bind = self._s.get_bind()
+        where = str(getattr(bind, "url", id(bind)))
+        if bind.dialect.name == "postgresql":
+            where += "|" + str(self._s.scalar(text("select current_schema()")))
+        return f"{where}|{self._actor or ''}"
 
     def batch_parts(self, batch_id: uuid.UUID) -> list[dict]:
         """What a batch holds, by kind of thing and action, with counts: its own

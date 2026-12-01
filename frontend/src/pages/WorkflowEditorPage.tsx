@@ -25,9 +25,15 @@ import { AutocompleteMenu } from '../components/workflows/YamlAutocomplete'
 import { WorkflowBuilder } from '../components/workflows/builder/WorkflowBuilder'
 import { TemplatePicker } from '../components/workflows/builder/TemplatePicker'
 import { TrialPanel } from '../components/workflows/TrialPanel'
+import { StepScripts } from '../components/workflows/StepScripts'
+import { saveScripts, runsOn, defaultToServer } from '../utils/stepScripts'
+import { useFeatures } from '../hooks/useFeatures'
+import { workflowsInLibrary } from '../utils/features'
+import { WorkflowTestsPanel } from '../components/workflows/WorkflowTestsPanel'
 import {
   getAutocompleteContext,
   getSuggestions,
+  type ProjectNames,
   type Suggestion,
 } from '../utils/workflowAutocomplete'
 import {
@@ -77,16 +83,19 @@ function issuesByStep(issues: WorkflowValidationIssue[] | null) {
   return out
 }
 
-/** The YAML, with autocomplete of plugin ids, config keys and step outputs. */
+/** The YAML, with autocomplete of plugin ids, config keys, step outputs and the
+ * collections, kinds, fields and parameters the workflow names. */
 function YamlEditor({
   content,
   onChange,
   plugins,
+  names,
   viewRef,
 }: {
   content: string
   onChange: (value: string) => void
   plugins: PluginInfo[]
+  names: ProjectNames
   viewRef: React.RefObject<EditorView | null>
 }) {
   const { resolved: theme } = useTheme()
@@ -105,7 +114,7 @@ function YamlEditor({
   const refreshSuggestions = useCallback(
     (text: string, cursor: number) => {
       const ctx = getAutocompleteContext(text, cursor)
-      const matches = ctx ? getSuggestions(ctx, plugins, text) : []
+      const matches = ctx ? getSuggestions(ctx, plugins, text, names) : []
       if (!ctx || matches.length === 0) {
         acContextRef.current = null
         setSuggestions([])
@@ -125,7 +134,7 @@ function YamlEditor({
         })
       }
     },
-    [plugins, viewRef],
+    [plugins, names, viewRef],
   )
 
   const applySuggestion = useCallback(
@@ -248,9 +257,23 @@ export default function WorkflowEditorPage({
   const { data: plugins = [] } = usePlugins()
   const { data: schemas = [] } = useSchemas()
   const { data: collections = [] } = useCollections()
+  const names = useMemo<ProjectNames>(
+    () => ({
+      collections: collections.filter((c) => !c.deleted_at),
+      schemas: schemas
+        .filter((s) => !s.deleted_at)
+        .map((s) => ({
+          name: s.name,
+          fields: s.fields.map((f) => ({ name: f.name, type: f.type })),
+        })),
+    }),
+    [collections, schemas],
+  )
   const { data: existing = [] } = useWorkflows()
   const { data: detail, isLoading } = useWorkflow(isNew ? '' : initialStem)
   const save = useSaveWorkflow()
+  const inLibrary = workflowsInLibrary(useFeatures())
+  const [scripts, setScripts] = useState<Record<string, string>>({})
 
   const template = WORKFLOW_TEMPLATES.find(
     (t) => t.id === params.get('template'),
@@ -291,7 +314,14 @@ export default function WorkflowEditorPage({
     }
     setIssues(null)
     try {
-      const saved = await save.mutateAsync({ stem: stem.trim(), content })
+      await saveScripts(scripts)
+      // A workflow made on a host runs there, unless it says otherwise.
+      const toSave = isNew && inLibrary ? defaultToServer(content) : content
+      const saved = await save.mutateAsync({
+        stem: stem.trim(),
+        content: toSave,
+        baseVersion: isNew ? undefined : detail?.version,
+      })
       if (isNew)
         navigate(`/workflows/${encodeURIComponent(saved.stem)}`, {
           replace: true,
@@ -487,7 +517,19 @@ export default function WorkflowEditorPage({
                     setContent(text)
                   }}
                   plugins={plugins}
+                  names={names}
                   viewRef={viewRef}
+                />
+                {inLibrary && runsOn(content ?? '') === 'device' && !isNew && (
+                  <p className="text-sm text-attention">
+                    This workflow runs on a device, so it won’t run here. Add
+                    runs_on: server to the YAML.
+                  </p>
+                )}
+                <StepScripts
+                  content={content ?? ''}
+                  scripts={scripts}
+                  onChange={setScripts}
                 />
                 {issues && (
                   <div className="max-h-40 space-y-2 overflow-auto rounded-md border border-danger-subtle-border bg-danger-subtle p-2 text-xs">
@@ -529,6 +571,7 @@ export default function WorkflowEditorPage({
               schema={draft?.schema ?? ''}
               inputs={inputs}
               plugins={plugins}
+              scripts={scripts}
               ready={!!draft && toFinish === 0}
               waiting={
                 draft
@@ -544,6 +587,7 @@ export default function WorkflowEditorPage({
                 ) : null
               }
             />
+            {routeStem && <WorkflowTestsPanel stem={routeStem} />}
             {draft && triggered && (
               <p className="text-xs text-fg-muted">
                 {draft.enabled

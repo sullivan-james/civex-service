@@ -23,6 +23,7 @@ import type { FilterTreeWire } from '../utils/filterTree'
  * 15 seconds, long enough for a bulk start to go unseen). */
 function refreshRuns(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ['jobs'] })
+  qc.invalidateQueries({ queryKey: ['hosted-runs'] })
   qc.invalidateQueries({ queryKey: ['automation'] })
 }
 
@@ -42,8 +43,15 @@ export function useSaveWorkflow() {
   const qc = useQueryClient()
   const toast = useToast()
   return useMutation({
-    mutationFn: ({ stem, content }: { stem: string; content: string }) =>
-      workflowsApi.save(stem, content),
+    mutationFn: ({
+      stem,
+      content,
+      baseVersion,
+    }: {
+      stem: string
+      content: string
+      baseVersion?: number | null
+    }) => workflowsApi.save(stem, content, baseVersion),
     onSuccess: (saved) => {
       qc.invalidateQueries({ queryKey: ['workflows'] })
       toast.success(`Workflow "${saved.name}" saved`)
@@ -76,14 +84,16 @@ export function useWorkflowPreview(
   recordIds: string[],
   files: Record<string, File[]>,
   enabled: boolean,
+  scripts: Record<string, string> = {},
 ) {
   const fileKey = Object.entries(files).map(([k, list]) => [
     k,
     list.map((f) => `${f.name}:${f.size}:${f.lastModified}`),
   ])
   return useQuery({
-    queryKey: ['workflow-preview', content, recordIds, fileKey],
-    queryFn: () => workflowsApi.tryMany(content, recordIds, files),
+    queryKey: ['workflow-preview', content, recordIds, fileKey, scripts],
+    queryFn: () =>
+      workflowsApi.tryMany(content, recordIds, files, undefined, scripts),
     enabled,
     placeholderData: keepPreviousData,
     retry: false,

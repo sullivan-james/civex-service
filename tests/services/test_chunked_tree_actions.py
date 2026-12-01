@@ -175,8 +175,12 @@ def test_a_delete_reports_records_of_records(ctx, forest, monkeypatch):
 
     monkeypatch.setattr(progress_module.Progress, "advance", watch)
     _drive(ctx, ctx.record_svc.delete_many_chunks(_roots(trees), progress=progress))
-    # After each statement (7 records, the rest of the chunk, the last tree).
-    assert seen == [("Deleting records", n, 15) for n in (7, 10, 15)]
+    # Counting what goes with the trees comes first (a running count, no total),
+    # then after each statement (7 records, the rest of the chunk, the last tree).
+    assert seen[0][0] == "Counting what goes with them" and seen[0][2] == 0
+    assert [s for s in seen if s[0] == "Deleting records"] == [
+        ("Deleting records", n, 15) for n in (7, 10, 15)
+    ]
 
 
 def test_one_tree_bigger_than_a_chunk_is_committed_whole(ctx, forest, monkeypatch):

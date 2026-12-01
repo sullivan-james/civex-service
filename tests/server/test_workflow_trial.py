@@ -186,3 +186,37 @@ def test_trying_on_named_records_says_where_it_cannot_run(client: TestClient) ->
     assert trials[0]["result"]["ok"] is True
     assert trials[1]["result"] is None and "doc records" in trials[1]["problem"]
     assert trials[2]["problem"] == "No such record."
+
+
+def test_a_trial_refuses_a_script_path_outside_civex(client: TestClient) -> None:
+    rid = _record(client, subject="x", title="old")
+    bad = client.post(
+        "/api/workflows/try",
+        json={"content": _COPY, "record_id": rid, "scripts": {"../x.py": "pass\n"}},
+    )
+    assert bad.status_code == 422
+    ok = client.post(
+        "/api/workflows/try",
+        json={"content": _COPY, "record_id": rid, "scripts": {"steps/a.py": "pass\n"}},
+    )
+    assert ok.status_code == 200, ok.text
+
+
+def test_a_step_script_is_read_and_saved_next_to_the_workflows(
+    client: TestClient,
+) -> None:
+    assert client.get("/api/workflows/scripts/steps/a.py").json()["content"] is None
+    saved = client.put("/api/workflows/scripts/steps/a.py", json={"content": "x = 1\n"})
+    assert saved.status_code == 200
+    assert (
+        client.get("/api/workflows/scripts/steps/a.py").json()["content"] == "x = 1\n"
+    )
+    assert client.put(
+        "/api/workflows/scripts/../a.py", json={"content": ""}
+    ).status_code in (404, 422)
+    assert (
+        client.put(
+            "/api/workflows/scripts/workflows/a.yaml", json={"content": ""}
+        ).status_code
+        == 422
+    )

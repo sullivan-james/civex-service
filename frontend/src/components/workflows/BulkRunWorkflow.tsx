@@ -43,7 +43,21 @@ export function BulkRunWorkflow({
     run.mutate(
       { name: wf.name, recordIds },
       {
-        onSuccess: ({ started, skipped }) => {
+        onSuccess: ({ started, skipped, hosted }) => {
+          if (hosted) {
+            const url = hosted.url
+            toast.success(
+              'Run started.',
+              url
+                ? {
+                    action: {
+                      label: 'View run',
+                      onClick: () => window.open(url, '_blank', 'noopener'),
+                    },
+                  }
+                : undefined,
+            )
+          }
           if (started.length > 0)
             toast.success(
               `Started ${wf.name} on ${started.length.toLocaleString()} ${started.length === 1 ? 'record' : 'records'}.`,

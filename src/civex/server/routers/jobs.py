@@ -220,6 +220,9 @@ def rerun_jobs(
         if original is None:
             skipped.append(SkippedJob(id=raw, reason="No such run."))
             continue
+        if original.record_id is None:
+            skipped.append(SkippedJob(id=raw, reason="It wasn't about a record."))
+            continue
         try:
             record = ctx.record_svc.get(str(original.record_id))
         except NotFoundError:
@@ -296,6 +299,8 @@ def rerun_job(
     if original is None:
         raise HTTPException(404, detail=f"Job '{job_id}' not found")
 
+    if original.record_id is None:
+        raise HTTPException(422, detail="That run wasn't about a record.")
     try:
         record = ctx.record_svc.get(str(original.record_id))
     except NotFoundError as e:

@@ -4,6 +4,7 @@ import type {
   TrialMany,
   TrialOnRecord,
   TrialRecordChange,
+  StepExecution,
   TrialResult,
   WorkflowInput,
 } from '../../api/workflows'
@@ -13,6 +14,11 @@ import { useWorkflowPreview } from '../../hooks/useWorkflows'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useSchemas } from '../../hooks/useSchemas'
 import { displayLabel } from '../../utils/naming'
+import {
+  RESOLVED_SHOWN,
+  resolvedRecords,
+  type ResolvedRecord,
+} from '../../utils/resolvedStep'
 import {
   Badge,
   Button,
@@ -43,6 +49,9 @@ interface Props {
   /** Whether it is finished enough to try; `waiting` says what is missing. */
   ready?: boolean
   waiting?: string
+  /** Step scripts being edited, not saved yet ({path: text}): tried in place
+   * of the saved ones. */
+  scripts?: Record<string, string>
   /** Called when the server refuses the YAML itself, with its problems
    * (they are listed here too). */
   onInvalid?: (issues: WorkflowValidationIssue[]) => void
@@ -127,6 +136,65 @@ function ChangeCard({ change }: { change: TrialRecordChange }) {
   )
 }
 
+/** What a program step is given per record: the `context:` values found above
+ * it and the `lookup:` files fetched for it. Nothing for a step with neither. */
+function ResolvedInputs({ step }: { step: StepExecution }) {
+  const rows = resolvedRecords(step)
+  if (rows.length === 0) return null
+  return (
+    <div className="mt-1 space-y-1">
+      <DataTable
+        dense
+        columns={[
+          {
+            key: 'record',
+            header: 'Record',
+            render: (r: ResolvedRecord) => <RecordLink id={r.recordId} />,
+          },
+          {
+            key: 'context',
+            header: 'Context',
+            render: (r: ResolvedRecord) =>
+              r.context.length === 0 ? (
+                ''
+              ) : (
+                <span>
+                  {r.context.map((c) => (
+                    <span key={c.name} className="mr-3 whitespace-nowrap">
+                      {c.name}:{' '}
+                      {c.value ?? <span className="text-fg-muted">none</span>}
+                    </span>
+                  ))}
+                </span>
+              ),
+          },
+          {
+            key: 'lookup',
+            header: 'Files',
+            render: (r: ResolvedRecord) =>
+              r.skipped ? (
+                <span className="text-attention">Left out: {r.skipped}</span>
+              ) : (
+                r.lookups.map((l) => (
+                  <span key={l.name} className="mr-3 whitespace-nowrap">
+                    {l.name}: {l.file}
+                  </span>
+                ))
+              ),
+          },
+        ]}
+        rows={rows}
+        getRowId={(r) => r.recordId}
+      />
+      {rows.length >= RESOLVED_SHOWN && (
+        <p className="text-fg-muted">
+          The first {RESOLVED_SHOWN} records are shown.
+        </p>
+      )}
+    </div>
+  )
+}
+
 function Outcome({
   result,
   plugins,
@@ -185,12 +253,16 @@ function Outcome({
         <ChangeCard key={c.record_id} change={c} />
       ))}
       {result.steps.length > 0 && (
-        <Disclosure summary="Step by step">
+        <Disclosure
+          summary="Step by step"
+          defaultOpen={result.steps.some((s) => resolvedRecords(s).length > 0)}
+        >
           <ol className="space-y-1 p-3 text-xs">
             {result.steps.map((s) => (
               <li key={s.step_id}>
                 <span className="font-medium">{stepName(s.step_id)}</span>:{' '}
                 {s.status === 'failed' ? s.error : stepStory(s)}
+                <ResolvedInputs step={s} />
               </li>
             ))}
           </ol>
@@ -302,6 +374,7 @@ export function TrialPanel({
   plugins,
   ready = true,
   waiting,
+  scripts,
   onInvalid,
   after,
 }: Props) {
@@ -318,6 +391,7 @@ export function TrialPanel({
   )
   // Typing in the builder asks once it pauses, not on every key.
   const asked = useDebouncedValue(content, 600)
+  const askedScripts = useDebouncedValue(JSON.stringify(scripts ?? {}), 600)
   const ids = chosen ?? []
   // Only what is on screen is tried: `ready` describes it, not the YAML of a
   // moment ago that the pause is still holding.
@@ -325,9 +399,16 @@ export function TrialPanel({
     !!schema &&
     ready &&
     asked === content &&
+    askedScripts === JSON.stringify(scripts ?? {}) &&
     filesGiven &&
     (chosen === null || chosen.length > 0)
-  const preview = useWorkflowPreview(asked, ids, files, enabled)
+  const preview = useWorkflowPreview(
+    asked,
+    ids,
+    files,
+    enabled,
+    JSON.parse(askedScripts),
+  )
   const changed = useChangedSince(preview.data)
   const invalid =
     preview.error instanceof ApiError && Array.isArray(preview.error.detail)
