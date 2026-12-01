@@ -285,7 +285,7 @@ export function PipelineView({
       {draft.steps.map((step, i) => {
         const plugin = plugins.find((p) => p.id === step.plugin)
         const title = step.run
-          ? stepName(step.id)
+          ? (step.run.file ?? stepName(step.id))
           : step.uses
             ? step.uses.replace(/^\.\//, '')
             : (plugin?.name ?? (step.plugin || 'New step'))

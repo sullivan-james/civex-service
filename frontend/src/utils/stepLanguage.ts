@@ -1,10 +1,10 @@
-import { environmentOf } from './workflowEnvironments'
+import { ENVIRONMENTS, environmentOf } from './workflowEnvironments'
 
 /** The languages a commands step's code can be in. The builder keeps code in a
  * file of the workflow's folder, named after the step, and the step runs it
  * with `<runner> <file>`; YAML written by hand may still hold shell inline. */
 export interface StepLanguage {
-  id: 'python' | 'r' | 'node' | 'java' | 'shell'
+  id: 'python' | 'r' | 'node' | 'julia' | 'java' | 'shell'
   label: string
   ext: string
   runner: string
@@ -14,12 +14,19 @@ export const STEP_LANGUAGES: StepLanguage[] = [
   { id: 'python', label: 'Python', ext: 'py', runner: 'python' },
   { id: 'r', label: 'R', ext: 'R', runner: 'Rscript' },
   { id: 'node', label: 'Node', ext: 'js', runner: 'node' },
+  { id: 'julia', label: 'Julia', ext: 'jl', runner: 'julia' },
   { id: 'java', label: 'Java', ext: 'java', runner: 'java' },
   { id: 'shell', label: 'Shell', ext: 'sh', runner: 'sh' },
 ]
 
+const SHELL = STEP_LANGUAGES[STEP_LANGUAGES.length - 1]
+
+/** The languages a step's code file (`file: clean.py`) can be in: Java runs
+ * from a .sh file. */
+export const FILE_LANGUAGES = STEP_LANGUAGES.filter((l) => l.id !== 'java')
+
 export const languageById = (id: string) =>
-  STEP_LANGUAGES.find((l) => l.id === id) ?? STEP_LANGUAGES[4]
+  STEP_LANGUAGES.find((l) => l.id === id) ?? SHELL
 
 /** The language a step's environment is for: Python in a Python image, and so
  * on; shell with no environment (or one that isn't a listed language). */
@@ -36,7 +43,7 @@ export const fileFor = (stepId: string, lang: StepLanguage) =>
 export const runLine = (lang: StepLanguage, file: string) =>
   `${lang.runner} ${file}`
 
-const RUNNER = /^(python3?|Rscript|node|sh|bash|java)\s+(\S+)\s*$/
+const RUNNER = /^(python3?|Rscript|node|julia|sh|bash|java)\s+(\S+)\s*$/
 
 /** The file a run line points at when it is exactly `<runner> <file>` and that
  * file is one of the workflow's, else null (code written inline, or a line
@@ -50,7 +57,34 @@ export function fileOfRunLine(command: string, files: string[]): string | null {
  * line when it names one). */
 export function languageOfFile(file: string): StepLanguage {
   const ext = file.split('.').pop() ?? ''
-  return STEP_LANGUAGES.find((l) => l.ext === ext) ?? STEP_LANGUAGES[4]
+  return (
+    STEP_LANGUAGES.find((l) => l.ext === (ext === 'r' ? 'R' : ext)) ?? SHELL
+  )
+}
+
+/** The line civex runs a step's `file:` with: `python clean.py`. */
+export const fileLine = (file: string) =>
+  `${languageOfFile(file).runner} ${file}`
+
+/** The image a step's `file:` runs in when neither the step nor the workflow
+ * names one ('' for a shell script: this computer, or the host's say). */
+export function defaultImageOf(file: string): string {
+  const id = languageOfFile(file).id
+  return ENVIRONMENTS.find((e) => e.id === id)?.image ?? ''
+}
+
+const FILE_NAME =
+  /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$/
+
+/** Why `name` can't be a step's code file, or null (civex checks the same). */
+export function fileNameProblem(name: string): string | null {
+  if (!FILE_NAME.test(name) || name.split('/').includes('..'))
+    return 'Use letters, digits, “_”, “-” and “.”, with “/” between folders.'
+  const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : ''
+  if (ext === 'java') return 'Run Java from a .sh file (java Main.java).'
+  if (!FILE_LANGUAGES.some((l) => l.ext === ext) && ext !== 'r')
+    return `End it in ${FILE_LANGUAGES.map((l) => '.' + l.ext).join(', ')}.`
+  return null
 }
 
 /** Which language inline commands look written in, when it isn't shell; null
