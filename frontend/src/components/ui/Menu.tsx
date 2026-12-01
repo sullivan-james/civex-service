@@ -131,7 +131,7 @@ export function Menu({
               if (entry.to !== undefined && !entry.disabled)
                 return (
                   <Link
-                    key={entry.label}
+                    key={`${i}-${entry.label}`}
                     to={entry.to}
                     role="menuitem"
                     onClick={() => setOpen(false)}
@@ -142,7 +142,7 @@ export function Menu({
                 )
               return (
                 <button
-                  key={entry.label}
+                  key={`${i}-${entry.label}`}
                   type="button"
                   role="menuitem"
                   disabled={entry.disabled}

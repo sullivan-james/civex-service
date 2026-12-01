@@ -6,6 +6,20 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+### Added
+
+- The desktop app opens projects in windows of their own, several at once:
+  "Open another project in a new window…" and each recent project under
+  "Open in a new window" in the Project menu, and a right-click menu on the
+  start screen's recent projects (Open, Open in a new window, Remove from
+  list). Opening a project that already has a window brings that window
+  forward instead of opening it twice. Each new window opens a step down and
+  right of the last. On Linux each window open at once keeps its web data in a
+  folder of its own; on Windows they share one, as WebView2 allows. civex
+  updates only from the first window, once the others are closed.
+
 ## v2.4.1 — large releases list their files again, tests say where they wait (2026-12-01)
 
 ### Added
