@@ -596,12 +596,40 @@ def guide_import(page: Page, base: str) -> None:
     shot("done")
 
 
+def guide_undo(page: Page, base: str) -> None:
+    """Put back an overwritten value; bring back a deleted book."""
+    shot = Shots(page, "undo")
+    api = Api(base)
+    ids = seed_library(api)
+    book = ids["The Left Hand of Darkness"]
+    data = api.call("GET", f"/records/{book}")["data"]
+    api.call("PATCH", f"/records/{book}", {"data": {**data, "status": "Lost"}})
+    api.call("DELETE", f"/records/{ids['Things Fall Apart']}")
+
+    page.goto(base + f"/records/{book}")
+    main = page.locator("main")
+    main.get_by_role("tab", name="History").click()
+    page.wait_for_timeout(500)
+    shot("history")
+    main.get_by_text("Record updated").first.click()
+    page.get_by_role("button", name="Revert…").click()
+    page.wait_for_timeout(500)
+    shot("revert", settle=False)
+    page.keyboard.press("Escape")
+
+    page.goto(base + "/activity")
+    page.get_by_role("button", name="Deleted").click()
+    page.get_by_text("Things Fall Apart").first.wait_for()
+    shot("activity-deleted")
+
+
 GUIDES: dict[str, Callable[[Page, str], None]] = {
     "first-project": guide_first_project,
     "find-and-edit": guide_find_and_edit,
     "connect": guide_connect,
     "around": guide_around,
     "import": guide_import,
+    "undo": guide_undo,
 }
 
 
