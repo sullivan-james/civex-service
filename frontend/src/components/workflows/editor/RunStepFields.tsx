@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { Field, MultiPick, Textarea, type TextareaProps } from '../../ui'
+import { useState, type MutableRefObject } from 'react'
+import { Field, Textarea, type TextareaProps } from '../../ui'
+import { StepCode } from './StepCode'
 import type { DraftRun } from '../../../utils/workflowModel'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import type { Problems } from '../../../utils/workflowChecks'
@@ -40,36 +41,77 @@ export function RunStepFields({
   fileFields,
   kind,
   problems,
+  failedLine,
+  insertRef,
+  onUseForAll,
+  scripts,
+  onScripts,
   onChange,
 }: {
+  /** Make this step's environment the workflow's, for every step. */
+  onUseForAll?: (image: string) => void
   id: string
   run: DraftRun
   workflowImage: string
   fileFields: { value: string; label: string }[]
   kind: string
   problems: Problems
+  /** The line of the commands a run failed on. */
+  failedLine?: number | null
+  insertRef?: MutableRefObject<((text: string) => void) | null>
+  /** The workflow's files edited and not saved yet, and how to change them. */
+  scripts: Record<string, string>
+  onScripts: (scripts: Record<string, string>) => void
   onChange: (run: DraftRun) => void
 }) {
+  const [picking, setPicking] = useState(false)
   const inherited = workflowImage
-    ? `Same as the workflow (${environmentOf(workflowImage)?.label ?? workflowImage})`
-    : 'None: this computer'
+    ? `Same as workflow (${environmentOf(workflowImage)?.label ?? workflowImage})`
+    : 'Same as workflow (this computer)'
   return (
     <div className="space-y-3">
-      <Field label="Commands" error={problems[`${id}/command`]}>
-        <Textarea
-          rows={3}
-          className="font-mono text-xs"
-          value={run.command}
-          placeholder="python script.py"
-          onChange={(e) => onChange({ ...run, command: e.target.value })}
-        />
-      </Field>
-      <EnvironmentSelect
-        value={run.image}
-        none={inherited}
-        error={problems[`${id}/image`]}
-        onChange={(image) => onChange({ ...run, image })}
+      <StepCode
+        id={id}
+        run={run}
+        workflowImage={workflowImage}
+        scripts={scripts}
+        onScripts={onScripts}
+        error={problems[`${id}/command`]}
+        failedLine={failedLine}
+        insertRef={insertRef}
+        onChange={onChange}
       />
+      <div className="space-y-2">
+        <p className="flex flex-wrap items-center gap-2 text-sm">
+          Runs in{' '}
+          {environmentOf(run.image || workflowImage)?.label ??
+            (run.image || workflowImage || 'this computer (no container)')}
+          <button
+            type="button"
+            className="text-accent"
+            onClick={() => setPicking((p) => !p)}
+          >
+            Change
+          </button>
+          {run.image && run.image !== workflowImage && onUseForAll && (
+            <button
+              type="button"
+              className="text-accent"
+              onClick={() => onUseForAll(run.image)}
+            >
+              Use for all steps
+            </button>
+          )}
+        </p>
+        {picking && (
+          <EnvironmentSelect
+            value={run.image}
+            none={inherited}
+            error={problems[`${id}/image`]}
+            onChange={(image) => onChange({ ...run, image })}
+          />
+        )}
+      </div>
       {(run.image || workflowImage) && (
         <Field
           label="Setup (one line each, run once)"
@@ -80,19 +122,6 @@ export function RunStepFields({
             onChange={(setup) => onChange({ ...run, setup })}
           />
         </Field>
-      )}
-      {fileFields.length > 0 && (
-        <div className="space-y-1">
-          <MultiPick
-            label={`Files from each ${kind}`}
-            options={fileFields}
-            value={run.files}
-            onChange={(files) => onChange({ ...run, files })}
-          />
-          {problems[`${id}/files`] && (
-            <p className="text-xs text-danger">{problems[`${id}/files`]}</p>
-          )}
-        </div>
       )}
     </div>
   )

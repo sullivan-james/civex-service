@@ -108,12 +108,64 @@ supported yet: it is refused with that message unless a host supplies a
 `StepSource` (`Project.step_source`), which hands civex the files of the folder
 a reference names.
 
-## Handing a table to a later step
+## What a commands step gets and gives
 
-A `run:` step can hand a table to a later built-in: write
-`$CIVEX_OUT/tables/<name>.csv` (every cell is read as text), and a later step's
-input `<step id>.<name>` receives it, for example `inputs: {rows: make.rows}` on
-a `civex.save_records@1` step. A table name is letters, digits, `_` and `-`.
+A commands step reads what it **gets** from `$CIVEX_IN` and leaves what it
+**gives** in `$CIVEX_OUT`, in the same shapes. Each is one name:
+
+| Shape | In `$CIVEX_IN` and `$CIVEX_OUT` |
+|---|---|
+| a value | the text file `<name>` (a string or number as text; structured values as JSON) |
+| a table | the CSV `<name>.csv` (every cell text) |
+| files (one file, or a set) | the folder `<name>/` holding them (a record's file is `<name>/<its filename>`) |
+
+What it gets is listed in `inputs:` (`name: <step>.<output>`, or
+`name: __record__.<field>` for a field or file of the record the workflow runs
+on). A small value (4 KB or less) is also in `$CIVEX_IN_<NAME>`; a file, table or
+set is the path in `$CIVEX_IN_<NAME>` (a name that is not shell-safe has none).
+What it gives is listed in `outputs:`: each name must be there when the step
+ends, or it fails naming it. Anything else left in `$CIVEX_OUT` is scratch: the
+run's step lists its names so the editor can offer to declare them. A later
+built-in takes a table as `<step>.<name>`. The `civex` command is for what the
+step does to records (`records set` and `create`, `file put` to attach a file to
+a record), warnings and failures, lookups and artifacts.
+
+## Declared outputs and loops
+
+A later step can run once for each item of an output.
+
+```yaml
+steps:
+  - id: list
+    outputs: [rows, total]        # the step must give both, or it fails naming the missing one
+    run: |
+      ls *.csv | awk 'BEGIN{print "name"}{print}' > "$CIVEX_OUT/rows.csv"
+      ls *.csv | wc -l > "$CIVEX_OUT/total"
+  - id: each
+    for_each: list.rows            # one run per row
+    run: echo "$CIVEX_ITEM_NAME ($CIVEX_ITEM_INDEX of $CIVEX_ITEM_COUNT)"
+```
+
+`for_each: <step>.<output>` takes a table (`<name>.csv`: each row), a set of
+files, a list, or a text output (a JSON array, else one item per line); at most 500
+items. Items run one after another. The step sees `$CIVEX_ITEM` (the item as
+JSON), `$CIVEX_ITEM_INDEX`, `$CIVEX_ITEM_COUNT`, and for a row each
+shell-safe column as `$CIVEX_ITEM_<COLUMN>` (a plain value is
+`$CIVEX_ITEM_VALUE`). An item that fails is a `fail` warning on the step and
+the others go on; every item failing fails the step. What the items gave is
+gathered for later steps: a text output becomes the list of each item's value
+(null where one failed), tables are joined, counts add, and `items` and
+`items_failed` say how many. A step with `for_each` runs in its own sandbox,
+not in a shared job.
+
+### Giving files
+
+A step can give a set of files: write them under `$CIVEX_OUT/<name>/` and
+list `<name>` in `outputs:`. A later step with `for_each: <step>.<name>` runs
+once per file, with `$CIVEX_ITEM_NAME` (the file's name) and
+`$CIVEX_ITEM_PATH` (the file, in the step's own folder). At most 500 files.
+To attach a file to the record instead, use
+`civex file put "$CIVEX_RECORD_ID" <field> <path>`.
 
 ## Context and lookups
 

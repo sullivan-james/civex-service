@@ -240,6 +240,9 @@ class TrialRequest:
     inputs: dict[str, Any] = field(default_factory=dict)
     # Who asked, as the project names them (`Project.actor`).
     actor: str | None = None
+    # Run only this step (and the steps it needs that have no kept outputs):
+    # "run this step". `civex.workflows.host.try_for_host(only_step=...)` does it.
+    only_step: str | None = None
 
 
 @dataclass(frozen=True)

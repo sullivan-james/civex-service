@@ -224,6 +224,7 @@ def test_rows_to_records_creates_one_record_per_row(
     result = registration.invoke({"rows": df}, config, wf_ctx, 60.0)
 
     assert result.outputs == {
+        "saved": 2,
         "created": 2,
         "updated": 0,
         "unchanged": 0,
@@ -362,6 +363,7 @@ def test_upsert_records_creates_then_updates_by_key(
         {"rows": pd.DataFrame([{"sku": "A1", "qty": 5}])}, config, wf_ctx, 60.0
     )
     assert result1.outputs == {
+        "saved": 1,
         "created": 1,
         "updated": 0,
         "unchanged": 0,
@@ -373,6 +375,7 @@ def test_upsert_records_creates_then_updates_by_key(
         {"rows": pd.DataFrame([{"sku": "A1", "qty": 9}])}, config, wf_ctx, 60.0
     )
     assert result2.outputs == {
+        "saved": 1,
         "created": 0,
         "updated": 1,
         "unchanged": 0,
@@ -402,6 +405,7 @@ def test_upsert_records_skips_and_names_rows_with_missing_key_value(
 
     # Counted and named now, not dropped without a word.
     assert result.outputs == {
+        "saved": 0,
         "created": 0,
         "updated": 0,
         "unchanged": 0,

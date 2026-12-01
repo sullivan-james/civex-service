@@ -137,17 +137,34 @@ directory: the workflow's own files, as a tree it may read and write. Those file
 live in the library under the workflow's folder, `_civex/steps/<workflow>/`
 (`steps/transcribe/tools/transcribe.py`, `steps/transcribe/requirements.txt`),
 and the step sees them without that prefix (`tools/transcribe.py`,
-`requirements.txt`). They are text files (`.py .sh .txt .md .json .yaml .toml
-.csv` and the other script types), at most 30 and 1 MB together, published with
+`requirements.txt`). They are text files, never binaries: source and build files
+in most languages (`.py .sh .r .jl .js .ts .java .kt .c .h .cpp .hpp .go .rs .rb
+.pl .lua .f90 .sql`, `Makefile`, `Dockerfile`, `CMakeLists.txt`, requirements and
+lock files) and data and settings files (`.txt .md .json .yaml .toml .csv`), at
+most 30 and 1 MB together, published with
 the workflow and checked out fresh for every step; what a step writes there is
 not kept. A step imports its workflow's helpers from the workspace
 (`PYTHONPATH` includes it).
+
+### A terminal in a step
+
+**Open a terminal** on a commands step opens a shell in that step's own
+environment: its image under Docker, else bash on this machine. It is built by
+the same code a run uses, so it has the step's `$CIVEX_IN` as the last Try left
+it (a step that gets an earlier step's output needs a Try first), the record's
+files, the workflow's files as the working directory and the same variables
+(not `$CIVEX_ITEM*`). Nothing the step is told to run is run. It is on this
+machine only (the `terminal` and `local_workflows` features), one session for each
+person, and ends after 15 minutes without a keystroke or when it is closed.
 
 ### Jobs: one sandbox for the commands
 
 On a host that runs steps in sandboxes, consecutive `run:` command steps are one
 job: they run in order in one sandbox and one workspace, so a file a step writes
-is there for the next, and `env` is what the workflow and each step declare. The
+is there for the next (a program built in one step can be run by the next, in the
+same environment), and `env` is what the workflow and each step declare. A step
+that names a different `image` starts a new sandbox: hand the binary on as an
+output (`$CIVEX_OUT/<name>/`, a folder) instead. The
 first step that fails stops the job and the run, unless it says
 `continue-on-error: true` (it is then reported as failed and the next step runs).
 
@@ -196,7 +213,9 @@ A `run:` step is told where its records are by environment variables:
 | `CIVEX_CHILDREN` | with [`children:`](#children-records-beneath-the-run-records) only: `_children.jsonl`, one `{"id", "schema", "parent", "fields"}` per line; `CIVEX_CHILD_COUNT` is how many |
 | `CIVEX_INPUT_DIR` | the staged files, `<record id>/<field>/<filename>` |
 | `CIVEX_PARAMS` | the step's `params` as JSON |
-| `CIVEX_OUT` | a folder of this step's own: what it leaves there is its answer |
+| `CIVEX_IN`, `CIVEX_IN_<NAME>` | what the step gets (`inputs:`): a file, CSV or folder for each name; a small value, or the path of the rest, in the variable |
+| `CIVEX_OUT` | a folder of this step's own: what it gives (`outputs:`: a file, a CSV or a folder for each name) and what it changes (the `civex` command, `set.json`) |
+| `CIVEX_ITEM`, `CIVEX_ITEM_<COLUMN>`, `CIVEX_ITEM_PATH` | with `for_each:` only: the item, its columns, the file's path |
 | `CIVEX_ARTIFACTS` | the job's folder for [artifacts](#artifacts) |
 
 and has a `civex` command on its `PATH` (standard library Python, so the image
@@ -208,7 +227,6 @@ civex records get ID [--field F]
 civex records set ID field=text field:=json field@=file
 civex records create SCHEMA field=value ... [--collection C] [--parent ID]
 civex file get ID FIELD [--to PATH]         civex file put ID FIELD PATH [--name N]
-civex output name=value                     civex output get NAME
 civex log MESSAGE...
 civex warn MESSAGE... [--record ID]         civex fail MESSAGE... [--record ID]
 civex artifact upload NAME PATH...          civex artifact get NAME [DEST]
@@ -264,9 +282,10 @@ space and is ignored.
 A step after another in a job sees what the earlier step asked for: `civex
 records get` and `civex file get` lay the earlier steps' changes over the records
 file (`$CIVEX_RECORDS` itself stays as the job began, and records an earlier step
-created have no id yet, so they are not shown). `civex output name=value` is read
-by a later step in the job with `civex output get NAME`, and by steps in later
-jobs as `<step>.<name>` in `if:` and `inputs:`.
+created have no id yet, so they are not shown). What a step gives in
+`$CIVEX_OUT` (`outputs:`) is read by later steps as `<step>.<name>` in `if:` and
+`inputs:`, and arrives in their `$CIVEX_IN` (see Steps: what a commands step
+gets and gives).
 
 ### Children: records beneath the run's records
 

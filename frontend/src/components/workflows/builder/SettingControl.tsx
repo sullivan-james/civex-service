@@ -1,16 +1,21 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { workflowsApi } from '../../../api/workflows'
+import { useDebouncedValue } from '../../../hooks/useDebouncedValue'
 import type { Schema } from '../../../api/schemas'
 import type { Collection } from '../../../api/collections'
 import {
   Button,
   Checkbox,
   CheckRow,
+  Disclosure,
   Field,
   Input,
   Modal,
   ModalBody,
   ModalHeader,
   Select,
+  SegmentedControl,
   Textarea,
 } from '../../ui'
 import { PatternFromExampleDialog } from '../../files/PatternFromExample'
@@ -183,11 +188,46 @@ function exampleSource(
   }
 }
 
+/** The record each of a few example file names would be attached to by the
+ * step's own matching (the server, when the step says which field to match). */
+function useFilePreview(
+  names: string[],
+  schema: string,
+  matchOn: string,
+  pattern: string,
+  workflowSchema: string,
+) {
+  const asked = useDebouncedValue({ names: names.slice(0, 5), pattern }, 400)
+  return useQuery({
+    queryKey: ['file-preview', schema, matchOn, workflowSchema, asked],
+    queryFn: () =>
+      workflowsApi.previewFiles({
+        names: asked.names,
+        schema,
+        match_on: matchOn,
+        pattern: asked.pattern,
+        workflow_schema: workflowSchema,
+      }),
+    enabled: !!(schema && matchOn && asked.pattern && asked.names.length),
+    retry: false,
+  })
+}
+
 function PatternControl(props: Props & { id?: string }) {
   const { setting, value, onChange, ctx, onChangeSome, id } = props
   const [open, setOpen] = useState(false)
   const source = exampleSource(setting, ctx)
   const examples = useExampleFilenames(source.schema, source.field)
+  const matchOn = Array.isArray(ctx.config.match_on)
+    ? str(ctx.config.match_on[0])
+    : ''
+  const preview = useFilePreview(
+    examples,
+    str(ctx.config.schema),
+    matchOn,
+    str(value),
+    ctx.schema,
+  )
   const readAs = setting.hint.read_as
     ? str(ctx.config[setting.hint.read_as]) || 'string'
     : 'string'
@@ -197,18 +237,38 @@ function PatternControl(props: Props & { id?: string }) {
   // on the names; the pattern is made from it.
   const initial = isDate && dateKey ? str(ctx.config[dateKey]) : str(value)
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Input
-        size="sm"
-        id={id}
-        value={str(value)}
-        className="min-w-0 flex-1 font-mono"
-        placeholder="Build it from an example →"
-        onChange={(e) => onChange(e.target.value)}
-      />
-      <Button size="sm" onClick={() => setOpen(true)}>
-        Build from an example…
-      </Button>
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" id={id} onClick={() => setOpen(true)}>
+          Pick from an example file name…
+        </Button>
+      </div>
+      {preview.data && (
+        <ul className="space-y-0.5 text-xs text-fg-muted" aria-label="Examples">
+          {preview.data.map((r) => (
+            <li key={r.name}>
+              <span className="font-mono">{r.name}</span> →{' '}
+              {r.key === null
+                ? 'no match'
+                : r.record_id
+                  ? (r.record_name ?? r.key)
+                  : 'new record'}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Disclosure summary="Advanced: the pattern">
+        <div className="p-3">
+          <Input
+            size="sm"
+            value={str(value)}
+            aria-label="Pattern"
+            className="font-mono"
+            placeholder="sel_(\\d+)"
+            onChange={(e) => onChange(e.target.value)}
+          />
+        </div>
+      </Disclosure>
       {open && (
         <PatternFromExampleDialog
           kind={readAs}
@@ -451,7 +511,7 @@ function fromField(value: unknown): string | null {
  * value from a field of the record the workflow runs on instead. */
 function canTakeFromField(setting: Setting): boolean {
   const kind = setting.hint.kind
-  if (kind && kind !== 'choice') return false
+  if (kind) return false // (a choice, a field list, a pattern: not a typed value)
   return ['string', 'integer', 'number', 'boolean', 'any'].includes(
     setting.type,
   )
@@ -461,15 +521,6 @@ export function SettingControl(props: Props) {
   const { setting, missing, value, onChange, ctx } = props
   const field = fromField(value)
   const takeable = canTakeFromField(setting)
-  const toggle = takeable && field === null && (
-    <Button
-      size="sm"
-      type="button"
-      onClick={() => onChange({ from_field: '' })}
-    >
-      Use a field of this record instead
-    </Button>
-  )
   return (
     <>
       <Field
@@ -479,28 +530,28 @@ export function SettingControl(props: Props) {
         error={missing ? 'Choose this to finish the step.' : undefined}
       >
         {field !== null ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-fg-muted">
-              From this record’s field
-            </span>
-            <div className="min-w-0 flex-1">
-              <FieldPicker
-                {...props}
-                setting={{ ...setting, hint: { kind: 'field' } }}
-                value={field}
-                onChange={(name) => onChange({ from_field: name })}
-                ctx={ctx}
-              />
-            </div>
-            <Button size="sm" onClick={() => onChange(undefined)}>
-              Type a value instead
-            </Button>
-          </div>
+          <FieldPicker
+            {...props}
+            setting={{ ...setting, hint: { kind: 'field' } }}
+            value={field}
+            onChange={(name) => onChange({ from_field: name })}
+            ctx={ctx}
+          />
         ) : (
           <Control {...props} />
         )}
       </Field>
-      {toggle}
+      {takeable && (
+        <button
+          type="button"
+          className="-mt-1 self-start text-xs text-accent opacity-60 hover:opacity-100 focus:opacity-100"
+          onClick={() =>
+            onChange(field === null ? { from_field: '' } : undefined)
+          }
+        >
+          {field === null ? 'Use a field of the record' : 'Use a fixed value'}
+        </button>
+      )}
     </>
   )
 }

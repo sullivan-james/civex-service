@@ -67,6 +67,7 @@ def test_running_the_same_table_again_changes_nothing(ctx, place):
     ctx.commit()
 
     assert again.outputs == {
+        "saved": 0,
         "created": 0,
         "updated": 0,
         "unchanged": 3,
@@ -235,3 +236,114 @@ def test_several_records_with_the_key_are_not_guessed_between(ctx, place):
         "Row 1: several records already have number 5"
     ]
     assert all("note" not in r.data for r in _selections(ctx, parent))
+
+
+def test_a_missing_mapped_column_fails_by_name_unless_optional(ctx, place):
+    wf_ctx, parent = place
+    mapping = {"No": "number", "Remark": "note"}
+    rows = [{"No": 1}, {"No": 2}]
+    with pytest.raises(Exception, match="no column 'Remark'"):
+        _run(wf_ctx, rows, match_on=["number"], field_mapping=mapping)
+    out = _run(
+        wf_ctx,
+        rows,
+        match_on=["number"],
+        field_mapping=mapping,
+        optional_columns=["Remark"],
+    )
+    assert out.outputs["created"] == 2
+
+
+@pytest.fixture()
+def annotated(ctx, make_collection, make_schema, make_record):
+    dataset = make_collection("study")
+    make_schema("recording", fields=[])
+    parent = make_record("study", "recording", {})
+    ctx.schema_svc.create("selection", parent="recording")
+    ctx.schema_svc.add_field("selection", "number", "integer")
+    ctx.schema_svc.add_field(
+        "selection", "grade", "enum", restrictions={"choices": ["Y", "M", "N"]}
+    )
+    ctx.commit()
+    return WorkflowContext(record=parent, dataset=dataset, _app_ctx=ctx), parent
+
+
+_NOTES = [
+    {"n": 1, "Annotation": "yes"},
+    {"n": 2, "Annotation": " Y "},
+    {"n": 3, "Annotation": "maybe"},
+    {"n": 4, "Annotation": "N"},
+    {"n": 5, "Annotation": "banana"},
+]
+_MAP = {
+    "Annotation": {"values": {"yes": "Y", "y": "Y", "maybe": "M", "n": "N", "no": "N"}}
+}
+
+
+def _grades(ctx, parent):
+    got = _selections(ctx, parent)
+    return {r.data["number"]: r.data.get("grade") for r in got}
+
+
+def test_values_are_matched_to_the_choices_ignoring_case_and_spaces(ctx, annotated):
+    wf_ctx, parent = annotated
+    mapping = {"n": "number", "Annotation": "grade"}
+    rows = _NOTES[:4]
+    _run(wf_ctx, rows, match_on=["number"], field_mapping=mapping, value_maps=_MAP)
+    ctx.commit()
+    assert _grades(ctx, parent) == {1: "Y", 2: "Y", 3: "M", 4: "N"}
+
+
+def test_a_value_that_still_does_not_fit_follows_other(ctx, annotated):
+    wf_ctx, parent = annotated
+    mapping = {"n": "number", "Annotation": "grade"}
+
+    def go(other):
+        maps = {
+            "Annotation": {**_MAP["Annotation"], **({"other": other} if other else {})}
+        }
+        return lambda: _run(
+            wf_ctx, _NOTES, match_on=["number"], field_mapping=mapping, value_maps=maps
+        )
+
+    with pytest.raises(Exception, match="banana"):  # choices: fail by default
+        go(None)()
+    out = go("skip_row")()
+    ctx.commit()
+    assert out.outputs["skipped"] == 1 and 5 not in _grades(ctx, parent)
+    out = go("empty")()
+    ctx.commit()
+    assert _grades(ctx, parent)[5] is None
+
+
+def test_text_cells_from_a_commands_csv_become_the_field_types(ctx, place):
+    wf_ctx, parent = place
+    out = _run(
+        wf_ctx,
+        [
+            {"number": "1", "channel": "2.0", "label": "x", "note": ""},
+            {"number": "2", "channel": "", "label": "y", "note": "n"},
+        ],
+        match_on=["number"],
+    )
+    assert out.outputs["created"] == 2 and out.outputs["skipped"] == 0
+    got = {r.data["number"]: r.data for r in _selections(ctx, parent)}
+    assert got[1]["channel"] == 2 and got[1]["label"] == "x"
+    assert "channel" not in got[2] or got[2]["channel"] is None
+
+
+def test_a_text_cell_that_is_not_a_number_skips_the_row_and_warns(ctx, place):
+    wf_ctx, _ = place
+    out = _run(
+        wf_ctx,
+        [{"number": f"x{n}", "channel": 1} for n in range(5)],
+        match_on=["number"],
+    )
+    from civex.workflows.executor import _with_skip_warning
+
+    assert out.outputs["skipped"] == 5 and out.outputs["created"] == 0
+    (warning,) = _with_skip_warning(out.outputs)["warnings"]
+    assert warning["level"] == "warn"
+    assert warning["message"].startswith("5 rows not saved: Row 1: ")
+    assert warning["message"].endswith("…")  # the first reasons, not all
+    assert "is not a whole number" in warning["message"]

@@ -74,6 +74,11 @@ class Project:
     # (`workflows.hosted_runs.HostedRuns`), used only where the host also offers
     # `features.HOSTED_RUNS`; None: runs happen on this machine.
     hosted_runs: Any = None
+    # Where what the last Try of a workflow gave is kept for "run this step" and the
+    # terminal (`workflows.trial_cache`), for a host whose requests are answered by
+    # more than one process: a private folder they all reach. Its bounds and eviction
+    # are the cache's own. None: in this process's memory.
+    trial_cache_dir: Any = None
     # Names this project's step caches (`workflows.step_runner.cache_key`), so
     # a host sharing one cache store between projects keeps them apart: its
     # project id. None: the project's folder.
@@ -87,6 +92,11 @@ class Project:
     # (`WorkflowService.check`), since the host has no environment to run the
     # commands in. False: they run on this machine.
     require_step_image: bool = False
+    # With `require_step_image`: a function that turns an image a person typed
+    # (`python:3.12-slim`) into the pinned reference the host runs
+    # (`python:3.12-slim@sha256:…`), or raises LookupError when it can't be found.
+    # A workflow is saved pinned, so a run never refuses it for its image.
+    image_resolver: Any = None
 
     @classmethod
     def local(cls, config: Config) -> Project:

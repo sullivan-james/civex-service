@@ -237,11 +237,13 @@ def _parse_table(raw: dict[str, Any], step: dict[str, Any]) -> str | None:
     if source.get("timeout") and not step.get("timeout"):
         step["timeout"] = source["timeout"]
     config = copy.deepcopy(step.get("config") or {})
-    config["field"] = (source.get("config") or {}).get("field")
+    field = (source.get("config") or {}).get("field")
     if "delimiter" not in config and "delimiters" not in config:
         config["delimiter"] = ","  # the old step's default; Table now auto-detects
     step.pop("inputs", None)
     _replace(step, step_id_for("civex.table", 1), _drop_empty(config))
+    if field:  # the file is the step's input: a file of the record
+        step["inputs"] = {"files": f"__record__.{field}"}
     _remove(raw, source)
     return (
         f"merged '{source['id']}' (Read a file) and '{step['id']}' (Read a table "
@@ -452,6 +454,54 @@ def upgrade_raw(raw: Any) -> list[str]:
                         "Please edit this workflow by hand."
                     )
                 break
+        notes.extend(_normalise_keys(raw))
+    return notes
+
+
+# Settings a built-in step used to take and no longer does, rewritten when the
+# workflow is read: (`civex.x`, version) -> function(raw, step) -> note or None.
+KEY_FIXES: dict[
+    tuple[str, int], Callable[[dict[str, Any], dict[str, Any]], str | None]
+] = {}
+
+
+def key_fix(base: str, version: int):
+    def register(fn):
+        KEY_FIXES[(base, version)] = fn
+        return fn
+
+    return register
+
+
+@key_fix("civex.table", 1)
+def _table_field(raw: dict[str, Any], step: dict[str, Any]) -> str | None:
+    """`config.field: X` (read the file in a field of the record) is now the
+    step's input `files: __record__.X`."""
+    config = step.get("config")
+    if not isinstance(config, dict) or "field" not in config:
+        return None
+    field = config.pop("field")
+    inputs = step.get("inputs")
+    if field and not (isinstance(inputs, dict) and inputs.get("files")):
+        step["inputs"] = {
+            **(inputs if isinstance(inputs, dict) else {}),
+            "files": f"__record__.{field}",
+        }
+    if not config:
+        step.pop("config", None)
+    return f"'{step.get('id')}' (Table) now takes the file in '{field}' as its input"
+
+
+def _normalise_keys(raw: dict[str, Any]) -> list[str]:
+    notes: list[str] = []
+    for step in _steps(raw):
+        plugin = step.get("plugin")
+        if not isinstance(plugin, str):
+            continue
+        fn = KEY_FIXES.get(split_step(plugin))
+        note = fn(raw, step) if fn else None
+        if note:
+            notes.append(note)
     return notes
 
 

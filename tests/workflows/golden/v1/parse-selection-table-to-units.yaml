@@ -13,8 +13,9 @@ steps:
   - id: parse-table
     plugin: civex.table@1
     config:
-      field: unit_selection_table
       delimiter: ','
+    inputs:
+      files: __record__.unit_selection_table
   - id: create-units
     plugin: civex.save_records@1
     config:

@@ -46,6 +46,8 @@ if TYPE_CHECKING:
 # The step-like id that manual-run inputs are exposed under; see
 # executor.run()'s `initial_outputs`.
 INPUT_STEP_ID = "__input__"
+#: `__record__.<field>`: a field (or file) of the record the workflow runs on.
+RECORD_STEP_ID = "__record__"
 
 
 @dataclass
@@ -126,6 +128,7 @@ def validate_workflow_contracts(
             errors.extend(
                 _check_condition(step, plugins, steps_by_id, workflow_input_names)
             )
+            errors.extend(_check_for_each(step, steps_by_id))
             continue
         registration = plugins.get(step.plugin)
         if registration is None:
@@ -242,7 +245,8 @@ def _check_config(step: "StepDef", registration: "BuiltinStep") -> list[Contract
                 step=step.id,
                 message=(
                     f"Step '{step.id}' config has unknown key '{key}' for plugin "
-                    f"'{step.plugin}' (accepts: {known})"
+                    f"'{step.plugin}' (accepts: {known}). Remove '{key}' from "
+                    "this step's settings, or rename it to one of those."
                 ),
             )
             for key in unknown
@@ -284,6 +288,32 @@ def _check_inputs(step: "StepDef", registration: "BuiltinStep") -> list[Contract
     return errors
 
 
+def _check_for_each(
+    step: "StepDef", steps_by_id: Mapping[str, "StepDef"]
+) -> list[ContractError]:
+    if step.for_each is None:
+        return []
+    source = step.for_each.partition(".")[0]
+    src = steps_by_id.get(source)
+    problem = None
+    if src is None:
+        problem = f"`for_each` names unknown step '{source}'"
+    elif src.id == step.id:
+        problem = "`for_each` can't loop over the step's own output"
+    elif src.run is not None and src.run.outputs:
+        name = step.for_each.partition(".")[2]
+        if name not in src.run.outputs:
+            problem = (
+                f"`for_each` names output '{name}', which step '{source}' "
+                f"doesn't declare (it declares: {', '.join(src.run.outputs)})"
+            )
+    return (
+        [ContractError(step=step.id, message=f"Step '{step.id}': {problem}")]
+        if problem
+        else []
+    )
+
+
 def _check_input_references(
     step: "StepDef",
     plugins: Mapping[str, "BuiltinStep"],
@@ -305,6 +335,10 @@ def _check_input_references(
             )
             continue
 
+        if source == RECORD_STEP_ID:
+            continue
+        if source == RECORD_STEP_ID:
+            continue
         if source == INPUT_STEP_ID:
             if output_name not in workflow_input_names:
                 known = ", ".join(sorted(workflow_input_names)) or "none declared"
@@ -375,6 +409,8 @@ def _check_condition(
 
     errors: list[ContractError] = []
     for source, output_name in refs:
+        if source == RECORD_STEP_ID:
+            continue
         if source == INPUT_STEP_ID:
             if output_name not in workflow_input_names:
                 known = ", ".join(sorted(workflow_input_names)) or "none declared"

@@ -8,11 +8,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
+from civex.workflows.failure_place import failed_at
 from civex.workflows.step_environment import bounded as bounded_environment
 from civex.workflows.hosted_runs import (
     MAX_STEP_LOG_LINES,
@@ -2118,6 +2119,47 @@ class WorkflowTestsResponse(BaseModel):
     )
 
 
+class TestSetRowResponse(BaseModel):
+    __test__ = False
+
+    field: str
+    label: str
+    now: Any = None
+    after: Any = None
+    expected: Any = None
+    pinned: bool
+    match: bool
+
+
+class TestSetRecordResponse(BaseModel):
+    __test__ = False
+
+    record_id: str
+    name: str | None = None
+    ran: bool
+    error: str | None = None
+    match: bool
+    rows: list[TestSetRowResponse]
+
+
+class TestSetResponse(BaseModel):
+    """A workflow tried on every record of its `test:` set, nothing saved."""
+
+    __test__ = False
+
+    summary: str = Field(description='"9 of 10 match · 1 differs"')
+    total: int
+    matching: int
+    results: list[TestSetRecordResponse]
+
+
+class TestSetRequest(BaseModel):
+    __test__ = False
+
+    content: str
+    scripts: dict[str, str] = {}
+
+
 class WorkflowTestsRequest(BaseModel):
     content: str
 
@@ -2188,15 +2230,81 @@ class StepFolderResponse(BaseModel):
     )
 
 
+class WorkflowBinaryFile(BaseModel):
+    path: str = Field(description="Under _civex.")
+    size: int
+    version: int | None = Field(None, description="On a host: the library version.")
+
+
+class WorkflowFileSaved(BaseModel):
+    path: str
+    binary: bool = Field(
+        description="Not editable text (decided by what the file holds): it can be "
+        "downloaded, replaced or deleted, not edited."
+    )
+    size: int
+    version: int | None = None
+
+
 class WorkflowFilesResponse(BaseModel):
     folder: str = Field(
         description="The workflow's own folder under _civex (`steps/<name>/`): "
         "its files are checked out into each step's working directory."
     )
     files: list[str] = Field(
-        description="Paths under _civex of the files in it, as `/scripts/{path}` "
-        "reads and saves them."
+        description="Paths under _civex of the editable text files in it, as "
+        "`/scripts/{path}` reads and saves them."
     )
+    binaries: list[WorkflowBinaryFile] = Field(
+        default_factory=list,
+        description="Files in it that are not editable text (a JAR, a model: decided "
+        "by what a file holds): `/files/{path}` downloads, replaces and deletes them.",
+    )
+
+
+class SourcesRequest(BaseModel):
+    content: str = Field(description="The workflow's YAML: what is on screen.")
+    step: int = Field(ge=0, description="The step (from 0) that is choosing.")
+    record_id: str | None = Field(default=None, description="The sample record.")
+    scripts: dict[str, str] = Field(default_factory=dict, max_length=20)
+    want: str | None = Field(
+        default=None, description="The kind the control needs: table, files or value."
+    )
+    input: str | None = Field(
+        default=None, description="For columns: the input of the step to read."
+    )
+
+
+class StandInRequest(SourcesRequest):
+    input: str = Field(description="The input of the step to stand in for.")
+    kind: str = Field(default="value", description="table (pasted CSV) or value.")
+    text: str | None = Field(
+        default=None, description="The made-up input; null removes it."
+    )
+
+
+class FilePreviewRequest(BaseModel):
+    names: list[str] = Field(max_length=20, description="Example file names.")
+    schema_name: str = Field(alias="schema", description="The kind of record saved.")
+    match_on: str = Field(
+        description="The field the key in a file's name is compared with."
+    )
+    pattern: str = Field(description="Takes the key out of a file name (one group).")
+    workflow_schema: str = Field(
+        default="",
+        description="The kind the workflow runs on, whose latest record is the one saved inside.",
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class FilePreviewRow(BaseModel):
+    name: str
+    key: str | None = Field(description="The key its name holds; null: no match.")
+    record_id: str | None = Field(
+        description="The record it would go to; null: a new record."
+    )
+    record_name: str | None = None
 
 
 class WorkflowScriptResponse(BaseModel):
@@ -2263,6 +2371,12 @@ class WorkflowTrialManyRequest(BaseModel):
         max_length=20,
         description="Step scripts being edited and not saved yet ({path under "
         "_civex: text}); the trial runs these in place of the saved ones.",
+    )
+    only_step: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Run only this step, on the outputs of the earlier steps from "
+        "the last Try (the steps before it that have none are run first).",
     )
 
     @field_validator("scripts")
@@ -2529,6 +2643,12 @@ class WorkflowRunResponse(BaseModel):
         description="Where the host that made the run shows it; null for a run "
         "made here.",
     )
+    failed_at: dict[str, Any] | None = Field(
+        default=None,
+        description="For a failed run: `step_id` of the first step that failed and "
+        "the `file` and `line` its error names (the last place), each null when "
+        "not known. The run page links to it.",
+    )
     step: str | None = Field(
         default=None, description="The step a running run is on, when known."
     )
@@ -2686,6 +2806,9 @@ class WorkflowRunResponse(BaseModel):
             if detail
             else None,
             log=dto.log if detail else None,
+            failed_at=failed_at(dto.error, dto.log, steps)
+            if detail and dto.status == "failed"
+            else None,
         )
 
 
@@ -4477,6 +4600,10 @@ class ImportSheetResponse(BaseModel):
     columns: list[ImportColumnResponse]
     rows: list[list[str]] = Field(description="The first rows, as text.")
     total: int = Field(description="Rows under the headings, in all.")
+    delimiters: list[str] = Field(
+        default_factory=list,
+        description="The separators a text file was read with (detected unless asked); none for Excel.",
+    )
 
 
 class ImportColumnChoice(BaseModel):

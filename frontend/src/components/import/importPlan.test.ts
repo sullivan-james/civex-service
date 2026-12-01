@@ -58,6 +58,7 @@ const SHEET = {
   columns: COLUMNS,
   rows: [],
   total: 3,
+  delimiters: [],
 }
 const choices = (over: Partial<Choices> = {}): Choices => ({
   filename: 'p.csv',

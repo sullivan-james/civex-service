@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from civex.workflows.builtins.base import BuiltinStep, IOSpec
 from civex.workflows.workflow_context import WorkflowContext
@@ -14,16 +14,23 @@ from civex.workflows.builtins.hints import advanced, choices, hint, says
 IF_EXISTS = ("update", "skip", "add_new")
 
 
+def _saved(out: dict[str, Any]) -> dict[str, Any]:
+    """The one result a later step is offered, with the counts beside it (shown
+    after a Try)."""
+    return {**out, "saved": out["created"] + out["updated"]}
+
+
+class ValueMap(BaseModel):
+    """How the values of one column become the values of its field."""
+
+    values: dict[str, str] = {}
+    other: Literal["keep", "empty", "skip_row", "fail"] | None = None
+
+
 class Step(BuiltinStep):
     id = "civex.save_records@1"
     name = "Save as records"
-    description = (
-        "Save the rows of a table, or a set of files, as records: one record "
-        "for each row or file. Choose what happens when a matching record "
-        "already exists: update it (changing only what the table or file "
-        "brings), leave it alone, or add another. Running the same table or "
-        "files again changes nothing."
-    )
+    description = "One record for each row of a table, or each file."
     category = "save"
     capabilities: list[str] = ["read", "write_records"]
     inputs = [
@@ -31,46 +38,60 @@ class Step(BuiltinStep):
             name="rows",
             type="table",
             required=False,
-            description="The table to save, one record for each row. Its "
-            "columns go into the fields of the same name, unless Columns to "
-            "fields says otherwise.",
+            description="Table to save. One record for each row; its columns "
+            "go into the fields of the same name, unless Columns to fields "
+            "says otherwise.",
         ),
         IOSpec(
             name="files",
             type="files",
             required=False,
-            description="The files to save, one record for each file, with the "
-            "file in the field chosen in Put the file in field.",
+            description="Files to save. One record for each file, with the "
+            "file in the field chosen in Attach files to field.",
         ),
         IOSpec(
             name="earlier",
             type="table",
             required=False,
-            description="Rows that come before the table, already dealt with "
-            "(same columns): their keys count when a repeated one is looked "
-            "for, so a table saved in parts treats repeats as one saved whole. "
-            "Nothing is saved from them.",
+            description="Rows already saved. Same columns as the table; their "
+            "keys count when a repeated one is looked for, so a table saved in "
+            "parts treats repeats as one saved whole. Nothing is saved from "
+            "them.",
         ),
     ]
     outputs = [
-        IOSpec(name="created", type="number", description="How many records it made."),
+        IOSpec(
+            name="saved",
+            type="number",
+            description="How many records it made or changed.",
+        ),
+        IOSpec(
+            name="created",
+            detail=True,
+            type="number",
+            description="How many records it made.",
+        ),
         IOSpec(
             name="updated",
+            detail=True,
             type="number",
             description="How many existing records it changed.",
         ),
         IOSpec(
             name="unchanged",
+            detail=True,
             type="number",
             description="How many existing records already held what was brought.",
         ),
         IOSpec(
             name="skipped",
+            detail=True,
             type="number",
             description="How many rows or files were not saved.",
         ),
         IOSpec(
             name="skipped_rows",
+            detail=True,
             type="list",
             description="Why each row or file not saved was left out: no value "
             "to match by, a value repeated, several records with it, a matching "
@@ -78,6 +99,7 @@ class Step(BuiltinStep):
         ),
         IOSpec(
             name="unmatched",
+            detail=True,
             type="list",
             required=False,
             description="Files with no key in their name, or whose record "
@@ -85,6 +107,7 @@ class Step(BuiltinStep):
         ),
         IOSpec(
             name="ambiguous",
+            detail=True,
             type="list",
             required=False,
             description="Files left alone because another file in the same run "
@@ -120,7 +143,7 @@ class Step(BuiltinStep):
             "record, never looking for a match.",
         )
         match_on: list[str] = Field(
-            title="Match on",
+            title="Match records by",
             json_schema_extra=hint("field", of="schema", many=True),
             default_factory=list,
             description="The field(s) a row or file and a record must agree on "
@@ -129,7 +152,7 @@ class Step(BuiltinStep):
             "For files, one field, compared with the key in the file's name.",
         )
         filename_pattern: str | None = Field(
-            title="The key in each file's name",
+            title="Part of the file name to match",
             json_schema_extra=hint("pattern", on="files", keys=True),
             default=None,
             description="Files only: which part of a file's name says which "
@@ -137,7 +160,7 @@ class Step(BuiltinStep):
             "Build it from an example.",
         )
         file_field: str | None = Field(
-            title="Put the file in field",
+            title="Attach files to field",
             json_schema_extra=hint("field", of="schema", dtypes=["file", "file_list"]),
             default=None,
             description="Files only: the file field of each record.",
@@ -149,11 +172,29 @@ class Step(BuiltinStep):
             description="Tables only: maps table column names to field names. "
             "Empty means columns are used as field names directly.",
         )
+        value_maps: dict[str, ValueMap] = Field(
+            title="Match values",
+            json_schema_extra=advanced(),
+            default_factory=dict,
+            description="Tables only: for a column, turn the text it holds into "
+            "the value its field allows (`values: {yes: Y}`; case and spaces are "
+            "ignored), and say what to do with any other value (`other`: keep, "
+            "empty, skip_row or fail; fail when the field has choices).",
+        )
+        optional_columns: list[str] = Field(
+            title="Optional columns",
+            json_schema_extra=advanced(),
+            default_factory=list,
+            description="Tables only: columns that may be missing. Any other "
+            "column named in Columns to fields (or the key) that the table "
+            "lacks fails the step, naming it.",
+        )
         as_written: bool = Field(
-            title="Values are as a spreadsheet shows them",
+            title="Read cells as text, then convert",
             json_schema_extra=advanced(),
             default=False,
-            description="Tables only: every cell is the text it shows. Blank "
+            description="Tables only: take every cell as the text it shows, then "
+            "convert it to its field's type. Blank "
             "cells are left out and each other cell becomes the value its field "
             "holds (a whole number, a date, yes or no); a row with a cell that "
             "can't be that is skipped and named.",
@@ -196,29 +237,37 @@ class Step(BuiltinStep):
                 "Connect either a table (rows) or files, not both and not neither."
             )
         if rows is not None:
-            return save_rows(
-                ctx,
-                rows,
-                schema_name=config.schema_name,
-                dataset=config.dataset,
-                match_on=config.match_on,
-                mapping=config.field_mapping,
-                parent_record_id=config.parent_record_id,
-                if_exists=config.if_exists,
-                as_written=config.as_written,
-                first_row=config.first_row,
-                earlier=inputs.get("earlier"),
+            return _saved(
+                save_rows(
+                    ctx,
+                    rows,
+                    schema_name=config.schema_name,
+                    dataset=config.dataset,
+                    match_on=config.match_on,
+                    mapping=config.field_mapping,
+                    optional=config.optional_columns,
+                    value_maps={
+                        c: m.model_dump() for c, m in config.value_maps.items()
+                    },
+                    parent_record_id=config.parent_record_id,
+                    if_exists=config.if_exists,
+                    as_written=config.as_written,
+                    first_row=config.first_row,
+                    earlier=inputs.get("earlier"),
+                )
             )
         if not config.file_field or files is None:
             raise ValidationError("Say which field the file goes in (file_field).")
-        return save_files(
-            ctx,
-            files,
-            schema_name=config.schema_name,
-            dataset=config.dataset,
-            parent_record_id=config.parent_record_id,
-            file_field=config.file_field,
-            if_exists=config.if_exists,
-            pattern=config.filename_pattern or "",
-            key_field=config.match_on[0] if config.match_on else "",
+        return _saved(
+            save_files(
+                ctx,
+                files,
+                schema_name=config.schema_name,
+                dataset=config.dataset,
+                parent_record_id=config.parent_record_id,
+                file_field=config.file_field,
+                if_exists=config.if_exists,
+                pattern=config.filename_pattern or "",
+                key_field=config.match_on[0] if config.match_on else "",
+            )
         )

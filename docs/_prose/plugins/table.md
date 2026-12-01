@@ -1,9 +1,9 @@
 # `civex.table@1`  (Table)
 
 Read a table from a spreadsheet or text file: **CSV, TSV or Excel** (`.xlsx`).
-The file comes from a **Files** step (connect its `files` output to this step's
-`files` input) or, with no input, from a file field of the record the workflow
-runs on (`field`). Several files are read and their rows put one after another.
+The file comes from this step's `files` input: a file of the record the workflow
+runs on (`__record__.<file field>`), or the files of an earlier step (a **Files**
+step's `files`). Several files are read and their rows put one after another.
 
 Its output, `table`, feeds **Save as records** (`rows`).
 
@@ -15,8 +15,8 @@ Its output, `table`, feeds **Save as records** (`rows`).
 ```yaml
 - id: sheet
   plugin: civex.table@1
-  config:
-    field: sample_sheet     # the file field of this record
+  inputs:
+    files: __record__.sample_sheet     # the file field of this record
 
 - id: save
   plugin: civex.save_records@1

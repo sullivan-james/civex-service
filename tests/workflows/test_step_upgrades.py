@@ -82,8 +82,9 @@ steps:
             {
                 "id": "parse",
                 "plugin": "civex.table@1",
-                "config": {"delimiters": ["comma", "tab"], "field": "attachment"},
+                "config": {"delimiters": ["comma", "tab"]},
                 "timeout": 90,
+                "inputs": {"files": "__record__.attachment"},
             },
             {
                 "id": "save",
@@ -864,3 +865,45 @@ def test_a_workflow_that_cannot_be_loaded_is_a_clear_error_not_a_500(ctx) -> Non
     )
     with pytest.raises(ValidationError, match="needs a newer civex"):
         ctx.workflow_svc.find_by_name("later")
+
+
+# -- settings a step used to take (a workflow saved before they went) ----------
+
+_OLD_TABLE = """
+name: t
+record_schema: doc
+steps:
+  - id: read
+    plugin: civex.table@1
+    config: {field: scan, delimiter: ","}
+"""
+
+
+def test_a_table_step_saved_with_field_reads_that_file_as_its_input(tmp_path: Path) -> None:
+    path = tmp_path / "w.yaml"
+    path.write_text(_OLD_TABLE)
+    wf = load_workflow(path)
+    step = wf.steps[0]
+    assert "field" not in step.config and step.config == {"delimiter": ","}
+    assert step.inputs == {"files": "__record__.scan"}
+    assert "__record__.scan" in path.read_text() and "field:" not in path.read_text()
+    assert list(tmp_path.glob("*.bak*"))  # the old text is kept
+
+
+def test_a_table_field_never_overrides_an_input_already_there() -> None:
+    raw = _upgraded(_OLD_TABLE.replace("config:", "inputs: {files: f.files}\n    config:"))
+    step = raw["steps"][0]
+    assert step["inputs"] == {"files": "f.files"} and "field" not in step["config"]
+
+
+def test_an_unknown_setting_says_what_to_change() -> None:
+    raw = yaml.safe_load("""
+name: t
+record_schema: doc
+steps:
+  - id: read
+    plugin: civex.table@1
+    config: {nonsense: 1}
+""")
+    msgs = _contract_errors(raw)
+    assert any("Remove 'nonsense'" in m for m in msgs)

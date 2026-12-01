@@ -16,6 +16,8 @@ if sys.platform == "win32":
 
 else:
     import asyncio
+    from collections.abc import Callable
+    from typing import Any
     import contextlib
     import fcntl
     import json
@@ -29,28 +31,30 @@ else:
         with contextlib.suppress(OSError):
             fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
-    @router.websocket("/ws")
-    async def terminal_ws(websocket: WebSocket) -> None:
-        await websocket.accept()
-
+    async def serve_pty(
+        websocket: WebSocket,
+        argv: list[str],
+        env: dict[str, str],
+        cwd: str | None = None,
+        idle_seconds: float | None = None,
+        on_end: Callable[[], None] | None = None,
+    ) -> None:
+        """Run `argv` on a pty and carry it over the (accepted) websocket: bytes
+        in are keystrokes, text in is a JSON resize. Ends when either side does,
+        or after `idle_seconds` without a keystroke. Output is passed on a chunk
+        at a time, never held."""
         pid, master_fd = pty.fork()
         if pid == 0:
-            env = {**os.environ, "PYTHONUNBUFFERED": "1", "TERM": "xterm-256color"}
             try:
-                os.execvpe(
-                    sys.executable,
-                    [
-                        sys.executable,
-                        "-c",
-                        "from civex.cli.shell import run_shell; run_shell()",
-                    ],
-                    env,
-                )
+                if cwd:
+                    os.chdir(cwd)
+                os.execvpe(argv[0], argv, env)
             finally:
                 os._exit(1)
 
         _set_winsize(master_fd, 24, 80)
         loop = asyncio.get_event_loop()
+        last = [loop.time()]
 
         async def _read_pty() -> None:
             try:
@@ -73,6 +77,7 @@ else:
                     msg = await websocket.receive()
                     if msg["type"] == "websocket.disconnect":
                         break
+                    last[0] = loop.time()
                     if msg.get("bytes") is not None:
                         os.write(master_fd, msg["bytes"])
                     elif msg.get("text") is not None:
@@ -89,12 +94,25 @@ else:
             except (WebSocketDisconnect, Exception):
                 pass
 
-        read_task = asyncio.create_task(_read_pty())
-        write_task = asyncio.create_task(_write_pty())
+        async def _idle() -> None:
+            while idle_seconds is not None:
+                await asyncio.sleep(5)
+                if loop.time() - last[0] > idle_seconds:
+                    with contextlib.suppress(Exception):
+                        await websocket.send_bytes(
+                            b"\r\n\x1b[2m[closed: nobody typed for a while]\x1b[0m\r\n"
+                        )
+                    return
+            await asyncio.Event().wait()
 
-        await asyncio.wait([read_task, write_task], return_when=asyncio.FIRST_COMPLETED)
+        tasks = [
+            asyncio.create_task(_read_pty()),
+            asyncio.create_task(_write_pty()),
+            asyncio.create_task(_idle()),
+        ]
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
 
-        for task in (read_task, write_task):
+        for task in tasks:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
@@ -105,7 +123,90 @@ else:
             await loop.run_in_executor(None, os.waitpid, pid, 0)
         with contextlib.suppress(OSError):
             os.close(master_fd)
+        if on_end is not None:
+            await loop.run_in_executor(None, on_end)
 
         with contextlib.suppress(Exception):
             await websocket.send_bytes(b"\r\n\x1b[2m[session ended]\x1b[0m\r\n")
             await websocket.close()
+
+    @router.websocket("/ws")
+    async def terminal_ws(websocket: WebSocket) -> None:
+        await websocket.accept()
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", "TERM": "xterm-256color"}
+        await serve_pty(
+            websocket,
+            [
+                sys.executable,
+                "-c",
+                "from civex.cli.shell import run_shell; run_shell()",
+            ],
+            env,
+        )
+
+    _STEP_SESSIONS: dict[str, WebSocket] = {}
+
+    @router.websocket("/step")
+    async def step_terminal_ws(websocket: WebSocket) -> None:
+        """A shell in a commands step's own environment (`workflows.terminal`):
+        its image or this machine, its `$CIVEX_IN` as the last Try left it, the
+        workflow's files as the workspace. The first message is JSON
+        `{content, step, record_id?, scripts?}`. One session for each person: a
+        new one ends the one before; 15 minutes without a keystroke ends it."""
+        from civex.context import build_context
+        from civex.domain import features as f
+        from civex.domain.exceptions import CivexError
+        from civex.server.deps import current_project
+        from civex.workflows import terminal
+
+        await websocket.accept()
+        project = current_project(websocket)  # type: ignore[arg-type]
+        if f.LOCAL_WORKFLOWS not in project.features:
+            await websocket.send_text("A terminal for a step is not offered here.\r\n")
+            await websocket.close(code=1008)
+            return
+        try:
+            ask = json.loads(await websocket.receive_text())
+        except (ValueError, WebSocketDisconnect):
+            await websocket.close(code=1003)
+            return
+        loop = asyncio.get_event_loop()
+
+        def prepare() -> Any:
+            ctx = build_context(project)
+            try:
+                return terminal.prepare(
+                    ctx,
+                    str(ask.get("content", "")),
+                    str(ask.get("step", "")),
+                    ask.get("record_id") or None,
+                    {str(k): str(v) for k, v in (ask.get("scripts") or {}).items()},
+                )
+            finally:
+                ctx.rollback()
+                ctx.close()
+
+        try:
+            opened = await loop.run_in_executor(None, prepare)
+        except CivexError as e:
+            await websocket.send_text(f"{e}\r\n")
+            await websocket.close(code=1008)
+            return
+        who = str(project.actor or "local")
+        before = _STEP_SESSIONS.pop(who, None)
+        if before is not None:  # one session for each person
+            with contextlib.suppress(Exception):
+                await before.close()
+        _STEP_SESSIONS[who] = websocket
+        try:
+            await serve_pty(
+                websocket,
+                opened.argv,
+                opened.env,
+                opened.cwd,
+                idle_seconds=terminal.IDLE_SECONDS,
+                on_end=opened.cleanup,
+            )
+        finally:
+            if _STEP_SESSIONS.get(who) is websocket:
+                del _STEP_SESSIONS[who]

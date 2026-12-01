@@ -237,7 +237,6 @@ export const workflowsApi = {
     api.patch<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`, {
       enabled,
     }),
-  /** Run `content` (saved or not) on a record and undo it, saying what it did. */
   /** Try it on these records, or with none named on the `sample` records
    * of its kind changed most recently; nothing is kept. */
   tryMany: (
@@ -246,6 +245,7 @@ export const workflowsApi = {
     fileInputs: Record<string, File[]> = {},
     sample = 5,
     scripts: Record<string, string> = {},
+    onlyStep?: string,
   ) => {
     const files = Object.entries(fileInputs).filter(([, f]) => f.length > 0)
     if (files.length === 0)
@@ -254,11 +254,13 @@ export const workflowsApi = {
         record_ids: recordIds,
         sample,
         ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
+        ...(onlyStep ? { only_step: onlyStep } : {}),
       })
     const form = new FormData()
     form.append('content', content)
     form.append('scripts', JSON.stringify(scripts))
     form.append('sample', String(sample))
+    if (onlyStep) form.append('only_step', onlyStep)
     for (const id of recordIds) form.append('record_ids', id)
     for (const [name, list] of files) for (const f of list) form.append(name, f)
     return api.upload<TrialMany>('/workflows/try-many', form)
@@ -275,12 +277,14 @@ export const workflowsApi = {
     scripts: Record<string, string> = {},
     signal?: AbortSignal,
     pollMs = TRIAL_POLL_MS,
+    onlyStep?: string,
   ): Promise<TrialMany> => {
     const started = await api.post<HostedTrial>('/workflows/trials', {
       content,
       record_ids: recordIds,
       sample,
       ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
+      ...(onlyStep ? { only_step: onlyStep } : {}),
     })
     const done = (t: HostedTrial) => TRIAL_FINISHED.includes(t.status)
     if (!started.id || done(started))
@@ -312,13 +316,103 @@ export const workflowsApi = {
   /** The files of a workflow's own folder (`steps/<stem>/`), which each of
    * its steps runs beside; paths as `getScript` takes them. */
   files: (stem: string) =>
-    api.get<{ folder: string; files: string[] }>(
-      `/workflows/${encodeURIComponent(stem)}/files`,
-    ),
+    api.get<{
+      folder: string
+      files: string[]
+      /** Files that are not editable text (a JAR, a model). */
+      binaries: { path: string; size: number; version: number | null }[]
+    }>(`/workflows/${encodeURIComponent(stem)}/files`),
+  /** Save a file of a workflow's folder from the file itself (streamed): text or
+   * not is decided by what it holds. Over a limit the answer says it in MB. */
+  uploadFile: async (path: string, file: Blob) => {
+    const res = await hostFetch(
+      apiUrl(
+        `/workflows/files/${path.split('/').map(encodeURIComponent).join('/')}`,
+      ),
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file,
+      },
+    )
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new ApiError(body.detail, res.status, body)
+    return body as {
+      path: string
+      binary: boolean
+      size: number
+      version: number | null
+    }
+  },
+  /** The bytes of a file of the workflow's folder, to save. */
+  downloadFile: async (path: string) => {
+    const res = await hostFetch(
+      apiUrl(
+        `/workflows/files/${path.split('/').map(encodeURIComponent).join('/')}`,
+      ),
+    )
+    if (!res.ok) throw new ApiError('Could not download the file', res.status)
+    return res.blob()
+  },
   saveScript: (path: string, content: string) =>
     api.put<{ path: string; content: string }>(
       `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
       { content },
+    ),
+
+  /** Which record each example file name would be attached to by Save as
+   * records (files), with the step's own matching; nothing is changed. */
+  previewFiles: (body: {
+    names: string[]
+    schema: string
+    match_on: string
+    pattern: string
+    workflow_schema: string
+  }) =>
+    api.post<
+      {
+        name: string
+        key: string | null
+        record_id: string | null
+        record_name: string | null
+      }[]
+    >('/workflows/preview-files', body),
+  /** Everything step `step` (from 0) could refer to, by where it comes from,
+   * with the last Try's previews: the one chooser's list. */
+  sources: (body: {
+    content: string
+    step: number
+    want?: string | null
+    record_id?: string | null
+    scripts?: Record<string, string>
+  }) => api.post<SourceGroup[]>('/workflows/sources', body),
+  /** Use a pasted table or a value in place of an input of a step, for this
+   * sample's step runs (null text removes it). */
+  standIn: (body: {
+    content: string
+    step: number
+    input: string
+    kind: 'table' | 'value'
+    text: string | null
+    record_id?: string | null
+  }) => api.post<{ ref: string; set: boolean }>('/workflows/stand-in', body),
+  /** The columns of the table a step gets from the last Try, three values each. */
+  inputColumns: (body: {
+    content: string
+    step: number
+    input?: string
+    record_id?: string | null
+    scripts?: Record<string, string>
+  }) =>
+    api.post<{
+      source: string | null
+      rows: number | null
+      columns: { heading: string; values: string[] }[] | null
+    }>('/workflows/input-columns', body),
+  /** Remove a file of a workflow's own folder. */
+  deleteScript: (path: string) =>
+    api.delete<void>(
+      `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
     ),
 
   runWithFiles: async (
@@ -708,4 +802,51 @@ export const automationApi = {
   status: () => api.get<AutomationStatus>('/automation'),
   stop: () => api.post<AutomationStatus>('/automation/stop', {}),
   resume: () => api.post<AutomationStatus>('/automation/resume', {}),
+}
+
+/** One thing a step could refer to (`workflows/sources`). */
+export interface SourceEntry {
+  /** A made-up input stands in for this ("sample input"). */
+  stand_in?: boolean
+  ref: string
+  name: string
+  kind: 'table' | 'files' | 'value' | null
+  preview: string | null
+  /** What the step sees: `$CIVEX_IN/calls.csv`. */
+  sees: string
+  used_by: number
+  available: boolean
+  /** Why it can't be chosen here ("comes later", "needs a table"). */
+  reason: string | null
+}
+
+/** What a step did to records in the last Try (`updates` of its result). */
+export interface RecordWrites {
+  records: number
+  fields: string[]
+  created: number
+  deleted: number
+  files: number
+  preview: {
+    record: string
+    name: string | null
+    field: string
+    old: string | null
+    new: string | null
+  }[]
+}
+
+export interface SourceGroup {
+  /** For this sample: ran (and still good), out of date (`stale`) or `new`. */
+  state?: 'ran' | 'stale' | 'new'
+  /** When it ran (seconds since the epoch). */
+  at?: number | null
+  /** What the step did to records, from the last Try. */
+  writes?: RecordWrites | null
+  origin: 'record' | 'step' | 'loop'
+  label?: string
+  /** For a step: its number (from 1) and id. */
+  step?: number
+  id?: string
+  entries: SourceEntry[]
 }

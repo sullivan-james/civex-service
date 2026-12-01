@@ -1,5 +1,10 @@
-import { useCallback, useId, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router'
 import CodeMirror, {
   type EditorView,
   type ViewUpdate,
@@ -14,12 +19,23 @@ import { useSteps } from '../hooks/useSteps'
 import { useSchemas } from '../hooks/useSchemas'
 import { useCollections } from '../hooks/useCollections'
 import { useCloseOrBack } from '../hooks/useCloseOrBack'
-import { Button, Input, Page, SegmentedControl } from '../components/ui'
+import {
+  Button,
+  Disclosure,
+  Input,
+  Page,
+  SegmentedControl,
+} from '../components/ui'
 import { AutocompleteMenu } from '../components/workflows/YamlAutocomplete'
-import { WorkflowBuilder } from '../components/workflows/builder/WorkflowBuilder'
+import {
+  WorkflowBuilder,
+  type BuilderView,
+} from '../components/workflows/builder/WorkflowBuilder'
 import { TemplatePicker } from '../components/workflows/builder/TemplatePicker'
 import { TrialPanel } from '../components/workflows/TrialPanel'
 import { StepScripts } from '../components/workflows/StepScripts'
+import { WorkflowFilesProvider } from '../components/workflows/WorkflowFiles'
+import { SampleBar, SampleProvider } from '../components/workflows/Sample'
 import { saveScripts, runsOn, defaultToServer } from '../utils/stepScripts'
 import { useFeatures } from '../hooks/useFeatures'
 import { workflowsInLibrary } from '../utils/features'
@@ -250,8 +266,22 @@ export default function WorkflowEditorPage({
   const [mode, setMode] = useState<Mode>('builder')
   const [issues, setIssues] = useState<WorkflowValidationIssue[] | null>(null)
   const [showMissing, setShowMissing] = useState(false)
+  // Try is asked for from the header: nothing runs (or costs quota) until then.
+  const [tryOpen, setTryOpen] = useState(false)
+  // The step just added is marked on the pipeline for a moment.
+  const [added, setAdded] = useState<string | null>(null)
   const viewRef = useRef<EditorView | null>(null)
   const closeOrBack = useCloseOrBack('/workflows')
+  // The pipeline is the page; the Start card and each step open their own page
+  // below it (`<base>/start`, `<base>/steps/<n>`), and the draft is held here
+  // so edits survive moving between them.
+  const { pathname } = useLocation()
+  const stepAt = /\/steps\/(\d+)$/.exec(pathname)
+  const view: BuilderView = pathname.endsWith('/start')
+    ? 'start'
+    : stepAt
+      ? { step: Number(stepAt[1]) - 1 }
+      : 'pipeline'
 
   const { data: plugins = [] } = useSteps()
   const { data: schemas = [] } = useSchemas()
@@ -296,6 +326,22 @@ export default function WorkflowEditorPage({
     if (!taken.has(base)) return base
     for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`
   }, [isNew, initialStem, stemEdited, draft?.name, existing])
+
+  // Files typed for a new workflow follow its name as it is made: they are
+  // kept under `steps/<stem>/` and saved when the workflow is.
+  const [scriptStem, setScriptStem] = useState('')
+  if (isNew && stem && scriptStem !== stem) {
+    setScriptStem(stem)
+    const folder = `steps/${stem}/`
+    setScripts((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).map(([p, t]) => [
+          p.startsWith(folder) ? p : folder + p.split('/').slice(2).join('/'),
+          t,
+        ]),
+      ),
+    )
+  }
 
   function setDraft(next: WorkflowDraft) {
     setIssues(null)
@@ -373,15 +419,31 @@ export default function WorkflowEditorPage({
   }
 
   const name = detail?.name ?? initialStem
+  const base = isNew
+    ? '/workflows/new'
+    : `/workflows/${encodeURIComponent(initialStem)}/edit`
+  const sub =
+    view === 'start'
+      ? 'Start'
+      : typeof view === 'object'
+        ? `Step ${view.step + 1}`
+        : null
   const breadcrumbs = [
     { label: 'Workflows', to: '/workflows' },
     ...(isNew
-      ? [{ label: 'New workflow' }]
+      ? [{ label: 'New workflow', ...(sub ? { to: base } : {}) }]
       : [
           { label: name, to: `/workflows/${encodeURIComponent(initialStem)}` },
-          { label: 'Edit' },
+          { label: 'Edit', ...(sub ? { to: base } : {}) },
         ]),
+    ...(sub ? [{ label: sub }] : []),
   ]
+  const pipeline = view === 'pipeline'
+  useEffect(() => {
+    if (!pipeline || added === null) return
+    const t = setTimeout(() => setAdded(null), 2500)
+    return () => clearTimeout(t)
+  }, [pipeline, added])
 
   if (isNew && !template) {
     return (
@@ -434,160 +496,197 @@ export default function WorkflowEditorPage({
   }
 
   return (
-    <Page
-      breadcrumbs={breadcrumbs}
-      title={isNew ? 'New workflow' : name}
-      action={
-        <div className="flex items-center gap-2">
-          {showMissing && toFinish > 0 && (
-            <span className="text-sm text-danger">
-              {toFinish} thing{toFinish === 1 ? '' : 's'} to choose
-            </span>
-          )}
-          <Button onClick={() => closeOrBack()}>Cancel</Button>
-          <Button
-            variant="primary"
-            onClick={handleSave}
-            disabled={save.isPending || !stem.trim()}
-          >
-            {save.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        </div>
-      }
-    >
-      {isLoading ? (
-        <p className="text-sm text-fg-muted">Loading…</p>
-      ) : (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
-          <div className="flex min-w-0 flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <SegmentedControl
-                label="Edit as"
-                value={effectiveMode}
-                onChange={(m) => setMode(m)}
-                options={[
-                  { value: 'builder', label: 'Builder' },
-                  { value: 'yaml', label: 'YAML' },
-                ]}
-              />
+    <SampleProvider>
+      <WorkflowFilesProvider workflow={stem || undefined} scripts={scripts}>
+        <Page
+          breadcrumbs={breadcrumbs}
+          title={isNew ? 'New workflow' : name}
+          action={
+            <div className="flex items-center gap-2">
+              {showMissing && toFinish > 0 && (
+                <span className="text-sm text-danger">
+                  {toFinish} thing{toFinish === 1 ? '' : 's'} to choose
+                </span>
+              )}
+              {pipeline && (
+                <Button onClick={() => setTryOpen((t) => !t)}>Try</Button>
+              )}
+              <Button onClick={() => closeOrBack()}>Cancel</Button>
+              <Button
+                variant="primary"
+                onClick={handleSave}
+                disabled={save.isPending || !stem.trim()}
+              >
+                {save.isPending ? 'Saving…' : 'Save'}
+              </Button>
             </div>
-            {!read.ok && (
-              <p className="rounded-md border border-attention-muted bg-attention-subtle p-3 text-sm">
-                The builder can’t show this workflow ({read.problem}). Fix it in
-                the YAML and the builder comes back.
-              </p>
-            )}
-            {effectiveMode === 'builder' && draft ? (
-              <WorkflowBuilder
-                draft={draft}
-                onChange={setDraft}
-                plugins={plugins}
-                schemas={schemas}
-                collections={collections}
-                errors={errors}
-                problems={problems}
-                showMissing={showMissing}
-                stem={isNew ? undefined : stem}
+          }
+        >
+          {isLoading ? (
+            <p className="text-sm text-fg-muted">Loading…</p>
+          ) : (
+            <div className="grid items-start gap-4">
+              <SampleBar
+                schema={draft?.schema ?? ''}
+                kind={
+                  schemas.find((x) => x.name === draft?.schema)?.label ??
+                  draft?.schema ??
+                  'record'
+                }
               />
-            ) : (
-              <>
-                {isNew && (
-                  <div className="flex max-w-sm items-center gap-1">
-                    <label
-                      htmlFor={stemId}
-                      className="text-xs font-medium text-fg-muted"
-                    >
-                      File name
-                    </label>
-                    <Input
-                      id={stemId}
-                      size="sm"
-                      value={stem}
-                      onChange={(e) =>
-                        setStemEdited(
-                          e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''),
-                        )
-                      }
-                      className="flex-1 font-mono"
-                    />
-                    <span className="text-sm text-fg-muted">.yaml</span>
-                  </div>
-                )}
-                <YamlEditor
-                  content={content ?? ''}
-                  onChange={(text) => {
-                    setIssues(null)
-                    setContent(text)
-                  }}
-                  plugins={plugins}
-                  names={names}
-                  viewRef={viewRef}
-                />
-                {inLibrary && runsOn(content ?? '') === 'device' && !isNew && (
-                  <p className="text-sm text-attention">
-                    This workflow runs on a device, so it won’t run here. Add
-                    runs_on: server to the YAML.
+              <div className="flex min-w-0 flex-col gap-3">
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 ${pipeline ? '' : 'hidden'}`}
+                >
+                  <SegmentedControl
+                    label="Edit as"
+                    value={effectiveMode}
+                    onChange={(m) => setMode(m)}
+                    options={[
+                      { value: 'builder', label: 'Builder' },
+                      { value: 'yaml', label: 'YAML' },
+                    ]}
+                  />
+                </div>
+                {!read.ok && (
+                  <p className="rounded-md border border-attention-muted bg-attention-subtle p-3 text-sm">
+                    The builder can’t show this workflow ({read.problem}). Fix
+                    it in the YAML and the builder comes back.
                   </p>
                 )}
-                <StepScripts
-                  content={content ?? ''}
-                  scripts={scripts}
-                  onChange={setScripts}
-                  workflow={isNew ? undefined : stem}
-                />
-                {issues && (
-                  <div className="max-h-40 space-y-2 overflow-auto rounded-md border border-danger-subtle-border bg-danger-subtle p-2 text-xs">
-                    {groupWorkflowValidationErrors(issues).map(
-                      ({ step, messages }) => (
-                        <div key={step ?? '__general__'}>
-                          {step ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="font-mono font-semibold text-danger"
-                              onClick={() => jumpToStep(step)}
-                            >
-                              Step '{step}'
-                            </Button>
-                          ) : (
-                            <span className="font-semibold text-danger">
-                              General
-                            </span>
-                          )}
-                          <ul className="list-inside list-disc text-danger">
-                            {messages.map((m, i) => (
-                              <li key={i} className="whitespace-pre-wrap">
-                                {m}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ),
+                {effectiveMode === 'builder' && draft ? (
+                  <WorkflowBuilder
+                    draft={draft}
+                    onChange={setDraft}
+                    plugins={plugins}
+                    schemas={schemas}
+                    collections={collections}
+                    errors={errors}
+                    problems={problems}
+                    showMissing={showMissing}
+                    stem={isNew ? undefined : stem}
+                    content={content ?? ''}
+                    scripts={scripts}
+                    view={view}
+                    base={base}
+                    highlight={added}
+                    onAdded={(id) => {
+                      setAdded(id)
+                      const n = (draft?.steps.length ?? 0) + 1
+                      navigate(`${base}/steps/${n}`, { state: { focus: true } })
+                    }}
+                    onScripts={setScripts}
+                    onLeave={() => navigate(base)}
+                  />
+                ) : (
+                  <>
+                    {isNew && (
+                      <div className="flex max-w-sm items-center gap-1">
+                        <label
+                          htmlFor={stemId}
+                          className="text-xs font-medium text-fg-muted"
+                        >
+                          File name
+                        </label>
+                        <Input
+                          id={stemId}
+                          size="sm"
+                          value={stem}
+                          onChange={(e) =>
+                            setStemEdited(
+                              e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''),
+                            )
+                          }
+                          className="flex-1 font-mono"
+                        />
+                        <span className="text-sm text-fg-muted">.yaml</span>
+                      </div>
                     )}
-                  </div>
+                    <YamlEditor
+                      content={content ?? ''}
+                      onChange={(text) => {
+                        setIssues(null)
+                        setContent(text)
+                      }}
+                      plugins={plugins}
+                      names={names}
+                      viewRef={viewRef}
+                    />
+                    {inLibrary &&
+                      runsOn(content ?? '') === 'device' &&
+                      !isNew && (
+                        <p className="text-sm text-attention">
+                          This workflow runs on a device, so it won’t run here.
+                          Add runs_on: server to the YAML.
+                        </p>
+                      )}
+                    <StepScripts
+                      content={content ?? ''}
+                      scripts={scripts}
+                      onChange={setScripts}
+                      workflow={isNew ? undefined : stem}
+                    />
+                    {issues && (
+                      <div className="max-h-40 space-y-2 overflow-auto rounded-md border border-danger-subtle-border bg-danger-subtle p-2 text-xs">
+                        {groupWorkflowValidationErrors(issues).map(
+                          ({ step, messages }) => (
+                            <div key={step ?? '__general__'}>
+                              {step ? (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="font-mono font-semibold text-danger"
+                                  onClick={() => jumpToStep(step)}
+                                >
+                                  Step '{step}'
+                                </Button>
+                              ) : (
+                                <span className="font-semibold text-danger">
+                                  General
+                                </span>
+                              )}
+                              <ul className="list-inside list-disc text-danger">
+                                {messages.map((m, i) => (
+                                  <li key={i} className="whitespace-pre-wrap">
+                                    {m}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ),
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
-              </>
-            )}
-          </div>
-          <div className="flex flex-col gap-2 lg:sticky lg:top-4">
-            <TrialPanel
-              content={content ?? ''}
-              schema={draft?.schema ?? ''}
-              inputs={inputs}
-              plugins={plugins}
-              scripts={scripts}
-              ready={!!draft && toFinish === 0}
-              waiting={
-                draft
-                  ? `Choose ${toFinish} more thing${toFinish === 1 ? '' : 's'} on the left and you can try it.`
-                  : 'Fix the YAML and you can try it.'
-              }
-              onInvalid={setIssues}
-            />
-            {routeStem && <WorkflowTestsPanel stem={routeStem} />}
-          </div>
-        </div>
-      )}
-    </Page>
+              </div>
+              {pipeline && tryOpen && (
+                <TrialPanel
+                  content={content ?? ''}
+                  schema={draft?.schema ?? ''}
+                  inputs={inputs}
+                  plugins={plugins}
+                  scripts={scripts}
+                  ready={!!draft && toFinish === 0}
+                  waiting={
+                    draft
+                      ? `Choose ${toFinish} more thing${toFinish === 1 ? '' : 's'} first and you can try it.`
+                      : 'Fix the YAML and you can try it.'
+                  }
+                  onInvalid={setIssues}
+                />
+              )}
+              {pipeline && routeStem && (
+                <Disclosure summary="Test cases">
+                  <div className="p-3">
+                    <WorkflowTestsPanel stem={routeStem} />
+                  </div>
+                </Disclosure>
+              )}
+            </div>
+          )}
+        </Page>
+      </WorkflowFilesProvider>
+    </SampleProvider>
   )
 }

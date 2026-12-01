@@ -63,6 +63,7 @@ def groupable(step: StepDef) -> bool:
     """Whether the step can share a sandbox: commands, run once for all records."""
     return (
         step.run is not None
+        and step.for_each is None
         and step.run.command is not None
         and step.run.group_by is None
     )
@@ -176,9 +177,24 @@ class JobRunner:
     def run(
         self, spec: Any, request: dict[str, Any], work: Any, timeout: float
     ) -> dict[str, Any]:
+        from civex.workflows.step_contract import GETS_FOLDER, stage_gets
+
+        run_dir_ = getattr(self._ctx, "run_dir", None)
+        steps = []
+        for s in self._steps:
+            d = s.to_dict()
+            # What each step gets, staged for it (`$CIVEX_IN` is its own folder).
+            d["inputs"] = stage_gets(
+                self._ctx,
+                s.inputs or {},
+                work,
+                run_dir_,
+                f"{GETS_FOLDER}/{s.out}" if s.out else GETS_FOLDER,
+            )
+            steps.append(d)
         job = {
             "image": self._image,
-            "steps": [s.to_dict() for s in self._steps],
+            "steps": steps,
             "cache": (
                 {
                     "paths": list(self._cache.paths),
@@ -210,7 +226,7 @@ class JobRunner:
             failure_of,
             parse_response,
             read_step_out,
-            read_step_tables,
+            take_products,
         )
 
         by_id = {s.id: s for s in self._steps}
@@ -247,8 +263,12 @@ class JobRunner:
                         del results[i + 1 :]
                         return
                     continue
-                changes.tables = read_step_tables(
-                    out, getattr(self._ctx, "run_dir", None)
+                take_products(
+                    changes,
+                    out,
+                    getattr(self._ctx, "run_dir", None),
+                    step.id,
+                    list(step.spec.get("outputs") or []),
                 )
                 apply_changes(self._ctx, changes, out, self._records)
             except Exception as e:  # noqa: BLE001 - whatever was wrong with the change

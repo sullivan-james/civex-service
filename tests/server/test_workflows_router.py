@@ -133,7 +133,8 @@ steps:
             "step": "one",
             "message": (
                 "Step 'one' config has unknown key 'fileds' for plugin "
-                "'civex.value_from_filename@1' (accepts: date_format, field, output_type, pattern)"
+                "'civex.value_from_filename@1' (accepts: date_format, field, output_type, pattern). "
+                "Remove 'fileds' from this step's settings, or rename it to one of those."
             ),
         }
     ]

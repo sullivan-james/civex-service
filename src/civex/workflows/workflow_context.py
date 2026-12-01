@@ -264,6 +264,20 @@ class WorkflowContext:
             files.update({prefix + p: t for p, t in self.uses_files.items()})
         return files
 
+    def workspace_binaries(self) -> dict[str, dict[str, Any]]:
+        """The workflow's own files that are not text (a JAR, a model), `{path under
+        _civex: {size, sha256}}` where a library keeps them (a host: fetched by hash)
+        or `{size, source}` where they are plain files in the folder (a machine)."""
+        from civex.domain.features import workflows_in_library
+        from civex.workflows.workspace import read_folder_binaries
+
+        name = self.workflow_folder
+        if not name:
+            return {}
+        if workflows_in_library(self._app_ctx.project.features):
+            return self._app_ctx.library_svc.workflow_binaries(name)
+        return read_folder_binaries(self._app_ctx.config.civex_dir, name)
+
     @property
     def step_source(self) -> Any:
         """The project's `StepSource`, or None (`Project.step_source`)."""

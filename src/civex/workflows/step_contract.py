@@ -32,8 +32,9 @@ only under `out/`. Response (one JSON document on stdout; stderr is a log)::
 A step with `run` commands (a shell step) answers with its log: the commands'
 output, pass or fail by exit code. What it changes it says with the `civex`
 command or plain files in `$CIVEX_OUT` (`workflows.step_cli` defines them): the
-host reads them after the step as the same answer (`{"output": {name: value}}`
-too: text for later steps), merged with this document's for a script step. A
+host reads them after the step as the same answer. What the step gets is files
+too (`gets/`, `$CIVEX_IN`: `stage_gets`), and what it gives is a file, a CSV or a
+folder in `$CIVEX_OUT` for each name in `outputs:`. A
 shell or script step's request also carries `workspace` ({files, script}, `civex.workflows.workspace`):
 the workflow's own files for the runner to check out into the step's working
 directory.
@@ -52,6 +53,7 @@ from contextlib import nullcontext
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from collections.abc import Callable, Generator, Iterator
 from typing import Any, Protocol
 
 from civex.domain.exceptions import StepContractError, StepExecutionError
@@ -225,9 +227,14 @@ class StepChanges:
     log: list[str] = field(default_factory=list)
     # Records of the request the step asks to delete (`civex records delete`).
     delete: list[str] = field(default_factory=list)
-    # Named values the step leaves for later steps (`civex output name=value`).
-    outputs: dict[str, str] = field(default_factory=dict)
-    # Tables the step left as `$CIVEX_OUT/tables/<name>.csv`, in the table
+    # What the step gave for later steps (`$CIVEX_OUT/<name>`: text, or the
+    # files of a folder `<name>/`), by the names it declares in `outputs:`.
+    outputs: dict[str, Any] = field(default_factory=dict)
+    # Names of other things the step left in `$CIVEX_OUT` (scratch).
+    undeclared: list[dict[str, Any]] = field(default_factory=list)
+    # What the step does to records, summed up when it is applied (never hidden).
+    updates: dict[str, Any] | None = None
+    # Tables the step gave as `$CIVEX_OUT/<name>.csv`, in the table
     # envelope a later built-in reads (`workflows.io_convert`).
     tables: dict[str, Any] = field(default_factory=dict)
     # What the step flagged (`civex warn`/`civex fail`): [{level: "warn" |
@@ -290,7 +297,6 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
         "files",
         "log",
         "contract",
-        "output",
         "delete",
         "warn",
         "fail",
@@ -332,15 +338,6 @@ def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
     if not isinstance(log, list):
         raise StepContractError("'log' must be a list")
     changes.log = [str(x)[:_MAX_LOG_LINE] for x in log[:_MAX_LOG_LINES]]
-    outputs = raw.get("output") or {}
-    if not isinstance(outputs, dict):
-        raise StepContractError("'output' must map names to text")
-    for name, value in outputs.items():
-        try:
-            step_cli.check_output(name, value)
-        except step_cli.ChangesError as e:
-            raise StepContractError(str(e)) from e
-    changes.outputs = dict(outputs)
     gone = raw.get("delete") or []
     if not isinstance(gone, list) or not all(isinstance(i, str) for i in gone):
         raise StepContractError("'delete' must be a list of record ids")
@@ -378,33 +375,262 @@ def read_step_out(out: Path, request: dict[str, Any]) -> dict[str, Any]:
         raise StepContractError(str(e)) from e
 
 
-TABLES_FOLDER = "tables"
-_TABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+SETS_FOLDER = "sets"  # in the run's folder: where the files a step gave are kept
+GETS_FOLDER = "gets"  # in a step's folder: `$CIVEX_IN`
+MAX_SET_FILES = 500
+MAX_ENV_VALUE = 4096  # the most of a value that is also in `$CIVEX_IN_<NAME>`
+_RECORD_DIR = re.compile(r"^[0-9a-fA-F-]{32,36}$")
 
 
-def read_step_tables(out: Path, scratch_dir: Path | None) -> dict[str, Any]:
-    """`{name: table}` for each `<out>/tables/<name>.csv` a step left: read as
-    text (every cell a string, as a spreadsheet shows it), in the table form a
-    later built-in takes as an input, named `<step id>.<name>`."""
-    folder = out / TABLES_FOLDER
-    if not folder.is_dir():
-        return {}
+def _read_csv(path: Path, scratch_dir: Path | None) -> Any:
+    """A CSV a step left as a table, with the column types a table read from a
+    file gets (numbers, dates and text as pandas infers them), in the form a
+    later built-in takes as an input."""
     import pandas as pd
 
     from civex.workflows.io_convert import to_wire_form
 
-    found: dict[str, Any] = {}
-    for path in sorted(folder.glob("*.csv")):
-        if not _TABLE_NAME.match(path.stem):
-            raise StepContractError(
-                f"tables/{path.name}: a table's name is letters, digits, '_' and '-'"
-            )
+    try:
+        df = pd.read_csv(path)
+    except Exception as e:  # noqa: BLE001 - said in the step's own words
+        raise StepContractError(f"{path.name} isn't a CSV: {e}") from e
+    return to_wire_form("table", df, scratch_dir)
+
+
+def _keep_files(
+    folder: Path, keep: Path | None, label: str, name: str
+) -> list[dict[str, str]]:
+    """The regular files of `folder` (links left out), copied into the run's
+    folder so they outlive the step, as `[{name, path}]` there."""
+    if keep is None:
+        raise StepContractError("this run has nowhere to keep the files a step gives")
+    files = sorted(p for p in folder.rglob("*") if p.is_file() and not p.is_symlink())
+    if len(files) > MAX_SET_FILES:
+        raise StepContractError(
+            f"{name}/ holds {len(files)} files: the most is {MAX_SET_FILES}"
+        )
+    dest = keep / SETS_FOLDER / label / name
+    dest.mkdir(parents=True, exist_ok=True)
+    got: list[dict[str, str]] = []
+    for n, f in enumerate(files):
+        target = dest / f"{n}-{f.name}"
+        shutil.copyfile(f, target)
+        got.append({"name": f.name, "path": str(target)})
+    return got
+
+
+def read_step_outputs(
+    out: Path, declared: list[str], keep: Path | None, label: str
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    """What a step gave in `$CIVEX_OUT`, one thing for each name it declares
+    (`outputs:`): `<name>.csv` is a table, a folder `<name>/` a set of files, a
+    file `<name>` a value (text). Returns `(values and sets, tables,
+    undeclared)`: the names of other things it left (scratch, which no step
+    reads, named so the editor can offer to declare them). A declared name that
+    isn't there is not found here: the caller says which."""
+    values: dict[str, Any] = {}
+    tables: dict[str, Any] = {}
+    if not out.is_dir():
+        return values, tables, []
+    for name in declared:
+        csv, here = out / f"{name}.csv", out / name
+        if csv.is_file() and not csv.is_symlink():
+            tables[name] = _read_csv(csv, keep)
+        elif here.is_dir() and not here.is_symlink():
+            values[name] = _keep_files(here, keep, label, name)
+        elif here.is_file() and not here.is_symlink():
+            if here.stat().st_size > step_cli.MAX_OUTPUT_VALUE:
+                raise StepContractError(
+                    f"output '{name}' is over {step_cli.MAX_OUTPUT_VALUE // 1024} KB: "
+                    "give a table or a file for more than text"
+                )
+            try:
+                values[name] = here.read_text("utf-8").rstrip("\r\n")
+            except UnicodeDecodeError as e:
+                raise StepContractError(f"output '{name}' isn't text: {e}") from e
+    reserved = {step_cli.CHANGES, step_cli.SET_FILE, step_cli.FILES_DIR}
+    other = [
+        d
+        for child in sorted(out.iterdir())
+        if child.name not in reserved
+        and not child.name.startswith(".")
+        and not _RECORD_DIR.match(child.name)
+        and not child.is_symlink()
+        and (d := describe_result(child)) is not None
+        and d["name"] not in declared
+    ]
+    return values, tables, other
+
+
+def describe_result(path: Path) -> dict[str, Any] | None:
+    """What a thing a step left in `$CIVEX_OUT` would be as a result, guessed from
+    its shape: a `.csv` is a table, a folder is files, short text is a value.
+    `{name, file, kind, preview, size, adoptable}` (adoptable: the name can be
+    declared), or None for what is neither (a link, a special file). Read a part
+    at a time."""
+    if path.is_symlink():
+        return None
+    if path.is_dir():
+        files = [p for p in path.rglob("*") if p.is_file() and not p.is_symlink()]
+        size = sum(p.stat().st_size for p in files)
+        return {
+            "name": path.name,
+            "file": path.name,
+            "kind": "files",
+            "preview": f"{len(files)} file{'' if len(files) == 1 else 's'}",
+            "size": size,
+            "adoptable": bool(_NAME.match(path.name)),
+        }
+    if not path.is_file():
+        return None
+    size = path.stat().st_size
+    if path.suffix == ".csv":
+        with path.open("r", encoding="utf-8", errors="replace", newline="") as f:
+            head = f.readline().rstrip("\r\n")
+            rows = sum(1 for line in f if line.strip())
+        cols = [c.strip('"') for c in head.split(",")] if head else []
+        return {
+            "name": path.stem,
+            "file": path.name,
+            "kind": "table",
+            "preview": f"{rows} row{'' if rows == 1 else 's'}",
+            "columns": cols,
+            "size": size,
+            "adoptable": bool(_NAME.match(path.stem)),
+        }
+    if size <= step_cli.MAX_OUTPUT_VALUE:
         try:
-            df = pd.read_csv(path, dtype=str, keep_default_na=False)
-        except Exception as e:  # noqa: BLE001 - said in the step's own words
-            raise StepContractError(f"tables/{path.name} isn't a CSV: {e}") from e
-        found[path.stem] = to_wire_form("table", df, scratch_dir)
-    return found
+            text = path.read_text("utf-8").rstrip("\r\n")
+        except UnicodeDecodeError:
+            text = None
+        if text is not None:
+            return {
+                "name": path.name,
+                "file": path.name,
+                "kind": "value",
+                "preview": text if len(text) <= 80 else text[:80] + "…",
+                "size": size,
+                "adoptable": bool(_NAME.match(path.name)),
+            }
+    return {
+        "name": path.name,
+        "file": path.name,
+        "kind": "file",
+        "preview": "a file",
+        "size": size,
+        "adoptable": False,
+    }
+
+
+def take_products(
+    changes: StepChanges, out: Path, keep: Path | None, label: str, declared: list[str]
+) -> None:
+    """What a step gave in `out` (`read_step_outputs`) into `changes`."""
+    values, tables, other = read_step_outputs(out, declared, keep, label)
+    changes.outputs.update(values)
+    changes.tables.update(tables)
+    changes.undeclared = other
+
+
+def stage_gets(
+    ctx: Any,
+    inputs: dict[str, Any],
+    work: Path,
+    keep: Path | None,
+    sub: str = GETS_FOLDER,
+) -> dict[str, dict[str, str]]:
+    """Put what a step gets in `work/gets/` (`$CIVEX_IN`), one thing for each name:
+    a text or number is the text file `<name>`, structured values the JSON file
+    `<name>`, a table the CSV `<name>.csv`, a file (or a set of them) the folder
+    `<name>/`. Returns the manifest the step's request carries: `{name: {kind
+    (value|json|table|files), path (under the step's folder), value (when small)}}`.
+    Tables and files are copied a part at a time."""
+    gets = work / sub
+    gets.mkdir(parents=True, exist_ok=True)
+    manifest: dict[str, dict[str, str]] = {}
+    for name, value in inputs.items():
+        if value is None:
+            continue
+        if not _NAME.match(name):
+            raise StepContractError(
+                f"input '{name}': a name is letters, digits, '_' and '-'"
+            )
+        if isinstance(value, dict) and value.get("encoding") in (
+            "inline",
+            "ndjson_path",
+        ):
+            from civex.workflows.io_convert import write_table_csv
+
+            write_table_csv(value, gets / f"{name}.csv")
+            manifest[name] = {"kind": "table", "path": f"{sub}/{name}.csv"}
+            continue
+        refs = [value] if _is_file_ref(value) else value
+        if isinstance(refs, list) and refs and all(_is_file_ref(r) for r in refs):
+            folder = gets / name
+            folder.mkdir(exist_ok=True)
+            for r in refs:
+                ctx.copy_file(r["sha256"], folder / Path(r["filename"]).name)
+            manifest[name] = {"kind": "files", "path": f"{sub}/{name}"}
+            continue
+        if (
+            isinstance(value, list)
+            and value
+            and all(isinstance(r, dict) and set(r) == {"name", "path"} for r in value)
+        ):
+            folder = gets / name
+            folder.mkdir(exist_ok=True)
+            for r in value:
+                src = Path(r["path"])
+                if _is_kept_file(src, keep, work):
+                    shutil.copyfile(src, folder / Path(r["name"]).name)
+            manifest[name] = {"kind": "files", "path": f"{sub}/{name}"}
+            continue
+        structured = isinstance(value, (list, dict))
+        text = (
+            json.dumps(value, default=str)
+            if structured
+            else str(value).lower()
+            if isinstance(value, bool)
+            else str(value)
+        )
+        (gets / name).write_text(text, encoding="utf-8")
+        entry = {"kind": "json" if structured else "value", "path": f"{sub}/{name}"}
+        if len(text.encode("utf-8")) <= MAX_ENV_VALUE:
+            entry["value"] = text
+        manifest[name] = entry
+    return manifest
+
+
+def _is_kept_file(src: Path, keep: Path | None, work: Path) -> bool:
+    """Whether `src` is a regular file of a set a step gave: inside the run's
+    `sets/` folder or the files a Try kept (`trial_cache`), never any other path."""
+    from civex.workflows import trial_cache
+
+    if src.is_symlink() or not src.is_file():
+        return False
+    roots = [(keep or work) / SETS_FOLDER]
+    roots.extend(trial_cache.kept_roots())
+    resolved = src.resolve()
+    return any(r.resolve() in resolved.parents for r in roots)
+
+
+def stage_item_file(
+    item: dict[str, Any], work: Path, keep: Path | None
+) -> dict[str, Any]:
+    """The `for_each` item as the step is given it: when it is a file of a set
+    (its path inside the run's `sets/` folder, never any other path), the file is
+    copied to `in/_item/` and the path is that, relative to the step's folder."""
+    value = item.get("value")
+    if not isinstance(value, dict) or not isinstance(value.get("path"), str):
+        return item
+    src = Path(value["path"])
+    if not _is_kept_file(src, keep, work):
+        return item
+    dest = work / "in" / "_item"
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dest / src.name)
+    return {**item, "value": {**value, "path": f"in/_item/{src.name}"}}
 
 
 def _is_file_ref(v: Any) -> bool:
@@ -448,6 +674,7 @@ def build_request(
     workspace: dict[str, Any] | None = None,
     records_file: bool = False,
     find: str | None = None,
+    item: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The request for `records`, their files staged under `work/in/<id>/`.
     `records_file`: also `in/_records.jsonl`, one record per line (`$CIVEX_RECORDS`: `id`, `schema`, `fields`, `context`, and `lookup` as paths relative to the folder holding `in/`).
@@ -513,6 +740,8 @@ def build_request(
             # Where this host keeps the step's cache, so two projects never
             # share one (`Project.cache_scope`); None: the runner's own.
             "cache_scope": getattr(_project_of(ctx), "cache_scope", None),
+            # The item of a `for_each` step ({value, index, count}); absent else.
+            **({"item": item} if item else {}),
             # False on a host with no project folder: a cache then needs a
             # scope (`cache_scope`) or it is not kept.
             "project_folder": "local_workflows"
@@ -593,7 +822,8 @@ def workspace_of(ctx: Any, spec: Any) -> dict[str, Any] | None:
         return None
     from civex.workflows.workspace import manifest
 
-    return manifest(folder, files())
+    binaries = getattr(ctx, "workspace_binaries", None)
+    return manifest(folder, files(), binaries() if binaries else None)
 
 
 def _groups(
@@ -620,9 +850,64 @@ def _propose(
         return _propose_step(ctx, *args, offer=offer, **kw)
 
 
+@dataclass
+class _Call:
+    """What a step is waiting for: the runner's answer to this request."""
+
+    spec: Any
+    request: dict[str, Any]
+    root: Path
+    left: float
+
+
 def _propose_step(
+    ctx: Any, runner: StepRunner, *args: Any, offer: str | None = None, **kw: Any
+) -> tuple[StepChanges, list[dict[str, Any]]]:
+    """`_propose_step_gen` with its steps run by `runner`, one at a time."""
+    gen = _propose_step_gen(ctx, *args, offer=offer, **kw)
+    # (in a trial that has written nothing, no transaction is held while a
+    # remote step runs: `WorkflowContext.idle_connection`)
+    # (a step that may find records live is asking this very session, so
+    # the transaction stays open then)
+    idle = getattr(ctx, "idle_connection", None)
+
+    def run(call: _Call) -> Any:
+        with idle() if idle and offer is None else nullcontext():
+            return runner.run(call.spec, call.request, call.root, call.left)
+
+    try:
+        first = next(gen)
+    except StopIteration as done:
+        return done.value  # type: ignore[no-any-return]
+    return _drive(gen, first, run)
+
+
+def _drive(
+    gen: Generator[_Call, Any, Any],
+    first: _Call | None,
+    run: Callable[[_Call], Any],
+    answer: Callable[[], Any] | None = None,
+) -> Any:
+    """Run a `_propose_step_gen` to its end: each request it yields is answered by
+    `run(request)` (the first by `answer()` when that is given, a process
+    that already ran); a `StepExecutionError` goes back into the generator."""
+    assert answer is not None or first is not None
+    get = answer or (lambda: run(first))  # type: ignore[arg-type]
+    try:
+        while True:
+            try:
+                raw = get()
+            except StepExecutionError as e:
+                call = gen.throw(e)
+            else:
+                call = gen.send(raw)
+            get = lambda c=call: run(c)  # type: ignore[misc]  # noqa: E731
+    except StopIteration as done:
+        return done.value
+
+
+def _propose_step_gen(
     ctx: Any,
-    runner: StepRunner,
     spec: Any,
     records: list[Any],
     root: Path,
@@ -636,7 +921,12 @@ def _propose_step(
     timeout: float,
     scratch_bytes: int | None,
     offer: str | None = None,
-) -> tuple[StepChanges, list[dict[str, Any]]]:
+    item: dict[str, Any] | None = None,
+) -> Generator[_Call, Any, tuple[StepChanges, list[dict[str, Any]]]]:
+    """Everything of `_propose_step` but running the step: stages the records,
+    yields a `_Call` for each request, and takes the runner's answer (or the
+    `StepExecutionError` it raised) back. So the database work is all in the
+    caller's thread and only the running can happen elsewhere."""
     from civex.domain.exceptions import StepTimeoutError
     from civex.workflows.step_context import (
         resolve_context,
@@ -652,6 +942,10 @@ def _propose_step(
     requests: list[dict[str, Any]] = []
     groups = _groups(spec, records, contexts)
     workspace = workspace_of(ctx, spec)
+    if item:
+        item = stage_item_file(item, root, getattr(ctx, "run_dir", None))
+    # What the step gets, as files (`$CIVEX_IN`); its request carries the list.
+    inputs = stage_gets(ctx, inputs, root, getattr(ctx, "run_dir", None))
     for n, group in enumerate(groups):
         lookups, skipped = resolve_lookups(ctx, group, contexts, spec, root, cache)
         for rid, why in skipped.items():
@@ -696,6 +990,7 @@ def _propose_step(
             workspace=workspace,
             records_file=True,
             find=offer,
+            item=item,
         )
         if spec.children:
             budget = (
@@ -712,17 +1007,11 @@ def _propose_step(
             )
         t = time.perf_counter()
         failed: StepExecutionError | None = None
-        # (in a trial that has written nothing, no transaction is held while a
-        # remote step runs: `WorkflowContext.idle_connection`)
-        # (a step that may find records live is asking this very session, so
-        # the transaction stays open then)
-        idle = getattr(ctx, "idle_connection", None)
         raw: Any = {}
-        with idle() if idle and offer is None else nullcontext():
-            try:
-                raw = runner.run(spec, request, root, left)
-            except StepExecutionError as e:
-                failed = e  # may be the step's own `civex fail`, said below
+        try:
+            raw = yield _Call(spec, request, root, left)
+        except StepExecutionError as e:
+            failed = e  # may be the step's own `civex fail`, said below
         _check_scratch(root, scratch_bytes)
         # What the step said with `civex` or plain files in its out folder
         # joins what it answered (a shell step answers only its log).
@@ -755,7 +1044,13 @@ def _propose_step(
         total.log += part.log
         total.warnings += part.warnings
         total.outputs.update(part.outputs)
-        total.tables.update(read_step_tables(root / out, getattr(ctx, "run_dir", None)))
+        take_products(
+            total,
+            root / out,
+            getattr(ctx, "run_dir", None),
+            f"{step}-{item['index']}" if item else step,
+            list(getattr(spec, "outputs", None) or []),
+        )
         for r in request["records"]:
             total.resolved[r["id"]] = {"context": r["context"], "lookup": r["lookup"]}
         # What a preview shows of the request: not the script's text, which can
@@ -793,6 +1088,7 @@ def preview_step(
     timeout: float = 60.0,
     work: Path | None = None,
     scratch_bytes: int | None = None,
+    item: dict[str, Any] | None = None,
 ) -> tuple[StepChanges, list[dict[str, Any]]]:
     """Run a step on `records` and return what it proposes, committing nothing
     (dry run): the changes (with `resolved`: each record's context and lookups)
@@ -817,6 +1113,7 @@ def preview_step(
             resources=resources,
             timeout=timeout,
             scratch_bytes=scratch_bytes,
+            item=item,
         )
     finally:
         if own:
@@ -843,9 +1140,145 @@ def execute_step(
         shutil.rmtree(work, ignore_errors=True)
 
 
+def execute_items(
+    ctx: Any,
+    runner: StepRunner,
+    spec: Any,
+    records: list[Any],
+    items: list[Any],
+    *,
+    parallel: int,
+    **kw: Any,
+) -> Iterator[tuple[int, StepChanges | Exception]]:
+    """`execute_step` once per item of a `for_each`, the steps' processes running
+    up to `parallel` at a time. Everything that touches the run's session is
+    done here, one item at a time in item order: staging an item before its
+    process starts, reading and applying its answer after; a process never gets
+    the session. Memory is bounded by `parallel` items in flight, each in its
+    own folder that is removed once its changes are applied. Yields `(index,
+    changes)`, or `(index, error)` for an item whose step failed."""
+    from collections import deque
+    from concurrent.futures import Future, ThreadPoolExecutor
+
+    from civex.workflows.run_folder import new_run_dir
+
+    count = len(items)
+    window: deque[tuple[int, Path, Any, Future[Any] | None, Any]] = deque()
+    pool = ThreadPoolExecutor(max_workers=max(1, parallel))
+    nxt = 0
+    try:
+        while nxt < count or window:
+            while nxt < count and len(window) < max(1, parallel):
+                root = new_run_dir()
+                gen = _propose_step_gen(
+                    ctx,
+                    spec,
+                    records,
+                    root,
+                    item={"value": items[nxt], "index": nxt, "count": count},
+                    **kw,
+                )
+                try:
+                    call = next(gen)
+                    future = pool.submit(
+                        runner.run, call.spec, call.request, call.root, call.left
+                    )
+                    window.append((nxt, root, gen, future, None))
+                except StopIteration as done:  # nothing to run (all skipped)
+                    window.append((nxt, root, gen, None, done.value))
+                except (StepExecutionError, StepContractError) as e:
+                    window.append((nxt, root, gen, None, e))
+                nxt += 1
+            n, root, gen, fut, ready = window.popleft()
+            outcome: StepChanges | Exception
+            try:
+                outcome = _finish_item(ctx, runner, gen, fut, ready, root, records)
+            except (StepExecutionError, StepContractError) as e:
+                outcome = e
+            finally:
+                shutil.rmtree(root, ignore_errors=True)
+            yield n, outcome
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+        for _, root, gen, _, _ in window:
+            gen.close()
+            shutil.rmtree(root, ignore_errors=True)
+
+
+def _finish_item(
+    ctx: Any,
+    runner: StepRunner,
+    gen: Any,
+    fut: Any,
+    ready: Any,
+    root: Path,
+    records: list[Any],
+) -> StepChanges:
+    """Take an item's process answer back into its staging generator (any
+    further requests of a `group_by` step run here, one by one) and apply what
+    it proposed."""
+    if isinstance(ready, Exception):
+        raise ready
+    if fut is not None:
+        ready = _drive(
+            gen,
+            None,
+            lambda c: runner.run(c.spec, c.request, c.root, c.left),
+            fut.result,
+        )
+    changes, _ = ready
+    apply_changes(ctx, changes, root / "out", records)
+    return changes  # type: ignore[no-any-return]
+
+
+def summarize_updates(
+    changes: StepChanges, records: list[Any]
+) -> dict[str, Any] | None:
+    """What `changes` do to records, as the editor lists it: how many are updated
+    and which fields, how many are made, deleted or given files, and the first
+    few changes as `{record, name, field, old, new}`; None when it does none."""
+    by_id = {str(r.id): r for r in records}
+
+    def clip(v: Any) -> Any:
+        text = v if isinstance(v, str) else json.dumps(v, default=str)
+        return text if len(text) <= 60 else text[:60] + "…"
+
+    fields: list[str] = []
+    preview: list[dict[str, Any]] = []
+    for rid, patch in changes.set.items():
+        rec = by_id.get(rid)
+        for f, v in patch.items():
+            if f not in fields:
+                fields.append(f)
+            if len(preview) < 5:
+                preview.append(
+                    {
+                        "record": rid,
+                        "name": getattr(rec, "natural_name", None),
+                        "field": f,
+                        "old": clip(rec.data.get(f)) if rec is not None else None,
+                        "new": clip(v),
+                    }
+                )
+    summary = {
+        "records": len(changes.set),
+        "fields": fields[:20],
+        "created": len(changes.create),
+        "deleted": len(changes.delete),
+        "files": len(changes.files),
+        "preview": preview,
+    }
+    return (
+        summary
+        if any(summary[k] for k in ("records", "created", "deleted", "files"))
+        else None
+    )
+
+
 def apply_changes(
     ctx: Any, changes: StepChanges, out_dir: Path, records: list[Any]
 ) -> None:
+    changes.updates = summarize_updates(changes, records)
     by_id = {str(r.id): r for r in records}
     if changes.delete and not _may_delete(ctx):
         raise StepContractError(

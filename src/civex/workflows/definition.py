@@ -246,6 +246,11 @@ class StepRun(BaseModel):
     # `continue-on-error: true` (commands only): the step failing does not stop
     # the job or the run; it is reported as failed and the next step runs.
     continue_on_error: bool = Field(default=False, alias="continue-on-error")
+    # `outputs: [rows, total]`: the named outputs the step promises to give, each
+    # in `$CIVEX_OUT` as a text file `<name>`, a table `<name>.csv` or a folder
+    # `<name>/` of files. One it does not give fails
+    # the step, naming it, so a later step never reads a name that isn't there.
+    outputs: list[str] = []
     params: dict = {}
     # `uses: ./folder` (a folder of the workflow's files holding a `step.yaml`)
     # in place of `command`, its options given in `with`
@@ -303,6 +308,23 @@ class StepRun(BaseModel):
             raise ValueError(
                 f"`run` holds a NUL or is over {MAX_COMMAND_CHARS // 1024} KB of text"
             )
+        return v
+
+    @field_validator("outputs")
+    @classmethod
+    def _outputs(cls, v: list[str]) -> list[str]:
+        from civex.workflows.step_cli import RESERVED_OUTPUTS
+
+        for name in v:
+            if not isinstance(name, str) or not _ENV_NAME.match(name):
+                raise ValueError(
+                    f"output name {name!r} must be letters, digits and '_', "
+                    "not starting with a digit"
+                )
+            if name in RESERVED_OUTPUTS:
+                raise ValueError(f"'{name}' is a name civex keeps for itself")
+        if len(set(v)) != len(v):
+            raise ValueError("`outputs` lists each name once")
         return v
 
     @field_validator("shell")
@@ -416,6 +438,20 @@ class StepDef(BaseModel):
     # whether the executor dispatches this step at all. "if" is a Python
     # keyword, hence the alias.
     if_: str | None = Field(default=None, alias="if")
+    # `for_each: <step>.<output>`: run this step once for each item of that
+    # output (each row of a table, each element of a list), the item given in
+    # `$CIVEX_ITEM` (`workflows.items`). Commands steps only.
+    for_each: str | None = None
+
+    @field_validator("for_each")
+    @classmethod
+    def _for_each(cls, v: str | None) -> str | None:
+        if v is not None and not re.match(r"^[\w-]+\.[A-Za-z_][\w-]*$", v):
+            raise ValueError(
+                f"`for_each` is '<step>.<output>' (a table or list output of an "
+                f"earlier step), not '{v}'"
+            )
+        return v
 
     @model_validator(mode="before")
     @classmethod
@@ -430,7 +466,7 @@ class StepDef(BaseModel):
             raise ValueError("a step can't have both `uses:` and `run:`")
         if not isinstance(data.get("run"), str) and "uses" not in data:
             return data
-        own = {"id", "plugin", "run", "config", "inputs", "timeout", "if"}
+        own = {"id", "plugin", "run", "config", "inputs", "timeout", "if", "for_each"}
         data = dict(data)
         block: dict[str, Any] = {}
         if "run" in data:
@@ -455,6 +491,8 @@ class StepDef(BaseModel):
             raise ValueError(
                 f"step '{self.id}': give either `plugin` or `run`, not both or neither"
             )
+        if self.for_each is not None and self.run is None:
+            raise ValueError(f"step '{self.id}': `for_each` goes with `run:` steps")
         return self
 
 
@@ -505,6 +543,9 @@ class WorkflowInput(BaseModel):
     type: str  # "files" | "value"
     label: str | None = None
     description: str | None = None
+    # A `value` input nobody gave takes this (a threshold the workflow is set up
+    # with, changed per run); a step reads it as `inputs: {x: __input__.name}`.
+    default: Any = None
 
 
 class Resources(BaseModel):
@@ -535,6 +576,21 @@ class Needs(BaseModel):
     network: Literal["none"] | list[str] = "none"
     secrets: list[str] = []
     resources: Resources = Resources()
+
+
+class TestSet(BaseModel):
+    """The records a workflow is tested on: Try runs on all of them and each is
+    compared with what it should become. What a record should become is what
+    it holds now, unless `expect` pins a value (`{record id: {field: value}}`)."""
+
+    # Not a test class for pytest.
+    __test__ = False
+
+    records: list[str] = []
+    # More records, by a filter tree on the kind the workflow runs on.
+    where: dict | None = None
+    expect: dict[str, dict[str, Any]] = {}
+    limit: int = Field(default=50, ge=1, le=200)
 
 
 class WorkflowDef(BaseModel):
@@ -569,6 +625,8 @@ class WorkflowDef(BaseModel):
         None  # schema the anchor record must have; enforced on manual runs
     )
     inputs: dict[str, WorkflowInput] | None = None
+    # The records it is tested on (`civex workflow test`, the editor's Test).
+    test: TestSet | None = None
     steps: list[StepDef]
 
     @field_validator("env", mode="before")

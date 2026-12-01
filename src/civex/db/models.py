@@ -970,12 +970,14 @@ class FileReference(Base):
         CheckConstraint(
             "(CASE WHEN record_id IS NULL THEN 0 ELSE 1 END"
             " + CASE WHEN job_id IS NULL THEN 0 ELSE 1 END"
-            " + CASE WHEN release_id IS NULL THEN 0 ELSE 1 END) = 1",
+            " + CASE WHEN release_id IS NULL THEN 0 ELSE 1 END"
+            " + CASE WHEN library_item_id IS NULL THEN 0 ELSE 1 END) = 1",
             name="ck_file_references_one_owner",
         ),
         UniqueConstraint("record_id", "sha256", name="uq_file_refs_record_sha"),
         UniqueConstraint("job_id", "sha256", name="uq_file_refs_job_sha"),
         UniqueConstraint("release_id", "sha256", name="uq_file_refs_release_sha"),
+        UniqueConstraint("library_item_id", "sha256", name="uq_file_refs_library_sha"),
         Index("ix_file_references_sha256", "sha256"),
         Index("ix_file_references_sha_volume", "sha256", "volume"),
     )
@@ -993,6 +995,16 @@ class FileReference(Base):
     release_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey(
             "releases.id", ondelete="CASCADE", name="fk_file_references_release"
+        ),
+        nullable=True,
+    )
+    # A library version (`library_items`: one row for each version) of a file in a
+    # workflow's folder that is not editable text keeps its bytes as long as it
+    # exists: written by `LocalLibraryRepository`, never by an ORM event. Pruning or
+    # withdrawing the version removes the row, and GC then frees the blob.
+    library_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "library_items.id", ondelete="CASCADE", name="fk_file_references_library"
         ),
         nullable=True,
     )
@@ -1466,6 +1478,11 @@ class LibraryItem(Base):
     # A workflow: {"script:<path>": version} of its own folder's files it was
     # published with.
     pins: Mapped[dict] = mapped_column(_JSON, nullable=False, default=dict)
+    # Not editable text (a JAR, a model): `content` is empty and the bytes are in the
+    # object store under `sha256`, kept by a `file_references` row of this version.
+    binary: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     published_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
     published_at: Mapped[datetime] = mapped_column(_UTCDateTime(), default=_now)
 

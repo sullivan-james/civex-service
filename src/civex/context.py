@@ -763,6 +763,7 @@ def build_context(
         lookup_checker=_lookup_checker(dataset_svc, may),
         children_checker=_children_checker(schema_svc),
         require_step_image=project.require_step_image,
+        image_resolver=project.image_resolver,
         step_source=project.step_source,
     )
     policy_svc = PolicyService(config.civex_dir)
@@ -951,6 +952,8 @@ def build_context(
         author=lambda: project.actor,
     )
 
+    library_svc.files = file_svc  # where a file that is not text keeps its bytes
+    workflow_svc._config_workflows = config.workflows
     if in_library:
         workflow_svc.library = library_svc  # type: ignore[attr-defined]
 

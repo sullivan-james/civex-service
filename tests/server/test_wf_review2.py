@@ -67,7 +67,6 @@ def _host_ctx(project_dir: Path):
         "workflows/a.yaml",
         "config.toml",
         "steps/a.bin",
-        "steps/Makefile",
         "steps/../plugins/x.py",
         "steps/.hidden.py",
         "a.py",
@@ -237,8 +236,6 @@ def test_an_out_folder_that_is_a_link_is_refused(tmp_path: Path) -> None:
 
 
 # -- 8: the script is read once and not kept in the preview ----------------
-
-
 
 
 # -- 9: progress is the caller's own ---------------------------------------

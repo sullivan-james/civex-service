@@ -142,7 +142,10 @@ export default function App() {
                   <WorkflowEditorPage isNew />
                 </Gated>
               }
-            />
+            >
+              <Route path="start" element={null} />
+              <Route path="steps/:n" element={null} />
+            </Route>
             <Route
               path="/workflows/:stem"
               element={
@@ -166,7 +169,10 @@ export default function App() {
                   <WorkflowEditorPage />
                 </Gated>
               }
-            />
+            >
+              <Route path="start" element={null} />
+              <Route path="steps/:n" element={null} />
+            </Route>
             <Route path="/runs" element={<RunsRoute />} />
             <Route path="/runs/:id" element={<RunsRoute detail />} />
             <Route path="/analytics" element={<AnalyticsPage />} />

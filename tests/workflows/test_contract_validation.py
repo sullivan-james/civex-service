@@ -31,7 +31,7 @@ name: csv-import
 steps:
   - id: parse
     plugin: civex.table@1
-    config: {field: attachment}
+    inputs: {files: __record__.attachment}
   - id: store
     plugin: civex.save_records@1
     config: {schema: Sample, match_on: [sample_id]}
@@ -399,7 +399,8 @@ steps:
             "step": "one",
             "message": (
                 "Step 'one' config has unknown key 'fileds' for plugin "
-                "'civex.value_from_filename@1' (accepts: date_format, field, output_type, pattern)"
+                "'civex.value_from_filename@1' (accepts: date_format, field, output_type, pattern). "
+                "Remove 'fileds' from this step's settings, or rename it to one of those."
             ),
         }
     ]

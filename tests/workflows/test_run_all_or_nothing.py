@@ -19,7 +19,7 @@ steps:
   - id: then-fail
     plugin: civex.table@1
     if: "read.value == 'after'"
-    config: {field: attachment}
+    inputs: {files: __record__.attachment}
 """
 
 WORKS = """

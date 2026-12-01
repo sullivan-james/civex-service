@@ -43,6 +43,10 @@ from civex.server.deps import (
     requires_any,
 )
 from civex.server.models import (
+    StandInRequest,
+    SourcesRequest,
+    FilePreviewRequest,
+    FilePreviewRow,
     RunManyRequest,
     HostedRunResponse,
     HostedTrialResponse,
@@ -51,6 +55,8 @@ from civex.server.models import (
     WorkflowDetailResponse,
     WorkflowInputResponse,
     WorkflowJobResponse,
+    WorkflowBinaryFile,
+    WorkflowFileSaved,
     WorkflowFilesResponse,
     StepFolderResponse,
     WorkflowScriptResponse,
@@ -65,6 +71,8 @@ from civex.server.models import (
     WorkflowTrialRequest,
     WorkflowTrialResponse,
     WorkflowStepResponse,
+    TestSetRequest,
+    TestSetResponse,
     WorkflowTestCaseResultResponse,
     WorkflowTestsRequest,
     WorkflowTestsResponse,
@@ -269,7 +277,11 @@ def list_workflow_files(stem: str, ctx: AppContext = Depends(get_ctx)):
     if problem:
         raise HTTPException(422, detail=problem)
     return WorkflowFilesResponse(
-        folder=workflow_folder(stem), files=ctx.workflow_svc.list_files(stem)
+        folder=workflow_folder(stem),
+        files=ctx.workflow_svc.list_files(stem),
+        binaries=[
+            WorkflowBinaryFile(**b) for b in ctx.workflow_svc.list_binaries(stem)
+        ],
     )
 
 
@@ -352,6 +364,284 @@ def save_step_script(
         content=body.content,
         version=ctx.workflow_svc.script_version_of(path),
     )
+
+
+@router.put(
+    "/files/{path:path}",
+    response_model=WorkflowFileSaved,
+    dependencies=[edits_workflows()],
+)
+async def upload_workflow_file(
+    path: str,
+    request: Request,
+    base_version: int | None = None,
+    ctx: AppContext = Depends(get_ctx),
+):
+    """Save a file of a workflow's folder from the request body, streamed: editable text
+    (a script) or, by what the file holds, a file that is not text (a JAR, a model), which
+    can be downloaded, replaced or deleted but not edited. Over a limit (`[workflows]
+    max_file_mb`, `max_files_mb`) it is refused with 413 and the limit in MB; a body longer
+    than its `Content-Length` is refused as well."""
+    from civex.services.workflow_files import TooLarge
+
+    declared = request.headers.get("content-length")
+    try:
+        with _saving(ctx):
+            saved = await ctx.workflow_svc.write_file(
+                path,
+                request.stream(),
+                int(declared) if declared and declared.isdigit() else None,
+                base_version,
+            )
+            ctx.commit()
+    except TooLarge as e:
+        ctx.rollback()
+        raise HTTPException(413, detail=str(e))
+    except ValidationError as e:
+        ctx.rollback()
+        raise HTTPException(422, detail=str(e))
+    return WorkflowFileSaved(**saved)
+
+
+@router.get(
+    "/files/{path:path}",
+    dependencies=[reads_whole_project()],
+)
+def download_workflow_file(path: str, ctx: AppContext = Depends(get_ctx)):
+    """A file of a workflow's folder, streamed (never held whole)."""
+    from urllib.parse import quote
+
+    from fastapi.responses import StreamingResponse
+
+    try:
+        name, size, chunks = ctx.workflow_svc.open_file(path)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+    return StreamingResponse(
+        chunks,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Length": str(size),
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}",
+        },
+    )
+
+
+@router.delete(
+    "/scripts/{path:path}",
+    status_code=204,
+    dependencies=[edits_workflows()],
+)
+def delete_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
+    """Remove a file of a workflow's own folder (or a step script)."""
+    try:
+        with _saving(ctx):
+            ctx.workflow_svc.delete_script(path)
+            ctx.commit()
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+
+
+def _sample(ctx: AppContext, body: SourcesRequest):
+    """The workflow, its sample record and what the last Try kept for it."""
+    from civex.workflows import trial_cache
+
+    try:
+        wf = ctx.workflow_svc.check(body.content)
+    except WorkflowValidationError as e:
+        raise HTTPException(422, detail=e.errors)
+    scripts = _scripts(body.scripts)
+    record: Any = None
+    if body.record_id:
+        try:
+            record = ctx.record_svc.get(body.record_id)
+        except (NotFoundError, ValueError):
+            raise HTTPException(404, detail="No such record.")
+    else:
+        found = (
+            ctx.record_svc.recently_changed(wf.record_schema, 1)
+            if wf.record_schema
+            else []
+        )
+        record = found[0] if found else None
+    kept = {}
+    info: dict[str, Any] = {}
+    if record is not None:
+        fps = trial_cache.fingerprints(wf, record, scripts)
+        kept = trial_cache.seed((wf.name, str(record.id)), wf, fps)
+        info = {
+            "status": trial_cache.status((wf.name, str(record.id)), wf, fps),
+            "stand_ins": trial_cache.stand_ins((wf.name, str(record.id))),
+        }
+    return wf, record, kept, info
+
+
+@router.post(
+    "/test-set",
+    response_model=TestSetResponse,
+    dependencies=[reads_whole_project(), edits_workflows()],
+)
+def run_test_set_endpoint(body: TestSetRequest, ctx: AppContext = Depends(get_ctx)):
+    """Try the workflow (the YAML and scripts sent, saved or not) on every record
+    of its `test:` set, saving nothing, and compare each record with what it
+    should become: what it holds now, unless the set pins a value."""
+    from civex.workflows.test_set import run_test_set
+
+    try:
+        wf = ctx.workflow_svc.check(body.content)
+    except WorkflowValidationError as e:
+        raise HTTPException(422, detail=e.errors)
+    try:
+        result = run_test_set(ctx, wf, _scripts(body.scripts))
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+    finally:
+        ctx.rollback()
+    return result.to_dict()
+
+
+@router.post("/sources", dependencies=[reads_whole_project(), edits_workflows()])
+def step_sources(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
+    """Everything step `step` could refer to, by where it comes from, with the
+    last Try's previews (`workflows.sources`): the editor's one chooser."""
+    from civex.workflows.builtins import BUILTINS
+    from civex.workflows.sources import sources_for
+
+    wf, record, kept, info = _sample(ctx, body)
+    schema = ctx.schema_svc.get(wf.record_schema) if wf.record_schema else None
+    children = []
+    if schema is not None and record is not None:
+        for child in ctx.schema_svc.list_all():
+            if getattr(child, "parent_id", None) != schema.id or child.deleted_at:
+                continue
+            found = ctx.record_svc.find(
+                record.dataset_name,
+                schema_name=child.name,
+                parent_record_id=str(record.id),
+                limit=1000,
+            )
+            children.append(
+                {
+                    "schema": child.name,
+                    "name": child.name.lower() + "s",
+                    "count": len(found),
+                    "columns": [f.name for f in child.fields][:8],
+                }
+            )
+    return sources_for(
+        wf,
+        body.step,
+        record=record,
+        schema=schema,
+        plugins=BUILTINS,
+        kept=kept,
+        want=body.want,
+        children=children,
+        status=info.get("status"),
+        stand_ins=info.get("stand_ins"),
+    )
+
+
+@router.post("/stand-in", dependencies=[reads_whole_project(), edits_workflows()])
+def set_stand_in(body: StandInRequest, ctx: AppContext = Depends(get_ctx)):
+    """Use a table (pasted CSV) or a value in place of an input of step `step`
+    for this sample's step runs, until it is removed (`text` null). Kept with the
+    trial cache, never with the workflow."""
+    import csv
+    import io
+
+    from civex.workflows import trial_cache
+
+    wf, record, _, _ = _sample(ctx, body)
+    if record is None or not 0 <= body.step < len(wf.steps):
+        raise HTTPException(422, detail="Choose a sample record and a step first.")
+    ref = wf.steps[body.step].inputs.get(body.input, "")
+    src = ref.partition(".")[0]
+    if not ref or src.startswith("__"):
+        raise HTTPException(
+            422, detail="Only what an earlier step gives can be made up."
+        )
+    value: Any = None
+    if body.text is not None:
+        if body.kind == "table":
+            rows = list(csv.reader(io.StringIO(body.text.strip())))[:5001]
+            if not rows:
+                raise HTTPException(422, detail="That table has no rows.")
+            heads = rows[0]
+            value = {
+                "encoding": "inline",
+                "columns": heads,
+                "dtypes": {h: "string" for h in heads},
+                "data": {
+                    h: [r[i] if i < len(r) else "" for r in rows[1:]]
+                    for i, h in enumerate(heads)
+                },
+            }
+        else:
+            value = body.text
+    try:
+        trial_cache.set_stand_in((wf.name, str(record.id)), ref, value)
+    except ValueError as e:
+        raise HTTPException(422, detail=str(e))
+    return {"ref": ref, "set": value is not None}
+
+
+@router.post("/input-columns", dependencies=[reads_whole_project(), edits_workflows()])
+def input_columns(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
+    """The columns of the table a step gets (`input`, default `rows`) from the
+    last Try, with three values of each; `columns` is null when no Try has kept
+    that table (the editor then asks for a sample file)."""
+    from civex.workflows.sources import sample_columns
+
+    wf, _, kept, _ = _sample(ctx, body)
+    if not 0 <= body.step < len(wf.steps):
+        raise HTTPException(422, detail="There is no such step.")
+    ref = wf.steps[body.step].inputs.get(body.input or "rows", "")
+    src, _, name = ref.partition(".")
+    got = sample_columns(kept.get(src, {}).get(name)) if ref else None
+    return {
+        "source": ref or None,
+        "rows": got["rows"] if got else None,
+        "columns": got["columns"] if got else None,
+    }
+
+
+@router.post(
+    "/preview-files",
+    response_model=list[FilePreviewRow],
+    dependencies=[reads_whole_project(), edits_workflows()],
+)
+def preview_files(body: FilePreviewRequest, ctx: AppContext = Depends(get_ctx)):
+    """Which record each example file name would be attached to by Save as
+    records (files), with the save step's own matching: nothing is changed."""
+    from civex.workflows.builtins._file_rows import preview_files as preview
+    from civex.workflows.workflow_context import WorkflowContext
+
+    found = (
+        ctx.record_svc.recently_changed(body.workflow_schema, 1)
+        if body.workflow_schema
+        else []
+    )
+    if not found:
+        raise HTTPException(422, detail="There is no record to match within yet.")
+    record = found[0]
+    dataset = ctx.dataset_svc._datasets.get_by_id(record.dataset_id)
+    wf_ctx = WorkflowContext(record=record, dataset=dataset, _app_ctx=ctx)
+    try:
+        rows = preview(
+            wf_ctx,
+            body.names,
+            schema_name=body.schema_name,
+            match_on=body.match_on,
+            pattern=body.pattern,
+        )
+    except ValueError as e:
+        raise HTTPException(422, detail=str(e))
+    return [FilePreviewRow(**r) for r in rows]
 
 
 @router.get(
@@ -520,6 +810,7 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
                 "content": str(form.get("content", "")),
                 "record_id": str(form.get("record_id", "")),
                 "scripts": json.loads(str(form.get("scripts") or "{}")),
+                "only_step": str(form.get("only_step") or "") or None,
             }
         else:
             raw = await request.json()
@@ -616,6 +907,8 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                     str(record.id),
                     input_data,
                     _scripts(body.scripts),
+                    None,
+                    body.only_step,
                 )
             except (ValidationError, NotFoundError) as e:
                 trials.append(
@@ -755,6 +1048,7 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
             record_ids=tuple(valid),
             scripts=_scripts(body.scripts),
             actor=ctx.project.actor,
+            only_step=body.only_step,
         )
     )
     return HostedTrialResponse(

@@ -117,12 +117,6 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
   function menuFor(row: WorkflowRow): MenuItem[] {
     const state = sharingState(row)
     const items: MenuItem[] = []
-    if (row.local) {
-      items.push({
-        label: 'Edit',
-        onClick: () => navigate(`${workflowHref(row.stem)}/edit`),
-      })
-    }
     if (
       sharing &&
       row.local &&
@@ -305,9 +299,17 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
         actions={(r) => (
           <span className="inline-flex items-center justify-end gap-1">
             {r.local ? (
-              <Button size="sm" onClick={() => navigate(runOnHref(r.stem))}>
-                Run on…
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  onClick={() => navigate(`${workflowHref(r.stem)}/edit`)}
+                >
+                  Edit
+                </Button>
+                <Button size="sm" onClick={() => navigate(runOnHref(r.stem))}>
+                  Run on…
+                </Button>
+              </>
             ) : (
               <Button size="sm" onClick={() => setInstalling(r)}>
                 Install…
@@ -330,7 +332,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
           </span>
         )}
         actionsLabel="Actions"
-        actionsWidth="140px"
+        actionsWidth="200px"
       />
       <Pagination
         page={list.page}

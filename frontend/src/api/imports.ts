@@ -24,6 +24,8 @@ export interface ImportSheet {
   rows: string[][]
   /** Rows under the headings, in all. */
   total: number
+  /** The separators a text file was read with; none for Excel. */
+  delimiters: string[]
 }
 
 /** What becomes of one column. */
@@ -64,9 +66,18 @@ export interface ImportBatch {
 }
 
 export const importsApi = {
-  inspect: (sha256: string, filename: string, sheet?: string | null) => {
+  inspect: (
+    sha256: string,
+    filename: string,
+    sheet?: string | null,
+    /** Text files: split on all of these; detected when none. */
+    delimiters?: string[],
+    merge?: boolean,
+  ) => {
     const q = new URLSearchParams({ sha256, filename })
     if (sheet) q.set('sheet', sheet)
+    for (const d of delimiters ?? []) q.append('delimiters', d)
+    if (merge !== undefined) q.set('merge', String(merge))
     return api.get<ImportSheet>(`/import/inspect?${q}`)
   },
   /** A part of the file: `check` keeps nothing and says what saving would do.

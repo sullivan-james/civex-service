@@ -45,13 +45,24 @@ SCRIPT_SUFFIXES = frozenset(
     # what a workflow's own folder holds beside its code
     | {".txt", ".md", ".json", ".yaml", ".yml", ".toml", ".cfg", ".ini"}
     | {".csv", ".tsv", ".sql"}
+    # source and build files of other languages (text only)
+    | {".c", ".h", ".cc", ".cpp", ".hpp", ".cxx", ".java", ".kt", ".go", ".rs"}
+    | {".ts", ".f90", ".m", ".swift", ".scala", ".cs", ".php", ".cmake"}
+    | {".gradle", ".lock", ".mk", ".env", ".html", ".css", ".xml", ".proto"}
 )
+# Build files with no extension.
+SCRIPT_NAMES = frozenset({"makefile", "dockerfile", "gemfile", "rakefile"})
 # A workflow's files: `steps/<workflow>/...` is checked out into the working
 # directory of each of its steps, with that prefix taken off.
 MAX_WORKFLOW_FILES = 30
 MAX_WORKFLOW_BYTES = 1024 * 1024  # all of them together
 
 MAX_BYTES = 256 * 1024  # one file; a workflow is far smaller
+# Files that are not editable text (a JAR, a model): one file, and all of a workflow's
+# together. A host may set others (`[workflows] max_file_mb`, `max_files_mb`).
+MAX_FILE_BYTES = 100 * 1024 * 1024
+MAX_FILES_BYTES = 500 * 1024 * 1024
+SNIFF_BYTES = 8192
 MAX_BUNDLE = 50  # items in one publish
 MAX_VERSIONS = 5000  # versions a library holds, of everything together
 
@@ -60,6 +71,94 @@ ABSENT = "absent"  # not here
 SAME = "same"  # here, exactly this version
 OLDER = "older"  # here as an earlier version from the library (an update waits)
 DIFFERENT = "different"  # here, matching no version: edited here, or not from it
+
+
+def megabytes(size: int) -> str:
+    """`100 MB` for a limit in a message (a whole number when it is one)."""
+    mb = size / (1024 * 1024)
+    return f"{mb:.0f} MB" if mb >= 1 and mb == int(mb) else f"{mb:.1f} MB"
+
+
+def file_size_problem(size: int, limit: int) -> str | None:
+    """Said when one file of a workflow is over `limit`."""
+    if size > limit:
+        return f"Files in a workflow can be up to {megabytes(limit)}"
+    return None
+
+
+def files_total_problem(total: int, limit: int) -> str | None:
+    """Said when the files of one workflow together are over `limit`."""
+    if total > limit:
+        return f"A workflow's files can be up to {megabytes(limit)} together"
+    return None
+
+
+def binary_name_problem(name: str) -> str | None:
+    """The path of any file in a workflow's folder (`steps/<workflow>/...`): the
+    folder and plain path characters, any extension."""
+    parts = (name or "").split("/")
+    if (
+        not _SCRIPT_PATH.match(name or "")
+        or any(p in ("", ".", "..") or p.startswith(".") for p in parts)
+        or len(parts) < 3
+        or parts[0] != SCRIPT_FOLDER
+    ):
+        return (
+            f"'{name}' can't be a file's path: a file in a workflow's folder "
+            f"({SCRIPT_FOLDER}/<workflow>/...), with letters, digits, '-', '_' and "
+            "'.' only"
+        )
+    return None
+
+
+class Sniffer:
+    """Decides text or binary by what a file holds, a chunk at a time (never the
+    whole file): a NUL byte or bytes that are not UTF-8 make it binary, and so does
+    being larger than an editor takes (`MAX_BYTES`)."""
+
+    def __init__(self) -> None:
+        import codecs
+
+        self._decoder = codecs.getincrementaldecoder("utf-8")()
+        self.size = 0
+        self._binary = False
+
+    def feed(self, chunk: bytes) -> None:
+        self.size += len(chunk)
+        if self._binary:
+            return
+        if b"\x00" in chunk:
+            self._binary = True
+            return
+        try:
+            self._decoder.decode(chunk)
+        except UnicodeDecodeError:
+            self._binary = True
+
+    @property
+    def binary(self) -> bool:
+        """Final once every chunk was fed."""
+        if self._binary or self.size > MAX_BYTES:
+            return True
+        try:
+            self._decoder.decode(b"", final=True)
+        except UnicodeDecodeError:
+            return True
+        return False
+
+
+def is_binary(head: bytes, size: int) -> bool:
+    """Whether a file of `size` bytes whose first bytes are `head` is not editable text
+    (for a listing: it looks at the start only)."""
+    if size > MAX_BYTES or b"\x00" in head:
+        return True
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError as e:
+        # A character cut off by the end of `head` is not an error, unless `head` is
+        # the whole file.
+        return len(head) >= size or e.start < len(head) - 4
+    return False
 
 
 def workflow_folder(workflow: str) -> str:
@@ -88,11 +187,14 @@ def name_problem(kind: str, name: str) -> str | None:
             or any(p in ("", ".", "..") or p.startswith(".") for p in parts)
             or len(parts) < 2
             or parts[0] != SCRIPT_FOLDER
-            or "." + parts[-1].rsplit(".", 1)[-1].lower() not in SCRIPT_SUFFIXES
+            or not (
+                "." + parts[-1].rsplit(".", 1)[-1].lower() in SCRIPT_SUFFIXES
+                or parts[-1].lower() in SCRIPT_NAMES
+            )
         ):
             return (
                 f"'{name}' can't be a script's path: a script file "
-                f"({', '.join(sorted(SCRIPT_SUFFIXES))}) in the "
+                f"({', '.join(sorted(SCRIPT_SUFFIXES))}, or a Makefile or Dockerfile) in the "
                 f"'{SCRIPT_FOLDER}' folder of _civex, with letters, digits, "
                 "'-', '_' and '.' only"
             )
@@ -156,6 +258,9 @@ class LibraryItemDTO:
     # A workflow: the version of each of its own folder's files it was
     # published with (`script:<path>`: version); installing it installs those.
     pins: dict[str, int] = field(default_factory=dict)
+    # A file that is not editable text: its bytes are in the object store, by
+    # `sha256` (this item holds only path, hash and size, and never `content`).
+    binary: bool = False
     # Every version of this item, newest first: {version, sha256, published_by,
     # published_at, pins}. Filled in when the library is read.
     history: list[dict[str, Any]] = field(default_factory=list)
@@ -183,6 +288,7 @@ class LibraryItemDTO:
             "published_at": self.published_at,
             "pins": dict(self.pins),
             "history": [dict(h) for h in self.history],
+            "binary": self.binary,
         }
         if with_content and self.content is not None:
             out["content"] = self.content
@@ -203,8 +309,14 @@ class LibraryItemDTO:
             published_at=data.get("published_at"),
             content=data.get("content"),
             pins={str(k): int(v) for k, v in (data.get("pins") or {}).items()},
+            binary=bool(data.get("binary")),
             history=[dict(h) for h in data.get("history") or [] if isinstance(h, dict)],
         )
+
+    @classmethod
+    def of_binary(cls, name: str, sha256: str, size: int) -> LibraryItemDTO:
+        """A file about to be published whose bytes are already in the object store."""
+        return cls(kind=SCRIPT, name=name, sha256=sha256, size=size, binary=True)
 
     @classmethod
     def of(

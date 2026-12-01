@@ -9,7 +9,7 @@ const runStep = (over: object = {}) => ({
   config: {},
   inputs: {},
   condition: '',
-  run: { command: 'ls', image: '', setup: [], files: [], ...over },
+  run: { command: 'ls', image: '', setup: [], files: [], outputs: [], ...over },
 })
 
 describe('checkDraft', () => {

@@ -41,7 +41,7 @@ Give it either `rows` (from **Table**) or `files` (from **Files**), not both.
 
 ### How a row finds its record
 
-**Match on** (`match_on`) names the fields a row and a record must agree on to be
+**Match records by** (`match_on`) names the fields a row and a record must agree on to be
 the same record. They are the kind's own fields, named after **Columns to fields**
 (`field_mapping`) is applied (`number` above, not the column `Sample`). A row is
 matched only against records of that kind inside the same record (**Inside
@@ -97,8 +97,8 @@ The other rows are saved.
 ```
 
 **The key in each file's name** (`filename_pattern`) is a regular expression with one
-capture group; the captured text is compared with the one **Match on** field (`01` and
-`1` are the same number). **Put the file in field** (`file_field`) is a file or file-list
+capture group; the captured text is compared with the one **Match records by** field (`01` and
+`1` are the same number). **Attach files to field** (`file_field`) is a file or file-list
 field: a file-list field gets the file added (once; the same content is never added
 twice), a file field holds the file itself. A file whose key matches no record makes
 one, with the key in the match field.
@@ -111,3 +111,9 @@ one, with the key in the match field.
   selection 14 and 149).
 - A file whose name has no key is listed in `unmatched`, with files whose record could
   not be saved.
+
+**Optional columns** (`optional_columns`): a column named in **Columns to fields**
+(or a key's column) that the table lacks fails the step, naming it, unless it is
+listed here. The table step's `delimiters` (several separators that all split a
+line, quote-aware) and `merge_delimiters` (a run of separators counts as one;
+default on when a space is a separator) say how a text file is split.

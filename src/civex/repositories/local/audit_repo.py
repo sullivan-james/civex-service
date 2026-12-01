@@ -328,6 +328,15 @@ class LocalAuditRepository:
         row = self._s.get(AuditBatch, batch_id)
         return _batch_dto(row) if row else None
 
+    def batch_by_ref(self, kind: str, ref: str) -> AuditBatchDTO | None:
+        row = (
+            self._s.query(AuditBatch)
+            .filter(AuditBatch.kind == kind, AuditBatch.ref == ref)
+            .order_by(AuditBatch.created_at.desc())
+            .first()
+        )
+        return _batch_dto(row) if row else None
+
     def batch_entries(
         self, batch_id: uuid.UUID
     ) -> list[tuple[uuid.UUID, str, str, uuid.UUID]]:

@@ -10,6 +10,7 @@ are the log and it passes when it exits 0; what it changes it says with the
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import sys
@@ -277,6 +278,7 @@ class LocalStepRunner:
                     **request,
                     "context": {**request["context"], "step": item["id"]},
                     "params": item.get("params") or {},
+                    "inputs": item.get("inputs") or {},
                 }
                 out_name = str(item.get("out") or "")
                 left = min(float(item["timeout"]), deadline - time.monotonic())
@@ -323,20 +325,22 @@ class LocalStepRunner:
             shutil.rmtree(scratch, ignore_errors=True)
         return {"steps": results, "log": []}
 
-    def _shell_in(
+    def _shell_plan(
         self,
         spec,
         request,
         work,
-        timeout,
         scratch: Path,
         ws: Path,
         out_name: str = "",
         prior: tuple[str, ...] = (),
-    ) -> dict[str, Any]:
-        """One shell step in an existing workspace `ws` (under `scratch`). It
-        leaves its answer in its own out folder (`out_name` under `out/`; a job's
-        steps each have one), where `prior` are the earlier steps' folders."""
+        tty: bool = False,
+    ) -> tuple[list[str], dict[str, str] | None, Any, Any, str | None, str]:
+        """How one shell step is started in an existing workspace `ws` (under
+        `scratch`): `(argv, env, cwd, kill, socket path, label)`. The one place a
+        step's sandbox is built, whether it runs or a person opens a terminal in it
+        (`tty`). Its answer goes in its own out folder (`out_name` under `out/`; a
+        job's steps each have one), where `prior` are the earlier steps' folders."""
         label = request["context"].get("step") or "run"
         cwd = ws.joinpath(*(spec.working_directory or "").split("/"))
         if not cwd.is_dir():
@@ -355,8 +359,10 @@ class LocalStepRunner:
             sock_dir = scratch / "k"
             sock_dir.mkdir(mode=0o700, exist_ok=True)
             sock_path = str(sock_dir / "s")
-        (run_dir / "step").write_text(spec.command, encoding="utf-8")
         words = shell_words(spec.shell)
+        (run_dir / "step").write_text(
+            with_line_trap(spec.command, words), encoding="utf-8"
+        )
         (work / request["context"].get("out", "out") / out_name).mkdir(
             parents=True, exist_ok=True
         )
@@ -368,7 +374,7 @@ class LocalStepRunner:
                 f"{_WS}/{spec.working_directory}" if spec.working_directory else _WS
             )
             argv = [
-                *self._docker_argv(spec, request, work, name),
+                *self._docker_argv(spec, request, work, name, tty=tty),
                 *self._user_args(),
                 "--volume",
                 f"{ws}:{_WS}",
@@ -421,6 +427,25 @@ class LocalStepRunner:
             }
             kill = _kill_group
             run_cwd = cwd
+        return argv, env, run_cwd, kill, sock_path, label
+
+    def _shell_in(
+        self,
+        spec,
+        request,
+        work,
+        timeout,
+        scratch: Path,
+        ws: Path,
+        out_name: str = "",
+        prior: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
+        """One shell step in an existing workspace `ws` (under `scratch`). It
+        leaves its answer in its own out folder (`out_name` under `out/`; a job's
+        steps each have one), where `prior` are the earlier steps' folders."""
+        argv, env, run_cwd, kill, sock_path, label = self._shell_plan(
+            spec, request, work, scratch, ws, out_name, prior
+        )
 
         def go() -> Any:
             return _exec(
@@ -434,8 +459,38 @@ class LocalStepRunner:
                 log_only=True,
             )
 
-        _, log = step_find.serve_find(request, sock_path, go) if sock_path else go()
-        return _shell_answer(log)
+        try:
+            _, log = step_find.serve_find(request, sock_path, go) if sock_path else go()
+        except StepExecutionError as e:
+            message, line = take_failing_line(str(e))
+            if line is not None:
+                e.args = (f"{message} (at line {line} of the commands)",)
+            raise
+        return _shell_answer(take_failing_line(log)[0])
+
+    def terminal_plan(
+        self, spec: Any, request: dict[str, Any], work: Path
+    ) -> tuple[list[str], dict[str, str], str | None, Callable[[], None]]:
+        """A shell in the step's own sandbox (its image under Docker, else bash
+        here), built by the same `_shell_plan` a run uses: `(argv, env, cwd,
+        cleanup)` for a pty. The step's commands are not run."""
+        scratch = Path(tempfile.mkdtemp(prefix="civex-term-"))
+        try:
+            ws, _ = self._workspace(request, scratch)
+            shell = spec.model_copy(update={"command": "exec bash -i"})
+            argv, env, cwd, _kill, _sock, _label = self._shell_plan(
+                shell, request, work, scratch, ws, tty=True
+            )
+        except BaseException:
+            shutil.rmtree(scratch, ignore_errors=True)
+            raise
+        full = {**(env if env is not None else os.environ), "TERM": "xterm-256color"}
+        return (
+            argv,
+            full,
+            str(cwd) if cwd else None,
+            lambda: shutil.rmtree(scratch, ignore_errors=True),
+        )
 
     def _environment(self, spec: Any) -> dict[str, Any]:
         """Where `spec` runs here: its image under docker, else this machine."""
@@ -501,7 +556,7 @@ class LocalStepRunner:
         """Where a step finds its records and leaves its answer (`workflows.step_cli`
         defines them): `CIVEX_RECORDS`, `CIVEX_RECORD_ID` (one record),
         `CIVEX_RECORD_COUNT`, `CIVEX_CHILDREN` and `CIVEX_CHILD_COUNT` (a step with `children:`), `CIVEX_INPUT_DIR`, `CIVEX_PARAMS`, `CIVEX_OUT` and
-        `CIVEX_PRIOR_OUT` (the job's earlier steps' folders). Paths as the step sees
+        `CIVEX_PRIOR_OUT` (the job's earlier steps' folders), `CIVEX_IN` and `CIVEX_IN_<NAME>` (what it gets). Paths as the step sees
         them: under /work in a container, else under `work`."""
         from civex.workflows.step_cli import (
             ARTIFACTS_IN,
@@ -536,6 +591,25 @@ class LocalStepRunner:
             env["CIVEX_CHILD_COUNT"] = str(len(request.get("child_ids") or []))
         if len(request["records"]) == 1:
             env["CIVEX_RECORD_ID"] = str(request["records"][0]["id"])
+        # What the step gets: the folder, and each small thing or the path of
+        # each file, table or set as a variable of its own.
+        env["CIVEX_IN"] = f"{base}/gets" + (f"/{out_name}" if out_name else "")
+        from civex.workflows.items import env_name
+
+        for name, got in (request.get("inputs") or {}).items():
+            var = env_name("CIVEX_IN_", name)
+            if var and isinstance(got, dict):
+                env[var] = got["value"] if "value" in got else f"{base}/{got['path']}"
+        item = c.get("item")
+        if item:
+            from civex.workflows.items import item_env
+
+            value = item["value"]
+            if isinstance(value, dict) and str(value.get("path", "")).startswith(
+                "in/_item/"
+            ):  # a file of a set: as the step sees the folder
+                value = {**value, "path": f"{base}/{value['path']}"}
+            env.update(item_env(value, item["index"], item["count"]))
         if prior:
             env["CIVEX_PRIOR_OUT"] = ":".join(f"{out_root}/{p}" for p in prior)
         return env
@@ -558,12 +632,17 @@ class LocalStepRunner:
     def _docker(self) -> str:
         return self._docker_bin or find_docker_binary()
 
-    def _docker_argv(self, spec, request, work, name: str) -> list[str]:
+    def _docker_argv(
+        self, spec, request, work, name: str, tty: bool = False
+    ) -> list[str]:
         net = request["context"].get("network", "none")
-        argv = [self._docker(), "run", "-i", "--rm", "--name", name]
+        argv = [self._docker(), "run", "-it" if tty else "-i", "--rm", "--name", name]
         if net == "none":
             argv += ["--network", "none"]
         argv += ["--volume", f"{work / 'in'}:/work/in:ro"]
+        # What the step gets (`$CIVEX_IN`).
+        (work / "gets").mkdir(exist_ok=True)
+        argv += ["--volume", f"{work / 'gets'}:/work/gets:ro"]
         out = request["context"].get("out", "out")
         argv += ["--volume", f"{work / out}:/work/out"]
         (work / "artifacts").mkdir(exist_ok=True)
@@ -641,6 +720,26 @@ class LocalStepRunner:
             host.mkdir(parents=True, exist_ok=True)
             argv += ["--volume", f"{host}:{d}"]
         return argv
+
+
+_LINE_MARK = re.compile(r"^civex:line (\d+)$", re.M)
+
+
+def with_line_trap(command: str, words: list[str]) -> str:
+    """`command` for bash with a trap that names the line a failing command is
+    on (`civex:line N` on stderr), put on the command's own first line so the
+    numbers stay the editor's. Other shells get the commands as they are."""
+    if not words or words[0] != "bash":
+        return command
+    return f"set -E; trap 'echo \"civex:line $LINENO\" >&2' ERR; {command}"
+
+
+def take_failing_line(text: str) -> tuple[str, int | None]:
+    """`text` without the trap's lines, and the last line number it named."""
+    found = _LINE_MARK.findall(text)
+    return _LINE_MARK.sub("", text).strip("\n") if found else text, (
+        int(found[-1]) if found else None
+    )
 
 
 def shell_words(shell: str | None) -> list[str]:

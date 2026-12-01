@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { CheckRow, Field, Input, MultiPick, Select } from '../../ui'
+import { CheckRow, Field, Input, Select } from '../../ui'
+import { WatchFields } from './WatchFields'
 import {
   WEEKDAYS,
   readRepeat,
@@ -130,8 +131,8 @@ function Repeats({
   )
 }
 
-/** 1 · When: what starts the workflow. By hand is always there; the others
- * start it by themselves. */
+/** Starts when: what starts the workflow. By hand is always there; the
+ * others start it by themselves. */
 export function WhenSection({
   draft,
   kind,
@@ -151,25 +152,20 @@ export function WhenSection({
 }) {
   return (
     <div className="space-y-2">
-      <p className="text-sm text-fg-muted">
-        You can always start it by hand. It can also start by itself:
-      </p>
+      <CheckRow compact checked disabled onChange={() => {}} title="By hand" />
       <CheckRow
         compact
         checked={draft.onCreated}
-        disabled={!draft.schema}
         onChange={(on) => onChange({ onCreated: on })}
         title={`When a ${kind} is added`}
       />
       <CheckRow
         compact
         checked={draft.onUpdated}
-        disabled={!draft.schema}
         onChange={(on) => onChange({ onUpdated: on })}
         title={`When a ${kind} changes`}
       >
-        <MultiPick
-          label="Fields to watch"
+        <WatchFields
           options={fieldOptions}
           value={draft.watchFields}
           onChange={(watchFields) => onChange({ watchFields })}
@@ -210,6 +206,7 @@ export function WhenSection({
               onChange({ schedule: { ...draft.schedule!, cron } })
             }
           />
+          <p className="mt-2 text-xs text-fg-muted">Times are UTC.</p>
           {problems.host && (
             <p className="mt-2 text-xs text-danger">{problems.host}</p>
           )}

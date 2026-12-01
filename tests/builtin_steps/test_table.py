@@ -105,10 +105,8 @@ def test_the_single_delimiter_setting_still_works_and_accepts_a_name(wf_ctx) -> 
     assert list(_read(wf_ctx, TSV, delimiter="\\t").columns) == ["name", "age"]
 
 
-def test_a_regular_expression_delimiter_is_still_passed_to_pandas(wf_ctx) -> None:
-    # `delimiter` has always been handed straight to pandas, which reads a
-    # multi-character one as a regular expression; a workflow may rely on that.
-    df = _read(wf_ctx, b"a   b\n1   2\n", delimiter=r"\s+")
+def test_a_multi_character_delimiter_is_a_literal_string(wf_ctx) -> None:
+    df = _read(wf_ctx, b"a||b\n1||2\n", delimiter="||")
     assert list(df.columns) == ["a", "b"]
     assert df["b"].tolist() == [2]
 
@@ -118,9 +116,9 @@ def test_delimiters_overrides_delimiter(wf_ctx) -> None:
     assert list(df.columns) == ["name", "age"]
 
 
-def test_a_separator_in_the_list_must_be_one_character() -> None:
-    with pytest.raises(PydanticValidationError, match="single separator"):
-        Config(delimiters=[",", "||"])
+def test_a_separator_in_the_list_cannot_be_empty() -> None:
+    with pytest.raises(PydanticValidationError, match="can't be empty"):
+        Config(delimiters=[",", ""])
     with pytest.raises(PydanticValidationError, match="at least one"):
         Config(delimiters=[])
 
@@ -181,7 +179,7 @@ def test_it_reads_the_file_in_a_field_of_the_record(
     wf_ctx = WorkflowContext(record=record, dataset=dataset, _app_ctx=ctx)
     registration = get_plugin("civex.table@1")
     result = registration.invoke(
-        {}, registration.config_model(field="table"), wf_ctx, 60.0
+        {"files": record.data["table"]}, registration.config_model(), wf_ctx, 60.0
     )
     assert to_invoke_form("table", result.outputs["table"])["age"].tolist() == [30, 25]
 
@@ -211,3 +209,22 @@ def test_by_default_commas_tabs_and_semicolons_are_told_apart(wf_ctx) -> None:
         df = _read(wf_ctx, raw)
         assert list(df.columns) == ["name", "age"]
         assert df["age"].tolist() == [30, 25]
+
+
+def test_a_table_reads_the_file_its_input_names_not_a_field(
+    ctx, make_collection, make_schema, make_record
+) -> None:
+    """The input is the one source: with a file from elsewhere it reads that."""
+    dataset = make_collection("study")
+    make_schema("doc", fields=[("table", "file")])
+    mine = ctx.file_svc.store_bytes(b"a\n1\n", "mine.csv")
+    other = ctx.file_svc.store_bytes(b"a\n9\n", "other.csv")
+    record = make_record("study", "doc", {"table": mine.to_dict()})
+    wf_ctx = WorkflowContext(record=record, dataset=dataset, _app_ctx=ctx)
+    registration = get_plugin("civex.table@1")
+    result = registration.invoke(
+        {"files": [other.to_dict()]}, registration.config_model(), wf_ctx, 60.0
+    )
+    assert to_invoke_form("table", result.outputs["table"])["a"].tolist() == [9]
+    with pytest.raises(Exception, match="Say where the table is"):
+        registration.invoke({}, registration.config_model(), wf_ctx, 60.0)

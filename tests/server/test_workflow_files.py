@@ -51,3 +51,96 @@ def test_step_folders_are_listed_with_their_options(client: TestClient) -> None:
     assert bad.status_code == 422 and "whole number" in str(bad.json())
     ok = client.put("/api/workflows/build", json={"content": wf.replace("x", "5")})
     assert ok.status_code == 200
+
+
+def test_a_file_of_the_workflows_folder_can_be_removed(client) -> None:
+    path = "/api/workflows/scripts/steps/build/old.c"
+    assert client.put(path, json={"content": "int main(){}"}).status_code == 200
+    assert client.delete(path).status_code == 204
+    assert client.get(path).json()["content"] is None
+    assert client.delete(path).status_code == 404
+
+
+def test_example_file_names_say_which_record_they_would_attach_to(
+    client, ctx, make_schema, make_collection, make_record
+) -> None:
+    make_schema("rec", fields=[("title", "string")])
+    ctx.schema_svc.create("sel", parent="rec")
+    ctx.schema_svc.add_field("sel", "number", "integer")
+    make_collection("c")
+    parent = make_record("c", "rec", {"title": "p"})
+    ctx.record_svc.add("c", "sel", {"number": 7}, parent_record_id=str(parent.id))
+    ctx.commit()
+    got = client.post(
+        "/api/workflows/preview-files",
+        json={
+            "names": ["sel_07.wav", "sel_99.wav", "other.wav"],
+            "schema": "sel",
+            "match_on": "number",
+            "pattern": r"sel_(\d+)",
+            "workflow_schema": "rec",
+        },
+    )
+    assert got.status_code == 200, got.text
+    rows = {r["name"]: r for r in got.json()}
+    assert rows["sel_07.wav"]["key"] == "7" and rows["sel_07.wav"]["record_id"]
+    assert rows["sel_99.wav"]["key"] == "99" and rows["sel_99.wav"]["record_id"] is None
+    assert rows["other.wav"]["key"] is None
+
+
+def test_sources_and_input_columns_answer_without_a_try(
+    client, ctx, make_schema, make_collection, make_record
+) -> None:
+    make_schema("doc", fields=[("title", "string")])
+    make_collection("c")
+    make_record("c", "doc", {"title": "t"})
+    ctx.commit()
+    yaml = (
+        "name: w\nrecord_schema: doc\nsteps:\n"
+        "  - id: a\n    run: ls\n    outputs: [rows]\n"
+        "  - id: b\n    run: ls\n    inputs: {rows: a.rows}\n"
+    )
+    got = client.post(
+        "/api/workflows/sources", json={"content": yaml, "step": 1, "want": "table"}
+    )
+    assert got.status_code == 200, got.text
+    groups = got.json()
+    assert groups[0]["origin"] == "record"
+    (entry,) = next(g for g in groups if g.get("id") == "a")["entries"]
+    assert entry["ref"] == "a.rows" and entry["used_by"] == 1 and entry["available"]
+    cols = client.post(
+        "/api/workflows/input-columns",
+        json={"content": yaml, "step": 1, "input": "rows"},
+    ).json()
+    assert cols == {"source": "a.rows", "rows": None, "columns": None}
+
+
+def test_a_made_up_input_is_listed_as_a_sample_input_and_can_be_removed(
+    client, ctx, make_schema, make_collection, make_record
+) -> None:
+    make_schema("doc", fields=[("title", "string")])
+    make_collection("c")
+    make_record("c", "doc", {"title": "t"})
+    ctx.commit()
+    yaml = (
+        "name: standin\nrecord_schema: doc\nsteps:\n"
+        "  - id: a\n    run: ls\n    outputs: [rows]\n"
+        "  - id: b\n    run: ls\n    inputs: {rows: a.rows}\n"
+    )
+    base = {"content": yaml, "step": 1, "input": "rows"}
+    put = client.post(
+        "/api/workflows/stand-in",
+        json={**base, "kind": "table", "text": "n,x\n1,a\n2,b\n"},
+    )
+    assert put.status_code == 200, put.text
+    groups = client.post(
+        "/api/workflows/sources", json={"content": yaml, "step": 1}
+    ).json()
+    (entry,) = next(g for g in groups if g.get("id") == "a")["entries"]
+    assert entry["stand_in"] is True and entry["preview"].startswith("2 rows")
+    client.post("/api/workflows/stand-in", json={**base, "text": None})
+    groups = client.post(
+        "/api/workflows/sources", json={"content": yaml, "step": 1}
+    ).json()
+    (entry,) = next(g for g in groups if g.get("id") == "a")["entries"]
+    assert entry["stand_in"] is False

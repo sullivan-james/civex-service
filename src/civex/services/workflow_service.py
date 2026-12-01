@@ -51,12 +51,17 @@ class WorkflowService:
         children_checker: Callable[[str, str], str | None] | None = None,
         require_step_image: bool = False,
         step_source: Any = None,
+        image_resolver: Any = None,
     ) -> None:
         """`active_job_counter` is called fresh per delete rather than
         held as a snapshot -- it backs the pre-delete "used by" check, which
         needs the job queue's state at delete time, not at service
         construction time."""
         self._dir = civex_dir / "workflows"
+        #: `[workflows]` limits for files that are not text; the context sets the project's.
+        from civex.config import WorkflowsConfig
+
+        self._config_workflows = WorkflowsConfig()
         self._active_job_counter = active_job_counter
         # Why a collection a step looks files up in can't be used by whoever is
         # saving (it isn't there, or they may not read it); None when fine.
@@ -65,6 +70,7 @@ class WorkflowService:
         # The host runs steps in a container image only (`Project.
         # require_step_image`): a step must name one.
         self._require_step_image = require_step_image
+        self._image_resolver = image_resolver
         # `workflows.step_folders.StepSource` of the project, or None.
         self._step_source = step_source
 
@@ -219,6 +225,105 @@ class WorkflowService:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
 
+    def _folder_file(self, path: str) -> Path:
+        """Where a file of a workflow's folder (`steps/<workflow>/...`, any kind of file) is
+        on this machine, checked as a place to write."""
+        from civex.domain.library import SCRIPT_FOLDER, binary_name_problem
+
+        problem = binary_name_problem(path)
+        if problem:
+            raise ValidationError(problem)
+        base = self._dir.parent.resolve()
+        target = (base / path).resolve()
+        if not target.is_relative_to(base / SCRIPT_FOLDER):
+            raise ValidationError(f"'{path}' isn't a place for a workflow's file")
+        return target
+
+    def list_binaries(self, stem: str) -> list[dict[str, Any]]:
+        """The workflow's files that are not editable text: `{path, size}` (plain files
+        in its folder, never hashed or stored here)."""
+        from civex.workflows.workspace import read_folder_binaries
+
+        return [
+            {"path": p, "size": i["size"], "version": None}
+            for p, i in sorted(read_folder_binaries(self._dir.parent, stem).items())
+        ]
+
+    async def write_file(
+        self,
+        path: str,
+        chunks: Any,
+        declared: int | None = None,
+        base_version: int | None = None,
+    ) -> dict[str, Any]:
+        """Save a file of the workflow's folder from a stream, as a plain file next to
+        its scripts (written beside it and moved into place, a chunk at a time). Limits
+        are the same as a host's: `[workflows] max_file_mb` and `max_files_mb`."""
+        import os
+        import tempfile
+
+        from civex.domain.library import SNIFF_BYTES, is_binary
+        from civex.services.workflow_files import Limits, open_upload, whole
+        from civex.workflows.workspace import read_folder_binaries
+
+        target = self._folder_file(path)
+        wf = self._config_workflows
+        stem = path.split("/")[1]
+        others = sum(
+            i["size"]
+            for p, i in read_folder_binaries(self._dir.parent, stem).items()
+            if p != path
+        )
+        limits = Limits(
+            file=wf.max_file_mb * 1024 * 1024,
+            room=max(0, wf.max_files_mb * 1024 * 1024 - others),
+            total=wf.max_files_mb * 1024 * 1024,
+        )
+        opened = await open_upload(chunks, limits, declared)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".upload-", dir=target.parent)
+        size = 0
+        try:
+            with os.fdopen(fd, "wb") as out:
+                async for chunk in whole(opened, limits, declared):
+                    out.write(chunk)
+                    size += len(chunk)
+            os.replace(tmp, target)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        with target.open("rb") as f:
+            head = f.read(SNIFF_BYTES)
+        return {
+            "path": path,
+            "binary": is_binary(head, size),
+            "size": size,
+            "version": None,
+        }
+
+    def open_file(self, path: str) -> tuple[str, int, Any]:
+        """`(filename, size, chunks)` of a file of the workflow's folder, for a download."""
+        target = self._folder_file(path)
+        if not target.is_file() or target.is_symlink():
+            raise NotFoundError(f"There is no file '{path}'.")
+
+        def chunks() -> Any:
+            with target.open("rb") as f:
+                while block := f.read(1024 * 1024):
+                    yield block
+
+        return target.name, target.stat().st_size, chunks()
+
+    def delete_script(self, path: str) -> None:
+        """Remove a step script or a file of a workflow's own folder."""
+        target = self._folder_file(path)
+        if not target.is_file():
+            raise NotFoundError(f"There is no file '{path}'.")
+        target.unlink()
+
     def lookup_errors(self, wf: WorkflowDef) -> list[ContractError]:
         """The lookups of `wf` in a collection that isn't there, or that the
         person saving (or installing) may not read."""
@@ -258,7 +363,23 @@ class WorkflowService:
         """The `run` steps with no `image`, where the host needs one."""
         if not self._require_step_image:
             return []
-        return [
+        loose = [
+            ContractError(
+                step=step.id,
+                message=f"Image '{image}' isn't pinned by digest: use `name@sha256:<digest>`.",
+            )
+            for step in wf.steps
+            for image in [(step.run.image if step.run else None) or None]
+            if image and "@sha256:" not in image
+        ]
+        if wf.image and "@sha256:" not in wf.image:
+            loose.append(
+                ContractError(
+                    step=None,
+                    message=f"Image '{wf.image}' isn't pinned by digest: use `name@sha256:<digest>`.",
+                )
+            )
+        return loose + [
             ContractError(
                 step=step.id,
                 message=(
@@ -328,9 +449,38 @@ class WorkflowService:
     def script_version_of(self, path: str) -> int | None:
         return None
 
+    def pin_images(self, content: str) -> str:
+        """`content` with each image a person typed turned into the pinned
+        reference the host runs (`Project.image_resolver`); a host that doesn't
+        require pins, or has no resolver, gets it back as it was. An image that
+        can't be found is a ValidationError, here, never at run time."""
+        if not self._require_step_image or self._image_resolver is None:
+            return content
+        try:
+            wf = parse_workflow(content)
+        except Exception:  # noqa: BLE001 - validate says what is wrong with it
+            return content
+        images = {wf.image} | {s.run.image for s in wf.steps if s.run}
+        for image in sorted(i for i in images if i and "@sha256:" not in i):
+            try:
+                pinned = self._image_resolver(image)
+            except LookupError as e:
+                raise ValidationError(f"Couldn't find image {image}") from e
+
+            def replace(m: re.Match[str], pinned: str = pinned) -> str:
+                return m.group(1) + pinned
+
+            content = re.sub(
+                rf"(image:\s*['\"]?){re.escape(image)}(?=['\"\s,}}]|$)",
+                replace,
+                content,
+            )
+        return content
+
     def save(
         self, stem: str, content: str, base_version: int | None = None
     ) -> tuple[Path, WorkflowDef]:
+        content = self.pin_images(content)
         wf = self.validate(stem, content)
         path = self._dir / f"{stem}.yaml"
         # Written for older steps: saved as the steps it now uses.

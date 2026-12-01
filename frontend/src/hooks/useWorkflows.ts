@@ -17,7 +17,8 @@ import {
 } from '../api/workflows'
 import { useToast } from '../components/ui/ToastProvider'
 import type { FilterTreeWire } from '../utils/filterTree'
-import type { RecordSelection } from '../api/records'
+import { recordsApi, type RecordSelection } from '../api/records'
+import { useDebouncedValue } from './useDebouncedValue'
 
 /** After anything that queues, finishes or stops runs: the lists, and the status
  * bar's tracker at once, instead of whenever it next polls (idle, that is every
@@ -77,7 +78,6 @@ export function useSetWorkflowEnabled() {
   })
 }
 
-/** Try a workflow on a record; nothing it does is kept. */
 /** What the workflow on screen would do, tried on records and undone; asked
  * again whenever the YAML, the records or the files change, or `run` does
  * (pressing Try again). */
@@ -382,4 +382,53 @@ export function useLastRuns(): Map<string, WorkflowJob> {
       last.set(job.workflow_name, job)
   }
   return last
+}
+
+/** "Run this step": a Try narrowed to one step on a record (the one changed
+ * last unless one is named; the earlier steps' outputs are those of the last Try), asked only when
+ * `mutate` is called. */
+export function useStepTrial(onHost: boolean) {
+  return useMutation({
+    mutationFn: ({
+      content,
+      scripts,
+      step,
+      recordIds = [],
+    }: {
+      content: string
+      scripts: Record<string, string>
+      step: string
+      /** The record to run it on; none: the one changed last. */
+      recordIds?: string[]
+    }) =>
+      onHost
+        ? workflowsApi.tryOnHost(
+            content,
+            recordIds,
+            1,
+            scripts,
+            undefined,
+            undefined,
+            step,
+          )
+        : workflowsApi.tryMany(content, recordIds, {}, 1, scripts, step),
+  })
+}
+
+/** How many records of a kind there are now (those matching `where`, a filter
+ * tree, when given): a count, never a Try; asked again as it changes. */
+export function useMatchingCount(schema: string, where: FilterTreeWire | null) {
+  const asked = useDebouncedValue(JSON.stringify(where), 400)
+  return useQuery({
+    queryKey: ['workflow-matching', schema, asked],
+    queryFn: async () =>
+      (
+        await recordsApi.counts('', {
+          schema,
+          filter: asked ? (JSON.parse(asked) as FilterTreeWire | null) : null,
+        })
+      )[schema] ?? 0,
+    enabled: !!schema,
+    staleTime: 15_000,
+  })
 }

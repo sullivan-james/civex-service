@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from civex.domain.exceptions import NotFoundError, StaleVersionError, ValidationError
 from civex.domain.library import SCRIPT, WORKFLOW, LibraryItemDTO, content_problem
-from civex.domain.library import name_problem
+from civex.domain.library import binary_name_problem, name_problem
 from civex.services.workflow_service import WorkflowService
 from civex.workflows.definition import WorkflowDef, parse_workflow, set_enabled_text
 from civex.workflows.upgrades import NeedsNewerCivex, WorkflowUpgradeError, upgrade_text
@@ -118,6 +118,7 @@ class LibraryWorkflowService(WorkflowService):
     def save(
         self, stem: str, content: str, base_version: int | None = None
     ) -> tuple[Path, WorkflowDef]:
+        content = self.pin_images(content)
         wf = self.validate(stem, content)
         self._store(stem, upgrade_text(content)[0], base_version)
         return self._named(stem), wf
@@ -145,7 +146,10 @@ class LibraryWorkflowService(WorkflowService):
         # folder, which no other workflow has: nothing is left in the library to
         # find or fill it.
         self.library.withdraw(None, WORKFLOW, stem)
-        for own in self.library.workflow_file_names(stem):
+        for own in [
+            *self.library.workflow_file_names(stem),
+            *self.library.workflow_binaries(stem),
+        ]:
             self.library.withdraw(None, SCRIPT, own)
 
     def list_files(self, stem: str) -> list[str]:
@@ -157,6 +161,49 @@ class LibraryWorkflowService(WorkflowService):
             raise ValidationError(problem)
         found = self.library.script_text(path)
         return found[0] if found else None
+
+    def delete_script(self, path: str) -> None:
+        problem = binary_name_problem(path)
+        if problem:
+            raise ValidationError(problem)
+        if self.library.file_version(path) is None:
+            raise NotFoundError(f"There is no file '{path}'.")
+        self.library.withdraw(None, SCRIPT, path)
+
+    def list_binaries(self, stem: str) -> list[dict[str, Any]]:
+        """The workflow's files that are not editable text: `{path, size, version}`."""
+        return [
+            {"path": p, "size": i["size"], "version": i["version"]}
+            for p, i in sorted(self.library.workflow_binaries(stem).items())
+        ]
+
+    async def write_file(
+        self,
+        path: str,
+        chunks: Any,
+        declared: int | None = None,
+        base_version: int | None = None,
+    ) -> dict[str, Any]:
+        """Save a file of the workflow's folder from a stream (`LibraryService.put_file`):
+        text or not by what it holds."""
+        saved = await self.library.put_file(path, chunks, declared, base_version)
+        return {
+            "path": path,
+            "binary": saved.binary,
+            "size": saved.size,
+            "version": saved.version,
+        }
+
+    def open_file(self, path: str) -> tuple[str, int, Any]:
+        """`(filename, size, chunks)` of a file of the workflow's folder, for a download."""
+        problem = binary_name_problem(path)
+        if problem:
+            raise ValidationError(problem)
+        try:
+            found, chunks = self.library.open_file(path)
+        except NotFoundError:
+            raise NotFoundError(f"There is no file '{path}'.")
+        return path.rsplit("/", 1)[-1], found.size, chunks
 
     def write_script(
         self, path: str, content: str, base_version: int | None = None

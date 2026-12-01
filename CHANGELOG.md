@@ -8,6 +8,83 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Settings a workflow asks for have defaults.** A `value` input in `inputs:` can carry a
+  `default:`; a run that is not given it uses the default, and a step reads it as
+  `inputs: {threshold: __input__.threshold}` (`$CIVEX_IN_THRESHOLD`). A threshold is changed
+  per run without editing the workflow.
+- **A failed run says where it stopped.** The run's detail (`GET /runs/{id}`) carries
+  `failed_at: {step_id, file, line}`: the first step that failed and the last file and line its
+  error or log names (a Python traceback, a compiler's `main.c:12`, a stack frame).
+- **Undo a workflow run.** `GET /runs/{id}/undo` shows what undoing a run would do (changes
+  put back, fields, records, those that met a later edit) and `POST /runs/{id}/undo` does it, as
+  one new event in history that can itself be undone. It is the bulk-edit undo applied to the
+  batch the run's writes were logged as; the plan's `batch_id` lists each record's changed
+  fields at `GET /audit/batches/{batch_id}`. A run that wrote nothing answers 404.
+- **A workflow's test set.** `test:` names the records a workflow is tested on (`records:`
+  and/or `where:`, a filter tree) and optionally pins what a field should become
+  (`expect: {record id: {field: value}}`). `civex workflow test` and `POST
+  /workflows/test-set` try the workflow on every one through the Try path, saving nothing, and
+  compare each record with what it holds now (or the pinned value): "9 of 10 match · 1
+  differs", with each field's now, after and expected. A workflow with no `test:` still runs
+  its saved test cases.
+- **Workflows saved with a Table step's `field:` keep loading.** On read, `config.field: X`
+  becomes the step's input `files: __record__.X` (unless it already has one) and is written
+  that way on the next save, the old text kept as `.bak`. A setting a step does not take now
+  says to remove it or rename it to one it accepts.
+- **A CSV a commands step gives keeps its types, and a skipped row is never silent.** A table
+  written to `$CIVEX_OUT/<name>.csv` is read with the column types a table read from a file
+  has, so later steps see numbers. Save as records converts a text cell to its field's type
+  (`"1"` to 1, `"1.5"`, yes/no, dates; blank cells are left out), and a cell that cannot
+  convert skips its row. A step that skipped rows warns "11 rows not saved: ..." with the first
+  reasons, in the step, the Try and the run.
+- **Files that are not text in a workflow's folder.** A JAR, a model or any other file can
+  sit next to the scripts, uploaded in the Files panel (`PUT /workflows/files/{path}`,
+  streamed) and seen by every step at its path. Text or not is decided by what a file holds,
+  never its name: text stays editable, the rest can be downloaded, replaced or deleted. On a
+  machine it is a plain file in the folder; on a host the bytes are in the object store by
+  hash, the library version holds only path, hash and size, and the bytes are freed once no
+  version names them. They travel with the workflow (publish and install). A file may be up
+  to 100 MB and a workflow's together 500 MB (`[workflows] max_file_mb`, `max_files_mb`);
+  over a limit the answer is 413 and says the limit in MB.
+
+- **A terminal in a commands step, and a few one-liners.** A step can open a
+  shell in its own environment with its `$CIVEX_IN` as the last Try left it
+  (local only, `/terminal/step`). The file-name pattern shows which record each
+  example file would attach to (`POST /workflows/preview-files`, the save step's
+  own matching). The Start card says how many records match now, that schedule
+  times are UTC and, when a host sets the `host_rights` feature, that it runs
+  within the repository owner's rights. A step run in a container now sees its
+  `$CIVEX_IN` folder.
+
+- **A commands step gets and gives files, one folder each.** What a step gets
+  (`inputs:`, now also `__record__.<field>` for a field or file of the record)
+  is in `$CIVEX_IN`, and what it gives (`outputs:`) is in `$CIVEX_OUT`, in the
+  same shapes: a value is the text file `<name>`, a table the CSV `<name>.csv`,
+  files the folder `<name>/`. A small value is also in `$CIVEX_IN_<NAME>`, else
+  the path is. A declared output that is missing fails, naming it; anything else
+  left in `$CIVEX_OUT` is scratch, and the run lists its names. **Removed:**
+  `civex output` and `civex output get`, `$CIVEX_OUT/tables/` and
+  `$CIVEX_OUT/sets/`, and `{"output": ...}` in a step's answer. A step's request
+  carries `inputs` as a manifest of what was staged.
+
+- **Tables and files in steps.** A table can be split on several separators
+  (`delimiters`, `merge_delimiters` on `civex.table`; the import preview takes
+  them too), and a save step takes `optional_columns`: a missing column that is
+  not optional fails by name. A commands step can give a set of files
+  (`$CIVEX_OUT/sets/<name>/`), looped over with `for_each` (`$CIVEX_ITEM_PATH`).
+  Save as records is described more shortly and its settings renamed (Match
+  records by, Attach files to field, Rows already saved).
+
+- **Steps can loop and declare outputs.** A commands step may say
+  `for_each: <step>.<output>` to run once per row of a table, element of a
+  list or line of text an earlier step gave (`$CIVEX_ITEM`,
+  `$CIVEX_ITEM_<COLUMN>`, `$CIVEX_ITEM_INDEX`), and `outputs: [name, ...]` to
+  promise the names it gives (a missing one fails the step naming it). A Try
+  and a host's trial accept `only_step` to run one step on the outputs the
+  last Try kept for the steps before it (`try_for_host(only_step=...)`,
+  `TrialRequest.only_step`). In the editor each commands step has **Run this
+  step**.
+
 - **Try shows what a workflow would change.** In the editor, **Try** (not
   automatic any more) runs the workflow on the chosen records, or the latest
   five, and shows per record each value as now and after, records it would

@@ -20,7 +20,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from civex.domain.exceptions import CivexError
+from civex.domain.exceptions import CivexError, ValidationError
 from civex.workflows.builtins._host import context_dataset_name, schema_dict
 from civex.workflows.workflow_context import WorkflowContext
 
@@ -234,6 +234,8 @@ def save_rows(
     as_written: bool = False,
     first_row: int = 1,
     earlier: Any = None,
+    optional: list[str] | None = None,
+    value_maps: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Save the rows. `as_written`: the cells are text as a spreadsheet shows
     them, so blanks are left out and each cell becomes the value its field
@@ -253,6 +255,20 @@ def save_rows(
         parent_id = ""
     types = {f["name"]: f["dtype"] for f in schema.get("fields", []) if "dtype" in f}
     columns = list(df.columns)
+    # A column the mapping names, or a key's column, that is not in the table
+    # fails by name unless it is marked optional.
+    inverse = {f: c for c, f in mapping.items()}
+    expected = [*mapping, *(inverse.get(k, k) for k in key if mapping)]
+    absent = [
+        c
+        for c in dict.fromkeys(expected)
+        if c not in columns and c not in (optional or [])
+    ]
+    if absent:
+        raise ValidationError(
+            f"The table has no column {', '.join(repr(c) for c in absent)}: "
+            "mark it optional, or fix its name."
+        )
     log.info(
         "Saving %d rows → collection '%s', kind '%s'%s",
         len(df),
@@ -261,16 +277,66 @@ def save_rows(
         f", matched by {', '.join(key)}" if key else " (each a new record)",
     )
 
+    choices = {
+        f["name"]: f.get("restrictions", {}).get("choices")
+        for f in schema.get("fields", [])
+    }
+
+    def _matched(data: dict[str, Any]) -> list[str]:
+        """`value_maps`: each mapped column's text turned into the value a field
+        allows (matching ignores case and spaces), before anything is checked. A
+        value that still doesn't fit is handled as the map's `other`: keep it,
+        leave the field empty, skip the row, or stop with an error."""
+        wrong: list[str] = []
+        for column, spec in (value_maps or {}).items():
+            field = mapping.get(column, column) if mapping else column
+            if field not in data:
+                continue
+            allowed = choices.get(field)
+            table = {
+                str(k).strip().casefold(): v
+                for k, v in (spec.get("values") or {}).items()
+            }
+            raw = data[field]
+            norm = str(raw).strip().casefold()
+            value = table.get(norm, raw)
+            fits = value in allowed if allowed else norm in table
+            if fits or (not allowed and norm not in table and not spec.get("other")):
+                data[field] = value
+                continue
+            other = spec.get("other") or ("fail" if allowed else "keep")
+            if other == "keep" and not allowed:
+                data[field] = value
+            elif other == "empty":
+                del data[field]
+            elif other == "skip_row":
+                wrong.append(f"{field}: '{raw}' is not one of the values it takes")
+            elif other == "fail":
+                raise ValidationError(
+                    f"{column}: '{raw}' is not one of "
+                    f"{', '.join(map(str, allowed or []))}: match it to one, or say "
+                    "what to do with other values."
+                )
+        return wrong
+
     def _clean(row: Any) -> tuple[dict[str, Any], list[str]]:
         """The row's values for its fields, and what is wrong with any."""
         data = _row_data(row, columns, mapping, as_written)
-        wrong: list[str] = []
-        if as_written:
-            for name in list(data):
-                try:
-                    data[name] = coerce_cell(data[name], types.get(name, "string"))
-                except ValueError as e:
-                    wrong.append(f"{name}: {e}")
+        wrong: list[str] = _matched(data)
+        for name in list(data):
+            cell = data[name]
+            if not as_written and not isinstance(cell, str):
+                continue
+            dtype = types.get(name, "string")
+            if not as_written and dtype in ("string", "longtext", "url", "enum"):
+                continue
+            if not as_written and not cell.strip():
+                del data[name]  # a blank text cell holds no number or date
+                continue
+            try:
+                data[name] = coerce_cell(cell, dtype)
+            except ValueError as e:
+                wrong.append(f"{name}: {e}")
         for name, dtype in key.items():
             if dtype in _TEXT and name in data:
                 data[name] = _as_text(data[name])

@@ -41,6 +41,82 @@ def _normalise(key: str) -> str:
         return key
 
 
+def compile_pattern(pattern: str) -> re.Pattern[str]:
+    """The pattern that takes a key out of a file name (one capture group), or
+    ValueError saying what is wrong with it."""
+    try:
+        pat = re.compile(pattern)
+    except re.error as e:
+        raise ValueError(f"Invalid pattern '{pattern}': {e}")
+    if pat.groups < 1:
+        raise ValueError(
+            f"Pattern '{pattern}' has no capture group -- it must have "
+            "one, e.g. '(\\d+)', to take the key out of a file name."
+        )
+    return pat
+
+
+def key_of(pat: re.Pattern[str], filename: str) -> str | None:
+    """The key a file's name holds, as a record's field is compared; None when
+    the pattern doesn't match."""
+    found = pat.search(filename)
+    return _normalise(found.group(1)) if found else None
+
+
+def record_for_key(
+    ctx: WorkflowContext,
+    dataset_name: str,
+    schema_name: str,
+    parent_id: str,
+    key_field: str,
+    key_value: str,
+) -> dict[str, Any] | None:
+    """The record of the kind (inside `parent_id`) whose `key_field` is the key."""
+    found = ctx.find_records(
+        dataset_name,
+        schema_name=schema_name,
+        parent_record_id=parent_id,
+        filters=[f"{key_field}={key_value}"],
+        limit=1,
+    )
+    return next((r.to_dict() for r in found), None)
+
+
+def preview_files(
+    ctx: WorkflowContext,
+    names: list[str],
+    *,
+    schema_name: str,
+    match_on: str,
+    pattern: str,
+    dataset: str = "",
+    parent_record_id: str = "",
+) -> list[dict[str, Any]]:
+    """What Attach files would do with files of these names, without doing it:
+    for each, the key its name holds and the record it would go to (None: a new
+    record, or none when the pattern doesn't match)."""
+    dataset_name = dataset or context_dataset_name(ctx)
+    parent_id = parent_record_id or str(ctx.get_context_record().id)
+    pat = compile_pattern(pattern)
+    out: list[dict[str, Any]] = []
+    for name in names:
+        key = key_of(pat, name)
+        record = (
+            record_for_key(ctx, dataset_name, schema_name, parent_id, match_on, key)
+            if key is not None
+            else None
+        )
+        out.append(
+            {
+                "name": name,
+                "key": key,
+                "record_id": record["id"] if record else None,
+                "record_name": (record.get("natural_name") if record else None),
+            }
+        )
+    return out
+
+
 def _with_file(current: Any, ref: dict[str, Any]) -> list[Any]:
     """A `file_list` value with `ref` added, unless the same content is there
     already (a run over the same files again changes nothing). A lone file
@@ -66,17 +142,7 @@ def save_files(
     dataset_name = dataset or context_dataset_name(ctx)
     parent_id = parent_record_id or str(ctx.get_context_record().id)
 
-    pat = None
-    if pattern:
-        try:
-            pat = re.compile(pattern)
-        except re.error as e:
-            raise ValueError(f"Invalid pattern '{pattern}': {e}")
-        if pat.groups < 1:
-            raise ValueError(
-                f"Pattern '{pattern}' has no capture group -- it must have "
-                "one, e.g. '(\\d+)', to take the key out of a file name."
-            )
+    pat = compile_pattern(pattern) if pattern else None
     matching = if_exists != ADD_NEW
     if matching and (pat is None or not key_field):
         raise ValueError(
@@ -116,9 +182,9 @@ def save_files(
     if pat is not None and matching:
         for ref in files:
             name = ref.get("filename", "")
-            found = pat.search(name)
-            if found:
-                by_key.setdefault(_normalise(found.group(1)), []).append(name)
+            key = key_of(pat, name)
+            if key is not None:
+                by_key.setdefault(key, []).append(name)
 
     def create(ref: dict[str, Any], key_value: str | None) -> bool:
         data: dict[str, Any] = {file_field: [ref] if as_list else ref}
@@ -169,16 +235,10 @@ def save_files(
             )
             continue
 
-        existing = [
-            r.to_dict()
-            for r in ctx.find_records(
-                dataset_name,
-                schema_name=schema_name,
-                parent_record_id=parent_id,
-                filters=[f"{key_field}={key_value}"],
-                limit=1,
-            )
-        ]
+        found_record = record_for_key(
+            ctx, dataset_name, schema_name, parent_id, key_field, key_value
+        )
+        existing = [found_record] if found_record else []
         if not existing:
             created += create(ref, key_value)
             continue

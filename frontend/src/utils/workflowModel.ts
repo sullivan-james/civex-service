@@ -31,6 +31,8 @@ export interface DraftStep {
   with?: Record<string, unknown>
   /** A step that is shell commands (`run:`), with what sits beside it. */
   run?: DraftRun
+  /** Run once per item of this output (`for_each: step.output`). */
+  forEach?: string
 }
 
 export interface DraftRun {
@@ -41,6 +43,11 @@ export interface DraftRun {
   setup: string[]
   /** The file fields it is given; empty = every file. */
   files: string[]
+  /** The named outputs it promises (`outputs:`). */
+  outputs: string[]
+  /** `context:` and `lookup:` as written: shown as inputs, kept as they are. */
+  context?: Record<string, unknown>
+  lookup?: Record<string, unknown>
 }
 
 /** The child records of the run's records a step is given (`children:`). */
@@ -91,6 +98,8 @@ export interface WorkflowDraft {
 }
 
 export const INPUT_SOURCE = '__input__'
+/** `__record__.<field>`: a field or file of the record the workflow runs on. */
+export const RECORD_SOURCE = '__record__'
 
 export function emptyDraft(): WorkflowDraft {
   return {
@@ -141,6 +150,9 @@ function readRun(step: Record<string, unknown>): DraftRun {
     image: text(held.image),
     setup: strings(held.setup),
     files: strings(held.files),
+    outputs: strings(held.outputs),
+    ...(held.context ? { context: plain(held.context) } : {}),
+    ...(held.lookup ? { lookup: plain(held.lookup) } : {}),
   }
 }
 
@@ -203,6 +215,7 @@ export function readDraft(content: string): ReadResult {
       ...(step.run !== undefined && step.uses === undefined
         ? { run: readRun(step) }
         : {}),
+      ...(typeof step.for_each === 'string' ? { forEach: step.for_each } : {}),
     }
   })
   const inputs = Object.entries(plain(wf.inputs)).map(([key, v]) => {
@@ -316,6 +329,7 @@ function writeRun(doc: Doc, node: YAMLMap, run: DraftRun) {
   put(doc, holder, 'image', run.image || undefined)
   putList(doc, holder, 'setup', run.setup)
   putList(doc, holder, 'files', run.files)
+  putList(doc, holder, 'outputs', run.outputs)
 }
 
 /** `children:` as a list of kinds while none asks for files, else a mapping;
@@ -493,6 +507,7 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
       syncKeys(doc, mapAt(doc, node, 'inputs'), inputs)
     else node.delete('inputs')
     put(doc, node, 'if', step.condition.trim() || undefined)
+    put(doc, node, 'for_each', step.forEach || undefined)
     return node
   })
   const seq = isSeq(oldSteps) ? oldSteps : new YAMLSeq()

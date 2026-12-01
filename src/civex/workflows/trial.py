@@ -24,6 +24,7 @@ from civex.domain.dtos import ErrorEnvelope, RecordDTO
 from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.features import LOCAL_WORKFLOWS
 from civex.domain.file_refs import without_file_locations
+from civex.workflows import trial_cache
 
 if TYPE_CHECKING:
     from civex.context import AppContext
@@ -138,8 +139,13 @@ def try_workflow(
     input_data: dict[str, dict[str, Any]] | None = None,
     scripts: dict[str, str] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    only_step: str | None = None,
 ) -> TrialResult:
     """Run `wf` on the record `record_id` and undo it, reporting what it did.
+
+    `only_step`: run just that step (and, when the last Try's outputs for them
+    are not kept or have gone stale, the steps it needs before it): "run this
+    step". What a Try gave is kept for it (`trial_cache`).
 
     Raises NotFoundError for no such record and ValidationError for a record
     the workflow isn't for (the same rule as a manual run). A workflow that
@@ -158,10 +164,20 @@ def try_workflow(
             f"This workflow runs on {wf.record_schema} records; that one is a "
             f"{record.schema_name}."
         )
+    if only_step is not None and only_step not in {s.id for s in wf.steps}:
+        raise ValidationError(f"There is no step '{only_step}' to run.")
     dataset = ctx.dataset_svc._datasets.get_by_id(record.dataset_id)
     if dataset is None:
         raise NotFoundError("The record's collection was not found")
 
+    key = (wf.name, str(record.id))
+    fps = trial_cache.fingerprints(wf, record, scripts)
+    store = getattr(ctx.project, "trial_cache_dir", None)
+    kept = (
+        trial_cache.seed(key, wf, fps, only_step, store)
+        if only_step is not None
+        else {}
+    )
     steps: list[dict[str, Any]] = []
     error: dict[str, Any] | None = None
     after: dict[str, RecordDTO | None] = {}
@@ -193,9 +209,10 @@ def try_workflow(
                     wf,
                     wf_ctx,
                     plugins,
-                    initial_outputs=input_data or None,
+                    initial_outputs={**(input_data or {}), **kept} or None,
                     default_timeout_seconds=ctx.config.workflows.step_timeout,
                     should_stop=should_stop,
+                    only_step=only_step,
                 )
             except Exception as e:
                 steps = getattr(e, "step_executions", None) or []
@@ -203,6 +220,9 @@ def try_workflow(
                     e
                 )
                 error = envelope.to_dict()
+            trial_cache.remember(
+                key, fps, wf, steps, keep=only_step is not None, store=store
+            )
             touched_all = [a["record_id"] for a in wf_ctx.affected_records]
             # The tried record first, then the order they were touched in.
             touched_all.sort(key=lambda rid: rid != str(record.id))

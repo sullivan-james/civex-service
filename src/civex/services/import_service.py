@@ -50,7 +50,7 @@ from civex.domain.table_import import (
 )
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows.builtins import BUILTINS, run_builtin
-from civex.workflows.builtins.table import detect_delimiter
+from civex.workflows.builtins.table import AUTO_DELIMITERS, detect_delimiter
 from civex.workflows.run_folder import new_run_dir, runs_folder
 
 if TYPE_CHECKING:
@@ -236,6 +236,8 @@ class ImportService:
         skip: int = 0,
         limit: int | None = None,
         only: list[str] | None = None,
+        delimiters: list[str] | None = None,
+        merge: bool | None = None,
     ) -> Any:
         step = _step("civex.table@1")
         config = step.config_model(
@@ -244,7 +246,11 @@ class ImportService:
             skip_rows=skip,
             max_rows=limit,
             only_columns=only,
-            delimiters=[",", "tab", ";"],
+            **(
+                {"delimiters": delimiters, "merge_delimiters": merge}
+                if delimiters
+                else {"delimiter": "auto"}
+            ),
         )
         try:
             result = run_builtin(step, {"files": [file]}, config, self._workflow_ctx())
@@ -253,14 +259,26 @@ class ImportService:
         return to_invoke_form("table", result["table"])
 
     def inspect(
-        self, sha256: str, filename: str, sheet: str | None = None
+        self,
+        sha256: str,
+        filename: str,
+        sheet: str | None = None,
+        delimiters: list[str] | None = None,
+        merge: bool | None = None,
     ) -> ImportSheet:
         """What the file holds: its sheets, columns with what each looks like,
         the first rows and how many rows there are."""
         with self._workspace():
-            return self._inspect(sha256, filename, sheet)
+            return self._inspect(sha256, filename, sheet, delimiters, merge)
 
-    def _inspect(self, sha256: str, filename: str, sheet: str | None) -> ImportSheet:
+    def _inspect(
+        self,
+        sha256: str,
+        filename: str,
+        sheet: str | None,
+        delimiters: list[str] | None = None,
+        merge: bool | None = None,
+    ) -> ImportSheet:
         self._ctx.file_svc.check_readable(sha256)
         file = self._file(sha256, filename)
         sheets = self._sheets(file)
@@ -268,7 +286,10 @@ class ImportService:
             sheet = sheets[0]
         if sheets and sheet not in sheets:
             raise ValidationError(f"There is no sheet '{sheet}' in this file.")
-        head = self._read(file, sheet, limit=SAMPLE_ROWS)
+        head = self._read(
+            file, sheet, limit=SAMPLE_ROWS, delimiters=delimiters, merge=merge
+        )
+        used = (delimiters or self._detected(file)) if file["format"] == "text" else []
         headings = [str(c) for c in head.columns]
         if not headings:
             raise ValidationError("There is nothing in this file to bring in.")
@@ -288,7 +309,7 @@ class ImportService:
                 )
             )
         total = len(head)
-        if total >= SAMPLE_ROWS:
+        if total >= SAMPLE_ROWS and not delimiters:
             # Count the rest by passing over it, holding a part at a time.
             total = sum(len(rows) for rows in self._passes(file, sheet, count=True))
         return ImportSheet(
@@ -300,7 +321,16 @@ class ImportService:
                 [str(v) for v in row] for row in head.head(SHOWN_ROWS).values.tolist()
             ],
             total=total,
+            delimiters=used,
         )
+
+    def _detected(self, file: dict[str, Any]) -> list[str]:
+        """The separator a text file uses, as far as its first lines say."""
+        with open(
+            self._materialise(file["sha256"]), encoding="utf-8-sig", errors="replace"
+        ) as f:
+            text = f.read(65536)
+        return [detect_delimiter(text, AUTO_DELIMITERS)]
 
     def _sheets(self, file: dict[str, Any]) -> list[str]:
         if file["format"] == "text":

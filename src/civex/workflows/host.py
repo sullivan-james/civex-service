@@ -418,6 +418,7 @@ def try_for_host(
     scripts: Mapping[str, str] | None = None,
     should_stop: Callable[[], bool] | None = None,
     on_record: Callable[[HostTrialRecord], None] | None = None,
+    only_step: str | None = None,
 ) -> list[HostTrialRecord]:
     """Try the workflow `content` (as on screen, saved or not) on each record,
     one after the other, as `POST /workflows/try` does on a machine: it runs as
@@ -426,6 +427,7 @@ def try_for_host(
     have done. A record it can't run on is answered with `problem`. `should_stop`
     is asked before each record and each step; once it says yes the records
     not yet tried are left out. `on_record` is told each answer as it comes.
+    `only_step` runs just that step (`try_workflow`).
     Raises `WorkflowValidationError` when `content` does not pass its checks."""
     from civex.context import build_context
     from civex.domain.exceptions import NotFoundError, ValidationError
@@ -447,7 +449,13 @@ def try_for_host(
                 break
             try:
                 result = try_workflow(
-                    ctx, wf_def, record_id, inputs, dict(scripts or {}), should_stop
+                    ctx,
+                    wf_def,
+                    record_id,
+                    inputs,
+                    dict(scripts or {}),
+                    should_stop,
+                    only_step,
                 )
                 name = ctx.record_svc.get(record_id).natural_name
             except (ValidationError, NotFoundError) as e:
@@ -463,6 +471,7 @@ def try_for_host(
                     ok=got["ok"],
                     steps=got["steps"],
                     changes=got["changes"],
+                    more_changes=got["more_changes"],
                     would_start=got["would_start"],
                     error=got["error"],
                     log=got["log"],

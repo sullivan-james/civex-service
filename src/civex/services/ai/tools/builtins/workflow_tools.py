@@ -183,8 +183,8 @@ Notes not captured in the table above:
     this computer, each time: this replaces the old workflow-level `inputs:`), folder (`folder`,
     `glob`, `subfolders`; only on a computer, never a hub) or field (a file or file list field of
     the record the workflow runs on).
-  civex.table: reads CSV, TSV or Excel from the `files` input (a files step) or from `field`
-    (a file field of the record). `table` is a pandas DataFrame.
+  civex.table: reads CSV, TSV or Excel from the `files` input (a files step, or
+    `__record__.<file field>` for a file of the record). `table` is a pandas DataFrame.
   civex.save_records: give `rows` (a table) or `files`, not both. `if_exists` is update (change
     only the columns/file brought; a re-run changes nothing), skip (leave a matching record alone)
     or add_new (always make a new record). `match_on` lists the fields that make a row the same

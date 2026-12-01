@@ -1,11 +1,10 @@
 """A `run:` step reads its `context:` and `lookup:` from `$CIVEX_RECORDS`, and
-hands a table to a later built-in as `$CIVEX_OUT/tables/<name>.csv`."""
+hands a table to a later built-in as `$CIVEX_OUT/<name>.csv`."""
 
 from __future__ import annotations
 
 import sys
 
-import pytest
 
 from civex.workflows import executor
 from civex.workflows.builtins import BUILTINS
@@ -79,14 +78,18 @@ def test_a_table_a_run_step_writes_reaches_a_later_builtin(ctx, tree) -> None:  
     ctx.commit()
     code = (
         "import os\n"
-        "d = os.path.join(os.environ['CIVEX_OUT'], 'tables'); os.makedirs(d)\n"
+        "d = os.environ['CIVEX_OUT']\n"
         "open(os.path.join(d, 'rows.csv'), 'w').write('name\\nfoo\\nbar\\n')\n"
     )
     _run(
         {
             "name": "w",
             "steps": [
-                {"id": "make", "run": f"{sys.executable} - <<'PY'\n{code}PY\n"},
+                {
+                    "id": "make",
+                    "run": f"{sys.executable} - <<'PY'\n{code}PY\n",
+                    "outputs": ["rows"],
+                },
                 {
                     "id": "save",
                     "plugin": "civex.save_records@1",
@@ -104,13 +107,3 @@ def test_a_table_a_run_step_writes_reaches_a_later_builtin(ctx, tree) -> None:  
         r.data["name"] for r in ctx.record_svc.find("study", schema_name="item")
     )
     assert names == ["bar", "foo"]
-
-
-def test_a_bad_table_name_is_refused(tmp_path) -> None:
-    from civex.domain.exceptions import StepContractError
-    from civex.workflows.step_contract import read_step_tables
-
-    (tmp_path / "tables").mkdir()
-    (tmp_path / "tables" / "a b.csv").write_text("x\n1\n")
-    with pytest.raises(StepContractError, match="name"):
-        read_step_tables(tmp_path, None)

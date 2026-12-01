@@ -29,8 +29,9 @@ import {
 import { LibraryInstallDialog } from '../components/workflows/LibraryInstallDialog'
 import { PublishDialog } from '../components/workflows/PublishDialog'
 import { RecentRuns } from '../components/workflows/RecentRuns'
+import { WorkflowHealth } from '../components/workflows/WorkflowHealth'
 import { WorkflowSharing } from '../components/workflows/WorkflowSharing'
-import { WorkflowSummary } from '../components/workflows/WorkflowSummary'
+import { WorkflowPipeline } from '../components/workflows/WorkflowPipeline'
 import { TrialPanel } from '../components/workflows/TrialPanel'
 import { Slot } from '../components/host/Slot'
 import { useFeatures } from '../hooks/useFeatures'
@@ -97,10 +98,6 @@ export default function WorkflowPage() {
   const toggle = (enabled: boolean) => setEnabled.mutate({ stem, enabled })
   if (row.local) {
     secondary.push({
-      label: 'Edit',
-      onClick: () => navigate(`/workflows/${encodeURIComponent(stem)}/edit`),
-    })
-    secondary.push({
       label: 'See its runs',
       onClick: () =>
         navigate(`/runs?workflow=${encodeURIComponent(row.local!.name)}`),
@@ -137,9 +134,14 @@ export default function WorkflowPage() {
         <>
           <Slot name="workflow.actions" props={{ workflow: stem }} />
           {row.local ? (
-            <Button variant="primary" to={runOnHref(stem)}>
-              Run on…
-            </Button>
+            <>
+              <Button to={`/workflows/${encodeURIComponent(stem)}/edit`}>
+                Edit
+              </Button>
+              <Button variant="primary" to={runOnHref(stem)}>
+                Run on…
+              </Button>
+            </>
           ) : (
             <Button variant="primary" onClick={() => setInstalling(true)}>
               Install…
@@ -162,7 +164,8 @@ export default function WorkflowPage() {
       <TabPanel id="overview" value={tab}>
         {row.local ? (
           <div className="flex max-w-3xl flex-col gap-6">
-            <WorkflowSummary stem={stem} plugins={plugins} />
+            <WorkflowPipeline stem={stem} plugins={plugins} />
+            <WorkflowHealth workflow={row.local.name} />
             <RecentRuns workflow={row.local.name} />
           </div>
         ) : (

@@ -5,6 +5,7 @@ civex, in a job where a later step sees an earlier one's."""
 from __future__ import annotations
 
 import json
+import re
 import os
 import stat
 import subprocess
@@ -87,20 +88,18 @@ def test_set_appends_a_change_in_each_value_form(step_dir, tmp_path) -> None:
     assert cli("records", "set", R1, "oops") == 1
 
 
-def test_create_log_and_output(step_dir, capsys) -> None:
+def test_create_and_log(step_dir, capsys) -> None:
     assert cli("records", "create", "doc", "title=new", "--parent", R1) == 0
     assert cli("log", "hello", "there") == 0
-    assert cli("output", "version=1.2") == 0
-    assert cli("output", "bad-name=1") == 1
-    assert cli("output", "log=1") == 1  # a name civex keeps
     assert changes(step_dir) == [
         {"create": [{"schema": "doc", "fields": {"title": "new"}, "parent": R1}]},
-        {"output": {"version": "1.2"}},
     ]
     assert "hello there" in capsys.readouterr().err
-    assert cli("output", "get", "version") == 0
-    assert capsys.readouterr().out.strip() == "1.2"
-    assert cli("output", "get", "missing") == 1
+
+
+def test_there_is_no_output_command(step_dir) -> None:
+    with pytest.raises(SystemExit):
+        cli("output", "version=1.2")
 
 
 def test_file_put_and_get(step_dir, tmp_path, capsys) -> None:
@@ -179,7 +178,6 @@ def test_plain_files_are_an_answer_too(tmp_path) -> None:
         ("not json\n", "line 1 isn't JSON"),
         ("[1]\n", "must be a JSON object"),
         ('{"nope": 1}\n', "unknown keys"),
-        ('{"output": {"log": "x"}}\n', "keeps for itself"),
         ('{"set": {"a": 3}}\n', "must be an object"),
     ],
 )
@@ -244,6 +242,12 @@ def world(ctx, make_schema, make_collection):
         needs: dict[str, Any] | None = None,
     ):
         (ctx.config.civex_dir / "steps" / "w").mkdir(parents=True, exist_ok=True)
+        for st in steps:  # declare what the commands write for later steps
+            run = st.get("run")
+            text = run if isinstance(run, str) else (run or {}).get("command", "")
+            names = re.findall(r'> "\$CIVEX_OUT/([A-Za-z_]\w*)"', text or "")
+            if isinstance(run, dict) and names and "outputs" not in run:
+                run["outputs"] = list(dict.fromkeys(names))
         wf = WorkflowDef.model_validate(
             {"name": "w", "steps": steps, **({"needs": needs} if needs else {})}
         )
@@ -275,7 +279,7 @@ def test_a_shell_step_sets_a_field_and_attaches_a_file(world) -> None:
                         'echo "words" > "$CIVEX_OUT/t.txt"\n'
                         'civex records set "$CIVEX_RECORD_ID" note="$(cat "$CIVEX_OUT/t.txt")"\n'
                         'civex file put "$CIVEX_RECORD_ID" att "$CIVEX_OUT/t.txt"\n'
-                        "civex output size=5\n"
+                        'printf %s 5 > "$CIVEX_OUT/size"\n'
                     )
                 },
             }
@@ -456,7 +460,7 @@ def test_outputs_reach_later_segments(world) -> None:
     go, recs, ctx = world
     out, _ = go(
         [
-            {"id": "a", "run": {"command": "civex output version=7"}},
+            {"id": "a", "run": {"command": 'printf %s 7 > "$CIVEX_OUT/version"'}},
             {
                 "id": "b",
                 "run": {"command": "echo hello"},
@@ -477,7 +481,8 @@ def test_a_preview_shows_what_a_shell_step_would_change(world) -> None:
         wf_ctx,
         LocalStepRunner(),
         StepRun(
-            command='civex records set "$CIVEX_RECORD_ID" note=peek\ncivex output k=v'
+            command='civex records set "$CIVEX_RECORD_ID" note=peek\nprintf %s v > "$CIVEX_OUT/k"',
+            outputs=["k"],
         ),
         [recs[0]],
     )
@@ -675,7 +680,7 @@ def test_find_reports_a_refusal_and_a_dead_socket(
 
 FIND = (
     'civex records find doc --where "title=t1" --fields title > "$CIVEX_OUT/found.txt"\n'
-    'civex output found="$(cat "$CIVEX_OUT/found.txt")"\n'
+    'printf %s "$(cat "$CIVEX_OUT/found.txt")" > "$CIVEX_OUT/found"\n'
 )
 
 
@@ -704,7 +709,9 @@ def test_find_needs_the_capability(world) -> None:
 
 def test_find_refuses_a_bad_query_without_ending_the_run(world) -> None:
     go, recs, ctx = world
-    cmd = "civex records find doc --fields nope || civex output err=refused\n"
+    cmd = (
+        'civex records find doc --fields nope || printf %s refused > "$CIVEX_OUT/err"\n'
+    )
     out, _ = go(
         [{"id": "a", "run": {"command": cmd}}],
         needs={"capabilities": ["find_records"]},
@@ -720,9 +727,9 @@ def test_a_shell_step_reads_the_staged_schemas_and_collections(world) -> None:
                 "id": "a",
                 "run": {
                     "command": (
-                        'civex output kinds="$(civex schemas --names)"\n'
-                        'civex output title="$(civex schemas get doc | tr "," "\\n" | grep -c title)"\n'
-                        'civex output places="$(civex collections --names)"\n'
+                        'printf %s "$(civex schemas --names)" > "$CIVEX_OUT/kinds"\n'
+                        'printf %s "$(civex schemas get doc | tr "," "\\n" | grep -c title)" > "$CIVEX_OUT/title"\n'
+                        'printf %s "$(civex collections --names)" > "$CIVEX_OUT/places"\n'
                     )
                 },
             }
@@ -842,7 +849,10 @@ def test_warn_and_fail_write_notes_and_fail_exits_1(step_dir, capsys) -> None:
 def test_a_note_needs_a_message_and_a_record_id(step_dir) -> None:
     out = step_dir / "out" / "step-0"
     out.mkdir(parents=True)
-    for bad in ({"warn": [{"message": " "}]}, {"fail": [{"message": "x", "record": 3}]}):
+    for bad in (
+        {"warn": [{"message": " "}]},
+        {"fail": [{"message": "x", "record": 3}]},
+    ):
         (out / "changes.jsonl").write_text(json.dumps(bad) + "\n")
         with pytest.raises(step_cli.ChangesError):
             step_cli.read_out(out)
@@ -966,9 +976,7 @@ def test_a_run_with_warnings_is_its_own_outcome_and_notes_are_kept(
             "plugin": "run",
             "status": "success",
             "outputs": {
-                "warnings": [
-                    {"level": "warn", "message": "hm", "record": str(rec.id)}
-                ]
+                "warnings": [{"level": "warn", "message": "hm", "record": str(rec.id)}]
             },
         }
     ]

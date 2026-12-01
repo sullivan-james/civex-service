@@ -16,6 +16,7 @@ class StepIOSpec(BaseModel):
     type: str
     required: bool
     description: str
+    detail: bool = False
 
 
 class StepInfo(BaseModel):
