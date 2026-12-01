@@ -1,230 +1,134 @@
-# Sync a project between computers
+# Connect a project to a server
 
-**Goal:** one computer (the **authority**) holds the shared copy of a project, and
-other computers (**devices**) work on their own copies and stay in step with it.
-Everything works offline: changes go when the authority can be reached.
+**Goal:** work on a project that lives on a server, from your own computer.
+Your computer keeps its own copy, so everything works offline; changes go
+when the server can be reached, and other people's changes come back.
 
-This guide uses [Tailscale](https://tailscale.com) to give the authority a private
-`https://` address, because devices only connect over HTTPS. It is free for
-personal use and small teams, and needs nothing configured on the civex side.
-(Already run a server? Put any HTTPS reverse proxy in front of
-`civex serve --sync-only --host 127.0.0.1` instead, and skip step 1. Can you SSH
-into the machine, such as a university lab machine? See
-[Over SSH instead](#over-ssh-instead): nothing needs to run there.)
+You need the project's **address** on the server, such as
+`https://data.example.org/library/books`. Whoever runs the server can give it
+to you, or copy it from the project's page there.
 
-```mermaid
-flowchart LR
-    L[Laptop] <-->|https| A[Authority<br>lab-pc]
-    D[Desktop] <-->|https| A
-```
+## 1. Start from an empty project
 
-## 1. Install Tailscale everywhere
+Create a new project (see [Your first project](../getting-started/first-project.md))
+and leave it empty: it becomes a copy of the one on the server.
 
-1. [Install Tailscale](https://tailscale.com/download) on the authority and on
-   every device, signed in to the same account.
-2. In the Tailscale admin console → **DNS**, turn on **MagicDNS** and **HTTPS
-   Certificates**.
+To send a project that already has data to an empty project on the server, open
+that project instead.
 
-## 2. On the authority: accept a device
+## 2. Open Connect to a server
 
-In the project folder:
+On **Home**, click **connect to a server**. (Or press **Ctrl K** and choose
+**Connect to a server**.)
 
-```bash
-civex sync authority enable
-civex sync device invite laptop
-```
+![Home, with the link to connect to a server](../assets/screens/connect/01-home-link.png)
 
-```text
-This project now accepts devices. Invite one with `civex sync device invite <name>`.
-Invite for laptop (shown once, works until 2026-10-10T11:08:28+00:00):
+## 3. Paste the address
 
-  civex_inv_tQyt6v66…  (the full invite)
+Paste the project's address into **Server address**.
 
-This authority's key: RMLC-CDV3
-```
+![Connect to a server, with an address filled in](../assets/screens/connect/03-connect-plan.png)
 
-Copy the invite now: it is shown once, works once, and expires after 24 hours
-(`--hours` changes that).
+Check what civex says it will do:
 
-**In the app:** Settings → **Sync** → *Other devices following this project* →
-**Accept devices**, then **Invite**.
+- **Server:** the server's name. If this project has not connected to it
+  before, civex asks you to check that it is the server you mean.
+- An empty project *will become a copy of* the project on the server.
+- A project that has data asks you to tick **Send this project's data to …**
+  before it connects.
 
-**Without an invite:** connect the device anyway (step 3 with no `--invite`).
-It shows a code like `ABCD-2345` and waits; on the authority, `civex sync
-device approve ABCD-2345 laptop` lets it in (the app lists devices *Asking to
-join* in the same place; when the server has its own page, the device shows that
-address to open instead). `civex clone <address>` without `--invite` signs in the
-same way. `civex auth status` shows where a device stands. Handy when the device is in front of you and the
-authority is a terminal away.
+Were you given an **invite code**? Open **Have an invite code?** and paste it:
+the server lets this computer in straight away, and you can skip step 5.
 
-## 3. On the authority: start the sync server
+## 4. Connect
 
-```bash
-civex serve --sync-only --port 8100     # leave this running
-```
+Click **Connect to** *server*.
 
-In a second terminal:
+## 5. Approve in your browser
 
-```bash
-tailscale serve --bg 8100
-```
+The server needs to let this computer in. civex shows a code and an
+**Approve in your browser** button:
 
-This prints the authority's address, such as `https://lab-pc.tail1234.ts.net`.
+1. Click **Approve in your browser**. The server's sign-in page opens.
+2. Sign in there, and check that the page shows the same code.
+3. Approve it.
 
-!!! warning "Point Tailscale at port 8100 only"
-    `--sync-only` serves the sync API and nothing else. The full app (`civex serve`,
-    port 8000) has no sign-in, so never expose it, and never use `tailscale funnel`,
-    which publishes to the internet.
+civex carries on by itself once you have approved: records arrive first and you
+can work straight away; history and files follow in the background.
 
-To use civex on the authority yourself at the same time, run `civex serve` as
-usual in another terminal.
+Your computer is let in from now on. It has a key of its own, so you only do
+this once per project.
 
-## 4. On the device: clone
+On a server someone runs with civex itself (not a hosted one), there is no
+sign-in page: whoever runs it approves the code in their own app (see
+[Run your own sync server](run-a-sync-server.md)).
 
-```bash
-civex clone https://lab-pc.tail1234.ts.net field-laptop --invite civex_inv_tQyt6v66…
-cd field-laptop
-civex sync status
-```
+## Day to day
 
-```text
-Authority   https://lab-pc.tail1234.ts.net
-Project     84fbca56-a132-49af-939d-0bc1d820e168
-Paused      no
-Unsent      0
-Conflicts   0
-Files       keeps every file; 2 not downloaded yet
-Last synced 2026-10-09T11:08:45+00:00
-```
+While the app is open, the project syncs by itself a few seconds after each
+change and every minute otherwise (**Settings → Sync** sets how often). The
+sync button in the top bar says when it last synced, or that changes are
+waiting or need a look; click it to sync now. If you are offline, keep working:
+your changes go next time.
 
-Records arrive first and the project is usable straight away. History and
-files follow in the background.
+## When two people change the same value
 
-The device is joined from now on. It signs in with a key of its own, so it never
-needs the invite again.
-
-**In the app:** Settings → **Sync**: paste the address and the invite, then
-**Connect**. To fill an **empty** authority from a project that already has
-data, connect that project the same way; it uploads everything.
-
-## 5. Day to day
-
-While `civex serve` runs on a device, it syncs by itself a few seconds after
-each change and every minute otherwise. Without the app open:
-
-```bash
-civex sync now       # once
-civex sync watch     # keep syncing in this terminal
-```
-
-```text
-Received 2, sent 1
-```
-
-Keep the authority's `civex serve --sync-only` running (start it with the
-computer: a login item, Task Scheduler or a systemd service). While it's down,
-devices keep working and catch up later.
-
-## 6. When two people change the same value
-
-The authority's value stays. Yours is kept on your device until you decide:
-
-```bash
-civex sync now
-```
-
-```text
-Received 2, sent 1
-1 value(s) did not go in as made; see `civex sync conflicts`.
-```
-
-```bash
-civex sync conflicts
-```
-
-```text
-Id                                    Kind      What        Field  Yours        Theirs              State
-9abf50d9-19ea-4f8d-88f7-c56e14eb5e5f  conflict  East Shore  name   North Ridge  East Shore (sulli)  open
-```
-
-Settle it with the id from that table:
-
-```bash
-civex sync resolve 9abf50d9-19ea-4f8d-88f7-c56e14eb5e5f --take mine   # or theirs
-civex sync now
-```
-
-**In the app:** the status bar says when something is waiting. **Review** lists
-it, and each record's **Resolve** tab shows both sides side by side, with
-**Accept theirs** / **Accept yours** or an edit of your own.
+The server's value stays, and yours is kept on your computer until you decide.
+The sync button in the top bar says when something needs a look. Go to
+**Settings → Sync**, and under **Needs a look** click **Review**. Each change
+shows both values side by side: choose **Accept theirs** or **Accept yours**,
+or type a value of your own.
 
 Edits to *different* fields of the same record never clash: both go in.
 
-## 7. Choose which files each computer keeps
+## Choose which files your computer keeps
 
-By default a device downloads every file. For a large project, keep only what you
-work on:
+By default your computer downloads every file. For a large project, keep only
+what you work on: **Settings → Sync → Files on this computer** sets, per
+collection, whether files are kept here or fetched when you open one. A file that isn't here
+downloads when you open or export it.
 
-```bash
-civex sync files                  # per collection: here, not here, the setting
-civex sync files opened           # default: fetch a file only when it's opened
-civex sync keep survey-2024         # but keep this collection's files here
-civex sync free archive-2019      # remove local copies the server holds
-```
+## Disconnect
 
-A file that isn't here downloads when you open or export it.
+**Settings → Sync** shows the server this project follows, with **Sync now**,
+**Pause** and **Disconnect**. Disconnecting keeps your copy on your computer.
 
-## Over SSH instead
+??? note "From the command line"
 
-If you can SSH into the machine that holds the authority, a device can reach it
-at an `ssh://` address, the way git reaches a remote. Nothing runs there between
-syncs: each sync starts civex on that machine over SSH, and SSH carries the same
-sync API.
+    ```bash
+    civex clone https://data.example.org/library/books books   # a new copy
+    cd books
+    civex sync connect https://data.example.org/library/books  # or: connect this project
+    ```
 
-On the machine you SSH into (once):
+    Both open your browser at the server's sign-in page to approve this
+    computer, and print the link and code too (to approve from another device,
+    such as a phone). `--no-browser` only prints them. With an invite code, add
+    `--invite <code>`.
 
-```bash
-uv tool install "civex[server]"        # civex must be on PATH or in ~/.local/bin
-cd ~/projects/birds && civex init      # or an existing project
-civex sync authority enable
-civex sync device invite laptop
-```
+    ```bash
+    civex sync status        # where this project stands
+    civex sync now           # sync once
+    civex sync watch         # keep syncing in this terminal
+    civex sync conflicts     # values that did not go in as made
+    civex sync resolve <id> --take mine    # or theirs
+    civex sync files                  # per collection: here, not here, the setting
+    civex sync files opened           # fetch a file only when it's opened
+    civex sync keep <collection>      # keep this collection's files here
+    civex sync free <collection>      # remove local copies the server holds
+    civex sync user "Dana"            # the name your changes are recorded under
+    ```
 
-On each device:
+    `civex sync now` signs in again by itself if the server asks for it.
 
-```bash
-civex clone ssh://you@lab-machine/~/projects/birds --invite civex_inv_…
-```
+## Your own computer as the server { #over-ssh-instead }
 
-The address is `ssh://[user@]host[:port]/path`. `/~/` starts in your home folder,
-`?civex=/path/to/civex` says where civex is if it is elsewhere, and hosts in your
-`~/.ssh/config` work (`ssh://lab/~/birds`).
-
-- **SSH must sign in without asking**, since syncing runs in the background: use a
-  key (an agent is fine). If the machine asks for a password or a code every time,
-  share one connection (`ControlMaster auto`, `ControlPersist 8h` in
-  `~/.ssh/config`) and sign in to it once with `ssh lab`.
-- **Accept the host key first:** run `ssh lab` once in a terminal.
-- **One machine at a time.** Lab machines often share one home folder. While one
-  serves the project it says so in `_civex/open-on-host.json`, and another refuses
-  until two minutes after the last sync: two machines writing one database over a
-  network drive can damage it. Use one machine's name in the address.
-- **SSH forwarding must be allowed** (it is by default). If an administrator has
-  turned it off, use Tailscale instead.
-- civex there stops five minutes after the last request, and the next sync starts
-  it again (about a second). `CIVEX_SSH_COMMAND` replaces `ssh`, as
-  `GIT_SSH_COMMAND` does for git.
-
-## Manage devices
-
-```bash
-civex sync device list            # devices, their key codes, waiting invites
-civex sync device revoke laptop   # a lost laptop stops syncing at once
-civex sync user "Dana"            # the name your changes are recorded under
-```
+No hosted server? One of your own computers can be the server, reached over
+Tailscale or SSH: see [Run your own sync server](run-a-sync-server.md).
 
 ## See also
 
-- [Syncing between machines](../guides/sync.md): what syncs, the rules the
-  authority enforces, sharing workflows, versions.
-- [`civex sync` reference](../reference/cli/sync.md).
+- [Run your own sync server](run-a-sync-server.md): one of your own computers
+  as the server, over Tailscale or SSH.
+- [Syncing between machines](../guides/sync.md): what syncs and the rules the
+  server enforces.
