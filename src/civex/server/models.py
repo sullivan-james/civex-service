@@ -2296,6 +2296,20 @@ class WorkflowTrialRequest(BaseModel):
         return _checked_scripts(v)
 
 
+class MadeUpRecord(BaseModel):
+    """A record that exists only for one trial: created inside the trial's
+    rolled-back transaction, then tried on, so nothing of it is kept."""
+
+    id: str = Field(
+        description="An id for it, chosen by the caller and kept while it edits "
+        "the record, so steps already tried on it can be reused."
+    )
+    collection: str = Field(description="The collection it is made up in.")
+    schema_name: str
+    data: dict[str, Any] = Field(default_factory=dict)
+    parent_record_id: str | None = None
+
+
 class WorkflowTrialManyRequest(BaseModel):
     content: str = Field(
         description="The workflow's YAML: what is on screen, saved or not."
@@ -2320,6 +2334,11 @@ class WorkflowTrialManyRequest(BaseModel):
         max_length=200,
         description="Run only this step, on the outputs of the earlier steps from "
         "the last Try (the steps before it that have none are run first).",
+    )
+    made_up: MadeUpRecord | None = Field(
+        default=None,
+        description="Try it on this record, made up for the trial and never "
+        "kept, instead of `record_ids`.",
     )
 
     @field_validator("scripts")
@@ -4405,6 +4424,9 @@ class TrialOnRecord(BaseModel):
     problem: str | None = Field(
         default=None,
         description="Why it can't run on this record (deleted, another kind).",
+    )
+    made_up: bool = Field(
+        default=False, description="The record was made up for this trial."
     )
 
 

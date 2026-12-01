@@ -61,6 +61,7 @@ from civex.server.models import (
     WorkflowResponse,
     WorkflowEnabledRequest,
     WorkflowSaveRequest,
+    MadeUpRecord,
     TrialOnRecord,
     TrialRecordChange,
     WorkflowTrialManyRequest,
@@ -677,6 +678,60 @@ async def _form_inputs(
     return {"__input__": resolved} if resolved else None
 
 
+MADE_UP_PART = "made_up."
+
+
+async def _make_up(ctx: AppContext, form: Any, spec: MadeUpRecord) -> str:
+    """Create the record a trial is to run on, in the trial's own transaction
+    (which is always rolled back): its files are the form's `made_up.<field>`
+    parts, stored as `POST .../records/with-files` stores them. A value it
+    refuses is the same 422 as there. Its new file content is not removed
+    afterwards: something else may take the same bytes while the trial runs,
+    so it is left, unreferenced, for the store's clean-up."""
+    from civex.server.routers.record_files import (
+        _file_field,
+        _Hashing,
+        _read_chunks,
+        _with_file,
+    )
+
+    try:
+        record_id = uuid.UUID(spec.id)
+    except ValueError:
+        raise HTTPException(422, detail="The made-up record's id is not valid.")
+    dataset = ctx.dataset_svc.get(spec.collection)
+    data = dict(spec.data)
+    for key, part in form.multi_items() if form is not None else ():
+        if not key.startswith(MADE_UP_PART) or not isinstance(part, UploadFile):
+            continue
+        field = key[len(MADE_UP_PART) :]
+        dtype = _file_field(ctx, spec.schema_name, field)
+        try:
+            ref = await ctx.file_svc.store_stream(
+                _Hashing(_read_chunks(part), ctx.file_svc.exists),
+                part.filename or "upload",
+                part.size,
+                str(dataset.id),
+            )
+        except (AllVolumesFull, VolumeUnavailableError) as e:
+            raise HTTPException(507, detail=str(e))
+        data = _with_file(data, field, dtype, ref)
+    try:
+        ctx.record_svc.get(str(record_id))
+    except NotFoundError:
+        pass
+    else:
+        raise HTTPException(422, detail="That id is a real record's.")
+    dto = ctx.record_svc.add(
+        spec.collection,
+        spec.schema_name,
+        data,
+        parent_record_id=spec.parent_record_id,
+        record_id=record_id,
+    )
+    return str(dto.id)
+
+
 @router.post(
     "/try",
     response_model=WorkflowTrialResponse,
@@ -750,7 +805,10 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
     editor can show what a change would do without anyone choosing. JSON
     `{content, record_ids, sample}`, or a form with those (`record_ids`
     repeated) plus the files for each `files` input, given to every trial. A
-    record it can't run on is answered with `problem`, not an error."""
+    record it can't run on is answered with `problem`, not an error.
+    `made_up` tries it on a record made up for the trial instead (its files
+    as `made_up.<field>` parts): created first, inside the same rolled-back
+    transaction, so neither it nor what its creation would start is kept."""
     content_type = request.headers.get("content-type", "")
     form = None
     try:
@@ -762,6 +820,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                 "sample": int(str(form.get("sample") or 5)),
                 "scripts": json.loads(str(form.get("scripts") or "{}")),
                 "only_step": str(form.get("only_step") or "") or None,
+                "made_up": json.loads(str(form.get("made_up") or "null")),
             }
         else:
             raw = await request.json()
@@ -772,20 +831,26 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
         wf_def = ctx.workflow_svc.check(body.content)
     except WorkflowValidationError as e:
         raise HTTPException(422, detail=e.errors)
-    sampled = not body.record_ids
-    if sampled:
+    sampled = not body.record_ids and body.made_up is None
+    if body.made_up is not None:
+        ids: list[str] = []
+    elif sampled:
         if not wf_def.record_schema:
             raise HTTPException(
                 422, detail="Choose the kind of record it runs on to try it."
             )
-        ids: list[str] = [
+        ids = [
             str(r.id)
             for r in ctx.record_svc.recently_changed(wf_def.record_schema, body.sample)
         ]
     else:
         ids = body.record_ids
     trials: list[TrialOnRecord] = []
+    made_up: str | None = None
     try:
+        if body.made_up is not None:
+            made_up = await _make_up(ctx, form, body.made_up)
+            ids = [made_up]
         input_data = (
             await _form_inputs(form, wf_def, ids[0] if ids else "", ctx)
             if form is not None
@@ -809,6 +874,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                     _scripts(body.scripts),
                     None,
                     body.only_step,
+                    wrote=made_up is not None,
                 )
             except (ValidationError, NotFoundError) as e:
                 trials.append(
@@ -816,6 +882,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                         record_id=str(record.id),
                         name=record.natural_name,
                         problem=str(e),
+                        made_up=made_up is not None,
                     )
                 )
                 continue
@@ -824,6 +891,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                     record_id=str(record.id),
                     name=record.natural_name,
                     result=WorkflowTrialResponse.model_validate(result.to_dict()),
+                    made_up=made_up is not None,
                 )
             )
     finally:
@@ -846,11 +914,14 @@ def _trying(ctx: AppContext) -> TriesWorkflows:
 def _host_row(r: HostTrialRecord) -> TrialOnRecord:
     """A host's answer for one record, held to the limits of a local trial."""
     if r.problem:
-        return TrialOnRecord(record_id=r.record_id, name=r.name, problem=r.problem)
+        return TrialOnRecord(
+            record_id=r.record_id, name=r.name, problem=r.problem, made_up=r.made_up
+        )
     changes, more = clamp_changes(r.changes, r.more_changes, first=r.record_id)
     return TrialOnRecord(
         record_id=r.record_id,
         name=r.name,
+        made_up=r.made_up,
         result=WorkflowTrialResponse(
             ok=r.ok,
             steps=clamp_steps(r.steps),
@@ -894,8 +965,15 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
         wf_def = ctx.workflow_svc.check(body.content)
     except WorkflowValidationError as e:
         raise HTTPException(422, detail=e.errors)
-    sampled = not body.record_ids
-    if sampled:
+    made_up = body.made_up
+    sampled = not body.record_ids and made_up is None
+    if made_up is not None:
+        try:
+            uuid.UUID(made_up.id)
+        except ValueError:
+            raise HTTPException(422, detail="The made-up record's id is not valid.")
+        ids: list[str] = []
+    elif sampled:
         if not wf_def.record_schema:
             raise HTTPException(
                 422, detail="Choose the kind of record it runs on to try it."
@@ -933,6 +1011,13 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
                 record_id=str(record.id), name=record.natural_name, problem=problem
             )
         )
+    if made_up is not None:
+        try:
+            ctx.record_svc.get(made_up.id)
+        except NotFoundError:
+            valid = [made_up.id]
+        else:
+            raise HTTPException(422, detail="That id is a real record's.")
     if not valid:
         return HostedTrialResponse(
             id="",
@@ -949,6 +1034,7 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
             scripts=_scripts(body.scripts),
             actor=ctx.project.actor,
             only_step=body.only_step,
+            made_up=made_up.model_dump() if made_up is not None else None,
         )
     )
     return HostedTrialResponse(

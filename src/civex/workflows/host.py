@@ -55,6 +55,7 @@ it), read by `list_definitions`. A host that keeps them elsewhere passes
 from __future__ import annotations
 
 import hashlib
+import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -427,6 +428,7 @@ def try_for_host(
     should_stop: Callable[[], bool] | None = None,
     on_record: Callable[[HostTrialRecord], None] | None = None,
     only_step: str | None = None,
+    made_up: Mapping[str, Any] | None = None,
 ) -> list[HostTrialRecord]:
     """Try the workflow `content` (as on screen, saved or not) on each record,
     one after the other, as `POST /workflows/try` does on a machine: it runs as
@@ -435,10 +437,16 @@ def try_for_host(
     have done. A record it can't run on is answered with `problem`. `should_stop`
     is asked before each record and each step; once it says yes the records
     not yet tried are left out. `on_record` is told each answer as it comes.
-    `only_step` runs just that step (`try_workflow`).
+    `only_step` runs just that step (`try_workflow`). `made_up` (`TrialRequest.
+    made_up`) is a record made up for the trial: it is created first, in the
+    same rolled-back transaction, and tried on in place of `record_ids`.
     Raises `WorkflowValidationError` when `content` does not pass its checks."""
     from civex.context import build_context
-    from civex.domain.exceptions import NotFoundError, ValidationError
+    from civex.domain.exceptions import (
+        NotAllowedError,
+        NotFoundError,
+        ValidationError,
+    )
     from civex.workflows.trial import try_workflow
 
     stop = should_stop or (lambda: False)
@@ -452,10 +460,25 @@ def try_for_host(
     ctx = build_context(project)
     try:
         wf_def = ctx.workflow_svc.check(content)
+        if made_up is not None:
+            record_ids = [str(made_up["id"])]
         for record_id in record_ids:
             if stop():
                 break
             try:
+                if made_up is not None:
+                    try:
+                        ctx.record_svc.add(
+                            str(made_up["collection"]),
+                            str(made_up["schema_name"]),
+                            dict(made_up.get("data") or {}),
+                            parent_record_id=made_up.get("parent_record_id"),
+                            record_id=uuid.UUID(str(made_up["id"])),
+                        )
+                    except NotAllowedError as e:
+                        raise ValidationError(
+                            f"The made-up record can't be made for this test: {e}"
+                        )
                 result = try_workflow(
                     ctx,
                     wf_def,
@@ -464,10 +487,18 @@ def try_for_host(
                     dict(scripts or {}),
                     should_stop,
                     only_step,
+                    wrote=made_up is not None,
                 )
                 name = ctx.record_svc.get(record_id).natural_name
             except (ValidationError, NotFoundError) as e:
-                answer(HostTrialRecord(record_id=record_id, ok=False, problem=str(e)))
+                answer(
+                    HostTrialRecord(
+                        record_id=record_id,
+                        ok=False,
+                        problem=str(e),
+                        made_up=made_up is not None,
+                    )
+                )
                 continue
             finally:
                 ctx.rollback()
@@ -483,6 +514,7 @@ def try_for_host(
                     would_start=got["would_start"],
                     error=got["error"],
                     log=got["log"],
+                    made_up=made_up is not None,
                 )
             )
     finally:

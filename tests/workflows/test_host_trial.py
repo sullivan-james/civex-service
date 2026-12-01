@@ -158,3 +158,24 @@ def test_a_step_whose_runner_raised_says_what_it_printed(ctx) -> None:
     log = got[0].log or ""
     assert "[go] Traceback (most recent call last):" in log
     assert log.index("KeyError: 'x'") < log.index("the commands exited with 1")
+
+
+def test_a_made_up_record_is_made_tried_and_not_kept(ctx) -> None:
+    import uuid
+
+    _setup(ctx)
+    made = {
+        "id": str(uuid.uuid4()),
+        "collection": "c",
+        "schema_name": "doc",
+        "data": {"title": "made up"},
+    }
+    (row,) = host.try_for_host(_project(ctx, Runner()), _WF, [], made_up=made)
+    assert row.made_up and row.ok and row.record_id == made["id"]
+    assert [c["action"] for c in row.changes] == ["updated"]
+    assert row.changes[0]["fields"][0]["before"] == "made up"
+    import pytest
+    from civex.domain.exceptions import NotFoundError
+
+    with pytest.raises(NotFoundError):
+        ctx.record_svc.get(made["id"])
