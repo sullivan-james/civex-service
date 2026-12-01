@@ -314,8 +314,10 @@ def match_triggers(
     per record; stops after `max_entries` entries (`more` says so; call again
     from `through`). Only enabled workflows that run in `place`. Entries made
     by an actor in `ignore_actors` (the host's own bot) are skipped, so a run's
-    writes don't start itself again."""
+    writes don't start itself again, and the undo of a run does not start that
+    run's workflow."""
     from civex.context import build_context
+    from civex.services.audit_service import undo_ref
 
     ignored = set(ignore_actors)
     wfs = [d.workflow for d in definitions if d.workflow.runs_on == place]
@@ -339,7 +341,21 @@ def match_triggers(
                 last = seq
                 seen += 1
                 if e.entity_type == "record" and e.actor not in ignored:
-                    _match_entry(e, names, field_names, wfs, matches)
+                    # The undo of a run does not start that run's workflow again.
+                    undone = (
+                        e.batch.ref
+                        if e.batch is not None and e.batch.kind == "undo"
+                        else None
+                    )
+                    _match_entry(
+                        e,
+                        names,
+                        field_names,
+                        [w for w in wfs if undo_ref(w.name) != undone]
+                        if undone
+                        else wfs,
+                        matches,
+                    )
             if not page.entries and page.through and page.through > last:
                 last = page.through  # a hidden stretch was looked past
             if not page.more:

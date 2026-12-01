@@ -63,8 +63,16 @@ DELETED_AGAIN = "Deleted again by another change."
 # Bulk operations whose changes can be undone together (`revert_batch`), and
 # the kind of batch the undo of each is.
 REVERTIBLE_BATCHES = ("edit", "delete", "restore", "workflow", "undo")
+
+
 # A workflow run and an undo hold any mix of creates, edits and deletes, so
 # their undo is a batch of its own kind.
+def undo_ref(workflow: str) -> str:
+    """The ref of the batch that undoes a run of `workflow`: a host scanning
+    the change feed does not start that workflow on the undo's changes."""
+    return f"workflow:{workflow}"[:100]
+
+
 _UNDO_KIND = {"edit": "edit", "delete": "restore", "restore": "delete"}
 _BATCH_PAGE = 500
 # What a run's page shows of what it changed: this many records named, the
@@ -924,6 +932,7 @@ class AuditService:
         batch_id: uuid.UUID | str,
         force: bool = False,
         dry_run: bool = True,
+        undoes: dict[str, Any] | None = None,
     ) -> Generator[BatchRevertDTO, None, None]:
         """`revert_batch` a chunk of `_BATCH_PAGE` changes at a time: after each
         chunk it yields what has been done so far (the same, growing, result),
@@ -956,6 +965,9 @@ class AuditService:
             )
         result = BatchRevertDTO(batch_id=batch.id)
         label = f"Undo {batch.label}" if batch.label else f"Undo a bulk {batch.kind}"
+        if undoes is None and batch.kind == "workflow" and batch.label:
+            # A run's batch is labelled with its workflow and refers to the run.
+            undoes = {"job_id": batch.ref, "workflow": batch.label}
         yield from self._revert_entries(
             self._audit.batch_entries(batch.id),
             _UNDO_KIND.get(batch.kind, "undo"),
@@ -964,6 +976,7 @@ class AuditService:
             force,
             dry_run,
             skip_deleted_again=True,
+            undoes=undoes,
         )
 
     def revert_run_chunks(
@@ -972,6 +985,7 @@ class AuditService:
         label: str,
         force: bool = False,
         dry_run: bool = True,
+        undoes: dict[str, Any] | None = None,
     ) -> Generator[BatchRevertDTO, None, None]:
         """Undo every change a run wrote, where a host made it as many civex
         runs (one batch each): all their changes, newest first, through the one
@@ -986,7 +1000,14 @@ class AuditService:
             entries += self._audit.batch_entries(b.id)
         result = BatchRevertDTO(batch_id=batches[-1].id)
         yield from self._revert_entries(
-            entries, "undo", label, result, force, dry_run, skip_deleted_again=True
+            entries,
+            "undo",
+            label,
+            result,
+            force,
+            dry_run,
+            skip_deleted_again=True,
+            undoes=undoes,
         )
 
     def revert_after(
@@ -1063,6 +1084,7 @@ class AuditService:
         force: bool,
         dry_run: bool,
         skip_deleted_again: bool,
+        undoes: dict[str, Any] | None = None,
     ) -> Generator[BatchRevertDTO, None, None]:
         """The engine under `revert_batch_chunks` and `revert_after_chunks`:
         undo these changes (newest first, columns only) as one event of kind
@@ -1121,7 +1143,12 @@ class AuditService:
             undelete = [i for i in undelete if i not in elsewhere]
         coming = set(undelete)
 
-        with self.batch(undo_kind, label):
+        # Undoing a workflow run ({job_id, workflow}): that workflow is not
+        # started again by the undo, here (the cause on the updates) or where a
+        # host reads the change feed (the batch's ref, `undo_ref`).
+        cause = {**undoes, "undo": True} if undoes else None
+        ref = undo_ref(undoes["workflow"]) if undoes else None
+        with self.batch(undo_kind, label, ref):
             if undelete or delete:
                 # Restore what was deleted, delete what was restored: the
                 # inverse set, through the one core. What is already as wanted
@@ -1144,7 +1171,9 @@ class AuditService:
             def save_queued() -> None:
                 if not queued:
                     return
-                done = self._records.apply_changes(RecordChangesDTO(update=queued))
+                done = self._records.apply_changes(
+                    RecordChangesDTO(update=queued, cause=cause)
+                )
                 result.applied += done.updated
                 result.fields += sum(len(v) for v in queued.values())
                 left_by(done)

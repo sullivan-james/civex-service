@@ -1294,6 +1294,10 @@ class RecordChangesDTO:
     restore: list[uuid.UUID] = field(default_factory=list)
     # record -> field name -> new value (None clears the field)
     update: dict[uuid.UUID, dict[str, Any]] = field(default_factory=dict)
+    # Undoing a workflow run: {job_id, workflow, undo: True}. The runs the
+    # updates start say it started them, and the undone workflow is not
+    # started again by its own undo.
+    cause: dict[str, Any] | None = None
 
 
 @dataclass

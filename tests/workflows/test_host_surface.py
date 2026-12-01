@@ -161,3 +161,36 @@ def test_an_edit_to_a_named_field_matches_record_updated(
     assert [(m.workflow, m.event, m.record_ids) for m in scan.matches] == [
         ("t", "record_updated", [str(rec.id)])
     ]
+
+
+def test_undoing_a_run_does_not_start_its_workflow_again(
+    ctx, make_schema, make_collection
+) -> None:
+    """A run's undo puts back the fields the run set: that change starts other
+    workflows watching those fields, but not the one whose run it undoes."""
+    make_schema("note", fields=[("title", "string")])
+    make_collection("n")
+    proj = Project(
+        config=load_config_at(ctx.config.project_root),
+        config_store=FileConfigStore(ctx.config.project_root),
+        actor="bot",
+        permissions=Permissions.of(p.READ, p.WRITE_RECORDS),
+    )
+    wf = (
+        "name: {}\nruns_on: server\ntriggers:\n  record_updated: {{schema: note, "
+        "fields: [title]}}\nsteps:\n  - id: s\n    run: {{command: ls, image: img:1}}\n"
+    )
+    defs, _ = list_definitions({"t": wf.format("t"), "other": wf.format("other")})
+    rec = ctx.record_svc.add("n", "note", {"title": "a"})
+    run = "00000000-0000-0000-0000-000000000001"
+    with ctx.history_svc.batch("workflow", "t", run):
+        ctx.record_svc.update(str(rec.id), {"title": "b"})
+    ctx.commit()
+    start = feed_head(proj)
+    for _ in ctx.history_svc.revert_run_chunks(
+        [run], "Undo t run", dry_run=False, undoes={"job_id": run, "workflow": "t"}
+    ):
+        ctx.commit()
+    assert ctx.record_svc.get(str(rec.id)).data["title"] == "a"
+    scan = match_triggers(proj, defs, after=start)
+    assert [m.workflow for m in scan.matches] == ["other"]

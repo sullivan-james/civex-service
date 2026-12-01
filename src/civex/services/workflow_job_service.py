@@ -205,7 +205,8 @@ class WorkflowJobService:
 
         `changes` maps each changed field to its (before, after), and `cause`
         names the run whose own save this is ({job_id, workflow}), when there is
-        one. Both are kept on the job (`trigger_detail`) so a run can say exactly
+        one, or the run an undo undoes ({job_id, workflow, undo: True}): that
+        workflow is not started again by its own undo. Both are kept on the job (`trigger_detail`) so a run can say exactly
         what started it, and a chain of runs can be followed back to its start.
 
         depth tracks how many workflow-triggered-by-workflow hops deep this call is.
@@ -225,7 +226,10 @@ class WorkflowJobService:
             )
             return []
         jobs: list[WorkflowJobDTO] = []
+        undone = (cause or {}).get("workflow") if (cause or {}).get("undo") else None
         for wf in self.triggered_by(record.schema_name, event, changed_fields):
+            if wf.name == undone:
+                continue  # undoing a run does not start its workflow again
             trigger_def = getattr(wf.triggers, event)
             watched = trigger_def.fields or []
             detail = {
