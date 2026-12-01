@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ThemeProvider } from '../../hooks/useTheme'
-import { SampleBar, SampleProvider } from './Sample'
+import { SampleBar, SampleProvider, useSample } from './Sample'
 
 const tryIt = vi.hoisted(() => vi.fn())
 const download = vi.hoisted(() => vi.fn())
@@ -59,6 +59,11 @@ const ran = answer({
   log: null,
 })
 
+function Peek() {
+  const { last } = useSample()
+  return <output aria-label="last test">{last ? 'kept' : 'none'}</output>
+}
+
 function show() {
   window.matchMedia ??= ((q: string) => ({
     matches: false,
@@ -72,6 +77,7 @@ function show() {
         <MemoryRouter>
           <SampleProvider stem="w" schema="sel" kind="Selection" asks={[]}>
             <SampleBar base="/w" content="v1" scripts={{}} stepIds={['a']} />
+            <Peek />
           </SampleProvider>
         </MemoryRouter>
       </ThemeProvider>
@@ -107,6 +113,7 @@ describe('a test whose record has a file only on the server', () => {
     ).toBeInTheDocument()
     expect(download).not.toHaveBeenCalled()
     expect(tryIt).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('last test')).toHaveTextContent('none')
 
     await user.click(screen.getByRole('button', { name: 'Download' }))
 

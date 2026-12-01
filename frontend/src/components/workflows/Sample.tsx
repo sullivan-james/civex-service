@@ -452,7 +452,9 @@ export function SampleProvider({
           const at = Date.now()
           setAt(at)
           const result = one?.result
-          if (result) {
+          // A test that stopped for files only on the server didn't run: it
+          // leaves the last real result as it was.
+          if (result && !result.files_not_here?.length) {
             setSteps((prev) => ({
               ...prev,
               ...Object.fromEntries(
