@@ -1,5 +1,5 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react'
-import { NavLink } from 'react-router'
+import { Link, NavLink, type To } from 'react-router'
 
 export interface TabDef<T extends string> {
   id: T
@@ -32,7 +32,9 @@ const vertical = (selected: boolean) =>
  * tabs of a page, vertical list for a section list (Settings). Two modes:
  *
  * - state tabs (`role="tab"`, arrow keys): give `value` + `onChange`, usually
- *   from `useTabParam`, and render the panel with `<TabPanel>`;
+ *   from `useTabParam`, and render the panel with `<TabPanel>`; with
+ *   `hrefFor` (useTabParam's third value) each tab is also a link, so it can
+ *   open in a new browser tab;
  * - route tabs: give each tab a `to`; they render as links and the router
  *   decides which is current.
  *
@@ -43,14 +45,16 @@ export function TabNav<T extends string>({
   value,
   onChange,
   orientation = 'horizontal',
+  hrefFor,
 }: {
   label: string
   tabs: TabDef<T>[]
   value?: T
   onChange?: (id: T) => void
   orientation?: Orientation
+  hrefFor?: (id: T) => To
 }) {
-  const buttons = useRef<Partial<Record<T, HTMLButtonElement | null>>>({})
+  const buttons = useRef<Partial<Record<T, HTMLElement | null>>>({})
   const isVertical = orientation === 'vertical'
   const style = isVertical ? vertical : horizontal
   const listClass = isVertical
@@ -99,21 +103,42 @@ export function TabNav<T extends string>({
     >
       {tabs.map((tab, i) => {
         const selected = tab.id === value
+        const props = {
+          ref: (el: HTMLElement | null) => {
+            buttons.current[tab.id] = el
+          },
+          role: 'tab',
+          id: `tab-${tab.id}`,
+          'aria-selected': selected,
+          'aria-controls': `panel-${tab.id}`,
+          tabIndex: selected ? 0 : -1,
+          onKeyDown: (e: KeyboardEvent) => onKeyDown(e, i),
+          className: `${itemBase} ${style(selected)}`,
+        }
+        if (hrefFor)
+          return (
+            <Link
+              key={tab.id}
+              {...props}
+              to={hrefFor(tab.id)}
+              onClick={(e) => {
+                // A plain click switches as a button would; the link is for
+                // new-tab clicks (middle, Ctrl/Cmd, the context menu).
+                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey)
+                  return
+                e.preventDefault()
+                onChange?.(tab.id)
+              }}
+            >
+              {tab.label}
+            </Link>
+          )
         return (
           <button
             key={tab.id}
-            ref={(el) => {
-              buttons.current[tab.id] = el
-            }}
+            {...props}
             type="button"
-            role="tab"
-            id={`tab-${tab.id}`}
-            aria-selected={selected}
-            aria-controls={`panel-${tab.id}`}
-            tabIndex={selected ? 0 : -1}
             onClick={() => onChange?.(tab.id)}
-            onKeyDown={(e) => onKeyDown(e, i)}
-            className={`${itemBase} ${style(selected)}`}
           >
             {tab.label}
           </button>

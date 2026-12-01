@@ -48,6 +48,7 @@ export function Tooltip({
 
   return (
     <span
+      data-tooltip
       className="relative inline-flex"
       onMouseEnter={() => setShown(true)}
       onMouseLeave={() => setShown(false)}

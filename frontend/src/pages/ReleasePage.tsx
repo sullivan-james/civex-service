@@ -77,7 +77,7 @@ const TABS = [
 export default function ReleasePage() {
   const { name = '' } = useParams()
   const { data: release, isLoading, error } = useRelease(name)
-  const [tab, setTab] = useTabParam(TABS, 'overview')
+  const [tab, setTab, tabHref] = useTabParam(TABS, 'overview')
   const { can, why } = usePermissions()
   const [editing, setEditing] = useState(false)
   const [withdrawing, setWithdrawing] = useState(false)
@@ -142,7 +142,13 @@ export default function ReleasePage() {
           : undefined
       }
       tabs={
-        <TabNav label="Release" value={tab} onChange={setTab} tabs={TABS} />
+        <TabNav
+          label="Release"
+          value={tab}
+          onChange={setTab}
+          hrefFor={tabHref}
+          tabs={TABS}
+        />
       }
     >
       {release && (

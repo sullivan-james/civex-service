@@ -62,7 +62,7 @@ export default function VolumePage() {
   const actions = useVolumeActions(() => navigate(STORAGE))
   const [moving, setMoving] = useState<TransferPreset | null>(null)
   const [cleaning, setCleaning] = useState(false)
-  const [tab, setTab] = useTabParam(VOLUME_TABS, 'contents')
+  const [tab, setTab, tabHref] = useTabParam(VOLUME_TABS, 'contents')
 
   const vol = volumes?.find((v) => v.name === name)
 
@@ -252,6 +252,7 @@ export default function VolumePage() {
             tabs={tabs}
             value={shownTab}
             onChange={setTab}
+            hrefFor={tabHref}
           />
         ) : undefined
       }

@@ -288,6 +288,9 @@ offers it.
 
 ### App and tools
 
+- **Links open in a new tab.** Navigation (sidebar, tabs, breadcrumbs, menus,
+  lists) is made of real links, so right-click, middle-click and Ctrl-click
+  work.
 - **One progress bar per action.** Restoring, deleting, moving and changing many
   records shows one bar that fills once, with a mark at each checkpoint, and
   never goes back. For hosts: `overall` and `stages` on

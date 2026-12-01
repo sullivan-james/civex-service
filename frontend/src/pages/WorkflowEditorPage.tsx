@@ -291,7 +291,10 @@ export default function WorkflowEditorPage({
   isNew = false,
   shell,
 }: WorkflowEditorPageProps) {
-  const [tab, setTab] = useTabParam<(typeof TABS)[number]['id']>(TABS, 'steps')
+  const [tab, setTab, tabHref] = useTabParam<(typeof TABS)[number]['id']>(
+    TABS,
+    'steps',
+  )
   const { stem: routeStem } = useParams<{ stem: string }>()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -581,6 +584,7 @@ export default function WorkflowEditorPage({
                 tabs={TABS.filter((t) => t.id !== 'settings' || shell.settings)}
                 value={tab}
                 onChange={setTab}
+                hrefFor={tabHref}
               />
             ) : undefined
           }

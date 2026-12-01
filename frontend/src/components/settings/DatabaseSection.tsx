@@ -16,7 +16,7 @@ const DB_TABS = [
 export default function DatabaseSection() {
   const { data: status, isLoading, error } = useDbStatus()
   const { data: moves } = useDbMoves()
-  const [tab, setTab] = useTabParam(DB_TABS, 'current')
+  const [tab, setTab, tabHref] = useTabParam(DB_TABS, 'current')
   const hasHistory = !!moves && moves.length > 0
   const shownTab = tab === 'history' && !hasHistory ? 'current' : tab
 
@@ -43,6 +43,7 @@ export default function DatabaseSection() {
         label="Database"
         value={shownTab}
         onChange={setTab}
+        hrefFor={tabHref}
         tabs={[
           { id: 'current' as const, label: 'Current' },
           ...(hasHistory

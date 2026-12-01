@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import { ListButton } from '../ui'
+import type { To } from 'react-router'
+import { ListLink } from '../ui'
 import type { Schema } from '../../api/schemas'
 import { displayLabel } from '../../utils/naming'
 
@@ -19,15 +20,16 @@ export interface RailLevel {
 export function HierarchyRail({
   levels,
   current,
-  onPick,
+  hrefFor,
   allKinds,
   footer,
 }: {
   levels: RailLevel[]
   current: string | null
-  onPick: (schema: Schema) => void
+  /** Where picking a level goes: a link, so it can open in a new tab. */
+  hrefFor: (schema: Schema) => To
   /** The first choice, "All kinds": every kind at once (in scope). */
-  allKinds?: { active: boolean; onPick: () => void }
+  allKinds?: { active: boolean; to: To }
   /** Under the levels: the way to a new schema, kept apart from New. */
   footer?: ReactNode
 }) {
@@ -40,8 +42,8 @@ export function HierarchyRail({
         Hierarchy
       </h2>
       {allKinds && (
-        <ListButton
-          onClick={allKinds.onPick}
+        <ListLink
+          to={allKinds.to}
           active={allKinds.active}
           aria-current={allKinds.active ? 'true' : undefined}
           className={`whitespace-nowrap rounded-md ${
@@ -49,14 +51,14 @@ export function HierarchyRail({
           }`}
         >
           All kinds
-        </ListButton>
+        </ListLink>
       )}
       {levels.map(({ schema, depth, count }) => {
         const active = !allKinds?.active && schema.name === current
         return (
-          <ListButton
+          <ListLink
             key={schema.id}
-            onClick={() => onPick(schema)}
+            to={hrefFor(schema)}
             active={active}
             aria-current={active ? 'true' : undefined}
             style={{ paddingLeft: `${0.75 + depth}rem` }}
@@ -76,7 +78,7 @@ export function HierarchyRail({
                 {count.toLocaleString()}
               </span>
             )}
-          </ListButton>
+          </ListLink>
         )
       })}
       {footer}

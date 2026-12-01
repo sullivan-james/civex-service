@@ -13,7 +13,7 @@ const TABS = [
  * folders they have made. The list is held in the address like every other, so a
  * link from a record or a schema lands on the right view. */
 export default function ExportsPage() {
-  const [tab, setTab] = useTabParam(TABS, 'saved')
+  const [tab, setTab, tabHref] = useTabParam(TABS, 'saved')
   const { data: schemas = [] } = useSchemas()
 
   return (
@@ -21,7 +21,13 @@ export default function ExportsPage() {
       title="Exports"
       info="Set up which files and tables to take and how to lay out the folder, then run one on a collection. An export starts from a kind of record: it takes that kind and everything inside it."
       tabs={
-        <TabNav label="Exports" value={tab} onChange={setTab} tabs={TABS} />
+        <TabNav
+          label="Exports"
+          value={tab}
+          onChange={setTab}
+          hrefFor={tabHref}
+          tabs={TABS}
+        />
       }
     >
       <TabPanel id="saved" value={tab}>

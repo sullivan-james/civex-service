@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router'
 import type { Workflow } from '../../api/workflows'
 import { useListParams } from '../../hooks/useListParams'
 import { useLibrary, useRemoteStatus } from '../../hooks/useRemote'
@@ -55,7 +54,6 @@ interface WorkflowsPanelProps {
  * with the library, and each a page of its own. Sharing is a row's actions,
  * not a separate place. */
 export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
-  const navigate = useNavigate()
   const { data: local, isLoading, error } = useWorkflows()
   const { data: status } = useRemoteStatus()
   const inLibrary = workflowsInLibrary(useFeatures())
@@ -137,7 +135,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
     if (row.shared) {
       items.push({
         label: 'Versions…',
-        onClick: () => navigate(`${workflowHref(row.stem)}?tab=sharing`),
+        to: `${workflowHref(row.stem)}?tab=sharing`,
       })
     }
     if (row.local) {

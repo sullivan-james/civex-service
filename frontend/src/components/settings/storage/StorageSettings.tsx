@@ -43,28 +43,38 @@ function DriveStorage() {
   const tab = TABS.find((t) => t.id === wanted)?.id ?? 'volumes'
   const volumeFilter = params.get('volume')
 
+  function withTab(prev: URLSearchParams, id: TabId) {
+    const next = new URLSearchParams(prev)
+    if (id === 'volumes') next.delete('tab')
+    else next.set('tab', id)
+    if (id !== 'collections') {
+      next.delete('volume')
+      next.delete('focus')
+    }
+    return next
+  }
+
   function go(id: TabId) {
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev)
-        if (id === 'volumes') next.delete('tab')
-        else next.set('tab', id)
-        if (id !== 'collections') {
-          next.delete('volume')
-          next.delete('focus')
-        }
-        return next
-      },
-      { replace: true },
-    )
+    setParams((prev) => withTab(prev, id), { replace: true })
+  }
+
+  function tabHref(id: TabId) {
+    const search = withTab(params, id).toString()
+    return { search: search ? `?${search}` : '' }
   }
 
   return (
     <div className="space-y-5">
       <Slot name="storage.summary" />
-      <StorageAttention onGo={go} />
+      <StorageAttention hrefFor={tabHref} />
 
-      <TabNav label="Storage" tabs={TABS} value={tab} onChange={go} />
+      <TabNav
+        label="Storage"
+        tabs={TABS}
+        value={tab}
+        onChange={go}
+        hrefFor={tabHref}
+      />
 
       <TabPanel id="volumes" value={tab}>
         <VolumesTab />

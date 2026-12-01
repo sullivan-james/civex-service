@@ -26,7 +26,7 @@ export default function LegalPage() {
     { id: 'license', label: 'License' },
     ...(policies.data ?? []).map((p) => ({ id: p.stem, label: p.title })),
   ]
-  const [tab, setTab] = useTabParam(docs, 'license')
+  const [tab, setTab, tabHref] = useTabParam(docs, 'license')
 
   return (
     <Page title="Licenses & Policies">
@@ -34,7 +34,13 @@ export default function LegalPage() {
         <Skeleton className="h-64 w-full" />
       ) : (
         <>
-          <TabNav label="Documents" tabs={docs} value={tab} onChange={setTab} />
+          <TabNav
+            label="Documents"
+            tabs={docs}
+            value={tab}
+            onChange={setTab}
+            hrefFor={tabHref}
+          />
           <TabPanel id="license" value={tab}>
             {license.error || !license.data ? (
               <ErrorState

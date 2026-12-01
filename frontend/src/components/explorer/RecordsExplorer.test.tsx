@@ -475,7 +475,7 @@ describe('RecordsExplorer', () => {
     expect(within(rail).getByText('Recording')).toBeInTheDocument()
     expect(within(rail).getByText('Selection')).toBeInTheDocument()
     expect(
-      within(rail).getByRole('button', { name: /Encounter/ }),
+      within(rail).getByRole('link', { name: /Encounter/ }),
     ).toHaveAttribute('aria-current', 'true')
   })
 
@@ -520,7 +520,7 @@ describe('RecordsExplorer', () => {
     await screen.findByText('a.txt')
 
     const rail = screen.getByRole('navigation', { name: 'Data hierarchy' })
-    await user.click(within(rail).getByRole('button', { name: /Encounter/ }))
+    await user.click(within(rail).getByRole('link', { name: /Encounter/ }))
 
     await waitFor(() => expect(search().get('schema')).toBe('encounter'))
     expect(search().get('within')).toBeNull()
@@ -669,7 +669,7 @@ describe('RecordsExplorer', () => {
       screen.getByRole('columnheader', { name: /Last edited/ }),
     ).toBeInTheDocument()
     // The kind list offers All kinds, and it is the one picked.
-    expect(screen.getByRole('button', { name: 'All kinds' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'All kinds' })).toHaveAttribute(
       'aria-current',
       'true',
     )
@@ -681,7 +681,7 @@ describe('RecordsExplorer', () => {
     expect(screen.getByRole('button', { name: 'Run workflow' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Move to…' })).toBeEnabled()
     // Picking a kind lists that kind as before.
-    await user.click(screen.getByRole('button', { name: /^Recording/ }))
+    await user.click(screen.getByRole('link', { name: /^Recording/ }))
     await waitFor(() => expect(search().get('schema')).toBe('recording'))
   })
 
@@ -921,7 +921,7 @@ describe('RecordsExplorer', () => {
     expect(lastRecordCall().params.get('schema')).toBe('recording')
     const rail = screen.getByRole('navigation', { name: 'Data hierarchy' })
     expect(
-      within(rail).getByRole('button', { name: /Encounter/ }),
+      within(rail).getByRole('link', { name: /Encounter/ }),
     ).toHaveAttribute('aria-current', 'true')
     expect(within(rail).getByText('Selection')).toBeInTheDocument()
   })
@@ -983,7 +983,7 @@ describe('RecordsExplorer', () => {
     await screen.findByText('b.txt') // the mock's filtered answer
 
     const rail = screen.getByRole('navigation', { name: 'Data hierarchy' })
-    await user.click(within(rail).getByRole('button', { name: /Recording/ }))
+    await user.click(within(rail).getByRole('link', { name: /Recording/ }))
     await waitFor(() =>
       expect(lastRecordCall().params.get('schema')).toBe('recording'),
     )
@@ -1029,12 +1029,12 @@ describe('RecordsExplorer', () => {
       name: 'Data hierarchy',
     })
     await user.click(
-      await within(rail).findByRole('button', { name: /Selection/ }),
+      await within(rail).findByRole('link', { name: /Selection/ }),
     )
     await waitFor(() => expect(search().get('schema')).toBe('selection'))
     expect(search().get('within')).toBe('r1')
 
-    await user.click(within(rail).getByRole('button', { name: /Encounter/ }))
+    await user.click(within(rail).getByRole('link', { name: /Encounter/ }))
     await waitFor(() => expect(search().get('schema')).toBe('encounter'))
     expect(search().get('within')).toBeNull()
   })

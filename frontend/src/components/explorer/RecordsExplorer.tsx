@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router'
+import { useLocation, useSearchParams } from 'react-router'
 import { hostRelease } from '../../utils/host'
 import {
   useDeleteManyRecords,
@@ -548,7 +548,6 @@ export function RecordsExplorer({
   // counts, so a schema with no records yet has none, and without these there
   // would be no way to create the first of its kind. A collection holds
   // records of every schema.
-  const navigate = useNavigate()
   // What this person may do here: the controls stay, off, saying why.
   const { can, why } = usePermissions()
   const hasFeature = useHasFeature()
@@ -581,25 +580,19 @@ export function RecordsExplorer({
               {
                 label: `New ${listedLabel.toLowerCase()}`,
                 icon: Plus,
-                onClick: () => navigate(newRecordHref),
+                to: newRecordHref,
               },
             ]
           : []),
         ...childStarters.map((s) => ({
           label: `New ${displayLabel(s.name, s.label).toLowerCase()}`,
           icon: Plus,
-          onClick: () =>
-            navigate(
-              `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name, parent: x.rootId! })}`,
-            ),
+          to: `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name, parent: x.rootId! })}`,
         })),
         ...otherStarters.map((s) => ({
           label: `New ${displayLabel(s.name, s.label).toLowerCase()}`,
           icon: Plus,
-          onClick: () =>
-            navigate(
-              `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name })}`,
-            ),
+          to: `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name })}`,
         })),
         // Inside a record there is no spreadsheet to put in: an import is of
         // records at the top of a collection.
@@ -609,14 +602,11 @@ export function RecordsExplorer({
               {
                 label: 'Import spreadsheet',
                 icon: Upload,
-                onClick: () =>
-                  navigate(
-                    `/collections/${dataset}/import${
-                      listed
-                        ? `?${new URLSearchParams({ schema: listed.name })}`
-                        : ''
-                    }`,
-                  ),
+                to: `/collections/${dataset}/import${
+                  listed
+                    ? `?${new URLSearchParams({ schema: listed.name })}`
+                    : ''
+                }`,
               },
             ]),
       ]

@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import { useDocumentTitle } from '../../hooks/useDocumentTitle'
 import { pageTitleParts } from '../../utils/documentTitle'
 import { IconButton } from './IconButton'
-import { Menu } from './Menu'
+import { Menu, type MenuItem } from './Menu'
 import { InfoTip } from './Tooltip'
 import { ChevronRight, MoreVertical } from './icons'
 
@@ -69,12 +69,7 @@ export function Breadcrumb({ trail }: { trail: BreadcrumbItem[] }) {
   )
 }
 
-export interface PageMenuAction {
-  label: string
-  onClick: () => void
-  variant?: 'default' | 'danger'
-  disabled?: boolean
-}
+export type PageMenuAction = MenuItem
 
 /** Overflow menu for a page's secondary actions. */
 function PageActionsMenu({ actions }: { actions: PageMenuAction[] }) {

@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router'
 import type { VolumeStats } from '../../../api/store'
 import {
   useAllCollectionStorage,
@@ -42,7 +41,6 @@ export function VolumesTab() {
   const { data: placements = [] } = usePlacements()
   const { data: spreads = [] } = useAllCollectionStorage()
   const actions = useVolumeActions()
-  const navigate = useNavigate()
   const [adding, setAdding] = useState(false)
 
   if (isLoading)
@@ -91,10 +89,7 @@ export function VolumesTab() {
         ? [
             {
               label: 'Move files off this drive…',
-              onClick: () =>
-                navigate(
-                  `/settings/storage?tab=tasks&from=${encodeURIComponent(vol.name)}`,
-                ),
+              to: `/settings/storage?tab=tasks&from=${encodeURIComponent(vol.name)}`,
             },
           ]
         : []),

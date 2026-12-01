@@ -6,7 +6,6 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, stepProblems } from '../../api/client'
 import { recordsApi } from '../../api/records'
@@ -627,7 +626,6 @@ export function SampleBar({
 }) {
   const s = useSample()
   const { data } = useRecord(s.id)
-  const navigate = useNavigate()
   const [making, setMaking] = useState(false)
   if (!s.schema) return null
   const name = s.madeUp
@@ -647,7 +645,7 @@ export function SampleBar({
     ...s.recent
       .filter((r) => r.id !== s.id)
       .map((r) => ({ label: r.name, onClick: () => s.set(r.id, r.name) })),
-    { label: 'Choose…', onClick: () => navigate(`${base}/sample`) },
+    { label: 'Choose…', to: `${base}/sample` },
     {
       label: s.madeUp ? 'Change the made-up one…' : 'Make one up…',
       onClick: () => setMaking(true),
