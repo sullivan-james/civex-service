@@ -1,3 +1,4 @@
+import { useLeaveGuard } from '../hooks/useLeaveGuard'
 import {
   useCallback,
   useEffect,
@@ -343,6 +344,11 @@ export default function WorkflowEditorPage({
   )
   // What is saved, to tell whether anything has changed since.
   const [savedKey, setSavedKey] = useState<string | null>(null)
+  // Leaving asks first while something is unsaved (a made-up record is not).
+  const leaveQuestion = useLeaveGuard(
+    content !== null && runKey(content, scripts) !== savedKey,
+    isNew ? '/workflows/new' : `/workflows/${encodeURIComponent(initialStem)}`,
+  )
   if (!isNew && detail && content === null) {
     setContent(detail.content)
     setSavedKey(runKey(detail.content, {}))
@@ -755,6 +761,7 @@ export default function WorkflowEditorPage({
           )}
         </Page>
       </WorkflowFilesProvider>
+      {leaveQuestion}
     </SampleProvider>
   )
 }

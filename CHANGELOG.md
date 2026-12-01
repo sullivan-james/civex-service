@@ -8,6 +8,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Unsaved workflow changes are not lost by a click.** Leaving the
+  workflow editor with unsaved changes asks first ("Leave without saving?"),
+  as does closing or reloading the tab; its own tabs and parts never ask.
 - **What a workflow changes, in plain words.** A code step shows "Changes"
   among what it gives, and Apply says which steps it saves changes from. The
   Test pane and a run's page say what is changed ("Creates 14 Selection
