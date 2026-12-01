@@ -7,6 +7,55 @@ const base = () => apiUrl('')
  * data as `detail` rather than a plain string. `.detail` carries that raw
  * value so callers who know its shape can use it directly; `.message`
  * stays a human-readable fallback for callers that just display text. */
+/** What an error answer says, as a sentence, whatever shape its `detail` has:
+ * text, `[{step, message}]` (a workflow's problems, per step), or
+ * `[{loc, msg}]` (a request that did not fit). Never a bare status code. */
+export function detailText(detail: unknown, status?: number): string {
+  if (typeof detail === 'string' && detail.trim()) return detail
+  if (Array.isArray(detail)) {
+    const lines = detail
+      .map((d) => {
+        if (typeof d === 'string') return d
+        if (typeof d !== 'object' || d === null) return ''
+        const o = d as Record<string, unknown>
+        if (typeof o.message === 'string') return o.message
+        if (typeof o.msg === 'string') {
+          const where = Array.isArray(o.loc)
+            ? o.loc.filter((x) => x !== 'body' && x !== 'query').join('.')
+            : ''
+          return where ? `${where}: ${o.msg}` : o.msg
+        }
+        return ''
+      })
+      .filter(Boolean)
+    if (lines.length) return lines.join('\n')
+  }
+  if (typeof detail === 'object' && detail !== null) {
+    const o = detail as Record<string, unknown>
+    for (const k of ['message', 'detail', 'error'])
+      if (typeof o[k] === 'string' && o[k]) return o[k] as string
+  }
+  if (status === 401) return 'Sign in to do this.'
+  if (status === 403) return 'You are not allowed to do this.'
+  if (status === 404) return 'It is not there any more.'
+  if (status && status >= 500)
+    return 'The server could not do this. Try again in a moment.'
+  return 'The server refused this, without saying why.'
+}
+
+/** The problems an error answer pins on steps: `{step id: message}`. */
+export function stepProblems(detail: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!Array.isArray(detail)) return out
+  for (const d of detail) {
+    if (typeof d !== 'object' || d === null) continue
+    const { step, message } = d as { step?: unknown; message?: unknown }
+    if (typeof step === 'string' && step && typeof message === 'string')
+      out[step] = out[step] ? `${out[step]}\n${message}` : message
+  }
+  return out
+}
+
 export class ApiError extends Error {
   status: number
   detail: unknown
@@ -19,7 +68,7 @@ export class ApiError extends Error {
     status: number,
     body: Record<string, unknown> = {},
   ) {
-    super(typeof detail === 'string' ? detail : `HTTP ${status}`)
+    super(detailText(detail, status))
     this.name = 'ApiError'
     this.status = status
     this.detail = detail

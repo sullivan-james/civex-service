@@ -573,9 +573,7 @@ export const recordsApi = {
             new UploadConnectionError(`Couldn't reach civex (${xhr.status})`),
           )
         } else {
-          reject(
-            new ApiError(body.detail ?? `HTTP ${xhr.status}`, xhr.status, body),
-          )
+          reject(new ApiError(body.detail, xhr.status, body))
         }
       }
       xhr.onerror = () =>

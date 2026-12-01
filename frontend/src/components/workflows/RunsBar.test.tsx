@@ -1,0 +1,122 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { RunRow } from '../../api/workflows'
+import {
+  RunsBar,
+  noteRunsStarted,
+  runProgressText,
+  runStateText,
+} from './RunsBar'
+
+const list = vi.hoisted(() => vi.fn())
+const cancel = vi.hoisted(() => vi.fn())
+vi.mock('../../api/workflows', async (original) => ({
+  ...(await original<typeof import('../../api/workflows')>()),
+  runsApi: { list, cancel },
+}))
+
+const run = (over: Partial<RunRow>): RunRow =>
+  ({
+    id: 'r1',
+    workflow: 'Classify whistles',
+    status: 'running',
+    trigger: 'manual',
+    batch_size: 120,
+    created_at: '2026-12-01T10:00:00Z',
+    started_at: null,
+    finished_at: null,
+    duration_seconds: null,
+    error: null,
+    log: null,
+    url: null,
+    ...over,
+  }) as RunRow
+
+function show() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const invalidate = vi.spyOn(qc, 'invalidateQueries')
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <RunsBar />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return { qc, invalidate }
+}
+
+beforeEach(() => {
+  sessionStorage.clear()
+  list.mockReset()
+  cancel.mockReset()
+})
+
+describe('the words for a run', () => {
+  it('names each state and the progress', () => {
+    expect(runStateText(run({ status: 'pending' }))).toBe('Queued')
+    expect(
+      runStateText(run({ status: 'pending', stage: 'waiting_for_runner' })),
+    ).toBe('Waiting for a runner')
+    expect(runStateText(run({ stage: 'preparing' }))).toBe('Preparing')
+    expect(runStateText(run({}))).toBe('Running')
+    expect(runStateText(run({ status: 'cancelled' }))).toBe('Stopped')
+    expect(runProgressText(run({ done: 37, total: 120, failed: 2 }))).toBe(
+      '37 of 120 records · 2 failed',
+    )
+    expect(
+      runProgressText(run({ chunks_done: 1, chunks_total: 5, total: 120 })),
+    ).toBe('chunk 2 of 5')
+  })
+})
+
+describe('the runs bar', () => {
+  it('shows nothing when no run of yours is going', async () => {
+    list.mockResolvedValue([
+      run({ mine: false }),
+      run({ id: 'old', status: 'failed', mine: true }),
+    ])
+    show()
+    await waitFor(() => expect(list).toHaveBeenCalled())
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('picks up a run of yours that is still going, with Stop and a link to it', async () => {
+    list.mockResolvedValue([
+      run({ mine: true, stage: 'preparing', done: 0, total: 120 }),
+    ])
+    cancel.mockResolvedValue(run({ status: 'cancelled' }))
+    show()
+    const link = await screen.findByRole('link', {
+      name: /Classify whistles/,
+    })
+    expect(link).toHaveTextContent(
+      'Classify whistles · Preparing · 0 of 120 records',
+    )
+    expect(link).toHaveAttribute('href', '/runs/r1')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Stop' }))
+    expect(cancel).toHaveBeenCalledWith('r1')
+  })
+
+  it('keeps a failed run it has seen until it is dismissed, and folds many runs into one line', async () => {
+    noteRunsStarted(['a', 'b', 'c', 'd'])
+    list.mockResolvedValue([
+      run({ id: 'a' }),
+      run({ id: 'b', status: 'pending' }),
+      run({ id: 'c', status: 'pending', stage: 'waiting_for_runner' }),
+      run({ id: 'd', status: 'failed' }),
+    ])
+    show()
+    expect(
+      await screen.findByText('1 running · 2 waiting · 1 failed'),
+    ).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Show' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Dismiss Classify whistles' }),
+    )
+    expect(screen.queryByText(/Failed/)).toBeNull()
+  })
+})

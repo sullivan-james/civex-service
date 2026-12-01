@@ -459,14 +459,7 @@ export default function WorkflowEditorPage({
   const base = isNew
     ? '/workflows/new'
     : `/workflows/${encodeURIComponent(initialStem)}`
-  const sub =
-    view === 'start'
-      ? 'Start'
-      : typeof view === 'object'
-        ? `Step ${view.step + 1}`
-        : choosing
-          ? 'Sample'
-          : null
+  const sub = choosing ? 'Sample' : null
   const breadcrumbs = [
     { label: 'Workflows', to: '/workflows' },
     ...(isNew
@@ -474,7 +467,8 @@ export default function WorkflowEditorPage({
       : [{ label: name, ...(sub ? { to: base } : {}) }]),
     ...(sub ? [{ label: sub }] : []),
   ]
-  const pipeline = view === 'pipeline' && !choosing
+  // The pipeline stays on screen while its start or a step is edited beside it.
+  const pipeline = !choosing
   useEffect(() => {
     if (!pipeline || added === null) return
     const t = setTimeout(() => setAdded(null), 2500)
@@ -540,6 +534,16 @@ export default function WorkflowEditorPage({
       schema={draft?.schema ?? ''}
       kind={kind}
       needs={draft?.onUpdated ? draft.watchFields : []}
+      asks={(draft?.steps ?? [])
+        .filter(
+          (x) =>
+            x.plugin.startsWith('civex.files') &&
+            (x.config.source ?? 'run') === 'run',
+        )
+        .map((x) => ({
+          name: x.id,
+          label: typeof x.config.label === 'string' ? x.config.label : x.id,
+        }))}
     >
       <WorkflowFilesProvider workflow={stem || undefined} scripts={scripts}>
         <Page
@@ -594,7 +598,11 @@ export default function WorkflowEditorPage({
                   labelOf={labelOf}
                   canRun={!!draft && toFinish === 0}
                   {...(pipeline && effectiveMode === 'builder'
-                    ? { content: content ?? '', scripts }
+                    ? {
+                        content: content ?? '',
+                        scripts,
+                        stepIds: draft?.steps.map((x) => x.id),
+                      }
                     : {})}
                 />
               )}

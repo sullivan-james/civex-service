@@ -24,7 +24,6 @@ const ConnectPage = lazy(() => import('./pages/ConnectPage'))
 const WorkflowsPage = lazy(() => import('./pages/WorkflowsPage'))
 const WorkflowEditorPage = lazy(() => import('./pages/WorkflowEditorPage'))
 const WorkflowPage = lazy(() => import('./pages/WorkflowPage'))
-const WorkflowRunOnPage = lazy(() => import('./pages/WorkflowRunOnPage'))
 const JobsPage = lazy(() => import('./pages/JobsPage'))
 const HostedRunsPage = lazy(() => import('./pages/HostedRunsPage'))
 const HostedRunDetailPage = lazy(() => import('./pages/HostedRunDetailPage'))
@@ -170,14 +169,6 @@ export default function App() {
               <Route path="sample" element={null} />
               <Route path="steps/:n" element={null} />
             </Route>
-            <Route
-              path="/workflows/:stem/run"
-              element={
-                <Gated feature="workflows">
-                  <WorkflowRunOnPage />
-                </Gated>
-              }
-            />
             <Route path="/workflows/:stem/edit/*" element={<OldEdit />} />
             <Route path="/runs" element={<RunsRoute />} />
             <Route path="/runs/:id" element={<RunsRoute detail />} />

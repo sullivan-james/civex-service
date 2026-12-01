@@ -87,6 +87,24 @@ class HostRun:
     # with some shows as "completed with warnings"; 0: none, or the host does
     # not say.
     warning_count: int = 0
+    # Where a run that has not ended stands, in more detail than `status`: one
+    # of `STAGES` (queued, waiting for a runner, preparing: a runner has it and
+    # is setting up, running). None: the host cannot say.
+    stage: str | None = None
+    # Whether the person asking started this run; None: the host does not say.
+    mine: bool | None = None
+    # How many records it did not get done so far; None: not tracked.
+    failed: int | None = None
+    # For a run made in chunks: how many are done, and how many there are.
+    chunks_done: int | None = None
+    chunks_total: int | None = None
+
+
+STAGE_QUEUED = "queued"
+STAGE_WAITING = "waiting_for_runner"
+STAGE_PREPARING = "preparing"
+STAGE_RUNNING = "running"
+STAGES = (STAGE_QUEUED, STAGE_WAITING, STAGE_PREPARING, STAGE_RUNNING)
 
 
 @dataclass(frozen=True)

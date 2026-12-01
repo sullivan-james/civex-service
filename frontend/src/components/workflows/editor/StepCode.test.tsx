@@ -52,32 +52,12 @@ beforeAll(() => {
 })
 
 describe('a commands step’s code in a file', () => {
-  it('warns when inline code looks like another language and moves it to a file in one click', () => {
-    const { onScripts, onChange } = show({
-      ...base,
-      command: 'import csv\nprint(1)',
-    })
+  it('says to put inline code in a file, with no button to do it', () => {
+    show({ ...base, command: 'import csv\nprint(1)' })
     expect(
-      screen.getByText(
-        'This looks like Python, but it runs as shell commands. Move it to a .py file.',
-      ),
+      screen.getByText('Put this code in a file in the step’s folder.'),
     ).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Move to a file' }))
-    expect(onScripts).toHaveBeenCalledWith({
-      'steps/w/clean.py': 'import csv\nprint(1)',
-    })
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ command: 'python clean.py' }),
-    )
-  })
-
-  it('moves inline shell to a .sh file run with sh', () => {
-    const { onScripts, onChange } = show({ ...base, command: 'echo hi' })
-    fireEvent.click(screen.getByRole('button', { name: 'Move to a file' }))
-    expect(onScripts).toHaveBeenCalledWith({ 'steps/w/clean.sh': 'echo hi' })
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ command: 'sh clean.sh' }),
-    )
+    expect(screen.queryByRole('button', { name: 'Move to a file' })).toBeNull()
   })
 
   it('offers nothing to move for a step with no code yet, and starts in its environment’s language', () => {

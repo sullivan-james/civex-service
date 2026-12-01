@@ -11,30 +11,12 @@ vi.mock('../../../api/workflows', async (original) => ({
   workflowsApi: { sources: vi.fn(() => Promise.resolve(groups)) },
 }))
 
-const group = (
-  step: number,
-  state: 'ran' | 'new',
-  stand = false,
-): SourceGroup => ({
+const group = (step: number, state: 'ran' | 'new'): SourceGroup => ({
   origin: 'step',
   step,
   id: `s${step}`,
   state,
-  entries: stand
-    ? [
-        {
-          ref: `s${step}.x`,
-          name: 'x',
-          kind: 'table',
-          preview: null,
-          sees: '',
-          used_by: 1,
-          available: true,
-          reason: null,
-          stand_in: true,
-        },
-      ]
-    : [],
+  entries: [],
 })
 
 function renderIt() {
@@ -68,8 +50,8 @@ describe('Run this step, as a notebook cell', () => {
     ).toBeInTheDocument()
   })
 
-  it('runs just this step when the earlier ones are current or made up', async () => {
-    groups = [group(1, 'ran'), group(2, 'new', true)]
+  it('runs just this step when the earlier ones are current', async () => {
+    groups = [group(1, 'ran'), group(2, 'ran')]
     renderIt()
     await screen.findByRole('button', { name: 'Run this step' })
     expect(screen.queryByText(/then this one/)).toBeNull()

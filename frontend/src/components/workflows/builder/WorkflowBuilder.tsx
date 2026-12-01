@@ -24,7 +24,7 @@ import {
   type DraftStep,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { workflowsApi } from '../../../api/workflows'
 import { StepCard } from './StepCard'
@@ -429,63 +429,70 @@ export function WorkflowBuilder({
     )
   }
 
-  if (view === 'pipeline')
-    return (
-      <div className="flex flex-col gap-4">
-        <PipelineView
-          draft={draft}
-          kind={kind}
-          plugins={plugins}
-          flows={flows}
-          loopOf={loopOf}
-          needs={needsStep}
-          startNeeds={!draft.name.trim() || !draft.schema}
-          focus={focus}
-          onFocus={setFocus}
-          base={base}
-          add={readOnly ? null : addMenu}
-          content={content ?? ''}
-          scripts={scripts ?? {}}
-          schemas={schemas}
-          readOnly={readOnly}
-          onMove={readOnly ? undefined : move}
-          highlight={highlight}
-          result={result}
-        />
-        {generalErrors}
-      </div>
-    )
+  const selected =
+    view === 'start' ? 'start' : typeof view === 'object' ? view.step : null
+  const pipeline = (
+    <div className="flex flex-col gap-4">
+      <PipelineView
+        draft={draft}
+        kind={kind}
+        plugins={plugins}
+        flows={flows}
+        loopOf={loopOf}
+        needs={needsStep}
+        startNeeds={!draft.name.trim() || !draft.schema}
+        focus={focus}
+        onFocus={setFocus}
+        base={base}
+        add={readOnly ? null : addMenu}
+        content={content ?? ''}
+        scripts={scripts ?? {}}
+        schemas={schemas}
+        readOnly={readOnly}
+        onMove={readOnly ? undefined : move}
+        highlight={highlight}
+        result={result}
+        selected={selected}
+      />
+      {generalErrors}
+    </div>
+  )
+  if (view === 'pipeline') return pipeline
+  // What is being edited opens beside the pipeline (under it on a narrow
+  // screen), so the steps and what passes between them stay in sight.
+  const beside = (title: string, body: ReactNode) => (
+    <div className="grid items-start gap-4 xl:grid-cols-[minmax(20rem,2fr)_3fr]">
+      {pipeline}
+      <section
+        aria-label={title}
+        className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-2 xl:max-h-[calc(100vh-1rem)] xl:overflow-y-auto"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">{title}</h2>
+          <Link to={base} className="text-sm text-accent">
+            Close
+          </Link>
+        </div>
+        {body}
+      </section>
+    </div>
+  )
   if (view === 'start')
-    return (
-      <div className="flex flex-col gap-4">
+    return beside(
+      'Start',
+      <>
         {about}
         {startCard}
         {moreOptions}
-        {generalErrors}
-      </div>
+      </>,
     )
   if (typeof view === 'object') {
     const i = view.step
     const step = draft.steps[i]
-    if (!step)
-      return (
-        <p className="text-sm text-fg-muted">
-          There is no step {i + 1}.{' '}
-          <Link to={base} className="text-accent">
-            Back to the pipeline
-          </Link>
-        </p>
-      )
-    const usedBy = draft.steps.flatMap((s, j) =>
-      j !== i && flows[j].gets.some((g) => g.from === step.id) ? [j] : [],
-    )
-    const link = (j: number) => (
-      <Link key={j} to={`${base}/steps/${j + 1}`} className="text-accent">
-        step {j + 1}
-      </Link>
-    )
-    return (
-      <div className="flex flex-col gap-4">
+    if (!step) return pipeline
+    return beside(
+      `Step ${i + 1}`,
+      <>
         {stepCard(i)}
         {step.run && onScripts && (
           <StepScripts
@@ -495,19 +502,7 @@ export function WorkflowBuilder({
             workflow={stem}
           />
         )}
-        {usedBy.length > 0 && (
-          <p className="text-sm text-fg-muted">
-            Used by{' '}
-            {usedBy.map((j, n) => (
-              <span key={j}>
-                {n > 0 && ', '}
-                {link(j)}
-              </span>
-            ))}
-            .
-          </p>
-        )}
-      </div>
+      </>,
     )
   }
   return (

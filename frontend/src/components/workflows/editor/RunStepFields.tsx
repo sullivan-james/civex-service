@@ -1,6 +1,7 @@
 import { useState, type MutableRefObject } from 'react'
 import { Field, Textarea, type TextareaProps } from '../../ui'
 import { StepCode } from './StepCode'
+import type { StarterIo } from '../../../utils/starterCode'
 import type { DraftRun } from '../../../utils/workflowModel'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import type { Problems } from '../../../utils/workflowChecks'
@@ -43,6 +44,7 @@ export function RunStepFields({
   problems,
   failedLine,
   insertRef,
+  io,
   onUseForAll,
   scripts,
   onScripts,
@@ -59,6 +61,7 @@ export function RunStepFields({
   /** The line of the commands a run failed on. */
   failedLine?: number | null
   insertRef?: MutableRefObject<((text: string) => void) | null>
+  io?: StarterIo
   /** The workflow's files edited and not saved yet, and how to change them. */
   scripts: Record<string, string>
   onScripts: (scripts: Record<string, string>) => void
@@ -79,6 +82,7 @@ export function RunStepFields({
         error={problems[`${id}/command`]}
         failedLine={failedLine}
         insertRef={insertRef}
+        io={io}
         onChange={onChange}
       />
       <div className="space-y-2">

@@ -394,7 +394,10 @@ export function useStepTrial(onHost: boolean) {
       scripts,
       step,
       recordIds = [],
+      files = {},
     }: {
+      /** The files it is started with, by input name. */
+      files?: Record<string, File[]>
       content: string
       scripts: Record<string, string>
       /** Run up to this step only; none: every step. */
@@ -412,7 +415,7 @@ export function useStepTrial(onHost: boolean) {
             undefined,
             step,
           )
-        : workflowsApi.tryMany(content, recordIds, {}, 1, scripts, step),
+        : workflowsApi.tryMany(content, recordIds, files, 1, scripts, step),
   })
 }
 

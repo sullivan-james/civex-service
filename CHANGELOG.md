@@ -8,6 +8,46 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **What passes between two steps is a strip of its own.** Between two cards a slim strip has
+  a chip for each thing the upper step gave on the sample ("table · 139 rows × 5 cols"); a chip
+  opens a preview inside the strip (a table to scroll, the file names, the value). It also says
+  what a code step did to records ("changes 56 fields on 2 Selections") and what it left that
+  is not a result ("also left: x.csv"). Nothing extra shows before a Run.
+- **"Use a sample instead" is gone.** A step's inputs come from the real step before it, run on
+  the sample; the made-up input, its badge, `POST /workflows/stand-in` and `stand_in` on
+  `POST /workflows/sources` are removed. So is the "Move to a file" button: inline code shows
+  "Put this code in a file in the step's folder."
+- **A step is edited on the workflow's page, beside the pipeline, and a Run is shown live.** A
+  card's Edit opens its settings, code and result in a panel next to the steps (under them on a
+  narrow screen); there is no separate step page. Run all goes step by step: each card reads
+  Waiting, then Running with a timer, then its time or the first line of why it failed, and the
+  line between two cards fills in as the upper one finishes. The open step shows what it gave
+  (first rows, file names) and what it printed.
+- **Code a step can start from.** "Start from working code" (or "Insert reading/writing code"
+  once there is some) writes code for the step's own Gets and Gives in its language (Python, R,
+  Node, shell; the language's own library only): a table read with `csv.DictReader`, files
+  listed, a value read, each result written under its name, with a comment naming each. It
+  follows the inputs as they change and never replaces what is written. The folder names
+  (`CIVEX_IN`, `CIVEX_OUT`) are said only in "How your code reads them" under the code.
+- **A workflow started with files can be tested.** When the first step takes files given at
+  the start, the sample line asks for them ("Add files · Selection tables", by picking or
+  dropping), keeps them while the page is open and gives them to every Run; without them Run
+  says "Add the files this workflow is started with." `POST /workflows/try-many` as a form now
+  honours `only_step`. A host does not take files with a trial yet.
+- **Run from the records list starts at once, and a bar shows how it goes.** Picking a workflow
+  for the selected records starts it (no Run on… page; `/workflows/{name}/run` is gone; from 500
+  records the menu says "Runs on 1,200 records"). A slim bar above the records has one line per
+  run you started: the workflow, its state in words (Queued, Waiting for a runner, Preparing,
+  Running, Done, Failed, Stopped), "37 of 120 records" or "chunk 2 of 5", how many failed, Stop,
+  and a link to the run. More than three fold into "2 running · 1 waiting". A finished run
+  fades, a failed one stays until dismissed, the records are read again when a run ends, and a
+  reload picks up your runs that are still going. A host says where a live run stands and whose
+  it is through new optional `HostRun` fields (`stage`, `mine`, `failed`, `chunks_done`,
+  `chunks_total`; the same on `GET /runs`).
+- **An error answer is always said in words.** Whatever shape `detail` has (text, a workflow's
+  problems per step, a request that did not fit), the app shows its message and never a bare
+  "HTTP 422". A problem a Run finds in one step is shown in red on that step's card with a link
+  to fix it, and the sample line says "Can't run: 1 step needs fixing".
 - **One page for a workflow.** `/workflows/{name}` is the pipeline you look at and the one you
   change: tabs Steps · Runs · Settings, with Start, each step and the sample as subpages
   (`/start`, `/steps/N`, `/sample`). Save and Discard appear once something has changed, and

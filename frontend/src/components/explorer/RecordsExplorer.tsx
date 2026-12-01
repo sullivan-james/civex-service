@@ -83,6 +83,7 @@ import { totalsCells, totalsMeasures } from '../../utils/totals'
 import { useStored } from '../../hooks/useStored'
 import { useBulkSelection } from '../../hooks/useBulkSelection'
 import { BulkRunWorkflow, bulkRunnable } from '../workflows/BulkRunWorkflow'
+import { RunsBar } from '../workflows/RunsBar'
 import { FileAccessActions } from '../files/FileAccessActions'
 import { selectionFor } from '../../api/fileAccess'
 import { useAvailableExports } from '../../hooks/useExportDefinitions'
@@ -721,6 +722,7 @@ export function RecordsExplorer({
 
   return (
     <div>
+      <RunsBar />
       <div className="min-w-0 space-y-3">
         {/* Under a record's own heading ("Inside this …") its name and the
             kind listed would only repeat it: the chips say the kind. */}

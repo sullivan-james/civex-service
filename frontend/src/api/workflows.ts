@@ -372,16 +372,6 @@ export const workflowsApi = {
     record_id?: string | null
     scripts?: Record<string, string>
   }) => api.post<SourceGroup[]>('/workflows/sources', body),
-  /** Use a pasted table or a value in place of an input of a step, for this
-   * sample's step runs (null text removes it). */
-  standIn: (body: {
-    content: string
-    step: number
-    input: string
-    kind: 'table' | 'value'
-    text: string | null
-    record_id?: string | null
-  }) => api.post<{ ref: string; set: boolean }>('/workflows/stand-in', body),
   /** The columns of the table a step gets from the last Try, three values each. */
   inputColumns: (body: {
     content: string
@@ -427,7 +417,7 @@ export const workflowsApi = {
     )
     if (!res.ok) {
       const body = await res.json().catch(() => ({}))
-      throw new Error(body.detail ?? `HTTP ${res.status}`)
+      throw new ApiError(body.detail, res.status, body)
     }
     return res.json()
   },
@@ -597,6 +587,15 @@ export interface RunRow {
   artifacts?: RunArtifact[] | null
   /** What a host's run came to: `records` it ran on, `changed` it wrote. */
   counts?: Record<string, number>
+  /** Where a run that has not ended stands: `queued`, `waiting_for_runner`,
+   * `preparing` or `running`; null when the host cannot say. */
+  stage?: string | null
+  /** Whether the person asking started it; null when not known. */
+  mine?: boolean | null
+  /** Records it did not get done so far, when counted. */
+  failed?: number | null
+  chunks_done?: number | null
+  chunks_total?: number | null
   /** What the host lets this page do with the run. */
   can_cancel?: boolean
   can_rerun?: boolean
@@ -792,8 +791,6 @@ export const automationApi = {
 
 /** One thing a step could refer to (`workflows/sources`). */
 export interface SourceEntry {
-  /** A made-up input stands in for this ("sample input"). */
-  stand_in?: boolean
   ref: string
   name: string
   kind: 'table' | 'files' | 'value' | null
