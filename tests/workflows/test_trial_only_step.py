@@ -189,6 +189,32 @@ def test_what_a_step_could_refer_to_and_the_columns_of_a_kept_table(world) -> No
     assert sources.preview_of(table) == "4 rows · columns n, x"
 
 
+def test_what_the_workflow_asks_for_at_start_is_offered() -> None:
+    from civex.workflows import sources
+
+    wf = parse_workflow(
+        _WF
+        + """inputs:
+  scans: {type: files}
+  cutoff: {type: value, default: 0.7}
+"""
+    )
+    groups = sources.sources_for(wf, 1, record=None, schema=None, plugins={}, kept={})
+    start = next(g for g in groups if g["origin"] == "start")
+    assert start["label"] == "Given at start"
+    (cutoff,) = start["entries"]
+    assert cutoff["ref"] == "__input__.cutoff" and cutoff["kind"] == "value"
+    assert cutoff["preview"] == "0.7"
+    # files asked for at start are their own Files step, said the same way
+    scans = next(g for g in groups if g.get("id") == "scans")
+    assert scans["label"] == "Given at start"
+    # none asked for: no group
+    plain = sources.sources_for(
+        parse_workflow(_WF), 1, record=None, schema=None, plugins={}, kept={}
+    )
+    assert not any(g["origin"] == "start" for g in plain)
+
+
 def test_a_step_is_out_of_date_when_something_before_it_changed(world) -> None:
     from civex.workflows import trial_cache
 

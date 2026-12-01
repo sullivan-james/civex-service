@@ -826,7 +826,7 @@ export interface SourceGroup {
   at?: number | null
   /** What the step did to records, from the last Try. */
   writes?: RecordWrites | null
-  origin: 'record' | 'step' | 'loop'
+  origin: 'record' | 'step' | 'loop' | 'start'
   label?: string
   /** For a step: its number (from 1) and id. */
   step?: number
