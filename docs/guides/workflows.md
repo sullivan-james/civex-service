@@ -589,6 +589,15 @@ the workflow starts on; the menu has the recent ones and **Choose…**. A
 workflow that is started with files asks for them in the Test pane and keeps
 them while the page is open (not on a host yet).
 
+**Make one up…** in the same menu opens the usual record form for the
+workflow's kind inside the Test pane, every field included: files, and
+references that pick a real record. **Test on it** makes it the test record,
+"A made-up Selection · not saved". Each test makes it inside the test, runs on
+it and throws it away with everything else, so it is never in your project,
+and what making it would start is not counted; results read "would change …
+on the made-up Selection". It is kept while the page is open, not saved with
+the workflow. A host takes its fields but not its files yet.
+
 **Test** tries every step on the record, as they are on screen, saved or not;
 the button on a card tests up to that step, and **Test this step** in the Test
 pane tests the step that is open, with what it gave, what it printed and a

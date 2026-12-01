@@ -10,6 +10,7 @@ import {
   jobsApi,
   workflowsApi,
   type AutomationStatus,
+  type MadeUpRecord,
   type FolderChoice,
   type RunPick,
   type RunQuery,
@@ -395,7 +396,10 @@ export function useStepTrial(onHost: boolean) {
       step,
       recordIds = [],
       files = {},
+      madeUp,
     }: {
+      /** Test on this made-up record instead of `recordIds`. */
+      madeUp?: MadeUpRecord
       /** The files it is started with, by input name. */
       files?: Record<string, File[]>
       content: string
@@ -414,8 +418,17 @@ export function useStepTrial(onHost: boolean) {
             undefined,
             undefined,
             step,
+            madeUp,
           )
-        : workflowsApi.tryMany(content, recordIds, files, 1, scripts, step),
+        : workflowsApi.tryMany(
+            content,
+            recordIds,
+            files,
+            1,
+            scripts,
+            step,
+            madeUp,
+          ),
   })
 }
 
