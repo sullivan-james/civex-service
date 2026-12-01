@@ -32,6 +32,7 @@ import { RecentRuns } from '../components/workflows/RecentRuns'
 import { WorkflowHealth } from '../components/workflows/WorkflowHealth'
 import { WorkflowSharing } from '../components/workflows/WorkflowSharing'
 import { WorkflowPipeline } from '../components/workflows/WorkflowPipeline'
+import { StoppedNotice } from '../components/workflows/StoppedNotice'
 import { TrialPanel } from '../components/workflows/TrialPanel'
 import { Slot } from '../components/host/Slot'
 import { useFeatures } from '../hooks/useFeatures'
@@ -123,9 +124,12 @@ export default function WorkflowPage() {
       breadcrumbs={[...breadcrumbs, { label: row.name }]}
       title={row.name}
       meta={
-        (off || sharing) && (
+        (off || sharing || row.local?.stopped) && (
           <span className="flex flex-wrap items-center gap-2 text-sm">
             {off && <Badge variant="attention">Off</Badge>}
+            {row.local?.stopped && (
+              <StoppedNotice stem={stem} reason={row.local.stopped} />
+            )}
             {sharing && <Badge variant={badge.variant}>{badge.label}</Badge>}
           </span>
         )

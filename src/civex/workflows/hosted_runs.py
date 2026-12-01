@@ -222,6 +222,23 @@ class RerunsRuns(Protocol):
         ...
 
 
+@runtime_checkable
+class StopsWorkflows(Protocol):
+    """What a host adds to `HostedRuns` when it stops starting a workflow by
+    itself (say, after several failed runs in a row): the list says so, and
+    someone can let it start again."""
+
+    def stopped(self) -> dict[str, str]:
+        """The workflows the host has stopped starting by themselves, by name,
+        each with why in a few words ("Stopped after 5 failures")."""
+        ...
+
+    def start_again(self, workflow: str) -> None:
+        """Let `workflow` start by itself again. Raise `NotAllowedError` to
+        refuse."""
+        ...
+
+
 # What a trial's `HostRun.status` is once it has an answer to give.
 TRIAL_FINISHED = ("completed", "failed", "cancelled")
 

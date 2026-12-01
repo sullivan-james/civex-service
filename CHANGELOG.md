@@ -8,6 +8,18 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **The workflows list says what starts each one, in words.** "When a Selection's Contour File
+  changes" in place of `record_updated on Selection (contour_file)`; a long description is cut
+  to one line so the other columns stay on screen, and a row opens the workflow. The examples
+  are offered once, under New workflow.
+- **A workflow a host has stopped says so.** A host that stops starting a workflow by itself
+  (after repeated failures) reports it through `Project.hosted_runs` (`StopsWorkflows`:
+  `stopped()`, `start_again(name)`); the list and the workflow's page show "Stopped after 5
+  failures · Start again" (`stopped` on `GET /workflows`, `POST /workflows/{stem}/start-again`).
+- **Run on… counts only the kind the workflow works on**, not every record of the collection.
+- **Where a host tries workflows on its own runner, the in-process routes refuse.** `POST
+  /workflows/try` and `/try-many` answer 501 there and point to `POST /workflows/trials`: the
+  two paths did not run a commands step the same way.
 - **Saved test cases are gone.** `civex workflow test`, `_civex/workflow-tests/<name>.yaml`,
   `GET`/`PUT /workflows/{stem}/tests` and `POST /workflows/{stem}/tests/run` are removed, and so
   is the editor's Test cases box. A workflow is checked by running it on a sample record

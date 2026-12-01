@@ -48,6 +48,7 @@ const shared = (name: string, over: Record<string, unknown> = {}) => ({
 
 let sharing: boolean
 let publishes: unknown[]
+let restarted = false
 
 beforeEach(() => {
   sharing = true
@@ -60,6 +61,7 @@ beforeEach(() => {
         return json([
           local('tidy-sites', ['record_created on encounter']),
           local('older-one'),
+          { ...local('stuck'), stopped: 'Stopped after 5 failures' },
         ])
       if (url.pathname === '/api/remote')
         return json({
@@ -85,6 +87,11 @@ beforeEach(() => {
         })
       }
       if (url.pathname === '/api/jobs') return json([])
+      if (url.pathname === '/api/schemas') return json([])
+      if (url.pathname === '/api/workflows/stuck/start-again') {
+        restarted = true
+        return new Response(null, { status: 204 })
+      }
       return json({})
     }),
   )
@@ -112,7 +119,7 @@ describe('Workflows list', () => {
     renderIt()
     const mine = await rowOf('tidy-sites')
     expect(within(mine).getByText('Not shared')).toBeTruthy()
-    expect(within(mine).getByText('record_created on encounter')).toBeTruthy()
+    expect(within(mine).getByText('When an Encounter is added')).toBeTruthy()
     expect(
       within(await rowOf('older-one')).getByText('v1 here · v2 available'),
     ).toBeTruthy()
@@ -160,5 +167,15 @@ describe('Workflows list', () => {
     expect(await screen.findByText('tidy-sites')).toBeTruthy()
     expect(screen.queryByText('Sharing')).toBeNull()
     expect(screen.queryByText('from-elsewhere')).toBeNull()
+  })
+
+  it('says when the host stopped a workflow and lets it start again', async () => {
+    renderIt()
+    const row = await rowOf('stuck')
+    expect(within(row).getByText('Stopped after 5 failures')).toBeTruthy()
+    await userEvent.click(
+      within(row).getByRole('button', { name: 'Start again' }),
+    )
+    await waitFor(() => expect(restarted).toBe(true))
   })
 })

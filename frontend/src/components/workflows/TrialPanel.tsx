@@ -566,7 +566,7 @@ export function TrialPanel({
           )}
         </span>
       }
-      info="See what it would change. It runs on a few records, then undoes everything, so nothing is saved. A plugin of yours that reaches outside civex (a web request, a file of its own) still does that for real."
+      info="See what it would change. It runs, then undoes everything, so nothing is saved. Code that reaches outside civex (a web request) still does that for real."
     >
       <div className="space-y-3">
         {!schema ? (
