@@ -16,7 +16,13 @@ from civex.domain.exceptions import ValidationError
 from civex.domain.filters import FilterNode, leaves, parse_filter_tree
 
 STATUSES = ["pending", "running", "completed", "failed", "cancelled"]
-TRIGGERS = ["record_created", "record_updated", "manual"]
+TRIGGERS = [
+    "record_created",
+    "record_updated",
+    "schedule",
+    "workflow_finished",
+    "manual",
+]
 
 # Operators each kind of field accepts.
 _TEXT_OPS = ["eq", "ne", "contains", "in", "is_null"]

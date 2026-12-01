@@ -13,6 +13,8 @@ function list(words: string[]): string {
  * read is returned as it is. */
 export function startLine(line: string, schemas: Schema[] = []): string {
   if (line.startsWith('schedule')) return 'On a schedule'
+  const after = /^after (.+) (succeeds|finishes)$/.exec(line)
+  if (after) return `After ${after[1]} ${after[2]}`
   const m = /^record_(created|updated) on (\S+)(?: \((.*)\))?$/.exec(line)
   if (!m) return line
   const schema = schemas.find((s) => s.name === m[2])
@@ -31,6 +33,18 @@ export function startLine(line: string, schemas: Schema[] = []): string {
   )
   return `When ${a} ${kind}’s ${list(labels)} changes`
 }
+
+/** What started a run (its `trigger`), in words. */
+export const TRIGGER_LABELS: Record<string, string> = {
+  record_created: 'Record added',
+  record_updated: 'Record changed',
+  schedule: 'On a schedule',
+  workflow_finished: 'After another workflow',
+  manual: 'By hand',
+}
+
+export const triggerText = (trigger: string): string =>
+  TRIGGER_LABELS[trigger] ?? trigger
 
 /** What starts a workflow, in words; "When you start it" when nothing else does. */
 export function startsText(lines: string[], schemas: Schema[] = []): string[] {

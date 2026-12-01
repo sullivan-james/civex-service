@@ -7,8 +7,15 @@ import {
   writeRepeat,
   type Repeat,
 } from '../../../utils/cron'
-import type { WorkflowDraft } from '../../../utils/workflowModel'
-import type { Problems } from '../../../utils/workflowChecks'
+import {
+  readDraft,
+  type DraftAfter,
+  type WorkflowDraft,
+} from '../../../utils/workflowModel'
+import { afterPlaceProblem, type Problems } from '../../../utils/workflowChecks'
+import type { Schema } from '../../../api/schemas'
+import { useWorkflow, useWorkflows } from '../../../hooks/useWorkflows'
+import { RunsForSection } from './RunsForSection'
 
 const two = (n: number) => String(n).padStart(2, '0')
 
@@ -131,17 +138,87 @@ function Repeats({
   )
 }
 
+/** "When another workflow finishes": which one, and whether only when it
+ * succeeded. The list is asked for only once the row is ticked. */
+function AfterChoice({
+  draft,
+  after,
+  problem,
+  onChange,
+}: {
+  draft: WorkflowDraft
+  after: DraftAfter
+  problem?: string
+  onChange: (patch: Partial<WorkflowDraft>) => void
+}) {
+  const all = useWorkflows()
+  const others = (all.data ?? []).filter((w) => w.name !== draft.name)
+  const chosen = others.find((w) => w.name === after.workflow)
+  const detail = useWorkflow(chosen?.stem ?? '')
+  const read = detail.data ? readDraft(detail.data.content) : null
+  const elsewhere = afterPlaceProblem(
+    draft,
+    read?.ok ? read.draft.runsOn : null,
+  )
+  return (
+    <div className="basis-full space-y-2">
+      <Select
+        size="sm"
+        aria-label="Workflow"
+        value={after.workflow}
+        onChange={(e) =>
+          onChange({ after: { ...after, workflow: e.target.value } })
+        }
+      >
+        {!chosen && (
+          <option value={after.workflow}>
+            {after.workflow || '— choose a workflow —'}
+          </option>
+        )}
+        {others.map((w) => (
+          <option key={w.stem} value={w.name}>
+            {w.name}
+          </option>
+        ))}
+      </Select>
+      <div className="flex flex-wrap gap-4 text-sm" role="radiogroup">
+        {(
+          [
+            ['succeeded', 'if it succeeded'],
+            ['finished', 'either way'],
+          ] as const
+        ).map(([when, label]) => (
+          <label key={when} className="flex items-center gap-1.5">
+            <input
+              type="radio"
+              name="after-when"
+              checked={after.when === when}
+              onChange={() => onChange({ after: { ...after, when } })}
+            />
+            {label}
+          </label>
+        ))}
+      </div>
+      {(problem || elsewhere) && (
+        <p className="text-xs text-danger">{problem || elsewhere}</p>
+      )}
+    </div>
+  )
+}
+
 /** Starts when: what starts the workflow. By hand is always there; the
  * others start it by themselves. */
 export function WhenSection({
   draft,
   kind,
+  schemas,
   fieldOptions,
   warnAllFields,
   problems,
   onChange,
 }: {
   draft: WorkflowDraft
+  schemas: Schema[]
   /** What a record is called. */
   kind: string
   fieldOptions: { value: string; label: string }[]
@@ -210,8 +287,32 @@ export function WhenSection({
           {problems.host && (
             <p className="mt-2 text-xs text-danger">{problems.host}</p>
           )}
+          <div className="mt-3">
+            <RunsForSection
+              draft={draft}
+              schemas={schemas}
+              onChange={onChange}
+            />
+          </div>
         </div>
       )}
+      <CheckRow
+        compact
+        checked={draft.after !== null}
+        onChange={(on) =>
+          onChange({ after: on ? { workflow: '', when: 'succeeded' } : null })
+        }
+        title="When another workflow finishes"
+      >
+        {draft.after && (
+          <AfterChoice
+            draft={draft}
+            after={draft.after}
+            problem={problems.after}
+            onChange={onChange}
+          />
+        )}
+      </CheckRow>
       {problems.when && <p className="text-xs text-danger">{problems.when}</p>}
     </div>
   )

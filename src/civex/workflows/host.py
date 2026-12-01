@@ -8,6 +8,11 @@ One module, so a host never reaches into civex's internals:
 - `match_triggers(project, definitions, after, through=)`: which workflows a
   range of the project's feed starts, and on which records.
 - `next_fire(cron, after)`: when a schedule next comes due.
+- `passing(project, definition, record_ids)`: which records a workflow's
+  `triggers.where` lets it start on by itself. Every automatic start is held
+  to it (`match_triggers` and `enqueue_scheduled` already are); a host calls
+  it for the followers it starts (`triggers.workflow_finished`). A run started
+  by hand is not held to it.
 - `enqueue`-side helpers live on `AppContext.job_svc` (`enqueue_run`,
   `enqueue_scheduled`).
 - `Project.hosted_runs` (`HostedRuns`): where a host makes the runs itself
@@ -158,6 +163,7 @@ __all__ = [
     "try_for_host",
     "list_definitions",
     "match_triggers",
+    "passing",
     "feed_head",
     "keep_artifacts",
     "list_artifacts",
@@ -332,12 +338,14 @@ def match_triggers(
         names = {str(s.id): s.name for s in schemas}
         # Records keep values under field ids; a trigger names fields.
         field_names = {str(f.id): f.name for s in schemas for f in s.fields}
+        reached = False  # past `through`: the range is done
         while seen < max_entries:
             page = ctx.authority_svc.feed(last, min(500, max_entries - seen))
             for e in page.entries:
                 seq = e.hub_seq or last
                 if through is not None and seq > through:
-                    return TriggerScan(list(matches.values()), last, False)
+                    reached = True
+                    break
                 last = seq
                 seen += 1
                 if e.entity_type == "record" and e.actor not in ignored:
@@ -358,13 +366,20 @@ def match_triggers(
                     )
             if not page.entries and page.through and page.through > last:
                 last = page.through  # a hidden stretch was looked past
-            if not page.more:
+            if reached or not page.more:
                 break
         else:
             more = True
+        # Held to each workflow's `triggers.where`: one query per workflow
+        # (in chunks), not one per record.
+        by_name = {w.name: w for w in wfs}
+        for m in matches.values():
+            wf = by_name[m.workflow]
+            if wf.triggers is not None and wf.triggers.where is not None:
+                m.record_ids = ctx.job_svc._passes(wf, m.record_ids)
     finally:
         ctx.close()
-    return TriggerScan(list(matches.values()), last, more)
+    return TriggerScan([m for m in matches.values() if m.record_ids], last, more)
 
 
 def _match_entry(
@@ -412,6 +427,29 @@ def _match_entry(
                 m.truncated = True
             else:
                 m.record_ids.append(rid)
+
+
+def passing(
+    project: Project,
+    definition: Definition | WorkflowDef,
+    record_ids: list[str],
+) -> list[str]:
+    """The ids among `record_ids` whose records satisfy the workflow's
+    `triggers.where`, in the order given; all of them, unchanged, when it has
+    none (nothing is read then). A host calls it for every automatic start it
+    makes itself (a finished workflow's followers; `match_triggers` and
+    `enqueue_scheduled` already apply it), never for a run started by hand.
+    Raises `ValidationError` when the filter can't be run (a field renamed)."""
+    wf = definition.workflow if isinstance(definition, Definition) else definition
+    if wf.triggers is None or wf.triggers.where is None or not record_ids:
+        return list(record_ids)
+    from civex.context import build_context
+
+    ctx = build_context(project, read_only=True)
+    try:
+        return ctx.job_svc.passing(wf, list(record_ids))
+    finally:
+        ctx.close()
 
 
 def feed_head(project: Project) -> int:

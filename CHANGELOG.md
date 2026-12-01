@@ -222,6 +222,19 @@ offers it.
 
 ### Workflows: running and undoing
 
+- **Start a workflow when another finishes.** Under Starts when, tick "When
+  another workflow finishes", choose it, and whether only if it succeeded or
+  either way. It runs on the same records: after a success, those that didn't
+  fail. In YAML: `triggers: {workflow_finished: {workflow: <name>, when:
+  succeeded|finished}}`. A chain never runs the same workflow twice. On this
+  computer the follower starts as soon as the run ends; a host starts its own.
+  For hosts: `WorkflowFinishedTrigger`, `Triggers.workflow_finished`.
+- **Only for records where …** Tick it under Starts when to hold every start
+  that happens by itself (a record added or changed, a schedule, another
+  workflow finishing) to a filter; records that don't match are skipped. Run by
+  hand runs on what you chose. In YAML: `triggers: {where: <filter>}`. For
+  hosts: `civex.workflows.host.passing(project, definition, record_ids)`,
+  already applied by `match_triggers` and `enqueue_scheduled`.
 - **Run from the records list starts at once.** Picking a workflow for the
   selected records (or "select all N matching", up to 100,000) starts it; a
   `batch` workflow gets runs of up to 10,000 records. A bar above the records

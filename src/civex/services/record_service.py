@@ -470,6 +470,14 @@ def _as_uuid(raw: Any) -> uuid.UUID:
     return raw if isinstance(raw, uuid.UUID) else uuid.UUID(str(raw))
 
 
+def _record_uuid(raw: Any) -> uuid.UUID:
+    """A record id a query names, as an id; a ValidationError when it isn't one."""
+    try:
+        return _as_uuid(raw)
+    except ValueError:
+        raise ValidationError(f"'{raw}' isn't a record id")
+
+
 def _bulk_edit_problem(shape: ResolvedSchema | None, fields: list[str]) -> str | None:
     """Why a record of `shape` can't take a bulk edit of `fields`, or None. A
     record holds values only for its schema's *own* fields: an inherited one's
@@ -3005,6 +3013,7 @@ class RecordService:
             created_after=query.created_after,
             created_before=query.created_before,
             sort=self._resolve_sort(schema, query.sort),
+            ids=None if query.ids is None else [_record_uuid(i) for i in query.ids],
         )
 
     def text_search(

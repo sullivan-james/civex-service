@@ -152,6 +152,12 @@ class LocalWorkflowJobRepository:
     def __init__(self, session: Session) -> None:
         self._s = session
 
+    def savepoint(self) -> Any:
+        """A SQL SAVEPOINT as a context manager: what is done inside it is
+        rolled back on an exception (and the session stays usable), kept
+        otherwise."""
+        return self._s.begin_nested()
+
     def enqueue(
         self,
         workflow_name: str,

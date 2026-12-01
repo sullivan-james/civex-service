@@ -11,6 +11,11 @@ const schemas = [
 ] as unknown as Schema[]
 
 describe('startsText', () => {
+  it('says which workflow it follows', () => {
+    expect(startLine('after Import succeeds')).toBe('After Import succeeds')
+    expect(startLine('after Clean up finishes')).toBe('After Clean up finishes')
+  })
+
   it('says by hand when nothing starts it', () => {
     expect(startsText([])).toEqual(['When you start it'])
   })

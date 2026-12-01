@@ -4,6 +4,7 @@ import { Card, DataTable, type DataTableColumn } from '../ui'
 import { useJobsPaged } from '../../hooks/useWorkflows'
 import { GLOSSARY, runStatusLabel } from '../../utils/glossary'
 import { ago } from '../../utils/syncState'
+import { triggerText } from '../../utils/startsText'
 
 const COLUMNS: DataTableColumn<WorkflowJob>[] = [
   {
@@ -11,7 +12,7 @@ const COLUMNS: DataTableColumn<WorkflowJob>[] = [
     header: GLOSSARY.what,
     render: (j) => runStatusLabel(j.status),
   },
-  { key: 'why', header: GLOSSARY.why, render: (j) => j.trigger },
+  { key: 'why', header: GLOSSARY.why, render: (j) => triggerText(j.trigger) },
   { key: 'when', header: 'When', render: (j) => ago(j.created_at) },
 ]
 

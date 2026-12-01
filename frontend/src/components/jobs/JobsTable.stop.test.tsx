@@ -229,7 +229,7 @@ describe('Runs table: stopping and what started a run', () => {
     ]
     renderIt()
 
-    const cell = (await screen.findByText('record_updated')).closest('td')!
+    const cell = (await screen.findByText('Record changed')).closest('td')!
     expect(within(cell).getByText('contour_file')).toBeInTheDocument()
     expect(within(cell).queryByText(/seed/)).toBeNull() // only what it watches
   })

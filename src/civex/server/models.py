@@ -2099,8 +2099,21 @@ class WorkflowResponse(BaseModel):
 
 
 class WorkflowTriggerResponse(BaseModel):
-    schema_name: str
+    schema_name: str | None = Field(
+        default=None,
+        description="The kind of record whose change starts it (record_created, "
+        "record_updated); none for workflow_finished.",
+    )
     fields: list[str] | None = None
+    workflow: str | None = Field(
+        default=None,
+        description="workflow_finished: the workflow whose finishing starts it.",
+    )
+    when: str | None = Field(
+        default=None,
+        description='workflow_finished: "succeeded" (only after it succeeds) or '
+        '"finished" (after it ends either way).',
+    )
 
 
 # Readable-summary counterpart to the raw YAML `content` — lets the UI
@@ -4072,7 +4085,10 @@ class StepFailureCountsResponse(BaseModel):
 
 
 class TriggerBreakdownPointResponse(BaseModel):
-    trigger: str = Field(description="One of: record_created, record_updated, manual.")
+    trigger: str = Field(
+        description="One of: record_created, record_updated, schedule, "
+        "workflow_finished, manual."
+    )
     count: int
 
     @classmethod

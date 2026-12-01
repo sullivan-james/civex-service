@@ -42,6 +42,8 @@ class RecordQuery:
     created_before: datetime | None = None
     # [{"field": name, "direction": "asc"|"desc"}, ...]
     sort: list[dict[str, Any]] | None = None
+    # Only these records (full ids); None: no such limit, [] matches nothing.
+    ids: list[str] | None = None
 
     def __post_init__(self) -> None:
         # A naive instant is UTC, so a stored scope reads the same anywhere.
@@ -107,6 +109,8 @@ class ResolvedQuery:
     created_after: datetime | None = None
     created_before: datetime | None = None
     sort: list[SortKey] | None = None
+    # Only these records; None: no such limit, [] matches nothing.
+    ids: list[uuid.UUID] | None = None
 
 
 @dataclass

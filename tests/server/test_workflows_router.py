@@ -89,7 +89,12 @@ steps:
         },
     ]
     assert body["triggers"] == {
-        "record_created": {"schema_name": "doc", "fields": None}
+        "record_created": {
+            "schema_name": "doc",
+            "fields": None,
+            "workflow": None,
+            "when": None,
+        }
     }
 
 
@@ -450,3 +455,29 @@ def test_run_many_ids_can_be_more_than_500(client: TestClient) -> None:
     ids = _more_docs(client, 520)
     resp = client.post("/api/workflows/stamp/run-many", json={"record_ids": ids})
     assert resp.status_code == 202 and resp.json()["records"] == 520
+
+
+def test_a_workflow_that_follows_another_says_which(client: TestClient) -> None:
+    content = """\
+name: after
+record_schema: doc
+triggers:
+  workflow_finished: {workflow: first, when: finished}
+  where: {field: title, op: is_null, value: false}
+steps:
+  - id: s
+    plugin: civex.set_fields@1
+    config: {field: title}
+"""
+    assert (
+        client.put("/api/workflows/after", json={"content": content}).status_code == 200
+    )
+    body = client.get("/api/workflows/after").json()
+    assert body["triggers"]["workflow_finished"] == {
+        "schema_name": None,
+        "fields": None,
+        "workflow": "first",
+        "when": "finished",
+    }
+    (row,) = [w for w in client.get("/api/workflows").json() if w["name"] == "after"]
+    assert row["runs_on"] == ["after first finishes"]

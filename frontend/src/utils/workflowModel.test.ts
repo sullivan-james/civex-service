@@ -269,3 +269,57 @@ steps:
     expect(out).not.toMatch(/__input__\.cut\b(?!_)/)
   })
 })
+
+describe('what starts it after another workflow, and its condition', () => {
+  const FOLLOWS = `name: After
+record_schema: Selection
+triggers:
+  workflow_finished:
+    workflow: Import
+  where:
+    field: note
+    op: is_null
+    value: false
+  some_later_trigger: {x: 1}
+steps: []
+`
+
+  it('reads and writes them back unchanged, keeping keys it does not know', () => {
+    const read = readDraft(FOLLOWS)
+    if (!read.ok) throw new Error(read.problem)
+    expect(read.draft.after).toEqual({ workflow: 'Import', when: 'succeeded' })
+    expect(read.draft.onlyWhere).toEqual({
+      field: 'note',
+      op: 'is_null',
+      value: false,
+    })
+    expect(writeDraft(FOLLOWS, read.draft)).toBe(FOLLOWS)
+  })
+
+  it('writes either way, and drops both when they are turned off', () => {
+    const read = readDraft(FOLLOWS)
+    if (!read.ok) throw new Error(read.problem)
+    const either = parse(
+      writeDraft(FOLLOWS, {
+        ...read.draft,
+        after: { workflow: 'Import', when: 'finished' },
+      }),
+    )
+    expect(either.triggers.workflow_finished).toEqual({
+      workflow: 'Import',
+      when: 'finished',
+    })
+    const off = parse(
+      writeDraft(FOLLOWS, { ...read.draft, after: null, onlyWhere: null }),
+    )
+    expect(off.triggers).toEqual({ some_later_trigger: { x: 1 } })
+    const none = parse(
+      writeDraft('name: A\nsteps: []\n', {
+        ...read.draft,
+        after: null,
+        onlyWhere: { and: [] }, // ticked, nothing chosen yet
+      }),
+    )
+    expect(none.triggers).toBeUndefined()
+  })
+})

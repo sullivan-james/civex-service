@@ -76,9 +76,14 @@ export function startSentence(
     )
   }
   if (draft.schedule) how.push('on a schedule')
+  if (draft.after)
+    how.push(
+      `after ${draft.after.workflow || 'another workflow'} ${draft.after.when === 'finished' ? 'finishes' : 'succeeds'}`,
+    )
   const last = how.pop() as string
   const when = how.length ? `${how.join(', ')}, or ${last}` : last
-  return `Runs on ${draft.schedule?.where ? 'matching ' : ''}${kind}s · ${when}`
+  const matching = draft.schedule?.where || draft.onlyWhere
+  return `Runs on ${matching ? 'matching ' : ''}${kind}s · ${when}`
 }
 
 /** A step id as a name: find_calls -> Find calls. */

@@ -32,6 +32,8 @@ export function checkDraft(
       out.host =
         'A schedule needs a host to start it: turn on “keep running when my computer is off”.'
   }
+  if (draft.after && !draft.after.workflow)
+    out.after = 'Choose the workflow it follows.'
   if (draft.network !== null && draft.network.length === 0)
     out.network = 'Name the addresses it may reach.'
   const imageBad = imageProblem(draft.image)
@@ -53,6 +55,18 @@ export function checkDraft(
     }
   }
   return out
+}
+
+/** When it follows a workflow that runs somewhere else: the other one's end
+ * doesn't start it there. */
+export function afterPlaceProblem(
+  draft: WorkflowDraft,
+  other: 'device' | 'server' | null,
+): string | null {
+  if (!draft.after || other === null || other === draft.runsOn) return null
+  return other === 'server'
+    ? 'That one runs on a host and this one on this computer: it won’t start this one.'
+    : 'That one runs on this computer and this one on a host: it won’t start this one.'
 }
 
 /** The field a server message is about, from the words it names. */
@@ -92,6 +106,10 @@ export function placeIssues(issues: WorkflowValidationIssue[] | null): {
         key = 'network'
       } else if (lower.includes('children')) {
         key = 'children'
+      } else if (lower.includes('workflow_finished')) {
+        key = 'after'
+      } else if (lower.includes('triggers.where')) {
+        key = 'onlyWhere'
       } else if (lower.includes('batch')) {
         key = 'when'
       } else if (lower.includes('image')) {

@@ -14,6 +14,7 @@ import { useRecord } from '../hooks/useRecords'
 import { useCollection } from '../hooks/useCollections'
 import { recordTrail } from '../utils/recordTrail'
 import { GLOSSARY } from '../utils/glossary'
+import { triggerText } from '../utils/startsText'
 import { RunBadge } from './HostedRunsPage'
 import {
   countsText,
@@ -156,7 +157,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
           {run.started_by && <span>by {run.started_by}</span>}
           {run.trigger && (
             <span>
-              {GLOSSARY.why}: {run.trigger}
+              {GLOSSARY.why}: {triggerText(run.trigger)}
             </span>
           )}
           {run.record_id && <RecordLink id={run.record_id} />}

@@ -1,15 +1,16 @@
+import { useState } from 'react'
 import type { Schema } from '../../../api/schemas'
-import { Badge, Card } from '../../ui'
+import { Badge, CheckRow, Card } from '../../ui'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
 import { displayLabel } from '../../../utils/naming'
 import type { WorkflowDraft } from '../../../utils/workflowModel'
 import type { Problems } from '../../../utils/workflowChecks'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import { startSentence } from '../../../utils/workflowFlow'
-import { useMatchingCount } from '../../../hooks/useWorkflows'
 import { useHasFeature } from '../../../hooks/useFeatures'
 import { WhenSection } from '../editor/WhenSection'
-import { KindSelect, RunsForSection } from '../editor/RunsForSection'
+import { KindSelect } from '../editor/RunsForSection'
+import { WhereFilter } from '../editor/WhereFilter'
 import { AsksSection } from '../editor/AsksSection'
 
 /** The Start card: what the workflow runs on and what starts it (one
@@ -38,8 +39,10 @@ export function StartCard({
   const below = schema ? schemas.filter((s) => s.parent_id === schema.id) : []
   const parts = startSentence(draft, kind)
   const hasFeature = useHasFeature()
-  const where = draft.schedule?.records ? draft.schedule.where : null
-  const matching = useMatchingCount(draft.schema, where)
+  // Ticked with no condition chosen yet writes nothing, so the tick is kept
+  // here until one is.
+  const [whereOpen, setWhereOpen] = useState(draft.onlyWhere !== null)
+  const filtering = whereOpen || draft.onlyWhere !== null
   return (
     <Card
       title={
@@ -68,6 +71,9 @@ export function StartCard({
             error={problems.schema}
             onChange={onChange}
           />
+          {problems.children && (
+            <p className="text-xs text-danger">{problems.children}</p>
+          )}
         </section>
         <section aria-label="Starts when" className="space-y-2">
           <h3 className="text-xs font-semibold uppercase text-fg-subtle">
@@ -76,29 +82,38 @@ export function StartCard({
           <WhenSection
             draft={draft}
             kind={kind}
+            schemas={schemas}
             fieldOptions={fieldOptions}
             warnAllFields={warnAllFields}
             problems={problems}
             onChange={onChange}
           />
-        </section>
-        <section aria-label="Which ones" className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase text-fg-subtle">
-            Which ones
-          </h3>
-          <RunsForSection
-            draft={draft}
-            schemas={schemas}
-            problems={problems}
-            withKind={false}
-            onChange={onChange}
-          />
-          {/* One line each of what it comes to: a count now, the clock, rights. */}
-          {matching.data !== undefined && (
-            <p className="text-xs text-fg-muted">
-              {matching.data} {kind} record{matching.data === 1 ? '' : 's'}{' '}
-              {where ? 'match' : 'now'}.
-            </p>
+          {schema && (
+            <CheckRow
+              compact
+              checked={filtering}
+              onChange={(on) => {
+                setWhereOpen(on)
+                if (!on) onChange({ onlyWhere: null })
+              }}
+              title={`Only for ${kind}s where…`}
+            >
+              <div className="basis-full space-y-2">
+                <p className="text-xs text-fg-muted">
+                  Records that don’t match are skipped when it starts by itself.
+                </p>
+                <WhereFilter
+                  key={schema.name}
+                  schema={schema}
+                  schemas={schemas}
+                  value={draft.onlyWhere}
+                  onChange={(onlyWhere) => onChange({ onlyWhere })}
+                />
+                {problems.onlyWhere && (
+                  <p className="text-xs text-danger">{problems.onlyWhere}</p>
+                )}
+              </div>
+            </CheckRow>
           )}
           {hasFeature('host_rights') && (
             <p className="text-xs text-fg-muted">

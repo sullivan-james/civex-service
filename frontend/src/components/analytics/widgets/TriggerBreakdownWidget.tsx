@@ -10,6 +10,8 @@ import { WidgetCard } from '../WidgetCard'
 const TRIGGER_LABELS: Record<string, string> = {
   record_created: 'Record created',
   record_updated: 'Record updated',
+  schedule: 'Schedule',
+  workflow_finished: 'Another workflow finished',
   manual: 'Manual',
 }
 
@@ -17,8 +19,8 @@ export interface TriggerBreakdownWidgetProps {
   filters: AnalyticsFiltersState
 }
 
-/** Job counts broken out by trigger type (record_created / record_updated /
- * manual), over the filtered range -- a snapshot, not a time series. */
+/** Run counts broken out by trigger type (record_created / record_updated /
+ * schedule / workflow_finished / manual), over the filtered range -- a snapshot, not a time series. */
 export function TriggerBreakdownWidget({
   filters,
 }: TriggerBreakdownWidgetProps) {

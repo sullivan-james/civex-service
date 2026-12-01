@@ -154,6 +154,7 @@ def process_job(
                 log=text or None,
                 step_executions=step_executions,
                 affected_records=wf_ctx.affected_records if wf_ctx else [],
+                place=place,
             )
         else:
             envelope = getattr(
@@ -165,6 +166,7 @@ def process_job(
                 log=_with_nothing_kept(text, wf_ctx),
                 step_executions=getattr(failure, "step_executions", None),
                 affected_records=[] if wf_ctx else None,  # rolled back with the run
+                place=place,
             )
         ctx.commit()
     except Exception:

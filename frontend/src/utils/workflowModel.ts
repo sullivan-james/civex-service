@@ -76,6 +76,13 @@ export interface DraftSchedule {
   limit: number | null
 }
 
+/** `triggers.workflow_finished`: start it when another workflow finishes. */
+export interface DraftAfter {
+  workflow: string
+  /** `succeeded`: on the records that did not fail; `finished`: either way. */
+  when: 'succeeded' | 'finished'
+}
+
 export interface DraftInput {
   /** The key steps use: `__input__.<key>`. */
   key: string
@@ -97,6 +104,9 @@ export interface WorkflowDraft {
   /** The fields whose change starts it; empty = any field. */
   watchFields: string[]
   schedule: DraftSchedule | null
+  after: DraftAfter | null
+  /** `triggers.where`: what starts it by itself skips records not matching. */
+  onlyWhere: FilterTreeWire | null
   /** `runs_on: server`: a host runs it, not this computer. */
   runsOn: 'device' | 'server'
   /** The addresses it may reach; null = no internet (`network: none`). */
@@ -122,6 +132,8 @@ export function emptyDraft(): WorkflowDraft {
     onUpdated: false,
     watchFields: [],
     schedule: null,
+    after: null,
+    onlyWhere: null,
     runsOn: 'device',
     network: null,
     image: '',
@@ -221,6 +233,9 @@ export function readDraft(content: string): ReadResult {
     ? plain(triggers.record_updated)
     : null
   const sched = triggers.schedule ? plain(triggers.schedule) : null
+  const after = triggers.workflow_finished
+    ? plain(triggers.workflow_finished)
+    : null
   const steps = ((wf.steps as unknown[]) ?? []).map((s) => {
     const step = plain(s)
     return {
@@ -277,6 +292,16 @@ export function readDraft(content: string): ReadResult {
             limit: typeof sched.limit === 'number' ? sched.limit : null,
           }
         : null,
+      after: after
+        ? {
+            workflow: text(after.workflow),
+            when: after.when === 'finished' ? 'finished' : 'succeeded',
+          }
+        : null,
+      onlyWhere:
+        triggers.where && typeof triggers.where === 'object'
+          ? (triggers.where as FilterTreeWire)
+          : null,
       runsOn: wf.runs_on === 'server' ? 'server' : 'device',
       network: readNetwork(wf.needs),
       image: text(wf.image),
@@ -521,7 +546,21 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
 
   const wantCreated = !!draft.schema && draft.onCreated
   const wantUpdated = !!draft.schema && draft.onUpdated
-  if (wantCreated || wantUpdated || draft.schedule) {
+  // An empty group is no condition: nothing is written until one is chosen.
+  const w = draft.onlyWhere as { and?: unknown[]; or?: unknown[] } | null
+  const wantWhere =
+    !!draft.schema &&
+    w !== null &&
+    !(Array.isArray(w.and) && w.and.length === 0) &&
+    !(Array.isArray(w.or) && w.or.length === 0)
+  if (
+    wantCreated ||
+    wantUpdated ||
+    draft.schedule ||
+    draft.after ||
+    wantWhere ||
+    isMap(root.get('triggers', true))
+  ) {
     addTop('triggers')
     const triggers = mapAt(doc, root, 'triggers')
     if (wantCreated) {
@@ -545,7 +584,23 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
       put(doc, sch, 'where', s.where ?? undefined)
       put(doc, sch, 'limit', s.limit ?? undefined)
     } else triggers.delete('schedule')
-  } else root.delete('triggers')
+    if (draft.after) {
+      const fin = mapAt(doc, triggers, 'workflow_finished')
+      put(doc, fin, 'workflow', draft.after.workflow)
+      // `succeeded` is the default: written only when it was already there.
+      put(
+        doc,
+        fin,
+        'when',
+        draft.after.when === 'finished' || fin.has('when')
+          ? draft.after.when
+          : undefined,
+      )
+    } else triggers.delete('workflow_finished')
+    put(doc, triggers, 'where', wantWhere ? draft.onlyWhere : undefined)
+    // Keys the form doesn't own stay; with none left, no `triggers` at all.
+    if (triggers.items.length === 0) root.delete('triggers')
+  }
 
   if (draft.runsOn === 'server') {
     addTop('runs_on')

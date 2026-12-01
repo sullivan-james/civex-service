@@ -9,6 +9,8 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from civex.domain.exceptions import ValidationError as CivexValidationError
+from civex.domain.filters import parse_filter_tree
 from civex.workflows import upgrades
 from civex.workflows.schedule import parse_cron
 
@@ -572,10 +574,44 @@ class ScheduleTrigger(BaseModel):
         return v
 
 
+class WorkflowFinishedTrigger(BaseModel):
+    """Starts the workflow when another one (`workflow`, by name) finishes:
+    `when: succeeded` (the default) after it ends without failing, `finished`
+    after it ends either way. A stopped run starts nothing. The follower runs
+    on the finished run's records: for `succeeded` only those that did not
+    fail, for `finished` all of them; a run about no record starts a follower
+    about no record, and only one that has no kind of record.
+
+    On a device civex starts followers itself (`runs_on: device`). A host
+    starts the followers of the runs it runs (`runs_on: server`) itself: with
+    the parent's records (minus the failed ones for `succeeded`), held to
+    `triggers.where` (`civex.workflows.host.passing`), and never a workflow
+    already in the chain of runs that led to it (no repeats)."""
+
+    workflow: str = Field(min_length=1)
+    when: Literal["succeeded", "finished"] = "succeeded"
+
+
 class Triggers(BaseModel):
     record_created: RecordEventTrigger | None = None
     record_updated: RecordEventTrigger | None = None
     schedule: ScheduleTrigger | None = None
+    workflow_finished: WorkflowFinishedTrigger | None = None
+    # Only records matching this filter tree (`civex.domain.filters` wire
+    # shape, as a schedule's `where`) start it by itself: every automatic
+    # start (a record added or changed, a schedule, another workflow
+    # finishing) is held to it. A run started by hand is not.
+    where: dict | None = None
+
+    @field_validator("where")
+    @classmethod
+    def _where(cls, v: dict | None) -> dict | None:
+        if v is not None:
+            try:
+                parse_filter_tree(v)
+            except CivexValidationError as e:
+                raise ValueError(f"triggers.where: {e}") from e
+        return v
 
 
 class WorkflowInput(BaseModel):
@@ -692,14 +728,42 @@ class WorkflowDef(BaseModel):
                 "a schedule needs `runs_on: server`: a device has no clock to "
                 "start it by"
             )
-        if self.batch and (t is None or not (t.record_created or t.record_updated)):
+        if self.batch and (
+            t is None
+            or not (t.record_created or t.record_updated or t.workflow_finished)
+        ):
             raise ValueError(
-                "`batch: true` groups the records a record_created or "
-                "record_updated trigger matches, and this workflow has none"
+                "`batch: true` groups the records a record_created, "
+                "record_updated or workflow_finished trigger starts it on, and "
+                "this workflow has none"
+            )
+        if t is not None and t.workflow_finished is not None:
+            if t.workflow_finished.workflow == self.name:
+                raise ValueError(
+                    "`workflow_finished` names this workflow itself: it can't "
+                    "start when it finishes"
+                )
+        if t is not None and t.where is not None and record_kind(self) is None:
+            raise ValueError(
+                "`triggers.where` needs a kind of record (`record_schema`) to filter"
             )
         if self.needs.secrets and self.runs_on != "server":
             raise ValueError("secrets are only available to `runs_on: server`")
         return self
+
+
+def record_kind(wf: WorkflowDef) -> str | None:
+    """The kind of record the workflow works on: its `record_schema`, else the
+    kind one of its triggers names; None when it has none."""
+    t = wf.triggers
+    if wf.record_schema:
+        return wf.record_schema
+    if t is None:
+        return None
+    for trig in (t.record_created, t.record_updated, t.schedule):
+        if trig is not None and trig.schema_name:
+            return trig.schema_name
+    return None
 
 
 def effective_run(wf: WorkflowDef, spec: StepRun) -> StepRun:
@@ -789,6 +853,10 @@ def trigger_summaries(wf: WorkflowDef) -> list[str]:
         if trigger.fields:
             text += f" ({', '.join(trigger.fields)})"
         out.append(text)
+    after = wf.triggers.workflow_finished if wf.triggers else None
+    if after is not None:
+        verb = "succeeds" if after.when == "succeeded" else "finishes"
+        out.append(f"after {after.workflow} {verb}")
     return out
 
 

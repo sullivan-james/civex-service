@@ -31,8 +31,13 @@ export interface Workflow {
 }
 
 export interface WorkflowTrigger {
-  schema_name: string
+  /** Null for a trigger about no kind of record (`workflow_finished`). */
+  schema_name: string | null
   fields: string[] | null
+  /** `workflow_finished`: the workflow whose end starts it. */
+  workflow?: string | null
+  /** `workflow_finished`: `succeeded` or `finished` (either way). */
+  when?: string | null
 }
 
 /** A folder on the computer civex runs on, to read the files of a step from. */

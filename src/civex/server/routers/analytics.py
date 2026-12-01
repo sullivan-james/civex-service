@@ -60,7 +60,7 @@ def analytics_filters(
     trigger: str | None = Query(
         default=None,
         description="Workflow trigger to scope to: record_created, "
-        "record_updated, or manual.",
+        "record_updated, schedule, workflow_finished, or manual.",
     ),
     entity_type: str | None = Query(
         default=None,
@@ -187,7 +187,7 @@ def job_trigger_breakdown(
     ctx: AppContext = Depends(get_ctx),
 ):
     """Job counts grouped by trigger type (record_created, record_updated,
-    manual) -- a snapshot over the filtered range, not a time series.
+    schedule, workflow_finished, manual) -- a snapshot over the filtered range, not a time series.
     Applies `start`, `end`, `workflow_id`, `status`, `trigger`."""
     items = ctx.analytics_svc.trigger_breakdown(filters)
     return TriggerBreakdownResponse(

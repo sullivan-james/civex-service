@@ -142,6 +142,11 @@ def _triggers(wf: WorkflowDef) -> dict[str, WorkflowTriggerResponse] | None:
             schema_name=wf.triggers.record_updated.schema_name,
             fields=wf.triggers.record_updated.fields,
         )
+    if wf.triggers.workflow_finished:
+        triggers["workflow_finished"] = WorkflowTriggerResponse(
+            workflow=wf.triggers.workflow_finished.workflow,
+            when=wf.triggers.workflow_finished.when,
+        )
     return triggers or None
 
 

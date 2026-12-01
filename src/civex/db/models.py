@@ -691,7 +691,7 @@ class WorkflowJob(Base):
     Jobs are enqueued automatically when a record event matches a workflow trigger,
     or manually via `civex worker enqueue`. The worker drains pending jobs in order.
     status: pending → running → completed | failed | cancelled
-    trigger: record_created | record_updated | manual
+    trigger: record_created | record_updated | schedule | workflow_finished | manual
     """
 
     __tablename__ = "workflow_jobs"

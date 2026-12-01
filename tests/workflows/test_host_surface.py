@@ -15,6 +15,7 @@ from civex.workflows.host import (
     list_definitions,
     match_triggers,
     next_fire,
+    passing,
     run_pending,
 )
 
@@ -89,6 +90,36 @@ def test_match_triggers_reads_the_feed_range_in_bulk(project) -> None:
     assert match_triggers(proj, dev, after=0).matches == []
     limited = match_triggers(proj, defs, after=0, max_entries=1)
     assert limited.more
+
+
+def test_match_triggers_keeps_the_records_its_condition_lets_through(project) -> None:
+    ctx, proj = project
+    held = _WF.replace(
+        "  schedule:", '  where: {field: title, op: eq, value: "1"}\n  schedule:'
+    )
+    defs, problems = list_definitions(
+        {"tag": held, "other": _WF.replace("tag", "other")}
+    )
+    assert problems == {}
+    recs = [ctx.record_svc.add("c", "doc", {"title": str(i)}) for i in range(3)]
+    ctx.commit()
+    scan = match_triggers(proj, defs, after=0)
+    by = {m.workflow: m for m in scan.matches if m.event == "record_created"}
+    assert by["tag"].record_ids == [str(recs[1].id)]
+    assert len(by["other"].record_ids) == 3  # no condition: every record
+    ids = [str(r.id) for r in recs]
+    (tag,) = [d for d in defs if d.name == "tag"]
+    assert passing(proj, tag, ids) == [str(recs[1].id)]
+    (other,) = [d for d in defs if d.name == "other"]
+    assert passing(proj, other, ids) == ids
+    assert passing(proj, other.workflow, ids) == ids
+    none = held.replace('value: "1"', 'value: "9"')
+    defs, _ = list_definitions({"tag": none})
+    assert [
+        m
+        for m in match_triggers(proj, defs, after=0).matches
+        if m.event == "record_created"
+    ] == []
 
 
 def test_scheduled_runs_select_records_or_none(project) -> None:

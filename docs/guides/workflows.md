@@ -68,6 +68,22 @@ Creating a record also fires `record_updated` for each field given a value, so a
 `record_updated` trigger on `reading` covers a sample created with its reading
 already attached. You don't need both.
 
+To start one workflow when another finishes, name it. It runs on the same
+records: with `when: succeeded` (the default) only after a success, with
+`when: finished` either way.
+
+```yaml
+record_schema: sample
+triggers:
+  workflow_finished: {workflow: read-sample-time, when: succeeded}
+  where: {field: reading, op: is_null, value: false}   # only these records
+```
+
+`where` holds every start that happens by itself (a record added or changed, a
+schedule, another workflow finishing) to a filter on the workflow's kind of
+record; records that don't match are skipped. Running it by hand runs on what
+you chose.
+
 Changes that arrive by [sync](sync.md) never trigger workflows. A chain of
 workflows triggering each other stops after 10 hops. See
 [Stopping automation](automation.md#stopping-automation).

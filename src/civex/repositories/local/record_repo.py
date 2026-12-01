@@ -81,6 +81,7 @@ def _is_unfiltered(query: ResolvedQuery) -> bool:
         and query.filter_tree is None
         and query.created_after is None
         and query.created_before is None
+        and query.ids is None
     )
 
 
@@ -1821,6 +1822,8 @@ def _base_query(session: Session, query: ResolvedQuery, is_postgres: bool = Fals
         q = q.filter(Record.created_at >= query.created_after)
     if query.created_before is not None:
         q = q.filter(Record.created_at < query.created_before)
+    if query.ids is not None:
+        q = q.filter(Record.id.in_(query.ids) if query.ids else false())
     return q
 
 

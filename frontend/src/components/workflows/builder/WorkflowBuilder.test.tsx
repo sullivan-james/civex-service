@@ -15,9 +15,15 @@ import { MemoryRouter } from 'react-router'
 import { useState } from 'react'
 import type { StepInfo } from '../../../api/steps'
 import type { Schema } from '../../../api/schemas'
-import { emptyDraft, type WorkflowDraft } from '../../../utils/workflowModel'
+import {
+  emptyDraft,
+  readDraft,
+  writeDraft,
+  type WorkflowDraft,
+} from '../../../utils/workflowModel'
 import { checkDraft } from '../../../utils/workflowChecks'
 import { WorkflowBuilder, type BuilderView } from './WorkflowBuilder'
+import { workflowsApi, type Workflow } from '../../../api/workflows'
 
 const plugin = (over: Partial<StepInfo>): StepInfo => ({
   id: 'x',
@@ -158,19 +164,24 @@ function Harness({
   stem,
   view = 'all',
   test,
+  yaml = false,
 }: {
   initial: WorkflowDraft
   stem?: string
   view?: BuilderView
   test?: { canRun: boolean }
+  /** Each change goes through the YAML and back, as the editor page does. */
+  yaml?: boolean
 }) {
   const [draft, setDraft] = useState(initial)
   return (
     <WorkflowBuilder
       draft={draft}
       onChange={(next) => {
-        keep(next)
-        setDraft(next)
+        const read = yaml ? readDraft(writeDraft('', next)) : null
+        const now = read?.ok ? read.draft : next
+        keep(now)
+        setDraft(now)
       }}
       plugins={PLUGINS}
       schemas={SCHEMAS}
@@ -189,7 +200,7 @@ function Harness({
 function renderIt(
   initial: WorkflowDraft,
   stem?: string,
-  more: { view?: BuilderView; test?: { canRun: boolean } } = {},
+  more: { view?: BuilderView; test?: { canRun: boolean }; yaml?: boolean } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -473,6 +484,85 @@ describe('the editor: Starts when, Runs for, steps', () => {
     await user.clear(cron)
     await user.type(cron, '61 * * * *')
     expect(screen.getByText(/outside 0-59/)).toBeInTheDocument()
+  })
+
+  it('puts the schedule’s records under the schedule, with no count', async () => {
+    const user = userEvent.setup()
+    renderIt({ ...emptyDraft(), name: 'Nightly', schema: 'recording' })
+    expect(screen.queryByText(/Each time the schedule comes round/)).toBeNull()
+    await user.click(screen.getByRole('checkbox', { name: 'On a schedule' }))
+    expect(
+      screen.getByRole('checkbox', {
+        name: /Each time the schedule comes round/,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Which ones')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Which ones' })).toBeNull()
+  })
+
+  it('starts after another workflow, chosen from the others', async () => {
+    const row = (name: string): Workflow => ({
+      name,
+      description: null,
+      steps: 1,
+      filename: `${name}.yaml`,
+      stem: name,
+      record_schema: null,
+      inputs: null,
+      runs_on: [],
+      enabled: true,
+    })
+    vi.spyOn(workflowsApi, 'list').mockResolvedValue([
+      row('Stats'),
+      row('Import'),
+    ])
+    vi.spyOn(workflowsApi, 'get').mockResolvedValue({
+      ...row('Import'),
+      content: 'name: Import\nruns_on: server\nsteps: []\n',
+      step_list: [],
+      triggers: null,
+    })
+    const user = userEvent.setup()
+    renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
+    await user.click(
+      screen.getByRole('checkbox', { name: 'When another workflow finishes' }),
+    )
+    const pick = screen.getByRole('combobox', { name: 'Workflow' })
+    await screen.findByRole('option', { name: 'Import' })
+    expect(within(pick).queryByRole('option', { name: 'Stats' })).toBeNull() // not itself
+    await user.selectOptions(pick, 'Import')
+    expect(latest.after).toEqual({ workflow: 'Import', when: 'succeeded' })
+    await user.click(screen.getByRole('radio', { name: 'either way' }))
+    expect(latest.after).toEqual({ workflow: 'Import', when: 'finished' })
+    // It runs on a host, this one on this computer.
+    expect(
+      await screen.findByText(/runs on a host and this one on this computer/),
+    ).toBeInTheDocument()
+    vi.restoreAllMocks()
+  })
+
+  it('holds what starts by itself to a filter, only with a kind of record', async () => {
+    const user = userEvent.setup()
+    const { unmount } = renderIt({ ...emptyDraft(), name: 'Loose' })
+    expect(screen.queryByRole('checkbox', { name: /Only for/ })).toBeNull()
+    unmount()
+    renderIt(
+      { ...emptyDraft(), name: 'Stats', schema: 'recording' },
+      undefined,
+      { yaml: true },
+    )
+    const row = screen.getByRole('checkbox', {
+      name: 'Only for Recordings where…',
+    })
+    await user.click(row)
+    // Nothing chosen yet: nothing written, and it stays ticked.
+    expect(
+      screen.getByText(/skipped when it starts by itself/),
+    ).toBeInTheDocument()
+    expect(row).toBeChecked()
+    expect(latest.onlyWhere).toBeNull()
+    await user.click(row)
+    expect(screen.queryByText(/skipped when it starts by itself/)).toBeNull()
   })
 
   it('shows what the checks find beside the field they are about', () => {
