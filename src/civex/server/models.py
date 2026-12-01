@@ -22,7 +22,11 @@ from civex.workflows.hosted_runs import (
     STAGES,
     MAX_STEP_LOG_LINES,
     MAX_WARNINGS,
+    MAX_FACT_CHARS,
+    MAX_PACKAGES,
+    MAX_SETUP_COMMANDS,
     HostArtifact,
+    HostEnvironment,
     HostRun,
     HostRunDetail,
 )
@@ -2666,6 +2670,99 @@ def _step_story(step: dict[str, Any]) -> dict[str, Any]:
     return story
 
 
+# What a program step's outputs carry besides what it gave.
+_NOT_GIVEN = frozenset(
+    {
+        "log",
+        "warnings",
+        "undeclared",
+        "updates",
+        "resolved",
+        "records_set",
+        "records_created",
+        "records_deleted",
+        "files",
+    }
+)
+
+
+def _items(value: Any) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    n = _count_of(value)
+    if n is not None:
+        return n
+    return 1 if value not in (None, "", {}) else 0
+
+
+def run_stories(
+    rows: list[tuple[str, str, dict[str, Any] | None, Any]],
+) -> dict[str, dict[str, Any]]:
+    """What each step got, saved, left out and gave across a host's run's
+    records (civex runs' `step_outputs`), by step id, for its card."""
+    out: dict[str, dict[str, Any]] = {}
+    for step_id, status, inputs, outputs in rows:
+        one = _step_story({"inputs": inputs, "outputs": outputs})
+        st = out.setdefault(
+            step_id,
+            {"got": {}, "saved": None, "problems": {}, "gave": {}},
+        )
+        for g in one["got"]:
+            have = st["got"].get(g.name, 0)
+            st["got"][g.name] = (
+                None if have is None or g.count is None else have + g.count
+            )
+        saved = one.get("saved")
+        if saved is not None:
+            if st["saved"] is None:
+                st["saved"] = saved.model_copy()
+            else:
+                for k in (
+                    "created",
+                    "updated",
+                    "unchanged",
+                    "not_saved",
+                    "not_for_step",
+                ):
+                    setattr(st["saved"], k, getattr(st["saved"], k) + getattr(saved, k))
+        for p in one.get("problems") or []:
+            have = st["problems"].get(p.reason)
+            if have is None:
+                st["problems"][p.reason] = p.model_copy()
+            else:
+                have.count += p.count
+                have.examples = (
+                    have.examples + [e for e in p.examples if e not in have.examples]
+                )[:3]
+        if (
+            isinstance(outputs, dict)
+            and status != "skipped"
+            and not not_saved.is_saving(outputs)
+        ):
+            for k, v in outputs.items():
+                if k in _NOT_GIVEN:
+                    continue
+                n = _items(v)
+                if n:
+                    g = st["gave"].setdefault(k, [0, 0])
+                    g[0] += 1
+                    g[1] += n
+    return {
+        k: {
+            "got": [StepGotResponse(name=n, count=c) for n, c in v["got"].items()],
+            "saved": v["saved"],
+            "problems": list(v["problems"].values()),
+            "gave": [
+                StepGaveCountResponse(name=n, records=r, items=i)
+                for n, (r, i) in v["gave"].items()
+            ],
+        }
+        for k, v in out.items()
+    }
+
+
 class WorkflowRunStepResponse(BaseModel):
     step_id: str
     plugin: str
@@ -2721,6 +2818,103 @@ class WorkflowRunStepResponse(BaseModel):
         default_factory=list,
         description="Why a saving step left rows or files out, once per reason.",
     )
+    gave: list[StepGaveCountResponse] = Field(
+        default_factory=list,
+        description="A host's runs: each output the step gave, on how many "
+        "records and how many items in all (outputs it never gave are left out).",
+    )
+    stories_partial: bool = Field(
+        default=False,
+        description="`got`, `saved`, `problems` and `gave` were read from the "
+        "run's first records only.",
+    )
+    built: StepBuiltResponse | None = Field(
+        default=None,
+        description="How the step's environment was made, a part at a time, "
+        "when the host can say.",
+    )
+
+
+class StepGaveCountResponse(BaseModel):
+    name: str
+    records: int = Field(description="Records it gave this on.")
+    items: int = Field(description="Items in all (a list's length, a number's value).")
+
+
+class SetupCommandResponse(BaseModel):
+    command: str
+    seconds: float | None = None
+    exit_code: int | None = None
+
+
+class StepBuiltResponse(BaseModel):
+    """How a step's environment was made; each part null when not known."""
+
+    image: str | None = None
+    digest: str | None = None
+    image_pulled: bool | None = Field(
+        default=None, description="Fetched for the step (false: already there)."
+    )
+    image_seconds: float | None = None
+    setup: list[SetupCommandResponse] = Field(default_factory=list)
+    setup_seconds: float | None = None
+    setup_reused_from: datetime | None = Field(
+        default=None,
+        description="An environment prepared earlier was reused: when it was made.",
+    )
+    packages: list[str] = Field(
+        default_factory=list, description='What the setup installed, "name==version".'
+    )
+    packages_more: int = 0
+    cache_restored: bool | None = None
+    cache_saved: bool | None = None
+    cache_detail: str | None = None
+    cpu: float | None = None
+    memory_mb: int | None = None
+    scratch_mb: int | None = None
+    peak_memory_mb: float | None = None
+    cpu_seconds: float | None = None
+    runner: str | None = None
+    sandbox: str | None = None
+    sandbox_reused: bool | None = None
+    sandbox_seconds: float | None = None
+
+    @classmethod
+    def from_host(cls, e: HostEnvironment) -> StepBuiltResponse:
+        def cut(v: str | None) -> str | None:
+            return v[:MAX_FACT_CHARS] if isinstance(v, str) else None
+
+        packages = [str(p)[:MAX_FACT_CHARS] for p in e.packages]
+        return cls(
+            image=cut(e.image),
+            digest=cut(e.digest),
+            image_pulled=e.image_pulled,
+            image_seconds=e.image_seconds,
+            setup=[
+                SetupCommandResponse(
+                    command=c.command[:MAX_FACT_CHARS],
+                    seconds=c.seconds,
+                    exit_code=c.exit_code,
+                )
+                for c in e.setup[:MAX_SETUP_COMMANDS]
+            ],
+            setup_seconds=e.setup_seconds,
+            setup_reused_from=e.setup_reused_from,
+            packages=packages[:MAX_PACKAGES],
+            packages_more=e.packages_more + max(0, len(packages) - MAX_PACKAGES),
+            cache_restored=e.cache_restored,
+            cache_saved=e.cache_saved,
+            cache_detail=cut(e.cache_detail),
+            cpu=e.cpu,
+            memory_mb=e.memory_mb,
+            scratch_mb=e.scratch_mb,
+            peak_memory_mb=e.peak_memory_mb,
+            cpu_seconds=e.cpu_seconds,
+            runner=cut(e.runner),
+            sandbox=cut(e.sandbox),
+            sandbox_reused=e.sandbox_reused,
+            sandbox_seconds=e.sandbox_seconds,
+        )
 
 
 class StepGotResponse(BaseModel):
@@ -2897,6 +3091,18 @@ class WorkflowRunResponse(BaseModel):
         description="Whether `/runs/{id}/changes` and `/runs/{id}/steps/{step}` "
         "answer for the caller.",
     )
+    rerun_of: str | None = Field(
+        default=None, description="The run this one was started again from."
+    )
+    flow_hours: float | None = Field(
+        default=None,
+        description="The host keeps what each step took in and gave per record "
+        "for this many hours after a run ends; null: kept with the run.",
+    )
+    flow_kept: bool = Field(
+        default=True,
+        description="Whether `/runs/{id}/steps/{step}` still has it.",
+    )
 
     @classmethod
     def from_host(
@@ -2939,6 +3145,9 @@ class WorkflowRunResponse(BaseModel):
                     # restored cache) is said only for a step that failed.
                     notes=x.notes[-MAX_STEP_LOG_LINES:] if x.status == "failed" else [],
                     environment=bounded_environment(x.environment),
+                    built=StepBuiltResponse.from_host(x.built)
+                    if x.built is not None
+                    else None,
                 )
                 for x in detail.steps
             ]
@@ -3001,6 +3210,11 @@ class WorkflowRunResponse(BaseModel):
             runner_class=run.runner_class,
             can_undo=detail.can_undo if detail is not None else False,
             may_see_details=detail.may_see_details if detail is not None else False,
+            rerun_of=run.rerun_of,
+            flow_hours=detail.flow_hours if detail is not None else None,
+            flow_kept=detail.flow_kept
+            if detail is not None and detail.flow_hours is not None
+            else True,
         )
 
     @classmethod
@@ -3112,6 +3326,51 @@ class RunStepDetailResponse(BaseModel):
     outputs: dict[str, Any] | None = None
     error: str | None = None
     clipped: bool = False
+    names_only: bool = Field(
+        default=False,
+        description="Too big to keep: only the names of what it took in and gave.",
+    )
+
+
+class RunRecordChangeBrief(BaseModel):
+    record_id: str
+    action: str = Field(description="added, changed, deleted or restored.")
+    name: str | None = None
+    kind: str | None = None
+    fields: list[dict[str, Any]] = Field(
+        default_factory=list, description="Its first fields, before and after."
+    )
+    field_names: list[str] = Field(
+        default_factory=list, description="The fields it set, by label (at most 100)."
+    )
+    field_count: int = 0
+
+
+class RunRecordRowResponse(BaseModel):
+    """One record of a host's run: how it went and what it changed."""
+
+    job_id: str
+    record_id: str | None = None
+    name: str | None = Field(default=None, description="The record's name now.")
+    kind: str | None = None
+    status: str
+    seconds: float | None = None
+    error: str | None = None
+    summary: str | None = Field(
+        default=None, description="The last line the run printed for it."
+    )
+    changes: list[RunRecordChangeBrief] = Field(default_factory=list)
+    more_changes: int = 0
+
+
+class RunRecordsResponse(BaseModel):
+    rows: list[RunRecordRowResponse] = Field(default_factory=list)
+    total: int = Field(description="Records matching the filter.")
+    statuses: dict[str, int] = Field(
+        default_factory=dict, description="Records per status, the whole run."
+    )
+    offset: int = 0
+    limit: int = 50
 
 
 class RerunJobsRequest(BaseModel):

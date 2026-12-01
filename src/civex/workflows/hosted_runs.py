@@ -20,6 +20,9 @@ from typing import Any, Protocol, runtime_checkable
 __all__ = [
     "CancelsRuns",
     "HostArtifact",
+    "HostEnvironment",
+    "HostSetupCommand",
+    "KeepsStepFlow",
     "HostFailedRecord",
     "HostRun",
     "HostWarning",
@@ -105,6 +108,9 @@ class HostRun:
     # runner class they ran on. None (or 0 minutes): not reported, not shown.
     minutes: float | None = None
     runner_class: str | None = None
+    # For a run started again from another: that run's id (the page links to
+    # it). None: not a rerun, or the host does not say.
+    rerun_of: str | None = None
 
 
 STAGE_QUEUED = "queued"
@@ -141,6 +147,70 @@ class HostStep:
     # `{"where": "this machine", "os": ...}`. Empty when the host says nothing
     # (at most 20 entries, each a short string).
     environment: dict[str, str] = field(default_factory=dict)
+    # How the step's environment came to be, in order, when the host can say
+    # (a step on many records: the first record's, which the rest reused).
+    # None: the host says nothing more than `environment`.
+    built: HostEnvironment | None = None
+
+
+# Bounds on what a host says about an environment.
+MAX_SETUP_COMMANDS = 50
+MAX_PACKAGES = 200
+MAX_FACT_CHARS = 300
+
+
+@dataclass(frozen=True)
+class HostSetupCommand:
+    """One command of a step's setup, as it ran."""
+
+    command: str
+    seconds: float | None = None
+    # None: not known (the setup ran as one script and only its whole time is
+    # known, or it stopped before this command).
+    exit_code: int | None = None
+
+
+@dataclass(frozen=True)
+class HostEnvironment:
+    """How a step's environment was made, a part at a time: the image, its
+    setup, what that installed, the cache, what the step was given and used,
+    and where it ran. Each part is None (or empty) when the host does not
+    know it; a page shows only what is known. Never secrets or environment
+    variables."""
+
+    # The image asked for and what it resolved to.
+    image: str | None = None
+    digest: str | None = None
+    # True: fetched for this step; False: the runner already had it.
+    image_pulled: bool | None = None
+    image_seconds: float | None = None
+    # The setup commands (at most `MAX_SETUP_COMMANDS`) and the whole setup's
+    # time; when an environment prepared earlier was reused, when that was
+    # (the commands are then the ones that made it).
+    setup: list[HostSetupCommand] = field(default_factory=list)
+    setup_seconds: float | None = None
+    setup_reused_from: datetime | None = None
+    # What the setup installed, "name==version", at most `MAX_PACKAGES`;
+    # `packages_more` how many were left out.
+    packages: list[str] = field(default_factory=list)
+    packages_more: int = 0
+    # The step's cache: restored before it (None: not asked, or not known),
+    # saved after it, and a few words ("12 files, 340 KB").
+    cache_restored: bool | None = None
+    cache_saved: bool | None = None
+    cache_detail: str | None = None
+    # What the step was given and what it used at most.
+    cpu: float | None = None
+    memory_mb: int | None = None
+    scratch_mb: int | None = None
+    peak_memory_mb: float | None = None
+    cpu_seconds: float | None = None
+    # Where it ran: the runner's name, the sandbox ("gVisor"), whether a
+    # sandbox kept from an earlier step was reused, and the time to start it.
+    runner: str | None = None
+    sandbox: str | None = None
+    sandbox_reused: bool | None = None
+    sandbox_seconds: float | None = None
 
 
 @dataclass(frozen=True)
@@ -220,6 +290,11 @@ class HostRunDetail:
     # for cancel and rerun); civex still checks each change against the
     # caller's own rights.
     can_undo: bool = False
+    # A host that keeps what each step took in and gave per record for a while
+    # (`KeepsStepFlow`): for how many hours after the run ends, and whether it
+    # still has them. None: civex's own runs say (kept with them).
+    flow_hours: float | None = None
+    flow_kept: bool = False
 
 
 @runtime_checkable
@@ -251,6 +326,21 @@ class ListsRunJobs(Protocol):
     def jobs_of(self, run_id: str) -> list[str] | None:
         """The ids of the civex runs the host made for `run_id`, in the order
         it made them (None: no such run, or the host cannot say)."""
+        ...
+
+
+@runtime_checkable
+class KeepsStepFlow(Protocol):
+    """What a host adds to `HostedRuns` when it keeps what each step of a run
+    took in and gave per record itself, for a while (`HostRunDetail.flow_hours`):
+    the page then reads it here, not from civex's own runs. A host builds what
+    it keeps with `civex.workflows.host.step_flow`."""
+
+    def step_flow(
+        self, run_id: str, step_id: str, record_id: str | None
+    ) -> dict[str, Any] | None:
+        """One step on one record (None: a failed one, else the first), as
+        `step_flow` gave it; None when it is not kept (any more)."""
         ...
 
 

@@ -713,6 +713,22 @@ class WorkflowJobRepository(Protocol):
         """One of these runs that has `step_id`, a failed one first."""
         ...
 
+    def run_rows(self, job_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
+        """These runs, light: job_id, record_id, status, seconds."""
+        ...
+
+    def run_logs(
+        self, job_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[str | None, str | None]]:
+        """Each run's error and log (at most a chunk)."""
+        ...
+
+    def step_outputs(
+        self, job_ids: list[uuid.UUID]
+    ) -> list[tuple[str, str, dict[str, Any] | None, Any]]:
+        """Each step of these runs (at most a chunk): id, status, inputs, outputs."""
+        ...
+
     def count_active_for_workflow(self, workflow_name: str) -> int: ...
     def failure_counts_by_step(
         self,

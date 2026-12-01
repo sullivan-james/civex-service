@@ -18,6 +18,9 @@ from civex.server.models import (
     BatchRevertResponse,
     RerunRunRequest,
     RunChangesResponse,
+    RunRecordChangeBrief,
+    RunRecordRowResponse,
+    RunRecordsResponse,
     RunStepDetailResponse,
     WorkflowRunResponse,
     WorkflowRunStepResponse,
@@ -26,11 +29,16 @@ from civex.workflows.hosted_runs import (
     CancelsRuns,
     HostedRuns,
     HostRunDetail,
+    KeepsStepFlow,
     ListsRunJobs,
     RerunOptions,
     RerunsRuns,
 )
+from civex.server.models import run_stories
 from civex.workflows.trial import clip_value
+
+# The records a run's step cards are read from (what each got, saved and gave).
+MAX_STORY_RECORDS = 500
 
 # A run's log holds the records it was about: for someone who can see everything.
 router = APIRouter(prefix="/runs", tags=["jobs"], dependencies=[reads_whole_project()])
@@ -90,6 +98,10 @@ def get_run(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
         jobs = _host_jobs(hosted, run_id, found)
         if jobs:
             _add_step_totals(out, ctx.job_svc.step_totals(jobs))
+            _add_stories(out, ctx.job_svc.step_outputs(jobs[:MAX_STORY_RECORDS]))
+            if len(jobs) > MAX_STORY_RECORDS:
+                for st in out.steps or []:
+                    st.stories_partial = True
         return out
     return WorkflowRunResponse.from_dto(_local_job(ctx, run_id), detail=True)
 
@@ -156,6 +168,28 @@ def _add_step_totals(out: WorkflowRunResponse, totals: list[dict]) -> None:
     out.steps = sorted(steps.values(), key=lambda st: order.get(st.step_id, len(order)))
 
 
+def _add_stories(out: WorkflowRunResponse, rows: list) -> None:
+    """A host's steps, with what each got, saved, left out and gave."""
+    stories = run_stories(rows)
+    for st in out.steps or []:
+        story = stories.get(st.step_id)
+        if story is None:
+            continue
+        st.got = story["got"]
+        st.saved = story["saved"]
+        st.problems = story["problems"]
+        st.gave = story["gave"]
+
+
+def _summary(log: str | None) -> str | None:
+    """The last line a run printed, short."""
+    for line in reversed((log or "").splitlines()):
+        line = line.strip()
+        if line:
+            return line[:200]
+    return None
+
+
 def _run_jobs(
     ctx: AppContext, run_id: str
 ) -> tuple[list[uuid.UUID], HostRunDetail | None]:
@@ -181,6 +215,67 @@ def run_changes(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
     return RunChangesResponse(**ctx.history_svc.run_changes([b.id for b in batches]))
 
 
+@router.get("/{run_id}/records", response_model=RunRecordsResponse)
+def run_records(
+    run_id: str,
+    status: str | None = Query(default=None, description="Only records that ended so."),
+    sort: str = Query(
+        default="order",
+        pattern="^(order|status|slowest)$",
+        description="order (as run), status (failed first) or slowest.",
+    ),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    ctx: AppContext = Depends(get_read_ctx),
+):
+    """A run's records, a page at a time: each with its name, how it went, how
+    long it took, the last line it printed and what it changed."""
+    jobs, _ = _run_jobs(ctx, run_id)
+    rows = ctx.job_svc.run_rows(jobs)
+    statuses: dict[str, int] = {}
+    for r in rows:
+        statuses[r["status"]] = statuses.get(r["status"], 0) + 1
+    if status:
+        rows = [r for r in rows if r["status"] == status]
+    if sort == "status":
+        rows.sort(key=lambda r: r["status"] != "failed")
+    elif sort == "slowest":
+        rows.sort(key=lambda r: -(r["seconds"] or 0.0))
+    page = rows[offset : offset + limit]
+    ids = [r["job_id"] for r in page]
+    logs = ctx.job_svc.run_logs(ids)
+    changes = ctx.history_svc.changes_of_runs([str(i) for i in ids])
+    names = {
+        str(r.id): r
+        for r in ctx.record_svc.labels(
+            [str(r["record_id"]) for r in page if r["record_id"]]
+        )
+    }
+    out = []
+    for r in page:
+        rid = str(r["record_id"]) if r["record_id"] else None
+        rec = names.get(rid) if rid else None
+        error, log = logs.get(r["job_id"], (None, None))
+        ch = changes.get(str(r["job_id"]), {})
+        out.append(
+            RunRecordRowResponse(
+                job_id=str(r["job_id"]),
+                record_id=rid,
+                name=rec.natural_name if rec else None,
+                kind=rec.schema_name if rec else None,
+                status=r["status"],
+                seconds=r["seconds"],
+                error=error,
+                summary=_summary(log),
+                changes=[RunRecordChangeBrief(**c) for c in ch.get("records", [])],
+                more_changes=ch.get("more", 0),
+            )
+        )
+    return RunRecordsResponse(
+        rows=out, total=len(rows), statuses=statuses, offset=offset, limit=limit
+    )
+
+
 @router.get("/{run_id}/steps/{step_id}", response_model=RunStepDetailResponse)
 def run_step(
     run_id: str,
@@ -192,8 +287,16 @@ def run_step(
     ),
     ctx: AppContext = Depends(get_read_ctx),
 ):
-    """What one step took in and gave, long values cut."""
-    jobs, _ = _run_jobs(ctx, run_id)
+    """What one step took in and gave, long values cut. Where the host keeps
+    it for a while (`KeepsStepFlow`), from the host: gone once it is not kept."""
+    jobs, found = _run_jobs(ctx, run_id)
+    hosted = _hosted(ctx)
+    if (
+        found is not None
+        and found.flow_hours is not None
+        and isinstance(hosted, KeepsStepFlow)
+    ):
+        return _kept_step(hosted, run_id, step_id, record, found.flow_hours)
     record_id = None
     if record:
         try:
@@ -225,6 +328,27 @@ def run_step(
         outputs=outputs,
         error=step.get("error"),
         clipped=cut_in or cut_out,
+    )
+
+
+def _kept_step(
+    hosted: KeepsStepFlow, run_id: str, step_id: str, record: str | None, hours: float
+) -> RunStepDetailResponse:
+    kept = hosted.step_flow(run_id, step_id, record)
+    if kept is None:
+        raise HTTPException(410, detail=f"Step details are kept for {hours:g} hours.")
+    return RunStepDetailResponse(
+        job_id=str(kept.get("job_id") or ""),
+        record_id=kept.get("record_id"),
+        step_id=step_id,
+        plugin=str(kept.get("plugin") or ""),
+        status=str(kept.get("status") or ""),
+        duration_seconds=float(kept.get("duration_seconds") or 0.0),
+        inputs=kept.get("inputs") or {},
+        outputs=kept.get("outputs"),
+        error=kept.get("error"),
+        clipped=bool(kept.get("clipped")),
+        names_only=kept.get("clipped") == "names",
     )
 
 

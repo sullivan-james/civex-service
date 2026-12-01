@@ -622,6 +622,62 @@ class LocalWorkflowJobRepository:
                     st["error"] = error
         return sorted(out.values(), key=lambda st: st["position"])
 
+    def run_rows(self, job_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
+        """These runs, light: id, record, status and seconds (no log, no
+        steps), in the order given. A chunk of runs per query."""
+        rows: dict[uuid.UUID, dict[str, Any]] = {}
+        for i in range(0, len(job_ids), _STEP_CHUNK):
+            for jid, rid, status, started, finished in (
+                self._s.query(
+                    WorkflowJob.id,
+                    WorkflowJob.record_id,
+                    WorkflowJob.status,
+                    WorkflowJob.started_at,
+                    WorkflowJob.finished_at,
+                )
+                .filter(WorkflowJob.id.in_(job_ids[i : i + _STEP_CHUNK]))
+                .all()
+            ):
+                rows[jid] = {
+                    "job_id": jid,
+                    "record_id": rid,
+                    "status": status,
+                    "seconds": (finished - started).total_seconds()
+                    if started and finished
+                    else None,
+                }
+        return [rows[j] for j in job_ids if j in rows]
+
+    def run_logs(
+        self, job_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[str | None, str | None]]:
+        """Each run's error and log, for a page of them."""
+        return {
+            jid: (error, log)
+            for jid, error, log in self._s.query(
+                WorkflowJob.id, WorkflowJob.error, WorkflowJob.log
+            )
+            .filter(WorkflowJob.id.in_(job_ids[:_STEP_CHUNK]))
+            .all()
+        }
+
+    def step_outputs(
+        self, job_ids: list[uuid.UUID]
+    ) -> list[tuple[str, str, dict[str, Any] | None, Any]]:
+        """Each step of these runs: step id, status, inputs and outputs (the
+        caller bounds how many runs it asks about)."""
+        return [
+            (step, status, inputs, outputs)
+            for step, status, inputs, outputs in self._s.query(
+                StepExecution.step_id,
+                StepExecution.status,
+                StepExecution.inputs,
+                StepExecution.outputs,
+            )
+            .filter(StepExecution.job_id.in_(job_ids[:_STEP_CHUNK]))
+            .all()
+        ]
+
     def job_with_step(
         self, job_ids: list[uuid.UUID], step_id: str, record_id: uuid.UUID | None
     ) -> uuid.UUID | None:

@@ -365,6 +365,50 @@ class AuditService:
             "total": total,
         }
 
+    def changes_of_runs(
+        self, run_ids: list[str], per_run: int = 5
+    ) -> dict[str, dict[str, Any]]:
+        """What each of these workflow runs (a page of a host's run's records)
+        changed: by run id, its first `per_run` record changes (each with its
+        fields' before and after, at most 8) and how many more. Bounded: one
+        read per run that wrote."""
+        batches = self.batches_of_runs(run_ids)
+        entries: list[tuple[str, AuditLogDTO]] = []
+        more: dict[str, int] = {}
+        for b in batches:
+            if not b.ref:
+                continue
+            page = self._audit.list_audit(
+                limit=per_run,
+                sort="timestamp:asc",
+                entity_type="record",
+                batch_ids=[b.id],
+            )
+            entries += [(b.ref, e) for e in page]
+            if len(page) >= per_run:
+                more[b.ref] = self._audit.count_audit(
+                    entity_type="record", batch_ids=[b.id]
+                ) - len(page)
+        out: dict[str, dict[str, Any]] = {}
+        shown = self._with_changes([e for _, e in entries])
+        for (ref, _), e in zip(entries, shown):
+            now = e.now or {}
+            row = out.setdefault(ref, {"records": [], "more": more.get(ref, 0)})
+            row["records"].append(
+                {
+                    "record_id": str(e.entity_id),
+                    "action": _RUN_ACTIONS.get(e.action, e.action),
+                    "name": now.get("name"),
+                    "kind": now.get("schema_name"),
+                    "fields": e.changes[:8],
+                    "field_names": [
+                        c.get("label") or c["field"] for c in e.changes[:100]
+                    ],
+                    "field_count": len(e.changes),
+                }
+            )
+        return out
+
     def scope_of(self, kind: str, ref: str) -> dict[str, Any]:
         """The `page` / `count` scope for one thing's history: a `record` (id or
         prefix), a `schema` (name; its own fields' entries included, inherited
