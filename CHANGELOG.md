@@ -16,7 +16,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   Undo, which says what it would put back first and undoes the whole run as
   one event in history, on a host too. A workflow that asks for files or
   values before it starts on a record asks on a page of its own; one that asks
-  nothing starts at once.
+  nothing starts at once. On a host a step's time is its own: the wait for a
+  runner and the getting ready are said apart ("waited 40s for a runner ·
+  prepared in 12s").
 
 - **A test as it goes.** While a workflow is tested, each step's card says
   where it is: Waiting, Waiting for a runner…, Preparing… (first run only)

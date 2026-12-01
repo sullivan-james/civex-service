@@ -740,6 +740,10 @@ export interface RunRow {
         /** On many records: how many it ended in each status. */
         records?: Record<string, number>
         longest_seconds?: number | null
+        /** A host's runs: the wait for a runner and the getting ready,
+         * apart from `duration_seconds`. */
+        waited_seconds?: number | null
+        prepared_seconds?: number | null
       }[]
     | null
   /** The record a run on one record was for. */

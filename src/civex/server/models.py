@@ -2607,6 +2607,16 @@ class WorkflowRunStepResponse(BaseModel):
     longest_seconds: float | None = Field(
         default=None, description="The longest it took on one record, for many."
     )
+    waited_seconds: float | None = Field(
+        default=None,
+        description="A host's runs: how long the step waited for a runner "
+        "(the longest of its records), not counted in `duration_seconds`.",
+    )
+    prepared_seconds: float | None = Field(
+        default=None,
+        description="A host's runs: how long the runner took to get the step "
+        "ready (image, sandbox), not counted in `duration_seconds`.",
+    )
 
 
 class ArtifactResponse(BaseModel):
@@ -2794,6 +2804,8 @@ class WorkflowRunResponse(BaseModel):
                     plugin="",
                     status=x.status,
                     duration_seconds=x.duration_seconds or 0.0,
+                    waited_seconds=x.waited_seconds,
+                    prepared_seconds=x.prepared_seconds,
                     log=collapse(x.log)[-MAX_STEP_LOG_LINES:],
                     # What the runner did on the way (a reused sandbox, a
                     # restored cache) is said only for a step that failed.

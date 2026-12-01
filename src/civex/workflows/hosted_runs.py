@@ -121,7 +121,14 @@ class HostStep:
     id: str
     # pending, running, completed, failed, cancelled or skipped.
     status: str
+    # How long the step itself ran: not counting the wait for a runner or
+    # getting its sandbox ready, which are given apart below.
     duration_seconds: float | None = None
+    # How long it waited for a runner to take it, and how long the runner took
+    # to get it ready (an image prepared, a sandbox started); the longest of
+    # its records for a step run on many. None: the host does not say.
+    waited_seconds: float | None = None
+    prepared_seconds: float | None = None
     # What the step itself printed, one line each (at most `MAX_STEP_LOG_LINES`,
     # the last ones when there were more).
     log: list[str] = field(default_factory=list)
