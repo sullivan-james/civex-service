@@ -476,7 +476,9 @@ export default function WorkflowEditorPage({
     return () => clearTimeout(t)
   }, [pipeline, added])
 
-  if (isNew && !template) {
+  // Only before anything is chosen: the builder's own links (a step, Add
+  // step, the sample) leave the query, and must not bring the picker back.
+  if (isNew && !template && content === null) {
     return (
       <Page
         breadcrumbs={breadcrumbs}
