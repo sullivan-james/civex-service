@@ -384,7 +384,7 @@ export function downloadReport(got: DownloadResult): string {
 }
 
 /** Everything that says where files are, asked again after they moved. */
-export function refreshPlaces(ctx: FlowContext) {
+export function refreshPlaces(ctx: Pick<FlowContext, 'qc'>) {
   for (const key of ['file-listing', 'store', 'records', 'record', 'remote'])
     void ctx.qc.invalidateQueries({ queryKey: [key] })
 }

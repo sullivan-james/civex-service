@@ -68,6 +68,19 @@ def prepare_context(ctx: AppContext, job: WorkflowJobDTO) -> WorkflowContext:
     )
 
 
+def bring_files_here(
+    ctx: AppContext, wf_def: WorkflowDef, wf_ctx: WorkflowContext
+) -> None:
+    """Download the files of the run's records its steps need that are only on
+    the server this project follows (`remote_files`), before the run writes
+    anything: the download commits, and the run's writes are kept or undone as
+    one."""
+    from civex.workflows import remote_files
+
+    records = wf_ctx.batch or ([wf_ctx.record] if wf_ctx.record else [])
+    remote_files.bring_here(ctx, remote_files.needed(wf_def, records))
+
+
 def _local_keeper(ctx: AppContext, run_id: str) -> Callable[[Path], None]:
     from civex.workflows.artifacts import local_root
 
@@ -116,6 +129,7 @@ def process_job(
                 )
             wf_ctx = prepare_context(ctx, job)
             wf_ctx.place = place
+            bring_files_here(ctx, wf_def, wf_ctx)
             if wf_ctx.step_runner is None and ctx.project.step_runner is None:
                 # Run here: what its jobs leave as artifacts stays here, beside
                 # this run's record. (A host's own runner keeps its own.)

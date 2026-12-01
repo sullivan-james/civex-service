@@ -631,6 +631,17 @@ export interface TrialResult {
   would_start: Record<string, number>
   error: ErrorDetails | null
   log: string | null
+  /** Files the steps need that are only on the server: the test didn't run
+   * (it downloads nothing without being asked). */
+  files_not_here?: FileNotHere[]
+}
+
+/** A file of the tested record that isn't on this computer. */
+export interface FileNotHere {
+  record_id: string
+  sha256: string
+  filename: string
+  size?: number | null
 }
 
 /** The narrowing a run list can ask for beyond status and record. */

@@ -2460,6 +2460,13 @@ class TrialRecordChange(BaseModel):
     )
 
 
+class TrialFileNotHere(BaseModel):
+    record_id: str
+    sha256: str
+    filename: str
+    size: int | None = None
+
+
 class WorkflowTrialResponse(BaseModel):
     ok: bool = Field(description="False when a step failed; `error` says which.")
     steps: list[dict] = Field(
@@ -2487,6 +2494,12 @@ class WorkflowTrialResponse(BaseModel):
         None, description="{kind, message, retryable, step} when a step failed."
     )
     log: str | None = None
+    files_not_here: list[TrialFileNotHere] = Field(
+        default_factory=list,
+        description="Files the steps need that are only on the server this "
+        "project follows: the test didn't run (it downloads nothing without "
+        "being asked). Download them, then test again.",
+    )
 
 
 # --- Jobs ---

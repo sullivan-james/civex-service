@@ -290,6 +290,12 @@ class WorkflowContext:
         """Whether this project's store holds the file's bytes."""
         return bool(self._app_ctx.file_svc.exists(sha256))
 
+    @property
+    def follows_server(self) -> bool:
+        """Whether a file missing here may be on the server this project
+        follows (a device synced to one; never a host)."""
+        return bool(self._app_ctx.sync_svc.fetches_files)
+
     def copy_file(self, sha256: str, dest: Path) -> None:
         """Write a stored file's bytes to `dest`, a chunk at a time."""
         with open(dest, "wb") as out:
