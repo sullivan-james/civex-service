@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import type { StepBuilt as Built } from '../../api/workflows'
 import { Button } from '../ui'
 import { formatTimestamp } from '../../utils/dates'
-import { preparedText, secs } from '../../utils/stepBuilt'
+import { secs } from '../../utils/stepBuilt'
 
 /** Packages shown before "+N more". */
 const SHOWN_PACKAGES = 12
@@ -70,10 +70,9 @@ export default function StepBuilt({
         ]
           .filter(Boolean)
           .join(', ')
-  const prepared = preparedText(b)
+  // How long getting ready took is on the step's Environment line.
   return (
     <div className="flex flex-col gap-2">
-      {prepared && <p className="text-fg-muted">{prepared}</p>}
       <ol aria-label="Environment" className="flex flex-col gap-1.5">
         {b.image && (
           <Row label="Image">

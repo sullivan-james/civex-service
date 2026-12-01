@@ -233,6 +233,11 @@ function RecordFlow({
           </div>
         ))}
         {gave.length === 0 && <Values values={rest} />}
+        {data.error && (
+          <p className="whitespace-pre-wrap break-words text-danger">
+            {data.error}
+          </p>
+        )}
         {data.names_only && (
           <p className="text-fg-muted">Too big to keep: names only.</p>
         )}
@@ -383,8 +388,13 @@ export default function RunSteps({
         const hasBody = perRecord || got.length > 0 || hasGave
         const env = st.environment ?? {}
         const hasEnv = !!st.built || Object.keys(env).length > 0
-        const before = beforeText(st)
-        const prepared = st.built ? preparedText(st.built) : ''
+        const breakdown = st.built ? preparedText(st.built) : ''
+        // With the breakdown, it alone says how long getting ready took.
+        const before = beforeText(
+          breakdown ? { waited_seconds: st.waited_seconds } : st,
+        )
+        const prepared =
+          breakdown && breakdown[0].toLowerCase() + breakdown.slice(1)
         const meta = [
           recordsText(st.records),
           st.duration_seconds > 0
@@ -509,12 +519,13 @@ export default function RunSteps({
                   )}
                 </div>
               )}
-              {(st.error || problems.length > 0) && (
+              {/* On a picked record its own error shows with what it gave. */}
+              {((st.error && !perRecord) || problems.length > 0) && (
                 <div
                   aria-label="Problems"
                   className="flex flex-col gap-1 rounded-md border border-attention-muted bg-attention-subtle px-3 py-2"
                 >
-                  {st.error && (
+                  {st.error && !perRecord && (
                     <p className="whitespace-pre-wrap break-words text-danger">
                       {st.error}
                     </p>
