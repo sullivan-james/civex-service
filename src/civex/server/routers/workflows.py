@@ -33,6 +33,7 @@ from starlette.concurrency import run_in_threadpool
 
 from civex.domain.features import HOSTED_RUNS, LOCAL_WORKFLOWS
 from civex.server.deps import (
+    current_project,
     edits_workflows,
     get_ctx,
     get_read_ctx,
@@ -76,6 +77,7 @@ from civex.workflows.hosted_runs import (
     HostTrial,
     HostTrialRecord,
     RunRequest,
+    StopsWorkflows,
     TriesWorkflows,
     TrialRequest,
 )
@@ -89,6 +91,17 @@ from civex.workflows.trial import (
 )
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
+
+
+def _tries_here(request: Request) -> None:
+    """Refuse a trial in this process where the host tries workflows on its own
+    runner (`POST /workflows/trials`): the two would not run a step the same
+    way, so only the host's answer is given there."""
+    features = current_project(request).features
+    if HOSTED_RUNS in features and LOCAL_WORKFLOWS not in features:
+        raise HTTPException(
+            501, detail="Workflows are tried on the host here: POST /workflows/trials."
+        )
 
 
 def _step_list(wf: WorkflowDef) -> list[WorkflowStepResponse]:
@@ -159,6 +172,8 @@ def _detail(
     "", response_model=list[WorkflowResponse], dependencies=[reads_whole_project()]
 )
 def list_workflows(ctx: AppContext = Depends(get_ctx)):
+    hosted = ctx.project.hosted_runs
+    stopped = hosted.stopped() if isinstance(hosted, StopsWorkflows) else {}
     return [
         WorkflowResponse(
             name=wf.name,
@@ -170,9 +185,24 @@ def list_workflows(ctx: AppContext = Depends(get_ctx)):
             inputs=_inputs(wf),
             enabled=wf.enabled,
             runs_on=trigger_summaries(wf),
+            stopped=stopped.get(wf.name),
         )
         for path, wf in ctx.workflow_svc.list_defs()
     ]
+
+
+@router.post("/{stem}/start-again", status_code=204, dependencies=[edits_workflows()])
+def start_workflow_again(stem: str, ctx: AppContext = Depends(get_ctx)):
+    """Let a workflow the host stopped starting by itself (after repeated
+    failures) start again. 501 where the host never stops one."""
+    hosted = ctx.project.hosted_runs
+    if not isinstance(hosted, StopsWorkflows):
+        raise HTTPException(501, detail="Workflows are not stopped here.")
+    try:
+        _, wf_def, _ = ctx.workflow_svc.get(stem)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    hosted.start_again(wf_def.name)
 
 
 @router.get("/types/{schema}", response_model=WorkflowTypesResponse)
@@ -697,7 +727,11 @@ async def _form_inputs(
 @router.post(
     "/try",
     response_model=WorkflowTrialResponse,
-    dependencies=[reads_whole_project(), edits_workflows()],
+    dependencies=[
+        Depends(_tries_here),
+        reads_whole_project(),
+        edits_workflows(),
+    ],
 )
 async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get_ctx)):
     """Try a workflow (saved or not: the YAML is sent) on one record without
@@ -749,7 +783,11 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
 @router.post(
     "/try-many",
     response_model=WorkflowTrialManyResponse,
-    dependencies=[reads_whole_project(), edits_workflows()],
+    dependencies=[
+        Depends(_tries_here),
+        reads_whole_project(),
+        edits_workflows(),
+    ],
 )
 async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(get_ctx)):
     """Try a workflow on several records at once, keeping nothing: each is

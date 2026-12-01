@@ -43,6 +43,10 @@ beforeEach(() => {
             enabled: true,
           },
         ])
+      if (url.pathname === '/api/collections')
+        return json([{ id: 'c1', name: 'Sea' }])
+      if (url.pathname === '/api/collections/Sea/record-counts')
+        return json({ selection: 6, recording: 266 })
       return json([])
     }),
   )
@@ -84,5 +88,12 @@ describe('Run on…', () => {
     )
     await waitFor(() => expect(posts).toHaveLength(2))
     expect(posts[1].body).toEqual({ record_ids: ['rec-1'] })
+  })
+
+  it('counts only the kind the workflow works on', async () => {
+    renderIt()
+    expect(
+      await screen.findByRole('button', { name: 'Run on 6 records' }),
+    ).toBeTruthy()
   })
 })

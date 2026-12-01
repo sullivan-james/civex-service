@@ -2085,6 +2085,12 @@ class WorkflowResponse(BaseModel):
         description="What starts it by itself, one line each "
         '("record_created on sample (site)"); empty if only run by hand.',
     )
+    stopped: str | None = Field(
+        default=None,
+        description='Why the host no longer starts it by itself ("Stopped after '
+        '5 failures"), until `POST /workflows/{stem}/start-again`; null while '
+        "it starts as usual.",
+    )
 
 
 class WorkflowTriggerResponse(BaseModel):

@@ -85,7 +85,10 @@ function RunOn({
       recordsApi.counts(where, { schema: workflow.record_schema ?? undefined }),
     enabled: !fromExplorer && !!where && ids.length === 0,
   })
-  const matching = Object.values(counts ?? {}).reduce((a, b) => a + b, 0)
+  // The counts come by kind: only the workflow's own kind is run on.
+  const matching = workflow.record_schema
+    ? (counts?.[workflow.record_schema] ?? 0)
+    : Object.values(counts ?? {}).reduce((a, b) => a + b, 0)
 
   const selection: RecordSelection | null = fromExplorer
     ? fromExplorer.selection

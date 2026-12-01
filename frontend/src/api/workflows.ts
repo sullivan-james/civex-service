@@ -21,6 +21,9 @@ export interface Workflow {
   runs_on: string[]
   /** Off: its triggers start nothing; it runs only when someone starts it. */
   enabled: boolean
+  /** Why the host no longer starts it by itself ("Stopped after 5 failures");
+   * null or absent while it starts as usual. */
+  stopped?: string | null
 }
 
 export interface WorkflowTrigger {
@@ -185,6 +188,9 @@ export const workflowsApi = {
       `/workflows/types/${encodeURIComponent(schema)}?language=${language}`,
     ),
   list: () => api.get<Workflow[]>('/workflows'),
+  /** Let a workflow the host stopped (after repeated failures) start again. */
+  startAgain: (stem: string) =>
+    api.post<void>(`/workflows/${encodeURIComponent(stem)}/start-again`, {}),
   get: (stem: string) =>
     api.get<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`),
   save: (stem: string, content: string, baseVersion?: number | null) =>

@@ -117,24 +117,6 @@ steps:
 `,
   },
   {
-    id: 'own-plugin',
-    title: 'Run one of my plugins on a file',
-    description:
-      'When a file is added, hand it to a plugin of yours and save what it works out on the record.',
-    build: (schema) => `${head('Run my plugin on a file', schema)}
-${onChange(schema)}steps:
-  - id: read_file
-    plugin: civex.files@1
-    config:
-      source: field
-      field: null
-  - id: my_plugin
-    plugin: ""
-  - id: save
-    plugin: civex.set_fields@1
-`,
-  },
-  {
     id: 'table',
     title: 'Add or update records from a table',
     description:

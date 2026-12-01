@@ -412,3 +412,47 @@ def test_a_host_run_without_warnings_is_unchanged(setup) -> None:
     got = c.get("/api/runs/r1").json()
     assert got["warning_count"] == 0 and got["warnings"] is None
     assert got["outcome"] == got["status"]
+
+
+class StoppingHost(FakeHost):
+    def __init__(self) -> None:
+        super().__init__()
+        self.held = {"w": "Stopped after 5 failures"}
+
+    def stopped(self) -> dict[str, str]:
+        return dict(self.held)
+
+    def start_again(self, workflow: str) -> None:
+        self.held.pop(workflow, None)
+
+
+def test_a_workflow_the_host_stopped_says_so_and_can_start_again(
+    project_dir: Path,
+) -> None:
+    hook = StoppingHost()
+    c = _client(project_dir, hook)
+    assert c.put("/api/workflows/w", json={"content": WF}).status_code == 200
+    assert c.get("/api/workflows").json()[0]["stopped"] == "Stopped after 5 failures"
+    assert c.post("/api/workflows/w/start-again").status_code == 204
+    assert c.get("/api/workflows").json()[0]["stopped"] is None
+    assert c.post("/api/workflows/nope/start-again").status_code == 404
+
+
+def test_a_host_that_never_stops_one_says_nothing(setup) -> None:
+    c, _, _ = setup
+    assert c.get("/api/workflows").json()[0]["stopped"] is None
+    assert c.post("/api/workflows/w/start-again").status_code == 501
+
+
+def test_trying_in_this_process_is_refused_where_the_host_runs_workflows(
+    setup,
+) -> None:
+    c, _, ids = setup
+    body = {"content": WF, "record_ids": ids[:1]}
+    assert c.post("/api/workflows/try-many", json=body).status_code == 501
+    assert (
+        c.post(
+            "/api/workflows/try", json={"content": WF, "record_id": ids[0]}
+        ).status_code
+        == 501
+    )
