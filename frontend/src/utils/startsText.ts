@@ -32,9 +32,9 @@ export function startLine(line: string, schemas: Schema[] = []): string {
   return `When ${a} ${kind}’s ${list(labels)} changes`
 }
 
-/** What starts a workflow, in words; "By hand" when nothing does. */
+/** What starts a workflow, in words; "When you start it" when nothing else does. */
 export function startsText(lines: string[], schemas: Schema[] = []): string[] {
   return lines.length === 0
-    ? ['By hand']
+    ? ['When you start it']
     : lines.map((l) => startLine(l, schemas))
 }

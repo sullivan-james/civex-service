@@ -466,8 +466,7 @@ describe('the editor: Starts when, Runs for, steps', () => {
   it('shows what the checks find beside the field they are about', () => {
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
     // (server answers are placed by key: see workflowChecks.test)
-    expect(screen.getByText('Start')).toBeInTheDocument()
-    expect(screen.getByText(/by hand/)).toBeInTheDocument()
+    expect(screen.getByText(/· when you start it/)).toBeInTheDocument()
   })
 
   it('has no on/off switch: that lives in Settings', () => {

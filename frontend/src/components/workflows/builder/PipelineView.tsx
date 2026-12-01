@@ -3,8 +3,7 @@ import { Link } from 'react-router'
 import type { StepInfo } from '../../../api/steps'
 import { Badge, Card, IconButton } from '../../ui'
 import { Menu, type MenuItem } from '../../ui/Menu'
-import { MoreVertical } from '../../ui/icons'
-import { ArrowDown } from '../../ui/icons'
+import { ArrowDown, MoreVertical, Play } from '../../ui/icons'
 import type { DraftStep, WorkflowDraft } from '../../../utils/workflowModel'
 import {
   shortPreview,
@@ -12,15 +11,12 @@ import {
   stepName,
   type StepFlow as Flow,
 } from '../../../utils/workflowFlow'
-import { useQueryClient } from '@tanstack/react-query'
-import { useMatchingCount, useStepTrial } from '../../../hooks/useWorkflows'
-import { useFeatures } from '../../../hooks/useFeatures'
-import { triesOnHost } from '../../../utils/features'
-import { useSample } from '../Sample'
+import { runKey, useSample, type StepRan } from '../Sample'
+import { StepGave } from './StepGave'
+import { firstLine } from '../../../utils/stepGave'
 import { findSource, useSources } from '../editor/SourceChooser'
 import type { Schema } from '../../../api/schemas'
 import { displayLabel } from '../../../utils/naming'
-import { environmentOf } from '../../../utils/workflowEnvironments'
 import { StepFlow, type FlowFocus } from './StepFlow'
 import { stepColor } from '../../../utils/stepColors'
 
@@ -69,29 +65,47 @@ export function StepNumber({ n }: { n: number }) {
   )
 }
 
-/** Whether a step has run for the sample: ✓ ran, ● out of date (it or a step
- * before it changed since), ○ not run. */
+/** Whether a step has run for the sample: ✓ ran (and how long it took),
+ * ● out of date (the workflow changed since), ✗ failed, ○ not run. */
 function StepState({
-  state,
-  at,
+  ran,
+  stale,
+  fallback,
+  running,
 }: {
-  state?: 'ran' | 'stale' | 'new'
-  at?: number | null
+  ran?: StepRan
+  stale: boolean
+  /** What the server remembers of an earlier Run, when this page has none. */
+  fallback?: 'ran' | 'stale' | 'new'
+  running: boolean
 }) {
-  const text =
-    state === 'ran'
-      ? `Ran${at ? ` ${new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}`
-      : state === 'stale'
-        ? 'Out of date'
-        : 'Not run'
+  const status = ran?.exec.status
+  const [mark, text] = running
+    ? ['…', 'Running']
+    : ran && stale
+      ? ['●', 'Out of date']
+      : status === 'failed'
+        ? ['✗', 'Failed']
+        : status === 'skipped'
+          ? ['–', 'Skipped']
+          : status === 'success'
+            ? ['✓', `Ran in ${ran!.exec.duration_seconds.toFixed(1)} s`]
+            : fallback === 'ran'
+              ? ['✓', 'Ran']
+              : fallback === 'stale'
+                ? ['●', 'Out of date']
+                : ['○', 'Not run']
   return (
     <span
-      className="text-xs text-fg-muted"
+      className={`text-xs ${status === 'failed' && !stale ? 'text-danger' : 'text-fg-muted'}`}
       title={text}
       aria-label={text}
       role="img"
     >
-      {state === 'ran' ? '✓' : state === 'stale' ? '●' : '○'}
+      {mark}
+      {status === 'success' && !stale && !running && (
+        <span aria-hidden> {ran!.exec.duration_seconds.toFixed(1)} s</span>
+      )}
     </span>
   )
 }
@@ -102,9 +116,10 @@ const NEEDS = (
   </Badge>
 )
 
-/** The workflow as a pipeline: a Start card and a compact card for each step
- * (what it does, what it gets and gives, the line it runs), each opening its
- * own page. Nothing here is edited inline. */
+/** The workflow as a pipeline: a line saying what it runs on and when, and a
+ * card for each step, each opening its own page. Run on a card runs up to that
+ * step on the sample; between two cards is what the upper one gave. Nothing
+ * here is edited inline. */
 export function PipelineView({
   draft,
   kind,
@@ -161,43 +176,16 @@ export function PipelineView({
     )
     return hit ? `uses Step ${upper + 1}’s ${hit.output ?? hit.name}` : null
   }
-  // "Run up to here": the steps before it that have no result for the sample
-  // run first, then this one (the same trial as a step page's Run this step).
-  const trial = useStepTrial(triesOnHost(useFeatures()))
-  const { id: sample } = useSample()
-  const qc = useQueryClient()
-  const [ran, setRan] = useState<{ id: string; text: string } | null>(null)
-  const runTo = (i: number) => {
-    const id = draft.steps[i].id
-    setRan({ id, text: 'Running…' })
-    trial.mutate(
-      { content, scripts, step: id, recordIds: sample ? [sample] : [] },
-      {
-        onSuccess: (data) => {
-          void qc.invalidateQueries({ queryKey: ['workflow-sources'] })
-          const t = data.trials[0]
-          setRan({
-            id,
-            text: t?.problem
-              ? t.problem
-              : t?.result && !t.result.ok
-                ? `Stopped: ${t.result.error?.message ?? 'a step failed'}`
-                : 'Done',
-          })
-        },
-        onError: (e) => setRan({ id, text: e.message }),
-      },
-    )
+  const sample = useSample()
+  const key = runKey(content, scripts)
+  const fieldLabel = (f: string) => {
+    const own = schemas.find((x) => x.name === draft.schema)
+    return displayLabel(f, own?.fields.find((x) => x.name === f)?.label)
   }
   const moveItems = (i: number): MenuItem[] => {
     const up = i > 0 ? blockedBy(i - 1, i) : 'it is first'
     const down = i < draft.steps.length - 1 ? blockedBy(i, i + 1) : 'it is last'
     return [
-      {
-        label: 'Run up to here',
-        disabled: trial.isPending || !content,
-        onClick: () => runTo(i),
-      },
       {
         label: 'Move up',
         disabled: up !== null,
@@ -212,39 +200,25 @@ export function PipelineView({
       },
     ]
   }
-  const where = draft.schedule?.records ? draft.schedule.where : null
-  const matching = useMatchingCount(draft.schema, where)
   const { data: groups } = useSources(content, scripts, draft.steps.length)
-  const updatesOf = (id: string) => {
-    const w = groups?.find((g) => g.id === id)?.writes
-    return w && w.records > 0
-      ? `Updates ${w.records} ${kind}${w.records === 1 ? '' : 's'}`
-      : undefined
-  }
   const preview = (ref: string) =>
     shortPreview(findSource(groups, ref)?.entry.preview)
-  const sentence = startSentence(draft, kind).join(' · ')
+  const sentence = startSentence(draft, kind, fieldLabel)
   return (
     <div className="flex flex-col gap-1">
       <Card
         title={
           <span className="flex flex-wrap items-center gap-2">
-            <Badge variant="accent">Start</Badge>
             <span className="min-w-0 truncate whitespace-nowrap text-sm font-normal">
               {sentence}
             </span>
-            {matching.data !== undefined && (
-              <span className="text-xs font-normal text-fg-muted">
-                {matching.data.toLocaleString()} match now
-              </span>
-            )}
             {startNeeds && NEEDS}
           </span>
         }
         action={
           readOnly ? undefined : (
             <Link to={`${base}/start`} className="text-sm text-accent">
-              Edit
+              Change
             </Link>
           )
         }
@@ -262,11 +236,34 @@ export function PipelineView({
           : step.uses
             ? step.uses.replace(/^\.\//, '')
             : (plugin?.name ?? (step.plugin || 'New step'))
-        const save = step.plugin.startsWith('civex.save_records')
-        const target = schemas.find((x) => x.name === step.config.schema)
+        const savesOf = (st: DraftStep) => {
+          if (!st.plugin.startsWith('civex.save_records')) return undefined
+          const t = schemas.find((x) => x.name === st.config.schema)
+          return t ? displayLabel(t.name, t.label) : 'record'
+        }
+        const ran = sample.steps[step.id]
+        const stale = !!ran && ran.key !== key
+        const group = groups?.find((g) => g.id === step.id)
+        const before = i > 0 ? draft.steps[i - 1] : null
+        const runningThis =
+          sample.running === step.id ||
+          (sample.running === 'all' && !ran) ||
+          (sample.running === 'all' && stale)
+        const last = i === draft.steps.length - 1
         return (
           <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
-            <Arrow />
+            {before && !readOnly ? (
+              <StepGave
+                ran={sample.steps[before.id]}
+                stale={
+                  !!sample.steps[before.id] &&
+                  sample.steps[before.id].key !== key
+                }
+                saves={savesOf(before)}
+              />
+            ) : (
+              <Arrow />
+            )}
             <Loop
               label={(() => {
                 const l = loopOf(step)
@@ -284,20 +281,15 @@ export function PipelineView({
                   title={
                     <span className="flex flex-wrap items-center gap-2">
                       <StepNumber n={i + 1} />
-                      <StepState
-                        state={groups?.find((g) => g.id === step.id)?.state}
-                        at={groups?.find((g) => g.id === step.id)?.at}
-                      />
-                      {title}
-                      <Badge variant="default">
-                        {step.run ? 'Commands' : 'Built-in'}
-                      </Badge>
-                      {step.run?.image && (
-                        <Badge variant="default">
-                          {environmentOf(step.run.image)?.label ??
-                            step.run.image}
-                        </Badge>
+                      {!readOnly && (
+                        <StepState
+                          ran={ran}
+                          stale={stale}
+                          fallback={group?.state}
+                          running={runningThis}
+                        />
                       )}
+                      {title}
                       {needs(i) && NEEDS}
                     </span>
                   }
@@ -315,6 +307,16 @@ export function PipelineView({
                       </button>
                     ) : (
                       <span className="flex items-center gap-2">
+                        <IconButton
+                          icon={Play}
+                          aria-label={`Run up to step ${i + 1}`}
+                          disabled={
+                            !sample.id || !content || sample.running !== null
+                          }
+                          onClick={() =>
+                            void sample.run(content, scripts, step.id)
+                          }
+                        />
                         <Link
                           to={`${base}/steps/${i + 1}`}
                           className="text-sm text-accent"
@@ -340,13 +342,11 @@ export function PipelineView({
                   }
                 >
                   <div className="space-y-2" data-step={step.id}>
-                    {ran?.id === step.id && (
+                    {!readOnly && ran?.exec.status === 'failed' && (
                       <p
-                        className="text-xs text-fg-muted"
-                        role="status"
-                        aria-live="polite"
+                        className={`text-xs ${stale ? 'text-fg-muted' : 'text-danger'}`}
                       >
-                        {ran.text}
+                        {firstLine(ran.exec.error) || 'It failed.'}
                       </p>
                     )}
                     {readOnly && shown === step.id && result?.(step)}
@@ -355,12 +355,9 @@ export function PipelineView({
                       flow={flows[i]}
                       flows={flows}
                       steps={draft.steps}
-                      preview={preview}
-                      updates={updatesOf(step.id)}
+                      preview={readOnly ? preview : undefined}
                       saves={
-                        save && target
-                          ? `Saves ${displayLabel(target.name, target.label)}`
-                          : undefined
+                        savesOf(step) ? `Saves ${savesOf(step)}s` : undefined
                       }
                       focus={focus}
                       onFocus={onFocus}
@@ -369,6 +366,9 @@ export function PipelineView({
                 </Card>
               </div>
             </Loop>
+            {last && !readOnly && ran && (
+              <StepGave ran={ran} stale={stale} saves={savesOf(step)} />
+            )}
           </div>
         )
       })}

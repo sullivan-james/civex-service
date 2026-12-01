@@ -44,9 +44,8 @@ describe('workflowFlow', () => {
       onUpdated: true,
       schedule: { cron: '', records: true, where: null, limit: null },
     }
-    expect(startSentence(d, 'Recording')).toEqual([
-      'Recording',
-      'by hand, when it changes, on a schedule',
-    ])
+    expect(startSentence(d, 'Recording')).toBe(
+      'Runs on Recordings · when you start it, when one changes, or on a schedule',
+    )
   })
 })

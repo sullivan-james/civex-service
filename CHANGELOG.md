@@ -8,6 +8,18 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A workflow is tested on one named record, with one Run.** The editor says "Testing on
+  *2021-02-18_0810*" (the record you last used for this workflow, else the newest one that holds
+  what the workflow starts on; "Choose…" is a page) and never "the latest Recording". Run all
+  runs every step on it and each card has its own Run (up to that step); nothing is changed by
+  a Run and nothing runs by itself. Each card shows whether it ran, how long it took, or the
+  first line of why it failed, and between two cards one line says what the upper step gave
+  ("table · 4 rows × 11 columns", "3 files", "Annotation: Y", "1 Selection added, 3 changed"),
+  opening to the first rows, the file names or the value. After an edit the results are greyed
+  and marked out of date until the next Run. The header's Try button, the "Try it" tab and the
+  "N match now" figure are gone, the first line reads "Runs on Selections · when you start it,
+  or when Contour File changes", and the workflow page no longer offers Run on…: many records
+  are run on from the records list.
 - **Run and Try logs are short.** The engine's lines are plain words with no level column or
   module name, and it no longer announces the order, each step's start or the end. A table step
   says "Read 4 rows and 11 columns from selections.txt"; Save as records says "Saved Selection:

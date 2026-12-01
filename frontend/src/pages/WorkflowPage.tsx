@@ -5,7 +5,6 @@ import { useLibrary, useLibraryItem, useRemoteStatus } from '../hooks/useRemote'
 import {
   useDeleteWorkflow,
   useSetWorkflowEnabled,
-  useWorkflow,
   useWorkflows,
 } from '../hooks/useWorkflows'
 import { errorMessage } from '../lib/errors'
@@ -33,15 +32,12 @@ import { WorkflowHealth } from '../components/workflows/WorkflowHealth'
 import { WorkflowSharing } from '../components/workflows/WorkflowSharing'
 import { WorkflowPipeline } from '../components/workflows/WorkflowPipeline'
 import { StoppedNotice } from '../components/workflows/StoppedNotice'
-import { TrialPanel } from '../components/workflows/TrialPanel'
 import { Slot } from '../components/host/Slot'
 import { useFeatures } from '../hooks/useFeatures'
 import { workflowsInLibrary } from '../utils/features'
-import { runOnHref } from '../utils/runOn'
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
-  { id: 'try', label: 'Try it' },
   { id: 'sharing', label: 'Sharing' },
   { id: 'settings', label: 'Settings' },
 ] as const
@@ -62,7 +58,6 @@ export default function WorkflowPage() {
   const { data: plugins = [] } = useSteps()
   const deleteWf = useDeleteWorkflow()
   const setEnabled = useSetWorkflowEnabled()
-  const { data: detail } = useWorkflow(tab === 'try' ? stem : '')
   const [installing, setInstalling] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -138,14 +133,12 @@ export default function WorkflowPage() {
         <>
           <Slot name="workflow.actions" props={{ workflow: stem }} />
           {row.local ? (
-            <>
-              <Button to={`/workflows/${encodeURIComponent(stem)}/edit`}>
-                Edit
-              </Button>
-              <Button variant="primary" to={runOnHref(stem)}>
-                Run on…
-              </Button>
-            </>
+            <Button
+              variant="primary"
+              to={`/workflows/${encodeURIComponent(stem)}/edit`}
+            >
+              Edit
+            </Button>
           ) : (
             <Button variant="primary" onClick={() => setInstalling(true)}>
               Install…
@@ -174,24 +167,6 @@ export default function WorkflowPage() {
           </div>
         ) : (
           <LibraryOverview stem={stem} />
-        )}
-      </TabPanel>
-      <TabPanel id="try" value={tab}>
-        {row.local && detail ? (
-          <div className="max-w-3xl">
-            <TrialPanel
-              content={detail.content}
-              schema={detail.record_schema ?? ''}
-              inputs={detail.inputs ?? {}}
-              plugins={plugins}
-            />
-          </div>
-        ) : row.local ? (
-          <p className="text-sm text-fg-muted">Loading…</p>
-        ) : (
-          <p className="text-sm text-fg-muted">
-            Install it first to try it on a record here.
-          </p>
         )}
       </TabPanel>
       <TabPanel id="settings" value={tab}>

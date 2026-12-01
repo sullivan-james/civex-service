@@ -32,10 +32,14 @@ import {
   type BuilderView,
 } from '../components/workflows/builder/WorkflowBuilder'
 import { TemplatePicker } from '../components/workflows/builder/TemplatePicker'
-import { TrialPanel } from '../components/workflows/TrialPanel'
 import { StepScripts } from '../components/workflows/StepScripts'
 import { WorkflowFilesProvider } from '../components/workflows/WorkflowFiles'
-import { SampleBar, SampleProvider } from '../components/workflows/Sample'
+import {
+  SampleBar,
+  SampleChoice,
+  SampleProvider,
+} from '../components/workflows/Sample'
+import { displayLabel } from '../utils/naming'
 import { saveScripts, runsOn, defaultToServer } from '../utils/stepScripts'
 import { useFeatures } from '../hooks/useFeatures'
 import { workflowsInLibrary } from '../utils/features'
@@ -61,7 +65,6 @@ import { fieldsWithInherited } from '../utils/schemaFields'
 import { WORKFLOW_TEMPLATES } from '../utils/workflowTemplates'
 import { missingSettings } from '../utils/pluginSettings'
 import type { StepInfo } from '../api/steps'
-import type { WorkflowInput } from '../api/workflows'
 import { ApiError } from '../api/client'
 import { useTheme } from '../hooks/useTheme'
 
@@ -265,8 +268,6 @@ export default function WorkflowEditorPage({
   const [mode, setMode] = useState<Mode>('builder')
   const [issues, setIssues] = useState<WorkflowValidationIssue[] | null>(null)
   const [showMissing, setShowMissing] = useState(false)
-  // Try is asked for from the header: nothing runs (or costs quota) until then.
-  const [tryOpen, setTryOpen] = useState(false)
   // The step just added is marked on the pipeline for a moment.
   const [added, setAdded] = useState<string | null>(null)
   const viewRef = useRef<EditorView | null>(null)
@@ -276,6 +277,7 @@ export default function WorkflowEditorPage({
   // so edits survive moving between them.
   const { pathname } = useLocation()
   const stepAt = /\/steps\/(\d+)$/.exec(pathname)
+  const choosing = pathname.endsWith('/sample')
   const view: BuilderView = pathname.endsWith('/start')
     ? 'start'
     : stepAt
@@ -426,7 +428,9 @@ export default function WorkflowEditorPage({
       ? 'Start'
       : typeof view === 'object'
         ? `Step ${view.step + 1}`
-        : null
+        : choosing
+          ? 'Sample'
+          : null
   const breadcrumbs = [
     { label: 'Workflows', to: '/workflows' },
     ...(isNew
@@ -437,7 +441,7 @@ export default function WorkflowEditorPage({
         ]),
     ...(sub ? [{ label: sub }] : []),
   ]
-  const pipeline = view === 'pipeline'
+  const pipeline = view === 'pipeline' && !choosing
   useEffect(() => {
     if (!pipeline || added === null) return
     const t = setTimeout(() => setAdded(null), 2500)
@@ -467,35 +471,18 @@ export default function WorkflowEditorPage({
     )
   }
 
-  // What it asks for when run: its own value inputs, and each Files step set
-  // to be chosen then (named by the step).
-  const inputs: Record<string, WorkflowInput> = {
-    ...Object.fromEntries(
-      (draft?.steps ?? [])
-        .filter(
-          (s) =>
-            s.plugin.startsWith('civex.files') &&
-            (s.config.source ?? 'run') === 'run',
-        )
-        .map((s) => [
-          s.id,
-          {
-            type: 'files',
-            label: typeof s.config.label === 'string' ? s.config.label : s.id,
-            description: null,
-          },
-        ]),
-    ),
-    ...Object.fromEntries(
-      (draft?.inputs ?? []).map((i) => [
-        i.key,
-        { type: i.type, label: i.label || null, description: null },
-      ]),
-    ),
-  }
+  const own = schemas.find((x) => x.name === draft?.schema)
+  const kind = own ? displayLabel(own.name, own.label) : 'record'
+  const labelOf = (f: string) =>
+    displayLabel(f, own?.fields.find((x) => x.name === f)?.label)
 
   return (
-    <SampleProvider>
+    <SampleProvider
+      stem={isNew ? '' : initialStem}
+      schema={draft?.schema ?? ''}
+      kind={kind}
+      needs={draft?.onUpdated ? draft.watchFields : []}
+    >
       <WorkflowFilesProvider workflow={stem || undefined} scripts={scripts}>
         <Page
           breadcrumbs={breadcrumbs}
@@ -506,9 +493,6 @@ export default function WorkflowEditorPage({
                 <span className="text-sm text-danger">
                   {toFinish} thing{toFinish === 1 ? '' : 's'} to choose
                 </span>
-              )}
-              {pipeline && (
-                <Button onClick={() => setTryOpen((t) => !t)}>Try</Button>
               )}
               <Button onClick={() => closeOrBack()}>Cancel</Button>
               <Button
@@ -525,15 +509,20 @@ export default function WorkflowEditorPage({
             <p className="text-sm text-fg-muted">Loading…</p>
           ) : (
             <div className="grid items-start gap-4">
-              <SampleBar
-                schema={draft?.schema ?? ''}
-                kind={
-                  schemas.find((x) => x.name === draft?.schema)?.label ??
-                  draft?.schema ??
-                  'record'
-                }
-              />
-              <div className="flex min-w-0 flex-col gap-3">
+              {!choosing && (
+                <SampleBar
+                  base={base}
+                  labelOf={labelOf}
+                  canRun={!!draft && toFinish === 0}
+                  {...(pipeline && effectiveMode === 'builder'
+                    ? { content: content ?? '', scripts }
+                    : {})}
+                />
+              )}
+              {choosing && <SampleChoice onDone={() => navigate(base)} />}
+              <div
+                className={`flex min-w-0 flex-col gap-3 ${choosing ? 'hidden' : ''}`}
+              >
                 <div
                   className={`flex flex-wrap items-center justify-between gap-2 ${pipeline ? '' : 'hidden'}`}
                 >
@@ -659,22 +648,6 @@ export default function WorkflowEditorPage({
                   </>
                 )}
               </div>
-              {pipeline && tryOpen && (
-                <TrialPanel
-                  content={content ?? ''}
-                  schema={draft?.schema ?? ''}
-                  inputs={inputs}
-                  plugins={plugins}
-                  scripts={scripts}
-                  ready={!!draft && toFinish === 0}
-                  waiting={
-                    draft
-                      ? `Choose ${toFinish} more thing${toFinish === 1 ? '' : 's'} first and you can try it.`
-                      : 'Fix the YAML and you can try it.'
-                  }
-                  onInvalid={setIssues}
-                />
-              )}
             </div>
           )}
         </Page>
