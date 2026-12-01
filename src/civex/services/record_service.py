@@ -4504,7 +4504,9 @@ class RecordService:
                         "values were taken meanwhile.",
                     )
             if changes.update and not dry_run:
-                chunk = self._update_chunk(changes.update, unset=True)
+                chunk = self._update_chunk(
+                    changes.update, unset=True, cause=changes.cause
+                )
                 out.updated, out.runs = chunk.changing, chunk.runs
                 for record_id in chunk.gone:
                     leave(record_id, "This record no longer exists, or is deleted.")
@@ -5492,6 +5494,7 @@ class RecordService:
         datasets: dict[uuid.UUID, DatasetDTO | None] | None = None,
         starts: dict[tuple[str, frozenset[str]], bool] | None = None,
         paused: bool | None = None,
+        cause: dict[str, Any] | None = None,
     ) -> _UpdateChunk:
         """Set these fields (by name; None clears one) on each of these records:
         the one chunk of field changes, whatever asked for it (a bulk edit, the
@@ -5557,7 +5560,7 @@ class RecordService:
                 out.failed[rid] = str(e)
                 continue
             out.changing += 1
-        out.runs += self._write_together(together, shapes, paused, starts)
+        out.runs += self._write_together(together, shapes, paused, starts, cause)
         return out
 
     @staticmethod
@@ -5583,6 +5586,7 @@ class RecordService:
         shapes: SchemaResolver,
         paused: bool,
         starts: dict[tuple[str, frozenset[str]], bool],
+        cause: dict[str, Any] | None = None,
     ) -> int:
         """Save a chunk's checked records at once: one statement for the
         records, one for their history entries (an entry each, as a save
@@ -5636,7 +5640,7 @@ class RecordService:
                         changed_fields=set(changed),
                         depth=0,
                         changes={k: (before.get(k), after.get(k)) for k in changed},
-                        cause=None,
+                        cause=cause,
                     )
                 )
         return runs

@@ -240,3 +240,39 @@ def test_record_data_carries_resolved_filename_for_file_list_field(
 
     resolved = [item["resolved_filename"] for item in record.data["scans"]]
     assert resolved == ["INV-7.pdf", "INV-7.png"]
+
+
+def test_undoing_a_run_starts_other_workflows_but_not_its_own(
+    ctx: AppContext, make_schema, make_collection
+):
+    """A run's undo puts back the fields the run set. Another workflow watching
+    them starts, told what it undid; the undone workflow does not, so a run and
+    its undo never chase each other."""
+    make_schema("trial", fields=[("status", "string")])
+    make_collection("study")
+    workflows_dir = ctx.job_svc._civex_dir / "workflows"
+    workflows_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("mark", "other"):
+        (workflows_dir / f"{name}.yaml").write_text(
+            f"name: {name}\ntriggers:\n  record_updated:\n    schema: trial\n"
+            "    fields: [status]\nsteps:\n  - id: s\n    run: ls\n"
+        )
+    rec = ctx.record_svc.add("study", "trial", {})
+    ctx.commit()
+    run = "00000000-0000-0000-0000-0000000000aa"
+    with ctx.history_svc.batch("workflow", "mark", run):
+        ctx.record_svc.update(str(rec.id), {"status": "done"})
+    ctx.commit()
+    before = {j.id for j in ctx.job_svc.list_jobs()}
+    batch = ctx.history_svc.batch_of_run(run)
+    assert batch is not None
+    ctx.history_svc.revert_batch(batch.id, dry_run=False)
+    ctx.commit()
+    assert ctx.record_svc.get(str(rec.id)).data.get("status") is None
+    new = [j for j in ctx.job_svc.list_jobs() if j.id not in before]
+    assert [j.workflow_name for j in new] == ["other"]
+    assert new[0].trigger_detail["caused_by"] == {
+        "job_id": run,
+        "workflow": "mark",
+        "undo": True,
+    }

@@ -258,6 +258,7 @@ def _undo_chunks(ctx: AppContext, run_id: str, force: bool, dry_run: bool):
         f"Undo {found.run.workflow} run",
         force=force,
         dry_run=dry_run,
+        undoes={"job_id": run_id, "workflow": found.run.workflow},
     )
 
 

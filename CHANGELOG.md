@@ -14,7 +14,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   and gave (on many records, a failed one first), what the run changed (counts
   per kind, the fields it set, the first records with before and after), and
   Undo, which says what it would put back first and undoes the whole run as
-  one event in history, on a host too. A workflow that asks for files or
+  one event in history, on a host too. An undo does not start the undone
+  workflow again (other workflows watching those fields still start, and say
+  what they followed). A workflow that asks for files or
   values before it starts on a record asks on a page of its own; one that asks
   nothing starts at once. On a host a step's time is its own: the wait for a
   runner and the getting ready are said apart ("waited 40s for a runner ·
