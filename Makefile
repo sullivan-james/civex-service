@@ -1,4 +1,4 @@
-.PHONY: install install-all lock lint lint-check format format-check typecheck test test-fast test-postgres secrets audit migrations-check check check-all check-fast check-fast-all pre-commit serve dev docs docs-build clean frontend-install frontend-lint frontend-lint-check frontend-format frontend-format-check frontend-build frontend-test
+.PHONY: install install-all lock lint lint-check format format-check typecheck test test-fast test-postgres secrets audit migrations-check check check-all check-fast check-fast-all pre-commit serve dev docs docs-build docs-screens clean frontend-install frontend-lint frontend-lint-check frontend-format frontend-format-check frontend-build frontend-test
 
 install: ## Sync the dev environment (server + workflows + dev + docs extras)
 	uv sync --extra server --extra workflows --extra dev --extra docs
@@ -153,6 +153,10 @@ docs: ## Serve the docs site with live reload
 
 docs-build: ## Build the static site into site/ (what CI runs)
 	CIVEX_LOG_LEVEL=WARNING uv run mkdocs build --strict
+
+# Playwright stays out of the lockfile: it is only for refreshing screenshots.
+docs-screens: ## Re-shoot the guide screenshots (GUIDES="first-project ..." for some)
+	uv run --with playwright==1.63.0 python docs/_screenshots/shoot.py $(GUIDES)
 
 frontend-install: ## Install frontend dependencies (matches CI's `npm ci`)
 	cd frontend && npm ci

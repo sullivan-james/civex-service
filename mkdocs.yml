@@ -50,10 +50,13 @@ plugins:
 # Block scalar — every line is a literal gitignore-style pattern. Do not add
 # trailing `#` comments here; they become part of the pattern and match nothing.
 # contributing/ is maintainer-only: it stays in the repo, never ships to the site.
+# _audit/ and _screenshots/ are the docs plan and the screenshot tool: same.
 exclude_docs: |
   _gen/
   _prose/
   contributing/
+  _audit/
+  _screenshots/
 
 markdown_extensions:
   - admonition
@@ -81,6 +84,7 @@ nav:
   - Getting started:
       - Install: getting-started/install.md
       - Your first project: getting-started/first-project.md
+      - Find and edit records: guides/find-and-edit-records.md
       - Schemas, collections, records: getting-started/concepts.md
       - Five-minute tour: getting-started/tour.md
   - How-to:
