@@ -21,6 +21,25 @@ export interface StepLogEntry {
   error?: string | null
   /** On many records: how many it ended in each status. */
   records?: Record<string, number>
+  /** A host's runs: how long it waited for a runner, and how long getting it
+   * ready took; neither is in `duration_seconds`. */
+  waited_seconds?: number | null
+  prepared_seconds?: number | null
+}
+
+/** "waited 40 s for a runner · prepared in 12 s", or '' when neither took a
+ * second. */
+export function beforeText(
+  st: Pick<StepLogEntry, 'waited_seconds' | 'prepared_seconds'>,
+) {
+  const parts = []
+  if ((st.waited_seconds ?? 0) >= 1)
+    parts.push(
+      `waited ${formatElapsed(st.waited_seconds! * 1000)} for a runner`,
+    )
+  if ((st.prepared_seconds ?? 0) >= 1)
+    parts.push(`prepared in ${formatElapsed(st.prepared_seconds! * 1000)}`)
+  return parts.join(' · ')
 }
 
 const plural = (n: number, word: string) =>
@@ -94,6 +113,7 @@ export default function RunStepLog({
         const has = log.length > 0 || notes.length > 0 || !!st.error
         const env = st.environment ?? {}
         const counts = recordsText(st.records)
+        const before = beforeText(st)
         return (
           <Disclosure
             key={st.step_id}
@@ -103,6 +123,7 @@ export default function RunStepLog({
                 <span className="font-mono">{st.step_id}</span>
                 <span className="flex items-center gap-2">
                   {counts && <span className="text-fg-muted">{counts}</span>}
+                  {before && <span className="text-fg-muted">{before}</span>}
                   {st.duration_seconds > 0 && (
                     <span className="text-fg-muted">
                       {formatElapsed(st.duration_seconds * 1000)}

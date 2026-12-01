@@ -27,6 +27,33 @@ describe('RunStepLog', () => {
     expect(screen.getByText('Waiting')).toBeInTheDocument()
   })
 
+  it('says the wait for a runner and the getting ready apart from the step time', () => {
+    render(
+      <RunStepLog
+        steps={[
+          {
+            step_id: 'fit',
+            status: 'completed',
+            duration_seconds: 5,
+            waited_seconds: 40,
+            prepared_seconds: 12,
+          },
+          {
+            step_id: 'quick',
+            status: 'completed',
+            duration_seconds: 2,
+            waited_seconds: 0.2,
+          },
+        ]}
+      />,
+    )
+    expect(screen.getByText('5s')).toBeInTheDocument()
+    expect(
+      screen.getByText('waited 40s for a runner · prepared in 12s'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/waited 0s/)).not.toBeInTheDocument()
+  })
+
   it('opens a failed step by itself', () => {
     render(
       <RunStepLog
