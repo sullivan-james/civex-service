@@ -60,6 +60,158 @@ function schemaFor(hint: SettingHint, ctx: SettingContext): string {
   return hint.of ? str(ctx.config[hint.of]) : ctx.schema
 }
 
+/** A field picker before there is a kind of record to list the fields of:
+ * no free text, just what to do first (and what is set already). */
+function NoKindYet({
+  id,
+  of,
+  value,
+}: {
+  id?: string
+  of: boolean
+  value: unknown
+}) {
+  const current = str(value)
+  return (
+    <Select size="sm" id={id} value={current} disabled onChange={() => {}}>
+      <option value={current}>
+        {current ||
+          (of
+            ? 'Choose the kind of record first'
+            : 'Choose what the workflow runs on first')}
+      </option>
+    </Select>
+  )
+}
+
+/** Fields of the record and what to put in each (`field_values`): a field
+ * chosen from the kind, then a value, or another field to copy. */
+function FieldValuesControl({
+  value,
+  onChange,
+  ctx,
+  id,
+}: Props & { id?: string }) {
+  const schema = ctx.schemas.find((s) => s.name === ctx.schema)
+  const rows = Object.entries((value as Record<string, unknown> | null) ?? {})
+  if (!schema)
+    return (
+      <NoKindYet id={id} of={false} value={rows.map(([k]) => k).join(', ')} />
+    )
+  const fields = fieldsWithInherited(schema, ctx.schemas, false)
+  const labelOf = (name: string) =>
+    fields.find((f) => f.name === name)?.label ??
+    `${name} (not a field of ${ctx.schema})`
+  const set = (next: [string, unknown][]) =>
+    onChange(next.length ? Object.fromEntries(next) : {})
+  const free = fields.filter((f) => !rows.some(([k]) => k === f.name))
+  return (
+    <div className="space-y-2" id={id}>
+      {rows.map(([key, v], i) => {
+        const copies = fromField(v)
+        return (
+          <div key={key} className="flex flex-wrap items-center gap-2">
+            <Select
+              size="sm"
+              aria-label="Field"
+              value={key}
+              onChange={(e) =>
+                set(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))
+              }
+            >
+              <option value={key}>{labelOf(key)}</option>
+              {free.map((f) => (
+                <option key={f.name} value={f.name}>
+                  {f.label}
+                </option>
+              ))}
+            </Select>
+            <Select
+              size="sm"
+              aria-label={`How ${labelOf(key)} is set`}
+              value={copies !== null ? 'copy' : 'value'}
+              onChange={(e) =>
+                set(
+                  rows.map((r, j) =>
+                    j === i
+                      ? [
+                          r[0],
+                          e.target.value === 'copy' ? { from_field: '' } : '',
+                        ]
+                      : r,
+                  ),
+                )
+              }
+            >
+              <option value="value">to</option>
+              <option value="copy">copied from</option>
+            </Select>
+            {copies !== null ? (
+              <Select
+                size="sm"
+                aria-label={`${labelOf(key)} copied from`}
+                value={copies}
+                onChange={(e) =>
+                  set(
+                    rows.map((r, j) =>
+                      j === i ? [r[0], { from_field: e.target.value }] : r,
+                    ),
+                  )
+                }
+              >
+                <option value="">— choose a field —</option>
+                {fields
+                  .filter((f) => f.name !== key)
+                  .map((f) => (
+                    <option key={f.name} value={f.name}>
+                      {f.label}
+                    </option>
+                  ))}
+              </Select>
+            ) : (
+              <Input
+                size="sm"
+                aria-label={`${labelOf(key)} value`}
+                value={str(v)}
+                onChange={(e) =>
+                  set(
+                    rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)),
+                  )
+                }
+              />
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`Don’t set ${labelOf(key)}`}
+              onClick={() => set(rows.filter((_, j) => j !== i))}
+            >
+              Remove
+            </Button>
+          </div>
+        )
+      })}
+      {free.length > 0 && (
+        <Select
+          size="sm"
+          aria-label="Add a field to set"
+          value=""
+          onChange={(e) =>
+            e.target.value && set([...rows, [e.target.value, '']])
+          }
+        >
+          <option value="">+ Add a field</option>
+          {free.map((f) => (
+            <option key={f.name} value={f.name}>
+              {f.label}
+            </option>
+          ))}
+        </Select>
+      )}
+    </div>
+  )
+}
+
 function FieldPicker({
   setting,
   value,
@@ -69,19 +221,7 @@ function FieldPicker({
 }: Props & { id?: string }) {
   const name = schemaFor(setting.hint, ctx)
   const schema = ctx.schemas.find((s) => s.name === name)
-  if (!schema) {
-    return (
-      <Input
-        size="sm"
-        id={id}
-        value={str(value)}
-        placeholder={
-          setting.hint.of ? 'Choose the kind of record first' : 'Field key'
-        }
-        onChange={(e) => onChange(e.target.value)}
-      />
-    )
-  }
+  if (!schema) return <NoKindYet id={id} of={!!setting.hint.of} value={value} />
   const dtypes = setting.hint.dtypes
   const fields = fieldsWithInherited(schema, ctx.schemas, false).filter(
     (f) => !dtypes || dtypes.includes(f.dtype ?? ''),
@@ -116,25 +256,8 @@ function FieldsPicker({ setting, value, onChange, ctx }: Props) {
   const name = schemaFor(setting.hint, ctx)
   const schema = ctx.schemas.find((s) => s.name === name)
   const chosen = Array.isArray(value) ? value.map(String) : []
-  if (!schema) {
-    return (
-      <Input
-        size="sm"
-        value={chosen.join(', ')}
-        placeholder={
-          setting.hint.of ? 'Choose the kind of record first' : 'Field keys'
-        }
-        onChange={(e) =>
-          onChange(
-            e.target.value
-              .split(',')
-              .map((v) => v.trim())
-              .filter(Boolean),
-          )
-        }
-      />
-    )
-  }
+  if (!schema)
+    return <NoKindYet of={!!setting.hint.of} value={chosen.join(', ')} />
   const dtypes = setting.hint.dtypes
   const fields = fieldsWithInherited(schema, ctx.schemas, false).filter(
     (f) => !f.source && (!dtypes || dtypes.includes(f.dtype ?? '')),
@@ -333,6 +456,8 @@ function Control(props: Props & { id?: string }) {
   switch (hint.kind) {
     case 'folder':
       return <FolderControl {...props} />
+    case 'field_values':
+      return <FieldValuesControl {...props} />
     case 'field':
       return setting.type === 'array' ? (
         <FieldsPicker {...props} />

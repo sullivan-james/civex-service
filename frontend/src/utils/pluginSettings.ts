@@ -20,6 +20,7 @@ export interface SettingHint {
     | 'date_format'
     | 'choice'
     | 'folder'
+    | 'field_values'
   of?: string
   dtypes?: string[]
   on?: string
@@ -204,7 +205,9 @@ export function autoWire(
   const next = { ...step.inputs }
   for (const spec of plugin?.inputs ?? []) {
     // (`earlier` is the step's own plumbing, for a table saved in parts: never wired for you)
-    if (next[spec.name] || spec.name === 'earlier') continue
+    // (`provided` is filled by civex with what is chosen at the run)
+    if (next[spec.name] || spec.name === 'earlier' || spec.name === 'provided')
+      continue
     const { fitting } = sourcesFor(spec, index, steps, inputs, plugins)
     if (fitting.length === 1) {
       next[spec.name] = fitting[0].ref

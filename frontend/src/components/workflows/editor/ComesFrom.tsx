@@ -27,7 +27,10 @@ export function ComesFrom({
   schemas = [],
   onChildren,
   onChange,
+  given,
 }: {
+  /** What civex gives the step itself, said in words (not a slot). */
+  given?: string
   /** What a record is called here ("Selection"). */
   kind?: string
   /** The records beneath the record that every step of the workflow is given
@@ -82,6 +85,7 @@ export function ComesFrom({
   return (
     <section aria-label="Gets" className="space-y-2">
       <h3 className="text-xs font-semibold uppercase text-fg-subtle">Gets</h3>
+      {given && <p className="text-sm text-fg-muted">{given}</p>}
       {names.map((n) => (
         <InputSlot
           key={n}

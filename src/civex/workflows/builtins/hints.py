@@ -7,6 +7,8 @@ hint(...)` on its pydantic `Field`). Kinds:
 
 - `field`: a field name. `of` names the setting holding the schema the field
   is on (else the record the workflow runs on); `dtypes` limits the types.
+- `field_values`: a mapping of fields of the record the workflow runs on to
+  a value each (or `{from_field: other}`), chosen field by field.
 - `schema`: a schema name. `collection`: a collection name (blank: the
   record's own). `record`: a record id (blank: the record the workflow runs on).
 - `pattern`: a regular expression with one capture group, matched against

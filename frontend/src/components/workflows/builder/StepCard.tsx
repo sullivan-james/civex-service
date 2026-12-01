@@ -433,12 +433,20 @@ export function StepCard(props: Props) {
               ? undefined
               : (plugin?.inputs ?? []).filter(
                   (spec) =>
-                    !twoModes ||
-                    (filesMode
-                      ? spec.name === 'files'
-                      : spec.name === 'rows' ||
-                        (spec.name === 'earlier' && !!step.inputs.earlier)),
+                    // civex fills it with what is chosen at the run.
+                    spec.name !== 'provided' &&
+                    (!twoModes ||
+                      (filesMode
+                        ? spec.name === 'files'
+                        : spec.name === 'rows' ||
+                          (spec.name === 'earlier' && !!step.inputs.earlier))),
                 )
+          }
+          given={
+            plugin?.inputs?.some((i) => i.name === 'provided') &&
+            (step.config.source ?? 'run') === 'run'
+              ? 'The files chosen each time the workflow is run.'
+              : undefined
           }
           onChange={onChange}
         />

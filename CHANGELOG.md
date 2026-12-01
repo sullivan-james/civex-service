@@ -8,6 +8,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Fields are chosen, not typed.** A step setting that names a field of
+  the record (the Files step's "File field", Set fields' "Fields to set")
+  lists the fields of the kind the workflow runs on, by label; until that
+  kind is chosen it says so instead of offering a text box. "Fields to set"
+  takes a value or a copy of another field for each. The Files step no
+  longer shows an input to fill in: it says it gets the files chosen when
+  the workflow is run.
 - **Choose a step's kind as you add it, anywhere.** "Add a step", and a "+"
   before each step, open a searchable list in place: Code file, Apply
   changes, your step folders and the built-ins, each with a line on what it
