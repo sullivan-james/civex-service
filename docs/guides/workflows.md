@@ -596,7 +596,9 @@ references that pick a real record. **Test on it** makes it the test record,
 it and throws it away with everything else, so it is never in your project,
 and what making it would start is not counted; results read "would change …
 on the made-up Selection". It is kept while the page is open, not saved with
-the workflow. A host takes its fields but not its files yet.
+the workflow. Where a host runs the test, its files (and the files the
+workflow is started with) are sent to the project once, before the first test
+that needs them.
 
 **Test** tries every step on the record, as they are on screen, saved or not;
 the button on a card tests up to that step, and **Test this step** in the Test

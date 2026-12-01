@@ -17,7 +17,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 - **Test on a made-up record.** "Make one up…" under "Test on:" opens the
   record form for the workflow's kind in the Test pane. The test makes the
   record inside itself and keeps nothing, and nothing its making would start
-  is counted. A host takes its fields, not its files yet.
+  is counted.
+- **A test where a host runs it takes files.** The files a workflow is started
+  with and a made-up record's files are stored first (`PUT /files/batch`,
+  streamed), each once while the page is open, and the test names them:
+  `POST /workflows/trials` takes `inputs` (`{input: [file refs]}`) and file
+  values in `made_up.data`. A file that isn't here, or isn't the caller's to
+  read, is a 422. Start files sent to `POST /workflows/try` and `try-many` as a
+  form are now streamed to storage instead of read into memory.
 - **A step's inputs are slots.** Each input reads "contour: [ table from Read CSV · 139 rows ▾ ]";
   the slot opens a menu of what is available, grouped by where it comes from ("From the record",
   "From Read CSV", "Given at start"), each with its kind and a short preview. "+ Add input" picks
@@ -50,7 +57,7 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   the start, the sample line asks for them ("Add files · Selection tables", by picking or
   dropping), keeps them while the page is open and gives them to every Run; without them Run
   says "Add the files this workflow is started with." `POST /workflows/try-many` as a form now
-  honours `only_step`. A host does not take files with a trial yet.
+  honours `only_step`.
 - **Run from the records list starts at once, and a bar shows how it goes.** Picking a workflow
   for the selected records starts it (no Run on… page; `/workflows/{name}/run` is gone; from 500
   records the menu says "Runs on 1,200 records"). A slim bar above the records has one line per

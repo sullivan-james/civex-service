@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 
@@ -643,6 +643,8 @@ async def _form_inputs(
 ) -> dict[str, Any] | None:
     """The files a form carries for each declared `files` input, stored, as
     the `__input__` outputs a run starts with (None when there are none)."""
+    from civex.server.routers.record_files import _Hashing, _read_chunks
+
     # Files uploaded as run inputs belong to the triggering record's
     # collection, whose home volume (if any) receives new content.
     input_collection: str | None = None
@@ -665,16 +667,56 @@ async def _form_inputs(
         refs = []
         for upload in form.getlist(input_name):
             if isinstance(upload, UploadFile):
-                data = await upload.read()
                 try:
-                    ref = ctx.file_svc.store_bytes(
-                        data, upload.filename or "upload", input_collection
+                    ref = await ctx.file_svc.store_stream(
+                        _Hashing(_read_chunks(upload), ctx.file_svc.exists),
+                        upload.filename or "upload",
+                        upload.size,
+                        input_collection,
                     )
                 except (AllVolumesFull, VolumeUnavailableError) as e:
                     raise HTTPException(507, detail=str(e))
                 refs.append(ref.to_dict())
         if refs:
             resolved[input_name] = refs
+    return {"__input__": resolved} if resolved else None
+
+
+def _cited(value: Any) -> list[str]:
+    """The stored files a field value names (a file, or a list of them)."""
+    items = value if isinstance(value, list) else [value]
+    return [str(v["sha256"]) for v in items if isinstance(v, dict) and "sha256" in v]
+
+
+def _check_held(ctx: AppContext, shas: Iterable[str]) -> None:
+    """Every file a trial is given by reference is one the caller may read and
+    that is stored here: else a step would be handed a file that isn't there."""
+    for sha in shas:
+        try:
+            ctx.file_svc.check_readable(sha)
+        except NotFoundError:
+            raise HTTPException(422, detail="A file given with the test isn't here.")
+        if not ctx.file_svc.exists(sha):
+            raise HTTPException(422, detail="A file given with the test isn't here.")
+
+
+def _given_inputs(
+    body: WorkflowTrialManyRequest, wf_def: WorkflowDef, ctx: AppContext
+) -> dict[str, Any] | None:
+    """The files given by reference for each `files` input (`inputs`), checked,
+    as the `__input__` outputs a run starts with (None when there are none)."""
+    if not body.inputs:
+        return None
+    asked = {k for k, v in run_inputs(wf_def).items() if v.type == "files"}
+    resolved: dict[str, Any] = {}
+    for name, refs in body.inputs.items():
+        if name not in asked:
+            raise HTTPException(
+                422, detail=f"'{name}' isn't a file this workflow is started with."
+            )
+        _check_held(ctx, [r.sha256 for r in refs])
+        if refs:
+            resolved[name] = [r.model_dump() for r in refs]
     return {"__input__": resolved} if resolved else None
 
 
@@ -701,6 +743,7 @@ async def _make_up(ctx: AppContext, form: Any, spec: MadeUpRecord) -> str:
         raise HTTPException(422, detail="The made-up record's id is not valid.")
     dataset = ctx.dataset_svc.get(spec.collection)
     data = dict(spec.data)
+    _check_held(ctx, (sha for v in data.values() for sha in _cited(v)))
     for key, part in form.multi_items() if form is not None else ():
         if not key.startswith(MADE_UP_PART) or not isinstance(part, UploadFile):
             continue
@@ -855,7 +898,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
             await _form_inputs(form, wf_def, ids[0] if ids else "", ctx)
             if form is not None
             else None
-        )
+        ) or _given_inputs(body, wf_def, ctx)
         for record_id in ids:
             try:
                 record = ctx.record_svc.get(record_id)
@@ -984,10 +1027,9 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
         ]
     else:
         ids = list(dict.fromkeys(body.record_ids))
-    if any(i.type == "files" for i in run_inputs(wf_def).values()):
-        raise HTTPException(
-            422, detail="This host can't take files with a trial; it needs none to try."
-        )
+    given = _given_inputs(body, wf_def, ctx)
+    if made_up is not None:
+        _check_held(ctx, (sha for v in made_up.data.values() for sha in _cited(v)))
     problems: list[TrialOnRecord] = []
     valid: list[str] = []
     for raw in ids:
@@ -1035,6 +1077,7 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
             actor=ctx.project.actor,
             only_step=body.only_step,
             made_up=made_up.model_dump() if made_up is not None else None,
+            inputs=given or {},
         )
     )
     return HostedTrialResponse(

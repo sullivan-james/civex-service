@@ -10,14 +10,16 @@ import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, stepProblems } from '../../api/client'
 import { recordsApi } from '../../api/records'
-import type {
-  MadeUpRecord,
-  StepExecution,
-  TrialMany,
-  TrialRecordChange,
-  TrialResult,
+import {
+  storeForTest,
+  type MadeUpRecord,
+  type StepExecution,
+  type TrialMany,
+  type TrialRecordChange,
+  type TrialResult,
 } from '../../api/workflows'
-import { splitPendingFiles } from '../records/pendingFiles'
+import type { FileRef } from '../../api/files'
+import { isPendingFile, splitPendingFiles } from '../records/pendingFiles'
 import { MADE_UP_PARENT, MadeUpForm, type MadeUpDraft } from './MadeUpForm'
 import { RecordSearchPicker } from '../records/RecordSearchPicker'
 import { useRecord } from '../../hooks/useRecords'
@@ -65,7 +67,7 @@ interface Value {
   /** The files chosen for each, kept while the page is open. */
   files: Record<string, File[]>
   setFiles: (name: string, files: File[]) => void
-  /** Whether Run goes to a host, which takes no files with a trial yet. */
+  /** Whether Run goes to a host, which takes files stored first. */
   onHost: boolean
   /** Each step's last result for this sample, by step id. */
   steps: Record<string, StepRan>
@@ -281,21 +283,31 @@ export function SampleProvider({
       setToFix({})
       const asked = JSON.parse(asksKey) as { name: string; label: string }[]
       if (asked.some((a) => !files[a.name]?.length)) {
-        setProblem(
-          onHost
-            ? 'This workflow is started with files, which can’t be given to a test here yet.'
-            : 'Add the files this workflow is started with.',
-        )
+        setProblem('Add the files this workflow is started with.')
         return null
       }
       let made: MadeUpRecord | undefined
-      if (madeUp) {
-        const { [MADE_UP_PARENT]: parent, ...rest } = madeUp.values
-        const { data, files: held } = splitPendingFiles(rest)
-        if (onHost && held.length) {
-          setProblem('Files can’t be sent with a test here yet.')
+      // A host takes files stored first, then named; each goes once.
+      let inputs: Record<string, FileRef[]> | undefined
+      let stored: Record<string, unknown> | undefined
+      if (onHost) {
+        setRunning(step ?? 'all')
+        try {
+          inputs = {}
+          for (const a of asked)
+            inputs[a.name] = await storeForTest(files[a.name])
+          if (madeUp) stored = await withStoredFiles(madeUp.values)
+        } catch (e) {
+          setRunning(null)
+          setProblem(
+            `The files couldn’t be sent: ${e instanceof Error ? e.message : String(e)}`,
+          )
           return null
         }
+      }
+      if (madeUp) {
+        const { [MADE_UP_PARENT]: parent, ...rest } = stored ?? madeUp.values
+        const { data, files: held } = splitPendingFiles(rest)
         made = {
           id: madeUp.id,
           collection: madeUp.collection,
@@ -325,6 +337,7 @@ export function SampleProvider({
             step: now,
             recordIds: made || !id ? [] : [id],
             files,
+            inputs,
             madeUp: made,
           })
           last = data
@@ -437,6 +450,27 @@ export function SampleProvider({
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 
+/** A made-up record's values with each file chosen for it stored and named
+ * by its reference, as a host takes them. */
+async function withStoredFiles(
+  values: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {}
+  for (const [field, value] of Object.entries(values)) {
+    if (isPendingFile(value)) {
+      out[field] = (await storeForTest([value.file]))[0]
+    } else if (Array.isArray(value) && value.some(isPendingFile)) {
+      const list: unknown[] = []
+      for (const v of value)
+        list.push(isPendingFile(v) ? (await storeForTest([v.file]))[0] : v)
+      out[field] = list
+    } else {
+      out[field] = value
+    }
+  }
+  return out
+}
+
 /** The made-up record is named as such wherever a change to it is told. */
 function madeUpNamed<T extends TrialMany['trials'][number] | undefined>(
   one: T,
@@ -535,34 +569,33 @@ export function SampleBar({
             </Button>
           )}
         />
-        {!s.onHost &&
-          s.asks.map((a) => {
-            const n = s.files[a.name]?.length ?? 0
-            return (
-              <label
-                key={a.name}
-                className="inline-flex cursor-pointer items-center gap-1 rounded border border-border px-2 py-0.5 text-xs hover:bg-canvas-subtle"
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  s.setFiles(a.name, [...e.dataTransfer.files])
-                }}
-              >
-                <input
-                  type="file"
-                  multiple
-                  className="sr-only"
-                  aria-label={`Files for ${a.label}`}
-                  onChange={(e) =>
-                    s.setFiles(a.name, [...(e.target.files ?? [])])
-                  }
-                />
-                {n > 0
-                  ? `with ${n} file${n === 1 ? '' : 's'} · ${a.label}`
-                  : `Add files · ${a.label}`}
-              </label>
-            )
-          })}
+        {s.asks.map((a) => {
+          const n = s.files[a.name]?.length ?? 0
+          return (
+            <label
+              key={a.name}
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-border px-2 py-0.5 text-xs hover:bg-canvas-subtle"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault()
+                s.setFiles(a.name, [...e.dataTransfer.files])
+              }}
+            >
+              <input
+                type="file"
+                multiple
+                className="sr-only"
+                aria-label={`Files for ${a.label}`}
+                onChange={(e) =>
+                  s.setFiles(a.name, [...(e.target.files ?? [])])
+                }
+              />
+              {n > 0
+                ? `with ${n} file${n === 1 ? '' : 's'} · ${a.label}`
+                : `Add files · ${a.label}`}
+            </label>
+          )
+        })}
         {content !== undefined && (
           <span className="ml-auto flex items-center gap-2">
             {s.at && !s.running && (
@@ -589,7 +622,6 @@ export function SampleBar({
           key={s.madeUp?.id ?? 'new'}
           schema={s.schema}
           draft={s.madeUp}
-          noFiles={s.onHost}
           onDone={(draft) => {
             s.setMadeUp(draft)
             setMaking(false)
