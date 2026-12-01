@@ -9,6 +9,7 @@ let authority: {
   fingerprint: string | null
   devices: Record<string, unknown>[]
   invites: Record<string, unknown>[]
+  stores_files?: string
 }
 let calls: { method: string; path: string; body: unknown }[]
 
@@ -21,7 +22,7 @@ function renderCard() {
       const body = init?.body ? JSON.parse(String(init.body)) : undefined
       calls.push({ method: init?.method ?? 'GET', path, body })
       if (path === '/api/remote/authority' && init?.method === 'PATCH')
-        authority = { ...authority, serving: body.serving }
+        authority = { ...authority, ...body }
       let answer: unknown = authority
       if (path === '/api/remote/authority/invites') {
         authority = {
@@ -74,6 +75,20 @@ describe('SyncServing', () => {
         '/api/remote/authority/invites/field%20laptop/cancel',
       ),
     )
+  })
+
+  it('chooses the files this repo stores', async () => {
+    authority = { serving: true, fingerprint: null, devices: [], invites: [] }
+    renderCard()
+    await userEvent.click(await screen.findByRole('button', { name: 'Images' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
+        stores_files: 'image/*',
+      }),
+    )
+    expect(
+      screen.getByText(/Nothing already stored is removed/),
+    ).toBeInTheDocument()
   })
 
   it('revokes a device after asking', async () => {

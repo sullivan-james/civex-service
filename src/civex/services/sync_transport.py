@@ -29,6 +29,8 @@ from typing import Any
 from civex import keys
 from civex.domain.dtos import DirectUpload
 from civex.domain.sync import (
+    FILE_NOT_STORED,
+    NotStored,
     DIRECT_FILES,
     FILE_PACK_DOWNLOADS,
     PACK_DOWNLOAD_FILE_MAX,
@@ -344,7 +346,13 @@ class HttpSyncTransport:
 
         answer = self._again_if_expired(send)
         return {
-            r["sha256"]: None if r.get("stored") else (r.get("error") or "refused")
+            r["sha256"]: (
+                None
+                if r.get("stored")
+                else NotStored(r.get("error") or "not stored")
+                if r.get("code") == FILE_NOT_STORED
+                else (r.get("error") or "refused")
+            )
             for r in answer.get("results", [])
         }
 

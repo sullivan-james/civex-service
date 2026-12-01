@@ -22,6 +22,7 @@ import zipfile
 from datetime import datetime, timezone
 from typing import IO, Any, Callable, Iterator
 
+from civex.domain.file_types import FileTypeRule
 from civex.domain import bundle as spec
 from civex.domain import templating
 from civex.domain.dtos import RecordDTO
@@ -158,6 +159,9 @@ class FrozenRecords:
 
     def files_from_server(self) -> bool:
         return False  # a release is read from its bundle, never from a server
+
+    def file_rule(self) -> FileTypeRule:
+        return FileTypeRule()  # a release's files are all in its bundle
 
     def shared_copies(self) -> dict[tuple[str, str | None], int]:
         return {}

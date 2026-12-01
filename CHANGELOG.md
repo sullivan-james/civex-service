@@ -6,6 +6,37 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+### Added
+
+- **Files this repo stores** (Settings, while accepting devices; `[sync]
+  stores_files` in `config.toml`, `PATCH /remote/authority`): choose the kinds
+  of file an authority keeps, as a file field's accepted types are chosen
+  (Images, Audio, PDF, ... and other extensions). None chosen keeps every
+  file, as before. A file of another kind stays on the device that has it:
+  its record syncs in full, the device doesn't send its bytes or count it as
+  owed, sync status says how many stay and why ("12 files stay on this
+  computer: this repo doesn't take .raw files"), and the authority's app says
+  "Stays on the device that has it" instead of calling it missing. Devices
+  learn the rule when they sync (`hello` carries `stores_files`). A file is
+  judged by the names records give it; one with no extension is not stored
+  once a rule is set. It applies to new uploads only: nothing already stored
+  is removed. A host stores the setting through the project's config store.
+
+### Upgrading
+
+- The authority refuses an upload of a file every live record names as a kind
+  it doesn't store: `415` with `X-Civex-Code: file_not_stored` on
+  `PUT /sync/v1/files/{sha}`, `POST .../parts` and `POST .../upload`, and
+  `code: "file_not_stored"` for that file in a `POST /files/pack` answer. A
+  device of this version keeps such a file; an older device counts it as
+  refused and tries it again on its next pass. A file no record cites yet is
+  taken (its kind can't be told from its bytes).
+- `SyncRepository.kept_on_devices` takes the rule and answers a dict (file ->
+  the kind not stored, or None when its field doesn't upload) instead of a
+  set. A new `sync_meta.stores_files` column (migration `a4c7e2b9d6f3`).
+
 ## v2.4.1 — large releases list their files again, tests say where they wait (2026-12-01)
 
 ### Added

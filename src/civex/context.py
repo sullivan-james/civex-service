@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from civex.domain.dtos import RecordUse
+from civex.domain.file_types import FileTypeRule
 from civex.domain import release as release_rules
 from civex.config import Config, ConfigStore, PartitionLayout
 from civex.domain import features
@@ -838,6 +839,7 @@ def build_context(
         ),
         sees=(None if may.read_scope().unrestricted else may.read_scope().sees),
         scope=may.read_scope,
+        stores=lambda: FileTypeRule(config.sync.stores_files),
         # The same answer a person at a browser gets, asked of each change a
         # device pushes (the local user's refuses nothing).
         policy=may,
@@ -878,7 +880,10 @@ def build_context(
         return sync_repo.received_since(cited, since)
 
     record_svc.recently_received = _recently_received
-    record_svc.kept_on_devices = lambda shas: sync_repo.kept_on_devices(shas)
+    record_svc.kept_on_devices = lambda shas: sync_repo.kept_on_devices(
+        shas, _sync().file_rule()
+    )
+    record_svc.file_rule = lambda: _sync().file_rule()
     record_svc.why_not_here = lambda shas: _sync().not_here_reasons(shas)
     file_info_svc.files_from_server = lambda: _sync().fetches_files
     file_access_svc.fetch_missing = (

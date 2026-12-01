@@ -1248,6 +1248,9 @@ class SyncMeta(Base):
     # since and does not hold yet: it asks for it (`snapshot` with `dataset`).
     # NULL until the first sync that learns it (nothing is asked for then).
     readable: Mapped[list[str] | None] = mapped_column(_JSON, nullable=True)
+    # Device: the kinds of file the authority last said it stores ("Files this
+    # repo stores", `civex.domain.file_types`); NULL or empty: every file.
+    stores_files: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Authority: entries numbered up to this were stored before they were
     # stamped with where the authority really had the record (they carry the
     # collection a device *claimed*), so a device limited to some collections is

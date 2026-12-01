@@ -55,6 +55,7 @@ from civex.domain.library import (
     LibraryItemDTO,
 )
 from civex.domain.sync import (
+    FILE_NOT_STORED,
     SNAPSHOT_PAGE_MAX,
     DIRECT_FILES,
     FILE_PART_BYTES,
@@ -151,6 +152,14 @@ class SyncHelloResponse(BaseModel):
         "it has been given since it last synced: it asks for it with `snapshot` "
         "and `dataset`. Absent on an older protocol.",
     )
+    stores_files: str = Field(
+        default="",
+        description="The kinds of file this server stores, written as a file "
+        "field's accepted types are (`.raw,image/*`); empty: every file. A "
+        "device keeps the bytes of other kinds to itself (their records still "
+        "sync), and an upload of one cited only under such names is refused "
+        "(`X-Civex-Code: file_not_stored`).",
+    )
 
 
 class SyncPushRequest(BaseModel):
@@ -231,6 +240,11 @@ class SyncPackedFile(BaseModel):
     sha256: str = Field(description="The file, as named in the pack.")
     stored: bool = Field(description="True when the authority holds it now.")
     error: str | None = Field(default=None, description="Why it was not stored.")
+    code: str | None = Field(
+        default=None,
+        description="`file_not_stored` when this authority doesn't store files "
+        "of its kind: the device keeps it.",
+    )
 
 
 class SyncPackResponse(BaseModel):
@@ -740,11 +754,21 @@ def _a_sha(sha256: str) -> None:
         raise HTTPException(422, detail="Not a sha256")
 
 
+def _stored_here(sha256: str, call: Peer) -> None:
+    """Refuse a file of a kind this authority doesn't store ("Files this repo
+    stores"), told by the names the records citing it give it (415, code
+    `file_not_stored`: the device keeps it, and its records still sync)."""
+    why = call.ctx.authority_svc.refuses_file(sha256)
+    if why is not None:
+        raise HTTPException(415, detail=why, headers={"X-Civex-Code": FILE_NOT_STORED})
+
+
 @router.put("/files/{sha256}", status_code=204)
 async def upload_file(sha256: str, request: Request, call: Peer = Depends(peer)):
     """Store a file under its content hash. The bytes are hashed as they arrive;
     ones that don't match `sha256` are refused."""
     _a_sha(sha256)
+    _stored_here(sha256, call)
     size = request.headers.get("content-length")
     try:
         ref = await call.ctx.file_svc.store_stream(
@@ -877,8 +901,11 @@ async def _store_pack(
         if len(results) >= PACK_MAX_FILES or total > PACK_MAX_BYTES:
             raise HTTPException(413, detail="That pack is too big")
         error: str | None = None
+        code: str | None = None
         if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
             error = "Not a sha256"
+        elif (why := call.ctx.authority_svc.refuses_file(sha)) is not None:
+            error, code = why, FILE_NOT_STORED
         elif size > PACK_FILE_MAX:
             error = "That file is too big for a pack"
         else:
@@ -890,7 +917,9 @@ async def _store_pack(
             except VolumeUnavailableError:
                 raise  # the drive, not the file: the whole pack is refused
         await pack.skip()  # whatever a refused file left unread
-        results.append(SyncPackedFile(sha256=sha, stored=error is None, error=error))
+        results.append(
+            SyncPackedFile(sha256=sha, stored=error is None, error=error, code=code)
+        )
 
 
 def _parts_ready(call: Peer) -> None:
@@ -904,6 +933,7 @@ def begin_parts(sha256: str, body: SyncPartsRequest, call: Peer = Depends(peer))
     one begun before: which parts are already held, so only the rest go."""
     _a_sha(sha256)
     _parts_ready(call)
+    _stored_here(sha256, call)
     part_size = max(body.part_size or FILE_PART_BYTES, FILE_PART_MIN)
     part_size = max(part_size, -(-body.size // MAX_FILE_PARTS))
     part_size = min(part_size, max(FILE_PART_MAX, -(-body.size // MAX_FILE_PARTS)))
@@ -964,6 +994,7 @@ def upload_target(
     # (A file this device may not read is offered an upload like a missing one.)
     if call.ctx.file_svc.exists(sha256) and call.ctx.file_svc.readable(sha256):
         return Response(status_code=204)
+    _stored_here(sha256, call)
     target = call.ctx.file_svc.upload_target(sha256, body.size)
     if target is None:
         raise FeatureUnavailableError(DIRECT_FILES)

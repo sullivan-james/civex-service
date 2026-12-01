@@ -274,6 +274,10 @@ export function useAuthorityActions() {
       mutationFn: remoteApi.setLibrary,
       onSuccess: settle,
     }),
+    setStoresFiles: useMutation({
+      mutationFn: remoteApi.setStoresFiles,
+      onSuccess: settle,
+    }),
     allowPublish: useMutation({
       mutationFn: remoteApi.allowPublish,
       onSuccess: settle,
