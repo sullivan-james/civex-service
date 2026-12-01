@@ -1,0 +1,67 @@
+import { describe, it, expect } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import StepBuilt from './StepBuilt'
+import { preparedText } from '../../utils/stepBuilt'
+
+const built = {
+  image: 'python:3.12-slim',
+  digest: 'sha256:0123456789abcdef0123456789',
+  image_pulled: true,
+  image_seconds: 2,
+  setup: [
+    { command: 'pip install numpy', seconds: 30, exit_code: 0 },
+    { command: 'apt-get install -y gdal', seconds: 7, exit_code: 1 },
+  ],
+  setup_seconds: 37,
+  packages: Array.from({ length: 15 }, (_, i) => `pkg${i}==1.${i}`),
+  packages_more: 5,
+  cache_restored: true,
+  cpu: 0.5,
+  memory_mb: 512,
+  peak_memory_mb: 120.4,
+  runner: 'hetzner-1',
+  sandbox: 'gVisor',
+  sandbox_reused: false,
+  sandbox_seconds: 2,
+}
+
+describe('StepBuilt', () => {
+  it('tells how the environment was made, in order', async () => {
+    render(<StepBuilt built={built} />)
+    expect(
+      screen.getByText('Prepared in 41s: image 2s · setup 37s · sandbox 2s'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('python:3.12-slim')).toBeInTheDocument()
+    expect(screen.getByText(/pulled in/)).toBeInTheDocument()
+    expect(screen.getByText('exit 1')).toBeInTheDocument()
+    expect(screen.getByText(/peak 120 MB/)).toBeInTheDocument()
+    expect(screen.getByText(/new sandbox/)).toBeInTheDocument()
+    expect(screen.queryByText(/pkg14/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '+8 more' }))
+    expect(screen.getByText(/pkg14==1.14/)).toBeInTheDocument()
+    expect(screen.getByText(/and 5 not listed/)).toBeInTheDocument()
+  })
+
+  it('says a reused environment instead of its commands', () => {
+    render(
+      <StepBuilt
+        built={{
+          ...built,
+          setup_reused_from: '2026-11-30T10:00:00Z',
+          setup: [],
+        }}
+      />,
+    )
+    expect(
+      screen.getByText(/Reused an environment prepared/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('pip install numpy')).toBeNull()
+  })
+
+  it('leaves out what was not said', () => {
+    expect(preparedText({ setup: [], packages: [], packages_more: 0 })).toBe('')
+    const { container } = render(<StepBuilt facts={{}} />)
+    expect(container).toBeEmptyDOMElement()
+  })
+})

@@ -42,7 +42,7 @@ export function runKinds(data: RunChanges): KindChanges[] {
 
 /** Undo the whole run, said before it is done: asks what it would undo first,
  * then does it as one event in history. */
-function Undo({ runId }: { runId: string }) {
+export function Undo({ runId }: { runId: string }) {
   const qc = useQueryClient()
   const [asked, setAsked] = useState(false)
   const [force, setForce] = useState(false)
