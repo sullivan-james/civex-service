@@ -338,3 +338,57 @@ def test_a_made_up_record_goes_to_the_host_with_the_trial(setup) -> None:
     taken = {**made, "id": ids[0]}
     r = c.post("/api/workflows/trials", json={"content": WF, "made_up": taken})
     assert r.status_code == 422
+
+
+WF_FILES = (
+    "name: w\nrecord_schema: doc\ninputs:\n  scans: {type: files}\n"
+    "steps:\n  - id: s\n    run: {command: python a.py, image: img:1}\n"
+)
+
+
+def test_files_go_to_the_host_stored_first(setup) -> None:
+    """A host takes files with a trial as files already stored: the start
+    files by reference, and a made-up record's file values the same way."""
+    import uuid
+
+    c, hook, ids, _ = setup
+    ref = c.put("/api/files/stream?filename=scan.txt", content=b"scan bytes").json()
+    r = c.post(
+        "/api/workflows/trials",
+        json={"content": WF_FILES, "record_ids": [ids[0]], "inputs": {"scans": [ref]}},
+    )
+    assert r.status_code == 202, r.text
+    assert hook.asked[0].inputs == {"__input__": {"scans": [ref]}}
+
+    made = {
+        "id": str(uuid.uuid4()),
+        "collection": "study",
+        "schema_name": "doc",
+        "data": {"scan": ref},
+    }
+    r = c.post("/api/workflows/trials", json={"content": WF, "made_up": made})
+    assert r.status_code == 202, r.text
+    assert hook.asked[1].made_up["data"] == {"scan": ref}
+
+
+def test_a_file_that_isnt_here_or_isnt_asked_for_is_refused(setup) -> None:
+    import uuid
+
+    c, hook, ids, _ = setup
+    gone = {"sha256": "0" * 64, "filename": "x", "size": 1, "volume": "default"}
+    for body in (
+        {"content": WF_FILES, "record_ids": [ids[0]], "inputs": {"scans": [gone]}},
+        {"content": WF, "record_ids": [ids[0]], "inputs": {"scans": []}},
+        {
+            "content": WF,
+            "made_up": {
+                "id": str(uuid.uuid4()),
+                "collection": "study",
+                "schema_name": "doc",
+                "data": {"scan": gone},
+            },
+        },
+    ):
+        r = c.post("/api/workflows/trials", json=body)
+        assert r.status_code == 422, r.text
+    assert hook.asked == []

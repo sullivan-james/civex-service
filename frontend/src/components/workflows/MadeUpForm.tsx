@@ -24,15 +24,12 @@ export interface MadeUpDraft {
 export function MadeUpForm({
   schema: schemaName,
   draft,
-  noFiles,
   onDone,
   onCancel,
 }: {
   schema: string
   /** The one made up before, to change. */
   draft: MadeUpDraft | null
-  /** Files can't go with a test here. */
-  noFiles: boolean
   onDone: (draft: MadeUpDraft) => void
   onCancel: () => void
 }) {
@@ -113,13 +110,6 @@ export function MadeUpForm({
                   else next[name] = value
                   return next
                 })
-              }
-              extra={(field) =>
-                noFiles && field.type.startsWith('file') ? (
-                  <p className="text-xs text-fg-muted">
-                    Files can’t be sent with a test here yet.
-                  </p>
-                ) : null
               }
             />
           </UploadCollectionContext.Provider>

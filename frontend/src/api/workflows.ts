@@ -2,6 +2,7 @@ import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import { queryBody, type FileUpload, type RecordSelection } from './records'
 import { apiUrl, hostFetch } from '../utils/host'
+import { fileBatches, filesApi, type FileRef } from './files'
 
 export interface WorkflowInput {
   type: string
@@ -272,6 +273,9 @@ export const workflowsApi = {
     pollMs = TRIAL_POLL_MS,
     onlyStep?: string,
     madeUp?: MadeUpRecord,
+    /** Files it is started with, by input name, already stored
+     * (`storeForTest`). */
+    inputs: Record<string, FileRef[]> = {},
   ): Promise<TrialMany> => {
     const started = await api.post<HostedTrial>('/workflows/trials', {
       content,
@@ -280,6 +284,7 @@ export const workflowsApi = {
       ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
       ...(onlyStep ? { only_step: onlyStep } : {}),
       ...(madeUp ? { made_up: madeUpWire(madeUp) } : {}),
+      ...(Object.keys(inputs).length > 0 ? { inputs } : {}),
     })
     const done = (t: HostedTrial) => TRIAL_FINISHED.includes(t.status)
     if (!started.id || done(started))
@@ -502,6 +507,21 @@ export interface MadeUpRecord {
   parent_record_id?: string
   /** Files chosen for its file fields, sent with the test. */
   files: FileUpload[]
+}
+
+const storedForTest = new WeakMap<File, FileRef>()
+
+/** Stores files a test where the host runs it is given (a host takes them
+ * stored, then named), each file once while the page is open: testing again
+ * sends nothing new. Rejects with the reason one couldn't be stored. */
+export async function storeForTest(files: File[]): Promise<FileRef[]> {
+  const todo = files.filter((f) => !storedForTest.has(f))
+  for (const batch of fileBatches(todo)) {
+    const got = await filesApi.uploadBatch(batch)
+    got.files.forEach((ref, i) => storedForTest.set(batch[i], ref))
+    if (got.stopped) throw new Error(got.stopped.message)
+  }
+  return files.map((f) => storedForTest.get(f) as FileRef)
 }
 
 function madeUpWire(m: MadeUpRecord) {

@@ -2338,7 +2338,15 @@ class WorkflowTrialManyRequest(BaseModel):
     made_up: MadeUpRecord | None = Field(
         default=None,
         description="Try it on this record, made up for the trial and never "
-        "kept, instead of `record_ids`.",
+        "kept, instead of `record_ids`. Its file values may name files already "
+        "stored (`PUT /files/batch`).",
+    )
+    inputs: dict[str, list[FileRefResponse]] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="Files already stored (`PUT /files/batch`) for each `files` "
+        "input it is started with, by input name. Where the host runs the "
+        "trial, this is how files are given to it.",
     )
 
     @field_validator("scripts")

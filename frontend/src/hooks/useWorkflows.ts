@@ -19,6 +19,7 @@ import {
 import { useToast } from '../components/ui/ToastProvider'
 import type { FilterTreeWire } from '../utils/filterTree'
 import { recordsApi, type RecordSelection } from '../api/records'
+import type { FileRef } from '../api/files'
 import { useDebouncedValue } from './useDebouncedValue'
 
 /** After anything that queues, finishes or stops runs: the lists, and the status
@@ -396,8 +397,11 @@ export function useStepTrial(onHost: boolean) {
       step,
       recordIds = [],
       files = {},
+      inputs,
       madeUp,
     }: {
+      /** Where the host runs it: the files it is started with, stored. */
+      inputs?: Record<string, FileRef[]>
       /** Test on this made-up record instead of `recordIds`. */
       madeUp?: MadeUpRecord
       /** The files it is started with, by input name. */
@@ -419,6 +423,7 @@ export function useStepTrial(onHost: boolean) {
             undefined,
             step,
             madeUp,
+            inputs,
           )
         : workflowsApi.tryMany(
             content,
