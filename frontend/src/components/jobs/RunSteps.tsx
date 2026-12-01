@@ -108,11 +108,14 @@ export default function RunSteps({
   steps,
   stem,
   runId,
+  details = true,
 }: {
   steps: RunStepDetail[]
   /** The workflow, when it is still in the library. */
   stem?: string
   runId?: string
+  /** Whether the caller may see what a step saved and left out, by name. */
+  details?: boolean
 }) {
   const { data: detail } = useWorkflow(stem ?? '')
   const list = <T,>(x: T[] | undefined): T[] => (Array.isArray(x) ? x : [])
@@ -160,9 +163,10 @@ export default function RunSteps({
               ? st.depends_on[0]
               : null
         const i = fromId ? at(fromId) : -1
+        // Where it came from only when the step's own wiring says so.
         return i >= 0
           ? `${what} from step ${i + 1} (${stepName(fromId!)})`
-          : `${what} from ${start}`
+          : what
       })
       .join(' · ')
 
@@ -179,18 +183,22 @@ export default function RunSteps({
         const counts = recordsText(st.records)
         const before = beforeText(st)
         const got = gotText(st, own)
-        const problems = st.problems ?? []
-        const records = savedRecords(st.outputs)
-        const exec: StepExecution | null = st.outputs
-          ? ({
-              step_id: st.step_id,
-              plugin: st.plugin ?? '',
-              status: st.status === 'success' ? 'success' : 'failed',
-              inputs: {},
-              outputs: st.outputs,
-              duration_seconds: st.duration_seconds,
-            } as StepExecution)
-          : null
+        const problems = details ? (st.problems ?? []) : []
+        const records = details ? savedRecords(st.outputs) : []
+        const exec: StepExecution | null =
+          details && st.outputs
+            ? ({
+                step_id: st.step_id,
+                plugin: st.plugin ?? '',
+                status:
+                  st.status === 'success' || st.status === 'completed'
+                    ? 'success'
+                    : 'failed',
+                inputs: {},
+                outputs: st.outputs,
+                duration_seconds: st.duration_seconds,
+              } as StepExecution)
+            : null
         const hasLog = log.length > 0 || notes.length > 0
         const kind = kindOf(own)
         return (
