@@ -242,10 +242,9 @@ class HttpSyncTransport:
                 # A private project answers like a missing one; an older
                 # authority has no way in without an invite.
                 raise SyncError(
-                    "This project hasn't joined that server, and it can't ask to "
-                    "join from here. The project wasn't found or is private, or "
-                    "the server can't approve it: sign in to the host, or ask its "
-                    "admin for an invite",
+                    "This computer can't ask to join that server: the project "
+                    "wasn't found or is private. To approve it, sign in there and "
+                    "check you may see the project, or check the address",
                     retryable=False,
                     status=e.status,
                 ) from e

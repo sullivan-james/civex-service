@@ -133,7 +133,7 @@ def test_a_device_waiting_too_long_gives_up_with_a_plain_reason(project, authori
     with pytest.raises(SyncError, match="denied, or it expired"):
         laptop.sync_svc.connect("https://authority.test", None, on_code=deny)
     assert told
-    with pytest.raises(SyncError, match="ask its admin for an invite"):
+    with pytest.raises(SyncError, match="sign in there to approve it"):
         laptop.sync_svc.connect("https://authority.test", None)
 
 
@@ -238,6 +238,50 @@ def test_a_revoked_device_signs_in_again(project, authority):
         "https://authority.test", None, on_code=_approver(authority, "laptop", shown)
     )
     assert len(shown) == 2
+
+
+def test_a_page_on_another_origin_is_dropped_before_the_code_is_shown(
+    project, authority, monkeypatch
+):
+    """`connect` shows (and the CLI opens) only a page on the authority's own
+    origin: a server cannot aim a person's browser elsewhere."""
+    from dataclasses import replace
+
+    laptop = device(project, authority, "laptop")
+    svc = object.__getattribute__(laptop.sync_svc, "_svc")
+    svc._sleep = lambda _s: None
+    asked = Loopback.request_login
+    monkeypatch.setattr(
+        Loopback,
+        "request_login",
+        lambda self: replace(asked(self), verify_url="https://elsewhere.test/device"),
+    )
+    pages: list[str | None] = []
+
+    def approve(started) -> None:
+        pages.append(started.verify_url)
+        _approver(authority, "laptop", [])(started)
+
+    laptop.sync_svc.connect("https://authority.test", None, on_code=approve)
+    assert pages == [None]
+
+
+def test_a_device_that_joined_signs_in_again_when_asked(project, authority):
+    """What a refusal coded `sign_in_required` leads to: the same device asks
+    again, a person approves it, and it keeps following."""
+    from civex.testing.peers import build_study
+
+    build_study(authority)
+    laptop = device(project, authority, "laptop")
+    svc = object.__getattribute__(laptop.sync_svc, "_svc")
+    svc._sleep = lambda _s: None
+    shown: list[str] = []
+    laptop.sync_svc.connect(
+        "https://authority.test", None, on_code=_approver(authority, "laptop", shown)
+    )
+    laptop.sync_svc.sign_in_again(_approver(authority, "laptop", shown))
+    assert len(shown) == 2
+    assert connect(laptop) == "resumed"
 
 
 def test_an_invite_still_works_for_a_second_project(project, authority):
