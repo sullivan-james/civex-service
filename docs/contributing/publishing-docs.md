@@ -122,7 +122,6 @@ The github.io URL is a starting point, not a commitment. To switch:
 3. Add a DNS `CNAME` record: `docs` → `civexdata.github.io`.
 4. On `civex-docs`: Settings → Pages → Custom domain → `docs.civex.dev`,
    then tick **Enforce HTTPS**.
-5. Update the three hardcoded doc links in `civex-plugin-sdk/README.md`.
 
 Because `use_directory_urls: false` keeps every internal link relative,
 nothing else changes — the same build works at either address.

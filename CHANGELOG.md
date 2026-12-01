@@ -6,747 +6,312 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
-## Unreleased
+## v2.4.0 — code steps and Apply changes, workflows you can test, one run page with undo (2026-12-01)
 
-- **Fields are chosen, not typed.** A step setting that names a field of
-  the record (the Files step's "File field", Set fields' "Fields to set")
-  lists the fields of the kind the workflow runs on, by label; until that
-  kind is chosen it says so instead of offering a text box. "Fields to set"
-  takes a value or a copy of another field for each. The Files step no
-  longer shows an input to fill in: it says it gets the files chosen when
-  the workflow is run.
-- **Choose a step's kind as you add it, anywhere.** "Add a step", and a "+"
-  before each step, open a searchable list in place: Code file, Apply
-  changes, your step folders and the built-ins, each with a line on what it
-  does. Picking makes the step already of that kind and opens it; Cancel
-  makes nothing. A new step is wired on its own; the steps around it are
-  left as they were. A step with no kind (only from a hand-written file) is
-  shown as broken until it is given one.
-
-- **One progress bar per action.** Deleting, restoring, moving and changing
-  many records shows one bar that fills once, start to end, through all the
-  action's stages, with a mark where each stage ends; the label says which
-  stage it is in, a stage that can't count yet shimmers only its own stretch,
-  and the bar never goes back. It moves every few hundred records, not every
-  5,000. In a host's page the bar stays at the bottom of the window. The
-  progress answer (`GET /file-access/progress/{id}`) adds `overall` and
-  `stages` (additive; `null` and `[]` for work that declares no stages).
-
-- **Code steps propose, Apply changes writes.** A code step (`run:`, `file:`,
-  `uses: ./folder`) no longer writes to the project: what it leaves in
-  `changes.json` is checked when it ends and held. A new built-in, **Apply
-  changes** (`plugin: civex.apply@1`), writes everything held so far, in step
-  order, through the run's account (validation, history, triggers). Apply is per
-  record; a later code step sees what an earlier one asked for before Apply, and
-  `civex records find`, child records and built-in steps see it only after. A
-  test shows what each step would change, and a test up to one code step says
-  "Not written until Apply". The builder shows Apply as a card and says "Doesn't
-  see the changes above until Apply." on a step that comes after code with no
-  Apply between. A host's run token for a step is read only;
-  `HostTrialRecord.unapplied` (default false) is new and additive.
-
-- **One run page.** A run, made here or by a host, has one page: who started
-  it, how long it took (and, on a host, its runner minutes), each step with
-  how many records it went through and how many failed, what a step was given
-  and gave (on many records, a failed one first), what the run changed (counts
-  per kind, the fields it set, the first records with before and after), and
-  Undo, which says what it would put back first and undoes the whole run as
-  one event in history, on a host too. An undo does not start the undone
-  workflow again (other workflows watching those fields still start, and say
-  what they followed). A workflow that asks for files or
-  values before it starts on a record asks on a page of its own; one that asks
-  nothing starts at once. On a host a step's time is its own: the wait for a
-  runner and the getting ready are said apart ("waited 40s for a runner ·
-  prepared in 12s").
-
-- **A test as it goes.** While a workflow is tested, each step's card says
-  where it is: Waiting, Waiting for a runner…, Preparing… (first run only)
-  while a Prepare box is built, Testing… with its time, then ✓ or ✗. The Test
-  pane shows the last lines the open step has printed so far (or the running
-  step's). A step whose Prepare box has been built is tagged "prepared" until
-  that text changes. A local test is followed by a word the page names
-  (`watch` on try-many, `GET /workflows/try-many/{watch}/steps`); a host is
-  told each step's change through `try_for_host(on_step=...)` and answers it
-  on the trial as `live`.
-- **Values asked for at start.** A workflow's `inputs:` can declare plain
-  values with a default (`cutoff: {type: value, default: 40}`); steps read them
-  as `__input__.cutoff`. The builder has **Asks for** in Start; Run on a record
-  and Run workflow on N ask for them, filled in with the defaults; the Test pane
-  has a field for each, and a test with other values is out of date. The API
-  takes them as `values` on run, run-many, try-many and trials, checked against
-  what the workflow declares. On a host, `POST /workflows/{name}/run` no longer
-  passes a raw `inputs` object on: send `values`.
-- **A step's code in a file.** `file: clean.py` runs a file of the
-  workflow's folder by its extension (`.py`, `.R`, `.js`, `.jl`, `.sh`), in that
-  language's pinned image unless the step or the workflow names one. A host
-  writes that image into the saved workflow. The builder asks a new code step
-  for its language or a file name, starts the file with working code, and names
-  the step's card after the file; a new code step no longer sets an image for
-  the whole workflow.
-- **Build and Test, side by side.** A workflow's Steps tab is split: Build
-  on the left, where a step's settings open inside its card, and a Test pane
-  on the right, headed "Test run · nothing is saved", with the record to test
-  on, **Test**, what the test would do and the open step's output and log.
-  Test results always say what would happen ("Would create 3 Calls"); the
-  strips between cards are marked "test". Below 1280 px wide the two stack.
-- **Test on a made-up record.** "Make one up…" under "Test on:" opens the
-  record form for the workflow's kind in the Test pane. The test makes the
-  record inside itself and keeps nothing, and nothing its making would start
-  is counted.
-- **A made-up record is the tester's.** Making one up asks for your own right
-  to add that kind of record in the collection (and to add files, when it
-  carries any), not the workflow's, so a workflow that only reads can still be
-  tested on one: "You can't add Selections here, so you can't make one up to
-  test on." The workflow then runs as itself, as before.
-- **Prepare.** A step that runs in an image has one Prepare box, above its
-  code: a shell script run once on top of the image and reused for every
-  record (`setup: |`; a list is still read as its lines). It runs as one
-  script that stops at the first failing command, here as on a host. If the
-  workflow's folder holds `requirements.txt`, it is installed after it, and a
-  change to it prepares the image again.
-- **A test where a host runs it takes files.** The files a workflow is started
-  with and a made-up record's files are stored first (`PUT /files/batch`,
-  streamed), each once while the page is open, and the test names them:
-  `POST /workflows/trials` takes `inputs` (`{input: [file refs]}`) and file
-  values in `made_up.data`. A file that isn't here, or isn't the caller's to
-  read, is a 422. Start files sent to `POST /workflows/try` and `try-many` as a
-  form are now streamed to storage instead of read into memory.
-- **A step's inputs are slots.** Each input reads "contour: [ table from Read CSV · 139 rows ▾ ]";
-  the slot opens a menu of what is available, grouped by where it comes from ("From the record",
-  "From Read CSV", "Given at start"), each with its kind and a short preview. "+ Add input" picks
-  from the same menu and names the input after what was picked; a slot whose step has not run on
-  the sample says "waits for Read CSV". Values a workflow asks for at start can now be chosen as
-  inputs. Paths such as `$CIVEX_IN/…` no longer show in the menu.
-- **What passes between two steps is a strip of its own.** Between two cards a slim strip has
-  a chip for each thing the upper step gave on the sample ("table · 139 rows × 5 cols"); a chip
-  opens a preview inside the strip (a table to scroll, the file names, the value). It also says
-  what a code step did to records ("changes 56 fields on 2 Selections") and what it left that
-  is not a result ("also left: x.csv"). Nothing extra shows before a Run.
-- **"Use a sample instead" is gone.** A step's inputs come from the real step before it, run on
-  the sample; the made-up input, its badge, `POST /workflows/stand-in` and `stand_in` on
-  `POST /workflows/sources` are removed. So is the "Move to a file" button: inline code shows
-  "Put this code in a file in the step's folder."
-- **A step is edited on the workflow's page, beside the pipeline, and a Run is shown live.** A
-  card's Edit opens its settings, code and result in a panel next to the steps (under them on a
-  narrow screen); there is no separate step page. While a Run goes, the cards it covers read
-  Running with a timer; when it ends each shows its time or the first line of why it failed and
-  the strips between them fill in. Run all is one trial of every step, as a real run is, so a
-  later step sees what an earlier one wrote. The open step shows what it gave (first rows, file
-  names) and what it printed.
-- **Code a step can start from.** "Start from working code" (or "Insert reading/writing code"
-  once there is some) writes code for the step's own Gets and Gives in its language (Python, R,
-  Node, shell; the language's own library only): a table read with `csv.DictReader`, files
-  listed, a value read, each result written under its name, with a comment naming each. It
-  follows the inputs as they change and never replaces what is written. The folder names
-  (`CIVEX_IN`, `CIVEX_OUT`) are said only in "How your code reads them" under the code.
-- **A workflow started with files can be tested.** When the first step takes files given at
-  the start, the sample line asks for them ("Add files · Selection tables", by picking or
-  dropping), keeps them while the page is open and gives them to every Run; without them Run
-  says "Add the files this workflow is started with." `POST /workflows/try-many` as a form now
-  honours `only_step`.
-- **Run from the records list starts at once, and a bar shows how it goes.** Picking a workflow
-  for the selected records starts it (no Run on… page; `/workflows/{name}/run` is gone; from 500
-  records the menu says "Runs on 1,200 records"). A slim bar above the records has one line per
-  run you started: the workflow, its state in words (Queued, Waiting for a runner, Preparing,
-  Running, Done, Failed, Stopped), "37 of 120 records" or "chunk 2 of 5", how many failed, Stop,
-  and a link to the run. More than three fold into "2 running · 1 waiting". A finished run
-  fades, a failed one stays until dismissed, the records are read again when a run ends, and a
-  reload picks up your runs that are still going. A host says where a live run stands and whose
-  it is through new optional `HostRun` fields (`stage`, `mine`, `failed`, `chunks_done`,
-  `chunks_total`; the same on `GET /runs`).
-- **An error answer is always said in words.** Whatever shape `detail` has (text, a workflow's
-  problems per step, a request that did not fit), the app shows its message and never a bare
-  "HTTP 422". A problem a Run finds in one step is shown in red on that step's card with a link
-  to fix it, and the sample line says "Can't run: 1 step needs fixing".
-- **One page for a workflow.** `/workflows/{name}` is the pipeline you look at and the one you
-  change: tabs Steps · Runs · Settings, with Start, each step and the sample as subpages
-  (`/start`, `/steps/N`, `/sample`). Save and Discard appear once something has changed, and
-  saving stays on the page. The YAML is "See as text" in the page's menu instead of a mode
-  switch; the on/off switch is beside the title; sharing and "Starts by itself" are under
-  Settings. `/workflows/{name}/edit…` redirects.
-- **A workflow is tested on one named record, with one Run.** The editor says "Testing on
-  *2021-02-18_0810*" (the record you last used for this workflow, else the newest one that holds
-  what the workflow starts on; "Choose…" is a page) and never "the latest Recording". Run all
-  runs every step on it and each card has its own Run (up to that step); nothing is changed by
-  a Run and nothing runs by itself. Each card shows whether it ran, how long it took, or the
-  first line of why it failed, and between two cards one line says what the upper step gave
-  ("table · 4 rows × 11 columns", "3 files", "Annotation: Y", "1 Selection added, 3 changed"),
-  opening to the first rows, the file names or the value. After an edit the results are greyed
-  and marked out of date until the next Run. The header's Try button, the "Try it" tab and the
-  "N match now" figure are gone, the first line reads "Runs on Selections · when you start it,
-  or when Contour File changes", and the workflow page no longer offers Run on…: many records
-  are run on from the records list.
-- **Run and Try logs are short.** The engine's lines are plain words with no level column or
-  module name, and it no longer announces the order, each step's start or the end. A table step
-  says "Read 4 rows and 11 columns from selections.txt"; Save as records says "Saved Selection:
-  1 added, 3 changed, 0 unchanged" and names skipped rows once ("Skipped 4 rows: Field
-  'annotation': 'no' must be one of: Y, M, N (rows 1-4)") instead of a line per row and the
-  list again. A failed commands step ends with the file and line it stopped at. The same line
-  in a row is written once with "×N", and lines that differ only by a record id count as the
-  same. What a host's runner did on the way (a reused sandbox, a restored cache) is shown only
-  for a step that failed, and a run's whole log leaves out what its steps already show.
-- **The workflows list says what starts each one, in words.** "When a Selection's Contour File
-  changes" in place of `record_updated on Selection (contour_file)`; a long description is cut
-  to one line so the other columns stay on screen, and a row opens the workflow. The examples
-  are offered once, under New workflow.
-- **A workflow a host has stopped says so.** A host that stops starting a workflow by itself
-  (after repeated failures) reports it through `Project.hosted_runs` (`StopsWorkflows`:
-  `stopped()`, `start_again(name)`); the list and the workflow's page show "Stopped after 5
-  failures · Start again" (`stopped` on `GET /workflows`, `POST /workflows/{stem}/start-again`).
-- **Run on… counts only the kind the workflow works on**, not every record of the collection.
-- **Where a host tries workflows on its own runner, the in-process routes refuse.** `POST
-  /workflows/try` and `/try-many` answer 501 there and point to `POST /workflows/trials`: the
-  two paths did not run a commands step the same way.
-- **Saved test cases are gone.** `civex workflow test`, `_civex/workflow-tests/<name>.yaml`,
-  `GET`/`PUT /workflows/{stem}/tests` and `POST /workflows/{stem}/tests/run` are removed, and so
-  is the editor's Test cases box. A workflow is checked by running it on a sample record
-  (`civex workflow try`, Run in the editor), which keeps nothing.
-- **Settings a workflow asks for have defaults.** A `value` input in `inputs:` can carry a
-  `default:`; a run that is not given it uses the default, and a step reads it as
-  `inputs: {threshold: __input__.threshold}` (`$CIVEX_IN_THRESHOLD`). A threshold is changed
-  per run without editing the workflow.
-- **A failed run says where it stopped.** The run's detail (`GET /runs/{id}`) carries
-  `failed_at: {step_id, file, line}`: the first step that failed and the last file and line its
-  error or log names (a Python traceback, a compiler's `main.c:12`, a stack frame).
-- **Undo a workflow run.** `GET /runs/{id}/undo` shows what undoing a run would do (changes
-  put back, fields, records, those that met a later edit) and `POST /runs/{id}/undo` does it, as
-  one new event in history that can itself be undone. It is the bulk-edit undo applied to the
-  batch the run's writes were logged as; the plan's `batch_id` lists each record's changed
-  fields at `GET /audit/batches/{batch_id}`. A run that wrote nothing answers 404.
-- **Workflows saved with a Table step's `field:` keep loading.** On read, `config.field: X`
-  becomes the step's input `files: __record__.X` (unless it already has one) and is written
-  that way on the next save, the old text kept as `.bak`. A setting a step does not take now
-  says to remove it or rename it to one it accepts.
-- **A CSV a commands step gives keeps its types, and a skipped row is never silent.** A table
-  written to `$CIVEX_OUT/<name>.csv` is read with the column types a table read from a file
-  has, so later steps see numbers. Save as records converts a text cell to its field's type
-  (`"1"` to 1, `"1.5"`, yes/no, dates; blank cells are left out), and a cell that cannot
-  convert skips its row. A step that skipped rows warns "11 rows not saved: ..." with the first
-  reasons, in the step, the Try and the run.
-- **Files that are not text in a workflow's folder.** A JAR, a model or any other file can
-  sit next to the scripts, uploaded in the Files panel (`PUT /workflows/files/{path}`,
-  streamed) and seen by every step at its path. Text or not is decided by what a file holds,
-  never its name: text stays editable, the rest can be downloaded, replaced or deleted. On a
-  machine it is a plain file in the folder; on a host the bytes are in the object store by
-  hash, the library version holds only path, hash and size, and the bytes are freed once no
-  version names them. They travel with the workflow (publish and install). A file may be up
-  to 100 MB and a workflow's together 500 MB (`[workflows] max_file_mb`, `max_files_mb`);
-  over a limit the answer is 413 and says the limit in MB.
-
-- **A terminal in a commands step, and a few one-liners.** A step can open a
-  shell in its own environment with its `$CIVEX_IN` as the last Try left it
-  (local only, `/terminal/step`). The file-name pattern shows which record each
-  example file would attach to (`POST /workflows/preview-files`, the save step's
-  own matching). The Start card says how many records match now, that schedule
-  times are UTC and, when a host sets the `host_rights` feature, that it runs
-  within the repository owner's rights. A step run in a container now sees its
-  `$CIVEX_IN` folder.
-
-- **A commands step gets and gives files, one folder each.** What a step gets
-  (`inputs:`, now also `__record__.<field>` for a field or file of the record)
-  is in `$CIVEX_IN`, and what it gives (`outputs:`) is in `$CIVEX_OUT`, in the
-  same shapes: a value is the text file `<name>`, a table the CSV `<name>.csv`,
-  files the folder `<name>/`. A small value is also in `$CIVEX_IN_<NAME>`, else
-  the path is. A declared output that is missing fails, naming it; anything else
-  left in `$CIVEX_OUT` is scratch, and the run lists its names. **Removed:**
-  `civex output` and `civex output get`, `$CIVEX_OUT/tables/` and
-  `$CIVEX_OUT/sets/`, and `{"output": ...}` in a step's answer. A step's request
-  carries `inputs` as a manifest of what was staged.
-
-- **Tables and files in steps.** A table can be split on several separators
-  (`delimiters`, `merge_delimiters` on `civex.table`; the import preview takes
-  them too), and a save step takes `optional_columns`: a missing column that is
-  not optional fails by name. A commands step can give a set of files
-  (`$CIVEX_OUT/sets/<name>/`), looped over with `for_each` (`$CIVEX_ITEM_PATH`).
-  Save as records is described more shortly and its settings renamed (Match
-  records by, Attach files to field, Rows already saved).
-
-- **Steps can loop and declare outputs.** A commands step may say
-  `for_each: <step>.<output>` to run once per row of a table, element of a
-  list or line of text an earlier step gave (`$CIVEX_ITEM`,
-  `$CIVEX_ITEM_<COLUMN>`, `$CIVEX_ITEM_INDEX`), and `outputs: [name, ...]` to
-  promise the names it gives (a missing one fails the step naming it). A Try
-  and a host's trial accept `only_step` to run one step on the outputs the
-  last Try kept for the steps before it (`try_for_host(only_step=...)`,
-  `TrialRequest.only_step`). In the editor each commands step has **Run this
-  step**.
-
-- **Try shows what a workflow would change.** In the editor, **Try** (not
-  automatic any more) runs the workflow on the chosen records, or the latest
-  five, and shows per record each value as now and after, records it would
-  add or delete, the files it would add, replace or remove (name, kind, size,
-  and a look at small text and images), `civex warn` and `civex fail` notes, each
-  step's output and environment, and a record left out because a file is not on
-  the host yet. Nothing is saved. Answers are capped (50 records, 100 values
-  each) and say how much more there was. A host's trial may now also send
-  `previews`, `more_fields`, `more_changes` and steps' `log`, `warnings` and
-  `environment`, all optional.
-
-- **The workflow editor: When, On what, Do.** The builder is three sections.
-  *When*: a record added or changed (and which fields), or a schedule (every
-  hour, day or week in UTC, or a cron text). *On what*: the kind of record, the
-  filter a schedule starts on, and the child records each step is given with
-  their files. *Do*: steps that run commands in an Environment (Python, Java, R,
-  Node, or an image of your own) with setup lines and the files they are given,
-  next to the built-in and folder steps. Problems show beside their field before
-  saving. Editing the form or the YAML keeps the other in step, and keys the
-  form doesn't know are kept. The on/off switch is gone from the editor (it is
-  in Settings).
-
-- **Workflow pages, and a Run on… page.** The workflow list shows each
-  workflow's last run, a quiet "Off" for disabled ones (the switch is in the workflow's Settings tab), and
-  examples to start from. A workflow's page lists its recent runs. "Run on…" is
-  a page, not a popup: records ticked in the explorer (or everything its query
-  shows) arrive with their count, or are chosen there by collection or by
-  pasting IDs; afterwards it lists the records it skipped and why, with "Run
-  again on skipped".
-
-- **One run page, with a log for each step.** A run has one page, whether it ran
-  here or on a host: the "View run" hop to a second page is gone. The page
-  lists each step with what it printed and, for a host's runs, what the host
-  did for it (cache restored, warm sandbox reused, what an install printed).
-  A step that failed opens by itself. A host passes `HostStep.log` and
-  `HostStep.notes` (at most `MAX_STEP_LOG_LINES` each); both default to empty,
-  and `steps[].log` and `steps[].notes` are on `GET /runs/{id}`. A local run's
-  failed step now keeps its output with the step. Run status and action words
-  are the same on every run screen: Waiting, Working, Done, Failed, Stopped;
-  Stop, Run again, Run again on failed, Run fresh.
-- **Undo a workflow run, and undo everything after a point.** A workflow run
-  in Activity can now be undone as the one batch it is (it was refused
-  before: only bulk edits, deletes and restores could). New "Undo after" on
-  every Activity line rolls the project back to that moment: every record
-  change after it, by anyone, narrowed by the page's filters, is undone as one
-  new entry (`kind` `undo`, itself undoable). Later edits are overwritten; a
-  preview says how many changes, records and fields first, and lists what is
-  not undone (structure and other non-record changes). New routes:
-  `GET /audit/revert-after?anchor=` (preview) and `POST /audit/revert-after`.
-  The undo is saved a chunk at a time (`revert_after_chunks`), so one stopped
-  half way keeps what was done and running it again finishes it. Each record
-  also nets out by its oldest change in the undo (made then edited: deleted),
-  where a batch undo used to report the edit as left.
-- **Run a workflow on more than 50 records.** In the records explorer, "Run
-  workflow" now stays available with "select all N matching" on: it confirms
-  the count, then runs on every record the list shows (up to 100,000; more is
-  refused, narrow the filter). `POST /workflows/{name}/run-many` takes either
-  `record_ids` (now up to 2000) or the list's query (`schema_name`,
-  `collection`, `filter`, `search`, ...). The matching records are read a page
-  at a time and runs are queued 500 at a time. A `batch` workflow gets runs of
-  up to 10,000 records instead of one run per record. The answer adds `runs`
-  and `records` (`started` lists the first 500). A host that makes the runs
-  itself is handed runs of up to 10,000 record ids; `civex.workflows.host`
-  also exports `matching_record_ids`, `count_matching` and `regroup` for a host
-  that resolves a filter on its own routes.
-- **Warnings on a host's runs.** A host that makes runs itself can pass
-  `HostRun.warning_count` and `HostRunDetail.warnings` (`HostWarning`: message,
-  record id, step; at most 100). The runs list shows "completed with N
-  warnings" and the run page lists the warnings by record, as the local runs
-  list does. Both default to none.
-- **Upload to host, per file field.** A `file` or `file_list` field can be set
-  not to upload (`restrictions: {upload_to_host: false}`, a switch in the field
-  settings; on by default). Devices then never send that field's file bytes to
-  the host during sync, while the record and the file's details (name, size,
-  hash, who holds it) sync in full. The setting is schema structure: it syncs
-  with the schema and needs the right to change structure. Such files show as
-  **Kept on devices** (a `kept` file location and place, `files_kept` in sync
-  status) instead of missing or arriving, and are left out of `civex files
-  missing`. A workflow step that declares such a file in `files:` (or any file
-  whose bytes the host lacks) skips that record with a warning ("<file> isn't
-  on the host") and the run completes with warnings. Runs on a device that has
-  the file are unchanged. A host that serves civex's own routes needs no
-  change.
-- **`civex warn` and `civex fail` in `run:` steps.** `civex warn "message"
-  [--record ID]` flags something and lets the step go on: the run, when it
-  ends, is **completed with warnings** (a run outcome of its own,
-  `outcome: completed_with_warnings` and `warning_count` on a run, a `warnings`
-  field to filter the run list by, shown differently in the run list and on the
-  run page, which groups notes by record). `civex fail "message" [--record ID]`
-  stops the step and fails the run with that message instead of "exited with 1".
-  Notes that name a record are listed by `GET /jobs/warnings?record_id=ID` for
-  showing beside it. A lookup with `missing: skip` that leaves a record out now
-  leaves a warning for it. The steps write to `changes.json` and civex reads it
-  after the step, so a host that runs steps elsewhere needs no change. A warning
-  or failure never blocks, holds back or rolls back the save that started the
-  run. New table `job_warnings` and column `workflow_jobs.warning_count`.
-- **Reusable steps: `step.yaml` and `uses: ./folder`.** A folder of the
-  workflow's files with a `step.yaml` (`name`, `description`, optional `image` and
-  `files`, `options` of type string, number, integer, boolean or choice, and
-  `run`) is a step other steps can use: `uses: ./folder` with `with: {...}` runs
-  its commands in that folder, the options (defaults filled in) arriving as
-  `$CIVEX_PARAMS`. `with:` is checked when the workflow is saved (unknown key,
-  wrong type, missing required option, no `step.yaml`), and a step can't combine
-  `uses:` with `run:`. It becomes an ordinary `run:` step before anything runs,
-  so local runs, `civex workflow try`, jobs and a host's runner need no change.
-  The builder shows the options as a form (`GET /workflows/{stem}/step-folders`).
-  `uses: owner/repo/folder@v1` is understood but refused ("not supported yet")
-  unless the project has a `StepSource` (`Project.step_source`), which a host can
-  supply to hand over a referenced folder's files.
-- **`run:` steps can see the project's shape, find records and delete.** `civex
-  schemas`, `civex schemas get NAME` and `civex collections` read what civex
-  stages beside the records (`$CIVEX_SCHEMAS`, `$CIVEX_COLLECTIONS`: the schemas
-  with their fields, and the collections the run may write to).
-  `civex records delete ID...` deletes records the step was given, applied at
-  the Apply step through the normal path (validation, history, triggers, the account's
-  permission); the workflow lists `delete` in `needs.capabilities`.
-  `civex records find SCHEMA [--where f=v] [--limit N] [--fields a,b]` reads the
-  project's records live, as the workflow's account may read them, over a unix
-  socket (`$CIVEX_SOCKET`, set only when `needs.capabilities` lists
-  `find_records` or `read`): one request per connection, line-delimited JSON,
-  pages of at most 500 records and 8 MiB. The local runner serves it; a host with
-  its own runner calls `workflows.host.serve_find(request, path, run)` around the
-  step's process and relays the socket (`find_wanted(request)` says whether to).
-- **Custom plugins are gone: custom code is `run:` command steps only.** A
-  plugin that is not one of civex's own, a `script:` step, a `cmd:` step and an
-  image step with no commands are refused when a workflow is saved, run or
-  installed ("custom plugins were removed; write this as a `run:` step",
-  `docs/guides/steps.md#from-a-plugin`). Removed with them: `_civex/plugins/`,
-  `civex plugin ...`, `GET /plugins` and the plugin editor, container plugins,
-  the `civex-plugin-sdk` package, the `plugin_editor` and `plugin_install`
-  features, plugins in bundles and in the library (a migration deletes the
-  library's plugin items), `civex doctor --fix`, the step templates, and the
-  AI's `save_plugin`. `GET /steps` lists the built-in steps; the step timeout
-  is `[workflows].step_timeout` (was `[plugins].default_timeout_seconds`);
-  `PluginExecutionError`/`PluginTimeoutError`/`PluginContractError` are now
-  `StepExecutionError`/`StepTimeoutError`/`StepContractError` and the error
-  kinds `step_error`/`step_contract_error`; the Analytics widget and route
-  "failures by plugin" are "failures by step". Built-in steps are plain
-  in-process calls with the run's `WorkflowContext`. A host that lists
-  definitions no longer gets `script`/`script_file` per step.
-- **Try works where a host runs the workflows.** A host that makes the runs
-  (`Project.hosted_runs`) and also has `start_trial`, `get_trial` and
-  `cancel_trial` (`TriesWorkflows`) is asked for a trial instead of civex trying
-  the workflow in the server's own process, where a step that runs a program has
-  no runner. `POST /workflows/trials` takes what `/try-many` takes (the YAML and
-  scripts on screen, saved or not; the records, or the latest of the kind) and
-  answers at once (202) with the trial's id; `GET /workflows/trials/{id}` gives
-  its status and, per record, the steps, the changes it would make, `would_start`
-  and the log, and `DELETE` stops one nobody waits for. The Try panel starts a
-  trial and polls it, showing the result as it does on a machine. A host's
-  trial applies nothing, keeps no artifacts and is limited in time (the host's
-  rule). `host.try_for_host` is what a host's worker calls to run one. Try on a
-  machine is as before.
-
-- **One run page where a host makes the runs, and a record's runs read there
-  too.** A host's runs (`Project.hosted_runs`) may now say what a run came to
-  (`counts`), which steps ran (`steps`), which records it did not get done
-  (`failed_records`) and what the page may do (`can_cancel`, `can_rerun`,
-  `rerun_options` of `only_failed` and `fresh`); a host that also has `cancel` and
-  `rerun` gets `POST /runs/{id}/cancel` and `/rerun`, and the run page shows Stop,
-  Run again, Run again on failed and Run fresh, the counts ("1 record, 0
-  changed"), the steps and the failed records. "View run" is not shown when the
-  address is the page you are on. `GET /runs/{id}` may be given the id of a run
-  (job) the host made, so a record's "Runs that changed this record" reach the
-  host's page. The read-only `/jobs` routes (list, one, count, filter fields,
-  failure groups) are now also mounted where a host makes runs, without each run's
-  log, step inputs/outputs or trigger detail (those stay with the host); stopping,
-  repeating and deleting stay local. A run's log no longer begins with the whole
-  workflow definition or the schema-check lines.
-
-- **A workflow can ask for the child records of the records it runs on:
-  `children:`.** `children: [selection]` (on the workflow or a step; with
-  `record_schema`) stages the selections beneath each run record in
-  `$CIVEX_CHILDREN` (`id`, `schema`, `parent`, `fields`), streamed, never held
-  in memory. `children: {selection: {where: {...}, files: [table], limit: N}}`
-  narrows them and names the file fields whose files are staged (none by default;
-  they are at `$CIVEX_INPUT_DIR/<id>/<field>/<name>` and count toward
-  `needs.resources.scratch`). More than `limit` (at most 10,000) is an error.
-  `civex records list --children`, `records get|set|create --parent` and `file
-  get|put` work on child ids, and changes are applied as the workflow's account
-  with history. Saving refuses a schema that isn't directly beneath
-  `record_schema`. Works the same in a local run, Try and on a host.
-
-- **A job can keep files with its run: artifacts.** `civex artifact upload NAME
-  PATH...` (or a plain `$CIVEX_ARTIFACTS/NAME/...` folder) keeps files, with a
-  manifest (name, size, each file's path, size and sha256); `civex artifact get
-  NAME [DEST]` reads one back in the same job or in a later job of the same run
-  (checked against the manifest), and a failed job keeps what it uploaded. A
-  run on this device keeps them beside its record, listed on the run's page and
-  downloadable as a zip (`GET /jobs/{id}/artifacts[/{name}]`); deleting the run
-  deletes them. For a host that makes the runs itself, `HostRunDetail` gains an
-  optional `artifacts` (`HostArtifact`: name, size, url), listed with download
-  links on its run page; the host chooses where they are kept and for how long.
-
-- **Command steps read records and say what they change with a `civex` command.**
-  A command or script step gets `CIVEX_RECORDS` (a `records.jsonl`),
-  `CIVEX_RECORD_ID`, `CIVEX_RECORD_COUNT`, `CIVEX_INPUT_DIR`, `CIVEX_PARAMS` and
-  `CIVEX_OUT`, and a command steps can use: `civex records list|get|set|create`,
-  `civex file get|put`, `civex output name=value`, `civex log`. It reads the
-  staged files and appends to `$CIVEX_OUT/changes.json` (one change per line:
-  `{"op": "update", "record", "set", "unset"}`, `create` with `kind`,
-  `collection`, `parent` and a `ref` later lines name as `@ref`, `attach`,
-  `delete`, `warn`, `fail`, `log`; or one JSON list of them); plain files work with no tool (`set.json`,
-  `<record id>/<field>.<ext>`). A step's changes are written by the workflow's
-  Apply changes step through the run's context (validation, history, triggers), in step order; a step after
-  another in a job sees what it set. Named outputs are readable by later steps
-  as `<step>.<name>`. The format is `civex.workflows.step_cli`; a host stages the
-  command with the SDK (`sdk_files()`, `bin/civex`, which it makes executable
-  and puts on `PATH`) and gives each job step its own out folder
-  (`JobStep.out`, `out/step-<n>`).
-
-- **Commands share one sandbox, and a workflow can name an image and a cache.**
-  Consecutive `run:` command steps are one job: on a host that runs steps in
-  sandboxes they run in order in one sandbox and one workspace (files a step
-  writes are there for the next), and the first failing step stops the run unless
-  it says `continue-on-error: true`. `image:` at the top of the workflow is the
-  image of every command or script step that names none (the step's own wins,
-  and either satisfies a host that requires one). `cache: {paths: [...], key:
-  [...]}` names workspace folders a host keeps between runs, found again by the
-  contents of the `key` files. A host opts in to jobs with `StepRunner.run_job`
-  (`civex.workflows.jobs` says which steps share one); `civex.workflows.host`
-  summaries carry the resolved `image`, `continue_on_error` and the workflow's
-  `image` and `cache`. The local runner runs a job in one workspace and keeps no
-  cache.
-
-- **Steps can be shell commands, run in the workflow's own files.** `run: |`
-  with the commands (and `shell:`, `env:`, `working-directory:`, `image:`,
-  `setup:` beside it, as in a CI file; `run:` as a block takes `command:`) runs
-  with `bash -e`; stdout and stderr are the log and exit 0 passes. A workflow
-  and each step may set `env:` (`CIVEX_*` names are reserved; a script step
-  takes it too). Before a shell or script step runs, the workflow's files, the
-  text files under `_civex/steps/<workflow>/`, are checked out into its working
-  directory, `$CIVEX_WORKSPACE`, with that prefix taken off (the request's
-  `workspace` carries them; they are published with the workflow, up to 30 files
-  and 1 MB, and `GET /workflows/{name}/files` lists them). A script a step
-  names keeps its path; a script finds its helpers in the workspace. A host
-  that requires an image requires it on shell steps too. The step SDK
-  (`civex_plugin_sdk.step`, standard library only) now imports without pydantic,
-  and `civex.workflows.step_sdk.sdk_files()` gives its files for a host to stage
-  into a sandbox, so a script step runs in a bare Python image. The workflow
-  editor lists the workflow's files, opens them and adds new ones.
-
-- **A script step can name the image it runs in.** `run: {script: steps/x.py,
-  image: python:3.12-slim@sha256:...}` is allowed (a step still needs a script,
-  an image, or both; `cmd` stays with an image alone). The image is in the step
-  a host receives. On this machine a script with an image runs in that image
-  when docker is found, with the image's own `python` (it must provide what the
-  script imports; add it with `setup:`), and runs under uv as before when not.
-  A host that runs steps in containers sets `Project.require_step_image`: saving
-  or trying a workflow whose script step has no `image` is then refused, naming
-  the step. The workflow templates carry a pinned image on their script steps.
-
-- **A host can make workflow runs itself.** A host that supplies
-  `Project.hosted_runs` (`civex.workflows.host.HostedRuns`: `submit`,
-  `list_runs`, `get_run`) and offers `hosted_runs` gets "Run workflow" on chosen
-  records handed to it: `/workflows/{name}/run` and `/run-many` answer 202 with
-  the host's run (`id`, `status`, `url`) instead of running on this machine, and
-  the host can refuse with a `ValidationError`. `GET /runs` lists the host's runs
-  (`url` is new on a run), and the Runs page shows them with a "View run" link.
-  Without the hook nothing changes.
-
-- **Workflows on a host: review fixes.** A script's path is one rule (a script
-  file in `_civex/steps`) for publishing, installing and saving; a device
-  publishing or withdrawing a workflow or script on a host needs
-  `edit_workflows` and its workflow is stored off; an editor save is always the
-  newest version, a stale save answers 409 and old editor versions are pruned;
-  a workflow runs the script versions it was saved with, and the text a request
-  carries wins over a file. A step's request carries the workflow's declared
-  `needs.resources` as `context.resources`, and `context.project_folder`; the
-  project's cache scope wins over the runner's, and a host with no scope keeps no
-  cache. Trials run off the event loop; deleting a workflow deletes its scripts;
-  reading workflows needs the whole project.
-
-- **A host with no project folder can edit workflows in the app.** A host that
-  offers `workflow_library` (and not `local_workflows`) keeps workflows and their
-  step scripts in the project's library: each save, switch on or off and delete
-  is a library operation, nothing is written under `_civex`, and trying one
-  runs built-in steps in process and program steps on the host's step runner (or
-  says there is none). Saving and trying need the `edit_workflows`
-  permission. The workflow routes that run or test on a machine stay off, and
-  the editor hides Publish and Sharing there.
-
-- **A script step can run on a host with no project folder.** Publishing a
-  workflow to the library now publishes the files its `run.script` steps run
-  (stored as text, versioned and hashed like the workflow; code, so a server
-  must take plugins); `list_definitions` gives each step a `script_file`
-  (`path`, `sha256`, `text`, `version`); and a step's request carries the script
-  as `script: {path, sha256, text}` for a runner to write out and run. A project
-  that has the file runs it from the file. Installing a workflow writes its
-  scripts where none is. A host can set `Project.cache_scope` (or give a
-  `LocalStepRunner` a `cache_scope`) to name step caches per project; it is also
-  in the request as `context.cache_scope`. The workflow editor shows each
-  script beside the YAML, and the preview runs what is typed before it is saved.
-
-- **The workflow editor completes names and shows what a step is given.** In
-  the YAML, `record_schema`, trigger `schema`, `lookup` `from`/`schema`/`file`
-  and `where` keys, `context` values (`kind.field`), `group_by` and `{context.}`,
-  `{param.}`, `{out.}` and `{in.}` placeholders complete from the project's
-  collections, kinds and fields. Trying a workflow shows, for a program step,
-  the `context` values and `lookup` files each record is given, and why a record
-  is left out.
-
-- **Getting changes shows how much has arrived.** A pull or a copy of a project
-  says how many changes and how many bytes have come, in the app and on the
-  command line (`civex sync now` and `civex sync fetch` draw a bar, a moving
-  one with a running count where the total isn't known). Working out what a
-  bulk delete would take, or what a restore of everything would bring back,
-  shows a bar while it counts, and restoring everything shows its progress too.
-
-- **Program steps are safer and fairer to share.** An image must be a plain
-  reference; output files that are links or lead outside `out/` are refused; a
-  cmd template never re-reads values put into it; a host with no step runner
-  refuses program steps rather than running them on its own machine; a server
-  drain and a device drain take only their own workflows' runs; groups write to
-  their own folders and share one time budget; a lookup matches exactly one
-  record; an installed workflow starts off, and its lookups are checked.
-
-- **A host has one module for running workflows.** `civex.workflows.host` lists
-  a project's workflow definitions with a stable hash, says which workflows a
-  range of the project's changes starts and on which records, gives the next
-  time a schedule comes due, and runs waiting runs. A scheduled run can now be
-  about the records a schedule's `schema`/`where` selects, or about none (a run
-  no longer has to be about a record).
-
-- **A program step can read fields from records above its input and files from
-  another collection.** `context: {location: encounter.location}` gives every
-  record the field of its ancestor (one query per level for the whole batch);
-  `lookup:` fetches a file from another collection keyed on such a value, once
-  per distinct value, failing or skipping a record with no match; `group_by:`
-  runs the step once per value. Saving refuses a lookup in a collection the
-  saver can't read, and the dry run shows what each record was given.
-
-- **Writing workflows is easier.** `civex workflow run --sample N --dry-run`
-  tries a workflow on recent records and keeps nothing; saved test cases
-  (`civex workflow test`, and a Test cases panel on the workflow page) check
-  what it does to a record; `civex workflow templates` offers starting points
-  including running sox on attached audio; the API gives record types for step
-  code, the templates and the test cases.
-
-- **Program steps can name the files they read, set up their image, keep a
-  cache and cap their disk.** `files:` lists the file fields a step is given,
-  `setup:` lines are built once on the image and found again by a hash of the
-  lines and the image, `cache:` directories are kept per lockfile hash, and
-  `needs.resources.scratch` fails a run that uses more disk than it said.
-
-- **A host can run workflows for a project, and read their runs.**
-  `workflows.run.run_pending(project, workflows=..., place=...)` drains a
-  project's waiting runs with the project's actor and permissions, needing
-  neither a folder of workflows nor the local workflows feature;
-  `WorkflowJobService.enqueue_run` queues a run over chosen records. Runs now
-  report their duration and records touched, and `GET /runs` and
-  `GET /runs/{id}` (feature `workflow_runs`) give a small, stable read of them
-  with steps and log.
-
-- **A workflow step can be a program.** `run:` takes a Python `script` (with
-  `civex_plugin_sdk.step`'s `@step`) or a container `image`, optionally with a
-  `cmd` template that runs an existing program (sox, ffmpeg) on each record's
-  files and saves the files it writes. It speaks a language-neutral JSON
-  contract: records in, `set`/`create`/`files`/`log` changes out. A host can
-  supply its own `Project.step_runner`; a step can be previewed without
-  committing (`preview_step`).
-
-- **A workflow says where it runs and what it needs.** `runs_on: device`
-  (default) or `server`, a `schedule` trigger (cron, UTC) for a host that runs
-  workflows, `batch: true` (one run holding every record a push, import or bulk
-  edit matched), and `needs` (capabilities, network, secrets, cpu/memory/
-  timeout). A device ignores and refuses `server` workflows; capabilities and
-  the time budget are enforced locally.
-
-- **A host with files in a bucket no longer builds a new S3 client for every
-  request.** Making the client took about 0.3 seconds of processor time, so a
-  host serving files from a bucket managed about 3 files a second and held over
-  400 MB. One client is now kept for each bucket setting and set of credentials
-  (a changed credential makes a new one).
-- **Sending files keeps the line full, inside a fixed amount of memory.** Small
-  files no longer stop between slices of 4,000 (the next slice is checked with a
-  host while the packs of the last are still going), and big files go two at a
-  time, their parts sharing one pool of six, so the calls that open and finish a
-  file overlap the other file's parts. Files from 8 MiB up go in parts too, where
-  the host takes them, instead of as one stream that a slow line holds back. All
-  transfers draw on one memory budget per process: 128 MiB, or 64 MiB (smaller
-  parts, fewer at once) on a machine with under 8 GB of RAM; set
-  `CIVEX_SYNC_MEMORY_MB` to change it. A host should cap each device at two
-  pushes and six part uploads at a time.
-- **Files come down in packs and in ranges.** Small files were still one request
-  each on the way down. A copy now asks the host for up to 100 at a time and
-  gets them in one answer, sent file by file in small blocks (the host holds one
-  block per request, whatever the size of the pack), and a file of 32 MB or more
-  comes in 16 MB ranges, six at a time, written where each belongs and checked
-  against its hash once at the end. Files the person may not read are never in
-  an answer, and a host without packs, or a host that keeps files in a bucket,
-  is asked one file at a time as before. An answer cut short keeps the files
-  that arrived whole and fetches the rest alone. A download holds at most about
-  48 MB in memory, however many files or how big.
-- **A sync with many unsent changes starts sending at once, and says what it is
-  doing.** Before the first push it loaded and named every record with an
-  unsent change (twice or more per page of changes from the host): 26 seconds
-  for 150,000 edits on a local database, minutes on a slow one, with nothing
-  shown. It now finds the records above them by id alone (1.2 seconds), and
-  skips the check for held changes when there are none. A long pull shows
-  "Getting changes from the host", then "Preparing 150,000 changes to send" and
-  "Sending changes to the host" with how far it has got, in the app and in
-  `civex sync`.
-- **Health page, and `civex doctor --repair`.** What `civex doctor` checks (the
-  install, the database's tables and columns, dangling references, records under
-  a deleted record, files left on drives) is now a Health page in the app, with
-  Check and Repair. Repair saves a backup of the database in `_civex/backups`,
-  then adds any table or column it lacks (a database stamped up to date that
-  never got a change), and is refused while syncing runs. The command and the
-  page share one check. A host without a machine of its own gets neither the
-  install nor the drive checks, and no Repair. The message shown when syncing
-  stops on a database of the wrong shape now points to the page too.
-- **Long deletes, restores and moves show how far they have got, and can be
-  stopped.** Deleting many records (selected, or a whole collection), restoring
-  selected records, permanently deleting and moving records now run a chunk at a
-  time like a bulk edit: the status bar shows "12,400 of 50,000", and Stop keeps
-  what is done ("Stopped. 12,400 records deleted."). A chunk is whole trees (a
-  record and everything beneath it), so another device never sees a tree half
-  done, and the history and sync entries are the ones a single request writes.
-  A permanent delete now removes a tree deepest first, so a stop leaves the top
-  of it whole in Recently Deleted. Deleting or restoring one record with a large
-  subtree, and deleting, restoring or permanently deleting a collection or schema,
-  show their progress but cannot be stopped: each is one action that is never
-  committed in part. The requests are tagged with `X-Civex-Progress` as before;
-  without it they answer as they did.
-- **Files download several at a time.** The background download of a copy's
-  files fetched one file per request, one after another, and committed after
-  each. It now takes up to six at once (each still checked against its hash,
-  written to the drive by the one thread that owns the store), and confirms
-  and commits in groups. On a local host with 2,000 small files and three
-  large ones, 31 to 149 files a second. A failure part way keeps every file
-  already stored.
-- **The file download's total follows the records as they arrive.** It was
-  counted once, when downloading began, so a copy whose first records cited 1,000
-  files kept showing "of 1,000" after the rest arrived citing 60,000. It is now
-  counted again on each pass, and shrinks when files turn out to be here already.
-
-- **Earlier history is read from the server when you look, not downloaded.** A
-  copy of a project no longer fetches the history from before it was made: on a
-  large project that took a long time, a lot of database space, and held back
-  the files. Activity (and a record's History) now shows a button to read
-  further back; each page comes from the server as it is asked for and is not
-  stored, so the cost follows what is looked at. Only what the device may read
-  comes back, and offline it says "Earlier activity is on the server." The
-  host API is `GET /audit/earlier` (`before`, `limit`, `under`), and the sync
-  status says `earlier_history`. File downloads and the look at the server's
-  files no longer wait for history: they start as soon as the copy is done.
-  The "Fetching earlier history" step is gone from the app and the command line.
-
-- **Switching project in the desktop app no longer shows the previous project's
-  sync.** The app keeps one process and swaps projects in it; the sync status
-  (copy, history and file progress, the server's version, connect errors) was
-  kept from the project open before, so a new, empty project could read
-  "Fetching earlier history" and "ready to use". Each project now starts with its
-  own status and its own background sync; a copy still running for the previous
-  project finishes into its own database and is not shown. Nothing was ever
-  written to the wrong project.
+civex 2.4 is the workflows release. A step runs your own code from a file in
+the workflow's folder, and what it changes is held until an Apply changes step
+writes it. A workflow is built and tested side by side, on a real record or a
+made-up one, and a test saves nothing. Each run has one page with what it did
+and an Undo, and a host can run and test workflows the same way. Copying a
+project and moving files are much faster; custom plugins are gone.
 
 ### Upgrading from 2.3
 
-- A code step's changes are written by an Apply changes step, not after the
-  step. A workflow saved without one gets one, at load, where its changes used
-  to be written: before a built-in that follows code steps, before a code step
-  given child records (its own `children:` or the workflow's) after code, and at
-  the end when code is last. They are named `apply`, `apply_2`, … (skipping ids
-  in use) and written into the file at the next save.
-- Apply is per record: a record whose run fails before its Apply now saves
-  nothing its code steps asked for (before, each step's changes were written as
-  it ended). A `batch` step's failure not tied to one record holds back the
-  whole batch.
-- A step that uses `civex records find` to see records an earlier step made
-  needs an Apply between them.
-- `civex records set|create|delete` and `civex file put` in a step still work:
-  they write `changes.json` lines, as before. `set.json` and
-  `<record id>/<field>.<ext>` are unchanged.
+Every change that can break an existing workflow, script, setting, host or
+habit, with the one-line fix. Nothing here needs doing for a project that has no
+workflows; the database upgrades itself on first start. The sync protocol
+version is unchanged, and the new file-pack download is used only where the host
+offers it.
+
+**Apply changes**
+
+- **A code step's changes are written by an Apply changes step**, not as the
+  step ends. A workflow saved without one gets one at load (before a built-in
+  that follows code, before a code step given child records, at the end), named
+  `apply`, `apply_2`, … and written into the file at the next save. Nothing to do.
+- **Apply is per record.** A record whose run fails before its Apply saves
+  nothing its code steps asked for; a `batch` step's failure not tied to one
+  record holds back the whole batch.
+- **`civex records find` sees only applied changes.** Fix: a step that finds
+  records an earlier step made needs an Apply between them.
+- `civex records set|create|delete` and `civex file put` still work (they write
+  `changes.json` lines); `set.json` and `<record id>/<field>.<ext>` are unchanged.
 - On a host, a step's run token is read only.
+
+**Workflow files and steps**
+
+- **Custom plugins are gone.** A `plugin:` step that is not built in, a
+  `script:` step, a `cmd:` step and an image with no commands are refused when a
+  workflow is saved, run or installed, and `_civex/plugins/` is no longer read.
+  Fix: write it as a `run:` or `file:` step; `docs/guides/steps.md#from-a-plugin`
+  shows how.
+- **A Table step's `field: X` is translated for you** on read and written as
+  `inputs: {files: __record__.X}` at the next save (old text kept as `.bak`).
+  Any other setting a step does not take is refused, saying what to remove.
+- **`civex output` and `civex output get` are removed**, as are
+  `$CIVEX_OUT/tables/`, `$CIVEX_OUT/sets/` and `{"output": ...}` lines in
+  `changes.json`. Fix: write `$CIVEX_OUT/<name>` (a value), `<name>.csv` (a
+  table) or `<name>/` (files) and list `<name>` in `outputs:`.
+- **A declared output that is missing fails the step**, naming it; anything
+  else left in `$CIVEX_OUT` is scratch. Fix: declare every output a later step reads.
+- **A step's request carries `inputs` as a manifest**, not the values. Fix: read
+  `$CIVEX_IN/<name>` (a small value is also in `$CIVEX_IN_<NAME>`).
+- **A table a commands step gives is typed**, and Save as records skips (with a
+  warning) a row whose cell cannot convert. Fix: compare numbers as numbers; read
+  the warning for skipped rows.
+- **An installed workflow starts off**, and a library install checks its
+  lookups. Fix: switch it on in its Settings tab.
+- **More is checked when a workflow is saved**: a `lookup` in a collection you
+  cannot read, a `with:` that does not fit its `step.yaml`, `uses:` with `run:`,
+  an `outputs:` name civex keeps. Fix: correct what the message names.
+<!-- confirm -->
+- **`runs_on` is ignored.** A host runs every workflow it holds; a project not
+  synced runs its own; in a project synced to a host, automatic starts run only on
+  the host and a manual Run on the desktop runs locally. Fix: nothing; the key
+  can be removed.
+
+**Removed**
+
+- **Saved test cases**: `civex workflow test`, `_civex/workflow-tests/`,
+  `GET/PUT /workflows/{stem}/tests` and `.../tests/run`. Fix: test on a record in
+  the editor, or with `civex workflow try`.
+- **The Run on… page** and its app route `/workflows/{name}/run`. Fix: run from
+  the records list.
+- **`POST /workflows/stand-in`**, and `stand_in` on `POST /workflows/sources`.
+- **`POST /workflows/{name}/run` no longer passes a raw `inputs` object to a
+  host.** Fix: send `values`.
+- **Where a host has its own runner, `POST /workflows/try` and `/try-many`
+  answer 501.** Fix: `POST /workflows/trials`.
+
+**Settings, commands and features**
+
+- **`[plugins] default_timeout_seconds` is now `[workflows] step_timeout`.** Fix:
+  rename the key; the old table is ignored (default 60).
+- **`civex plugin ...` is removed**, and `civex doctor --fix` is
+  `civex doctor --repair`. `civex sync library` takes only `workflow`, without
+  `--without-plugins`.
+- **Bundles and the library no longer carry plugins.** Library items of kind
+  `plugin` are deleted by the migration (workflow versions that pinned them lose
+  the pin). Fix: before upgrading, copy out any plugin you still need
+  (`civex sync library show plugin <name>` on 2.3) and back up the database.
+- **The `plugin_editor` and `plugin_install` features are gone**, with
+  `/plugins` routes, container plugins and the `civex-plugin-sdk` package. Fix:
+  `GET /steps` lists the built-in steps; SDK code becomes a `run:` step.
+- **"Failures by plugin" is "failures by step"** (widget `step_failures`); saved
+  dashboards are converted.
+
+**Hosts and the Python API**
+
+- **Plugin code paths moved.** `civex.plugins.*` is `civex.workflows.builtins.*`;
+  `Plugin*Error` is `Step*Error` (error kinds `step_error`,
+  `step_contract_error`); `PluginsConfig` is `WorkflowsConfig`.
+- **A host's workflow definitions no longer carry `script`/`script_file`**; a
+  step's `run` is its commands (`StepRunner.run_job`, `step_sdk.sdk_files()`).
+- **A host that sets `require_step_image` refuses a commands step with no
+  image.** Fix: add `image:` (a host may pin a loose one to its digest on save).
+- **A host serving files from a bucket should cap each device** at two pushes
+  and six part uploads at a time, and may offer `POST /files/pack/download` and
+  `GET /audit/earlier`.
+
+**Sync**
+
+- **A device no longer downloads the history from before it was made.** Earlier
+  activity is read from the host when you look; against a host without
+  `GET /audit/earlier` it is not shown.
+
+### Workflows: code steps
+
+- **Code steps propose, Apply changes writes.** A code step (`run:`, `file:`,
+  `uses: ./folder`) no longer writes to the project: what it leaves in
+  `changes.json` is checked when it ends and held. **Apply changes**
+  (`plugin: civex.apply@1`) writes everything held so far, in step order, through
+  the run's account (validation, history, triggers). A later code step sees what
+  an earlier one asked for; `civex records find`, child records and built-in
+  steps see it only after Apply. For hosts: `HostTrialRecord.unapplied` (additive).
+- **What a code step changes, in plain words.** A code step shows a **Changes**
+  output; Apply says which steps it saves from; changes are summarised
+  ("Creates 14 Selection records · Updates Status on 1 Recording") with a table
+  view.
+- **A step's code in a file.** `file: clean.py` runs a file of the workflow's
+  folder by its extension (`.py`, `.R`, `.js`, `.jl`, `.sh`) in that language's
+  pinned image unless the step or workflow names one; a host writes that image
+  into the saved workflow. `run: |` shell commands still run with `bash -e` in
+  the workflow's files (`shell:`, `env:`, `working-directory:`,
+  `continue-on-error:`), consecutive steps sharing one sandbox.
+- **Code a step can start from.** "Start from working code" writes code for the
+  step's own inputs and outputs in its language (Python, R, Node, shell), follows
+  the inputs as they change and never replaces what is written.
+- **A step gets and gives files, one folder each.** What it gets (`inputs:`,
+  also `__record__.<field>`) is in `$CIVEX_IN`, what it gives (`outputs:`) in
+  `$CIVEX_OUT`: a value is the text file `<name>`, a table `<name>.csv`, files the
+  folder `<name>/`. Later steps read them as `<step>.<name>`.
+- **Steps can loop.** `for_each: <step>.<output>` runs once per row, element,
+  line or file (`$CIVEX_ITEM`, `$CIVEX_ITEM_<COLUMN>`, `$CIVEX_ITEM_PATH`,
+  `$CIVEX_ITEM_INDEX`; `[workflows] item_parallel`).
+- **Commands that read records and propose changes.** `civex records
+  list|get|set|create|delete|find`, `civex file get|put`, `civex schemas`,
+  `civex collections` and `civex log`; `find` reads live over a socket
+  (`needs.capabilities: [find_records]`, a host relays it with `serve_find`).
+- **`civex warn` and `civex fail`.** A warning lets the step go on and the run
+  ends **completed with warnings**; `fail` stops it with that message. Warnings
+  never hold back the save that started the run (`GET /jobs/warnings`).
+- **Reusable steps.** A folder with a `step.yaml` (`name`, `description`,
+  `image`, `files`, typed `options`, `run`) is used with `uses: ./folder` and
+  `with:` (options in `$CIVEX_PARAMS`, checked on save). `uses: owner/repo/...@v1`
+  needs a host's `StepSource`.
+- **Prepare.** A step in an image has one Prepare box (`setup:`), a script run
+  once on the image and reused for every record; `requirements.txt` in the
+  workflow's folder is installed after it. `cache: {paths, key}` keeps folders
+  between runs and `needs.resources.scratch` caps disk.
+- **Files that are not text in a workflow's folder.** A JAR or a model sits next
+  to the scripts (`PUT /workflows/files/{path}`, streamed) and travels with
+  publish and install. Up to 100 MB a file, 500 MB a workflow (`[workflows]
+  max_file_mb`, `max_files_mb`; 413 over). On a host the bytes are in the object
+  store by hash.
+- **A terminal in a commands step** opens a shell in its environment with the
+  last test's `$CIVEX_IN` (local only, `/terminal/step`).
+- **A CSV a step gives keeps its types**, and Save as records converts text cells
+  to the field's type; a skipped row is always warned about ("11 rows not saved: ...").
+- **Records above and beneath.** `children:` stages the child records (and
+  chosen files) beneath each run record in `$CIVEX_CHILDREN`, at most 10,000;
+  `context:`, `lookup:` and `group_by:` give a step an ancestor's field or a file
+  from another collection; `files:` names the file fields a step is given.
+- **Built-in steps.** Files, Table, Value from the file name, Save as records,
+  Set fields and Apply changes. Table splits on several separators
+  (`delimiters`, `merge_delimiters`); Save as records takes `optional_columns`
+  and `value_maps`. `GET /steps` lists them.
+- **Artifacts.** `civex artifact upload|get|list` keeps files with a run,
+  downloadable as a zip (`GET /jobs/{id}/artifacts`; `HostArtifact` for hosts).
+
+### Workflows: building and testing
+
+- **One page for a workflow.** `/workflows/{name}` has tabs Steps · Runs ·
+  Settings, with Start and each step as subpages; Save and Discard appear once
+  something changed, and the YAML is "See as text". `/workflows/{name}/edit…`
+  redirects.
+- **Build and Test, side by side.** Build on the left, where a step's settings,
+  code and result open beside the pipeline; a Test pane on the right ("Test run ·
+  nothing is saved") with the record to test on, **Test**, what it would do
+  ("Would create 3 Calls", each value now and after, files added or removed;
+  capped at 50 records and 100 values) and the open step's output and log. Each
+  card can run up to itself. Below 1280 px the two stack.
+- **Choose a step's kind as you add it, anywhere.** "Add a step", and a "+"
+  between steps, open a searchable list (Code file, Apply changes, your step
+  folders, the built-ins); the step is made of that kind and wired on its own.
+- **Fields are chosen, not typed**, in built-in steps: a setting that names a
+  field lists the fields of the workflow's kind, by label.
+- **A test as it goes.** Each card says Waiting, Waiting for a runner…,
+  Preparing…, Testing… with its time, then ✓ or ✗, and the pane shows the last
+  lines printed so far.
+- **A step's inputs are slots** ("contour: [ table from Read CSV · 139 rows ▾ ]")
+  chosen from a menu of what is available, and a strip between two cards shows
+  what the upper step gave, with a preview.
+- **Test on a made-up record.** "Make one up…" opens the record form in the Test
+  pane; the record is made inside the test and kept nowhere. It needs your own
+  right to add that kind of record, not the workflow's.
+- **A workflow started with files can be tested**: the files are added once and
+  given to every test (on a host, stored first with `PUT /files/batch` and named
+  in `POST /workflows/trials`).
+- **Values asked for at start.** `inputs:` can declare values with a default
+  (`cutoff: {type: value, default: 40}`), read as `__input__.cutoff`; Run and Test
+  ask for them, and the API takes them as `values`.
+- **The workflows list says what starts each one, in words** ("When a
+  Selection's Contour File changes"), and each workflow's last run.
+- **Errors are said in words**, never a bare "HTTP 422"; a problem in one step is
+  shown on its card with a link to fix it.
+<!-- confirm -->
+- **Leaving the workflow page with unsaved changes asks first.**
+- `civex workflow try` and `civex workflow run --sample N --dry-run` try a
+  workflow on records and keep nothing.
+
+### Workflows: running and undoing
+
+- **Run from the records list starts at once.** Picking a workflow for the
+  selected records (or "select all N matching", up to 100,000) starts it; a
+  `batch` workflow gets runs of up to 10,000 records. A bar above the records
+  shows each run you started (state, "37 of 120 records", failures, Stop). For
+  hosts: optional `HostRun` `stage`, `mine`, `failed`, `chunks_done`,
+  `chunks_total`.
+- **One run page**, here or on a host: who started it, how long it took, each
+  step with its log, what it was given and gave, failures first, and what the
+  run changed with before and after. Stop, Run again, Run again on failed, Run
+  fresh. `GET /runs/{id}` carries `failed_at: {step_id, file, line}`. For hosts:
+  `HostStep.log`, `HostStep.notes`, `HostWarning`.
+- **Undo a workflow run, and undo everything after a point.** Undo on the run
+  page says what it would put back, then undoes the whole run as one undoable
+  event, on a host too (`GET/POST /runs/{id}/undo`); it does not start the
+  workflow again. **Undo after** on an Activity line rolls the project back to
+  that moment (`GET/POST /audit/revert-after`); one stopped half way keeps what
+  was done.
+- **Logs are short**: plain lines, repeats written once with "×N", a failed
+  commands step ending with the file and line it stopped at.
+- **Upload to host, per file field.** A `file` or `file_list` field can be set
+  not to upload (`restrictions: {upload_to_host: false}`): devices keep its bytes
+  and it shows as **Kept on devices**; a step on a host that needs it skips that
+  record with a warning.
+
+### Workflows on a host
+
+- **A host can make runs itself** (`Project.hosted_runs`: `submit`, `list_runs`,
+  `get_run`, optional `cancel`, `rerun`). `civex.workflows.host` is the one module
+  a host calls: definitions, what a change starts, when a schedule is due,
+  `run_pending`, `try_for_host`, `serve_find`.
+- **A host tests workflows on its own runner** (`TriesWorkflows`:
+  `POST /workflows/trials`, `GET`/`DELETE /workflows/trials/{id}`), with the
+  same results and live step state as a test on a machine.
+<!-- confirm -->
+- **Where a workflow runs.** "Keep running when my computer is off" is gone. A
+  host runs every workflow it holds; a local project not synced runs its own; in
+  a project synced to a host, automatic starts run only on the host and a manual
+  Run on the desktop runs locally.
+- **A workflow a host has stopped says so** ("Stopped after 5 failures · Start
+  again"; `StopsWorkflows`, `POST /workflows/{stem}/start-again`).
+- **A host with no project folder keeps workflows in the library** (feature
+  `workflow_library`): save, switch on or off, delete and edit in the app.
+- **Safer to share.** An image must be a plain reference, outputs cannot leave
+  `out/`, and a host with no step runner refuses program steps. With the
+  `host_rights` feature the Start card says a run uses the repository owner's
+  rights.
+- **What a workflow needs** (`needs`: capabilities, network, secrets, resources),
+  `schedule` triggers (cron, UTC) and `batch: true`.
+
+### Sync and files
+
+- **Copying a project is much faster to start.** Earlier history is read from the
+  host when you look (`GET /audit/earlier`), not downloaded, and files start as
+  soon as the copy is done.
+- **Files come down in packs and in ranges**: up to 100 small files in one answer,
+  files of 32 MB or more in 16 MB ranges, up to six at once, with a total that
+  follows the records as they arrive. At most about 48 MB is held in memory.
+- **Sending files keeps the line full**, in a fixed memory budget (128 MiB, or
+  64 MiB under 8 GB of RAM; `CIVEX_SYNC_MEMORY_MB`).
+- **A sync with many unsent changes starts sending at once** and says what it is
+  doing, in the app and in `civex sync`.
+- **A host with files in a bucket keeps one S3 client** per setting and
+  credentials, not one per request.
+
+### App and tools
+
+- **One progress bar per action.** Restoring, deleting, moving and changing many
+  records shows one bar that fills once, with a mark at each checkpoint, and
+  never goes back. For hosts: `overall` and `stages` on
+  `GET /file-access/progress/{id}` (additive).
+- **Long deletes, restores and moves can be stopped** and keep what is done;
+  whole trees at a time, so another device never sees one half done.
+- **"Who can edit" opens the host's people page** for that collection.
+- **Health page and `civex doctor --repair`**: one check of the install, the
+  database, dangling references and drives; Repair backs the database up first.
+
+### Fixes
+
+- Switching project in the desktop app no longer shows the previous project's
+  sync.
+- A step run in a container sees its `$CIVEX_IN` folder; a run's log no longer
+  begins with the workflow definition.
+- A scheduled run can be about the records a schedule selects, or about none.
+- A lookup matches exactly one record; groups write to their own folders and
+  share one time budget; a server drain and a device drain take only their own
+  workflows' runs.
 
 ## v2.3.4 — faster copies, spreadsheet import, held-back releases (2026-11-27)
 
@@ -875,8 +440,6 @@ below is a single retroactively-written entry consolidating everything
 that shipped across that whole range — not nineteen fabricated
 per-tag entries reconstructed after the fact. Discipline applies starting
 from the next tag forward.
-
-## Unreleased
 
 - **Import a spreadsheet in the app.** The records list's New menu has "Import
   spreadsheet": choose a CSV, TSV or Excel file (it is sent from the browser, so
