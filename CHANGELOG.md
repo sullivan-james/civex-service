@@ -18,6 +18,17 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   record form for the workflow's kind in the Test pane. The test makes the
   record inside itself and keeps nothing, and nothing its making would start
   is counted.
+- **A made-up record is the tester's.** Making one up asks for your own right
+  to add that kind of record in the collection (and to add files, when it
+  carries any), not the workflow's, so a workflow that only reads can still be
+  tested on one: "You can't add Selections here, so you can't make one up to
+  test on." The workflow then runs as itself, as before.
+- **Prepare.** A step that runs in an image has one Prepare box, above its
+  code: a shell script run once on top of the image and reused for every
+  record (`setup: |`; a list is still read as its lines). It runs as one
+  script that stops at the first failing command, here as on a host. If the
+  workflow's folder holds `requirements.txt`, it is installed after it, and a
+  change to it prepares the image again.
 - **A test where a host runs it takes files.** The files a workflow is started
   with and a made-up record's files are stored first (`PUT /files/batch`,
   streamed), each once while the page is open, and the test names them:

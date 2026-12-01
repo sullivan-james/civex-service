@@ -384,9 +384,14 @@ runs them on this machine (a step with an `image` needs `docker`, and has no
 network unless `needs.network` lists hosts). A host that runs steps only in
 containers may require the image: a step without one is then refused when the
 workflow is saved or tried. A step names only the file fields it reads
-(`files: [audio]`). A step with an `image` may have `setup:` lines (`pip install
-librosa`) run once on top of the image and kept, named by `setup_hash()` (the
-lines and the base image), and `cache: {dirs: [/root/.cache/pip], key:
+(`files: [audio]`). A step with an `image` may have a `setup:` script (`pip
+install librosa`; a block, `setup: |`, or a list read as its lines) run once on
+top of the image as one shell script that stops at the first failing command,
+and kept, named by `setup_hash()` (the script and the base image). The editor
+shows it as **Prepare**, above the step's code. If the workflow's folder
+(`_civex/steps/<workflow>/`) holds `requirements.txt`, every step with an
+image installs it after its setup (`pip install -r`), and a change to the file
+prepares the image again; and `cache: {dirs: [/root/.cache/pip], key:
 [requirements.txt]}` for directories kept between runs, named by the key files'
 contents (never shared between projects). Installed workflows start off until
 you turn them on. `needs.resources.timeout` and a step's `timeout` are one
@@ -598,7 +603,9 @@ and what making it would start is not counted; results read "would change …
 on the made-up Selection". It is kept while the page is open, not saved with
 the workflow. Where a host runs the test, its files (and the files the
 workflow is started with) are sent to the project once, before the first test
-that needs them.
+that needs them. Making one up needs your own right to add that kind of
+record there (and to add files, if it has any); the workflow's rights are not
+asked, so a workflow that only reads can be tested on one.
 
 **Test** tries every step on the record, as they are on screen, saved or not;
 the button on a card tests up to that step, and **Test this step** in the Test

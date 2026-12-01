@@ -150,8 +150,24 @@ describe('the editor model', () => {
     expect(out.steps[0].run).toEqual({
       command: 'ls',
       image: 'node:22-slim',
-      setup: ['npm i'],
+      setup: 'npm i',
     })
+  })
+
+  it('writes a changed setup as one block and keeps an untouched list', () => {
+    const src =
+      'name: A\nsteps:\n  - id: s\n    run: ls\n    image: i\n    setup:\n      - apt-get update\n      - pip install a\n'
+    const d = draft(src)
+    expect(d.steps[0].run?.setup).toEqual(['apt-get update', 'pip install a'])
+    expect(writeDraft(src, d)).toContain('      - pip install a')
+    const block = 'cd /opt\nfor p in a b; do echo $p; done\n'
+    const out = writeDraft(src, {
+      ...d,
+      steps: [{ ...d.steps[0], run: { ...d.steps[0].run!, setup: [block] } }],
+    })
+    expect(out).toContain('setup: |')
+    expect(parse(out).steps[0].setup).toBe(block)
+    expect(draft(out).steps[0].run?.setup).toEqual([block])
   })
 })
 

@@ -442,7 +442,10 @@ describe('the editor: Starts when, Runs for, steps', () => {
     expect(screen.getByLabelText('Commands')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Change' }))
     await user.selectOptions(screen.getByLabelText('Environment'), 'python')
-    await user.type(screen.getByLabelText(/Setup/), 'pip install numpy')
+    await user.click(
+      screen.getByRole('button', { name: '+ Prepare the environment' }),
+    )
+    await user.type(screen.getByLabelText(/Prepare/), 'pip install numpy')
 
     const run = latest.steps[0].run
     expect(run).toEqual({

@@ -34,6 +34,20 @@ from civex.workflows.progress import RUNS
 log = logging.getLogger(__name__)
 
 
+def run_as_given(wf: Any, spec: Any, ctx: Any) -> Any:
+    """The step's `run:` as it is run (`effective_run`), with the workflow
+    folder's `requirements.txt` installed in its setup (`with_requirements`)."""
+    from civex.domain.library import workflow_folder
+    from civex.workflows.definition import REQUIREMENTS, with_requirements
+
+    spec = effective_run(wf, spec)
+    files = getattr(ctx, "workspace_files", None)
+    name = getattr(ctx, "workflow_folder", None)
+    if spec.image is None or spec.command is None or files is None or not name:
+        return spec
+    return with_requirements(spec, files().get(workflow_folder(name) + REQUIREMENTS))
+
+
 def _build_dependency_graph(
     steps: list[StepDef], virtual_ids: set[str] | None = None
 ) -> dict[str, set[str]]:
@@ -357,7 +371,7 @@ def _program_call(
     records = ctx.batch or ([ctx.record] if ctx.record is not None else [])
     spec = step.run
     assert spec is not None
-    spec = effective_run(wf, spec)
+    spec = run_as_given(wf, spec, ctx)
     if ctx.batch and _has_from_field(spec.params):
         # `{from_field: x}` is one record's field; a batch has many.
         raise ValueError(
@@ -733,7 +747,7 @@ def _run_segment(
         job_steps: list[jobs_mod.JobStep] = []
         for n, step in enumerate(live):
             assert step.run is not None
-            spec = effective_run(wf, step.run)
+            spec = run_as_given(wf, step.run, ctx)
             timeout = (
                 step.timeout if step.timeout is not None else default_timeout_seconds
             )
@@ -754,7 +768,7 @@ def _run_segment(
         total = sum(js.timeout for js in job_steps)
         if left is not None:
             total = min(total, left)
-        lead_spec = effective_run(wf, lead.run)  # type: ignore[arg-type]
+        lead_spec = run_as_given(wf, lead.run, ctx)  # type: ignore[arg-type]
         adapter = jobs_mod.JobRunner(
             runner_for(ctx), job_steps, lead_spec.image, wf.cache, ctx, records
         )
