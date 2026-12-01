@@ -44,7 +44,7 @@ export function GavePreview({ gave }: { gave: Gave }) {
     return (
       <ul className="text-xs">
         {gave.files.slice(0, 20).map((f) => (
-          <li key={f} className="truncate">
+          <li key={f} className="[overflow-wrap:anywhere]">
             {f}
           </li>
         ))}

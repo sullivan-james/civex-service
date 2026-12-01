@@ -76,9 +76,10 @@ describe('implicit Apply', () => {
   })
   it('is added at load and written on the next save', () => {
     const yaml = 'name: W\nsteps:\n  - id: a\n    run: echo hi\n'
-    const { draft } = readDraft(yaml)
-    expect(shape(draft!.steps)).toEqual(['a', 'APPLY'])
-    expect(writeDraft(yaml, draft!)).toContain('plugin: civex.apply@1')
+    const read = readDraft(yaml)
+    if (!read.ok) throw new Error(read.problem)
+    expect(shape(read.draft.steps)).toEqual(['a', 'APPLY'])
+    expect(writeDraft(yaml, read.draft)).toContain('plugin: civex.apply@1')
   })
 })
 

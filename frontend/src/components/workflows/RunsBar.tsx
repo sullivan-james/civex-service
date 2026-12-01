@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunRow } from '../../api/workflows'
 import { useHasFeature } from '../../hooks/useFeatures'
 import { Button, IconButton } from '../ui'
-import { X } from '../ui/icons'
+import { Check, Loader2, X, XCircle } from '../ui/icons'
 
 const LIVE = ['pending', 'running']
 const isLive = (r: RunRow) => LIVE.includes(r.status)
@@ -120,7 +120,7 @@ interface Listed {
 const isMine = (r: RunRow, seen: string[]) =>
   r.mine === true || (r.mine !== false && seen.includes(r.id))
 
-/** A slim bar above the records: the runs you started and how each stands.
+/** A bar above the records, coloured by how they stand: the runs you started and how each stands.
  * It asks again every few seconds only while one is going, and when a run ends
  * the records on screen are read again. */
 export function RunsBar() {
@@ -191,15 +191,27 @@ export function RunsBar() {
   }
   const many = shown.length > MOST_LINES
   const lines = many && !open ? [] : shown
+  // The bar takes the colour of what matters most: a failure, then a run
+  // still going, then runs that worked.
+  const tone = shown.some((r) => r.status === 'failed')
+    ? 'border-danger-muted bg-danger-subtle'
+    : shown.some(isLive)
+      ? 'border-accent-muted bg-accent-subtle'
+      : shown.every((r) => r.status === 'completed')
+        ? 'border-success-muted bg-success-subtle'
+        : 'border-border bg-canvas-subtle'
   return (
     <div
       role="status"
       aria-label="Runs"
-      className="mb-3 rounded-md border border-border bg-canvas-subtle px-3 py-1.5 text-sm"
+      className={`w-full rounded-lg border px-3 py-2 text-sm ${tone}`}
     >
       {many && (
-        <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 truncate">{summary(shown)}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {shown.some(isLive) && (
+            <Loader2 size={16} className="shrink-0 animate-spin text-accent" />
+          )}
+          <span className="min-w-0 flex-1 font-medium">{summary(shown)}</span>
           <Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)}>
             {open ? 'Hide' : 'Show'}
           </Button>
@@ -207,43 +219,79 @@ export function RunsBar() {
       )}
       {lines.map((r) => {
         const progress = runProgressText(r)
+        const share =
+          isLive(r) && r.total && r.total > 1
+            ? Math.min(1, (r.done ?? 0) / r.total)
+            : null
         return (
           <div
             key={r.id}
-            className={`flex items-center gap-2 py-0.5 transition-opacity ${r.status === 'completed' ? 'opacity-70' : ''}`}
+            className={`flex flex-wrap items-center gap-x-3 gap-y-1 py-1 ${many ? 'border-t border-border first:border-t-0' : ''}`}
           >
-            <Link
-              to={`/runs/${encodeURIComponent(r.id)}`}
-              className="min-w-0 flex-1 truncate hover:underline"
-            >
+            {isLive(r) ? (
+              <Loader2
+                size={16}
+                className="shrink-0 animate-spin text-accent"
+              />
+            ) : r.status === 'completed' ? (
+              <Check size={16} className="shrink-0 text-success" />
+            ) : r.status === 'failed' ? (
+              <XCircle size={16} className="shrink-0 text-danger" />
+            ) : null}
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
               <span className="font-medium">{r.workflow}</span>
               <span
                 className={
-                  r.status === 'failed' ? ' text-danger' : ' text-fg-muted'
+                  r.status === 'failed' ? 'text-danger' : 'text-fg-muted'
                 }
               >
                 {' · '}
                 {runStateText(r)}
                 {progress && ` · ${progress}`}
               </span>
-            </Link>
-            {isLive(r) ? (
+            </span>
+            {share !== null && (
+              <span
+                role="progressbar"
+                aria-label={`${r.workflow} progress`}
+                aria-valuemin={0}
+                aria-valuemax={r.total ?? 0}
+                aria-valuenow={r.done ?? 0}
+                className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-canvas-inset"
+              >
+                <span
+                  className="block h-full rounded-full bg-accent transition-[width]"
+                  style={{ width: `${Math.round(share * 100)}%` }}
+                />
+              </span>
+            )}
+            <div className="flex shrink-0 items-center gap-1">
               <Button
                 size="sm"
-                disabled={stop.isPending}
-                onClick={() => stop.mutate(r.id)}
+                variant="link"
+                to={`/runs/${encodeURIComponent(r.id)}`}
+                aria-label={`View ${r.workflow}`}
               >
-                Stop
+                View
               </Button>
-            ) : (
-              r.status !== 'completed' && (
-                <IconButton
-                  icon={X}
-                  aria-label={`Dismiss ${r.workflow}`}
-                  onClick={() => dismiss([r.id])}
-                />
-              )
-            )}
+              {isLive(r) ? (
+                <Button
+                  size="sm"
+                  disabled={stop.isPending}
+                  onClick={() => stop.mutate(r.id)}
+                >
+                  Stop
+                </Button>
+              ) : (
+                r.status !== 'completed' && (
+                  <IconButton
+                    icon={X}
+                    aria-label={`Dismiss ${r.workflow}`}
+                    onClick={() => dismiss([r.id])}
+                  />
+                )
+              )}
+            </div>
           </div>
         )
       })}

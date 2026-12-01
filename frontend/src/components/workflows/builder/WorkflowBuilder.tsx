@@ -555,7 +555,7 @@ export function WorkflowBuilder({
     return t ? displayLabel(t.name, t.label) : name
   }
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(20rem,2fr)]">
+    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(20rem,2fr)]">
       <section aria-label="Build" className="flex min-w-0 flex-col gap-2">
         <h2 className="text-sm font-semibold">Build</h2>
         {pipeline}

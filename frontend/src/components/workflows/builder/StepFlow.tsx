@@ -114,7 +114,8 @@ export function StepFlow({
     ? flow.gives
     : [...usedHere, ...flow.gives.filter((o) => !usedHere.includes(o))]
   const limit = own?.run ? 8 : usedHere.length
-  const chip = 'rounded border px-1.5 py-0.5 text-xs'
+  const chip =
+    'max-w-full rounded border px-1.5 py-0.5 text-xs [overflow-wrap:anywhere]'
   const on = 'ring-2 ring-offset-1 ring-fg'
   return (
     <div className="space-y-1 text-xs text-fg-muted">
@@ -153,16 +154,16 @@ export function StepFlow({
         />
       )}
       {updates && !saves && (
-        <div className="flex items-center gap-1">
-          <span className="w-16">Gives</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <span className="w-16 shrink-0">Gives</span>
           <span className={chip} style={chipStyle(at(step) + 1)}>
             {at(step) + 1} · {updates}
           </span>
         </div>
       )}
       {saves && (
-        <div className="flex items-center gap-1">
-          <span className="w-16">Gives</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <span className="w-16 shrink-0">Gives</span>
           <span className={chip} style={chipStyle(at(step) + 1)}>
             {at(step) + 1} · {saves}
           </span>

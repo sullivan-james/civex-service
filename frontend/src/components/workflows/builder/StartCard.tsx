@@ -43,8 +43,8 @@ export function StartCard({
   return (
     <Card
       title={
-        <span className="flex items-center gap-2">
-          <span className="text-sm font-normal">
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="min-w-0 text-sm font-normal [overflow-wrap:anywhere]">
             {parts}
             {draft.children.length > 0 &&
               ` · including its ${draft.children
