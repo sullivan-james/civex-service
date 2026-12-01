@@ -392,3 +392,40 @@ def test_a_file_that_isnt_here_or_isnt_asked_for_is_refused(setup) -> None:
         r = c.post("/api/workflows/trials", json=body)
         assert r.status_code == 422, r.text
     assert hook.asked == []
+
+
+def test_a_made_up_record_is_the_testers_so_their_own_rights_are_asked(
+    setup, project_dir: Path
+) -> None:
+    """The record is made up by the person testing, not by the workflow: they
+    must be able to add one there (and files, when it carries any)."""
+    import uuid
+
+    from civex.domain.permissions import EDIT_WORKFLOWS, WRITE_RECORDS
+
+    c, hook, _, _ = setup
+    ref = c.put("/api/files/stream?filename=scan.txt", content=b"scan bytes").json()
+
+    def made(**data):
+        return {
+            "id": str(uuid.uuid4()),
+            "collection": "study",
+            "schema_name": "doc",
+            "data": data,
+        }
+
+    reader = _client(project_dir, hook, Permissions.of(READ, EDIT_WORKFLOWS))
+    r = reader.post("/api/workflows/trials", json={"content": WF, "made_up": made()})
+    assert r.status_code == 403
+    assert r.json()["detail"] == (
+        "You can't add Docs here, so you can't make one up to test on."
+    )
+    writer = _client(
+        project_dir, hook, Permissions.of(READ, EDIT_WORKFLOWS, WRITE_RECORDS)
+    )
+    r = writer.post(
+        "/api/workflows/trials", json={"content": WF, "made_up": made(scan=ref)}
+    )
+    assert r.status_code == 403
+    r = writer.post("/api/workflows/trials", json={"content": WF, "made_up": made()})
+    assert r.status_code == 202, r.text

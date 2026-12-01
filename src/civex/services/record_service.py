@@ -932,6 +932,32 @@ class RecordService:
         if held - wanted:
             self._permissions.require(permissions.DELETE_FILES, dataset_id)
 
+    def add_made_up(
+        self,
+        collection: str,
+        schema_name: str,
+        data: dict[str, Any],
+        *,
+        record_id: uuid.UUID,
+        parent_record_id: str | None = None,
+    ) -> RecordDTO:
+        """Make the record a trial is tried on, inside the trial's transaction
+        (always rolled back). It is the tester's, not the workflow's: whoever
+        asked for the trial was checked when they asked (`may_make_up`), so it
+        is made here whatever the workflow itself may do."""
+        saved = self._permissions
+        self._permissions = EVERYTHING
+        try:
+            return self.add(
+                collection,
+                schema_name,
+                data,
+                parent_record_id=parent_record_id,
+                record_id=record_id,
+            )
+        finally:
+            self._permissions = saved
+
     def _require_each(self, action: str, records: Iterable[Any]) -> None:
         """`action` in every collection these records are in, before any of
         them is touched: all or none."""
