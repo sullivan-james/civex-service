@@ -566,11 +566,42 @@ def guide_around(page: Page, base: str) -> None:
     page.keyboard.press("Escape")
 
 
+NEW_BOOKS_CSV = """Title,Category,Date acquired,Status
+Kindred,Fiction,2023-02-11,On shelf
+The Overstory,Fiction,2023-05-02,On loan
+Braiding Sweetgrass,Reference,2023-06-19,On shelf
+Piranesi,Fiction,autumn 2023,On shelf
+"""
+
+
+def guide_import(page: Page, base: str) -> None:
+    """Import a spreadsheet of new books into the books collection."""
+    shot = Shots(page, "import")
+    seed_library(Api(base))
+    csv = WORK / "new-books.csv"
+    csv.write_text(NEW_BOOKS_CSV)
+    page.goto(base + "/collections/books/import")
+    page.get_by_text("Drop a spreadsheet here").wait_for()
+    shot("choose-file")
+    page.get_by_label("Spreadsheet file").set_input_files(str(csv))
+    page.get_by_role("button", name="Check").wait_for()
+    page.get_by_label("Put the rows in").select_option(label="Book")
+    page.wait_for_timeout(500)
+    shot("columns")
+    page.get_by_role("button", name="Check").click()
+    page.get_by_role("button", name="Import 3 rows").wait_for()
+    shot("check")
+    page.get_by_role("button", name="Import 3 rows").click()
+    page.get_by_role("heading", name="Done").wait_for(timeout=30_000)
+    shot("done")
+
+
 GUIDES: dict[str, Callable[[Page, str], None]] = {
     "first-project": guide_first_project,
     "find-and-edit": guide_find_and_edit,
     "connect": guide_connect,
     "around": guide_around,
+    "import": guide_import,
 }
 
 
