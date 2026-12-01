@@ -1,8 +1,10 @@
 import type { FilterTreeWire } from './filterTree'
 import {
   isMap,
+  isScalar,
   isSeq,
   parseDocument,
+  type Scalar,
   type Document,
   YAMLMap,
   YAMLSeq,
@@ -148,7 +150,12 @@ function readRun(step: Record<string, unknown>): DraftRun {
   return {
     command: text(command),
     image: text(held.image),
-    setup: strings(held.setup),
+    setup:
+      typeof held.setup === 'string'
+        ? held.setup.trim()
+          ? [held.setup]
+          : []
+        : strings(held.setup),
     files: strings(held.files),
     outputs: strings(held.outputs),
     ...(held.context ? { context: plain(held.context) } : {}),
@@ -318,6 +325,23 @@ function putList(doc: Doc, map: YAMLMap, key: string, list: string[]) {
   map.delete(key)
 }
 
+/** `setup:` as a block of text (`setup: |`) once it is one entry, as the
+ * Prepare box writes it; a list nobody changed stays a list. */
+function putSetup(doc: Doc, map: YAMLMap, setup: string[]) {
+  if (setup.length !== 1) return putList(doc, map, 'setup', setup)
+  const current = map.get('setup', true)
+  if (isScalar(current) && current.value === setup[0]) return
+  if (
+    isSeq(current) &&
+    current.items.length === 1 &&
+    String(current.toJSON()[0]) === setup[0]
+  )
+    return
+  const node = doc.createNode(setup[0]) as Scalar
+  if (setup[0].includes('\n')) node.type = 'BLOCK_LITERAL'
+  map.set('setup', node)
+}
+
 /** A `run:` step's keys. `run: |` keeps its other keys beside it; `run:` as a
  * mapping keeps them inside, the commands under `command`. */
 function writeRun(doc: Doc, node: YAMLMap, run: DraftRun) {
@@ -327,7 +351,7 @@ function writeRun(doc: Doc, node: YAMLMap, run: DraftRun) {
   if (!inside) put(doc, node, 'run', run.command)
   if (inside) put(doc, holder, 'command', run.command)
   put(doc, holder, 'image', run.image || undefined)
-  putList(doc, holder, 'setup', run.setup)
+  putSetup(doc, holder, run.setup)
   putList(doc, holder, 'files', run.files)
   putList(doc, holder, 'outputs', run.outputs)
 }

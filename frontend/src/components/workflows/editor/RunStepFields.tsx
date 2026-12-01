@@ -1,5 +1,6 @@
 import { useState, type MutableRefObject } from 'react'
-import { Field, Textarea, type TextareaProps } from '../../ui'
+import { Button, Field, Textarea } from '../../ui'
+import { useWorkflowFiles } from '../WorkflowFiles'
 import { StepCode } from './StepCode'
 import type { StarterIo } from '../../../utils/starterCode'
 import type { DraftRun } from '../../../utils/workflowModel'
@@ -7,29 +8,56 @@ import { environmentOf } from '../../../utils/workflowEnvironments'
 import type { Problems } from '../../../utils/workflowChecks'
 import { EnvironmentSelect } from './EnvironmentSelect'
 
-/** The setup lines as typed: the text is kept here, so a new line can be
- * started; the step gets the lines that have something on them. */
-function SetupText({
-  lines,
+/** What runs once before the commands, then is reused for every record: one
+ * shell script, kept as typed. Folded away while there is none. */
+function PrepareBox({
+  setup,
+  error,
   onChange,
-  ...rest
 }: {
-  lines: string[]
-  onChange: (lines: string[]) => void
-} & Omit<TextareaProps, 'value' | 'onChange'>) {
-  const [text, setText] = useState(lines.join('\n'))
+  setup: string[]
+  error?: string
+  onChange: (setup: string[]) => void
+}) {
+  const { files } = useWorkflowFiles()
+  const [open, setOpen] = useState(setup.length > 0)
+  const [text, setText] = useState(setup.join('\n'))
+  const requirements = files.includes('requirements.txt')
+  if (!open)
+    return (
+      <p className="flex flex-wrap items-center gap-2 text-sm">
+        <Button size="sm" variant="link" onClick={() => setOpen(true)}>
+          + Prepare the environment
+        </Button>
+        {requirements && (
+          <span className="text-fg-muted">Installs requirements.txt</span>
+        )}
+      </p>
+    )
   return (
-    <Textarea
-      {...rest}
-      rows={2}
-      className="font-mono text-xs"
-      value={text}
-      placeholder="pip install numpy"
-      onChange={(e) => {
-        setText(e.target.value)
-        onChange(e.target.value.split('\n').filter((l) => l.trim() !== ''))
-      }}
-    />
+    <Field
+      label={
+        <>
+          Prepare{' '}
+          <span className="font-normal text-fg-muted">
+            · runs once, then reused for every record
+            {requirements && ' · installs requirements.txt'}
+          </span>
+        </>
+      }
+      error={error}
+    >
+      <Textarea
+        rows={3}
+        className="font-mono text-xs"
+        value={text}
+        placeholder="pip install numpy"
+        onChange={(e) => {
+          setText(e.target.value)
+          onChange(e.target.value.trim() ? [e.target.value] : [])
+        }}
+      />
+    </Field>
   )
 }
 
@@ -73,6 +101,13 @@ export function RunStepFields({
     : 'Same as workflow (this computer)'
   return (
     <div className="space-y-3">
+      {(run.image || workflowImage) && (
+        <PrepareBox
+          setup={run.setup}
+          error={problems[`${id}/setup`]}
+          onChange={(setup) => onChange({ ...run, setup })}
+        />
+      )}
       <StepCode
         id={id}
         run={run}
@@ -116,17 +151,6 @@ export function RunStepFields({
           />
         )}
       </div>
-      {(run.image || workflowImage) && (
-        <Field
-          label="Setup (one line each, run once)"
-          error={problems[`${id}/setup`]}
-        >
-          <SetupText
-            lines={run.setup}
-            onChange={(setup) => onChange({ ...run, setup })}
-          />
-        </Field>
-      )}
     </div>
   )
 }

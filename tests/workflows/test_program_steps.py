@@ -131,3 +131,72 @@ def test_a_run_step_over_its_scratch_limit_fails(ctx, setup) -> None:
     )
     with pytest.raises(StepExecutionError, match="scratch"):
         executor.run(wf, wf_ctx, {})
+
+
+def test_setup_is_a_block_or_lines_and_a_list_keeps_its_hash() -> None:
+    """`setup: |` is one script; a list is read as its lines. A list's hash is
+    what it was before blocks, so no image is built again."""
+    from civex.workflows.definition import parse_workflow
+
+    listed = StepRun(
+        command="x",
+        image="python:3.12-slim",
+        setup=["pip install numpy", "pip install pandas"],
+    )
+    assert listed.setup_hash() == (
+        "f2460b6325278a1d77a15b90545e7de58eee61a5747e4910ac91aad7b9c76844"
+    )
+    wf = parse_workflow(
+        "name: w\nsteps:\n  - id: s\n    run:\n      command: x\n"
+        "      image: python:3.12-slim\n      setup: |\n"
+        "        cd /opt\n        for p in a b; do echo $p; done\n"
+    )
+    assert wf.steps[0].run.setup == ["cd /opt\nfor p in a b; do echo $p; done\n"]
+    assert StepRun(command="x", image="i", setup="  ").setup == []
+
+
+def test_requirements_txt_is_installed_after_the_setup() -> None:
+    from civex.workflows.definition import with_requirements
+
+    spec = StepRun(command="x", image="python:3.12-slim", setup=["apt-get update"])
+    got = with_requirements(spec, "numpy==2.0\n")
+    assert got.setup[0] == "apt-get update"
+    assert "numpy==2.0" in got.setup[1] and "pip install" in got.setup[1]
+    assert got.setup_hash() != with_requirements(spec, "numpy==2.1").setup_hash()
+    assert with_requirements(spec, None) is spec
+    on_machine = StepRun(command="x")
+    assert with_requirements(on_machine, "numpy") is on_machine
+
+
+def test_a_setup_runs_as_one_script_that_stops_at_a_failure(tmp_path) -> None:
+    """The script the image is built with, run by a plain `sh`: the block's
+    lines share one shell, and a failing command stops it."""
+    import io
+    import subprocess
+    import tarfile
+
+    from civex.workflows.definition import with_requirements
+    from civex.workflows.step_runner import SETUP_SCRIPT, setup_context
+
+    spec = with_requirements(
+        StepRun(
+            command="x",
+            image="i",
+            setup='cd /tmp\nexport A=1\necho "$PWD $A"\n',
+        ),
+        "numpy\n",
+    )
+    with tarfile.open(fileobj=io.BytesIO(setup_context("i", spec.setup))) as tar:
+        script = tar.extractfile(SETUP_SCRIPT).read().decode()  # type: ignore[union-attr]
+    script = script.replace("pip install --no-cache-dir -r", "cat").replace(
+        "/tmp/", f"{tmp_path}/"
+    )
+    script = script.replace("cd /tmp", f"cd {tmp_path}")
+    out = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert f"{tmp_path} 1" in out.stdout and "numpy" in out.stdout
+    failing = setup_context("i", ["false", "echo never"])
+    with tarfile.open(fileobj=io.BytesIO(failing)) as tar:
+        script = tar.extractfile(SETUP_SCRIPT).read().decode()  # type: ignore[union-attr]
+    out = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+    assert out.returncode != 0 and "never" not in out.stdout

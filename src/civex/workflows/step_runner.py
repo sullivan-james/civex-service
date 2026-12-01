@@ -675,15 +675,11 @@ class LocalStepRunner:
         except subprocess.TimeoutExpired as e:
             raise StepTimeoutError("docker didn't answer in time") from e
         if have.returncode != 0:
-            dockerfile = "\n".join(
-                [f"FROM {spec.image}", *(f"RUN {line}" for line in spec.setup)]
-            )
             try:
                 built = subprocess.run(
                     [docker, "build", "-t", tag, "-"],
-                    input=dockerfile,
+                    input=setup_context(spec.image, spec.setup),
                     capture_output=True,
-                    text=True,
                     timeout=_BUILD_SECONDS,
                 )
             except subprocess.TimeoutExpired as e:
@@ -691,8 +687,9 @@ class LocalStepRunner:
                     f"building the step image took over {_BUILD_SECONDS}s"
                 ) from e
             if built.returncode != 0:
+                said = built.stderr.decode("utf-8", "replace")
                 raise StepExecutionError(
-                    f"building the step image failed: {built.stderr[-_ERR_TAIL:].strip()}",
+                    f"building the step image failed: {said[-_ERR_TAIL:].strip()}",
                     kind="setup_failed",
                 )
         return tag
@@ -766,6 +763,32 @@ def _stem(rec: dict[str, Any]) -> str:
     for rel in rec["files"].values():
         return Path(rel).stem
     return rec["id"]
+
+
+SETUP_SCRIPT = "civex-setup.sh"
+
+
+def setup_context(image: str, setup: list[str]) -> bytes:
+    """The build context (a tar, for `docker build -`) of the image `setup`
+    makes from `image`: its entries run as ONE shell script, stopping at the
+    first command that fails, as a host's runner runs them."""
+    import io
+    import tarfile
+
+    script = ("set -e\n" + "\n".join(setup) + "\n").encode()
+    dockerfile = (
+        f"FROM {image}\n"
+        f"COPY {SETUP_SCRIPT} /tmp/{SETUP_SCRIPT}\n"
+        f"RUN sh /tmp/{SETUP_SCRIPT} && rm -f /tmp/{SETUP_SCRIPT}\n"
+    ).encode()
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        for name, data in (("Dockerfile", dockerfile), (SETUP_SCRIPT, script)):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return out.getvalue()
 
 
 def cache_key(spec: Any, civex_dir: Path | None, scope: str | None = None) -> str:

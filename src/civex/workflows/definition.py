@@ -262,10 +262,13 @@ class StepRun(BaseModel):
     # them). Name them, so a step that needs one audio field is not given every
     # large file on the record.
     files: list[str] | None = None
-    # Lines run once on top of `image` (`pip install librosa`): the result is
-    # kept, found again by `setup_hash()` (the lines and the base image), so a
-    # change to either builds it again and nothing else does. Building it
-    # somewhere else is the host's business; here civex builds it with docker.
+    # Run once on top of `image` (`pip install librosa`), as one shell script
+    # that stops at the first command that fails: a block of text (`setup: |`)
+    # or a list, read as its lines. The result is kept, found again by
+    # `setup_hash()` (the text and the base image), so a change to either builds
+    # it again and nothing else does. Building it somewhere else is the host's
+    # business; here civex builds it with docker. A block is held as a list of
+    # one entry, so a host is handed the same shape either way.
     setup: list[str] = []
     cache: StepCache | None = None
     # Fields of the records above the input, one `name: schema.field` each
@@ -364,11 +367,11 @@ class StepRun(BaseModel):
     def _image_ref(cls, v: str | None) -> str | None:
         return check_image(v)
 
-    @field_validator("setup")
+    @field_validator("setup", mode="before")
     @classmethod
-    def _one_line_each(cls, v: list[str]) -> list[str]:
-        if any("\n" in line or "\r" in line for line in v):
-            raise ValueError("each `setup` entry is one line")
+    def _block_or_lines(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return [v] if v.strip() else []
         return v
 
     @model_validator(mode="after")
@@ -668,6 +671,27 @@ def effective_run(wf: WorkflowDef, spec: StepRun) -> StepRun:
     if wf.children and not spec.children:
         update["children"] = wf.children
     return spec.model_copy(update=update) if update else spec
+
+
+#: A file of the workflow's own folder that is installed with pip, after the
+#: step's `setup`, for every step that runs in an image.
+REQUIREMENTS = "requirements.txt"
+_REQUIREMENTS_END = "CIVEX_REQUIREMENTS"
+
+
+def with_requirements(spec: StepRun, text: str | None) -> StepRun:
+    """`spec` with the workflow folder's `requirements.txt` (`text`; None when
+    there is none) installed after its own `setup`: part of the setup, so it
+    is built once, kept, and built again when the file changes. Only for a
+    step that runs its own commands in an image."""
+    if text is None or spec.image is None or spec.command is None:
+        return spec
+    body = text if text.endswith("\n") else text + "\n"
+    install = (
+        f"cat > /tmp/{REQUIREMENTS} <<'{_REQUIREMENTS_END}'\n{body}{_REQUIREMENTS_END}\n"
+        f"pip install --no-cache-dir -r /tmp/{REQUIREMENTS}"
+    )
+    return spec.model_copy(update={"setup": [*spec.setup, install]})
 
 
 def run_inputs(wf: WorkflowDef) -> dict[str, WorkflowInput]:
