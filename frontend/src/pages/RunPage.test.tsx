@@ -258,5 +258,89 @@ describe('RunPage', () => {
         await screen.findByText(/Finished with problems/),
       ).toBeInTheDocument()
     })
+
+    it('hides what a step saved and why when details may not be seen', async () => {
+      page(answer({ ...ocean, may_see_details: false }), true)
+      await screen.findByLabelText('Step 3')
+      expect(screen.queryByLabelText('Not saved')).toBeNull()
+      expect(screen.queryByRole('link', { name: /rec-9/ })).toBeNull()
+    })
+
+    it('says what each step does, in the builder’s words', async () => {
+      const yaml = [
+        'name: match',
+        'record_schema: recording',
+        'steps:',
+        '  - id: files',
+        '    plugin: civex.files@1',
+        '    config: {source: run}',
+        '  - id: save-wavs',
+        '    plugin: civex.save_records@1',
+        '    inputs: {files: files.files}',
+        "    config: {schema: selection, filename_pattern: 'sel_(\\d+)\\.wav$'}",
+        '  - id: save-ctr',
+        '    plugin: civex.save_records@1',
+        '    inputs: {files: files.files}',
+        "    config: {schema: selection, filename_pattern: 'sel_(\\d+)\\.ctr$'}",
+      ].join('\n')
+      const io = (name: string, type = 'list') => ({
+        name,
+        type,
+        required: true,
+        description: '',
+      })
+      const plugins = [
+        {
+          id: 'civex.files@1',
+          name: 'Files',
+          description: 'Takes files',
+          category: 'files',
+          capabilities: [],
+          inputs: [],
+          outputs: [io('files')],
+          config_schema: { properties: { source: { type: 'string' } } },
+        },
+        {
+          id: 'civex.save_records@1',
+          name: 'Save records',
+          description: 'Saves records',
+          category: 'records',
+          capabilities: ['create_record'],
+          inputs: [io('files')],
+          outputs: [
+            io('created', 'number'),
+            { ...io('not_saved'), detail: true },
+          ],
+          config_schema: {
+            properties: { schema: { type: 'string' } },
+            'x-civex-says': 'Saves {files} as {schema}',
+          },
+        },
+      ]
+      const base = answer({ ...ocean, workflow: 'match' })
+      page(
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input)
+          if (url.includes('/workflows/match'))
+            return json({ name: 'match', stem: 'match', content: yaml })
+          if (url.endsWith('/workflows'))
+            return json([{ name: 'match', stem: 'match' }])
+          if (url.endsWith('/steps')) return json(plugins)
+          if (url.endsWith('/schemas') || url.endsWith('/collections'))
+            return json([])
+          return base(input, init)
+        }),
+      )
+      const second = await screen.findByLabelText('Step 2')
+      await within(second).findByText(/^Gets/)
+      expect(
+        within(second).getAllByText(
+          (_, el) => el?.textContent === 'files · from step 1',
+        ).length,
+      ).toBeGreaterThan(0)
+      expect(within(second).getByText(/^Saves/)).toBeInTheDocument()
+      expect(screen.queryByText(/\bwould\b/)).toBeNull()
+      expect(screen.queryByText(/^test$/)).toBeNull()
+    })
   })
 })

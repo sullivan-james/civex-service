@@ -223,6 +223,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
           steps={steps}
           stem={wf?.stem}
           runId={details ? run.id : undefined}
+          details={details}
         />
       ) : (
         <p className="mb-3 text-sm text-fg-muted">
