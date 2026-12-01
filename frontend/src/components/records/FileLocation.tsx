@@ -218,7 +218,10 @@ function hint(file: FileLike): string {
   if (loc?.state === 'remote')
     return 'Not downloaded to this computer yet: opening it downloads it.'
   if (loc?.state === 'kept')
-    return 'Kept on devices: this field does not upload its files to the host.'
+    return (
+      loc.reason ||
+      'Kept on devices: this field does not upload its files to the host.'
+    )
   if (loc?.state === 'arriving')
     return 'Uploading: the computer that added it is still sending it.'
   if (loc?.state === 'absent')

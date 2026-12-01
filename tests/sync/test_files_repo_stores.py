@@ -166,7 +166,7 @@ def serving(ctx, client, sign_in_over_http):
     return client, headers
 
 
-def test_the_setting_is_saved_said_in_hello_and_enforced(serving, ctx):
+def test_the_setting_is_saved_said_in_hello_and_enforced(serving, ctx, monkeypatch):
     client, headers = serving
     reply = client.patch("/api/remote/authority", json={"stores_files": "image/*, raw"})
     assert reply.status_code == 200
@@ -191,6 +191,28 @@ def test_the_setting_is_saved_said_in_hello_and_enforced(serving, ctx):
     assert put.status_code == 415
     assert put.headers["X-Civex-Code"] == "file_not_stored"
     assert "doesn't take .raw files" in put.json()["detail"]
+
+    # A big file in parts, and a direct upload: refused before any byte goes
+    # (this drive takes neither, so both are switched on for the check).
+    from civex.server.routers import sync_peer
+    from civex.services.file_service import FileService
+
+    monkeypatch.setattr(FileService, "takes_parts", property(lambda self: True))
+    monkeypatch.setattr(sync_peer, "DIRECT_FILES", next(iter(ctx.features)))
+    # (a file the authority doesn't hold yet: one it holds answers 204)
+    absent = "cd" * 32
+    ctx.schema_svc.add_field("encounter", "raw2", "file")
+    ctx.record_svc.update(
+        str(record.id),
+        {"site": "x", "depth": 1.0, "raw": ref, "raw2": {**ref, "sha256": absent}},
+    )
+    ctx.commit()
+    for path in ("parts", "upload"):
+        begun = client.post(
+            f"/api/sync/v1/files/{absent}/{path}", json={"size": 4}, headers=headers
+        )
+        assert begun.status_code == 415, path
+        assert begun.headers["X-Civex-Code"] == "file_not_stored"
 
     pack = client.post(
         "/api/sync/v1/files/pack",

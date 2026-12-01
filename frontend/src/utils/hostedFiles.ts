@@ -67,5 +67,8 @@ export function hostedMessage(
 ): string | null {
   if (state === 'ok') return null
   if (state === 'missing') return missingOnHub(reason)
+  // A file of a kind the repo doesn't store says so ("Stays on the device
+  // that has it: this repo doesn't take .raw files").
+  if (state === 'kept' && reason) return reason
   return HOSTED_STATE_TEXT[state]
 }

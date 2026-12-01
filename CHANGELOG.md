@@ -35,7 +35,8 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   taken (its kind can't be told from its bytes).
 - `SyncRepository.kept_on_devices` takes the rule and answers a dict (file ->
   the kind not stored, or None when its field doesn't upload) instead of a
-  set. A new `sync_meta.stores_files` column (migration `a4c7e2b9d6f3`).
+  set. A new `sync_meta.stores_files` column (migration `a4c7e2b9d6f3`):
+  a host migrates its projects' schemas before serving this version.
 
 ## v2.4.1 — large releases list their files again, tests say where they wait (2026-12-01)
 
