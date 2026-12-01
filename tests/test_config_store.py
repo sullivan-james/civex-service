@@ -52,7 +52,6 @@ def _full_config(root: Path) -> Config:
             base_url="https://llm.example/v1",
         ),
     )
-    config.plugins.default_timeout_seconds = 90.0
     config.ui.show_advanced = True
     config.map.tile_url = "https://tiles.example/{z}/{x}/{y}.png"
     config.map.attribution = "© Example"
