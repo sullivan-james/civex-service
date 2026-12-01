@@ -139,7 +139,7 @@ def test_a_device_joins_once_and_connects_again_without_an_invite(project, autho
     build_study(laptop)
     assert connect(laptop) == "seeded"
     laptop.sync_svc.disconnect()
-    with pytest.raises(SyncError, match="invite"):
+    with pytest.raises(SyncError, match="sign in there"):
         laptop.sync_svc.connect("https://authority.test", None)
     # Invited again (say after a disconnect), the same machine replaces itself.
     _, again = authority.device_keys.invite("laptop-2")
