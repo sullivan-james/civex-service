@@ -151,7 +151,7 @@ else:
         """A shell in a commands step's own environment (`workflows.terminal`):
         its image or this machine, its `$CIVEX_IN` as the last Try left it, the
         workflow's files as the workspace. The first message is JSON
-        `{content, step, record_id?, scripts?}`. One session for each person: a
+        `{content, step, record_id?, scripts?, values?}`. One session for each person: a
         new one ends the one before; 15 minutes without a keystroke ends it."""
         from civex.context import build_context
         from civex.domain import features as f
@@ -181,6 +181,7 @@ else:
                     str(ask.get("step", "")),
                     ask.get("record_id") or None,
                     {str(k): str(v) for k, v in (ask.get("scripts") or {}).items()},
+                    ask.get("values") if isinstance(ask.get("values"), dict) else None,
                 )
             finally:
                 ctx.rollback()

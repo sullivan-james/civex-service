@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { newStepId, readDraft, stemFor, writeDraft } from './workflowModel'
+import {
+  newStepId,
+  readDraft,
+  renameRef,
+  stemFor,
+  writeDraft,
+} from './workflowModel'
 
 const HAND_WRITTEN = `# Made by hand
 name: Calculate stats
@@ -236,5 +242,30 @@ describe('values asked for at start', () => {
       inputs: [{ ...d.draft.inputs[0], default: null }],
     })
     expect(parse(none).inputs.cutoff.default).toBeUndefined()
+  })
+})
+
+describe('renameRef', () => {
+  it('renames a value in the saved if: and settings, not other values', () => {
+    const yaml = `name: w
+inputs:
+  cut: {type: value, default: 1}
+steps:
+  - id: save
+    uses: civex.set_fields@1
+    if: __input__.cut > 3 and __input__.cut_2 < 1
+    inputs: {x: __input__.cut}
+    with:
+      fields: {note: "over __input__.cut"}
+`
+    const read = readDraft(yaml)
+    if (!read.ok) throw new Error(read.problem)
+    const draft = read.draft
+    const steps = renameRef(draft.steps, '__input__.cut', '__input__.limit')
+    const out = writeDraft(yaml, { ...draft, steps })
+    expect(out).toContain('if: __input__.limit > 3 and __input__.cut_2 < 1')
+    expect(out).toContain('x: __input__.limit')
+    expect(out).toContain('over __input__.limit')
+    expect(out).not.toMatch(/__input__\.cut\b(?!_)/)
   })
 })
