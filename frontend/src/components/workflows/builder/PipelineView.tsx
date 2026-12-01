@@ -371,7 +371,9 @@ export function PipelineView({
                           icon={Play}
                           aria-label={`Test up to step ${i + 1}`}
                           disabled={
-                            !sample.id || !content || sample.running !== null
+                            !sample.canTest ||
+                            !content ||
+                            sample.running !== null
                           }
                           onClick={() =>
                             onTest
