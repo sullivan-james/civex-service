@@ -141,11 +141,13 @@ export function useRunWorkflow() {
       name,
       recordId,
       values,
+      inputs,
     }: {
       name: string
       recordId: string
       values?: Record<string, unknown>
-    }) => workflowsApi.run(name, recordId, values),
+      inputs?: Record<string, FileRef[]>
+    }) => workflowsApi.run(name, recordId, values, inputs),
     onSuccess: () => refreshRuns(qc),
   })
 }

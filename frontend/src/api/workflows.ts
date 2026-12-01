@@ -220,12 +220,20 @@ export const workflowsApi = {
         : queryBody(selection.query, selection.collection)),
       ...(values && Object.keys(values).length > 0 ? { values } : {}),
     }),
-  run: (name: string, record_id: string, values?: Record<string, unknown>) =>
+  run: (
+    name: string,
+    record_id: string,
+    values?: Record<string, unknown>,
+    /** Files it is started with, already stored, by input name: how a host
+     * takes them (`storeForTest`). */
+    inputs?: Record<string, FileRef[]>,
+  ) =>
     api.post<WorkflowJob | HostedRun>(
       `/workflows/${encodeURIComponent(name)}/run`,
       {
         record_id,
         ...(values && Object.keys(values).length > 0 ? { values } : {}),
+        ...(inputs && Object.keys(inputs).length > 0 ? { inputs } : {}),
       },
     ),
 

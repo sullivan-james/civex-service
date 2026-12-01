@@ -3,11 +3,16 @@ import {
   useRunWorkflow,
   useRunWorkflowWithFiles,
 } from '../../hooks/useWorkflows'
+import type { FileRef } from '../../api/files'
 import { useFeatures, useHasFeature } from '../../hooks/useFeatures'
 import { triesOnHost } from '../../utils/features'
 import { FolderBrowser } from '../settings/FolderBrowser'
 import { Button, CheckRow, Field, FileDropZone, Input } from '../ui'
-import { type FolderChoice, type Workflow } from '../../api/workflows'
+import {
+  storeForTest,
+  type FolderChoice,
+  type Workflow,
+} from '../../api/workflows'
 import { typedValues } from './Sample'
 import {
   askedValues,
@@ -50,11 +55,11 @@ export function StartRunForm({
     ([, v]) => v.type === 'files',
   )
   const hasFileInputs = filesInputs.length > 0
-  // A host's runs cannot take files chosen at the start (only a Try can):
-  // the Files step has to read them from a field of the record instead.
+  // A host makes the run later, elsewhere: it takes the files stored first,
+  // then named (as a Try on the host does).
   const onHost = triesOnHost(useFeatures())
-  const blocked = onHost && hasFileInputs
-  const isPending = runPlain.isPending || runFiles.isPending
+  const [storing, setStoring] = useState(false)
+  const isPending = storing || runPlain.isPending || runFiles.isPending
 
   function handleFiles(inputName: string, files: File[]) {
     setFileInputs((prev) => ({ ...prev, [inputName]: files }))
@@ -65,7 +70,22 @@ export function StartRunForm({
     setError(null)
     let result: unknown
     try {
-      if (hasFileInputs) {
+      if (hasFileInputs && onHost) {
+        setStoring(true)
+        const inputs: Record<string, FileRef[]> = {}
+        try {
+          for (const [input, files] of Object.entries(fileInputs))
+            if (files.length > 0) inputs[input] = await storeForTest(files)
+        } finally {
+          setStoring(false)
+        }
+        result = await runPlain.mutateAsync({
+          name: workflow.name,
+          recordId: recordId,
+          values: typedValues(asked, given),
+          inputs,
+        })
+      } else if (hasFileInputs) {
         result = await runFiles.mutateAsync({
           name: workflow.name,
           recordId: recordId,
@@ -101,19 +121,6 @@ export function StartRunForm({
           const chosen = fileInputs[inputName] ?? []
           const dropzoneLabel = decl.label ?? inputName
           const folder = folders[inputName]
-          if (onHost) {
-            return (
-              <div key={inputName} className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-fg-muted">
-                  {dropzoneLabel}
-                </span>
-                <p role="note" className="text-sm text-fg-muted">
-                  Files can't be chosen when running here. In the workflow, set
-                  this Files step to “A field of this record”.
-                </p>
-              </div>
-            )
-          }
           if (browsing === inputName) {
             return (
               <div key={inputName} className="flex flex-col gap-1">
@@ -248,9 +255,9 @@ export function StartRunForm({
           variant="primary"
           type="submit"
           form="wf-run-form"
-          disabled={isPending || blocked}
+          disabled={isPending}
         >
-          {isPending ? 'Queuing…' : 'Run'}
+          {storing ? 'Uploading…' : isPending ? 'Queuing…' : 'Run'}
         </Button>
       </div>
     </div>

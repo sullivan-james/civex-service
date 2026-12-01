@@ -6,6 +6,7 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 
+from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from fastapi import (
     APIRouter,
@@ -42,6 +43,7 @@ from civex.server.deps import (
 )
 from civex.server.models import (
     SourcesRequest,
+    FileRefResponse,
     FilePreviewRequest,
     FilePreviewRow,
     RunManyRequest,
@@ -709,21 +711,24 @@ def _check_held(ctx: AppContext, shas: Iterable[str]) -> None:
         try:
             ctx.file_svc.check_readable(sha)
         except NotFoundError:
-            raise HTTPException(422, detail="A file given with the test isn't here.")
+            raise HTTPException(422, detail="A file given with it isn't here.")
         if not ctx.file_svc.exists(sha):
-            raise HTTPException(422, detail="A file given with the test isn't here.")
+            raise HTTPException(422, detail="A file given with it isn't here.")
+
+
+_STORED_INPUTS = TypeAdapter(dict[str, list[FileRefResponse]])
 
 
 def _given_inputs(
-    body: WorkflowTrialManyRequest, wf_def: WorkflowDef, ctx: AppContext
+    given: dict[str, list[FileRefResponse]], wf_def: WorkflowDef, ctx: AppContext
 ) -> dict[str, Any] | None:
     """The files given by reference for each `files` input (`inputs`), checked,
     as the `__input__` outputs a run starts with (None when there are none)."""
-    if not body.inputs:
+    if not given:
         return None
     asked = {k for k, v in run_inputs(wf_def).items() if v.type == "files"}
     resolved: dict[str, Any] = {}
-    for name, refs in body.inputs.items():
+    for name, refs in given.items():
         if name not in asked:
             raise HTTPException(
                 422, detail=f"'{name}' isn't a file this workflow is started with."
@@ -971,7 +976,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                 if form is not None
                 else None
             )
-            or _given_inputs(body, wf_def, ctx),
+            or _given_inputs(body.inputs, wf_def, ctx),
             body.values,
         )
         for record_id in ids:
@@ -1142,7 +1147,7 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
         ]
     else:
         ids = list(dict.fromkeys(body.record_ids))
-    given = _started_with(wf_def, _given_inputs(body, wf_def, ctx), body.values)
+    given = _started_with(wf_def, _given_inputs(body.inputs, wf_def, ctx), body.values)
     if made_up is not None:
         cited = [sha for v in made_up.data.values() for sha in _cited(v)]
         _may_make_up(ctx, made_up, bool(cited))
@@ -1396,7 +1401,8 @@ async def run_workflow(
         if hosted is not None:
             if any(isinstance(v, UploadFile) for v in form.values()):
                 raise ValidationError(
-                    "This host can't take files with a run; run it without them."
+                    "This host takes a run's files already stored: send them "
+                    "with PUT /files/batch, then name them in `inputs`."
                 )
             input_data = _started_with(wf_def, None, _form_values(form))
         else:
@@ -1411,12 +1417,21 @@ async def run_workflow(
         except json.JSONDecodeError as e:
             raise HTTPException(422, detail=f"Invalid JSON body: {e}")
         record_id = body.get("record_id", "")
-        folders = (
-            _folder_choices(body.get("folders"), wf_def, ctx) if hosted is None else {}
-        )
-        input_data = _started_with(
-            wf_def, {"__input__": folders} if folders else None, body.get("values")
-        )
+        if hosted is not None:
+            # A host's run takes its files already stored (`PUT /files/batch`)
+            # and named here, as a trial does: the run is made later, elsewhere.
+            try:
+                stored = _STORED_INPUTS.validate_python(body.get("inputs") or {})
+            except PydanticValidationError as e:
+                raise HTTPException(422, detail=f"Invalid inputs: {e}")
+            input_data = _started_with(
+                wf_def, _given_inputs(stored, wf_def, ctx), body.get("values")
+            )
+        else:
+            folders = _folder_choices(body.get("folders"), wf_def, ctx)
+            input_data = _started_with(
+                wf_def, {"__input__": folders} if folders else None, body.get("values")
+            )
 
     if not record_id:
         raise HTTPException(422, detail="record_id is required")

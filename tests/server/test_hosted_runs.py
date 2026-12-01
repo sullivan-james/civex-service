@@ -504,3 +504,29 @@ def test_where_a_live_run_stands_and_whose_it_is_pass_through(setup) -> None:
     assert (one["stage"], one["mine"], one["failed"]) == ("preparing", True, 2)
     assert (one["chunks_done"], one["chunks_total"]) == (1, 5)
     assert two["stage"] is None and two["mine"] is False
+
+
+def test_a_runs_files_reach_the_host_stored_first(setup) -> None:
+    """A host's run takes its files as a trial does: already stored, named in
+    `inputs`; files sent with the run itself are refused with how to do it."""
+    c, hook, ids = setup
+    asks = WF.replace("steps:", "inputs:\n  scans: {type: files}\nsteps:")
+    assert c.put("/api/workflows/w", json={"content": asks}).status_code == 200
+    ref = c.put("/api/files/stream?filename=scan.txt", content=b"scan bytes").json()
+    r = c.post(
+        "/api/workflows/w/run", json={"record_id": ids[0], "inputs": {"scans": [ref]}}
+    )
+    assert r.status_code == 202, r.text
+    assert hook.asked[-1].inputs == {"__input__": {"scans": [ref]}}
+
+    gone = {**ref, "sha256": "0" * 64}
+    for inputs in ({"scans": [gone]}, {"other": [ref]}, {"scans": "x"}):
+        r = c.post("/api/workflows/w/run", json={"record_id": ids[0], "inputs": inputs})
+        assert r.status_code == 422, r.text
+    r = c.post(
+        "/api/workflows/w/run",
+        data={"record_id": ids[0]},
+        files={"scans": ("a.txt", b"a")},
+    )
+    assert r.status_code == 422 and "PUT /files/batch" in r.text
+    assert len(hook.asked) == 1
