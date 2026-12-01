@@ -1068,8 +1068,9 @@ export interface SourceGroup {
   writes?: RecordWrites | null
   origin: 'record' | 'step' | 'loop' | 'start'
   label?: string
-  /** For a step: its number (from 1) and id. */
+  /** For a step: its number (from 1), id and the name it was given. */
   step?: number
   id?: string
+  name?: string
   entries: SourceEntry[]
 }

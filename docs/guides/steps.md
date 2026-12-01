@@ -197,9 +197,9 @@ steps:
 prints the project's records of that schema, live, one JSON line each
 (`{"id", "schema", "fields"}`, like `$CIVEX_RECORDS`, plus `collection`). `--where`
 is the same `field=value` as `civex record find`, repeatable; `--limit` defaults
-to 1000. It reads what civex has stored: changes no Apply step has written yet
+to 1000. It reads what civex has stored: changes no Save to record step has written yet
 (its own or an earlier step's) are not in it. A step that finds records an
-earlier step made needs an Apply between them (code, Apply, code). The records are the ones the workflow's
+earlier step made needs a Save to record step between them (code, Save to record, code). The records are the ones the workflow's
 account may read, in any collection.
 
 It needs the workflow to say so: `needs.capabilities` must list `find_records`
@@ -213,7 +213,7 @@ at most 500 records and 8 MiB, and the command asks for the next until it has
 
 `civex records delete ID...` deletes records of the step (`$CIVEX_RECORD_ID`, the
 ids in `$CIVEX_RECORDS`, its children): a `{"op": "delete", "record": id}` line
-in `changes.json`, applied at the workflow's Apply step like `set` (validation,
+in `changes.json`, applied at the workflow's Save to record step like `set` (validation,
 history, triggers and the workflow account's permission to delete). Naming any other record is an
 error. The workflow must list `delete` (or `delete_record`) in
 `needs.capabilities`, or nothing the step changed is applied. A record deleted

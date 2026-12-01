@@ -32,7 +32,7 @@ const result = (unapplied: boolean): TrialResult => ({
 })
 
 describe('what a test would change', () => {
-  it('says it is not written until Apply when no Apply ran', () => {
+  it('says it is not written until Save to record when none ran', () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <MemoryRouter>
@@ -40,7 +40,9 @@ describe('what a test would change', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     )
-    expect(screen.getByText('Not written until Apply.')).toBeInTheDocument()
+    expect(
+      screen.getByText('Not written until Save to record.'),
+    ).toBeInTheDocument()
   })
   it('says nothing more once an Apply ran', () => {
     render(
@@ -50,6 +52,6 @@ describe('what a test would change', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     )
-    expect(screen.queryByText('Not written until Apply.')).toBeNull()
+    expect(screen.queryByText('Not written until Save to record.')).toBeNull()
   })
 })

@@ -30,6 +30,25 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   saved filters, columns and export are there at once, with no Filter button
   to open them first.
 
+- The built-in "Apply changes" step is now called "Save to record" everywhere
+  (step list, Add menu, run logs, help, test panel). Its card shows one line
+  saying whose work it saves, with counts after a test: "Saves what step 1
+  (ctr) made: 54 fields, 1 file". Its YAML is unchanged (`civex.apply@1`).
+- An open step has one header: its number and name show once, and Rename,
+  Move up, Move down and Remove step are in its ⋮ menu.
+
+### Fixed
+
+- A step can be renamed: click its name (or Rename in the ⋮ menu), Enter or
+  leaving the box saves, Escape cancels. The name is kept as `name:` in the
+  YAML; the step's `id`, which other steps use, does not change.
+
+### Upgrading
+
+- A step may carry an optional `name:` (what it is called on screen). A civex
+  before this version refuses `name:` on a `run:`, `file:` or `uses:` step, so
+  a host that runs such workflows needs this version.
+
 ## v2.4.1 — large releases list their files again, tests say where they wait (2026-12-01)
 
 ### Added

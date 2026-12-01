@@ -73,7 +73,7 @@ export const groupName = (g: SourceGroup) =>
   g.label && g.origin !== 'record'
     ? g.label
     : g.origin === 'step'
-      ? `From ${stepName(g.id ?? '')}`
+      ? `From ${g.name || stepName(g.id ?? '')}`
       : 'From the record'
 
 /** A reference in words when no Try or listing has told more: never `a.b`. */
@@ -101,7 +101,7 @@ export function slotText(
   const { group: g, entry: e } = found
   const short = e.preview ? e.preview.split(' · ')[0] : null
   if (g.origin === 'step' && !g.label && g.state !== 'ran' && !e.preview)
-    return { text: `waits for ${stepName(g.id ?? '')}`, waits: true }
+    return { text: `waits for ${g.name || stepName(g.id ?? '')}`, waits: true }
   const what =
     g.origin === 'record'
       ? `this record’s ${e.name}`
@@ -109,7 +109,7 @@ export function slotText(
         ? `${e.name} of the current row`
         : g.origin === 'start' || g.label
           ? `${e.name} given at start`
-          : `${e.kind ? kindWord(e) : e.name} from ${stepName(g.id ?? '')}`
+          : `${e.kind ? kindWord(e) : e.name} from ${g.name || stepName(g.id ?? '')}`
   return { text: short ? `${what} · ${short}` : what, waits: false }
 }
 

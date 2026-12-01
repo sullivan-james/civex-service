@@ -1,5 +1,5 @@
 import type { StepInfo } from '../api/steps'
-import type { WorkflowDraft } from './workflowModel'
+import type { DraftStep, WorkflowDraft } from './workflowModel'
 import { INPUT_SOURCE, RECORD_SOURCE } from './workflowModel'
 
 /** What one step takes and gives, as the pipeline draws it. */
@@ -90,6 +90,21 @@ export function startSentence(
 export function stepName(id: string): string {
   const t = id.replace(/[_-]+/g, ' ').trim()
   return t.charAt(0).toUpperCase() + t.slice(1)
+}
+
+/** A step's title on its card: the name it was given, else what it runs (its
+ * file or folder) or its action's name. */
+export function stepTitle(
+  step: DraftStep,
+  plugins: Pick<StepInfo, 'id' | 'name'>[],
+): string {
+  if (step.name?.trim()) return step.name.trim()
+  if (step.run) return step.run.file ?? stepName(step.id)
+  if (step.uses !== undefined) return step.uses.replace(/^\.\//, '')
+  return (
+    plugins.find((p) => p.id === step.plugin)?.name ??
+    (step.plugin || 'Step without a kind')
+  )
 }
 
 /** The first part of a Try preview: "18 rows · columns a, b" -> "18 rows". */
