@@ -303,3 +303,38 @@ def test_a_shared_folder_keeps_a_try_for_another_process(world, tmp_path) -> Non
         len([d for d in shared.iterdir() if (d / "data.json").is_file()])
         <= trial_cache.MAX_ENTRIES
     )
+
+
+def test_one_code_step_shows_what_it_would_change_before_any_apply(ctx) -> None:
+    ctx.schema_svc.create("doc")
+    ctx.schema_svc.add_field("doc", "title", "string")
+    ctx.dataset_svc.create("c")
+    rec = ctx.record_svc.add("c", "doc", {"title": "t"})
+    ctx.commit()
+
+    class Runner:
+        def run(self, spec, request, work, timeout):
+            (work / request["context"]["out"] / "out").write_text("v")
+            if request["context"]["step"] == "a":
+                return {"contract": 1, "set": {}}
+            return {"contract": 1, "set": {str(rec.id): {"title": "new"}}}
+
+    project = dataclasses.replace(
+        Project.local(ctx.config),
+        features=frozenset({f.WORKFLOW_RUNS}),
+        step_runner=Runner(),
+    )
+    here = build_context(project)
+    wf = parse_workflow(_WF.replace("w\n", "pending\n", 1))
+    result = try_workflow(here, wf, str(rec.id), only_step="b")
+    assert result.ok and result.unapplied
+    assert [(f.field, f.after) for c in result.changes for f in c.fields] == [
+        ("title", "new")
+    ]
+    # the whole workflow reaches its Apply: written as a run would
+    whole = try_workflow(here, wf, str(rec.id))
+    assert whole.ok and not whole.unapplied
+    assert [(f.field, f.after) for c in whole.changes for f in c.fields] == [
+        ("title", "new")
+    ]
+    assert here.record_svc.get(str(rec.id)).data["title"] == "t"

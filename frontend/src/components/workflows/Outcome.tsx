@@ -290,6 +290,9 @@ export function Outcome({
           Its saves would also start “{wf}” on {n} record{n === 1 ? '' : 's'}.
         </p>
       ))}
+      {result.unapplied && result.changes.length > 0 && (
+        <p className="text-xs text-fg-muted">Not written until Apply.</p>
+      )}
       {result.changes.map((c) => (
         <ChangeCard key={c.record_id} change={c} />
       ))}

@@ -120,6 +120,10 @@ class TrialResult:
     log: str | None = None
     # Records the run touched beyond `MAX_CHANGES`, not shown.
     more_changes: int = 0
+    # The changes shown are what the steps tried would change: no Apply step
+    # ran after them (a test of one code step), so a run would write them
+    # only at its Apply.
+    unapplied: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -127,6 +131,7 @@ class TrialResult:
             "steps": self.steps,
             "changes": [c.to_dict() for c in self.changes],
             "more_changes": self.more_changes,
+            "unapplied": self.unapplied,
             "would_start": self.would_start,
             "error": self.error,
             "log": self.log,
@@ -193,6 +198,7 @@ def try_workflow(
     )
     steps: list[dict[str, Any]] = []
     error: dict[str, Any] | None = None
+    unapplied = False
     after: dict[str, RecordDTO | None] = {}
     would_start: dict[str, int] = {}
     with capture_output() as log_buf:
@@ -228,6 +234,10 @@ def try_workflow(
                         should_stop=should_stop,
                         only_step=only_step,
                     )
+                if wf_ctx.pending:
+                    # Shown as the step would leave them; rolled back below.
+                    unapplied = True
+                    wf_ctx.pending.apply(wf_ctx)
             except Exception as e:
                 steps = getattr(e, "step_executions", None) or []
                 envelope = getattr(e, "envelope", None) or ErrorEnvelope.from_exception(
@@ -258,6 +268,7 @@ def try_workflow(
         steps=steps,
         changes=[c for c in changes if c is not None],
         would_start=would_start,
+        unapplied=unapplied,
         error=error,
         log=concise(log_buf.getvalue()) or None,
         more_changes=more_changes,

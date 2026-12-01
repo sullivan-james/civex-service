@@ -548,6 +548,7 @@ def try_for_host(
                     steps=got["steps"],
                     changes=got["changes"],
                     more_changes=got["more_changes"],
+                    unapplied=got["unapplied"],
                     would_start=got["would_start"],
                     error=got["error"],
                     log=got["log"],
