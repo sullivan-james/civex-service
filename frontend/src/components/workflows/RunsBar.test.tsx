@@ -92,13 +92,17 @@ describe('the runs bar', () => {
     ])
     cancel.mockResolvedValue(run({ status: 'cancelled' }))
     show()
-    const link = await screen.findByRole('link', {
-      name: /Classify whistles/,
-    })
-    expect(link).toHaveTextContent(
+    const bar = await screen.findByRole('status', { name: 'Runs' })
+    expect(bar).toHaveTextContent(
       'Classify whistles · Preparing · 0 of 120 records',
     )
-    expect(link).toHaveAttribute('href', '/runs/r1')
+    expect(bar).toHaveClass('bg-accent-subtle')
+    expect(
+      screen.getByRole('progressbar', { name: 'Classify whistles progress' }),
+    ).toHaveAttribute('aria-valuemax', '120')
+    expect(
+      screen.getByRole('link', { name: 'View Classify whistles' }),
+    ).toHaveAttribute('href', '/runs/r1')
     await userEvent.setup().click(screen.getByRole('button', { name: 'Stop' }))
     expect(cancel).toHaveBeenCalledWith('r1')
   })
@@ -112,7 +116,7 @@ describe('the runs bar', () => {
     noteRunsStarted(['local'])
     await qc.invalidateQueries({ queryKey: ['hosted-runs'] })
     expect(
-      await screen.findByRole('link', { name: /Classify whistles/ }),
+      await screen.findByRole('status', { name: 'Runs' }),
     ).toHaveTextContent('Queued')
   })
 
@@ -134,5 +138,17 @@ describe('the runs bar', () => {
       screen.getByRole('button', { name: 'Dismiss Classify whistles' }),
     )
     expect(screen.queryByText(/Failed/)).toBeNull()
+  })
+
+  it('turns red for a failure', async () => {
+    noteRunsStarted(['f'])
+    list.mockResolvedValue([run({ id: 'f', status: 'failed' })])
+    show()
+    expect(await screen.findByRole('status', { name: 'Runs' })).toHaveClass(
+      'bg-danger-subtle',
+    )
+    expect(
+      screen.getByRole('link', { name: 'View Classify whistles' }),
+    ).toHaveAttribute('href', '/runs/f')
   })
 })

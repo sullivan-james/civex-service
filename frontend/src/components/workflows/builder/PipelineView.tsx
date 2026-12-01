@@ -322,8 +322,8 @@ export function PipelineView({
       >
         <Card
           title={
-            <span className="flex flex-wrap items-center gap-2">
-              <span className="min-w-0 truncate whitespace-nowrap text-sm font-normal">
+            <span className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="min-w-0 text-sm font-normal [overflow-wrap:anywhere]">
                 {sentence}
               </span>
               {startNeeds && NEEDS}
@@ -445,7 +445,7 @@ export function PipelineView({
                         {shown === step.id ? 'Hide' : 'Latest result'}
                       </button>
                     ) : (
-                      <span className="flex items-center gap-2">
+                      <span className="flex flex-wrap items-center gap-2">
                         <IconButton
                           icon={Play}
                           aria-label={`Test up to step ${i + 1}`}

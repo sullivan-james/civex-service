@@ -383,7 +383,7 @@ export function StepCard(props: Props) {
     <Card
       variant={errors.length ? 'danger' : 'static'}
       title={
-        <span className="flex items-center gap-2">
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
           <StepNumber n={index + 1} />
           {step.run !== undefined
             ? 'Run commands'
@@ -592,7 +592,7 @@ export function StepCard(props: Props) {
           <div className="space-y-3 p-3">
             {advanced.map(control)}
             {step.inputs.earlier && (
-              <p className="flex items-center gap-2 text-sm">
+              <p className="flex flex-wrap items-center gap-2 text-sm">
                 Also treat the rows of {step.inputs.earlier.split('.')[1]} as
                 already saved
                 <button

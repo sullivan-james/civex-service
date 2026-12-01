@@ -174,7 +174,9 @@ export function SourceMenu({
                     onClick={() => onPick(e.ref)}
                     className="flex w-full flex-wrap items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-canvas-subtle disabled:cursor-not-allowed disabled:opacity-50 aria-checked:bg-canvas-subtle"
                   >
-                    <span className="font-mono text-xs">{e.name}</span>
+                    <span className="font-mono text-xs [overflow-wrap:anywhere]">
+                      {e.name}
+                    </span>
                     {e.kind && (
                       <span className="text-xs text-fg-muted">
                         {kindWord(e)}
@@ -242,7 +244,11 @@ export function InputSlot({
   const style = chipStyle(found ? numberOf(found.group) : null)
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
-      {name !== undefined && <span className="font-mono text-xs">{name}:</span>}
+      {name !== undefined && (
+        <span className="font-mono text-xs [overflow-wrap:anywhere]">
+          {name}:
+        </span>
+      )}
       <TriggerPopover
         label="Choose input"
         trigger={({ toggle, open }) => (

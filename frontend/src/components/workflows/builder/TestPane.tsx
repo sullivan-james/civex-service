@@ -10,7 +10,7 @@ export function TestPane({ children }: { children: ReactNode }) {
   return (
     <section
       aria-label="Test"
-      className="flex min-w-0 flex-col gap-3 rounded-lg border-2 border-dashed border-attention-muted bg-canvas-subtle p-3 xl:sticky xl:top-2 xl:max-h-[calc(100vh-1rem)] xl:overflow-y-auto"
+      className="flex min-w-0 flex-col gap-3 rounded-lg border-2 border-dashed border-attention-muted bg-canvas-subtle p-3"
     >
       <header>
         <h2 className="text-sm font-semibold">Test run · nothing is saved</h2>

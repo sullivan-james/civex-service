@@ -113,7 +113,7 @@ export function ComesFrom({
               className="space-y-1 rounded-md border bg-canvas px-3 py-2 text-sm"
             >
               <p className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs">
+                <span className="font-mono text-xs [overflow-wrap:anywhere]">
                   {c.schema.toLowerCase()}s
                 </span>
                 <span className="text-fg-muted">
@@ -224,7 +224,9 @@ function RecordInputs({ run, kind }: { run: DraftRun; kind: string }) {
       )}
       {context.map(([name, from]) => (
         <p key={name} className={line}>
-          <span className="font-mono text-xs">{name}</span>{' '}
+          <span className="font-mono text-xs [overflow-wrap:anywhere]">
+            {name}
+          </span>{' '}
           <span className="text-fg-muted">found from {asText(from)}</span>
         </p>
       ))}
@@ -235,7 +237,9 @@ function RecordInputs({ run, kind }: { run: DraftRun; kind: string }) {
           .join(', ')
         return (
           <p key={name} className={line}>
-            <span className="font-mono text-xs">{name}</span>{' '}
+            <span className="font-mono text-xs [overflow-wrap:anywhere]">
+              {name}
+            </span>{' '}
             <span className="text-fg-muted">
               {l.file ? `${asText(l.file)} of ` : 'a record of '}
               <b className="font-semibold text-fg">{asText(l.from)}</b>

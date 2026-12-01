@@ -722,13 +722,14 @@ export function RecordsExplorer({
 
   return (
     <div>
-      <RunsBar />
       <div className="min-w-0 space-y-3">
         {/* Under a record's own heading ("Inside this …") its name and the
             kind listed would only repeat it: the chips say the kind. */}
         {(!inside || !!state.within) && (
           <ScopeTrail items={trail} heading={listedLabel} />
         )}
+        {/* Runs you started, under the heading and above the list. */}
+        <RunsBar />
         {inside && kindsInside.length > 0 && (
           // What it contains, a kind at a time: the section's own heading.
           <div
@@ -753,8 +754,12 @@ export function RecordsExplorer({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-[14rem] max-w-xl flex-1">
+        {/* On a phone the search has its own row, the buttons wrap below
+            it, and every control is at least 40px tall. */}
+        <div
+          className={`flex flex-wrap items-center gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10`}
+        >
+          <div className="w-full sm:w-auto sm:min-w-[14rem] sm:max-w-xl sm:flex-1">
             <Field label="Search records" hideLabel>
               <Input
                 type="search"
@@ -813,9 +818,9 @@ export function RecordsExplorer({
             record's page they open with the list's other tools. */}
         <div
           hidden={quiet}
-          className={`flex flex-wrap items-start gap-2 ${quiet ? 'hidden' : ''}`}
+          className={`flex flex-wrap items-start gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10 ${quiet ? 'hidden' : ''}`}
         >
-          <div className="min-w-0 flex-1">
+          <div className="w-full min-w-0 sm:w-auto sm:flex-1">
             {/* A saved filter belongs to one kind of record. */}
             {!allKinds && (
               <SavedViewBar
