@@ -42,9 +42,12 @@ interface Recent {
 }
 
 interface Value {
-  /** The record every Run uses: the one chosen, else the newest that has what
-   * the workflow starts on. Null while none is known. */
+  /** The real record every Run uses: the one chosen, else the newest that has
+   * what the workflow starts on. Null while none is known, and while a
+   * made-up record is used instead (it is no record anywhere else). */
   id: string | null
+  /** Whether there is something to test on: a real record or a made-up one. */
+  canTest: boolean
   /** The record chosen by the person (null: the newest one is used). */
   chosen: string | null
   set: (id: string | null, name?: string | null) => void
@@ -94,6 +97,7 @@ interface Value {
 
 const Ctx = createContext<Value>({
   id: null,
+  canTest: false,
   chosen: null,
   set: () => {},
   madeUp: null,
@@ -226,7 +230,7 @@ export function SampleProvider({
   const asksKey = JSON.stringify(asks)
   const qc = useQueryClient()
   const [madeUp, setMadeUpNow] = useState<MadeUpDraft | null>(null)
-  const id = madeUp?.id ?? kept.id ?? newest.data?.id ?? null
+  const id = madeUp ? null : (kept.id ?? newest.data?.id ?? null)
 
   const forget = useCallback(() => {
     // Another record: nothing has run for it.
@@ -273,7 +277,7 @@ export function SampleProvider({
 
   const run = useCallback<Value['run']>(
     async (content, scripts, step, order) => {
-      if (!id) return null
+      if (!id && !madeUp) return null
       setToFix({})
       const asked = JSON.parse(asksKey) as { name: string; label: string }[]
       if (asked.some((a) => !files[a.name]?.length)) {
@@ -319,7 +323,7 @@ export function SampleProvider({
             content,
             scripts,
             step: now,
-            recordIds: made ? [] : [id],
+            recordIds: made || !id ? [] : [id],
             files,
             madeUp: made,
           })
@@ -381,6 +385,7 @@ export function SampleProvider({
   const value = useMemo<Value>(
     () => ({
       id,
+      canTest: !!id || !!madeUp,
       chosen: madeUp ? null : kept.id,
       set,
       madeUp,
@@ -483,7 +488,7 @@ export function SampleBar({
   labelOf?: (field: string) => string
 }) {
   const s = useSample()
-  const { data } = useRecord(s.madeUp ? null : s.id)
+  const { data } = useRecord(s.id)
   const navigate = useNavigate()
   const [making, setMaking] = useState(false)
   if (!s.schema) return null
@@ -566,7 +571,7 @@ export function SampleBar({
             <Button
               size="sm"
               variant="primary"
-              disabled={!s.id || !canRun || s.running !== null}
+              disabled={!s.canTest || !canRun || s.running !== null}
               onClick={() =>
                 onRun
                   ? onRun()

@@ -45,6 +45,7 @@ export function RunThisStep({
 }) {
   const {
     id: sample,
+    canTest,
     running,
     since,
     problem,
@@ -80,7 +81,7 @@ export function RunThisStep({
         <Button
           size="sm"
           variant="primary"
-          disabled={running !== null || !sample}
+          disabled={running !== null || !canTest}
           onClick={() => onTest(step)}
         >
           {running !== null ? 'Testing…' : label}
