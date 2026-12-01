@@ -5,8 +5,8 @@ used, and a way to get that data back later.
 
 1. Make sure the data is as you want it, and on a synced project, that it has
    synced.
-2. Make a release on the civex hub that holds the project: **Releases → New
-   release**. (Releases are published on a hub, never on a personal computer.)
+2. Make a release on the server that holds the project: **Releases → New
+   release**. (Releases are published on a server, never on a personal computer.)
    The files the records cite are kept where they are, not copied, so this is
    quick however much data there is.
 

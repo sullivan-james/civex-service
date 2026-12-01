@@ -13,7 +13,7 @@ Bring files into a workflow. **Where the files come from** (`source`) is one of:
   whose content is already stored are not copied again, so reading the same
   folder twice is quick. Hidden files (names starting with a dot) are skipped.
   A server that hosts other people's projects does not offer this
-  (`server_path_import` is a feature of a computer's own civex, off on a hub).
+  (`server_path_import` is a feature of a computer's own civex, off on a host).
 - **A field of this record** (`field`): the file, or files, in a file or file-list
   field of the record the workflow runs on.
 
