@@ -441,13 +441,14 @@ def passing(
     `enqueue_scheduled` already apply it), never for a run started by hand.
     Raises `ValidationError` when the filter can't be run (a field renamed)."""
     wf = definition.workflow if isinstance(definition, Definition) else definition
-    if wf.triggers is None or wf.triggers.where is None or not record_ids:
+    where = wf.triggers.where if wf.triggers else None
+    if not record_ids or (where is None and wf.record_schema is None):
         return list(record_ids)
     from civex.context import build_context
 
     ctx = build_context(project, read_only=True)
     try:
-        return ctx.job_svc.passing(wf, list(record_ids))
+        return ctx.job_svc.passing(wf, list(record_ids), same_kind=True)
     finally:
         ctx.close()
 

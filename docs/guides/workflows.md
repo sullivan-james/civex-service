@@ -68,9 +68,10 @@ Creating a record also fires `record_updated` for each field given a value, so a
 `record_updated` trigger on `reading` covers a sample created with its reading
 already attached. You don't need both.
 
-To start one workflow when another finishes, name it. It runs on the same
-records: with `when: succeeded` (the default) only after a success, with
-`when: finished` either way.
+To start one workflow when another finishes, name it. It runs on the records
+the other ran on and those it created or updated, keeping only those of its own
+kind (`record_schema`): with `when: succeeded` (the default) only after a
+success, with `when: finished` either way. If none are left, it doesn't start.
 
 ```yaml
 record_schema: sample

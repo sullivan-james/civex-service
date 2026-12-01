@@ -224,8 +224,9 @@ offers it.
 
 - **Start a workflow when another finishes.** Under Starts when, tick "When
   another workflow finishes", choose it, and whether only if it succeeded or
-  either way. It runs on the same records: after a success, those that didn't
-  fail. In YAML: `triggers: {workflow_finished: {workflow: <name>, when:
+  either way. It runs on the records the other ran on and those it created or
+  updated, keeping only those of its own kind (after a success, those that
+  didn't fail); with none left, it doesn't start. In YAML: `triggers: {workflow_finished: {workflow: <name>, when:
   succeeded|finished}}`. A chain never runs the same workflow twice. On this
   computer the follower starts as soon as the run ends; a host starts its own.
   For hosts: `WorkflowFinishedTrigger`, `Triggers.workflow_finished`.

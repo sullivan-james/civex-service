@@ -56,6 +56,24 @@ def _job_records(job: WorkflowJobDTO) -> list[uuid.UUID]:
     return ids
 
 
+def follower_records(job: WorkflowJobDTO) -> list[uuid.UUID]:
+    """The records a workflow that follows `job`'s starts on: those the run was
+    about, then those it created or updated (deleted ones are left out). Which
+    of them suit the follower (its kind, its `where`) is `passing(...,
+    same_kind=True)`'s to decide."""
+    ids = _job_records(job)
+    for a in job.affected_records or []:
+        if not isinstance(a, dict) or a.get("action") not in ("created", "updated"):
+            continue
+        try:
+            rid = uuid.UUID(str(a.get("record_id")))
+        except ValueError:
+            continue
+        if rid not in ids:
+            ids.append(rid)
+    return ids
+
+
 def _parsed(where: Any) -> FilterNode | None:
     """A run filter as given (JSON text or already decoded) checked and parsed;
     None when there is none. Anything malformed is a ValidationError."""
@@ -213,21 +231,25 @@ class WorkflowJobService:
             for p in RUNS.of([str(j.id) for j in running])
         ]
 
-    def passing(self, wf: WorkflowDef, record_ids: list[Any]) -> list[Any]:
+    def passing(
+        self, wf: WorkflowDef, record_ids: list[Any], *, same_kind: bool = False
+    ) -> list[Any]:
         """The ids among `record_ids` whose records satisfy `wf`'s
         `triggers.where`, in the order given: all of them, unchanged and with
         no query, when it has none. What every automatic start (a record
         trigger, a schedule, a finished workflow) is held to; a run started by
-        hand is not. A filter that can't be run (a field since renamed) is a
-        ValidationError."""
+        hand is not. `same_kind` also keeps only records that exist and are of
+        the workflow's kind (`record_schema`), for ids that may be of any kind
+        (a finished workflow's records). A filter that can't be run (a field
+        since renamed) is a ValidationError."""
         from civex.domain.query import RecordQuery
 
         where = wf.triggers.where if wf.triggers else None
-        if where is None or not record_ids:
+        kind = record_kind(wf)
+        if not record_ids or (where is None and not (same_kind and kind)):
             return list(record_ids)
         if self._records is None:
             raise ValidationError("This service can't read records.")
-        kind = record_kind(wf)
         hit: set[str] = set()
         for i in range(0, len(record_ids), _PASSING_CHUNK):
             chunk = [str(r) for r in record_ids[i : i + _PASSING_CHUNK]]
@@ -237,12 +259,14 @@ class WorkflowJobService:
             hit.update(str(r.id) for r in found)
         return [r for r in record_ids if str(r) in hit]
 
-    def _passes(self, wf: WorkflowDef, record_ids: list[Any]) -> list[Any]:
+    def _passes(
+        self, wf: WorkflowDef, record_ids: list[Any], *, same_kind: bool = False
+    ) -> list[Any]:
         """`passing` for an automatic start, which must never fail the write
         or the tick that asked: a filter that can't be run starts nothing,
         with a warning."""
         try:
-            return self.passing(wf, record_ids)
+            return self.passing(wf, record_ids, same_kind=same_kind)
         except Exception as e:  # noqa: BLE001 - logged, nothing started
             log.warning(
                 "Workflow '%s' not started: its `triggers.where` can't be checked (%s)",
@@ -688,8 +712,9 @@ class WorkflowJobService:
         chain = self._chain(parent)
         # On a device a run succeeds or fails whole: the records of a run that
         # succeeded all did, those of a failed one all count as failed (only
-        # `when: finished` gets here then).
-        records = _job_records(parent)
+        # `when: finished` gets here then). The records it made or changed
+        # count too; each follower keeps those of its own kind.
+        records = follower_records(parent)
         cause = {"job_id": str(parent.id), "workflow": parent.workflow_name}
         for wf in followers:
             if wf.name in chain:
@@ -704,7 +729,9 @@ class WorkflowJobService:
                         trigger_detail={"caused_by": cause},
                     )
                 continue
-            chosen = self._passes(wf, records)
+            chosen = self._passes(wf, records, same_kind=True)
+            if not chosen:
+                continue
             parts = (
                 [
                     chosen[i : i + MAX_RUN_RECORDS]

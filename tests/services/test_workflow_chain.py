@@ -295,6 +295,48 @@ def test_a_follower_is_held_to_its_condition(ctx, docs) -> None:
     )
 
 
+def test_a_follower_takes_the_records_a_run_made_of_its_own_kind(
+    ctx, docs, make_schema
+) -> None:
+    """A run on a record of one kind that makes records of another: the follower of
+    that other kind gets what was made or changed, never the record it ran on."""
+    make_schema("folder", fields=[("name", "string")])
+    folder = ctx.record_svc.add("c", "folder", {"name": "f"})
+    ctx.commit()
+    _write(ctx, "a", "record_schema: folder\n")
+    _write(
+        ctx,
+        "b",
+        "record_schema: doc\nbatch: true\ntriggers:\n  workflow_finished: {workflow: a}\n",
+    )
+    _write(
+        ctx,
+        "f",
+        "record_schema: folder\ntriggers:\n  workflow_finished: {workflow: a}\n",
+    )
+    made = [
+        {"action": "created", "record_id": str(docs[0].id), "schema_name": "doc"},
+        {"action": "updated", "record_id": str(docs[1].id), "schema_name": "doc"},
+        {"action": "deleted", "record_id": str(docs[2].id), "schema_name": "doc"},
+    ]
+    ctx.job_svc.mark_completed(_run(ctx, "a", [folder]).id, affected_records=made)
+    ctx.commit()
+    (b,) = _pending(ctx, "b")
+    assert b.trigger_detail["record_ids"] == [str(docs[0].id), str(docs[1].id)]
+    (f,) = _pending(ctx, "f")  # the folder kind still gets the folder
+    assert f.record_id == folder.id
+
+
+def test_passing_can_hold_ids_to_the_workflows_kind(ctx, docs, make_schema) -> None:
+    make_schema("folder", fields=[("name", "string")])
+    folder = ctx.record_svc.add("c", "folder", {"name": "f"})
+    ctx.commit()
+    wf = parse_workflow("name: b\nrecord_schema: doc\n" + _STEP)
+    ids = [folder.id, docs[0].id]
+    assert ctx.job_svc.passing(wf, ids) == ids  # no condition: as given
+    assert ctx.job_svc.passing(wf, ids, same_kind=True) == [docs[0].id]
+
+
 def test_a_run_about_no_record_starts_only_a_follower_with_no_kind(ctx, docs) -> None:
     _write(ctx, "a", "")
     _write(ctx, "b", "triggers:\n  workflow_finished: {workflow: a}\n")
