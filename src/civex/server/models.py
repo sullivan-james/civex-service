@@ -2067,6 +2067,9 @@ class WorkflowInputResponse(BaseModel):
     type: str
     label: str | None
     description: str | None
+    default: Any = Field(
+        None, description="For a `value` input: what it is when nobody gives one."
+    )
 
 
 class WorkflowResponse(BaseModel):
@@ -2221,6 +2224,12 @@ class SourcesRequest(BaseModel):
     want: str | None = Field(
         default=None, description="The kind the control needs: table, files or value."
     )
+    values: dict[str, Any] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="The values the last Try was started with: what it kept "
+        "is looked up for them.",
+    )
     input: str | None = Field(
         default=None, description="For columns: the input of the step to read."
     )
@@ -2347,6 +2356,12 @@ class WorkflowTrialManyRequest(BaseModel):
         description="Files already stored (`PUT /files/batch`) for each `files` "
         "input it is started with, by input name. Where the host runs the "
         "trial, this is how files are given to it.",
+    )
+    values: dict[str, Any] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="The `value` inputs it is started with, by input name (a "
+        "number, yes/no or text); one left out, or blank, takes its `default`.",
     )
 
     @field_validator("scripts")
@@ -2886,6 +2901,12 @@ class RunManyRequest(RecordQueryRequest):
         max_length=2000,
         description="Exactly these records (the query fields are then ignored). "
         "To go past 2000, send the query instead.",
+    )
+    values: dict[str, Any] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="The `value` inputs it is started with, by input name (a "
+        "number, yes/no or text); one left out, or blank, takes its `default`.",
     )
 
 

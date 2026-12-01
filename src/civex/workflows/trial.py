@@ -175,7 +175,12 @@ def try_workflow(
         raise NotFoundError("The record's collection was not found")
 
     key = (wf.name, str(record.id))
-    fps = trial_cache.fingerprints(wf, record, scripts)
+    given = (input_data or {}).get("__input__") or {}
+    declared = wf.inputs or {}
+    values = {
+        k: v for k, v in given.items() if k in declared and declared[k].type == "value"
+    }
+    fps = trial_cache.fingerprints(wf, record, scripts, values)
     store = getattr(ctx.project, "trial_cache_dir", None)
     kept = (
         trial_cache.seed(key, wf, fps, only_step, store)

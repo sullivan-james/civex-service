@@ -752,6 +752,29 @@ def run_inputs(wf: WorkflowDef) -> dict[str, WorkflowInput]:
     return {**asked, **(wf.inputs or {})}
 
 
+#: The most text one value given at start may hold.
+MAX_VALUE_TEXT = 10_000
+
+
+def given_values(wf: WorkflowDef, raw: dict[str, Any] | None) -> dict[str, Any]:
+    """The `value` inputs a person gave when starting `wf`, checked: each one
+    declared, a number, yes/no or text. A blank is "not given", so the input's
+    `default` stands. Raises ValueError naming what is wrong."""
+    asked = {k for k, v in (wf.inputs or {}).items() if v.type == "value"}
+    out: dict[str, Any] = {}
+    for name, value in (raw or {}).items():
+        if name not in asked:
+            raise ValueError(f"'{name}' isn't a value this workflow asks for.")
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
+        if not isinstance(value, (bool, int, float, str)):
+            raise ValueError(f"'{name}' must be a number, yes/no or text.")
+        if isinstance(value, str) and len(value) > MAX_VALUE_TEXT:
+            raise ValueError(f"'{name}' is too long.")
+        out[name] = value
+    return out
+
+
 def trigger_summaries(wf: WorkflowDef) -> list[str]:
     """What starts a workflow by itself, one line per trigger ("record_created
     on sample (site, depth)"): what the list and the library show."""

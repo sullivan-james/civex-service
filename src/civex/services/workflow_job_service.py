@@ -343,24 +343,31 @@ class WorkflowJobService:
         )
 
     def enqueue_many(
-        self, wf: WorkflowDef, record_ids: list[uuid.UUID]
+        self,
+        wf: WorkflowDef,
+        record_ids: list[uuid.UUID],
+        input_data: dict | None = None,
     ) -> list[WorkflowJobDTO]:
         """Queue a manual run of `wf` for these records: a `batch: true`
         workflow gets runs of up to `MAX_RUN_RECORDS` records each (the first
         record is the anchor, all are in `trigger_detail["record_ids"]`), any
         other one run per record. Ids only, so a caller can go a page at a
-        time; the caller commits."""
+        time; the caller commits. `input_data`: what each run starts with."""
         if self.is_paused():
             raise ValidationError(PAUSED_MESSAGE)
         if wf.runs_on != "device":
             raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
         if not wf.batch:
-            return [self._repo.enqueue(wf.name, rid, "manual") for rid in record_ids]
+            return [
+                self._repo.enqueue(wf.name, rid, "manual", input_data=input_data)
+                for rid in record_ids
+            ]
         return [
             self._repo.enqueue(
                 wf.name,
                 part[0],
                 "manual",
+                input_data=input_data,
                 trigger_detail={"record_ids": [str(r) for r in part]}
                 if len(part) > 1
                 else None,

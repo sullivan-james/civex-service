@@ -93,7 +93,7 @@ def setup(project_dir: Path):
 
 def test_run_hands_over_and_answers_202_with_the_ref(setup) -> None:
     c, hook, ids = setup
-    r = c.post("/api/workflows/w/run", json={"record_id": ids[0], "inputs": {"a": 1}})
+    r = c.post("/api/workflows/w/run", json={"record_id": ids[0]})
     assert r.status_code == 202, r.text
     assert r.json() == {
         "id": "r1",
@@ -102,7 +102,30 @@ def test_run_hands_over_and_answers_202_with_the_ref(setup) -> None:
         "url": "https://host.example/runs/r1",
         "record_count": 1,
     }
-    assert hook.asked == [RunRequest("w", (ids[0],), {"a": 1}, "ann")]
+    assert hook.asked == [RunRequest("w", (ids[0],), {}, "ann")]
+
+
+def test_the_values_it_asks_for_reach_the_host_checked(setup) -> None:
+    c, hook, ids = setup
+    asks = WF.replace("steps:", "inputs:\n  n: {type: value, default: 3}\nsteps:")
+    assert c.put("/api/workflows/w", json={"content": asks}).status_code == 200
+    r = c.post("/api/workflows/w/run", json={"record_id": ids[0], "values": {"n": 7}})
+    assert r.status_code == 202, r.text
+    r = c.post(
+        "/api/workflows/w/run-many", json={"record_ids": ids, "values": {"n": 8}}
+    )
+    assert r.status_code == 202, r.text
+    assert [a.inputs for a in hook.asked] == [
+        {"__input__": {"n": 7}},
+        {"__input__": {"n": 8}},
+    ]
+    # Not one it asks for, or not a plain value: refused, nothing handed over.
+    for body in (
+        {"record_id": ids[0], "values": {"m": 1}},
+        {"record_id": ids[0], "inputs": {"a": 1}, "values": {"n": {"x": 1}}},
+    ):
+        assert c.post("/api/workflows/w/run", json=body).status_code == 422
+    assert len(hook.asked) == 2
 
 
 def test_run_many_hands_over_one_run_and_skips_missing(setup) -> None:
