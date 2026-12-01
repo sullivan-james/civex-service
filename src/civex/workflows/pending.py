@@ -80,12 +80,13 @@ class Pending:
         return counts
 
 
-def implicit_apply_steps(steps: list[StepDef]) -> list[StepDef]:
+def implicit_apply_steps(steps: list[StepDef], children: bool = False) -> list[StepDef]:
     """`steps` of a workflow written before Apply steps, with Apply where its
     code steps' changes used to be written: before a built-in that follows
     code, before a code step that is handed child records (read from the
     project) after code, and at the end when code is last. A workflow that
-    has an Apply step is left as written."""
+    has an Apply step is left as written. `children`: the workflow gives
+    child records to every code step that names none (`children:` at the top)."""
     if any(s.plugin == APPLY_STEP for s in steps):
         return steps
     ids = {s.id for s in steps}
@@ -96,15 +97,17 @@ def implicit_apply_steps(steps: list[StepDef]) -> list[StepDef]:
     def apply() -> StepDef:
         nonlocal n
         n += 1
-        name = "apply" if n == 1 else f"apply-{n}"
-        while name in ids:
-            name += "-"
+        name = "apply" if n == 1 else f"apply_{n}"
+        while name in ids:  # as the builder names it
+            n += 1
+            name = f"apply_{n}"
         ids.add(name)
         return StepDef(id=name, plugin=APPLY_STEP)
 
     for step in steps:
         code = step.run is not None
-        if dirty and (not code or bool(step.run.children)):  # type: ignore[union-attr]
+        given = code and bool(step.run.children or children)  # type: ignore[union-attr]
+        if dirty and (not code or given):
             out.append(apply())
             dirty = False
         out.append(step)
@@ -115,5 +118,5 @@ def implicit_apply_steps(steps: list[StepDef]) -> list[StepDef]:
 
 
 def with_implicit_apply(wf: WorkflowDef) -> WorkflowDef:
-    steps = implicit_apply_steps(list(wf.steps))
+    steps = implicit_apply_steps(list(wf.steps), bool(wf.children))
     return wf if len(steps) == len(wf.steps) else wf.model_copy(update={"steps": steps})

@@ -27,6 +27,14 @@ def test_an_old_workflow_gets_apply_where_its_changes_were_written() -> None:
 def test_apply_comes_before_a_step_handed_child_records() -> None:
     steps = [_code("a"), _code("b", children={"sample": {}})]
     assert _shape(implicit_apply_steps(steps)) == ["a", "APPLY", "b", "APPLY"]
+    # children: at the top of the workflow give them to every code step
+    both = [_code("a"), _code("b")]
+    assert _shape(implicit_apply_steps(both, children=True)) == [
+        "a",
+        "APPLY",
+        "b",
+        "APPLY",
+    ]
 
 
 def test_a_workflow_with_an_apply_is_left_as_written() -> None:
@@ -36,4 +44,4 @@ def test_a_workflow_with_an_apply_is_left_as_written() -> None:
 
 def test_implicit_apply_ids_never_clash() -> None:
     steps = [_code("apply"), _builtin("x")]
-    assert [s.id for s in implicit_apply_steps(steps)][1] == "apply-"
+    assert [s.id for s in implicit_apply_steps(steps)][1] == "apply_2"

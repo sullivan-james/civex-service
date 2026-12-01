@@ -31,6 +31,8 @@ steps:
     run: |
       python stats.py
       echo done
+  - id: apply
+    plugin: civex.apply@1
 `
 
 function draft(content: string): WorkflowDraft {
@@ -182,6 +184,8 @@ steps:
   - id: b
     for_each: a.rows
     run: echo $CIVEX_ITEM
+  - id: apply
+    plugin: civex.apply@1
 `
     const draft_ = draft(yaml)
     expect(draft_.steps[0].run!.outputs).toEqual(['rows'])

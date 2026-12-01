@@ -31,6 +31,7 @@ import {
   type DraftInput,
   type DraftChild,
   type DraftStep,
+  applyHint,
 } from '../../../utils/workflowModel'
 import type { StepFolder } from '../../../api/workflows'
 import { SettingControl, type SettingContext } from './SettingControl'
@@ -284,6 +285,7 @@ export function StepCard(props: Props) {
       ? folders.find((f) => `./${f.path}` === step.uses)
       : undefined
   const plugin = plugins.find((p) => p.id === step.plugin)
+  const applyNote = applyHint(steps, index, (children ?? []).length > 0)
   const insertRef = useRef<((text: string) => void) | null>(null)
   // What a commands step gets and gives, with each one's kind, for the code
   // it can start from: the kinds come from the sources and the last Run.
@@ -617,6 +619,7 @@ export function StepCard(props: Props) {
           </div>
         </Disclosure>
 
+        {applyNote && <p className="text-xs text-warning">{applyNote}</p>}
         {errors.length > 0 && (
           <ul className="list-disc pl-5 text-xs text-danger">
             {errors.map((e, i) => (
