@@ -114,6 +114,29 @@ class Step(BuiltinStep):
             "has the same key (one record holds one file), each with the files "
             "it clashes with.",
         ),
+        IOSpec(
+            name="not_saved",
+            detail=True,
+            type="list",
+            description="Why rows or files were not saved, once per reason: "
+            "{reason, count, examples}.",
+        ),
+        IOSpec(
+            name="not_for_step",
+            detail=True,
+            type="number",
+            required=False,
+            description="Files passed over because this step doesn't take "
+            "their type (its field's accepted types, or the extension its "
+            "pattern ends in). Not a problem: they are for another step.",
+        ),
+        IOSpec(
+            name="records_saved",
+            detail=True,
+            type="list",
+            description="The records it made or saved to: {id, action} "
+            "(created, updated, unchanged), the first 200.",
+        ),
     ]
 
     class Config(BaseModel):

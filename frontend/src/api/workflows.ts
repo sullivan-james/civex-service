@@ -780,6 +780,16 @@ export interface RunRow {
          * apart from `duration_seconds`. */
         waited_seconds?: number | null
         prepared_seconds?: number | null
+        /** This machine's runs: the steps it took its inputs from. */
+        depends_on?: string[]
+        /** Its inputs, with how many items or rows each was. */
+        got?: { name: string; count: number | null }[]
+        /** What it gave, long values cut. */
+        outputs?: Record<string, unknown> | null
+        /** A saving step's counts. */
+        saved?: RunStepSaved | null
+        /** Why a saving step left rows or files out, once per reason. */
+        problems?: RunStepProblem[]
       }[]
     | null
   /** The record a run on one record was for. */
@@ -794,6 +804,27 @@ export interface RunRow {
   /** Whether what it changed and what each step gave may be read. */
   may_see_details?: boolean
 }
+
+/** What a saving step of a run did with what it was given. */
+export interface RunStepSaved {
+  created: number
+  updated: number
+  unchanged: number
+  not_saved: number
+  /** Files passed over: not of a type the step takes. */
+  not_for_step: number
+  unit: 'row' | 'file' | string
+}
+
+/** One reason a saving step left rows or files out. */
+export interface RunStepProblem {
+  reason: string
+  count: number
+  examples: string[]
+}
+
+/** One step of a run, as the single-run read gives it. */
+export type RunStepDetail = NonNullable<RunRow['steps']>[number]
 
 /** What a run wrote (`GET /runs/{id}/changes`). */
 export interface RunChanges {

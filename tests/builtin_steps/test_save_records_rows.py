@@ -66,14 +66,16 @@ def test_running_the_same_table_again_changes_nothing(ctx, place):
     again = _run(wf_ctx, TABLE, match_on=["number"])
     ctx.commit()
 
-    assert again.outputs == {
+    assert {k: v for k, v in again.outputs.items() if k != "records_saved"} == {
         "saved": 0,
         "created": 0,
         "updated": 0,
         "unchanged": 3,
         "skipped": 0,
         "skipped_rows": [],
+        "not_saved": [],
     }
+    assert [r["action"] for r in again.outputs["records_saved"]] == ["unchanged"] * 3
     assert len(_selections(ctx, parent)) == 3
     assert _history(ctx) == entries  # no history, so nothing triggered either
     assert wf_ctx.affected_records == []
@@ -344,6 +346,7 @@ def test_a_text_cell_that_is_not_a_number_skips_the_row_and_warns(ctx, place):
     assert out.outputs["skipped"] == 5 and out.outputs["created"] == 0
     (warning,) = _with_skip_warning(out.outputs)["warnings"]
     assert warning["level"] == "warn"
-    assert warning["message"].startswith("5 rows not saved: Row 1: ")
-    assert warning["message"].endswith("…")  # the first reasons, not all
-    assert "is not a whole number" in warning["message"]
+    assert warning["message"] == (
+        "5 rows not saved: number: … is not a whole number"
+        " · e.g. row 1 ('x0') (and 4 more)"
+    )

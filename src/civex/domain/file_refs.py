@@ -45,3 +45,37 @@ def without_file_locations(value: Any) -> Any:
     if isinstance(value, list):
         return [without_file_locations(v) for v in value]
     return value
+
+
+def accepted_extensions(accept: Any) -> set[str]:
+    """The extensions a file field's `accept` rule names (".csv,.xlsx" ->
+    {"csv", "xlsx"}), lower case, without the dot. Empty: any file."""
+    if not isinstance(accept, str) or not accept:
+        return set()
+    return {
+        e.strip().lower().lstrip(".")
+        for e in accept.split(",")
+        if e.strip().startswith(".")
+    }
+
+
+def extension_of(filename: str) -> str:
+    """A file name's extension, lower case, without the dot ("" for none)."""
+    _, dot, ext = filename.rpartition(".")
+    return ext.lower() if dot and "/" not in ext else ""
+
+
+# A pattern that ends in a literal extension: `\.wav$`, `\.(?:csv|xlsx)$`,
+# `\.(csv|xlsx)$`. Anything else says nothing about the type.
+_EXT_TAIL = re.compile(
+    r"\\\.(?:\((?:\?:)?([A-Za-z0-9]+(?:\|[A-Za-z0-9]+)*)\)|([A-Za-z0-9]+))\$$"
+)
+
+
+def pattern_extensions(pattern: str) -> set[str]:
+    """The extensions a file-name pattern only matches, when it ends in a
+    literal one (`...\\.(?:csv|xlsx)$` -> {"csv", "xlsx"}); empty otherwise."""
+    m = _EXT_TAIL.search(pattern or "")
+    if not m:
+        return set()
+    return {e.lower() for e in (m.group(1) or m.group(2)).split("|")}

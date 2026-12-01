@@ -10,6 +10,21 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- A workflow run's page explains what each step did, drawn like the
+  workflow's builder: what it got and from where ("8 files from the upload",
+  "from step 1 (Files)"), what it saved (created, updated, unchanged, with
+  links to the records), and why it left files or rows out, grouped by reason
+  with examples ("8 files not saved: no name matched `sel_(\d+)\.wav$` · e.g.
+  a_sel_01.wav (and 7 more)"). Its printed lines sit behind "Full log". A
+  run's warning carries the same reasons; it never ends in an empty reason.
+  A step that saves files leaves out, without a warning, files whose type is
+  outside its pattern's or field's accepted types, and counts them as "not
+  for this step". A run that leaves files or rows unsaved, or saves nothing,
+  shows "Finished with problems" (its status is still completed with
+  warnings). `civex.save_records@1` gives three new outputs: `not_saved`
+  (`[{reason, count, examples}]`), `not_for_step` and `records_saved`; the
+  single-run read gives each step's `depends_on`, `got`, `outputs`, `saved`
+  and `problems`. A host's runs show status, time and log as before.
 - On a device synced to a server, a workflow run downloads the files its steps
   need that are only on the server before it starts, and says so in its log
   ("Downloading recording.wav from the server"); it used to skip the record.

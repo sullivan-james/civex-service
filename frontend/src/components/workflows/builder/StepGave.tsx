@@ -4,7 +4,13 @@ import { ArrowDown } from '../../ui/icons'
 import type { RecordWrites } from '../../../api/workflows'
 import { DataTable } from '../../ui'
 import type { StepRan } from '../Sample'
-import { gaveLine, gaveOf, savedLine, type Gave } from '../../../utils/stepGave'
+import {
+  gaveLine,
+  gaveOf,
+  savedDoneLine,
+  savedLine,
+  type Gave,
+} from '../../../utils/stepGave'
 
 const show = (v: unknown) =>
   v === null || v === undefined
@@ -88,6 +94,7 @@ export function StepGave({
   writes,
   kind = 'record',
   to,
+  done = false,
 }: {
   ran: StepRan | undefined
   stale: boolean
@@ -99,6 +106,8 @@ export function StepGave({
   kind?: string
   /** The names the next step takes from this one, to mark their chips. */
   to?: string[]
+  /** What a run did, not a test: said in the past, with no "test" mark. */
+  done?: boolean
 }) {
   const [open, setOpen] = useState<string | null>(null)
   const arrow = (
@@ -106,7 +115,8 @@ export function StepGave({
   )
   const ok = ran?.exec.status === 'success'
   const gave = ok ? gaveOf(ran.exec) : []
-  const saved = ok && saves ? savedLine(ran.exec, saves) : null
+  const saved =
+    ok && saves ? (done ? savedDoneLine : savedLine)(ran.exec, saves) : null
   // A saving step's counts are said in its own words, not as values.
   const shown = saved ? gave.filter((g) => g.kind !== 'value') : gave
   const byKind = ok && !saved && writes?.kinds?.length ? writes.kinds : null
@@ -130,9 +140,11 @@ export function StepGave({
     >
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         {arrow}
-        <span className="rounded bg-attention-subtle px-1 text-xs font-medium text-attention">
-          test
-        </span>
+        {!done && (
+          <span className="rounded bg-attention-subtle px-1 text-xs font-medium text-attention">
+            test
+          </span>
+        )}
         {saved && <span>{saved}</span>}
         {did && <span>{did}</span>}
         {byKind && <ChangesSummary kinds={byKind} />}

@@ -27,6 +27,7 @@ from civex.workflows.workflow_context import WorkflowContext
 from civex.domain.table_import import coerce_cell
 from civex.domain.uniqueness import UNIQUE_DTYPES, is_blank
 from civex.workflows.builtins._refusals import GONE, refused
+from civex.workflows.not_saved import NotSaved
 
 log = logging.getLogger(__name__)
 
@@ -86,11 +87,18 @@ class Outcome:
     unchanged: int = 0
     skipped: int = 0
     skipped_rows: list[str] = field(default_factory=list)
+    records_saved: list[dict[str, str]] = field(default_factory=list)
+    reasons: NotSaved = field(default_factory=NotSaved)
 
     def skip(self, why: str) -> None:
         self.skipped += 1
         if len(self.skipped_rows) < MAX_NAMED:
             self.skipped_rows.append(why)
+        self.reasons.add_row(why)
+
+    def named(self, record_id: str, action: str) -> None:
+        if len(self.records_saved) < MAX_NAMED:
+            self.records_saved.append({"id": record_id, "action": action})
 
     def outputs(self) -> dict[str, Any]:
         return {
@@ -99,6 +107,8 @@ class Outcome:
             "unchanged": self.unchanged,
             "skipped": self.skipped,
             "skipped_rows": self.skipped_rows,
+            "not_saved": self.reasons.to_list(),
+            "records_saved": self.records_saved,
         }
 
 
@@ -421,8 +431,9 @@ def save_rows(
             if as_written and not data:
                 continue  # a row with nothing in it is not a record
             if not key:
-                ctx.create_record(dataset_name, schema_name, data, parent_id)
+                made = ctx.create_record(dataset_name, schema_name, data, parent_id)
                 out.created += 1
+                out.named(str(made.id), "created")
                 continue
             values = [data.get(name) for name in key]
             blank = [name for name, v in zip(key, values) if is_blank(v)]
@@ -444,8 +455,9 @@ def save_rows(
                 )
                 continue
             if not found:
-                ctx.create_record(dataset_name, schema_name, data, parent_id)
+                made = ctx.create_record(dataset_name, schema_name, data, parent_id)
                 out.created += 1
+                out.named(str(made.id), "created")
                 continue
             if if_exists == "skip":
                 out.skip(
@@ -457,8 +469,10 @@ def save_rows(
             after = ctx.patch_record(before["id"], data).to_dict()
             if after.get("updated_at") == before.get("updated_at"):
                 out.unchanged += 1
+                out.named(str(before["id"]), "unchanged")
             else:
                 out.updated += 1
+                out.named(str(before["id"]), "updated")
         except CivexError as e:
             # GONE too: a matched record can be deleted between finding and
             # saving it (another step, a person); the row is skipped like any

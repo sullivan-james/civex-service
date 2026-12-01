@@ -227,7 +227,7 @@ describe('RunPage with what the host offers', () => {
     )
     page()
     expect(await screen.findByText('3 records, 1 changed')).toBeInTheDocument()
-    expect(screen.getByText('fit')).toBeInTheDocument()
+    expect(screen.getByText('Fit')).toBeInTheDocument()
     expect(screen.getByText('bad wav')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'abcdef12' })).toHaveAttribute(
       'href',
@@ -316,7 +316,9 @@ describe('warnings on a host run', () => {
       ),
     )
     render(wrap(<HostedRunsPage />))
-    expect(await screen.findByText(/Done with 2 warnings/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Finished with problems/),
+    ).toBeInTheDocument()
     expect(screen.getAllByText('Done')).toHaveLength(1)
   })
 

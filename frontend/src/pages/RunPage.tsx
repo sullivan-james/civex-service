@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { jobsApi, runsApi, type RunRow } from '../api/workflows'
 import { Button, Disclosure, Page, ProgressBar } from '../components/ui'
 import { ErrorState, LoadingState } from '../components/ui/States'
-import RunStepLog from '../components/jobs/RunStepLog'
+import RunSteps from '../components/jobs/RunSteps'
 import RunImpact from '../components/jobs/RunImpact'
 import RunArtifacts from '../components/jobs/RunArtifacts'
 import RunWarnings from '../components/jobs/RunWarnings'
@@ -219,7 +219,11 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
 
       <h2 className="mb-2 text-sm font-semibold text-fg">Steps</h2>
       {steps.length > 0 ? (
-        <RunStepLog steps={steps} runId={details ? run.id : undefined} />
+        <RunSteps
+          steps={steps}
+          stem={wf?.stem}
+          runId={details ? run.id : undefined}
+        />
       ) : (
         <p className="mb-3 text-sm text-fg-muted">
           {live ? 'Waiting for the first step…' : 'No steps ran.'}
@@ -289,10 +293,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
       )}
 
       {(run.log || (live && !hasStepLogs)) && (
-        <Disclosure
-          summary={hasStepLogs ? 'Other lines' : 'Log'}
-          defaultOpen={live && !hasStepLogs}
-        >
+        <Disclosure summary="Full log" defaultOpen={live && !hasStepLogs}>
           <div className="p-3">
             <pre
               aria-label="Log"

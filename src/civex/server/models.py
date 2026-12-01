@@ -13,7 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
+from civex.workflows import not_saved
 from civex.workflows.failure_place import failed_at
+from civex.workflows.trial import clip_value
 from civex.workflows.logs import collapse, rest_of_log
 from civex.workflows.step_environment import bounded as bounded_environment
 from civex.workflows.hosted_runs import (
@@ -2610,6 +2612,55 @@ class WorkflowJobResponse(BaseModel):
         )
 
 
+def _count_of(value: Any) -> int | None:
+    """How many items an input was: a list's length, a table's rows."""
+    if isinstance(value, list):
+        return len(value)
+    if isinstance(value, dict) and value.get("encoding") in ("inline", "ndjson_path"):
+        n = value.get("rows")
+        if isinstance(n, int):
+            return n
+        data = value.get("data")
+        if isinstance(data, dict) and data:
+            return max(
+                (len(c) for c in data.values() if isinstance(c, list)), default=0
+            )
+    return None
+
+
+def _step_story(step: dict[str, Any]) -> dict[str, Any]:
+    """What a step of this machine's run got, gave and left out, for its card."""
+    outputs = step.get("outputs") or {}
+    story: dict[str, Any] = {
+        "depends_on": list(step.get("depends_on") or []),
+        "got": [
+            StepGotResponse(name=k, count=_count_of(v))
+            for k, v in (step.get("inputs") or {}).items()
+        ],
+        "outputs": clip_value(outputs)[0] if outputs else None,
+    }
+    if not_saved.is_saving(outputs):
+        unit = not_saved.unit_of(outputs)
+        story["saved"] = StepSavedResponse(
+            created=int(outputs.get("created") or 0),
+            updated=int(outputs.get("updated") or 0),
+            unchanged=int(outputs.get("unchanged") or 0),
+            not_saved=int(outputs.get("skipped") or 0),
+            not_for_step=int(outputs.get("not_for_step") or 0),
+            unit=unit,
+        )
+        if outputs.get("skipped"):
+            story["problems"] = [
+                StepProblemResponse(
+                    reason=str(g["reason"]),
+                    count=int(g.get("count") or 0),
+                    examples=[str(e) for e in g.get("examples") or [] if e],
+                )
+                for g in not_saved.groups_of(outputs)
+            ]
+    return story
+
+
 class WorkflowRunStepResponse(BaseModel):
     step_id: str
     plugin: str
@@ -2648,6 +2699,47 @@ class WorkflowRunStepResponse(BaseModel):
         description="A host's runs: how long the runner took to get the step "
         "ready (image, sandbox), not counted in `duration_seconds`.",
     )
+    depends_on: list[str] = Field(
+        default_factory=list, description="The steps it took its inputs from."
+    )
+    got: list[StepGotResponse] = Field(
+        default_factory=list, description="Its inputs, with how many items each."
+    )
+    outputs: dict[str, Any] | None = Field(
+        default=None,
+        description="What it gave, long values cut: this machine's runs only.",
+    )
+    saved: StepSavedResponse | None = Field(
+        default=None, description="A saving step's counts."
+    )
+    problems: list[StepProblemResponse] = Field(
+        default_factory=list,
+        description="Why a saving step left rows or files out, once per reason.",
+    )
+
+
+class StepGotResponse(BaseModel):
+    name: str = Field(description="The input's name.")
+    count: int | None = Field(
+        default=None, description="How many items or rows it was (a list or table)."
+    )
+
+
+class StepSavedResponse(BaseModel):
+    created: int = 0
+    updated: int = 0
+    unchanged: int = 0
+    not_saved: int = Field(default=0, description="Rows or files left out.")
+    not_for_step: int = Field(
+        default=0, description="Files passed over: not of a type the step takes."
+    )
+    unit: str = Field(default="row", description="row or file.")
+
+
+class StepProblemResponse(BaseModel):
+    reason: str
+    count: int
+    examples: list[str] = Field(default_factory=list)
 
 
 class ArtifactResponse(BaseModel):
@@ -2930,6 +3022,7 @@ class WorkflowRunResponse(BaseModel):
                     status=x["status"],
                     duration_seconds=x.get("duration_seconds") or 0.0,
                     error=x.get("error"),
+                    **_step_story(x),
                 )
                 for x in steps
             ]
