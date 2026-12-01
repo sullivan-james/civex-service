@@ -15,8 +15,18 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   own state, instead of "Testing" from the moment it was asked for. A host
   tells it with `HostRun.stage` on the trial's run (`HostedTrialResponse.stage`).
 
+### Changed
+
+- A table step's separators can be chosen before any sample file is read
+  (none ticked: found from the file), and its columns can be named and sent to
+  fields without one.
+
 ### Fixed
 
+- On Windows, a table step split on more than one separator failed with
+  "Permission denied" on a temporary file.
+- On Windows, a log line holding a character the console cannot show no longer
+  puts a "Logging error" into a run's log.
 - Listing the files of a release, or checking which of its files a host
   already holds, took time in the square of the release's size: hours for a
   release of 200,000 records, during which the request (or a host's task) held

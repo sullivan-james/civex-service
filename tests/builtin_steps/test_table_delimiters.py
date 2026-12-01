@@ -87,3 +87,20 @@ def test_a_workflow_folder_takes_source_and_build_files_but_not_binaries():
         assert name_problem(SCRIPT, f"steps/w/{name}") is None, name
     for name in ("a.exe", "a.so", "a.png", "a.o"):
         assert name_problem(SCRIPT, f"steps/w/{name}") is not None, name
+
+
+def test_the_unified_copy_is_closed_while_read_and_removed_after(tmp_path):
+    # Windows will not open a file by name while another handle to it is
+    # open, so the copy must be closed before pandas reads it.
+    from civex.workflows.builtins.table import unified_source
+
+    src = tmp_path / "t.txt"
+    src.write_text("a; b\n1; 2\n", encoding="utf-8")
+    with unified_source(src, "utf-8", [";", " "], True) as (name, sep):
+        import os
+
+        os.rename(name, name + ".moved")  # fails if a handle were open on Windows
+        os.rename(name + ".moved", name)
+        with open(name, encoding="utf-8") as f:
+            assert f.read().splitlines()[0] == f"a{sep}b"
+    assert not os.path.exists(name)
