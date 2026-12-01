@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from 'react'
 import { Button } from '../../ui'
-import { runKey, useSample } from '../Sample'
+import { runKey, typedValues, useSample } from '../Sample'
 import { GavePreview } from '../builder/StepGave'
 import { gaveOf as gaveList, gaveLine } from '../../../utils/stepGave'
 import { Disclosure } from '../../ui'
@@ -52,6 +52,8 @@ export function RunThisStep({
     toFix,
     steps,
     last,
+    values,
+    given,
   } = useSample()
   const ran = steps[step]
   const key = runKey(content, scripts)
@@ -106,6 +108,7 @@ export function RunThisStep({
               content,
               step,
               scripts,
+              values: typedValues(values, given),
               ...(sample ? { record_id: sample } : {}),
             }}
           />

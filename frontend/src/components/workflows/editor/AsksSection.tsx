@@ -3,6 +3,7 @@ import { Button, Input } from '../../ui'
 import { slugify } from '../../../utils/naming'
 import {
   INPUT_SOURCE,
+  renameRef,
   type DraftInput,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
@@ -46,16 +47,11 @@ export function AsksSection({
       i.key === key ? { ...i, ...patch, key: to } : i,
     )
     if (to === key) return onChange({ inputs })
-    const from = `${INPUT_SOURCE}.${key}`
-    const steps = draft.steps.map((s) => ({
-      ...s,
-      inputs: Object.fromEntries(
-        Object.entries(s.inputs).map(([k, v]) => [
-          k,
-          v === from ? `${INPUT_SOURCE}.${to}` : v,
-        ]),
-      ),
-    }))
+    const steps = renameRef(
+      draft.steps,
+      `${INPUT_SOURCE}.${key}`,
+      `${INPUT_SOURCE}.${to}`,
+    )
     onChange({ inputs, steps })
   }
 

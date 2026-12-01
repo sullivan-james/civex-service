@@ -54,12 +54,16 @@ def stage(
     step_id: str,
     record_id: str | None,
     scripts: dict[str, str],
+    values: dict[str, Any] | None = None,
 ) -> Staged:
     """The staged step `step_id` of the workflow `content` on a record (the one
-    given, else the one changed last). A step that gets what an earlier step gave
-    needs a Try first (`trial_cache`, in the project's `trial_cache_dir` when it
-    has one, so any process that answered the Try will do). Nothing is run."""
+    given, else the one changed last), started with `values` (the `value` inputs
+    as a test gives them; blanks take their defaults). A step that gets what an
+    earlier step gave needs a Try first, with the same values (`trial_cache`, in
+    the project's `trial_cache_dir` when it has one, so any process that
+    answered the Try will do). Nothing is run."""
     from civex.workflows import executor, trial_cache
+    from civex.workflows.definition import given_values
     from civex.workflows.run_folder import new_run_dir
     from civex.workflows.step_contract import _propose_step_gen
     from civex.workflows.step_folders import resolve_for_run
@@ -89,7 +93,11 @@ def stage(
     if step is None or step.run is None:
         raise ValidationError("Only a step that runs commands has a terminal.")
 
-    fps = trial_cache.fingerprints(wf, record, scripts)
+    try:
+        checked = given_values(wf, values)
+    except ValueError as e:
+        raise ValidationError(str(e)) from e
+    fps = trial_cache.fingerprints(wf, record, scripts, checked)
     kept = trial_cache.seed(
         (wf.name, str(record.id)),
         wf,
@@ -101,9 +109,23 @@ def stage(
         **kept,
         "__record__": dict(record.data),
     }
+    started = executor._with_input_defaults(
+        wf, {"__input__": checked} if checked else None
+    )
+    if started:
+        outputs["__input__"] = started["__input__"]
     for ref in step.inputs.values():
-        source = ref.split(".", 1)[0]
-        if source not in outputs:
+        source, _, name = ref.partition(".")
+        if source == "__input__":
+            if name not in outputs.get(source, {}):
+                asked = (wf.inputs or {}).get(name)
+                raise ValidationError(
+                    f"Give a value for '{name}' first."
+                    if asked is not None and asked.type == "value"
+                    else f"This step gets '{name}', given at start, which a "
+                    "terminal can't give it yet."
+                )
+        elif source not in outputs:
             raise ValidationError(
                 f"Try it first: this step gets '{ref}', which no Try has kept."
             )
@@ -142,10 +164,11 @@ def prepare(
     step_id: str,
     record_id: str | None,
     scripts: dict[str, str],
+    values: dict[str, Any] | None = None,
 ) -> Opened:
     """The shell for a step on this machine: `stage`, then the runner's own
     sandbox plan (its image under Docker, else bash here)."""
-    staged = stage(ctx, content, step_id, record_id, scripts)
+    staged = stage(ctx, content, step_id, record_id, scripts, values)
     try:
         plan = getattr(staged.runner, "terminal_plan", None)
         if plan is None:

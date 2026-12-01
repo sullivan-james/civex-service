@@ -21,7 +21,15 @@ function Host({ start }: { start: WorkflowDraft }) {
 
 const draft = {
   inputs: [],
-  steps: [{ id: 'save', plugin: 'civex.set_fields@1', config: {}, inputs: {} }],
+  steps: [
+    {
+      id: 'save',
+      plugin: 'civex.set_fields@1',
+      config: { fields: { note: 'over __input__.value', n: 1 } },
+      inputs: {},
+      condition: '__input__.value > 3 and __input__.values_2 < 1',
+    },
+  ],
 } as unknown as WorkflowDraft
 
 const latest = () => box.draft as WorkflowDraft
@@ -41,6 +49,13 @@ describe('AsksSection', () => {
       { key: 'cut_off', type: 'value', label: 'Cut off', default: 40 },
     ])
     expect(latest().steps[0].inputs.value).toBe('__input__.cut_off')
+    // its mentions in the step's `if:` and settings follow too, not others
+    expect(latest().steps[0].condition).toBe(
+      '__input__.cut_off > 3 and __input__.values_2 < 1',
+    )
+    expect(latest().steps[0].config).toEqual({
+      fields: { note: 'over __input__.cut_off', n: 1 },
+    })
     await user.click(screen.getByRole('button', { name: 'Remove Cut off' }))
     expect(latest().inputs).toEqual([])
   })

@@ -574,6 +574,41 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
 
 /** An id for a new step from its action's name, not used by another step:
  * `read_a_file`, `read_a_file_2`, … */
+/** `steps` with every mention of the reference `from` (`__input__.n`) made
+ * `to`: in inputs, `for_each`, the `if:` text and any text in the step's
+ * settings, as civex's own upgrades retarget a reference. */
+export function renameRef(
+  steps: DraftStep[],
+  from: string,
+  to: string,
+): DraftStep[] {
+  const pat = new RegExp(
+    `(?<![\\w.-])${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`,
+    'g',
+  )
+  const swap = (v: unknown): unknown =>
+    typeof v === 'string'
+      ? v.replace(pat, to)
+      : Array.isArray(v)
+        ? v.map(swap)
+        : v && typeof v === 'object'
+          ? Object.fromEntries(
+              Object.entries(v as Record<string, unknown>).map(([k, x]) => [
+                k,
+                swap(x),
+              ]),
+            )
+          : v
+  return steps.map((s) => ({
+    ...s,
+    inputs: swap(s.inputs) as Record<string, string>,
+    condition: s.condition.replace(pat, to),
+    config: swap(s.config) as Record<string, unknown>,
+    ...(s.with ? { with: swap(s.with) as Record<string, unknown> } : {}),
+    ...(s.forEach ? { forEach: s.forEach.replace(pat, to) } : {}),
+  }))
+}
+
 export function newStepId(base: string, taken: Iterable<string>): string {
   const slug =
     base
