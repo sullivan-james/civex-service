@@ -54,6 +54,8 @@ export interface DraftRun {
   /** `context:` and `lookup:` as written: shown as inputs, kept as they are. */
   context?: Record<string, unknown>
   lookup?: Record<string, unknown>
+  /** It names child records of its own (`children:`), kept as written. */
+  ownChildren?: boolean
 }
 
 /** The child records of the run's records a step is given (`children:`). */
@@ -170,6 +172,7 @@ function readRun(step: Record<string, unknown>): DraftRun {
     outputs: strings(held.outputs),
     ...(held.context ? { context: plain(held.context) } : {}),
     ...(held.lookup ? { lookup: plain(held.lookup) } : {}),
+    ...(held.children ? { ownChildren: true } : {}),
   }
 }
 
@@ -236,6 +239,8 @@ export function readDraft(content: string): ReadResult {
       ...(typeof step.for_each === 'string' ? { forEach: step.for_each } : {}),
     }
   })
+  const given =
+    Array.isArray(wf.children) || Object.keys(plain(wf.children)).length > 0
   const inputs = Object.entries(plain(wf.inputs)).map(([key, v]) => {
     const decl = plain(v)
     return {
@@ -277,9 +282,69 @@ export function readDraft(content: string): ReadResult {
       image: text(wf.image),
       children: readChildren(wf.children),
       inputs,
-      steps,
+      steps: withImplicitApply(steps, given),
     },
   }
+}
+
+/** The built-in step that writes what the code steps above it would change. */
+export const APPLY_STEP = 'civex.apply@1'
+
+/** A step whose code runs (commands, a file, a step folder). */
+export const isCode = (s: DraftStep) => !!s.run || s.uses !== undefined
+
+/** A code step handed records read from the project (`children:`). */
+const readsProject = (s: DraftStep, children: boolean) =>
+  !!s.run && (!!s.run.ownChildren || children)
+
+/** A step that should come after an Apply: a built-in, or code handed
+ * records from the project. */
+const needsApplied = (s: DraftStep, children: boolean) =>
+  s.plugin !== APPLY_STEP && (!isCode(s) || readsProject(s, children))
+
+/** `steps` of a workflow written before Apply steps, with Apply where civex
+ * runs one (and the builder writes it on the next save): before a built-in
+ * after code, before code handed child records after code, and at the end
+ * when code is last. A workflow with an Apply is left as it is. */
+export function withImplicitApply(
+  steps: DraftStep[],
+  children = false,
+): DraftStep[] {
+  if (steps.some((s) => s.plugin === APPLY_STEP)) return steps
+  const taken = new Set(steps.map((s) => s.id))
+  const apply = (): DraftStep => {
+    const id = newStepId('apply', taken)
+    taken.add(id)
+    return { id, plugin: APPLY_STEP, config: {}, inputs: {}, condition: '' }
+  }
+  const out: DraftStep[] = []
+  let dirty = false
+  for (const s of steps) {
+    if (dirty && needsApplied(s, children)) {
+      out.push(apply())
+      dirty = false
+    }
+    out.push(s)
+    dirty = dirty || isCode(s)
+  }
+  if (dirty) out.push(apply())
+  return out.length === steps.length ? steps : out
+}
+
+/** What a step should say about the Apply before it: a step that needs
+ * what code above it changed, with no Apply between them. */
+export function applyHint(
+  steps: DraftStep[],
+  index: number,
+  children = false,
+): string | null {
+  const step = steps[index]
+  if (!step || !needsApplied(step, children)) return null
+  for (let i = index - 1; i >= 0; i--) {
+    if (steps[i].plugin === APPLY_STEP) return null
+    if (isCode(steps[i])) return "Doesn't see the changes above until Apply."
+  }
+  return null
 }
 
 type Doc = Document.Parsed | Document
