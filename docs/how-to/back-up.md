@@ -3,6 +3,23 @@
 **Goal:** a copy you can restore everything from: records, history, settings and
 files.
 
+## The quick way: a copy of the project, from the app
+
+On **Collections**, click **⋮** (More actions) beside **New collection** and choose **Copy to
+another project…**. civex writes one file holding the schemas, collections,
+records, the files they cite and the project's workflows. Download it, or put it
+in a folder of this computer.
+
+To read it back, into an empty project or another one: **Bring in from another
+project…** in the same menu. Records keep their ids, so records inside others and
+links between records still line up.
+
+The copy doesn't hold the history of changes or the project's settings. For
+everything, copy the project's folder as below.
+
+Working with a server? It holds the shared copy, so the server's own backups
+cover it, and your computer can always connect again.
+
 ## What makes up a project
 
 ```text
@@ -18,7 +35,7 @@ my-project/
 
 On PostgreSQL the database lives on the server instead of in `civex.db`.
 
-## A full backup (SQLite)
+## Everything: copy the project folder (SQLite)
 
 1. Stop `civex serve` (and the desktop app) for this project, so the database
    isn't written halfway through the copy.
@@ -56,7 +73,8 @@ pg_dump --format=custom --file civex.pgdump "postgresql://…"
 the records cite, and the project's workflows to one file that
 any civex can read, whatever its database. Records keep their ids, so a record
 inside another, and one that references another, still line up in the project
-the bundle is read into. In the app it is **Copy to another project…** and **Bring in from another project…** on the Collections page. The copy can be put straight onto a drive of this computer (its exports folder), or downloaded.
+the bundle is read into. In the app it is **Copy to another project…** and **Bring in from another
+project…**, above.
 
 ```bash
 civex bundle export --output backup.civex.zip
