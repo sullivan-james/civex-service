@@ -27,10 +27,11 @@ FLOW_STEP_BYTES = 16_000  # of one step's preview, as JSON
 _DEPTH = 6
 
 
-def _file(value: dict[str, Any]) -> dict[str, Any]:
+def _file(value: dict[str, Any], mask: Callable[[str], str] | None) -> dict[str, Any]:
     name = str(value.get("filename") or "")
     kind = value.get("format") or value.get("mime") or mimetypes.guess_type(name)[0]
-    out: dict[str, Any] = {"file": name}
+    shown = mask(name) if mask else name
+    out: dict[str, Any] = {"file": shown[:FLOW_VALUE_CHARS]}
     if isinstance(value.get("size"), int):
         out["size"] = value["size"]
     if kind:
@@ -52,7 +53,7 @@ def _clip(
         return "…", True
     if isinstance(value, dict):
         if "sha256" in value and "filename" in value:
-            return _file(value), False
+            return _file(value, mask), False
         out: dict[str, Any] = {}
         cut = len(value) > FLOW_VALUE_ITEMS
         for k, v in list(value.items())[:FLOW_VALUE_ITEMS]:

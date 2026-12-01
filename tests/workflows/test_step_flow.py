@@ -52,3 +52,10 @@ def test_the_mask_runs_before_the_cut_on_values_keys_and_errors() -> None:
     )
     assert secret not in json.dumps(s)
     assert s["inputs"]["k"] == "pw=***" and s["error"] == "failed with ***"
+
+
+def test_a_file_name_is_masked_too() -> None:
+    secret = "hunter2"
+    f = {"sha256": "a" * 64, "filename": f"{secret}.csv", "size": 3}
+    (s,) = step_flow([_one({"f": f})], mask=lambda t: t.replace(secret, "***"))
+    assert s["inputs"]["f"] == {"file": "***.csv", "size": 3, "type": "text/csv"}

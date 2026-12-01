@@ -87,7 +87,9 @@ export default function StepBuilt({
               <span className="text-fg-muted">
                 {' · '}
                 {b.image_pulled ? 'pulled' : 'already there'}
-                {secs(b.image_seconds) && ` in ${secs(b.image_seconds)}`}
+                {b.image_pulled &&
+                  secs(b.image_seconds) &&
+                  ` in ${secs(b.image_seconds)}`}
               </span>
             )}
           </Row>
