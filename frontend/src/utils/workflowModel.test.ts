@@ -211,3 +211,30 @@ describe('a step whose code is a file', () => {
     expect(parse(out).steps[0]).toEqual({ id: 'clean', file: 'clean.py' })
   })
 })
+
+describe('values asked for at start', () => {
+  it('reads and writes a default, keeping its type', () => {
+    const yaml =
+      'name: w\ninputs:\n  cutoff: {type: value, label: Cutoff, default: 40, description: kept}\nsteps: []\n'
+    const d = { draft: draftOf(yaml) }
+    expect(d.draft.inputs).toEqual([
+      { key: 'cutoff', type: 'value', label: 'Cutoff', default: 40 },
+    ])
+    expect(writeDraft(yaml, d.draft)).toBe(yaml)
+    const changed = writeDraft(yaml, {
+      ...d.draft,
+      inputs: [{ ...d.draft.inputs[0], default: 'high' }],
+    })
+    expect(parse(changed).inputs.cutoff).toEqual({
+      type: 'value',
+      label: 'Cutoff',
+      default: 'high',
+      description: 'kept',
+    })
+    const none = writeDraft(yaml, {
+      ...d.draft,
+      inputs: [{ ...d.draft.inputs[0], default: null }],
+    })
+    expect(parse(none).inputs.cutoff.default).toBeUndefined()
+  })
+})

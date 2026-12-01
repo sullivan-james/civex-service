@@ -79,6 +79,9 @@ export interface DraftInput {
   key: string
   type: 'files' | 'value'
   label: string
+  /** For a value: what it is when none is given (a number or text, as
+   * written); null: none. */
+  default?: unknown
 }
 
 export interface WorkflowDraft {
@@ -239,6 +242,7 @@ export function readDraft(content: string): ReadResult {
       key,
       type: decl.type === 'value' ? ('value' as const) : ('files' as const),
       label: text(decl.label),
+      default: decl.default ?? null,
     }
   })
   return {
@@ -496,6 +500,15 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
       const decl = mapAt(doc, inputs, input.key)
       put(doc, decl, 'type', input.type)
       put(doc, decl, 'label', input.label || undefined)
+      if (input.type === 'value')
+        put(
+          doc,
+          decl,
+          'default',
+          input.default == null || input.default === ''
+            ? undefined
+            : input.default,
+        )
     }
   } else root.delete('inputs')
 

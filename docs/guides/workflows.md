@@ -522,6 +522,31 @@ workflow with a Files step set to be chosen when it is run asks for them first
 it is faster for many files), and others start at once. To
 run on many records, tick them in a list and choose **Run workflow on N**.
 
+### Values asked for at start
+
+A workflow can ask for a few plain values each time someone starts it by hand:
+a threshold, a label, a yes/no. Declare them under `inputs:` with a default,
+and read one in a step as `__input__.<name>`:
+
+```yaml
+inputs:
+  cutoff: {type: value, label: Cutoff, default: 40}
+steps:
+  - id: grade
+    run: {command: python grade.py}
+    inputs:
+      cutoff: __input__.cutoff
+```
+
+In the builder they are under **Asks for** in Start. **Run** on a record, and
+**Run workflow on N** in a list, ask for them filled in with their defaults; a
+value left blank is its default. The Test pane has a field for each next to
+the sample, and a test with other values is out of date. A value given is a
+number, yes/no or text (up to 10,000 characters), and only the names the
+workflow declares are taken. A run that starts by itself always uses the
+defaults. Through the API, send them as `values` (`{"cutoff": 55}`) to `/run`,
+`/run-many`, `/try-many` and `/trials`.
+
 ## The built-in steps
 
 Three groups, as the app shows them:

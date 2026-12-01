@@ -4,14 +4,17 @@ import { useRunWorkflow } from '../../hooks/useWorkflows'
 import { Button, Menu, useToast } from '../ui'
 import { ChevronDown, Play } from '../ui/icons'
 import { WorkflowRunModal } from './WorkflowRunModal'
+import { askedValues } from './StartValues'
 
-const needsFiles = (wf: Workflow) =>
-  Object.values(wf.inputs ?? {}).some((i) => i.type === 'files')
+/** Files to give, or values to say: asked in a dialog before it starts. */
+const asks = (wf: Workflow) =>
+  Object.values(wf.inputs ?? {}).some((i) => i.type === 'files') ||
+  askedValues(wf).length > 0
 
 /** Run a workflow on this record, from the page itself. One workflow is one
  * button; several are one button that lists them. A workflow that needs no
  * files just starts, and says so with a way to see the run; only one that
- * wants files asks for them, in a dialog that doesn't make you look at the
+ * wants files or values asks for them (values filled in with their defaults), in a dialog that doesn't make you look at the
  * record's ID. */
 export function RunWorkflowButton({
   workflows,
@@ -52,7 +55,7 @@ export function RunWorkflowButton({
   }
 
   function choose(wf: Workflow) {
-    if (needsFiles(wf)) {
+    if (asks(wf)) {
       setAsking(wf)
       return
     }

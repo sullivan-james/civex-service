@@ -22,6 +22,12 @@ import {
   type FolderChoice,
   type Workflow,
 } from '../../api/workflows'
+import { typedValues } from './Sample'
+import {
+  askedValues,
+  prefilled as prefilledValues,
+  StartValueFields,
+} from './StartValues'
 
 interface Props {
   workflow: Workflow
@@ -50,6 +56,8 @@ export function WorkflowRunModal({
   const canReadFolders = useHasFeature()('server_path_import')
   const [error, setError] = useState<string | null>(null)
 
+  const asked = askedValues(workflow)
+  const [given, setGiven] = useState(() => prefilledValues(asked))
   const runPlain = useRunWorkflow()
   const runFiles = useRunWorkflowWithFiles()
 
@@ -74,11 +82,13 @@ export function WorkflowRunModal({
           recordId: recordId.trim(),
           fileInputs,
           folders,
+          values: typedValues(asked, given),
         })
       } else {
         hostedRun = await runPlain.mutateAsync({
           name: workflow.name,
           recordId: recordId.trim(),
+          values: typedValues(asked, given),
         })
       }
       onStarted?.()
@@ -122,6 +132,16 @@ export function WorkflowRunModal({
                 className="w-full font-mono"
               />
             </Field>
+          )}
+
+          {asked.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <StartValueFields
+                asked={asked}
+                given={given}
+                onChange={setGiven}
+              />
+            </div>
           )}
 
           {filesInputs.map(([inputName, decl]) => {

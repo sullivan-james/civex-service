@@ -136,8 +136,15 @@ export function useDeleteWorkflow() {
 export function useRunWorkflow() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ name, recordId }: { name: string; recordId: string }) =>
-      workflowsApi.run(name, recordId),
+    mutationFn: ({
+      name,
+      recordId,
+      values,
+    }: {
+      name: string
+      recordId: string
+      values?: Record<string, unknown>
+    }) => workflowsApi.run(name, recordId, values),
     onSuccess: () => refreshRuns(qc),
   })
 }
@@ -149,10 +156,12 @@ export function useRunWorkflowOnMany() {
     mutationFn: ({
       name,
       selection,
+      values,
     }: {
       name: string
       selection: RecordSelection
-    }) => workflowsApi.runMany(name, selection),
+      values?: Record<string, unknown>
+    }) => workflowsApi.runMany(name, selection, values),
     onSuccess: () => refreshRuns(qc),
   })
 }
@@ -165,12 +174,15 @@ export function useRunWorkflowWithFiles() {
       recordId,
       fileInputs,
       folders,
+      values,
     }: {
       name: string
       recordId: string
       fileInputs: Record<string, File[]>
       folders?: Record<string, FolderChoice>
-    }) => workflowsApi.runWithFiles(name, recordId, fileInputs, folders),
+      values?: Record<string, unknown>
+    }) =>
+      workflowsApi.runWithFiles(name, recordId, fileInputs, folders, values),
     onSuccess: () => refreshRuns(qc),
   })
 }
@@ -398,8 +410,11 @@ export function useStepTrial(onHost: boolean) {
       recordIds = [],
       files = {},
       inputs,
+      values = {},
       madeUp,
     }: {
+      /** The values it is started with, by name. */
+      values?: Record<string, unknown>
       /** Where the host runs it: the files it is started with, stored. */
       inputs?: Record<string, FileRef[]>
       /** Test on this made-up record instead of `recordIds`. */
@@ -424,6 +439,7 @@ export function useStepTrial(onHost: boolean) {
             step,
             madeUp,
             inputs,
+            values,
           )
         : workflowsApi.tryMany(
             content,
@@ -433,6 +449,7 @@ export function useStepTrial(onHost: boolean) {
             scripts,
             step,
             madeUp,
+            values,
           ),
   })
 }

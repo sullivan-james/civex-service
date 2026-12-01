@@ -8,6 +8,8 @@ export interface WorkflowInput {
   type: string
   label: string | null
   description: string | null
+  /** For a value: what it is when none is given. */
+  default?: unknown
 }
 
 export interface Workflow {
@@ -205,18 +207,24 @@ export const workflowsApi = {
     ),
   /** One run of a workflow per record (or per batch), in one request: for
    * the ticked records, or every record a list's query shows. */
-  runMany: (name: string, selection: RecordSelection) =>
-    api.post<RerunResult>(
-      `/workflows/${encodeURIComponent(name)}/run-many`,
-      'ids' in selection
+  /** `values`: what it asks for when started, by name (left out: defaults). */
+  runMany: (
+    name: string,
+    selection: RecordSelection,
+    values?: Record<string, unknown>,
+  ) =>
+    api.post<RerunResult>(`/workflows/${encodeURIComponent(name)}/run-many`, {
+      ...('ids' in selection
         ? { record_ids: selection.ids }
-        : queryBody(selection.query, selection.collection),
-    ),
-  run: (name: string, record_id: string) =>
+        : queryBody(selection.query, selection.collection)),
+      ...(values && Object.keys(values).length > 0 ? { values } : {}),
+    }),
+  run: (name: string, record_id: string, values?: Record<string, unknown>) =>
     api.post<WorkflowJob | HostedRun>(
       `/workflows/${encodeURIComponent(name)}/run`,
       {
         record_id,
+        ...(values && Object.keys(values).length > 0 ? { values } : {}),
       },
     ),
 
@@ -234,6 +242,8 @@ export const workflowsApi = {
     scripts: Record<string, string> = {},
     onlyStep?: string,
     madeUp?: MadeUpRecord,
+    /** The values it is started with, by name. */
+    values: Record<string, unknown> = {},
   ) => {
     const files = Object.entries(fileInputs).filter(([, f]) => f.length > 0)
     const madeUpFiles = madeUp?.files ?? []
@@ -246,6 +256,7 @@ export const workflowsApi = {
         ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
         ...(onlyStep ? { only_step: onlyStep } : {}),
         ...(madeUpBody ? { made_up: madeUpBody } : {}),
+        ...(Object.keys(values).length > 0 ? { values } : {}),
       })
     const form = new FormData()
     form.append('content', content)
@@ -253,6 +264,8 @@ export const workflowsApi = {
     form.append('sample', String(sample))
     if (onlyStep) form.append('only_step', onlyStep)
     if (madeUpBody) form.append('made_up', JSON.stringify(madeUpBody))
+    if (Object.keys(values).length > 0)
+      form.append('values', JSON.stringify(values))
     for (const id of recordIds) form.append('record_ids', id)
     for (const [name, list] of files) for (const f of list) form.append(name, f)
     for (const { field, file } of madeUpFiles)
@@ -276,6 +289,7 @@ export const workflowsApi = {
     /** Files it is started with, by input name, already stored
      * (`storeForTest`). */
     inputs: Record<string, FileRef[]> = {},
+    values: Record<string, unknown> = {},
   ): Promise<TrialMany> => {
     const started = await api.post<HostedTrial>('/workflows/trials', {
       content,
@@ -285,6 +299,7 @@ export const workflowsApi = {
       ...(onlyStep ? { only_step: onlyStep } : {}),
       ...(madeUp ? { made_up: madeUpWire(madeUp) } : {}),
       ...(Object.keys(inputs).length > 0 ? { inputs } : {}),
+      ...(Object.keys(values).length > 0 ? { values } : {}),
     })
     const done = (t: HostedTrial) => TRIAL_FINISHED.includes(t.status)
     if (!started.id || done(started))
@@ -385,6 +400,7 @@ export const workflowsApi = {
     want?: string | null
     record_id?: string | null
     scripts?: Record<string, string>
+    values?: Record<string, unknown>
   }) => api.post<SourceGroup[]>('/workflows/sources', body),
   /** The columns of the table a step gets from the last Try, three values each. */
   inputColumns: (body: {
@@ -410,9 +426,12 @@ export const workflowsApi = {
     recordId: string,
     fileInputs: Record<string, File[]>,
     folders: Record<string, FolderChoice> = {},
+    values: Record<string, unknown> = {},
   ): Promise<WorkflowJob> => {
     const form = new FormData()
     form.append('record_id', recordId)
+    if (Object.keys(values).length > 0)
+      form.append('values', JSON.stringify(values))
     // A folder on this computer is read by the server itself: only its path
     // is sent, nothing is uploaded.
     if (Object.keys(folders).length > 0)

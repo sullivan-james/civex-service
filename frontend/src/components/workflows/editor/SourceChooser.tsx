@@ -5,7 +5,7 @@ import {
   type SourceEntry,
   type SourceGroup,
 } from '../../../api/workflows'
-import { useSample } from '../Sample'
+import { typedValues, useSample } from '../Sample'
 import { useDebouncedValue } from '../../../hooks/useDebouncedValue'
 import { Input, TriggerPopover } from '../../ui'
 import { chipStyle } from '../../../utils/stepColors'
@@ -22,9 +22,20 @@ export function useSources(
   want?: string | null,
 ) {
   const asked = useDebouncedValue(content, 500)
-  const { id: sample } = useSample()
+  const { id: sample, values: asks, given } = useSample()
+  const values = JSON.parse(
+    useDebouncedValue(JSON.stringify(typedValues(asks, given)), 500),
+  ) as Record<string, unknown>
   return useQuery({
-    queryKey: ['workflow-sources', asked, step, want ?? null, scripts, sample],
+    queryKey: [
+      'workflow-sources',
+      asked,
+      step,
+      want ?? null,
+      scripts,
+      sample,
+      values,
+    ],
     queryFn: () =>
       workflowsApi.sources({
         content: asked,
@@ -32,6 +43,7 @@ export function useSources(
         want,
         scripts,
         record_id: sample,
+        values,
       }),
     enabled: !!asked,
     retry: false,

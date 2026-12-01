@@ -67,6 +67,12 @@ interface Value {
   /** The files chosen for each, kept while the page is open. */
   files: Record<string, File[]>
   setFiles: (name: string, files: File[]) => void
+  /** The values the workflow asks for when it is started, with their
+   * defaults. */
+  values: AskedValue[]
+  /** What is typed for each value (blank: its default). */
+  given: Record<string, string>
+  setGiven: (name: string, value: string) => void
   /** Whether Run goes to a host, which takes files stored first. */
   onHost: boolean
   /** Each step's last result for this sample, by step id. */
@@ -97,6 +103,32 @@ interface Value {
   ) => Promise<TrialMany | null>
 }
 
+/** A value a workflow asks for when it is started. */
+export interface AskedValue {
+  name: string
+  label: string
+  default: unknown
+}
+
+/** What is typed for each value, as the workflow takes it: a number where its
+ * default is one, yes/no where its default is; blank ones left out. */
+export function typedValues(
+  asked: AskedValue[],
+  given: Record<string, string>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const a of asked) {
+    const raw = (given[a.name] ?? '').trim()
+    if (!raw) continue
+    if (typeof a.default === 'number' && Number.isFinite(Number(raw)))
+      out[a.name] = Number(raw)
+    else if (typeof a.default === 'boolean' && /^(true|false)$/i.test(raw))
+      out[a.name] = raw.toLowerCase() === 'true'
+    else out[a.name] = raw
+  }
+  return out
+}
+
 const Ctx = createContext<Value>({
   id: null,
   canTest: false,
@@ -111,6 +143,9 @@ const Ctx = createContext<Value>({
   asks: [],
   files: {},
   setFiles: () => {},
+  values: [],
+  given: {},
+  setGiven: () => {},
   onHost: false,
   steps: {},
   changes: null,
@@ -194,8 +229,11 @@ export function SampleProvider({
   kind = 'record',
   needs = [],
   asks = [],
+  values = [],
   children,
 }: {
+  /** The values the workflow asks for when it is started. */
+  values?: AskedValue[]
   /** The files inputs the workflow asks for when it is started. */
   asks?: { name: string; label: string }[]
   /** The workflow's file name: the sample is remembered under it. */
@@ -230,6 +268,8 @@ export function SampleProvider({
     [],
   )
   const asksKey = JSON.stringify(asks)
+  const valuesKey = JSON.stringify(values)
+  const [given, setAllGiven] = useState<Record<string, string>>({})
   const qc = useQueryClient()
   const [madeUp, setMadeUpNow] = useState<MadeUpDraft | null>(null)
   const id = madeUp ? null : (kept.id ?? newest.data?.id ?? null)
@@ -243,6 +283,15 @@ export function SampleProvider({
     setToFix({})
     setAt(null)
   }, [])
+
+  const setGiven = useCallback(
+    (name: string, value: string) => {
+      setAllGiven((prev) => ({ ...prev, [name]: value }))
+      // Other values: what ran is out of date.
+      forget()
+    },
+    [forget],
+  )
 
   const setMadeUp = useCallback(
     (draft: MadeUpDraft) => {
@@ -338,6 +387,7 @@ export function SampleProvider({
             recordIds: made || !id ? [] : [id],
             files,
             inputs,
+            values: typedValues(JSON.parse(valuesKey) as AskedValue[], given),
             madeUp: made,
           })
           last = data
@@ -391,7 +441,19 @@ export function SampleProvider({
         setSince(null)
       }
     },
-    [id, mutateAsync, qc, files, asksKey, onHost, madeUp, schema, kind],
+    [
+      id,
+      mutateAsync,
+      qc,
+      files,
+      asksKey,
+      valuesKey,
+      given,
+      onHost,
+      madeUp,
+      schema,
+      kind,
+    ],
   )
 
   const needsKey = needs.join(',')
@@ -410,6 +472,9 @@ export function SampleProvider({
       asks: JSON.parse(asksKey) as { name: string; label: string }[],
       files,
       setFiles,
+      values: JSON.parse(valuesKey) as AskedValue[],
+      given,
+      setGiven,
       onHost,
       steps,
       changes,
@@ -434,6 +499,9 @@ export function SampleProvider({
       asksKey,
       files,
       setFiles,
+      valuesKey,
+      given,
+      setGiven,
       onHost,
       steps,
       changes,
@@ -596,6 +664,20 @@ export function SampleBar({
             </label>
           )
         })}
+        {s.values.map((v) => (
+          <label
+            key={v.name}
+            className="inline-flex items-center gap-1 text-xs text-fg-muted"
+          >
+            {v.label}
+            <input
+              className="w-24 rounded border border-border bg-canvas px-1.5 py-0.5 text-xs text-fg"
+              value={s.given[v.name] ?? ''}
+              placeholder={v.default == null ? '' : String(v.default)}
+              onChange={(e) => s.setGiven(v.name, e.target.value)}
+            />
+          </label>
+        ))}
         {content !== undefined && (
           <span className="ml-auto flex items-center gap-2">
             {s.at && !s.running && (
