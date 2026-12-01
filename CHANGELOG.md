@@ -6,7 +6,14 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
-## v2.4.1 — large releases list their files again (2026-12-01)
+## v2.4.1 — large releases list their files again, tests say where they wait (2026-12-01)
+
+### Added
+
+- A test a host runs says where it is before it starts: its steps show
+  "Waiting to start" or "Waiting for a runner" until the host gives each step's
+  own state, instead of "Testing" from the moment it was asked for. A host
+  tells it with `HostRun.stage` on the trial's run (`HostedTrialResponse.stage`).
 
 ### Fixed
 

@@ -45,6 +45,7 @@ class TrialHost:
             status=status or self.status,
             trigger="trial",
             created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            stage=getattr(self, "stage", None),
         )
 
     def submit(self, request):  # noqa: ANN001, ANN201
@@ -472,3 +473,17 @@ def test_while_it_runs_the_host_says_how_far_each_step_has_got(setup) -> None:
     assert len(got["steps"][1]["log"]) == 40 and got["steps"][1]["seconds"] > 0
     hook.status = "completed"
     assert c.get("/api/workflows/trials/t1").json()["live"] is None
+
+
+def test_before_it_starts_the_host_says_where_it_waits(setup) -> None:
+    c, hook, ids, _ = setup
+    hook.stage = "queued"
+    started = c.post(
+        "/api/workflows/trials", json={"content": WF, "record_ids": [ids[0]]}
+    ).json()
+    assert started["stage"] == "queued"
+    hook.stage = "waiting_for_runner"
+    got = c.get("/api/workflows/trials/t1").json()
+    assert got["stage"] == "waiting_for_runner" and got["live"] is None
+    hook.stage = "somewhere else"
+    assert c.get("/api/workflows/trials/t1").json()["stage"] is None

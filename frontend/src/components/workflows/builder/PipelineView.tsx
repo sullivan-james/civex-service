@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
+import type { TrialStage } from '../../../api/workflows'
 import type { StepInfo } from '../../../api/steps'
 import { Badge, Card, IconButton } from '../../ui'
 import { Menu, type MenuItem } from '../../ui/Menu'
@@ -91,6 +92,7 @@ function StepState({
   waiting,
   since,
   live,
+  stage,
   builds,
 }: {
   ran?: StepRan
@@ -104,6 +106,8 @@ function StepState({
   since?: number | null
   /** Where it is in the test running now, when the test says. */
   live?: LiveSeen
+  /** Where the host's test waits, before its steps say anything. */
+  stage?: TrialStage | null
   /** Getting it ready is a one-off build (a Prepare box, or any step run
    * here); otherwise it is the host starting a sandbox for it. */
   builds?: boolean
@@ -160,7 +164,15 @@ function StepState({
   if (running || waiting)
     return (
       <span className="text-xs text-fg-muted" role="status">
-        {running ? `Testing… ${secs.toFixed(0)} s` : 'Waiting'}
+        {!running
+          ? 'Waiting'
+          : stage === 'queued'
+            ? `Waiting to start… ${secs.toFixed(0)} s`
+            : stage === 'waiting_for_runner'
+              ? `Waiting for a runner… ${secs.toFixed(0)} s`
+              : stage === 'preparing'
+                ? `Starting… ${secs.toFixed(0)} s`
+                : `Testing… ${secs.toFixed(0)} s`}
       </span>
     )
   const [mark, text] =
@@ -429,6 +441,7 @@ export function PipelineView({
                           waiting={waiting}
                           since={sample.since}
                           live={sample.live[step.id]}
+                          stage={sample.stage}
                           builds={
                             !sample.onHost || (step.run?.setup.length ?? 0) > 0
                           }

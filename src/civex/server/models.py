@@ -4669,6 +4669,11 @@ class HostedTrialResponse(BaseModel):
         description="On the first answer: the records were picked here, the most "
         "recently changed of the kind it runs on.",
     )
+    stage: str | None = Field(
+        default=None,
+        description="While it has not ended, when the host can tell: queued "
+        "(not picked up yet), waiting_for_runner, preparing or running.",
+    )
     live: TrialLiveResponse | None = Field(
         default=None,
         description="While it runs, when the host can tell: the record being "
