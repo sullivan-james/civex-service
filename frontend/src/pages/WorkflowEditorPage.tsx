@@ -511,6 +511,7 @@ export default function WorkflowEditorPage({
     setShowMissing(false)
     setScripts({})
     setContent(detail?.content ?? null)
+    setSavedKey(runKey(detail?.content ?? '', {}))
   }
   const onSteps = !shell || tab === 'steps' || !pipeline
   const secondary: PageMenuAction[] = [
@@ -598,11 +599,7 @@ export default function WorkflowEditorPage({
                   labelOf={labelOf}
                   canRun={!!draft && toFinish === 0}
                   {...(pipeline && effectiveMode === 'builder'
-                    ? {
-                        content: content ?? '',
-                        scripts,
-                        stepIds: draft?.steps.map((x) => x.id),
-                      }
+                    ? { content: content ?? '', scripts }
                     : {})}
                 />
               )}

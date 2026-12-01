@@ -132,21 +132,36 @@ function useNewest(schema: string, needs: string[]) {
   return useQuery({
     queryKey: ['workflow-sample-newest', schema, needs],
     queryFn: async () => {
-      const page = await recordsApi.listAll({
-        schema,
-        filter: needs.length
-          ? {
-              and: needs.map((f) => ({
-                field: f,
-                op: 'is_null' as const,
-                value: false,
-              })),
-            }
-          : null,
-        sort: [{ field: 'updated_at', direction: 'desc' }],
-        limit: 1,
-      })
-      return page.items[0] ?? null
+      // The newest record that holds what the workflow starts on; when none
+      // holds all of it (or the list can't be asked that way), the newest.
+      const ask = (filtered: boolean, sorted: boolean) =>
+        recordsApi
+          .listAll({
+            schema,
+            filter:
+              filtered && needs.length
+                ? {
+                    and: needs.map((f) => ({
+                      field: f,
+                      op: 'is_null' as const,
+                      value: false,
+                    })),
+                  }
+                : null,
+            ...(sorted
+              ? { sort: [{ field: 'updated_at', direction: 'desc' as const }] }
+              : {}),
+            limit: 1,
+          })
+          .then(
+            (page) => page.items[0] ?? null,
+            () => null,
+          )
+      return (
+        (needs.length ? await ask(true, true) : null) ??
+        (await ask(false, true)) ??
+        (await ask(false, false))
+      )
     },
     enabled: !!schema,
     staleTime: 60_000,
@@ -241,8 +256,10 @@ export function SampleProvider({
       }
       setProblem(null)
       const key = runKey(content, scripts)
-      // Run all goes step by step (each uses what the ones before it gave),
-      // so every card shows its own start and end as it happens.
+      // Run all is one trial of every step, as a real run is: a later step
+      // sees what an earlier one wrote to the record. (`order` runs them one
+      // call each instead, which shows each card's start and end but gives a
+      // later step only the earlier steps' results, not their writes.)
       const todo = step ? [step] : order?.length ? order : [undefined]
       let last: TrialMany | null = null
       try {
@@ -389,7 +406,12 @@ export function SampleBar({
   const navigate = useNavigate()
   if (!s.schema) return null
   const name = data?.natural_name ?? (s.id ? '…' : null)
-  const missing = data ? s.needs.filter((f) => empty(data.data[f])) : []
+  // Said only when the workflow starts on a few fields: with many, any one
+  // of them starts it and a record rarely holds them all.
+  const missing =
+    data && s.needs.length <= 3
+      ? s.needs.filter((f) => empty(data.data[f]))
+      : []
   const items: MenuItem[] = [
     {
       label: `The newest ${s.kind}`,

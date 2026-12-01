@@ -19,10 +19,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   "Put this code in a file in the step's folder."
 - **A step is edited on the workflow's page, beside the pipeline, and a Run is shown live.** A
   card's Edit opens its settings, code and result in a panel next to the steps (under them on a
-  narrow screen); there is no separate step page. Run all goes step by step: each card reads
-  Waiting, then Running with a timer, then its time or the first line of why it failed, and the
-  line between two cards fills in as the upper one finishes. The open step shows what it gave
-  (first rows, file names) and what it printed.
+  narrow screen); there is no separate step page. While a Run goes, the cards it covers read
+  Running with a timer; when it ends each shows its time or the first line of why it failed and
+  the strips between them fill in. Run all is one trial of every step, as a real run is, so a
+  later step sees what an earlier one wrote. The open step shows what it gave (first rows, file
+  names) and what it printed.
 - **Code a step can start from.** "Start from working code" (or "Insert reading/writing code"
   once there is some) writes code for the step's own Gets and Gives in its language (Python, R,
   Node, shell; the language's own library only): a table read with `csv.DictReader`, files

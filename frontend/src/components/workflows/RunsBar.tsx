@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunRow } from '../../api/workflows'
+import { useHasFeature } from '../../hooks/useFeatures'
 import { Button, IconButton } from '../ui'
 import { X } from '../ui/icons'
 
@@ -126,8 +127,10 @@ export function RunsBar() {
   const qc = useQueryClient()
   const [mem, setMem] = useState<Kept>(kept)
   const [open, setOpen] = useState(false)
+  const has = useHasFeature()
   const { data } = useQuery({
     queryKey: ['hosted-runs', 'bar'],
+    enabled: has('workflows'),
     queryFn: async (): Promise<Listed> => {
       const got = await runsApi.list()
       const runs = Array.isArray(got) ? got : []
@@ -170,7 +173,8 @@ export function RunsBar() {
     onSettled: () => qc.invalidateQueries({ queryKey: ['hosted-runs'] }),
   })
   if (!data) return null
-  const seenNow = [...mem.seen, ...Object.keys(data.ended)]
+  // (read again each time: a run started from the menu is added outside)
+  const seenNow = [...kept().seen, ...Object.keys(data.ended)]
   const shown = data.runs.filter((r) => {
     if (isLive(r)) return isMine(r, seenNow)
     if (data.ended[r.id] === undefined || mem.dismissed.includes(r.id))
