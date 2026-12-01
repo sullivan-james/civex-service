@@ -22,6 +22,12 @@ One module, so a host never reaches into civex's internals:
   the host's worker calls: civex's own trial (rolled back, nothing kept) with
   `project.step_runner` running the program steps, answered per record as
   `HostTrialRecord`.
+- `step_flow(step_executions, mask=)`: what each step of a finished civex run
+  took in and gave on its record, cut small (files by name, size and type), for
+  a host that keeps it a while and answers `KeepsStepFlow` from it.
+- `HostStep.built` (`HostEnvironment`): how a step's environment was made
+  (image, setup commands, packages, cache, resources, runner), when the host
+  can say; the page shows it in order.
 - `sdk_files()`: the `civex` step command as `{path: bytes}`, for a host to
   stage into a sandbox and put `bin/` on `PATH`.
 - Artifacts (`workflows.artifacts`): a runner leaves a job's under
@@ -84,6 +90,7 @@ from civex.workflows.hosted_runs import (
     STAGE_WAITING,
     CancelsRuns,
     HostArtifact,
+    HostEnvironment,
     HostedRuns,
     HostFailedRecord,
     HostRun,
@@ -91,7 +98,9 @@ from civex.workflows.hosted_runs import (
     HostStep,
     HostTrial,
     HostTrialRecord,
+    HostSetupCommand,
     HostWarning,
+    KeepsStepFlow,
     RerunOptions,
     RerunsRuns,
     RunRequest,
@@ -99,6 +108,7 @@ from civex.workflows.hosted_runs import (
     TrialRequest,
     TRIAL_FINISHED,
 )
+from civex.workflows.step_flow import step_flow
 from civex.workflows.artifacts import (
     keep as keep_artifacts,
     list_artifacts,
@@ -140,14 +150,17 @@ __all__ = [
     "CancelsRuns",
     "Definition",
     "HostArtifact",
+    "HostEnvironment",
     "HostFailedRecord",
     "HostRun",
     "HostRunDetail",
     "HostStep",
     "HostTrial",
     "HostTrialRecord",
+    "HostSetupCommand",
     "HostWarning",
     "HostedRuns",
+    "KeepsStepFlow",
     "RerunOptions",
     "RerunsRuns",
     "RunRequest",
@@ -173,6 +186,7 @@ __all__ = [
     "run_pending",
     "serve_find",
     "sdk_files",
+    "step_flow",
     "valid_artifact_name",
 ]
 

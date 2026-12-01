@@ -297,3 +297,117 @@ def test_a_host_that_keeps_details_or_undo_from_the_caller_is_obeyed(
     assert c.get("/api/runs/r1/steps/s").status_code == 403
     assert c.post("/api/runs/r1/undo").status_code == 403
     assert c.get("/api/runs/nope/changes").status_code == 404
+
+
+def test_a_host_run_lists_its_records_with_names_status_and_changes(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    host = JobsHost([_job(ids[0]), _job(ids[1], "failed", "boom")])
+    c = _hosted(project_dir, host)
+    page = c.get("/api/runs/r1/records").json()
+    assert page["total"] == 2 and page["statuses"] == {"completed": 2}
+    row = page["rows"][0]
+    assert row["record_id"] == ids[0] and row["name"]
+    assert row["name"] != ids[0]  # a name, never the id
+    (ch,) = row["changes"]
+    assert ch["action"] == "changed" and ch["field_names"] == ["Title"]
+    assert ch["fields"][0]["after"].startswith("new ")
+    one = c.get("/api/runs/r1/records", params={"limit": 1, "offset": 1}).json()
+    assert [r["record_id"] for r in one["rows"]] == [ids[1]] and one["total"] == 2
+    assert c.get("/api/runs/r1/records", params={"status": "failed"}).json()["total"] == 0
+    assert c.get("/api/runs/r1/records", params={"limit": 101}).status_code == 422
+
+
+def test_a_host_run_says_what_each_step_gave_across_its_records(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    c = _hosted(project_dir, JobsHost([_job(ids[0]), _job(ids[1])]))
+    (step,) = c.get("/api/runs/r1").json()["steps"]
+    assert step["gave"] == [{"name": "title", "records": 2, "items": 2}]
+    assert step["stories_partial"] is False
+
+
+def test_a_hidden_runs_records_are_refused(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    c = _hosted(project_dir, JobsHost([_job(ids[0])], details=False))
+    assert c.get("/api/runs/r1/records").status_code == 403
+
+
+class KeepingHost(JobsHost):
+    """A host that keeps each step's flow for a while, then lets it go."""
+
+    def __init__(self, jobs: list[str], kept: dict | None) -> None:
+        super().__init__(jobs)
+        self.kept = kept
+        self.asked: list[tuple] = []
+
+    def get_run(self, run_id: str) -> HostRunDetail | None:
+        from civex.workflows.hosted_runs import HostEnvironment, HostSetupCommand
+
+        d = super().get_run(run_id)
+        if d is None:
+            return None
+        built = HostEnvironment(
+            image="python:3.12",
+            digest="sha256:abc",
+            image_pulled=False,
+            setup=[HostSetupCommand("pip install x", 4.0, 0)],
+            packages=[f"p{i}==1" for i in range(300)],
+        )
+        return dataclasses.replace(
+            d,
+            flow_hours=6,
+            flow_kept=self.kept is not None,
+            steps=[dataclasses.replace(d.steps[0], built=built)],
+            may_see_details=self.details,
+        )
+
+    def step_flow(self, run_id, step_id, record_id):
+        self.asked.append((run_id, step_id, record_id))
+        return self.kept
+
+
+def test_a_hosts_kept_flow_answers_the_step_route_and_says_when_it_is_gone(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    host = KeepingHost(
+        [_job(ids[0])],
+        {
+            "job_id": "j",
+            "record_id": ids[0],
+            "plugin": "run",
+            "status": "completed",
+            "inputs": {"a": "1"},
+            "outputs": {"b": "…"},
+            "clipped": "names",
+        },
+    )
+    c = _hosted(project_dir, host)
+    run = c.get("/api/runs/r1").json()
+    assert run["flow_hours"] == 6 and run["flow_kept"] is True
+    built = run["steps"][0]["built"]
+    assert built["image"] == "python:3.12" and built["setup"][0]["seconds"] == 4.0
+    assert len(built["packages"]) == 200 and built["packages_more"] == 100
+    one = c.get("/api/runs/r1/steps/s", params={"record": ids[0]}).json()
+    assert one["inputs"] == {"a": "1"} and one["names_only"] is True
+    assert host.asked == [("r1", "s", ids[0])]
+    host.kept = None
+    gone = c.get("/api/runs/r1/steps/s")
+    assert gone.status_code == 410 and "6 hours" in gone.json()["detail"]
+    assert c.get("/api/runs/r1").json()["flow_kept"] is False
+
+
+def test_the_kept_flow_is_refused_like_the_rest_when_details_are_hidden(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    host = KeepingHost([_job(ids[0])], {"inputs": {}})
+    host.details = False
+    c = _hosted(project_dir, host)
+    assert c.get("/api/runs/r1/steps/s").status_code == 403
+    assert host.asked == []
