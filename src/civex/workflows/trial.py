@@ -141,8 +141,11 @@ def try_workflow(
     scripts: dict[str, str] | None = None,
     should_stop: Callable[[], bool] | None = None,
     only_step: str | None = None,
+    wrote: bool = False,
 ) -> TrialResult:
     """Run `wf` on the record `record_id` and undo it, reporting what it did.
+    `wrote`: the caller has written in this transaction already (a record
+    made up for the trial), so it must be held while a step waits.
 
     `only_step`: run just that step (and, when the last Try's outputs for them
     are not kept or have gone stale, the steps it needs before it): "run this
@@ -203,7 +206,7 @@ def try_workflow(
                 trial_scope=scope,
                 # Files the caller stored for the run's inputs are not yet
                 # committed anywhere: the transaction can't be let go of.
-                wrote=bool(input_data),
+                wrote=wrote or bool(input_data),
             )
             try:
                 steps = executor.run(

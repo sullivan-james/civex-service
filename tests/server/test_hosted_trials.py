@@ -318,3 +318,23 @@ def test_what_a_host_sends_is_held_to_the_limits_of_a_local_trial(setup) -> None
     assert out["log"][-1] == "line 4999" and len(out["log"]) == 1000
     assert len(out["warnings"]) == 200 and out["environment"] == {"where": "the host"}
     assert len(res["log"]) == 200_000
+
+
+def test_a_made_up_record_goes_to_the_host_with_the_trial(setup) -> None:
+    import uuid
+
+    c, hook, ids, _ = setup
+    made = {
+        "id": str(uuid.uuid4()),
+        "collection": "study",
+        "schema_name": "doc",
+        "data": {},
+    }
+    r = c.post("/api/workflows/trials", json={"content": WF, "made_up": made})
+    assert r.status_code == 202, r.text
+    (asked,) = hook.asked
+    assert asked.record_ids == (made["id"],)
+    assert asked.made_up == {**made, "parent_record_id": None}
+    taken = {**made, "id": ids[0]}
+    r = c.post("/api/workflows/trials", json={"content": WF, "made_up": taken})
+    assert r.status_code == 422

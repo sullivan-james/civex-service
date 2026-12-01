@@ -278,6 +278,12 @@ class TrialRequest:
     # Run only this step (and the steps it needs that have no kept outputs):
     # "run this step". `civex.workflows.host.try_for_host(only_step=...)` does it.
     only_step: str | None = None
+    # Try it on a record made up for the trial instead of `record_ids`
+    # ({id, collection, schema_name, data, parent_record_id}): created inside
+    # the trial's rolled-back transaction, so it is never kept. A host keeps
+    # it no longer than the trial's other text.
+    # `civex.workflows.host.try_for_host(made_up=...)` does it.
+    made_up: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -310,6 +316,8 @@ class HostTrialRecord:
     log: str | None = None
     problem: str | None = None
     more_changes: int = 0
+    # The record was made up for the trial (`TrialRequest.made_up`).
+    made_up: bool = False
 
 
 @dataclass(frozen=True)
