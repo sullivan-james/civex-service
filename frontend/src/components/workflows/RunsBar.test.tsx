@@ -11,6 +11,9 @@ import {
   runStateText,
 } from './RunsBar'
 
+vi.mock('../../hooks/useFeatures', () => ({
+  useHasFeature: () => () => true,
+}))
 const list = vi.hoisted(() => vi.fn())
 const cancel = vi.hoisted(() => vi.fn())
 vi.mock('../../api/workflows', async (original) => ({
@@ -98,6 +101,19 @@ describe('the runs bar', () => {
     expect(link).toHaveAttribute('href', '/runs/r1')
     await userEvent.setup().click(screen.getByRole('button', { name: 'Stop' }))
     expect(cancel).toHaveBeenCalledWith('r1')
+  })
+
+  it('shows a run started here while it is going, where nobody says whose it is', async () => {
+    list.mockResolvedValue([run({ id: 'local', status: 'pending' })])
+    const { qc } = show()
+    await waitFor(() => expect(list).toHaveBeenCalled())
+    expect(screen.queryByRole('status')).toBeNull()
+    // Started from the menu after the bar was drawn.
+    noteRunsStarted(['local'])
+    await qc.invalidateQueries({ queryKey: ['hosted-runs'] })
+    expect(
+      await screen.findByRole('link', { name: /Classify whistles/ }),
+    ).toHaveTextContent('Queued')
   })
 
   it('keeps a failed run it has seen until it is dismissed, and folds many runs into one line', async () => {

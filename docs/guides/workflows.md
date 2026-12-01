@@ -583,11 +583,11 @@ holds what the workflow starts on; the menu has the recent ones and
 **Choose…**. A workflow that is started with files asks for them on the same
 line and keeps them while the page is open (not on a host yet).
 
-**Run all** runs every step on the sample, one after the other, as they are
-on screen, saved or not; **Run** on a card runs up to that step. Nothing runs
-by itself and nothing is saved: everything a Run did is undone. While it
-runs, each card reads Waiting, Running (with a timer), then how long it took
-or the first line of why it failed. Between two cards one line says what the
+**Run all** runs every step on the sample, as they are on screen, saved or
+not; **Run** on a card runs up to that step. Nothing runs by itself and
+nothing is saved: everything a Run did is undone. While it runs, the cards
+read Running (with a timer); then each says how long it took or the first
+line of why it failed. Between two cards one line says what the
 upper step gave ("table · 4 rows × 11 columns", "3 files", "Annotation: Y",
 "1 Selection added, 3 changed"); a click opens the first rows, the file names
 or the value. After an edit these are greyed and marked out of date until the

@@ -59,12 +59,7 @@ function show(content: string, asks: { name: string; label: string }[] = []) {
       <ThemeProvider>
         <MemoryRouter>
           <SampleProvider stem="w" schema="r" kind="Recording" asks={asks}>
-            <SampleBar
-              base="/w"
-              content={content}
-              scripts={{}}
-              stepIds={['read', 'clean']}
-            />
+            <SampleBar base="/w" content={content} scripts={{}} />
             <PipelineView
               draft={draft}
               kind="Recording"
@@ -208,8 +203,8 @@ describe('running on the sample from the pipeline', () => {
     )
     await user.click(screen.getByRole('button', { name: /Run all/ }))
     const line = await screen.findByText('table · 4 rows × 2 cols')
-    // Run all goes step by step, so each card shows its own start and end.
-    expect(tryMany.mock.calls.map((c) => c[5])).toEqual(['read', 'clean'])
+    // Run all is one trial of every step, as a real run is.
+    expect(tryMany).toHaveBeenCalledWith('v1', ['rec-1'], {}, 1, {}, undefined)
     expect(screen.getByText('Annotation: Y')).toBeInTheDocument()
     // One line by default; the first rows on a click.
     expect(screen.queryByText('Selection')).toBeNull()
