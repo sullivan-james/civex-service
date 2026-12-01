@@ -14,6 +14,7 @@ from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
 from civex.workflows.failure_place import failed_at
+from civex.workflows.logs import collapse, rest_of_log
 from civex.workflows.step_environment import bounded as bounded_environment
 from civex.workflows.hosted_runs import (
     MAX_STEP_LOG_LINES,
@@ -2679,8 +2680,10 @@ class WorkflowRunResponse(BaseModel):
                     plugin="",
                     status=x.status,
                     duration_seconds=x.duration_seconds or 0.0,
-                    log=x.log[-MAX_STEP_LOG_LINES:],
-                    notes=x.notes[-MAX_STEP_LOG_LINES:],
+                    log=collapse(x.log)[-MAX_STEP_LOG_LINES:],
+                    # What the runner did on the way (a reused sandbox, a
+                    # restored cache) is said only for a step that failed.
+                    notes=x.notes[-MAX_STEP_LOG_LINES:] if x.status == "failed" else [],
                     environment=bounded_environment(x.environment),
                 )
                 for x in detail.steps
@@ -2692,7 +2695,17 @@ class WorkflowRunResponse(BaseModel):
                 for x in (detail.steps or [] if detail is not None else [])
                 if x.status in ("completed", "failed", "running")
             ),
-            log="\n".join(log) if log is not None else None,
+            log="\n".join(
+                rest_of_log(
+                    log,
+                    {
+                        x.id: [*x.log, *x.notes]
+                        for x in (detail.steps or [] if detail is not None else [])
+                    },
+                )
+            )
+            if log is not None
+            else None,
             url=run.url,
             counts=dict(run.counts),
             can_cancel=detail.can_cancel if detail is not None else False,

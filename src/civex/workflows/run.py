@@ -23,7 +23,7 @@ from civex.domain.exceptions import JobCancelled, NotFoundError
 from civex.workflows.builtins import BUILTINS
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows.definition import WorkflowDef
-from civex.workflows.logs import capture_output
+from civex.workflows.logs import capture_output, concise
 
 if TYPE_CHECKING:
     from civex.context import AppContext
@@ -140,7 +140,7 @@ def process_job(
     # Recording the outcome is its own try: a database error here is not this
     # run's failure, and must not end the drain with a traceback (CIVEX-296).
     try:
-        text = buf.getvalue()
+        text = concise(buf.getvalue()) or ""
         if isinstance(failure, JobCancelled):
             ctx.job_svc.mark_cancelled(
                 job.id,

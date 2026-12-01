@@ -25,6 +25,7 @@ from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.features import LOCAL_WORKFLOWS
 from civex.domain.file_refs import without_file_locations
 from civex.workflows import trial_cache
+from civex.workflows.logs import collapse
 
 if TYPE_CHECKING:
     from civex.context import AppContext
@@ -154,7 +155,7 @@ def try_workflow(
     from civex.workflows.builtins import BUILTINS
     from civex.workflows.workflow_context import WorkflowContext
     from civex.workflows import executor
-    from civex.workflows.logs import capture_output
+    from civex.workflows.logs import capture_output, concise
 
     record = ctx.record_svc.get(record_id)
     if record.deleted_at is not None:
@@ -245,7 +246,7 @@ def try_workflow(
         changes=[c for c in changes if c is not None],
         would_start=would_start,
         error=error,
-        log=log_buf.getvalue() or None,
+        log=concise(log_buf.getvalue()) or None,
         more_changes=more_changes,
     )
 
@@ -498,7 +499,12 @@ def clamp_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if isinstance(o, dict):
             o = dict(o)
             if isinstance(o.get("log"), list):
-                o["log"] = [str(x)[:MAX_VALUE_CHARS] for x in o["log"][-MAX_LOG_LINES:]]
+                lines = collapse([str(x) for x in o["log"]])
+                o["log"] = [x[:MAX_VALUE_CHARS] for x in lines[-MAX_LOG_LINES:]]
+            # What the runner did on the way (a reused sandbox, a restored
+            # cache) matters only when the step failed.
+            if st.get("status") != "failed":
+                o.pop("notes", None)
             if isinstance(o.get("warnings"), list):
                 o["warnings"] = o["warnings"][:MAX_NOTES]
             st = {**st, "outputs": o}
