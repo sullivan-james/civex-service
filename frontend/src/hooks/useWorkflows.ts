@@ -397,7 +397,8 @@ export function useStepTrial(onHost: boolean) {
     }: {
       content: string
       scripts: Record<string, string>
-      step: string
+      /** Run up to this step only; none: every step. */
+      step?: string
       /** The record to run it on; none: the one changed last. */
       recordIds?: string[]
     }) =>

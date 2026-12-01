@@ -114,7 +114,8 @@ describe('WorkflowPage', () => {
       within(v2).queryByRole('button', { name: /Update|Roll back/ }),
     ).toBeNull()
     expect(within(v1).getByRole('button', { name: 'Roll back…' })).toBeTruthy()
-    expect(screen.getByText('Run on…')).toBeTruthy()
+    // (many records are run on from the records list, not from here)
+    expect(screen.queryByText('Run on…')).toBeNull()
   })
 
   it('has a page for a workflow only in the library, to install it from', async () => {

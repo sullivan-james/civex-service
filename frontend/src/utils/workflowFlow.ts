@@ -56,21 +56,29 @@ export function flowOf(
   return flows
 }
 
-/** The start of the workflow as one line: "Recording · by hand, when added ·
- * on a schedule". */
-export function startSentence(draft: WorkflowDraft, kind: string): string[] {
-  const how = ['by hand']
-  if (draft.onCreated) how.push('when added')
-  if (draft.onUpdated)
+/** The start of the workflow as one line: "Runs on Recordings · when you start
+ * it, or when Selection Table File changes". */
+export function startSentence(
+  draft: WorkflowDraft,
+  kind: string,
+  labelOf: (field: string) => string = (f) => f,
+): string {
+  const how = ['when you start it']
+  if (draft.onCreated) how.push('when one is added')
+  if (draft.onUpdated) {
+    const f = draft.watchFields
     how.push(
-      draft.watchFields.length
-        ? draft.watchFields.length <= 2
-          ? `when ${draft.watchFields.join(' or ')} changes`
-          : `when any of ${draft.watchFields.length} fields change`
-        : 'when it changes',
+      f.length === 0
+        ? 'when one changes'
+        : f.length <= 3
+          ? `when ${f.map(labelOf).join(' or ')} changes`
+          : `when any of ${f.length} fields changes`,
     )
+  }
   if (draft.schedule) how.push('on a schedule')
-  return [draft.schedule?.where ? `Matching ${kind}` : kind, how.join(', ')]
+  const last = how.pop() as string
+  const when = how.length ? `${how.join(', ')}, or ${last}` : last
+  return `Runs on ${draft.schedule?.where ? 'matching ' : ''}${kind}s · ${when}`
 }
 
 /** A step id as a name: find_calls -> Find calls. */

@@ -43,9 +43,8 @@ export function StartCard({
     <Card
       title={
         <span className="flex items-center gap-2">
-          <Badge variant="accent">Start</Badge>
           <span className="text-sm font-normal">
-            {parts.join(' · ')}
+            {parts}
             {draft.children.length > 0 &&
               ` · including its ${draft.children
                 .map(

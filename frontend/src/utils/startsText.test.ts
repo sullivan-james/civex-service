@@ -12,7 +12,7 @@ const schemas = [
 
 describe('startsText', () => {
   it('says by hand when nothing starts it', () => {
-    expect(startsText([])).toEqual(['By hand'])
+    expect(startsText([])).toEqual(['When you start it'])
   })
 
   it('names the kind and the fields by their labels', () => {

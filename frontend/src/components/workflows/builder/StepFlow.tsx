@@ -120,7 +120,7 @@ export function StepFlow({
     <div className="space-y-1 text-xs text-fg-muted">
       {flow.gets.length > 0 && (
         <Chips
-          label="Inputs"
+          label="Gets"
           items={flow.gets.map((g) => g.name)}
           limit={8}
           render={(n, i) => {
@@ -131,8 +131,8 @@ export function StepFlow({
               focus.output === g.output
             const where =
               g.from && at(g.from) >= 0
-                ? ` · step ${at(g.from) + 1}`
-                : ' · record'
+                ? ` · from step ${at(g.from) + 1}`
+                : ' · from the record'
             return (
               <span
                 key={i}
@@ -154,7 +154,7 @@ export function StepFlow({
       )}
       {updates && !saves && (
         <div className="flex items-center gap-1">
-          <span className="w-16">Results</span>
+          <span className="w-16">Gives</span>
           <span className={chip} style={chipStyle(at(step) + 1)}>
             {at(step) + 1} · {updates}
           </span>
@@ -162,7 +162,7 @@ export function StepFlow({
       )}
       {saves && (
         <div className="flex items-center gap-1">
-          <span className="w-16">Results</span>
+          <span className="w-16">Gives</span>
           <span className={chip} style={chipStyle(at(step) + 1)}>
             {at(step) + 1} · {saves}
           </span>
@@ -170,7 +170,7 @@ export function StepFlow({
       )}
       {!saves && gives.length > 0 && (
         <Chips
-          label="Results"
+          label="Gives"
           items={gives}
           limit={limit}
           render={(o) => {

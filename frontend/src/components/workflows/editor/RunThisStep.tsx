@@ -1,17 +1,13 @@
 import { lazy, Suspense, useState } from 'react'
 import { Button } from '../../ui'
-import { useQueryClient } from '@tanstack/react-query'
 import { useSample } from '../Sample'
 import { useSources } from './SourceChooser'
 import { useHasFeature } from '../../../hooks/useFeatures'
-import { useFeatures } from '../../../hooks/useFeatures'
-import { useStepTrial } from '../../../hooks/useWorkflows'
-import { triesOnHost } from '../../../utils/features'
 import { Outcome } from '../TrialPanel'
 import { useWorkflowFiles } from '../WorkflowFiles'
 import { failedPlace } from '../../../utils/editorLanguages'
 import type { StepInfo } from '../../../api/steps'
-import type { TrialResult } from '../../../api/workflows'
+import type { TrialMany, TrialResult } from '../../../api/workflows'
 
 /** The terminal (and xterm with it) is loaded when one is opened. */
 const XTerm = lazy(() =>
@@ -79,11 +75,9 @@ export function RunThisStep({
   /** Add names the step gave to its `outputs:`. */
   onDeclare: (names: string[]) => void
 }) {
-  const onHost = triesOnHost(useFeatures())
-  const trial = useStepTrial(onHost)
   const { files, setFailure } = useWorkflowFiles()
-  const { id: sample } = useSample()
-  const qc = useQueryClient()
+  const { id: sample, run, running, problem } = useSample()
+  const [answer, setAnswer] = useState<TrialMany | null>(null)
   const { data: groups } = useSources(content, scripts, index)
   // What has to run first for this step to have its inputs for this sample.
   const first = (groups ?? [])
@@ -103,55 +97,47 @@ export function RunThisStep({
         : `Run steps ${first[0]}–${first[first.length - 1]}, then this one`
   const [terminal, setTerminal] = useState(false)
   const hasFeature = useHasFeature()
-  const one = trial.data?.trials[0]
+  const one = answer?.trials[0]
   const result = one?.result ?? null
   const gave = result ? gaveOf(result, step) : []
   return (
     <div className="space-y-2">
       <Button
         size="sm"
-        disabled={trial.isPending}
+        variant="primary"
+        disabled={running !== null || !sample}
         onClick={() =>
-          trial.mutate(
-            { content, scripts, step, recordIds: sample ? [sample] : [] },
-            {
-              onSuccess: (data) => {
-                void qc.invalidateQueries({ queryKey: ['workflow-sources'] })
-                void qc.invalidateQueries({
-                  queryKey: ['workflow-input-columns'],
-                })
-                const result = data.trials[0]?.result
-                // What the run left in $CIVEX_OUT is kept as results, by name.
-                const left = result?.steps.find((s) => s.step_id === step)
-                  ?.outputs?.undeclared
-                const found = (
-                  Array.isArray(left)
-                    ? (left as { name: string; adoptable: boolean }[])
-                    : []
-                )
-                  .filter((u) => u.adoptable)
-                  .map((u) => u.name)
-                  .filter((k) => !declared.includes(k))
-                if (found.length) onDeclare(found)
-                onFailedLine(failedLine(result))
-                // A file the error names (a traceback, a compiler's
-                // `main.c:12`) is opened with its line marked.
-                const logs = (result?.steps ?? [])
-                  .flatMap(
-                    (s) => (s.outputs?.log as string[] | undefined) ?? [],
-                  )
-                  .join('\n')
-                setFailure(
-                  result?.error
-                    ? failedPlace(`${result.error.message}\n${logs}`, files)
-                    : null,
-                )
-              },
-            },
-          )
+          void run(content, scripts, step).then((data) => {
+            setAnswer(data)
+            if (!data) return
+            const result = data.trials[0]?.result
+            // What the run left in $CIVEX_OUT is kept as results, by name.
+            const left = result?.steps.find((s) => s.step_id === step)?.outputs
+              ?.undeclared
+            const found = (
+              Array.isArray(left)
+                ? (left as { name: string; adoptable: boolean }[])
+                : []
+            )
+              .filter((u) => u.adoptable)
+              .map((u) => u.name)
+              .filter((k) => !declared.includes(k))
+            if (found.length) onDeclare(found)
+            onFailedLine(failedLine(result))
+            // A file the error names (a traceback, a compiler's
+            // `main.c:12`) is opened with its line marked.
+            const logs = (result?.steps ?? [])
+              .flatMap((s) => (s.outputs?.log as string[] | undefined) ?? [])
+              .join('\n')
+            setFailure(
+              result?.error
+                ? failedPlace(`${result.error.message}\n${logs}`, files)
+                : null,
+            )
+          })
         }
       >
-        {trial.isPending ? 'Running…' : label}
+        {running !== null ? 'Running…' : label}
       </Button>
       {((hasFeature('terminal') && hasFeature('local_workflows')) ||
         hasFeature('hosted_terminal')) && (
@@ -177,10 +163,7 @@ export function RunThisStep({
           />
         </Suspense>
       )}
-      {trial.error && (
-        <p className="text-sm text-danger">{trial.error.message}</p>
-      )}
-      {one?.problem && <p className="text-sm text-fg-muted">{one.problem}</p>}
+      {problem && <p className="text-sm text-danger">{problem}</p>}
       {result && (
         <div className="space-y-2">
           <Outcome result={result} plugins={plugins} />

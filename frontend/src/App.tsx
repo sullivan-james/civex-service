@@ -144,6 +144,7 @@ export default function App() {
               }
             >
               <Route path="start" element={null} />
+              <Route path="sample" element={null} />
               <Route path="steps/:n" element={null} />
             </Route>
             <Route
@@ -171,6 +172,7 @@ export default function App() {
               }
             >
               <Route path="start" element={null} />
+              <Route path="sample" element={null} />
               <Route path="steps/:n" element={null} />
             </Route>
             <Route path="/runs" element={<RunsRoute />} />

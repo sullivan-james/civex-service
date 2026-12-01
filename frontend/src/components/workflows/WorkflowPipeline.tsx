@@ -49,9 +49,7 @@ export function WorkflowPipeline({
         <p className="text-sm text-fg-muted">{detail.description}</p>
       )}
       {draft && (
-        <p className="text-sm text-fg-muted">
-          Runs {startSentence(draft, kind)[1]}
-        </p>
+        <p className="text-sm text-fg-muted">{startSentence(draft, kind)}</p>
       )}
       {read.ok ? (
         <WorkflowBuilder
