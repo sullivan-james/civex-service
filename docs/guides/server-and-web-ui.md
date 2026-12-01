@@ -25,7 +25,7 @@ By default only this computer can. Pick the row that matches what you want:
 | You want… | Do this |
 | --- | --- |
 | To use civex yourself, on this computer | `civex serve` (the default) |
-| Other computers to **sync** with this project | `civex serve --sync-only`, reached over HTTPS: see [Sync a project between computers](../how-to/set-up-sync.md) |
+| Other computers to **sync** with this project | `civex serve --sync-only`, reached over HTTPS: see [Run your own sync server](../how-to/run-a-sync-server.md) |
 | To use this computer's civex **from another computer** | Forward the port over SSH: `ssh -L 8000:localhost:8000 <this computer>`, then open `http://localhost:8000` there |
 
 Sharing the web app itself on a network isn't supported: it has no sign-in, so
@@ -41,36 +41,8 @@ front, and civex prints a warning when it's used.
 
 ## The web UI
 
-The left-hand navigation has:
-
-| Section | What it's for | More |
-| --- | --- | --- |
-| **Home** | Your pinned saved filters with live counts, and what you opened lately | |
-| **Collections** | Browse and edit records, their files and everything under them; search, filter, save views, export | [Collections & records](collections-and-records.md), [Views](views.md) |
-| **Exports** | Saved exports, and the folders they've made | [Exports](exports.md) |
-| **Activity** | Every change, who made it, and restoring what was deleted | [Deleting & restoring](deleting-and-restoring.md) |
-| **Schemas** | The kinds of record, their fields and rules | [Schemas & fields](schemas-and-fields.md) |
-| **Workflows**, **Runs** | Automations and each time one ran | [Workflows](workflows.md), [Automation](automation.md) |
-| **Settings** | Appearance, database, storage, retention, sync, map | |
-
-A few things work everywhere:
-
-- **Ctrl+K** (**⌘K** on a Mac) jumps to any collection, schema, saved filter or
-  record by name.
-- **The star** pins a collection, record, saved filter or place to the top of
-  the navigation. Pins and recent items are kept in this browser only.
-- **Shift-click** a second tick box to tick everything between it and the last
-  one you clicked.
-- **The status bar** at the bottom shows work going on in the background (file
-  moves, workflow runs, sync) and anything that needs you.
-- **Dates** are shown and typed as **DD/MM/YYYY** unless you choose another
-  pattern in **Settings → Appearance → Date format**: MM/DD/YYYY, YYYY-MM-DD
-  or D MMM YYYY (14 Jun 2019). Times are 24-hour. A date field that takes a
-  month or a year shows it the same way (`06/2019`, `2019`). Every date box
-  reads what you type in that pattern (an ISO date like `2019-06-14` works in
-  any) and has a calendar button. The choice is kept in this browser only, and
-  it changes only what you see: what is stored, the API, exported tables and
-  the CLI keep `YYYY-MM-DD`.
+The app in the browser is the same as the desktop window: see
+[Find your way around](../getting-started/tour.md).
 
 ## HTTP API
 
