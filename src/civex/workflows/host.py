@@ -418,6 +418,22 @@ def next_fire(cron: str, after: datetime) -> datetime:
     return parse_cron(cron).next_after(after)
 
 
+def _live_for(
+    on_step: Callable[[str, list[dict[str, Any]]], None] | None, record_id: str
+) -> Any:
+    """The steps of one record's test, each change told to the host."""
+    from civex.workflows.live import LiveSteps
+
+    if on_step is None:
+        return None
+    tell = on_step
+
+    def changed(steps: list[dict[str, Any]]) -> None:
+        tell(record_id, steps)
+
+    return LiveSteps(changed)
+
+
 def try_for_host(
     project: Project,
     content: str,
@@ -429,6 +445,7 @@ def try_for_host(
     on_record: Callable[[HostTrialRecord], None] | None = None,
     only_step: str | None = None,
     made_up: Mapping[str, Any] | None = None,
+    on_step: Callable[[str, list[dict[str, Any]]], None] | None = None,
 ) -> list[HostTrialRecord]:
     """Try the workflow `content` (as on screen, saved or not) on each record,
     one after the other, as `POST /workflows/try` does on a machine: it runs as
@@ -441,6 +458,11 @@ def try_for_host(
     made_up`) is a record made up for the trial: it is created first, in the
     same rolled-back transaction, whatever the workflow may do (the person who
     asked for it was checked then), and tried on in place of `record_ids`.
+    `on_step(record_id, steps)` is told the steps of the record being tried
+    each time one of them starts or ends (`civex.workflows.live`: `{id, state,
+    started, seconds, log}`, `started` on this process's clock): a host keeps
+    the latest as `HostTrial.live` while the trial runs. It is told no log
+    lines; the host has its runner's.
     Raises `WorkflowValidationError` when `content` does not pass its checks."""
     from civex.context import build_context
     from civex.domain.exceptions import (
@@ -486,6 +508,7 @@ def try_for_host(
                     should_stop,
                     only_step,
                     wrote=made_up is not None,
+                    live=_live_for(on_step, record_id),
                 )
                 name = ctx.record_svc.get(record_id).natural_name
             except (ValidationError, NotFoundError) as e:

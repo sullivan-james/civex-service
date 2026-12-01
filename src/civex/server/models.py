@@ -2363,11 +2363,44 @@ class WorkflowTrialManyRequest(BaseModel):
         description="The `value` inputs it is started with, by input name (a "
         "number, yes/no or text); one left out, or blank, takes its `default`.",
     )
+    watch: str | None = Field(
+        default=None,
+        min_length=8,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9_-]+$",
+        description="A token the page makes up to follow the test's steps while "
+        "it runs: `GET /workflows/try-many/{watch}/steps`.",
+    )
 
     @field_validator("scripts")
     @classmethod
     def _scripts_ok(cls, v: dict[str, str]) -> dict[str, str]:
         return _checked_scripts(v)
+
+
+class LiveStepResponse(BaseModel):
+    """A step of a test while it runs (`civex.workflows.live`)."""
+
+    id: str
+    state: str = Field(
+        description="waiting, queued (no runner has taken it yet), preparing (its "
+        "environment is being made), running, done, failed or skipped."
+    )
+    seconds: float | None = Field(
+        default=None,
+        description="How long it has been going, or took once it ended.",
+    )
+    log: list[str] = Field(
+        default_factory=list,
+        description="The last lines it printed, while it runs (at most 40).",
+    )
+
+
+class TrialLiveResponse(BaseModel):
+    record_id: str | None = Field(
+        default=None, description="The record being tried now."
+    )
+    steps: list[LiveStepResponse] = Field(default_factory=list)
 
 
 class TrialFieldChange(BaseModel):
@@ -4491,6 +4524,11 @@ class HostedTrialResponse(BaseModel):
         default=False,
         description="On the first answer: the records were picked here, the most "
         "recently changed of the kind it runs on.",
+    )
+    live: TrialLiveResponse | None = Field(
+        default=None,
+        description="While it runs, when the host can tell: the record being "
+        "tried now and how far each of its steps has got.",
     )
 
 

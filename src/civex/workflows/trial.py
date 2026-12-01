@@ -142,10 +142,13 @@ def try_workflow(
     should_stop: Callable[[], bool] | None = None,
     only_step: str | None = None,
     wrote: bool = False,
+    live: Any = None,
 ) -> TrialResult:
     """Run `wf` on the record `record_id` and undo it, reporting what it did.
     `wrote`: the caller has written in this transaction already (a record
     made up for the trial), so it must be held while a step waits.
+    `live` (`civex.workflows.live.LiveSteps`) is told each step's state as it
+    goes, and a step's last lines while it runs here.
 
     `only_step`: run just that step (and, when the last Try's outputs for them
     are not kept or have gone stale, the steps it needs before it): "run this
@@ -158,6 +161,7 @@ def try_workflow(
     from civex.workflows.builtins import BUILTINS
     from civex.workflows.workflow_context import WorkflowContext
     from civex.workflows import executor
+    from civex.workflows.live import watching
     from civex.workflows.logs import capture_output, concise
 
     record = ctx.record_svc.get(record_id)
@@ -214,15 +218,16 @@ def try_workflow(
                 wrote=wrote or bool(input_data),
             )
             try:
-                steps = executor.run(
-                    wf,
-                    wf_ctx,
-                    plugins,
-                    initial_outputs={**(input_data or {}), **kept} or None,
-                    default_timeout_seconds=ctx.config.workflows.step_timeout,
-                    should_stop=should_stop,
-                    only_step=only_step,
-                )
+                with watching(live):
+                    steps = executor.run(
+                        wf,
+                        wf_ctx,
+                        plugins,
+                        initial_outputs={**(input_data or {}), **kept} or None,
+                        default_timeout_seconds=ctx.config.workflows.step_timeout,
+                        should_stop=should_stop,
+                        only_step=only_step,
+                    )
             except Exception as e:
                 steps = getattr(e, "step_executions", None) or []
                 envelope = getattr(e, "envelope", None) or ErrorEnvelope.from_exception(

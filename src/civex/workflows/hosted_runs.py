@@ -328,6 +328,12 @@ class HostTrial:
 
     run: HostRun
     records: list[HostTrialRecord] = field(default_factory=list)
+    # The record being tried now and its steps as they go, optional:
+    # `{record_id, steps}`, `steps` as `try_for_host`'s `on_step` gives them
+    # (`civex.workflows.live`), where the host may say more of a step its runner
+    # has: `queued` (no runner has taken it), `preparing` (its environment is
+    # being made), the last lines of its log. civex holds it to fixed limits.
+    live: dict[str, Any] | None = None
 
 
 @runtime_checkable

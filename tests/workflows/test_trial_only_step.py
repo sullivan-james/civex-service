@@ -96,7 +96,15 @@ def test_a_host_trial_keeps_more_changes_and_passes_only_step(ctx, monkeypatch) 
     seen: list[str | None] = []
 
     def fake(
-        ctx_, wf, record_id, inputs, scripts, should_stop, only_step=None, wrote=False
+        ctx_,
+        wf,
+        record_id,
+        inputs,
+        scripts,
+        should_stop,
+        only_step=None,
+        wrote=False,
+        live=None,
     ):
         seen.append(only_step)
         return trial.TrialResult(
