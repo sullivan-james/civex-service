@@ -4,66 +4,100 @@
 
 **Goal:** bring a CSV or Excel file into a collection as records.
 
-Open the collection, choose **New**, then **Import spreadsheet**.
+### 1. Choose the file
 
-1. Choose the file. It is sent as it is and read on the server, a part at a time,
-   so a large file is fine.
-2. Say where each column goes: into a field the kind of record already has, into a
-   new field (its type is guessed from the first rows, and you can change it), or
-   nowhere. For a new kind of record, every heading becomes a field. To update
-   records already there when you import again, choose the column that identifies
-   a record, and whether a match is updated or left alone.
-3. Check: nothing is saved yet, but you see how many records would be added,
-   changed or not saved, and why each row that won't work won't (a value that isn't
-   a number in a number field, a date that isn't a date, a key repeated).
-4. Import. It reports its progress, and the whole import is one event in
-   History, so the records it brought in can be undone from there.
+Open the collection, then **New → Import spreadsheet**. (From **Collections**,
+**Import spreadsheet** asks which collection too.) Drop the file on the page,
+or click to choose it. A large file is fine: it is read a part at a time.
+
+![Import spreadsheet: drop a file here](../assets/screens/import/01-choose-file.png)
+
+### 2. Say where the columns go
+
+Under **Put the rows in**, choose the kind of record the rows are, or **A new
+kind of record**, which makes a field of every heading. Then, for each column,
+**Goes in** a field, **A new field** (its type is guessed from the first rows;
+change it under **As**), or **Leave out**.
+
+![Each column of the file goes into a field of Book](../assets/screens/import/02-columns.png)
+
+Importing a file again, with changes? Under **A row is a record already saved
+when this matches**, choose the column that identifies a record, and under
+**If a matching record is saved**, whether it is changed or left alone.
+
+### 3. Check
+
+Click **Check**. Nothing is saved yet: you see how many records would be
+added, changed, are already there or would not be saved, and why each row that
+won't work won't (a value that isn't a number in a number field, a date that
+isn't a date, a key repeated).
+
+![Check: three rows to add, one not saved because its date isn't a date](../assets/screens/import/03-check.png)
+
+Fix the file and choose it again, or go on without those rows.
+
+### 4. Import
+
+Click **Import N rows**. It shows its progress, then what it did.
+
+![Done: three added](../assets/screens/import/04-done.png)
+
+The whole import is one change in **Activity** (**See what changed**), so it
+can be undone in one go: see [Undo a mistake](undo-mistakes.md).
 
 Values are read as written: `007` stays `007`, and a column is only taken for
-numbers or dates when every value in the first rows is one. If an import stops part way and a part is sent again, rows that were saved and have no matching column can be added twice: choose a matching column when the file may be imported more than once. Records that belong
+numbers or dates when every value in the first rows is one. Records that belong
 inside another record are not imported this way.
 
-The wizard runs the Table and Save as records steps, so the same import can be
-scripted as a workflow, as below.
+??? note "If an import stops part way"
+    If an import stops part way and is run again, rows that were saved already
+    are added a second time unless a column matches them. Choose a matching
+    column when the file may be imported more than once.
+
+The wizard runs the [Table](../reference/plugins/table.md) and
+[Save as records](../reference/plugins/save_records.md) steps, so the same
+import can be scripted as a workflow, as below.
 
 ## A folder of files
 
-**Goal:** turn a folder of readings, images or documents into records without
-adding them one by one.
+**Goal:** turn a folder of scans, images or documents into records without
+adding them one by one. Here, an author's scanned letters become *letter*
+records inside that author.
 
 A folder import is a short workflow, so it can be scripted and run again on the
 next folder: a workflow saved once is run from a record's page or the Workflows
 page.
 
-Save this as `_civex/workflows/load-samples.yaml`:
+Save this as `_civex/workflows/load-letters.yaml` (or paste it into **Workflows → New workflow**):
 
 ```yaml
-name: load-samples
-record_schema: visit            # run it on a visit
+name: load-letters
+record_schema: author           # run it on an author
 steps:
-  - id: readings
+  - id: scans
     plugin: civex.files@1
     config:
       source: run              # chosen when it is run
-      label: CSV files
+      label: Scanned letters
 
   - id: insert
     plugin: civex.save_records@1
     config:
-      schema: sample
+      schema: letter
       if_exists: add_new       # a record for every file
-      file_field: reading
+      file_field: scan
     inputs:
-      files: readings.files
+      files: scans.files
 ```
 
-Then run it on the visit the samples belong to:
+Then open the author and run **load-letters** from the record's page: it asks
+for the files. Or:
 
 ```bash
-civex workflow run load-samples --record 2d69dc46 --input "readings=readings/*.csv"
+civex workflow run load-letters --record 2d69dc46 --input "scans=letters/*.pdf"
 ```
 
-Each new sample is created inside that visit. To read values out of the
+Each new letter is created inside that author. To read values out of the
 file names as well, see [Fill fields from file names](fill-fields-from-filenames.md).
 For tables, the [Table](../reference/plugins/table.md) and
 [Save as records](../reference/plugins/save_records.md) steps do the same for
