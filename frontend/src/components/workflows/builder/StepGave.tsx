@@ -63,15 +63,15 @@ const n = (count: number, word: string) =>
  * Selections", "adds 3 records". */
 function writesLine(w: RecordWrites, kind: string): string | null {
   const parts = []
-  if (w.created) parts.push(`adds ${n(w.created, 'record')}`)
+  if (w.created) parts.push(`create ${n(w.created, 'record')}`)
   const changed = w.records - (w.created ?? 0)
   if (changed > 0)
     parts.push(
-      `changes ${w.fields.length ? `${n(w.fields.length, 'field')} on ` : ''}${n(changed, kind)}`,
+      `change ${w.fields.length ? `${n(w.fields.length, 'field')} on ` : ''}${n(changed, kind)}`,
     )
-  if (w.deleted) parts.push(`deletes ${n(w.deleted, 'record')}`)
-  if (w.files) parts.push(`stores ${n(w.files, 'file')}`)
-  return parts.length ? parts.join(', ') : null
+  if (w.deleted) parts.push(`delete ${n(w.deleted, 'record')}`)
+  if (w.files) parts.push(`store ${n(w.files, 'file')}`)
+  return parts.length ? `would ${parts.join(', ')}` : null
 }
 
 /** Between two cards: what the step above gave on the sample, as a slim strip
@@ -127,6 +127,9 @@ export function StepGave({
     >
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         {arrow}
+        <span className="rounded bg-attention-subtle px-1 text-xs font-medium text-attention">
+          test
+        </span>
         {saved && <span>{saved}</span>}
         {did && <span>{did}</span>}
         {shown.map((g) => (

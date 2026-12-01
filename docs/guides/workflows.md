@@ -575,24 +575,35 @@ from working code** writes code that reads each thing it gets and writes each
 thing it gives, in the step's language, using only the language's own library;
 **How your code reads them** says where they are.
 
-### Testing on a sample
+### Build and Test
 
-The page tests on one record, named on screen: "Testing on *2021-02-18_0810*".
-It is the record you last used for this workflow, else the newest one that
-holds what the workflow starts on; the menu has the recent ones and
-**Choose…**. A workflow that is started with files asks for them on the same
-line and keeps them while the page is open (not on a host yet).
+The Steps tab has two sides. **Build**, on the left, is the pipeline: a card
+for each step, and clicking **Edit** opens that step's settings inside its
+card. **Test**, on the right (under Build on a narrow screen), is headed
+"Test run · nothing is saved": a test tries the workflow on one record and
+shows what it would do, and your project is not changed.
 
-**Run all** runs every step on the sample, as they are on screen, saved or
-not; **Run** on a card runs up to that step. Nothing runs by itself and
-nothing is saved: everything a Run did is undone. While it runs, the cards
-read Running (with a timer); then each says how long it took or the first
-line of why it failed. Between two cards one line says what the
-upper step gave ("table · 4 rows × 11 columns", "3 files", "Annotation: Y",
-"1 Selection added, 3 changed"); a click opens the first rows, the file names
-or the value. After an edit these are greyed and marked out of date until the
-next Run. Something a step needs fixed before anything can run is shown in red
-on its card.
+The test record is named on screen: "Test on: *2021-02-18_0810*". It is the
+record you last used for this workflow, else the newest one that holds what
+the workflow starts on; the menu has the recent ones and **Choose…**. A
+workflow that is started with files asks for them in the Test pane and keeps
+them while the page is open (not on a host yet).
+
+**Test** tries every step on the record, as they are on screen, saved or not;
+the button on a card tests up to that step, and **Test this step** in the Test
+pane tests the step that is open, with what it gave, what it printed and a
+terminal in its sandbox. Nothing runs by itself and nothing is saved. While a
+test runs, the cards read Testing… (with a timer); then each says how long it
+took or the first line of why it failed. Between two cards a strip marked
+"test" says what the upper step gave ("table · 4 rows × 11 columns", "3 files",
+"Annotation: Y", "would add 1 Selection, change 3"); a click opens the first
+rows, the file names or the value. The Test pane says what the whole test
+would do ("Would change 56 fields on Selection 2, create 3 Calls"). After an
+edit these are greyed and marked out of date until the next test. Something a
+step needs fixed before anything can be tested is shown in red on its card.
+
+Real runs are started from the records list, the Runs tab or a run's page,
+never from the Steps tab.
 
 To run a workflow on many records, select them in the records list and pick
 it under **Run workflow on N**: it starts at once, and a bar above the list

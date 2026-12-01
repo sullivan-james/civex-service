@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { StepInfo } from '../../../api/steps'
 import { Badge, Card, IconButton } from '../../ui'
@@ -88,7 +88,7 @@ function StepState({
 }: {
   ran?: StepRan
   stale: boolean
-  /** What the server remembers of an earlier Run, when this page has none. */
+  /** What the server remembers of an earlier test, when this page has none. */
   fallback?: 'ran' | 'stale' | 'new'
   running: boolean
   /** Its turn comes after the step running now. */
@@ -102,7 +102,7 @@ function StepState({
   if (running || waiting)
     return (
       <span className="text-xs text-fg-muted" role="status">
-        {running ? `Running · ${secs.toFixed(0)} s` : 'Waiting'}
+        {running ? `Testing… ${secs.toFixed(0)} s` : 'Waiting'}
       </span>
     )
   const [mark, text] =
@@ -113,12 +113,12 @@ function StepState({
         : status === 'skipped'
           ? ['–', 'Skipped']
           : status === 'success'
-            ? ['✓', `Ran in ${ran!.exec.duration_seconds.toFixed(1)} s`]
+            ? ['✓', `Tested in ${ran!.exec.duration_seconds.toFixed(1)} s`]
             : fallback === 'ran'
-              ? ['✓', 'Ran']
+              ? ['✓', 'Tested']
               : fallback === 'stale'
                 ? ['●', 'Out of date']
-                : ['○', 'Not run']
+                : ['○', 'Not tested']
   return (
     <span
       className={`text-xs ${status === 'failed' && !stale ? 'text-danger' : 'text-fg-muted'}`}
@@ -141,9 +141,10 @@ const NEEDS = (
 )
 
 /** The workflow as a pipeline: a line saying what it runs on and when, and a
- * card for each step, each opening its own page. Run on a card runs up to that
- * step on the sample; between two cards is what the upper one gave. Nothing
- * here is edited inline. */
+ * card for each step. The one open (`selected`) shows its editor (`open`)
+ * inside the card, at the column's width. Test on a card tests up to that
+ * step on the sample; between two cards is what the upper one gave in the
+ * last test. */
 export function PipelineView({
   draft,
   kind,
@@ -162,9 +163,15 @@ export function PipelineView({
   result,
   highlight = null,
   selected = null,
+  open = null,
+  onTest,
   readOnly = false,
   onMove,
 }: {
+  /** The editor of what is selected, shown in its card. */
+  open?: ReactNode
+  /** Test up to a step (or every step); the sample's own run when not given. */
+  onTest?: (step: string) => void
   /** Move step `i` up (-1) or down (1); steps are named by id, so what refers
    * to a step follows it. */
   onMove?: (i: number, by: -1 | 1) => void
@@ -231,29 +238,44 @@ export function PipelineView({
   const preview = (ref: string) =>
     shortPreview(findSource(groups, ref)?.entry.preview)
   const sentence = startSentence(draft, kind, fieldLabel)
+  // The card opened is brought into sight (it may be far down the column).
+  const openRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (selected !== null)
+      openRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [selected])
   return (
     <div className="flex flex-col gap-1">
-      <Card
-        title={
-          <span className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 truncate whitespace-nowrap text-sm font-normal">
-              {sentence}
+      <div
+        ref={selected === 'start' ? openRef : undefined}
+        className={selected === 'start' ? 'rounded-md ring-2 ring-accent' : ''}
+      >
+        <Card
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 truncate whitespace-nowrap text-sm font-normal">
+                {sentence}
+              </span>
+              {startNeeds && NEEDS}
             </span>
-            {startNeeds && NEEDS}
-          </span>
-        }
-        action={
-          readOnly ? undefined : (
-            <Link
-              to={selected === 'start' ? base : `${base}/start`}
-              className="text-sm text-accent"
-              aria-current={selected === 'start' ? 'true' : undefined}
-            >
-              {selected === 'start' ? 'Close' : 'Change'}
-            </Link>
-          )
-        }
-      />
+          }
+          action={
+            readOnly ? undefined : (
+              <Link
+                to={selected === 'start' ? base : `${base}/start`}
+                className="text-sm text-accent"
+                aria-current={selected === 'start' ? 'true' : undefined}
+              >
+                {selected === 'start' ? 'Close' : 'Change'}
+              </Link>
+            )
+          }
+        >
+          {selected === 'start' && open && (
+            <div className="flex flex-col gap-4">{open}</div>
+          )}
+        </Card>
+      </div>
       {draft.steps.length === 0 && (
         <p className="text-sm text-fg-muted">
           No steps yet. A step runs commands, reads a file, sets a field or
@@ -305,10 +327,11 @@ export function PipelineView({
                 const n = step.forEach
                   ? preview(step.forEach)?.split(' ')[0]
                   : null
-                return l && n ? `${l} — ${n} in the last Try` : l
+                return l && n ? `${l} — ${n} in the last test` : l
               })()}
             >
               <div
+                ref={selected === i ? openRef : undefined}
                 className={`rounded-md border-l-4 transition-shadow ${highlight === step.id || selected === i ? 'ring-2 ring-accent' : ''}`}
                 style={{ borderLeftColor: stepColor(i + 1).edge }}
               >
@@ -346,12 +369,14 @@ export function PipelineView({
                       <span className="flex items-center gap-2">
                         <IconButton
                           icon={Play}
-                          aria-label={`Run up to step ${i + 1}`}
+                          aria-label={`Test up to step ${i + 1}`}
                           disabled={
                             !sample.id || !content || sample.running !== null
                           }
                           onClick={() =>
-                            void sample.run(content, scripts, step.id)
+                            onTest
+                              ? onTest(step.id)
+                              : void sample.run(content, scripts, step.id)
                           }
                         />
                         <Link
@@ -399,18 +424,22 @@ export function PipelineView({
                       </p>
                     )}
                     {readOnly && shown === step.id && result?.(step)}
-                    <StepFlow
-                      step={step.id}
-                      flow={flows[i]}
-                      flows={flows}
-                      steps={draft.steps}
-                      preview={readOnly ? preview : undefined}
-                      saves={
-                        savesOf(step) ? `Saves ${savesOf(step)}s` : undefined
-                      }
-                      focus={focus}
-                      onFocus={onFocus}
-                    />
+                    {selected === i && open ? (
+                      <div className="flex flex-col gap-4">{open}</div>
+                    ) : (
+                      <StepFlow
+                        step={step.id}
+                        flow={flows[i]}
+                        flows={flows}
+                        steps={draft.steps}
+                        preview={readOnly ? preview : undefined}
+                        saves={
+                          savesOf(step) ? `Saves ${savesOf(step)}s` : undefined
+                        }
+                        focus={focus}
+                        onFocus={onFocus}
+                      />
+                    )}
                   </div>
                 </Card>
               </div>

@@ -310,7 +310,7 @@ export function TableEditor({
       <div className={`space-y-2 ${fromTry ? 'hidden' : ''}`}>
         <p className="text-sm text-fg-muted">
           {parts.fields
-            ? 'Run the earlier steps to see the columns, or upload a sample'
+            ? 'Test the earlier steps to see the columns, or upload a sample'
             : 'Columns of the table'}
         </p>
         <div className="flex flex-wrap items-center gap-2">

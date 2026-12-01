@@ -1,4 +1,4 @@
-import type { StepExecution } from '../api/workflows'
+import type { StepExecution, TrialRecordChange } from '../api/workflows'
 
 /** Outputs every step has that are not something it gives to the next. */
 const MACHINERY = new Set([
@@ -85,6 +85,38 @@ const n = (count: number, word: string) =>
 const cut = (t: string, max = 40) =>
   t.length > max ? `${t.slice(0, max)}…` : t
 
+/** What a test would do to records, always as what it *would* do: "Would
+ * change 56 fields on Selection 2, create 3 Calls". `label` names a kind. */
+export function wouldDo(
+  list: TrialRecordChange[],
+  label: (schema: string) => string = (x) => x,
+): string {
+  const parts: string[] = []
+  const made = new Map<string, number>()
+  for (const c of list)
+    if (c.action === 'created') {
+      const k = c.schema_name ? label(c.schema_name) : 'record'
+      made.set(k, (made.get(k) ?? 0) + 1)
+    }
+  const changed = list.filter((c) => c.action === 'updated')
+  const fields = changed.reduce(
+    (t, c) => t + c.fields.length + (c.more_fields ?? 0),
+    0,
+  )
+  const on =
+    changed.length === 1
+      ? (changed[0].name ?? 'a record')
+      : n(changed.length, 'record')
+  if (changed.length)
+    parts.push(
+      fields ? `change ${n(fields, 'field')} on ${on}` : `change ${on}`,
+    )
+  for (const [k, c] of made) parts.push(`create ${n(c, k)}`)
+  const gone = list.filter((c) => c.action === 'deleted').length
+  if (gone) parts.push(`delete ${n(gone, 'record')}`)
+  return parts.length ? `Would ${parts.join(', ')}` : 'Would change nothing'
+}
+
 /** A step that saves records says what it would do to them: "1 Selection
  * added, 3 changed" (`kind` is what it saves). Null when it saves nothing. */
 export function savedLine(
@@ -96,10 +128,12 @@ export function savedLine(
   const updated = typeof o.updated === 'number' ? o.updated : null
   if (created === null && updated === null) return null
   const parts = []
-  if (created) parts.push(`${n(created, kind)} added`)
+  if (created) parts.push(`would add ${n(created, kind)}`)
   if (updated)
-    parts.push(created ? `${updated} changed` : `${n(updated, kind)} changed`)
-  return parts.length ? parts.join(', ') : `No ${kind} added or changed`
+    parts.push(
+      created ? `change ${updated}` : `would change ${n(updated, kind)}`,
+    )
+  return parts.length ? parts.join(', ') : `Would add or change no ${kind}`
 }
 
 /** One result in a few words: "table · 4 rows × 11 columns", "3 files",

@@ -50,6 +50,7 @@ import {
   SampleProvider,
   runKey,
 } from '../components/workflows/Sample'
+import { TestPane } from '../components/workflows/builder/TestPane'
 import { displayLabel } from '../utils/naming'
 import { saveScripts, runsOn, defaultToServer } from '../utils/stepScripts'
 import { useFeatures } from '../hooks/useFeatures'
@@ -593,17 +594,16 @@ export default function WorkflowEditorPage({
             <p className="text-sm text-fg-muted">Loading…</p>
           ) : (
             <div className="grid items-start gap-4">
-              {!choosing && (
-                <SampleBar
-                  base={base}
-                  labelOf={labelOf}
-                  canRun={!!draft && toFinish === 0}
-                  {...(pipeline && effectiveMode === 'builder'
-                    ? { content: content ?? '', scripts }
-                    : {})}
-                />
+              {!choosing && !(effectiveMode === 'builder' && draft) && (
+                <TestPane>
+                  <SampleBar base={base} labelOf={labelOf} />
+                </TestPane>
               )}
-              {choosing && <SampleChoice onDone={() => navigate(base)} />}
+              {choosing && (
+                <TestPane>
+                  <SampleChoice onDone={() => navigate(base)} />
+                </TestPane>
+              )}
               <div
                 className={`flex min-w-0 flex-col gap-3 ${choosing ? 'hidden' : ''}`}
               >
@@ -649,6 +649,9 @@ export default function WorkflowEditorPage({
                     }}
                     onScripts={setScripts}
                     onLeave={() => navigate(base)}
+                    {...(pipeline
+                      ? { test: { canRun: toFinish === 0, labelOf } }
+                      : {})}
                   />
                 ) : (
                   <>

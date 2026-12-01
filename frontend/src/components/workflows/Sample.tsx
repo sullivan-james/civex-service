@@ -14,6 +14,7 @@ import type {
   StepExecution,
   TrialMany,
   TrialRecordChange,
+  TrialResult,
 } from '../../api/workflows'
 import { RecordSearchPicker } from '../records/RecordSearchPicker'
 import { useRecord } from '../../hooks/useRecords'
@@ -60,6 +61,9 @@ interface Value {
   steps: Record<string, StepRan>
   /** What the last whole run would change. */
   changes: { key: string; list: TrialRecordChange[] } | null
+  /** The last test's whole answer: of one step (`step`), or of every step
+   * (`step` null). */
+  last: { key: string; step: string | null; result: TrialResult } | null
   /** The step being run now (`all` when every step runs in one go), or null. */
   running: string | null
   /** The steps waiting for the one running, in order. */
@@ -95,6 +99,7 @@ const Ctx = createContext<Value>({
   onHost: false,
   steps: {},
   changes: null,
+  last: null,
   running: null,
   queued: [],
   since: null,
@@ -194,6 +199,7 @@ export function SampleProvider({
   const newest = useNewest(schema, needs)
   const [steps, setSteps] = useState<Record<string, StepRan>>({})
   const [changes, setChanges] = useState<Value['changes']>(null)
+  const [last, setLast] = useState<Value['last']>(null)
   const [running, setRunning] = useState<string | null>(null)
   const [queued, setQueued] = useState<string[]>([])
   const [since, setSince] = useState<number | null>(null)
@@ -234,6 +240,7 @@ export function SampleProvider({
       // Another record: nothing has run for it.
       setSteps({})
       setChanges(null)
+      setLast(null)
       setProblem(null)
       setToFix({})
       setAt(null)
@@ -289,6 +296,11 @@ export function SampleProvider({
             }))
             if (n === todo.length - 1 && !step)
               setChanges({ key, list: result.changes })
+            setLast({
+              key,
+              step: step ?? null,
+              result,
+            })
           }
           void qc.invalidateQueries({ queryKey: ['workflow-sources'] })
           void qc.invalidateQueries({ queryKey: ['workflow-input-columns'] })
@@ -309,10 +321,10 @@ export function SampleProvider({
         setToFix(fix)
         setProblem(
           n > 0
-            ? `Can’t run: ${n} step${n === 1 ? ' needs' : 's need'} fixing`
+            ? `Can’t test: ${n} step${n === 1 ? ' needs' : 's need'} fixing`
             : e instanceof Error
               ? e.message
-              : 'It could not run.',
+              : 'It could not be tested.',
         )
         return null
       } finally {
@@ -340,6 +352,7 @@ export function SampleProvider({
       onHost,
       steps,
       changes,
+      last,
       running,
       queued,
       since,
@@ -361,6 +374,7 @@ export function SampleProvider({
       onHost,
       steps,
       changes,
+      last,
       running,
       queued,
       since,
@@ -378,11 +392,11 @@ const empty = (v: unknown) =>
 
 const agoText = (at: number) => {
   const min = Math.round((Date.now() - at) / 60_000)
-  return min < 1 ? 'Ran just now' : `Ran ${min} min ago`
+  return min < 1 ? 'Tested just now' : `Tested ${min} min ago`
 }
 
-/** "Testing on *2021-02-18_0810* ▾ … Run all": which record every Run uses,
- * always by name, and the one button that runs every step on it. */
+/** "Test on: *2021-02-18_0810* ▾ … Test": which record every test uses,
+ * always by name, and the one button that tests every step on it. */
 export function SampleBar({
   base,
   content,
@@ -390,12 +404,15 @@ export function SampleBar({
   canRun = true,
   stepIds,
   labelOf = (f) => f,
+  onRun,
 }: {
-  /** The steps, in order: Run all runs them one after the other. */
+  /** What the Test button does instead of testing every step itself. */
+  onRun?: () => void
+  /** The steps, in order: Test runs them one after the other. */
   stepIds?: string[]
   /** The workflow's own path; "Choose…" opens `<base>/sample`. */
   base: string
-  /** Given on the pipeline: Run all runs every step as it is on screen. */
+  /** Given on the pipeline: Test tries every step as it is on screen. */
   content?: string
   scripts?: Record<string, string>
   canRun?: boolean
@@ -425,7 +442,7 @@ export function SampleBar({
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-fg-muted">Testing on</span>
+        <span className="text-fg-muted">Test on:</span>
         <Menu
           items={items}
           trigger={({ open, toggle }) => (
@@ -480,11 +497,13 @@ export function SampleBar({
               variant="primary"
               disabled={!s.id || !canRun || s.running !== null}
               onClick={() =>
-                void s.run(content, scripts ?? {}, undefined, stepIds)
+                onRun
+                  ? onRun()
+                  : void s.run(content, scripts ?? {}, undefined, stepIds)
               }
             >
               <Play size={14} aria-hidden />
-              {s.running !== null ? 'Running…' : 'Run all'}
+              {s.running !== null ? 'Testing…' : 'Test'}
             </Button>
           </span>
         )}
@@ -510,7 +529,7 @@ export function SampleChoice({ onDone }: { onDone: () => void }) {
   return (
     <div className="max-w-lg space-y-2">
       <p className="text-sm text-fg-muted">
-        Every Run uses this {s.kind}. A Run changes nothing.
+        Every test uses this {s.kind}. A test changes nothing.
       </p>
       <RecordSearchPicker
         schemaName={s.schema}

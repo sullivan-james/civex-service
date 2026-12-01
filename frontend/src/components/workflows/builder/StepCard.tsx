@@ -41,7 +41,6 @@ import { StepSays } from './StepSays'
 import { RunStepFields } from '../editor/RunStepFields'
 import { RunStepWiring } from '../editor/RunStepWiring'
 import { ComesFrom, HowOften } from '../editor/ComesFrom'
-import { RunThisStep } from '../editor/RunThisStep'
 import { findSource, useSources } from '../editor/SourceChooser'
 import { useSample } from '../Sample'
 import { gaveOf } from '../../../utils/stepGave'
@@ -146,7 +145,10 @@ interface Props {
   /** The step folders of the workflow (`step.yaml`), for `uses:` steps. */
   folders?: StepFolder[]
   /** The outputs of the steps before this one. */
-  /** The YAML on screen and the scripts being edited, for "Run this step". */
+  /** The line of the commands the last test failed on, and its setter. */
+  failedLine?: number | null
+  onFailedLine?: (line: number | null) => void
+  /** The YAML on screen and the scripts being edited. */
   content?: string
   scripts?: Record<string, string>
   onScripts?: (scripts: Record<string, string>) => void
@@ -274,14 +276,14 @@ export function StepCard(props: Props) {
     content = '',
     scripts = {},
     onScripts = () => {},
+    failedLine = null,
+    onFailedLine = () => {},
   } = props
   const usedFolder =
     step.uses !== undefined
       ? folders.find((f) => `./${f.path}` === step.uses)
       : undefined
   const plugin = plugins.find((p) => p.id === step.plugin)
-  // The line of the commands the last "Run this step" failed on.
-  const [failedLine, setFailedLine] = useState<number | null>(null)
   const insertRef = useRef<((text: string) => void) | null>(null)
   // What a commands step gets and gives, with each one's kind, for the code
   // it can start from: the kinds come from the sources and the last Run.
@@ -464,7 +466,7 @@ export function StepCard(props: Props) {
               onScripts={onScripts}
               onUseForAll={onUseForAll}
               onChange={(run) => {
-                if (run.command !== step.run?.command) setFailedLine(null)
+                if (run.command !== step.run?.command) onFailedLine(null)
                 onChange({
                   ...step,
                   run,
@@ -479,25 +481,6 @@ export function StepCard(props: Props) {
               fileFields={runCtx.fileFields}
               insertRef={insertRef}
               onChange={onChange}
-            />
-            <RunThisStep
-              step={step.id}
-              index={index}
-              content={content}
-              scripts={scripts}
-              plugins={plugins}
-              schema={ctx.schema}
-              onFailedLine={setFailedLine}
-              declared={step.run.outputs}
-              onDeclare={(names) =>
-                onChange({
-                  ...step,
-                  run: {
-                    ...step.run!,
-                    outputs: [...step.run!.outputs, ...names],
-                  },
-                })
-              }
             />
           </>
         ) : (

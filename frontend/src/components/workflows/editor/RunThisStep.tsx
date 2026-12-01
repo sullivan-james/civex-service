@@ -7,10 +7,8 @@ import { Disclosure } from '../../ui'
 import { useSources } from './SourceChooser'
 import { useHasFeature } from '../../../hooks/useFeatures'
 import { Outcome } from '../TrialPanel'
-import { useWorkflowFiles } from '../WorkflowFiles'
-import { failedPlace } from '../../../utils/editorLanguages'
 import type { StepInfo } from '../../../api/steps'
-import type { TrialMany, TrialResult } from '../../../api/workflows'
+import type { TrialResult } from '../../../api/workflows'
 
 /** The terminal (and xterm with it) is loaded when one is opened. */
 const XTerm = lazy(() =>
@@ -25,41 +23,41 @@ export function failedLine(
   return m ? Number(m[1]) : null
 }
 
-/** "Run this step": a Try narrowed to this step, asked only by the button
- * (it costs quota). Shows what the Try shows, and what the step gave. */
+/** "Test this step", in the Test pane: a test narrowed to the open step,
+ * asked only by the button (it costs quota). Shows what the test shows: what
+ * the step gave, what it printed, and a terminal in its sandbox. */
 export function RunThisStep({
   step,
   content,
   scripts,
   plugins,
-  declared,
-  onDeclare,
-  schema,
   index,
-  onFailedLine,
+  onTest,
 }: {
   step: string
   /** The step's place (from 0): earlier steps are what it may have to run. */
   index: number
-  /** The kind of record it runs on, for choosing a record. */
-  schema: string
-  /** The line of the commands that failed, or null. */
-  onFailedLine: (line: number | null) => void
   content: string
   scripts: Record<string, string>
   plugins: StepInfo[]
-  declared: string[]
-  /** Add names the step gave to its `outputs:`. */
-  onDeclare: (names: string[]) => void
+  /** Tests up to this step (the builder handles what the test gave). */
+  onTest: (step: string) => void
 }) {
-  const { files, setFailure } = useWorkflowFiles()
-  const { id: sample, run, running, since, problem, toFix, steps } = useSample()
+  const {
+    id: sample,
+    running,
+    since,
+    problem,
+    toFix,
+    steps,
+    last,
+  } = useSample()
   const ran = steps[step]
-  const stale = !!ran && ran.key !== runKey(content, scripts)
+  const key = runKey(content, scripts)
+  const stale = !!ran && ran.key !== key
   const printed = ((ran?.exec.outputs?.log as string[] | undefined) ?? []).join(
     '\n',
   )
-  const [answer, setAnswer] = useState<TrialMany | null>(null)
   const { data: groups } = useSources(content, scripts, index)
   // What has to run first for this step to have its inputs for this sample.
   const first = (groups ?? [])
@@ -69,63 +67,35 @@ export function RunThisStep({
     .map((g) => g.step as number)
   const label =
     first.length === 0
-      ? 'Run this step'
+      ? 'Test this step'
       : first.length === 1
-        ? `Run step ${first[0]}, then this one`
-        : `Run steps ${first[0]}–${first[first.length - 1]}, then this one`
+        ? `Test step ${first[0]}, then this one`
+        : `Test steps ${first[0]}–${first[first.length - 1]}, then this one`
   const [terminal, setTerminal] = useState(false)
   const hasFeature = useHasFeature()
-  const one = answer?.trials[0]
-  const result = one?.result ?? null
+  const result = last && last.step === step ? last.result : null
   return (
     <div className="space-y-2">
-      <Button
-        size="sm"
-        variant="primary"
-        disabled={running !== null || !sample}
-        onClick={() =>
-          void run(content, scripts, step).then((data) => {
-            setAnswer(data)
-            if (!data) return
-            const result = data.trials[0]?.result
-            // What the run left in $CIVEX_OUT is kept as results, by name.
-            const left = result?.steps.find((s) => s.step_id === step)?.outputs
-              ?.undeclared
-            const found = (
-              Array.isArray(left)
-                ? (left as { name: string; adoptable: boolean }[])
-                : []
-            )
-              .filter((u) => u.adoptable)
-              .map((u) => u.name)
-              .filter((k) => !declared.includes(k))
-            if (found.length) onDeclare(found)
-            onFailedLine(failedLine(result))
-            // A file the error names (a traceback, a compiler's
-            // `main.c:12`) is opened with its line marked.
-            const logs = (result?.steps ?? [])
-              .flatMap((s) => (s.outputs?.log as string[] | undefined) ?? [])
-              .join('\n')
-            setFailure(
-              result?.error
-                ? failedPlace(`${result.error.message}\n${logs}`, files)
-                : null,
-            )
-          })
-        }
-      >
-        {running !== null ? 'Running…' : label}
-      </Button>
-      {((hasFeature('terminal') && hasFeature('local_workflows')) ||
-        hasFeature('hosted_terminal')) && (
+      <div className="flex flex-wrap gap-2">
         <Button
           size="sm"
-          variant="ghost"
-          onClick={() => setTerminal((t) => !t)}
+          variant="primary"
+          disabled={running !== null || !sample}
+          onClick={() => onTest(step)}
         >
-          {terminal ? 'Close the terminal' : 'Open a terminal'}
+          {running !== null ? 'Testing…' : label}
         </Button>
-      )}
+        {((hasFeature('terminal') && hasFeature('local_workflows')) ||
+          hasFeature('hosted_terminal')) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setTerminal((t) => !t)}
+          >
+            {terminal ? 'Close the terminal' : 'Open a terminal'}
+          </Button>
+        )}
+      </div>
       {terminal && (
         <Suspense fallback={null}>
           <XTerm
@@ -147,10 +117,14 @@ export function RunThisStep({
       )}
       {running === step && since && (
         <p className="text-sm text-fg-muted" role="status">
-          Running…
+          Testing…
         </p>
       )}
-      {result && <Outcome result={result} plugins={plugins} />}
+      {result && (
+        <div className={last && last.key !== key ? 'opacity-60' : ''}>
+          <Outcome result={result} plugins={plugins} />
+        </div>
+      )}
       {ran && ran.exec.status === 'success' && (
         <div className={`space-y-2 ${stale ? 'opacity-60' : ''}`}>
           {stale && (

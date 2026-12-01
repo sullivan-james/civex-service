@@ -17,7 +17,7 @@ import type { StepInfo } from '../../../api/steps'
 import type { Schema } from '../../../api/schemas'
 import { emptyDraft, type WorkflowDraft } from '../../../utils/workflowModel'
 import { checkDraft } from '../../../utils/workflowChecks'
-import { WorkflowBuilder } from './WorkflowBuilder'
+import { WorkflowBuilder, type BuilderView } from './WorkflowBuilder'
 
 const plugin = (over: Partial<StepInfo>): StepInfo => ({
   id: 'x',
@@ -153,7 +153,17 @@ let latest: WorkflowDraft
 const keep = (d: WorkflowDraft) => {
   latest = d
 }
-function Harness({ initial, stem }: { initial: WorkflowDraft; stem?: string }) {
+function Harness({
+  initial,
+  stem,
+  view = 'all',
+  test,
+}: {
+  initial: WorkflowDraft
+  stem?: string
+  view?: BuilderView
+  test?: { canRun: boolean }
+}) {
   const [draft, setDraft] = useState(initial)
   return (
     <WorkflowBuilder
@@ -168,19 +178,25 @@ function Harness({ initial, stem }: { initial: WorkflowDraft; stem?: string }) {
       errors={new Map()}
       problems={checkDraft(draft, null)}
       showMissing={false}
-      view="all"
+      view={view}
       stem={stem}
+      content="name: w"
+      test={test}
     />
   )
 }
 
-function renderIt(initial: WorkflowDraft, stem?: string) {
+function renderIt(
+  initial: WorkflowDraft,
+  stem?: string,
+  more: { view?: BuilderView; test?: { canRun: boolean } } = {},
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
       <ThemeProvider>
         <MemoryRouter>
-          <Harness initial={initial} stem={stem} />
+          <Harness initial={initial} stem={stem} {...more} />
         </MemoryRouter>
       </ThemeProvider>
     </QueryClientProvider>,
@@ -467,6 +483,42 @@ describe('the editor: Starts when, Runs for, steps', () => {
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
     // (server answers are placed by key: see workflowChecks.test)
     expect(screen.getByText(/· when you start it/)).toBeInTheDocument()
+  })
+
+  it('builds on the left and tests on the right, saying a test saves nothing', async () => {
+    const user = userEvent.setup()
+    const first = renderIt({
+      ...emptyDraft(),
+      name: 'Stats',
+      schema: 'recording',
+    })
+    await add(user, 'Run commands')
+    first.unmount()
+    renderIt(latest, undefined, { view: { step: 0 }, test: { canRun: true } })
+    const build = screen.getByRole('region', { name: 'Build' })
+    const test = screen.getByRole('region', { name: 'Test' })
+    // The open step's editor is in its card, in Build.
+    expect(
+      within(build).getByRole('link', { name: 'Close' }),
+    ).toBeInTheDocument()
+    expect(
+      within(test).getByText('Test run · nothing is saved'),
+    ).toBeInTheDocument()
+    expect(
+      within(test).getByText(
+        /shows what it would do\. Your project is not changed/,
+      ),
+    ).toBeInTheDocument()
+    // The open step is tested from the Test side; nothing runs for real here.
+    expect(
+      within(test).getByRole('button', {
+        name: /Test this step|then this one/,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(build).queryByRole('button', { name: /Test this step/ }),
+    ).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Run/ })).toBeNull()
   })
 
   it('has no on/off switch: that lives in Settings', () => {
