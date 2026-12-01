@@ -8,6 +8,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **What a workflow changes, in plain words.** A code step shows "Changes"
+  among what it gives, and Apply says which steps it saves changes from. The
+  Test pane and a run's page say what is changed ("Creates 14 Selection
+  records · Updates Status on 1 Recording · Attaches 2 files · Deletes 1
+  Recording"), and View opens a table per kind of record with old → new.
 - **Fields are chosen, not typed.** A step setting that names a field of
   the record (the Files step's "File field", Set fields' "Fields to set")
   lists the fields of the kind the workflow runs on, by label; until that

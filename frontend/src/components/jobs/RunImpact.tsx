@@ -1,28 +1,43 @@
 import { useState } from 'react'
-import { Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunChanges } from '../../api/workflows'
 import { Button, Checkbox, Spinner } from '../ui'
+import { ChangesSummary, type KindChanges } from '../workflows/ChangesSummary'
 
 const plural = (n: number, word: string) =>
   `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
-const show = (v: unknown) =>
-  v === null || v === undefined || v === ''
-    ? '—'
-    : typeof v === 'object'
-      ? JSON.stringify(v)
-      : String(v)
-
-/** "3 added, 12 changed in sample": one line per kind of record. */
-function kindLine(k: RunChanges['kinds'][number]): string {
-  const parts = [
-    k.added && `${k.added.toLocaleString()} added`,
-    k.changed && `${k.changed.toLocaleString()} changed`,
-    k.deleted && `${k.deleted.toLocaleString()} deleted`,
-    k.restored && `${k.restored.toLocaleString()} restored`,
-  ].filter(Boolean)
-  return `${parts.join(', ')}${k.kind ? ` in ${k.kind}` : ''}`
+/** A run's changes as the editor says them: per kind, with a table's rows. */
+export function runKinds(data: RunChanges): KindChanges[] {
+  const verb: Record<string, string> = {
+    added: 'create',
+    created: 'create',
+    changed: 'update',
+    updated: 'update',
+    deleted: 'delete',
+    restored: 'restore',
+  }
+  return data.kinds.map((k) => ({
+    kind: k.kind,
+    created: k.added,
+    updated: k.changed,
+    deleted: k.deleted,
+    restored: k.restored,
+    files: 0,
+    fields: data.fields
+      .filter((f) => (f.kind ?? k.kind) === k.kind)
+      .map((f) => f.label),
+    rows: data.records
+      .filter((r) => r.kind === k.kind)
+      .map((r) => ({
+        record: r.record_id,
+        name: r.name,
+        op: verb[r.action] ?? r.action,
+        values: Object.fromEntries(
+          r.fields.map((f) => [f.label, { old: f.before, new: f.after }]),
+        ),
+      })),
+  }))
 }
 
 /** Undo the whole run, said before it is done: asks what it would undo first,
@@ -128,62 +143,12 @@ export default function RunImpact({
         <p className="text-sm text-fg-muted">Nothing.</p>
       ) : (
         <div className="flex flex-col gap-3 text-sm">
-          <ul>
-            {data.kinds.map((k) => (
-              <li key={k.kind ?? ''}>{kindLine(k)}</li>
-            ))}
-          </ul>
-          {data.fields.length > 0 && (
-            <p className="text-fg-muted">
-              Fields:{' '}
-              {data.fields
-                .slice(0, 12)
-                .map(
-                  (f) =>
-                    `${f.label}${data.fields_partial ? '' : ` (${f.count.toLocaleString()})`}`,
-                )
-                .join(', ')}
-              {data.fields.length > 12 && ', …'}
-            </p>
-          )}
-          <ul
-            aria-label="Records it changed"
-            className="divide-y divide-border-muted rounded-md border border-border"
-          >
-            {data.records.map((r) => (
-              <li key={`${r.record_id}-${r.action}`} className="px-3 py-2">
-                <div className="flex items-baseline gap-2">
-                  <Link
-                    to={`/records/${r.record_id}`}
-                    className="text-accent hover:underline"
-                  >
-                    {r.name || r.record_id.slice(0, 8)}
-                  </Link>
-                  <span className="text-xs text-fg-muted">
-                    {r.action}
-                    {r.kind ? ` · ${r.kind}` : ''}
-                  </span>
-                </div>
-                {r.fields.length > 0 && (
-                  <ul className="mt-1 text-xs text-fg-muted">
-                    {r.fields.map((f) => (
-                      <li key={f.field} className="truncate">
-                        {f.label}: {show(f.before)} → {show(f.after)}
-                      </li>
-                    ))}
-                    {r.more_fields > 0 && (
-                      <li>and {plural(r.more_fields, 'more field')}</li>
-                    )}
-                  </ul>
-                )}
-              </li>
-            ))}
-          </ul>
-          {data.more_records > 0 && (
-            <p className="text-xs text-fg-muted">
-              and {plural(data.more_records, 'more change')}
-            </p>
-          )}
+          <ChangesSummary
+            kinds={runKinds(data)}
+            past
+            linkRecords
+            more={data.more_records}
+          />
           {canUndo && <Undo runId={runId} />}
         </div>
       )}

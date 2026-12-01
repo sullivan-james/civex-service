@@ -84,9 +84,12 @@ export function StepFlow({
   preview,
   saves,
   updates,
+  takes,
 }: {
-  /** "Updates 3 Selections", from the last Try: a step that writes to records says so. */
+  /** A code step's changes to records, given to Apply ("Changes"): shown, never picked. */
   updates?: string
+  /** What an Apply step takes, in words ("Saves changes from: a, b"). */
+  takes?: string
   /** The last Try's short preview of `step.output` ("18 rows"), if any. */
   preview?: (ref: string) => string | null
   /** A built-in step that saves records says so in one chip ("Saves Selections"). */
@@ -152,6 +155,12 @@ export function StepFlow({
             )
           }}
         />
+      )}
+      {takes && (
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <span className="w-16 shrink-0">Gets</span>
+          <span>{takes}</span>
+        </div>
       )}
       {updates && !saves && (
         <div className="flex min-w-0 flex-wrap items-center gap-1">

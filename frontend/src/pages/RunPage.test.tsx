@@ -105,8 +105,16 @@ describe('RunPage', () => {
     expect(screen.getByText('2.5 runner minutes (small)')).toBeInTheDocument()
     expect(screen.getByText(/119 records · 2 failed/)).toBeInTheDocument()
     const impact = await screen.findByLabelText('What it changed')
-    expect(within(impact).getByText('2 changed in doc')).toBeInTheDocument()
-    expect(within(impact).getByText('Title: old → new')).toBeInTheDocument()
+    expect(
+      within(impact).getByText('Updated Title on 2 docs'),
+    ).toBeInTheDocument()
+    await userEvent.click(within(impact).getByRole('button', { name: 'View' }))
+    const table = within(impact).getByRole('table', { name: 'Changes to doc' })
+    expect(within(table).getByText('old → new')).toBeInTheDocument()
+    expect(within(table).getByRole('link', { name: 'First' })).toHaveAttribute(
+      'href',
+      '/records/rec-1',
+    )
     expect(within(impact).getByText('and 1 more change')).toBeInTheDocument()
   })
 

@@ -987,6 +987,26 @@ export interface SourceEntry {
   reason: string | null
 }
 
+/** What a step or run does to one kind of record. */
+export interface KindChanges {
+  kind: string | null
+  created: number
+  updated: number
+  deleted: number
+  restored?: number
+  files: number
+  /** The fields it sets, as shown. */
+  fields: string[]
+  rows: ChangeRow[]
+}
+
+export interface ChangeRow {
+  record: string | null
+  name: string | null
+  op: 'create' | 'update' | 'delete' | 'restore' | string
+  values: Record<string, { old: unknown; new: unknown }>
+}
+
 /** What a step did to records in the last Try (`updates` of its result). */
 export interface RecordWrites {
   records: number
@@ -994,6 +1014,8 @@ export interface RecordWrites {
   created: number
   deleted: number
   files: number
+  /** The same per kind of record, with rows for a table. */
+  kinds?: KindChanges[]
   preview: {
     record: string
     name: string | null

@@ -1,3 +1,4 @@
+import { ChangesSummary } from '../ChangesSummary'
 import { useState } from 'react'
 import { ArrowDown } from '../../ui/icons'
 import type { RecordWrites } from '../../../api/workflows'
@@ -108,7 +109,9 @@ export function StepGave({
   const saved = ok && saves ? savedLine(ran.exec, saves) : null
   // A saving step's counts are said in its own words, not as values.
   const shown = saved ? gave.filter((g) => g.kind !== 'value') : gave
-  const did = ok && !saved && writes ? writesLine(writes, kind) : null
+  const byKind = ok && !saved && writes?.kinds?.length ? writes.kinds : null
+  const did =
+    ok && !saved && writes && !byKind ? writesLine(writes, kind) : null
   const left = ok
     ? (
         (ran.exec.outputs?.undeclared as
@@ -117,7 +120,7 @@ export function StepGave({
         .filter((u) => u && typeof u.name === 'string')
         .map((u) => u.name)
     : []
-  if (!saved && !did && shown.length === 0 && left.length === 0)
+  if (!saved && !did && !byKind && shown.length === 0 && left.length === 0)
     return <div className="flex justify-center py-0.5">{arrow}</div>
   const opened = shown.find((g) => g.name === open)
   return (
@@ -132,6 +135,7 @@ export function StepGave({
         </span>
         {saved && <span>{saved}</span>}
         {did && <span>{did}</span>}
+        {byKind && <ChangesSummary kinds={byKind} />}
         {shown.map((g) => (
           // eslint-disable-next-line no-restricted-syntax -- a chip that opens its preview in the strip
           <button

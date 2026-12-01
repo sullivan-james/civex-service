@@ -293,6 +293,19 @@ export const APPLY_STEP = 'civex.apply@1'
 /** A step whose code runs (commands, a file, a step folder). */
 export const isCode = (s: DraftStep) => !!s.run || s.uses !== undefined
 
+/** What an Apply step at `index` takes: "Saves changes from: a, b" (the code
+ * steps since the Apply before it), or that there are none yet. */
+export function savesChangesFrom(steps: DraftStep[], index: number): string {
+  const from: string[] = []
+  for (let i = index - 1; i >= 0; i--) {
+    if (steps[i].plugin === APPLY_STEP) break
+    if (isCode(steps[i])) from.unshift(steps[i].id)
+  }
+  return from.length
+    ? `Saves changes from: ${from.join(', ')}`
+    : 'No code step above to save changes from.'
+}
+
 /** A code step handed records read from the project (`children:`). */
 const readsProject = (s: DraftStep, children: boolean) =>
   !!s.run && (!!s.run.ownChildren || children)

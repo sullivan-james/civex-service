@@ -31,7 +31,9 @@ import {
   type DraftInput,
   type DraftChild,
   type DraftStep,
+  APPLY_STEP,
   applyHint,
+  savesChangesFrom,
 } from '../../../utils/workflowModel'
 import type { StepFolder } from '../../../api/workflows'
 import { SettingControl, type SettingContext } from './SettingControl'
@@ -443,10 +445,12 @@ export function StepCard(props: Props) {
                 )
           }
           given={
-            plugin?.inputs?.some((i) => i.name === 'provided') &&
-            (step.config.source ?? 'run') === 'run'
-              ? 'The files chosen each time the workflow is run.'
-              : undefined
+            step.plugin === APPLY_STEP
+              ? savesChangesFrom(steps, index)
+              : plugin?.inputs?.some((i) => i.name === 'provided') &&
+                  (step.config.source ?? 'run') === 'run'
+                ? 'The files chosen each time the workflow is run.'
+                : undefined
           }
           onChange={onChange}
         />

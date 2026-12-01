@@ -3,6 +3,7 @@ import {
   APPLY_STEP,
   applyHint,
   readDraft,
+  savesChangesFrom,
   withImplicitApply,
   writeDraft,
   type DraftStep,
@@ -93,5 +94,32 @@ describe('applyHint', () => {
     const applied = withImplicitApply(steps)
     expect(applyHint(applied, 2)).toBeNull()
     expect(applyHint([code('a'), code('b')], 1)).toBeNull()
+  })
+})
+
+describe('savesChangesFrom', () => {
+  const step = (id: string, extra: Partial<DraftStep> = {}): DraftStep => ({
+    id,
+    plugin: '',
+    config: {},
+    inputs: {},
+    condition: '',
+    ...extra,
+  })
+  const codeStep = { run: { command: 'x', image: '' } } as Partial<DraftStep>
+  it('names the code steps since the Apply before', () => {
+    const steps = [
+      step('a', codeStep),
+      step('apply', { plugin: APPLY_STEP }),
+      step('b', codeStep),
+      step('tidy', { plugin: 'civex.other@1' }),
+      step('c', codeStep),
+      step('apply_2', { plugin: APPLY_STEP }),
+    ]
+    expect(savesChangesFrom(steps, 5)).toBe('Saves changes from: b, c')
+    expect(savesChangesFrom(steps, 1)).toBe('Saves changes from: a')
+    expect(savesChangesFrom([step('x', { plugin: APPLY_STEP })], 0)).toBe(
+      'No code step above to save changes from.',
+    )
   })
 })
