@@ -1,3 +1,7 @@
+---
+audience: desktop
+---
+
 # Settings
 
 Click **Settings** at the bottom of the menu on the left. Each section is listed
@@ -8,8 +12,8 @@ down the side.
 ## Appearance
 
 Light, dark or the same as your computer; text size (80% to 125%); and how dates
-are written (**Date format**). These are yours alone: other people on the
-project keep their own.
+are written (**Date format**). These are kept on this computer, for you
+alone.
 
 ## Retention
 
@@ -31,7 +35,8 @@ there. civex says what would go before it removes anything.
 ## Map
 
 **Map tile URL** and **Credit shown on the map**, for the map on records with a
-location. Leave them empty for the default map.
+location. Left empty, the map
+draws built-in coastlines and a grid, which works offline.
 
 ## Logs
 
@@ -39,7 +44,6 @@ What civex has written to its log, filtered by level (**Errors**, **Warnings and
 errors**, **Info and above**) or searched. Useful when something went wrong and
 someone asks what it said.
 
-<!-- desktop -->
 ## Storage
 
 The drives this project's files are kept on, how full each is, and which
@@ -68,9 +72,3 @@ pre-releases** to be offered test versions too.
 
 Tick **Show Advanced section in navigation** to add **Health** and **Terminal**
 to the menu on the left.
-<!-- /desktop -->
-<!-- host -->
-!!! note
-    The server keeps some of a project's settings, such as retention, on its own
-    settings page for the project.
-<!-- /host -->

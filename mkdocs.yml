@@ -113,6 +113,7 @@ nav:
   - Automating:
       - Runs & automation: guides/automation.md
       - Workflows: guides/workflows.md
+      - Examples: guides/automation-examples.md
       - Steps: guides/steps.md
       - Step types:
           - Files: reference/plugins/files.md

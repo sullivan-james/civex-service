@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import logging
 import os
+import posixpath
 import re
 from pathlib import Path
 
 AUDIENCE = os.environ.get("CIVEX_DOCS_AUDIENCE", "desktop").strip() or "desktop"
+_LINK = re.compile(r"(?<!!)\[([^\]]+)\]\(([^)\s#]+\.md)(#[^)\s]*)?\)")
 _FRONT = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 _desktop_only: set[str] = set()
 log = logging.getLogger("mkdocs.hooks.audience")
@@ -59,9 +61,6 @@ def on_config(config):
         if not rel.startswith("_") and _page_audience(md) == "desktop":
             _desktop_only.add(rel)
     config["nav"] = _prune(config["nav"])
-    # Shared pages may link to a left-out page; the link stays as text
-    # rather than failing the strict build.
-    config["validation"]["links"]["not_found"] = logging.INFO
     log.info("audience=%s: leaving out %d desktop pages", AUDIENCE, len(_desktop_only))
     return config
 
@@ -79,5 +78,14 @@ def on_page_markdown(markdown, page, config, files):
     markdown = re.sub(
         rf"[ \t]*<!-- {drop} -->.*?<!-- /{drop} -->[ \t]*\n?", "", markdown, flags=re.S
     )
+    if _desktop_only:
+        # A shared page's link to a left-out page becomes its plain text.
+        here = posixpath.dirname(page.file.src_uri)
+
+        def unlink(m: re.Match[str]) -> str:
+            target = posixpath.normpath(posixpath.join(here, m.group(2)))
+            return m.group(1) if target in _desktop_only else m.group(0)
+
+        markdown = _LINK.sub(unlink, markdown)
     keep = "desktop" if drop == "host" else "host"
     return re.sub(rf"^[ \t]*<!-- /?{keep} -->[ \t]*\n", "", markdown, flags=re.M)

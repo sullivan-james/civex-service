@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import json
 import os
 import shutil
@@ -637,6 +638,108 @@ def guide_settings(page: Page, base: str) -> None:
         shot(section)
 
 
+LOANS = Path(__file__).parent / "loans"
+
+
+def guide_automate(page: Page, base: str) -> None:
+    """The library's loan workflows: saved, run, and their run pages."""
+    shot = Shots(page, "automate")
+    api = Api(base)
+    ids = seed_library(api)
+    for name, label, kind in [
+        ("isbn", "ISBN", "string"),
+        ("publisher", "Publisher", "string"),
+        ("year", "Year", "string"),
+        ("thumbnail", "Thumbnail", "file"),
+    ]:
+        api.call("POST", "/schemas/book/fields", {"name": name, "label": label, "type": kind})
+    api.call(
+        "POST",
+        "/schemas",
+        {
+            "name": "loan",
+            "label": "Loan",
+            "fields": [
+                {
+                    "name": "book",
+                    "label": "Book",
+                    "type": "reference",
+                    "required": True,
+                    "restrictions": {"schema": "book"},
+                },
+                {"name": "borrower", "label": "Borrower", "type": "string"},
+                {"name": "due", "label": "Due", "type": "date"},
+                {"name": "returned", "label": "Returned", "type": "date"},
+            ],
+        },
+    )
+    weekly = LOANS / "overdue-report-weekly.yaml"
+    for wf in sorted(LOANS.glob("*.yaml")):
+        if wf != weekly:
+            api.call("PUT", f"/workflows/{wf.stem}", {"content": wf.read_text()})
+
+    today = datetime.date.today()
+    loans = []
+    for title, borrower, due, returned in [
+        ("The Left Hand of Darkness", "Ana Ruiz", today - datetime.timedelta(days=12), None),
+        ("Things Fall Apart", "Tom Becker", today + datetime.timedelta(days=9), None),
+        ("Never Let Me Go", "Mei Lin", None, today - datetime.timedelta(days=2)),
+    ]:
+        data = {"book": ids[title], "borrower": borrower}
+        if due:
+            data["due"] = due.isoformat()
+        if returned:
+            data["returned"] = returned.isoformat()
+        rec = api.call("POST", "/collections/books/records", {"schema_name": "loan", "data": data})
+        loans.append(rec["id"])
+    api.call("POST", "/workflows/overdue-report/run-many", {"record_ids": loans})
+    book = ids["Things Fall Apart"]
+    data = api.call("GET", f"/records/{book}")["data"]
+    cover = api.upload("things-fall-apart.png", png(300, 450, (150, 90, 40)))
+    api.call("PATCH", f"/records/{book}", {"data": {**data, "isbn": "9780385474542", "cover": cover}})
+
+    page.goto(base + "/runs")
+    page.get_by_text("overdue-report").first.wait_for()
+    page.get_by_text("Workflows are running").wait_for(state="hidden", timeout=180000)
+    page.reload()
+    page.get_by_text("overdue-report").first.wait_for()
+    shot("runs")
+    runs = page.locator("main a[href^='/runs/']")
+
+    page.goto(base + "/runs?q=overdue-report")
+    runs.first.click()
+    page.get_by_text("Steps").first.wait_for()
+    page.wait_for_timeout(1000)
+    shot("report-run")
+
+    page.goto(base + "/runs")
+    page.locator("tr", has_text="Overdue since").locator("a[href^='/runs/']").first.click()
+    page.get_by_text("Steps").first.wait_for()
+    page.wait_for_timeout(1000)
+    shot("check-run")
+
+    page.goto(base + "/workflows")
+    page.get_by_text("overdue-report").first.wait_for()
+    shot("workflows")
+
+    page.goto(base + "/workflows/check-loan")
+    page.wait_for_timeout(2000)
+    shot("editor")
+
+    # Try it on a loan: the Test pane shows what a run would do, nothing saved.
+    page.get_by_role("button", name="Sample record").click()
+    page.get_by_role("menuitem", name="Choose…").click()
+    page.get_by_placeholder("Search Loan records").fill("Mei")
+    page.locator("main").get_by_text("Mei Lin").first.click()
+    page.get_by_role("button", name="Test", exact=True).wait_for()
+    page.get_by_role("button", name="Test", exact=True).click()
+    page.get_by_text("Returned, but it has no due date").last.wait_for(timeout=60000)
+    page.wait_for_timeout(1000)
+    shot("test")
+    # Saved last, only to show it is a valid workflow; a device leaves it alone.
+    api.call("PUT", f"/workflows/{weekly.stem}", {"content": weekly.read_text()})
+
+
 GUIDES: dict[str, Callable[[Page, str], None]] = {
     "first-project": guide_first_project,
     "find-and-edit": guide_find_and_edit,
@@ -645,6 +748,7 @@ GUIDES: dict[str, Callable[[Page, str], None]] = {
     "import": guide_import,
     "undo": guide_undo,
     "settings": guide_settings,
+    "automate": guide_automate,
 }
 
 

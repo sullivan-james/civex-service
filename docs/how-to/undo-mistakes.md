@@ -6,6 +6,9 @@ Every change is recorded, and deletes are reversible until you choose to purge.
 ## Put back an edit
 
 1. Open the record and go to its **History** tab.
+
+    ![A book's History: Status changed from On loan to Lost](../assets/screens/undo/01-history.png)
+
 2. Click the change, then **Revert…**.
 3. civex shows each field as it is and as it would become. Click **Revert**.
 
