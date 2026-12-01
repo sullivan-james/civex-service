@@ -179,3 +179,21 @@ def test_a_made_up_record_is_made_tried_and_not_kept(ctx) -> None:
 
     with pytest.raises(NotFoundError):
         ctx.record_svc.get(made["id"])
+
+
+def test_the_host_is_told_each_step_as_it_starts_and_ends(ctx) -> None:
+    a, _, _ = _setup(ctx)
+    told: list[tuple[str, list[tuple[str, str]]]] = []
+    host.try_for_host(
+        _project(ctx, Runner()),
+        _WF,
+        [str(a.id)],
+        on_step=lambda rid, steps: told.append(
+            (rid, [(s["id"], s["state"]) for s in steps])
+        ),
+    )
+    assert {rid for rid, _ in told} == {str(a.id)}
+    states = [steps for _, steps in told]
+    assert states[0] == [("save", "waiting"), ("go", "waiting")]
+    assert ("save", "running") in states[1]
+    assert states[-1] == [("save", "done"), ("go", "done")]

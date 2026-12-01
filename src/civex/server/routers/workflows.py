@@ -47,6 +47,8 @@ from civex.server.models import (
     RunManyRequest,
     HostedRunResponse,
     HostedTrialResponse,
+    LiveStepResponse,
+    TrialLiveResponse,
     RunManyResponse,
     SkippedJob,
     WorkflowDetailResponse,
@@ -87,6 +89,7 @@ from civex.workflows.definition import (
     run_inputs,
     trigger_summaries,
 )
+from civex.workflows import live as live_mod
 from civex.workflows.selection import count_matching, matching_record_ids, regroup
 from civex.workflows.trial import (
     MAX_LOG_CHARS,
@@ -929,6 +932,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                 "only_step": str(form.get("only_step") or "") or None,
                 "made_up": json.loads(str(form.get("made_up") or "null")),
                 "values": json.loads(str(form.get("values") or "{}")),
+                "watch": str(form.get("watch") or "") or None,
             }
         else:
             raw = await request.json()
@@ -955,6 +959,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
         ids = body.record_ids
     trials: list[TrialOnRecord] = []
     made_up: str | None = None
+    watched = live_mod.WATCHES.open(_watch_key(ctx), body.watch) if body.watch else None
     try:
         if body.made_up is not None:
             made_up = await _make_up(ctx, form, body.made_up)
@@ -988,6 +993,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                     None,
                     body.only_step,
                     wrote=made_up is not None,
+                    live=watched,
                 )
             except (ValidationError, NotFoundError) as e:
                 trials.append(
@@ -1009,7 +1015,35 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
             )
     finally:
         ctx.rollback()
+        if body.watch:
+            live_mod.WATCHES.close(_watch_key(ctx), body.watch)
     return WorkflowTrialManyResponse(trials=trials, sampled=sampled)
+
+
+def _watch_key(ctx: AppContext) -> str:
+    return str(ctx.config.project_root)
+
+
+def _live_steps(steps: list[dict[str, Any]]) -> list[LiveStepResponse]:
+    return [LiveStepResponse.model_validate(s) for s in live_mod.answer(steps)]
+
+
+@router.get(
+    "/try-many/{watch}/steps",
+    response_model=TrialLiveResponse,
+    dependencies=[
+        Depends(_tries_here),
+        reads_whole_project(),
+        edits_workflows(),
+    ],
+)
+def watch_try(watch: str, ctx: AppContext = Depends(get_read_ctx)):
+    """The steps of a test started with `watch` (`POST /workflows/try-many`)
+    as they go: each one's state, how long it has taken and, while it runs,
+    the last lines it printed. Empty once the test has ended, or when this
+    process isn't the one running it."""
+    found = live_mod.WATCHES.get(_watch_key(ctx), watch[:64])
+    return TrialLiveResponse(steps=_live_steps(found.snapshot()) if found else [])
 
 
 def _trying(ctx: AppContext) -> TriesWorkflows:
@@ -1051,12 +1085,22 @@ def _trial_answer(
     trial: HostTrial, workflow: str, shown: list[TrialOnRecord] | None = None
 ) -> HostedTrialResponse:
     rows = [_host_row(r) for r in trial.records]
+    going = trial.run.status in ("pending", "running")
+    said = trial.live if going and isinstance(trial.live, dict) else None
     return HostedTrialResponse(
         id=trial.run.id,
         workflow=workflow,
         status=trial.run.status,
         error=trial.run.error,
         trials=[*(shown or []), *rows],
+        live=(
+            TrialLiveResponse(
+                record_id=str(said.get("record_id") or "")[:64] or None,
+                steps=_live_steps(list(said.get("steps") or [])),
+            )
+            if said is not None
+            else None
+        ),
     )
 
 

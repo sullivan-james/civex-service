@@ -97,7 +97,7 @@ class TrialHost:
             if self.asked
             else []
         )
-        return HostTrial(self._run(), records)
+        return HostTrial(self._run(), records, live=getattr(self, "live", None))
 
     def cancel_trial(self, trial_id: str) -> None:
         self.cancelled.append(trial_id)
@@ -444,3 +444,31 @@ def test_a_made_up_record_is_the_testers_so_their_own_rights_are_asked(
     assert r.status_code == 403
     r = writer.post("/api/workflows/trials", json={"content": WF, "made_up": made()})
     assert r.status_code == 202, r.text
+
+
+def test_while_it_runs_the_host_says_how_far_each_step_has_got(setup) -> None:
+    c, hook, ids, _ = setup
+    c.post("/api/workflows/trials", json={"content": WF, "record_ids": [ids[0]]})
+    hook.live = {
+        "record_id": ids[0],
+        "steps": [
+            {"id": "read", "state": "done", "seconds": 0.2, "log": []},
+            {
+                "id": "code",
+                "state": "running",
+                "started": 1.0,
+                "log": [f"line {n}" for n in range(100)],
+            },
+            {"id": "save", "state": "nonsense"},
+        ],
+    }
+    got = c.get("/api/workflows/trials/t1").json()["live"]
+    assert got["record_id"] == ids[0]
+    assert [(s["id"], s["state"]) for s in got["steps"]] == [
+        ("read", "done"),
+        ("code", "running"),
+        ("save", "waiting"),
+    ]
+    assert len(got["steps"][1]["log"]) == 40 and got["steps"][1]["seconds"] > 0
+    hook.status = "completed"
+    assert c.get("/api/workflows/trials/t1").json()["live"] is None

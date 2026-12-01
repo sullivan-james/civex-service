@@ -30,6 +30,7 @@ from civex.workflows.definition import StepDef, WorkflowDef, effective_run, size
 from civex.workflows import jobs as jobs_mod
 from civex.workflows.artifacts import ARTIFACTS_FOLDER
 from civex.workflows.progress import RUNS
+from civex.workflows import live
 
 log = logging.getLogger(__name__)
 
@@ -307,6 +308,22 @@ def run(
         if made is not None:
             shutil.rmtree(made, ignore_errors=True)
             ctx.run_dir = None
+
+
+def _kept(step_executions: list[dict[str, Any]], execution: StepExecution) -> None:
+    """Record how a step ended, and tell a test being watched."""
+    step_executions.append(execution.to_dict())
+    live.say(
+        execution.step_id,
+        {"success": "done"}.get(execution.status, execution.status),
+        execution.duration_seconds,
+    )
+
+
+def _started(job_id: str | None, wf: WorkflowDef, step: StepDef) -> None:
+    if job_id is not None:
+        RUNS.step_started(job_id, wf.name, step.id, step.plugin)
+    live.say(step.id, "running")
 
 
 def _keep_artifacts(ctx: WorkflowContext) -> None:
@@ -716,7 +733,8 @@ def _run_segment(
         if step.if_ is not None and not evaluate_condition(step.if_, step_outputs):
             log.info("  [%s] skipped: its condition was not met", step.id)
             step_outputs[step.id] = SKIPPED_OUTPUTS
-            step_executions.append(
+            _kept(
+                step_executions,
                 StepExecution(
                     step_id=step.id,
                     plugin=step.plugin,
@@ -725,7 +743,7 @@ def _run_segment(
                     outputs=None,
                     duration_seconds=0.0,
                     depends_on=sorted(dependency_graph[step.id]),
-                ).to_dict()
+                ),
             )
         else:
             live.append(step)
@@ -733,8 +751,7 @@ def _run_segment(
         return
     lead = live[0]
     t0 = time.perf_counter()
-    if job_id is not None:
-        RUNS.step_started(job_id, wf.name, lead.id, lead.plugin)
+    _started(job_id, wf, lead)
     budget = wf.needs.resources.timeout
     left = None
     if budget is not None:
@@ -794,7 +811,8 @@ def _run_segment(
         e.envelope = ErrorEnvelope.from_exception(e, step=lead.id)  # type: ignore[attr-defined]
         _log_printed(lead.id, getattr(e, "log", None))
         log.error("  [%s] ✗ %s: %s", lead.id, type(e).__name__, e)
-        step_executions.append(
+        _kept(
+            step_executions,
             StepExecution(
                 step_id=lead.id,
                 plugin=lead.plugin,
@@ -804,7 +822,7 @@ def _run_segment(
                 duration_seconds=time.perf_counter() - t0,
                 error=str(e),
                 depends_on=sorted(dependency_graph[lead.id]),
-            ).to_dict()
+            ),
         )
         e.step_executions = step_executions  # type: ignore[attr-defined]
         raise
@@ -818,8 +836,8 @@ def _run_segment(
         r = answered.get(step.id)
         if r is None and adapter.result is not None:
             break  # a step before it failed: this one did not run
-        if job_id is not None and step is not lead:
-            RUNS.step_started(job_id, wf.name, step.id, step.plugin)
+        if step is not lead:
+            _started(job_id, wf, step)
         lines = [str(x) for x in (r or {}).get("log") or []]
         took = float((r or {}).get("seconds") or 0.0)
         failed = r is not None and r.get("status") != "success"
@@ -844,7 +862,8 @@ def _run_segment(
                 outputs["environment"] = env
             outputs["exit_code"] = (r or {}).get("exit_code")
             step_outputs[step.id] = outputs
-            step_executions.append(
+            _kept(
+                step_executions,
                 StepExecution(
                     step_id=step.id,
                     plugin=step.plugin,
@@ -869,7 +888,7 @@ def _run_segment(
                     duration_seconds=took,
                     error=err,
                     depends_on=sorted(dependency_graph[step.id]),
-                ).to_dict()
+                ),
             )
             if tolerated:
                 continue
@@ -882,7 +901,8 @@ def _run_segment(
         if undelivered:
             exc = StepExecutionError(undelivered, kind="output_missing")
             exc.envelope = ErrorEnvelope.from_exception(exc, step=step.id)  # type: ignore[attr-defined]
-            step_executions.append(
+            _kept(
+                step_executions,
                 StepExecution(
                     step_id=step.id,
                     plugin=step.plugin,
@@ -892,7 +912,7 @@ def _run_segment(
                     duration_seconds=took,
                     error=undelivered,
                     depends_on=sorted(dependency_graph[step.id]),
-                ).to_dict()
+                ),
             )
             exc.step_executions = step_executions  # type: ignore[attr-defined]
             raise exc
@@ -918,7 +938,8 @@ def _run_segment(
         }
         step_outputs[step.id] = outputs
         log.info("  [%s] ✓ %.3fs", step.id, took)
-        step_executions.append(
+        _kept(
+            step_executions,
             StepExecution(
                 step_id=step.id,
                 plugin=step.plugin,
@@ -927,7 +948,7 @@ def _run_segment(
                 outputs=_json_safe(outputs),
                 duration_seconds=took,
                 depends_on=sorted(dependency_graph[step.id]),
-            ).to_dict()
+            ),
         )
 
 
@@ -949,6 +970,9 @@ def _run(
     if only_step is not None:
         order = _needed_for(only_step, order, dependency_graph, initial_outputs or {})
     log.debug("Execution order: %s", [s.id for s in order])
+    watched = live.current()
+    if watched is not None:
+        watched.plan([s.id for s in order])
     step_outputs: dict[str, dict[str, Any]] = dict(initial_outputs or {})
     # `__record__.<field>`: the record's own fields (and files) as step inputs.
     step_outputs["__record__"] = dict(getattr(ctx.record, "data", None) or {})
@@ -1003,7 +1027,8 @@ def _run(
         if step.if_ is not None and not evaluate_condition(step.if_, step_outputs):
             log.info("  [%s] skipped: its condition was not met", step.id)
             step_outputs[step.id] = SKIPPED_OUTPUTS
-            step_executions.append(
+            _kept(
+                step_executions,
                 StepExecution(
                     step_id=step.id,
                     plugin=step.plugin,
@@ -1012,13 +1037,12 @@ def _run(
                     outputs=None,
                     duration_seconds=0.0,
                     depends_on=sorted(dependency_graph[step.id]),
-                ).to_dict()
+                ),
             )
             continue
 
         log.debug("  [%s] → %s", step.id, step.plugin)
-        if job_id is not None:
-            RUNS.step_started(job_id, wf.name, step.id, step.plugin)
+        _started(job_id, wf, step)
         t = time.perf_counter()
         timeout = step.timeout if step.timeout is not None else default_timeout_seconds
         budget = wf.needs.resources.timeout
@@ -1038,7 +1062,8 @@ def _run(
                 _assert_json_safe_outputs(step.id, step.plugin, result.outputs)
                 step_outputs[step.id] = result.outputs
                 log.info("  [%s] ✓ %.3fs", step.id, time.perf_counter() - t)
-                step_executions.append(
+                _kept(
+                    step_executions,
                     StepExecution(
                         step_id=step.id,
                         plugin=step.plugin,
@@ -1047,7 +1072,7 @@ def _run(
                         outputs=_json_safe(result.outputs),
                         duration_seconds=time.perf_counter() - t,
                         depends_on=sorted(dependency_graph[step.id]),
-                    ).to_dict()
+                    ),
                 )
                 continue
             assert registration is not None
@@ -1092,7 +1117,8 @@ def _run(
                 step_outputs[step.id] = _failed_outputs(
                     e, warnings=getattr(e, "warnings", None)
                 )
-                step_executions.append(
+                _kept(
+                    step_executions,
                     StepExecution(
                         step_id=step.id,
                         plugin=step.plugin,
@@ -1102,10 +1128,11 @@ def _run(
                         duration_seconds=time.perf_counter() - t,
                         error=str(e),
                         depends_on=sorted(dependency_graph[step.id]),
-                    ).to_dict()
+                    ),
                 )
                 continue
-            step_executions.append(
+            _kept(
+                step_executions,
                 StepExecution(
                     step_id=step.id,
                     plugin=step.plugin,
@@ -1119,7 +1146,7 @@ def _run(
                     duration_seconds=time.perf_counter() - t,
                     error=str(e),
                     depends_on=sorted(dependency_graph[step.id]),
-                ).to_dict()
+                ),
             )
             # The caller has no other way to see how far a failed run got --
             # mirrors `.envelope` just above.
@@ -1127,7 +1154,8 @@ def _run(
             raise
         step_outputs[step.id] = result.outputs
         log.info("  [%s] ✓ %.3fs", step.id, time.perf_counter() - t)
-        step_executions.append(
+        _kept(
+            step_executions,
             StepExecution(
                 step_id=step.id,
                 plugin=step.plugin,
@@ -1136,7 +1164,7 @@ def _run(
                 outputs=_json_safe(result.outputs),
                 duration_seconds=time.perf_counter() - t,
                 depends_on=sorted(dependency_graph[step.id]),
-            ).to_dict()
+            ),
         )
 
     # Nothing is committed here: whoever ran the workflow keeps its writes
