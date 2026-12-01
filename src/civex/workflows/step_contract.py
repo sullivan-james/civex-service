@@ -672,7 +672,11 @@ def _files_not_here(
             if not _is_file_ref(value) or (only_files and name not in only_files):
                 continue
             if not has(value["sha256"]):
-                out[str(rec.id)] = f"{value['filename']} is not on the host yet"
+                out[str(rec.id)] = (
+                    f"{value['filename']} isn't on this computer"
+                    if getattr(ctx, "follows_server", False)
+                    else f"{value['filename']} is not on the host yet"
+                )
                 break
     return out
 

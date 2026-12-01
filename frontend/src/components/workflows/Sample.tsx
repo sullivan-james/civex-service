@@ -3,12 +3,15 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, stepProblems } from '../../api/client'
 import { recordsApi } from '../../api/records'
+import { fileAccessApi } from '../../api/fileAccess'
+import { downloadReport, refreshPlaces } from '../files/fileFlows'
 import {
   storeForTest,
   type LiveStep,
@@ -19,6 +22,7 @@ import {
   type TrialMany,
   type TrialRecordChange,
   type TrialResult,
+  type FileNotHere,
 } from '../../api/workflows'
 import type { FileRef } from '../../api/files'
 import { isPendingFile, splitPendingFiles } from '../records/pendingFiles'
@@ -96,6 +100,12 @@ interface Value {
   stage: TrialStage | null
   /** Why the last run could not happen. */
   problem: string | null
+  /** Files the last test needs that are only on the server: it didn't run. */
+  away: FileNotHere[]
+  /** Whether those are being downloaded now. */
+  fetching: boolean
+  /** Download them (the person chose to), then test again as before. */
+  fetchAndRun: () => Promise<void>
   /** What has to be fixed in a step before anything can run, by step id. */
   toFix: Record<string, string>
   /** When anything last ran. */
@@ -187,6 +197,9 @@ const Ctx = createContext<Value>({
   live: {},
   stage: null,
   problem: null,
+  away: [],
+  fetching: false,
+  fetchAndRun: async () => {},
   toFix: {},
   at: null,
   run: async () => null,
@@ -292,6 +305,9 @@ export function SampleProvider({
   const [live, setLive] = useState<Record<string, LiveSeen>>({})
   const [stage, setStage] = useState<TrialStage | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const [away, setAway] = useState<FileNotHere[]>([])
+  const [fetching, setFetching] = useState(false)
+  const lastAsk = useRef<Parameters<Value['run']> | null>(null)
   const [toFix, setToFix] = useState<Record<string, string>>({})
   const [at, setAt] = useState<number | null>(null)
   const onHost = triesOnHost(useFeatures())
@@ -364,6 +380,8 @@ export function SampleProvider({
   const run = useCallback<Value['run']>(
     async (content, scripts, step, order) => {
       if (!id && !madeUp) return null
+      lastAsk.current = [content, scripts, step, order]
+      setAway([])
       setToFix({})
       const asked = JSON.parse(asksKey) as { name: string; label: string }[]
       if (asked.some((a) => !files[a.name]?.length)) {
@@ -455,6 +473,10 @@ export function SampleProvider({
             setProblem(one.problem)
             break
           }
+          if (result?.files_not_here?.length) {
+            setAway(result.files_not_here)
+            break
+          }
           if (result && !result.ok) {
             if (!result.steps.some((x) => x.status === 'failed'))
               setProblem(result.error?.message ?? 'It stopped.')
@@ -497,6 +519,34 @@ export function SampleProvider({
     ],
   )
 
+  const fetchAndRun = useCallback(async () => {
+    const ask = lastAsk.current
+    if (!away.length || !ask) return
+    setFetching(true)
+    setProblem(null)
+    try {
+      const got = await fileAccessApi.download({
+        record_ids: [...new Set(away.map((f) => f.record_id))],
+        shas: away.map((f) => f.sha256),
+        place: 'server',
+      })
+      refreshPlaces({ qc })
+      if (got.absent > 0) {
+        setProblem(downloadReport(got))
+        return
+      }
+      setAway([])
+    } catch (e) {
+      setProblem(
+        `It couldn’t be downloaded: ${e instanceof Error ? e.message : String(e)}`,
+      )
+      return
+    } finally {
+      setFetching(false)
+    }
+    await run(...ask)
+  }, [away, qc, run])
+
   const needsKey = needs.join(',')
   const value = useMemo<Value>(
     () => ({
@@ -526,6 +576,9 @@ export function SampleProvider({
       live,
       stage,
       problem,
+      away,
+      fetching,
+      fetchAndRun,
       toFix,
       at,
       run,
@@ -555,6 +608,9 @@ export function SampleProvider({
       live,
       stage,
       problem,
+      away,
+      fetching,
+      fetchAndRun,
       toFix,
       at,
       run,
@@ -758,6 +814,20 @@ export function SampleBar({
       {missing.length > 0 && (
         <p className="text-sm text-attention">
           {name} has no {missing.map(labelOf).join(' or ')}. Choose another.
+        </p>
+      )}
+      {s.away.length > 0 && (
+        <p className="flex flex-wrap items-center gap-2 text-sm text-attention">
+          {s.away.length === 1
+            ? `${s.away[0].filename} isn’t on this computer. Download it to test?`
+            : `${s.away.length} files aren’t on this computer. Download them to test?`}
+          <Button
+            size="sm"
+            disabled={s.fetching || s.running !== null}
+            onClick={() => void s.fetchAndRun()}
+          >
+            {s.fetching ? 'Downloading…' : 'Download'}
+          </Button>
         </p>
       )}
       {s.problem && (

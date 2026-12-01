@@ -47,6 +47,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   however much it takes with it: it all goes to Recently Deleted. The dialog
   still says what goes with it and now says it can be restored from Recently
   Deleted. Typing is still asked for deletes that cannot be undone.
+- On a device synced to a server, a workflow run downloads the files its steps
+  need that are only on the server before it starts, and says so in its log
+  ("Downloading recording.wav from the server"); it used to skip the record.
+  A test changes nothing without asking: when the tested record's files are
+  only on the server it stops before running, says which ("recording.wav isn't
+  on this computer. Download it to test?"), and a Download button fetches them
+  and tests again. The trial answer carries them as `files_not_here`. A host
+  is unchanged.
+
 - The record a workflow test runs on is chosen from the records explorer, with
   the same search, filters, saved filters, columns and sort as a collection,
   across every collection. A row click (or its "Test on this" button) picks

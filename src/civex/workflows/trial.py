@@ -124,6 +124,10 @@ class TrialResult:
     # ran after them (a test of one code step), so a run would write them
     # only at its Apply.
     unapplied: bool = False
+    # Files the steps need that are only on the server this project follows
+    # (`{record_id, sha256, filename, size}`): the test didn't run, since
+    # downloading them is a change the person chooses.
+    files_not_here: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -135,6 +139,7 @@ class TrialResult:
             "would_start": self.would_start,
             "error": self.error,
             "log": self.log,
+            "files_not_here": self.files_not_here,
         }
 
 
@@ -182,6 +187,30 @@ def try_workflow(
     dataset = ctx.dataset_svc._datasets.get_by_id(record.dataset_id)
     if dataset is None:
         raise NotFoundError("The record's collection was not found")
+
+    # A test changes nothing without asking, downloading included: when the
+    # steps need files that are only on the server, it says which and stops
+    # before anything runs.
+    from civex.workflows import remote_files
+
+    away = remote_files.not_here(ctx, remote_files.needed(wf, [record], only_step))
+    if away:
+        n = len(away)
+        return TrialResult(
+            ok=False,
+            steps=[],
+            changes=[],
+            would_start={},
+            error=ErrorEnvelope(
+                kind="files_not_here",
+                message=(
+                    f"{away[0]['filename']} isn't on this computer."
+                    if n == 1
+                    else f"{n} files aren't on this computer."
+                ),
+            ).to_dict(),
+            files_not_here=away,
+        )
 
     key = (wf.name, str(record.id))
     given = (input_data or {}).get("__input__") or {}
