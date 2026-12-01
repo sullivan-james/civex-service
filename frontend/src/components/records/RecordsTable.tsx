@@ -62,6 +62,8 @@ export interface RecordsTableProps {
   showAddedColumn?: boolean
   /** Renders the ID cell as a link when provided; plain text otherwise. */
   recordLink?: (row: RecordsTableRow) => string
+  /** Instead of a link: a click (or Enter) on a row calls this. */
+  onRowClick?: (row: RecordsTableRow) => void
   selection?: RecordsTableSelection
   sort?: RecordsTableSort
   onSortChange?: (columnName: string) => void
@@ -176,6 +178,7 @@ export function RecordsTable({
   idHeader = 'ID',
   showAddedColumn = true,
   recordLink,
+  onRowClick,
   selection,
   sort,
   onSortChange,
@@ -240,6 +243,7 @@ export function RecordsTable({
       rows={rows}
       getRowId={(r) => r.id}
       rowHref={recordLink}
+      onRowClick={onRowClick}
       selection={
         selection && {
           ...selection,
