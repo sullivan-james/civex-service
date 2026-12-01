@@ -8,6 +8,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A step's inputs are slots.** Each input reads "contour: [ table from Read CSV · 139 rows ▾ ]";
+  the slot opens a menu of what is available, grouped by where it comes from ("From the record",
+  "From Read CSV", "Given at start"), each with its kind and a short preview. "+ Add input" picks
+  from the same menu and names the input after what was picked; a slot whose step has not run on
+  the sample says "waits for Read CSV". Values a workflow asks for at start can now be chosen as
+  inputs. Paths such as `$CIVEX_IN/…` no longer show in the menu.
 - **What passes between two steps is a strip of its own.** Between two cards a slim strip has
   a chip for each thing the upper step gave on the sample ("table · 139 rows × 5 cols"); a chip
   opens a preview inside the strip (a table to scroll, the file names, the value). It also says
