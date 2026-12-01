@@ -8,6 +8,19 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Code steps propose, Apply changes writes.** A code step (`run:`, `file:`,
+  `uses: ./folder`) no longer writes to the project: what it leaves in
+  `changes.json` is checked when it ends and held. A new built-in, **Apply
+  changes** (`plugin: civex.apply@1`), writes everything held so far, in step
+  order, through the run's account (validation, history, triggers). Apply is per
+  record; a later code step sees what an earlier one asked for before Apply, and
+  `civex records find`, child records and built-in steps see it only after. A
+  test shows what each step would change, and a test up to one code step says
+  "Not written until Apply". The builder shows Apply as a card and says "Doesn't
+  see the changes above until Apply." on a step that comes after code with no
+  Apply between. A host's run token for a step is read only;
+  `HostTrialRecord.unapplied` (default false) is new and additive.
+
 - **One run page.** A run, made here or by a host, has one page: who started
   it, how long it took (and, on a host, its runner minutes), each step with
   how many records it went through and how many failed, what a step was given
@@ -347,8 +360,8 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   schemas`, `civex schemas get NAME` and `civex collections` read what civex
   stages beside the records (`$CIVEX_SCHEMAS`, `$CIVEX_COLLECTIONS`: the schemas
   with their fields, and the collections the run may write to).
-  `civex records delete ID...` deletes records the step was given, applied after
-  the step through the normal path (validation, history, triggers, the account's
+  `civex records delete ID...` deletes records the step was given, applied at
+  the Apply step through the normal path (validation, history, triggers, the account's
   permission); the workflow lists `delete` in `needs.capabilities`.
   `civex records find SCHEMA [--where f=v] [--limit N] [--fields a,b]` reads the
   project's records live, as the workflow's account may read them, over a unix
@@ -437,8 +450,8 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   `{"op": "update", "record", "set", "unset"}`, `create` with `kind`,
   `collection`, `parent` and a `ref` later lines name as `@ref`, `attach`,
   `delete`, `warn`, `fail`, `log`; or one JSON list of them); plain files work with no tool (`set.json`,
-  `<record id>/<field>.<ext>`). A step's changes are applied after it through the
-  run's context (validation, history, triggers), in step order; a step after
+  `<record id>/<field>.<ext>`). A step's changes are written by the workflow's
+  Apply changes step through the run's context (validation, history, triggers), in step order; a step after
   another in a job sees what it set. Named outputs are readable by later steps
   as `<step>.<name>`. The format is `civex.workflows.step_cli`; a host stages the
   command with the SDK (`sdk_files()`, `bin/civex`, which it makes executable
@@ -691,6 +704,25 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   own status and its own background sync; a copy still running for the previous
   project finishes into its own database and is not shown. Nothing was ever
   written to the wrong project.
+
+### Upgrading from 2.3
+
+- A code step's changes are written by an Apply changes step, not after the
+  step. A workflow saved without one gets one, at load, where its changes used
+  to be written: before a built-in that follows code steps, before a code step
+  given child records (its own `children:` or the workflow's) after code, and at
+  the end when code is last. They are named `apply`, `apply_2`, … (skipping ids
+  in use) and written into the file at the next save.
+- Apply is per record: a record whose run fails before its Apply now saves
+  nothing its code steps asked for (before, each step's changes were written as
+  it ended). A `batch` step's failure not tied to one record holds back the
+  whole batch.
+- A step that uses `civex records find` to see records an earlier step made
+  needs an Apply between them.
+- `civex records set|create|delete` and `civex file put` in a step still work:
+  they write `changes.json` lines, as before. `set.json` and
+  `<record id>/<field>.<ext>` are unchanged.
+- On a host, a step's run token is read only.
 
 ## v2.3.4 — faster copies, spreadsheet import, held-back releases (2026-11-27)
 
