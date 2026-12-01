@@ -43,8 +43,8 @@ answer is made of:
 
   - ``{"op": "update", "record": id, "set": {field: value}, "unset": [field]}``
   - ``{"op": "create", "kind": k, "fields": {..}, "collection": c, "parent":
-    id | "@ref", "ref": "name"}``: ``ref`` names the new record for the lines
-    after it (``"@name"``), which have no id for it yet.
+    id | "@ref", "ref": "name"}``: other lines name the new record ``"@name"``
+    (it has no id yet); a ``parent`` must be created before its children.
   - ``{"op": "attach", "record": id | "@ref", "field": f, "path": p,
     "filename": n}``: the file at ``p`` (in ``$CIVEX_OUT``) goes in that field.
   - ``{"op": "delete", "record": id}``: a record of the step, removed when the
@@ -301,7 +301,9 @@ def part_of(op: Any) -> dict[str, Any]:
             raise ChangesError("a 'create''s fields must be an object")
         for key in ("collection", "parent"):
             if op.get(key) is not None:
-                change[key] = _target(op[key], key)
+                if not isinstance(op[key], str) or not op[key]:
+                    raise ChangesError(f"'{key}' must be a name or id")
+                change[key] = op[key]
         ref = op.get("ref")
         if ref is not None:
             if not isinstance(ref, str) or not _REF.match(ref.lstrip("@")):
@@ -329,6 +331,12 @@ def part_of(op: Any) -> dict[str, Any]:
 
 
 def _lines(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
+    old = path.with_name("changes.jsonl")
+    if old.is_file() and not old.is_symlink():
+        raise ChangesError(
+            f"the step left changes.jsonl: it is now {CHANGES}, one "
+            '{"op": ...} change per line'
+        )
     if path.is_symlink() or not path.is_file():
         return
     if path.stat().st_size > MAX_CHANGES_BYTES:
@@ -536,7 +544,15 @@ def _known(rid: str) -> None:
 
 
 def _append(change: dict[str, Any]) -> None:
-    with (_out() / CHANGES).open("a", encoding="utf-8") as f:
+    path = _out() / CHANGES
+    if path.is_file():
+        with path.open("rb") as f:
+            if f.read(64).lstrip().startswith(b"["):
+                raise _Fail(
+                    f"{CHANGES} holds a JSON list: write the change into it, "
+                    "or write one change per line"
+                )
+    with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(change, separators=(",", ":"), default=str) + "\n")
 
 

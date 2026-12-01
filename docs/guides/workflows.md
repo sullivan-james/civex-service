@@ -308,8 +308,8 @@ A tool with no `civex` needs only files. In `$CIVEX_OUT`:
   writes:
   - `{"op": "update", "record": ID, "set": {"field": value}, "unset": ["field"]}`
   - `{"op": "create", "kind": K, "fields": {...}, "collection": C, "parent": ID,
-    "ref": "name"}`: later lines name the new record `"@name"` (also as a
-    `parent`).
+    "ref": "name"}`: other lines name the new record `"@name"`; as a
+    `parent`, it must be created first.
   - `{"op": "attach", "record": ID or "@name", "field": F, "path": P,
     "filename": N}`: the file at `P` in `$CIVEX_OUT`.
   - `{"op": "delete", "record": ID}`

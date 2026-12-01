@@ -333,6 +333,20 @@ def test_changes_json_unsets_creates_by_ref_and_attaches_to_the_new_record(
     assert len(made) == 1 and made[0].data["att"]["filename"] == "t.txt"
 
 
+def test_a_leftover_changes_jsonl_says_the_new_name(tmp_path) -> None:
+    (tmp_path / "changes.jsonl").write_text("{}\n")
+    with pytest.raises(step_cli.ChangesError, match="now changes.json"):
+        step_cli.read_out(tmp_path)
+
+
+def test_the_command_does_not_append_to_a_list(step_dir, capsys) -> None:
+    out = step_dir / "out" / "step-0"
+    out.mkdir(parents=True)
+    (out / "changes.json").write_text("[]")
+    assert cli("records", "set", R1, "title=x") == 1
+    assert "holds a JSON list" in capsys.readouterr().err
+
+
 def test_a_ref_names_a_record_the_step_creates(tmp_path) -> None:
     request = {"records": [{"id": R1}]}
     (tmp_path / "changes.json").write_text(
