@@ -1,7 +1,7 @@
 /* eslint-disable no-restricted-syntax -- diagram nodes are absolutely positioned, not controls */
 import { useMemo, useState } from 'react'
 import { type StepExecution } from '../../api/workflows'
-import { type PluginInfo } from '../../api/plugins'
+import { type StepInfo } from '../../api/steps'
 import { pluginDisplayName } from '../../utils/runNarrative'
 import StepExecutionCard from './StepExecutionCard'
 
@@ -72,7 +72,7 @@ export default function JobStepsDiagram({
   plugins,
 }: {
   steps: StepExecution[]
-  plugins?: PluginInfo[]
+  plugins?: StepInfo[]
 }) {
   const { nodes, width, height } = useMemo(() => layout(steps), [steps])
   const byId = useMemo(

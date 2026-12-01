@@ -40,7 +40,7 @@ _WIDGETS = [
     ("storage", "small"),
     ("schema_lint", "small"),
     ("run_success", "small"),
-    ("plugin_failures", "small"),
+    ("step_failures", "small"),
     ("durations", "small"),
     ("triggers", "small"),
     ("activity", "small"),

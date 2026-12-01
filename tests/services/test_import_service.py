@@ -488,7 +488,7 @@ def test_a_run_that_saves_many_records_notes_each_once(ctx, study):
     """`WorkflowContext._note_affected` finds a record without walking the list
     (a large import once spent most of its time there), and still follows a
     list that was cleared."""
-    from civex.plugins.base import WorkflowContext
+    from civex.workflows.workflow_context import WorkflowContext
 
     ctx.schema_svc.create("thing")
     ctx.commit()

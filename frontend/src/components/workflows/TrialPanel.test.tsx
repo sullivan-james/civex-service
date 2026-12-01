@@ -41,9 +41,17 @@ let answer: (body: { content: string }) => {
   status?: number
 }
 let sent: { content: string; record_ids: string[] }[]
+let hostFeatures: string[]
+let startedTrial: (body: { content: string }) => unknown
+let polled: (n: number) => unknown
+let polls: number
+let cancelled: string[]
 
 beforeEach(() => {
   sent = []
+  hostFeatures = ['local_workflows']
+  polls = 0
+  cancelled = []
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -53,6 +61,24 @@ beforeEach(() => {
         sent.push(body)
         const a = answer(body)
         return json(a.body, a.status ?? 200)
+      }
+      if (url.pathname.endsWith('/status/features'))
+        return json({ features: hostFeatures, all: {} })
+      if (
+        url.pathname.endsWith('/workflows/trials') &&
+        init?.method === 'POST'
+      ) {
+        const body = JSON.parse(String(init?.body))
+        sent.push(body)
+        return json(startedTrial(body), 202)
+      }
+      if (url.pathname.includes('/workflows/trials/')) {
+        if (init?.method === 'DELETE') {
+          cancelled.push(url.pathname)
+          return new Response(null, { status: 204 })
+        }
+        polls += 1
+        return json(polled(polls))
       }
       if (url.pathname.endsWith('/schemas'))
         return json([{ id: 's', name: 'rec', label: 'Recording', fields: [] }])
@@ -219,5 +245,148 @@ describe('TrialPanel (the live preview)', () => {
     expect(
       screen.getByText(/Left out: no cal record where site = south/),
     ).toBeTruthy()
+  })
+})
+
+describe('TrialPanel where a host runs the workflows', () => {
+  beforeEach(() => {
+    hostFeatures = ['hosted_runs', 'workflow_library', 'accounts']
+  })
+
+  it('asks the host for a trial and shows what it would do once it has run', async () => {
+    startedTrial = () => ({
+      id: 't1',
+      workflow: 'x',
+      status: 'pending',
+      error: null,
+      sampled: true,
+      trials: [],
+    })
+    polled = (n) => ({
+      id: 't1',
+      workflow: 'x',
+      status: n < 2 ? 'running' : 'completed',
+      error: null,
+      sampled: false,
+      trials: n < 2 ? [] : [on('r1', ok('from the runner'))],
+    })
+    renderIt()
+    expect(
+      (await screen.findAllByText('from the runner', {}, { timeout: 5000 }))
+        .length,
+    ).toBeGreaterThan(0)
+    expect(sent).toEqual([{ content: 'name: x', record_ids: [], sample: 5 }])
+    expect(polls).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText(/Would change every one\./)).toBeInTheDocument()
+  })
+
+  it('shows records it could not try beside the ones it did', async () => {
+    startedTrial = () => ({
+      id: 't1',
+      workflow: 'x',
+      status: 'pending',
+      error: null,
+      sampled: false,
+      trials: [on('r2', null, 'That record is deleted.' as never)],
+    })
+    polled = () => ({
+      id: 't1',
+      workflow: 'x',
+      status: 'completed',
+      error: null,
+      sampled: false,
+      trials: [on('r1', ok('done'))],
+    })
+    renderIt()
+    expect(await screen.findByText('done')).toBeInTheDocument()
+    expect(screen.getByText('Dive 8')).toBeInTheDocument()
+  })
+
+  it('says why the whole trial failed', async () => {
+    startedTrial = () => ({
+      id: 't1',
+      workflow: 'x',
+      status: 'pending',
+      error: null,
+      sampled: false,
+      trials: [],
+    })
+    polled = () => ({
+      id: 't1',
+      workflow: 'x',
+      status: 'failed',
+      error: 'No runner is free right now.',
+      sampled: false,
+      trials: [],
+    })
+    renderIt()
+    expect(
+      await screen.findByText('No runner is free right now.'),
+    ).toBeInTheDocument()
+  })
+
+  it('shows what a failed step printed', async () => {
+    startedTrial = () => ({
+      id: 't1',
+      workflow: 'x',
+      status: 'pending',
+      error: null,
+      sampled: false,
+      trials: [],
+    })
+    polled = () => ({
+      id: 't1',
+      workflow: 'x',
+      status: 'completed',
+      error: null,
+      sampled: false,
+      trials: [
+        on('r1', {
+          ...ok('unused'),
+          ok: false,
+          changes: [],
+          error: {
+            kind: 'plugin_error',
+            message: "step 'go': the commands exited with 1",
+            retryable: false,
+            step: 'go',
+          },
+          log: '  [go] ERROR: Could not open requirements file\n  [go] ✗ the commands exited with 1\n',
+        }),
+      ],
+    })
+    renderIt()
+    expect((await screen.findByLabelText('Log')).textContent).toContain(
+      '[go] ERROR: Could not open requirements file',
+    )
+  })
+
+  it('stops the host trial when the workflow changes under it', async () => {
+    startedTrial = () => ({
+      id: 't1',
+      workflow: 'x',
+      status: 'pending',
+      error: null,
+      sampled: false,
+      trials: [],
+    })
+    polled = (n) => ({
+      id: 't1',
+      workflow: 'x',
+      status: n < 99 ? 'running' : 'completed',
+      error: null,
+      sampled: false,
+      trials: [],
+    })
+    const { rerender } = renderIt()
+    await waitFor(() => expect(polls).toBeGreaterThanOrEqual(1))
+    rerender({ content: 'name: y' })
+    await waitFor(
+      () => expect(cancelled).toEqual(['/api/workflows/trials/t1']),
+      {
+        timeout: 5000,
+      },
+    )
+    expect(sent.map((b) => b.content)).toEqual(['name: x', 'name: y'])
   })
 })

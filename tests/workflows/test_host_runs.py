@@ -20,25 +20,20 @@ from civex.workflows.definition import WorkflowDef
 from civex.workflows.run import run_pending
 from civex.workflows.step_runner import LocalStepRunner
 
+_CODE = (
+    "import json, os\n"
+    "ids = [json.loads(l)['id'] for l in open(os.environ['CIVEX_RECORDS'])]\n"
+    "out = os.path.join(os.environ['CIVEX_OUT'], 'set.json')\n"
+    "json.dump({i: {'label': 'seen'} for i in ids}, open(out, 'w'))\n"
+)
+
 _WF = {
     "name": "tag",
     "runs_on": "server",
     "triggers": {"record_created": {"schema": "sample"}},
     "batch": True,
-    "steps": [{"id": "s", "run": {"script": "steps/tag.py"}}],
+    "steps": [{"id": "s", "run": f"{sys.executable} - <<'PY'\n{_CODE}PY\n"}],
 }
-
-_SCRIPT = """
-from civex_plugin_sdk.step import step
-
-@step
-def run(rec):
-    rec.label = "seen"
-"""
-
-
-def _py(path):
-    return [sys.executable, str(path)]
 
 
 @pytest.fixture()
@@ -51,8 +46,6 @@ def host(tmp_path: Path):
     owner.dataset_svc.create("c")
     recs = [owner.record_svc.add("c", "sample", {"label": str(i)}) for i in range(3)]
     owner.commit()
-    (root / "_civex" / "steps").mkdir(parents=True, exist_ok=True)
-    (root / "_civex" / "steps" / "tag.py").write_text(_SCRIPT)
 
     def project(perms: Permissions, actor: str = "bot") -> Project:
         return Project(
@@ -61,7 +54,7 @@ def host(tmp_path: Path):
             actor=actor,
             permissions=perms,
             features=frozenset({features.WORKFLOW_RUNS}),  # no LOCAL_WORKFLOWS
-            step_runner=LocalStepRunner(root / "_civex", script_argv=_py),
+            step_runner=LocalStepRunner(root / "_civex"),
         )
 
     yield owner, recs, project, root
@@ -193,3 +186,45 @@ def test_feed_head_is_the_newest_feed_entry_number(host) -> None:
     owner.record_svc.add("c", "sample", {"label": "new"})
     owner.commit()
     assert feed_head(project(perms)) > before
+
+
+def test_a_hosted_run_that_changes_records_is_found_from_each_record(host) -> None:
+    """What a record's "Runs that changed this record" lists: the run's affected
+    records, filled by the host's run like a local one."""
+    owner, recs, project, _ = host
+    wf = WorkflowDef.model_validate(_WF)
+    perms = Permissions.of(p.READ, p.WRITE_RECORDS)
+    ctx = build_context(project(perms))
+    ctx.job_svc.enqueue_run(wf, recs[:2], place="server")
+    ctx.commit()
+    ctx.close()
+    (run,) = run_pending(project(perms), workflows={"tag": wf}, place="server")
+    assert run.status == "completed", run.error
+    assert {a["record_id"] for a in run.affected_records or []} == {
+        str(r.id) for r in recs[:2]
+    }
+    check = build_context(project(perms))
+    try:
+        for r in recs[:2]:
+            (found,) = check.job_svc.list_jobs(affected_record_id=str(r.id))
+            assert found.id == run.id
+        assert check.job_svc.list_jobs(affected_record_id=str(recs[2].id)) == []
+    finally:
+        check.close()
+
+
+def test_a_run_log_starts_with_the_run_not_its_definition_or_the_schema_check(
+    host,
+) -> None:
+    owner, recs, project, _ = host
+    wf = WorkflowDef.model_validate(_WF)
+    perms = Permissions.of(p.READ, p.WRITE_RECORDS)
+    ctx = build_context(project(perms))
+    ctx.job_svc.enqueue_run(wf, recs[:1], place="server")
+    ctx.commit()
+    ctx.close()
+    (run,) = run_pending(project(perms), workflows={"tag": wf}, place="server")
+    assert run.log is not None
+    assert "Context impl" not in run.log and "alembic" not in run.log
+    assert "name='tag'" not in run.log and "WorkflowDef" not in run.log
+    assert "▶ workflow 'tag'" in run.log

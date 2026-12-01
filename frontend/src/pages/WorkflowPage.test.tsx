@@ -80,7 +80,7 @@ beforeEach(() => {
         ])
       if (url.pathname === '/api/remote/library/workflow/from-elsewhere')
         return json(shared('from-elsewhere'))
-      if (url.pathname === '/api/plugins') return json([])
+      if (url.pathname === '/api/steps') return json([])
       return json({})
     }),
   )
@@ -114,9 +114,6 @@ describe('WorkflowPage', () => {
       within(v2).queryByRole('button', { name: /Update|Roll back/ }),
     ).toBeNull()
     expect(within(v1).getByRole('button', { name: 'Roll back…' })).toBeTruthy()
-    expect(within(v3).getByText('project.shared_step v2')).toBeTruthy()
-    // The plugin the newest version uses, and where it stands here.
-    expect(screen.getByText('v1 here')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Run' })).toBeTruthy()
   })
 

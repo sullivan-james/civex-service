@@ -91,7 +91,7 @@ def test_record_growth_unknown_schema_returns_404(client: TestClient) -> None:
 
 def _run_workflows(client: TestClient) -> None:
     """Two failing runs of a plugin that raises, one successful run of a
-    different plugin -- mirrors test_failure_counts_by_plugin_aggregates_
+    different plugin -- mirrors test_failure_counts_by_step_aggregates_
     across_jobs, but end to end through the HTTP run endpoint (TestClient
     runs the drain BackgroundTask synchronously, so jobs are settled by the
     time /run returns)."""
@@ -134,13 +134,13 @@ def test_job_status_counts_filters_by_workflow_id_and_trigger(
     assert items == [{"bucket": items[0]["bucket"], "status": "completed", "count": 1}]
 
 
-def test_plugin_failure_counts_generalizes_the_worker_stats_aggregate(
+def test_step_failure_counts_generalizes_the_worker_stats_aggregate(
     client: TestClient,
 ) -> None:
     _setup_schema_and_collection(client)
     _run_workflows(client)
 
-    resp = client.get("/api/analytics/jobs/failures-by-plugin")
+    resp = client.get("/api/analytics/jobs/failures-by-step")
     assert resp.status_code == 200
     body = resp.json()
     assert body["bucket"] == "day"
@@ -151,7 +151,7 @@ def test_plugin_failure_counts_generalizes_the_worker_stats_aggregate(
 
     # Narrowed to a plugin that never failed.
     resp = client.get(
-        "/api/analytics/jobs/failures-by-plugin",
+        "/api/analytics/jobs/failures-by-step",
         params={"plugin_id": "civex.value_from_filename@1"},
     )
     assert resp.json()["items"] == []

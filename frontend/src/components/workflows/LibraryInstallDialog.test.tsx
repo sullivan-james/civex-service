@@ -105,51 +105,15 @@ function renderIt(version: number | null = null) {
 }
 
 describe('LibraryInstallDialog', () => {
-  it('installs plugin code only once the person says they trust it', async () => {
+  it('installs the chosen version', async () => {
     const user = userEvent.setup()
     renderIt(3)
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText(/Update from v2/)).toBeTruthy()
     expect(plans[0].get('version')).toBe('3')
-    const install = within(dialog).getByRole('button', { name: 'Install' })
-    expect(install).toHaveProperty('disabled', true)
-
-    await user.click(within(dialog).getByText('Read the code'))
-    expect(await within(dialog).findByText('class Plugin: ...')).toBeTruthy()
-    await user.click(
-      within(dialog).getByText("I've read it and trust whoever published it"),
-    )
-    await user.click(install)
+    await user.click(within(dialog).getByRole('button', { name: 'Install' }))
     await waitFor(() =>
-      expect(installs).toEqual([
-        { version: 3, replace: false, force: false, with_plugins: true },
-      ]),
-    )
-  })
-
-  it('names what it would break, and installs only if told to anyway', async () => {
-    breaks = ["uses-shared: step 'one': config key 'mode' is not allowed"]
-    const user = userEvent.setup()
-    renderIt()
-    const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByText(/config key 'mode'/)).toBeTruthy()
-    await user.click(
-      within(dialog).getByText("I've read it and trust whoever published it"),
-    )
-    const install = within(dialog).getByRole('button', { name: 'Install' })
-    expect(install).toHaveProperty('disabled', true)
-
-    await user.click(
-      within(dialog).getByText(
-        "Install anyway: they won't run until they're fixed",
-      ),
-    )
-    await waitFor(() => expect(install).toHaveProperty('disabled', false))
-    await user.click(install)
-    await waitFor(() =>
-      expect(installs).toEqual([
-        { version: null, replace: false, force: true, with_plugins: true },
-      ]),
+      expect(installs).toEqual([{ version: 3, replace: false, force: false }]),
     )
   })
 })

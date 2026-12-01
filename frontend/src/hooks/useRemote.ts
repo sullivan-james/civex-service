@@ -329,9 +329,8 @@ export function useLibraryActions() {
   const qc = useQueryClient()
   const refresh = () => {
     qc.invalidateQueries({ queryKey: LIBRARY })
-    // Installing writes workflows and plugins here.
+    // Installing writes workflows here.
     qc.invalidateQueries({ queryKey: ['workflows'] })
-    qc.invalidateQueries({ queryKey: ['plugins'] })
   }
   return {
     publish: useMutation({ mutationFn: remoteApi.publish, onSuccess: refresh }),

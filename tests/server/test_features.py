@@ -15,11 +15,11 @@ from civex.config import FileConfigStore, load_config_at
 from civex.domain import features as f
 from civex.project import Project, scaffold_project
 from civex.server.app import api_routers, create_app
+from civex.server.routers import jobs
 
 MACHINE_TOUCHING = {
     f.SERVER_PATH_EXPORT,
     f.SERVER_PATH_IMPORT,
-    f.PLUGIN_INSTALL,
     f.REMOTE_DIAL,
 }
 HOSTED = (
@@ -80,6 +80,11 @@ def test_the_router_list_is_the_one_answer():
     gone = {
         id(r) for r, feature in api_routers(every) if feature and feature not in HOSTED
     }
+    # Reading runs is wanted by a host that makes runs as well as by a machine
+    # that runs them (`WORKFLOW_RUNS` or `LOCAL_WORKFLOWS`): it stays, the rest of
+    # the jobs routes go with LOCAL_WORKFLOWS.
+    gone.discard(id(jobs.read_router))
+    assert id(jobs.read_router) in narrowed and id(jobs.router) not in narrowed
     assert narrowed == everything - gone
     assert all(feature is None or feature in f.FEATURES for _, feature in api_routers())
 
@@ -186,12 +191,11 @@ def test_me_says_who_and_what_they_may_do(client: TestClient, tmp_path: Path):
 
 
 def _bundle_with_code(raw: bytes) -> bytes:
-    """`raw` (a bundle) with a plugin and a workflow definition added."""
+    """`raw` (a bundle) with a workflow definition added."""
     out = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(raw)) as src, zipfile.ZipFile(out, "w") as dst:
         for item in src.infolist():
             dst.writestr(item, src.read(item))
-        dst.writestr("plugins/evil.py", "print('hi')\n")
         dst.writestr("workflows/flow.yaml", "name: flow\n")
     return out.getvalue()
 
@@ -275,7 +279,7 @@ def test_a_bundle_streams_to_the_client_without_a_server_path(hosted: TestClient
     assert "bundle.json" in zipfile.ZipFile(io.BytesIO(answer.content)).namelist()
 
 
-def test_a_hosted_import_drops_plugins_and_workflows_and_says_so(
+def test_a_hosted_import_drops_workflows_and_says_so(
     hosted: TestClient, tmp_path: Path
 ):
     hosted.post(
@@ -286,23 +290,22 @@ def test_a_hosted_import_drops_plugins_and_workflows_and_says_so(
     answer = _post_bundle(hosted, raw)
     assert answer.status_code == 200, answer.text
     body = answer.json()
-    assert body["plugins"] == 0 and body["workflows"] == 0
-    assert body["plugins_dropped"] == 1 and body["workflows_dropped"] == 1
+    assert body["workflows"] == 0
+    assert body["workflows_dropped"] == 1
     assert "s" in body["schemas_existing"]
     civex_dir = tmp_path / "hosted" / "_civex"
-    assert not (civex_dir / "plugins" / "evil.py").exists()
     assert not (civex_dir / "workflows" / "flow.yaml").exists()
 
 
-def test_a_local_import_installs_code_as_before(client: TestClient):
+def test_a_local_import_installs_workflows_as_before(client: TestClient):
     client.post(
         "/api/schemas",
         json={"name": "s", "fields": [{"name": "n", "type": "string"}]},
     )
     raw = _bundle_with_code(client.get("/api/bundle").content)
     body = _post_bundle(client, raw).json()
-    assert body["plugins"] == 1 and body["workflows"] == 1
-    assert body["plugins_dropped"] == 0 and body["workflows_dropped"] == 0
+    assert body["workflows"] == 1
+    assert body["workflows_dropped"] == 0
     assert client.get("/api/remote").status_code == 200
 
 

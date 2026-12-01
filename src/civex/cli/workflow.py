@@ -313,48 +313,6 @@ def workflow_test(
         raise typer.Exit(1)
 
 
-@app.command("templates")
-def workflow_templates(
-    use: str | None = typer.Argument(None, help="Template id to write into _civex/"),
-    schema: str = typer.Option(
-        "SCHEMA", "--schema", help="Replaces SCHEMA in the template"
-    ),
-    field: str = typer.Option(
-        "FIELD", "--field", help="Replaces FIELD in the template"
-    ),
-) -> None:
-    """List the starting points, or write one (workflow and step script) into
-    this project to edit."""
-    from civex.workflows.authoring import TEMPLATES, template
-
-    if use is None:
-        for t in TEMPLATES:
-            console.print(
-                f"[bold]{t.id}[/bold]  {t.title}\n    [dim]{t.description}[/dim]"
-            )
-        return
-    try:
-        t = template(use)
-    except CivexError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    config = cli_load_config()
-    wf_path = config.civex_dir / "workflows" / f"{t.id}.yaml"
-    if wf_path.exists():
-        console.print(f"[error]{wf_path.name} already exists[/error]")
-        raise typer.Exit(1)
-    wf_path.parent.mkdir(parents=True, exist_ok=True)
-    wf_path.write_text(
-        t.workflow.replace("SCHEMA", schema).replace("FIELD", field), encoding="utf-8"
-    )
-    console.print(f"Wrote {wf_path}")
-    if t.script:
-        sp = config.civex_dir / "steps" / f"{t.id}.py"
-        sp.parent.mkdir(parents=True, exist_ok=True)
-        sp.write_text(t.script, encoding="utf-8")
-        console.print(f"Wrote {sp}")
-
-
 def _show_value(value: Any) -> str:
     if value is None or value == "":
         return "—"

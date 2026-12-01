@@ -11,9 +11,8 @@ import {
   ModalHeader,
 } from '../ui'
 
-/** Publish a workflow from this project to the library, with the plugins its
- * steps use: it is pinned to the versions they become, so publishing a plugin
- * later changes no one who installed this. */
+/** Publish a workflow from this project to the library, with the files of its
+ * own folder. */
 export function PublishDialog({
   stem,
   name,
@@ -27,7 +26,6 @@ export function PublishDialog({
   onClose: () => void
 }) {
   const { publish } = useLibraryActions()
-  const [withPlugins, setWithPlugins] = useState(true)
   const [sent, setSent] = useState<PublishResult | null>(null)
 
   return (
@@ -41,13 +39,6 @@ export function PublishDialog({
                 ? `The library has v${sharedVersion}. What is here becomes the next version; computers that installed an earlier one keep it until someone there updates.`
                 : 'Others can then install it from the library. It reaches no other computer by itself.'}
             </p>
-            <CheckRow
-              compact
-              title="Send the plugins it uses too"
-              description="It is pinned to the versions they become. Without them, it is pinned to the newest the library has."
-              checked={withPlugins}
-              onChange={setWithPlugins}
-            />
           </>
         )}
         {publish.error && (
@@ -80,7 +71,7 @@ export function PublishDialog({
             disabled={publish.isPending}
             onClick={() =>
               publish.mutate(
-                { kind: 'workflow', name: stem, with_plugins: withPlugins },
+                { kind: 'workflow', name: stem },
                 { onSuccess: setSent },
               )
             }

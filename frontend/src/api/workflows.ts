@@ -1,4 +1,4 @@
-import { api } from './client'
+import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import { apiUrl, hostFetch } from '../utils/host'
 
@@ -207,11 +207,56 @@ export const workflowsApi = {
     return api.upload<TrialMany>('/workflows/try-many', form)
   },
 
+  /** Try it where the host runs workflows: ask the host for a trial (it runs on
+   * the host's runner, nothing is applied or kept), then poll it until it has
+   * finished. Each request is short; `signal` stops the wait and tells the host
+   * nobody is waiting any more. */
+  tryOnHost: async (
+    content: string,
+    recordIds: string[],
+    sample = 5,
+    scripts: Record<string, string> = {},
+    signal?: AbortSignal,
+    pollMs = TRIAL_POLL_MS,
+  ): Promise<TrialMany> => {
+    const started = await api.post<HostedTrial>('/workflows/trials', {
+      content,
+      record_ids: recordIds,
+      sample,
+      ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
+    })
+    const done = (t: HostedTrial) => TRIAL_FINISHED.includes(t.status)
+    if (!started.id || done(started))
+      return { trials: started.trials, sampled: started.sampled }
+    const id = encodeURIComponent(started.id)
+    for (;;) {
+      if (signal?.aborted) {
+        api.delete<void>(`/workflows/trials/${id}`).catch(() => undefined)
+        throw new DOMException('Cancelled', 'AbortError')
+      }
+      const now = await api.get<HostedTrial>(`/workflows/trials/${id}`)
+      if (done(now)) {
+        if (now.error) throw new Error(now.error)
+        return {
+          trials: [...started.trials, ...now.trials],
+          sampled: started.sampled,
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollMs))
+    }
+  },
+
   /** A step script (`run.script`) under `_civex/`; `content` is null when
    * there is no such file yet. */
   getScript: (path: string) =>
     api.get<{ path: string; content: string | null }>(
       `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
+    ),
+  /** The files of a workflow's own folder (`steps/<stem>/`), which each of
+   * its steps runs beside; paths as `getScript` takes them. */
+  files: (stem: string) =>
+    api.get<{ folder: string; files: string[] }>(
+      `/workflows/${encodeURIComponent(stem)}/files`,
     ),
   saveScript: (path: string, content: string) =>
     api.put<{ path: string; content: string }>(
@@ -249,6 +294,21 @@ export const workflowsApi = {
     }
     return res.json()
   },
+}
+
+/** How often a hosted trial is asked after, and when it is over. */
+export const TRIAL_POLL_MS = 1000
+const TRIAL_FINISHED = ['completed', 'failed', 'cancelled']
+
+/** A trial the host runs on its runner (`POST /workflows/trials`). */
+export interface HostedTrial {
+  id: string
+  workflow: string
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled'
+  /** Why the trial as a whole failed (took too long, no runner free). */
+  error: string | null
+  trials: TrialOnRecord[]
+  sampled: boolean
 }
 
 /** One value a trial run would change. */
@@ -348,6 +408,15 @@ export interface HostedRun {
 export const isHostedRun = (r: unknown): r is HostedRun =>
   typeof r === 'object' && r !== null && 'record_count' in r
 
+/** A set of files a run kept with `civex artifact upload`. `url` is where the
+ * host serves it as a zip; without one it is `/jobs/{id}/artifacts/{name}`. */
+export interface RunArtifact {
+  name: string
+  size: number
+  files?: number | null
+  url?: string | null
+}
+
 /** One run in `GET /runs`: the host's own runs where it makes them. */
 export interface RunRow {
   id: string
@@ -368,10 +437,56 @@ export interface RunRow {
   total?: number | null
   steps_done?: number | null
   steps_total?: number | null
+  artifacts?: RunArtifact[] | null
+  /** What a host's run came to: `records` it ran on, `changed` it wrote. */
+  counts?: Record<string, number>
+  /** What the host lets this page do with the run. */
+  can_cancel?: boolean
+  can_rerun?: boolean
+  /** Which of `only_failed` and `fresh` a rerun may ask for. */
+  rerun_options?: string[]
+  /** The records the run did not get done, and why (at most 100). */
+  failed_records?: RunFailedRecord[] | null
+  /** Each step and how it went, in the single-run read. */
+  steps?: { step_id: string; status: string; duration_seconds: number }[] | null
+}
+
+export interface RunFailedRecord {
+  record_id: string
+  error: string
+}
+
+/** How to run a run again. */
+export interface RerunOptions {
+  only_failed?: boolean
+  fresh?: boolean
+}
+
+/** Download one artifact: fetched (so the host's sign-in goes with it) and
+ * handed to the browser as `<name>.zip`. */
+export async function downloadArtifact(
+  a: RunArtifact,
+  jobId: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const target =
+    a.url ??
+    apiUrl(
+      `/jobs/${encodeURIComponent(jobId)}/artifacts/${encodeURIComponent(a.name)}`,
+    )
+  const res = await hostFetch(target)
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new ApiError(body.detail ?? 'Download failed', res.status, body)
+  }
+  return { blob: await res.blob(), filename: `${a.name}.zip` }
 }
 
 export const runsApi = {
   get: (id: string) => api.get<RunRow>(`/runs/${encodeURIComponent(id)}`),
+  cancel: (id: string) =>
+    api.post<RunRow>(`/runs/${encodeURIComponent(id)}/cancel`, {}),
+  rerun: (id: string, options: RerunOptions = {}) =>
+    api.post<RunRow>(`/runs/${encodeURIComponent(id)}/rerun`, options),
   list: (workflow?: string) =>
     api.get<RunRow[]>(
       `/runs${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`,
@@ -412,6 +527,8 @@ export const jobsApi = {
     return api.get<{ total: number }>(`/jobs/count${qs ? `?${qs}` : ''}`)
   },
   get: (id: string) => api.get<WorkflowJob>(`/jobs/${id}`),
+  artifacts: (id: string) =>
+    api.get<RunArtifact[]>(`/jobs/${encodeURIComponent(id)}/artifacts`),
   rerun: (id: string) => api.post<WorkflowJob>(`/jobs/${id}/rerun`, {}),
   cancel: (id: string) => api.post<WorkflowJob>(`/jobs/${id}/cancel`, {}),
   /** Repeat several runs in one request. */

@@ -46,12 +46,12 @@ walks through it.
 | `triggers` | | When it runs by itself (below) |
 | `record_schema` | | Manual runs only on records of this schema |
 | `inputs` | | Plain values a manual run asks for (below). Files are asked for by a Files step |
-| `steps` | yes | `id`, `plugin`, `config` (the plugin's settings), `inputs` (other steps' outputs) |
+| `steps` | yes | `id`, `plugin`, `config` (the step's settings), `inputs` (other steps' outputs) |
 
 Steps run in dependency order: a step that takes `extract.value` runs after
-`extract`. Each plugin's settings, inputs and outputs are in the
-[step reference](../reference/plugins/value_from_filename.md), and `civex plugin list`
-shows what's installed here.
+`extract`. Each step's settings, inputs and outputs are in the
+[step reference](../reference/plugins/value_from_filename.md), and `GET /steps`
+lists them.
 
 ## Triggers
 
@@ -86,7 +86,7 @@ triggers:
   record_created: {schema: recording}
   schedule: {cron: "0 2 * * *"}   # UTC; needs runs_on: server
 needs:
-  capabilities: [read, write_records]   # the most its plugins may ask for
+  capabilities: [read, write_records]   # the most its steps may ask for
   network: none                          # or a list of hosts
   secrets: [REPORT_TOKEN]                # server only; the host supplies them
   resources: {cpu: 1, memory: 512m, timeout: 300}
@@ -99,55 +99,245 @@ schedule itself: a host asks `workflows.schedule.parse_cron(...).next_after(t)`.
 
 ## Steps that are programs
 
-A step may be a program instead of a built-in plugin: `run:` in place of
-`plugin:`. It is called with a batch of records and answers with the changes it
-wants; civex applies them (validation, history and triggers as for any write).
+A step may be a program instead of a built-in step. The simplest is a few
+lines of shell, as in a CI file: `run:` with the commands.
 
 ```yaml
+name: transcribe
+env: {MODEL: small}                 # every command step starts with these
 steps:
-  - id: tidy
-    run:
-      script: steps/tidy.py               # Python, under _civex/
-      image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
-  - id: lowrate
-    run:
-      image: ghcr.io/example/sox@sha256:...   # an existing program
-      cmd: [sox, "{in.audio}", "{out.low}", rate, "{param.hz}"]
-      outputs: {low: wav}                 # saved to the record's `low` field
-      params: {hz: 16000}
+  - id: deps
+    image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+    run: pip install -r requirements.txt
+  - id: build
+    image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+    run: |
+      python tools/transcribe.py --model "$MODEL"
+      echo "$CIVEX_WORKFLOW done"
+    shell: bash                     # optional; `bash -e` is the default
+    env: {MODEL: base}              # over the workflow's `env`
+    working-directory: tools        # optional, inside the workspace
 ```
 
-A script may name the `image` it runs in, pinned by digest: the environment the
-script needs. Where steps run in containers (a host's runner, or this machine
-when docker is found) the script is run with that image's `python`, so the image
-must provide what it imports (`setup: [pip install civex-plugin-sdk]` adds the
-SDK). Without docker, a script runs under uv as it does with no image. A host
-that runs scripts only in containers may require the image: a script step
-without one is then refused when the workflow is saved or tried.
+The commands are written to a file and run by `bash -e` (stop at the first
+failing command), or by `shell:` (a program and a few options, the file's path
+added last; `shell: python` runs the text as Python). stdout and stderr are the
+step's log; exit 0 passes and any other code fails the step with the end of the
+log. The whole text sits beside `run:` the way GitHub writes it: `image`,
+`shell`, `env`, `working-directory`, `setup` and `cache` are the step's own
+keys. (`run:` may also be a block, `run: {command: ..., image: ...}`.) A shell
+step starts with `CIVEX_WORKSPACE`, `CIVEX_WORKFLOW`, `CIVEX_STEP` and
+`CIVEX_RUN_ID` set; `env` names starting `CIVEX_` are reserved. Records and
+changes come to a shell step in a later release: for now it answers with its log.
 
-In Python, `civex_plugin_sdk.step` hides the JSON:
+### The workspace
 
-```python
-from civex_plugin_sdk.step import step
+Each `run:` step starts in a workspace, `$CIVEX_WORKSPACE`, its working
+directory: the workflow's own files, as a tree it may read and write. Those files
+live in the library under the workflow's folder, `_civex/steps/<workflow>/`
+(`steps/transcribe/tools/transcribe.py`, `steps/transcribe/requirements.txt`),
+and the step sees them without that prefix (`tools/transcribe.py`,
+`requirements.txt`). They are text files (`.py .sh .txt .md .json .yaml .toml
+.csv` and the other script types), at most 30 and 1 MB together, published with
+the workflow and checked out fresh for every step; what a step writes there is
+not kept. A step imports its workflow's helpers from the workspace
+(`PYTHONPATH` includes it).
 
-@step
-def run(rec):
-    rec.name = rec.name.strip()
+### Jobs: one sandbox for the commands
+
+On a host that runs steps in sandboxes, consecutive `run:` command steps are one
+job: they run in order in one sandbox and one workspace, so a file a step writes
+is there for the next, and `env` is what the workflow and each step declare. The
+first step that fails stops the job and the run, unless it says
+`continue-on-error: true` (it is then reported as failed and the next step runs).
+
+```yaml
+name: transcribe
+image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+needs: {network: [pypi.org, files.pythonhosted.org]}
+cache:
+  paths: [.cache/pip]               # folders in the workspace, kept between runs
+  key: [requirements.txt]           # files of the workflow's own folder: change one, start empty
+steps:
+  - id: deps
+    run: pip install -r requirements.txt   # XDG_CACHE_HOME is .cache, so pip caches in .cache/pip
+  - id: lint
+    run: ruff check .
+    continue-on-error: true
+  - id: build
+    run: python tools/transcribe.py
 ```
 
-Any language can speak the contract: one JSON request on stdin (`records` with
-`fields` and `files` paths, `params`, `inputs`, `context`), one JSON answer on
-stdout (`set`, `create`, `files`, `log`); stderr is added to the log. See
-`civex.workflows.step_contract`. A host may run steps itself by giving the
-project a `step_runner`; civex's own runs them on this machine (a container
-step needs `docker`, and has no network unless `needs.network` lists hosts).
-A step names only the file fields it reads (`files: [audio]`) and writes files
-under `out/`. An image step may have `setup:` lines (`pip install librosa`) run
-once on top of the image and kept, named by `setup_hash()` (the lines and the
-base image), and `cache: {dirs: [/root/.cache/pip], key: [requirements.txt]}`
-for directories kept between runs, named by the key files' contents (never
-shared between projects). Installed workflows start off until you turn them on. `needs.resources.timeout` and a step's `timeout` are one budget for all of a step's records and groups. `needs.resources.scratch` (e.g. `5g`) caps the disk a
-run's staged and written files may use.
+`image:` at the top is the image for every `run:` step that names no
+`image` of its own (a step's own wins); a host that requires a step image is
+satisfied by either. `cache:` is restored before the first step and saved after
+the job's steps passed; where it is kept, how much and for how long is the host's
+(a device keeps none). Only regular files and folders are kept, not links.
+
+What shares a sandbox: a run of consecutive command steps (in the order they run)
+with the same image, with no `group_by`, that don't read each other through
+`inputs:` or `if:` (civex needs a step's outcome before the step that reads it).
+A built-in step, or a different image, ends the job; the
+next commands start from the workflow's files in a new sandbox. A job's steps are
+given the records as they were when it began (`$CIVEX_RECORDS`, below), and what
+they ask to change is applied after the job, in step order. A host's `StepRunner`
+opts in with `run_job(job, request, work, timeout)`; one without it runs the
+steps one by one.
+
+### Records in, changes out: the `civex` command
+
+A `run:` step is told where its records are by environment variables:
+
+| Variable | What it is |
+|---|---|
+| `CIVEX_RECORDS` | `records.jsonl`: one `{"id", "schema", "fields"}` per line, as they were when the job began |
+| `CIVEX_RECORD_ID` | the record's id, when the step has exactly one record |
+| `CIVEX_RECORD_COUNT` | how many records |
+| `CIVEX_CHILDREN` | with [`children:`](#children-records-beneath-the-run-records) only: `_children.jsonl`, one `{"id", "schema", "parent", "fields"}` per line; `CIVEX_CHILD_COUNT` is how many |
+| `CIVEX_INPUT_DIR` | the staged files, `<record id>/<field>/<filename>` |
+| `CIVEX_PARAMS` | the step's `params` as JSON |
+| `CIVEX_OUT` | a folder of this step's own: what it leaves there is its answer |
+| `CIVEX_ARTIFACTS` | the job's folder for [artifacts](#artifacts) |
+
+and has a `civex` command on its `PATH` (standard library Python, so the image
+needs `python3`; a step with no Python can use the plain files below):
+
+```text
+civex records list [--schema S] [--children] [--ids]
+civex records get ID [--field F]
+civex records set ID field=text field:=json field@=file
+civex records create SCHEMA field=value ... [--collection C] [--parent ID]
+civex file get ID FIELD [--to PATH]         civex file put ID FIELD PATH [--name N]
+civex output name=value                     civex output get NAME
+civex log MESSAGE...
+civex artifact upload NAME PATH...          civex artifact get NAME [DEST]
+```
+
+The command never talks to a server: it reads the files above and appends to
+`$CIVEX_OUT/changes.jsonl` and `$CIVEX_OUT/files/`. After the step, civex reads
+them and applies them through the run's own account, like any step's changes:
+validation, history and triggers all apply, and a change it refuses (a field
+that isn't there, text for a number) fails that step with the reason, and later
+steps are not applied. A step that fails applies nothing. The changed count of a
+run counts what was applied.
+
+A tool with no `civex` needs only files. In `$CIVEX_OUT`:
+
+- `set.json`: `{"<record id>": {"field": value}}`.
+- `<record id>/<field>.<ext>`: attaches the file to that field of that record.
+- `changes.jsonl`: one change per line, each a piece of the step contract's answer
+  (`{"set": {...}}`, `{"create": [...]}`, `{"files": [...]}`) or
+  `{"output": {"name": "text"}}`; what `civex` writes.
+
+Anything else in `$CIVEX_OUT` (loose files, other folders) is the step's scratch
+space and is ignored.
+
+A step after another in a job sees what the earlier step asked for: `civex
+records get` and `civex file get` lay the earlier steps' changes over the records
+file (`$CIVEX_RECORDS` itself stays as the job began, and records an earlier step
+created have no id yet, so they are not shown). `civex output name=value` is read
+by a later step in the job with `civex output get NAME`, and by steps in later
+jobs as `<step>.<name>` in `if:` and `inputs:`.
+
+### Children: records beneath the run's records
+
+A workflow on a recording often needs the selections made on it. `children:`
+names the kinds of record directly beneath the record (or batch) the run is on
+and stages them for the step:
+
+```yaml
+record_schema: recording            # required: children are those of this kind
+children: [selection]               # or, to narrow and to ask for files:
+# children:
+#   selection:
+#     where: {label: whistle}       # field = value, all must hold
+#     files: [table]                # file fields whose bytes are staged (default: none)
+#     limit: 2000                   # more than this is an error (at most 10,000)
+```
+
+A step may carry its own `children:` (it replaces the workflow's for that step;
+steps that differ don't share a sandbox). The children go in `$CIVEX_CHILDREN`
+(`id`, `schema`, `parent`, `fields`), written a page at a time so a run holds
+only their ids. **Their files are staged only for the file fields `files:`
+names**, at `$CIVEX_INPUT_DIR/<child id>/<field>/<filename>` like a record's
+(`civex file get ID FIELD` finds it); with the list form nothing is downloaded.
+Staged child files count toward `needs.resources.scratch` like any staged file.
+A run with more children of a kind than its `limit`, or more than 10,000 in all,
+fails with a message saying so, never a partial set.
+
+`civex records list --children` (or `--schema selection`) lists them; plain
+`list` stays the run's own records. `records get`, `records set`, `records
+create --parent` and `file get|put` take a child's id, and what a step changes
+on a child is applied after it exactly like a record's change (validation,
+history, triggers, as the workflow's account). A step may name only the records
+and children it was given. Saving refuses a `children` schema that isn't directly
+beneath `record_schema`, or a `children` without a `record_schema`.
+
+### Artifacts
+
+Files a run should keep for people (a report, a build, a log bundle) are
+*artifacts*, not changes to records. `civex artifact upload NAME PATH...` copies
+files and folders (a folder keeps its own name) into `$CIVEX_ARTIFACTS/NAME/`;
+writing there yourself does the same. Names are letters, digits, `.`, `_` and
+`-`, at most 100. Each artifact gets a manifest: its name, size, and each file's
+path, size and sha256 (`civex.workflows.step_cli.artifact_manifest`).
+
+`civex artifact get NAME [DEST]` copies an artifact back (default `./NAME`), from
+the same job or from an earlier job of the same run: a step after an `if:` or a
+plugin step starts a new job, and is given what the jobs before it kept. A file
+that no longer matches its manifest is refused. `civex artifact list` names what
+can be had. A job that fails keeps what it uploaded.
+
+On a device the run keeps its artifacts beside its record
+(`_civex/run-artifacts/<run id>/`), listed on the run's page with a download (a
+zip), `GET /jobs/{id}/artifacts` and `GET /jobs/{id}/artifacts/{name}`; deleting
+the run deletes them. A host that makes the runs itself keeps them its own way
+and shows them in the run it reports (`HostRunDetail.artifacts`: name, size and
+a download address each), which civex lists on the same page.
+
+```yaml
+name: transcribe-recordings
+image: ghcr.io/example/audio-tools@sha256:...
+needs:
+  network: [pypi.org, files.pythonhosted.org]
+env:
+  MODEL: small
+steps:
+  - id: deps
+    run: pip install -r requirements.txt
+  - id: transcribe
+    run: |
+      for id in $(civex records list --schema recording --ids); do
+        audio=$(civex file get "$id" audio)
+        python tools/transcribe.py "$audio" --model "$MODEL" > "$CIVEX_OUT/$id.txt"
+        civex records set "$id" transcript@="$CIVEX_OUT/$id.txt" status=transcribed
+        civex file put "$id" transcript_file "$CIVEX_OUT/$id.txt"
+      done
+  - id: check
+    run: civex records list --ids | wc -l     # sees the transcripts step one set
+  - id: bundle
+    run: civex artifact upload transcripts "$CIVEX_OUT"/*.txt   # kept with the run
+```
+
+The same command and variables are there when a device runs the workflow
+(`civex workflow run`, Try), so the steps behave the same on a laptop.
+
+### Running steps
+
+A host may run steps itself by giving the project a `step_runner`; civex's own
+runs them on this machine (a step with an `image` needs `docker`, and has no
+network unless `needs.network` lists hosts). A host that runs steps only in
+containers may require the image: a step without one is then refused when the
+workflow is saved or tried. A step names only the file fields it reads
+(`files: [audio]`). A step with an `image` may have `setup:` lines (`pip install
+librosa`) run once on top of the image and kept, named by `setup_hash()` (the
+lines and the base image), and `cache: {dirs: [/root/.cache/pip], key:
+[requirements.txt]}` for directories kept between runs, named by the key files'
+contents (never shared between projects). Installed workflows start off until
+you turn them on. `needs.resources.timeout` and a step's `timeout` are one
+budget for all of a step's records and groups. `needs.resources.scratch` (e.g.
+`5g`) caps the disk a run's staged and written files may use.
+
 A step often needs something from outside its own records. `context` pulls
 fields from records above them (Selection, in a Recording, in an Encounter),
 and `lookup` fetches a file from another collection by a value; `group_by`
@@ -157,7 +347,7 @@ runs the step once per value so the file is loaded once:
 steps:
   - id: classify
     run:
-      script: steps/classify.py
+      command: python3 tools/classify.py
       context: {location: encounter.location}   # on every record: context.location
       lookup:
         model:
@@ -169,8 +359,7 @@ steps:
 ```
 
 A lookup must match exactly one record (two matches is an error, not a pick). Staged input files are at `in/<record id>/<field>/<name>`, a lookup's at `in/lookup/<name>/<key hash>/<name>`, and with `group_by` each group writes to its own `out/g<n>/`. Context is looked up for the whole batch, one query per level of the tree, and
-each distinct lookup is fetched once (the file is at `rec.lookup["model"]` in the
-Python SDK, and `lookup.model` in the request). A record with no match fails
+each distinct lookup is fetched once. A record with no match fails
 with "no classifiers record where location = X", or is left out with `missing:
 skip`. Saving refuses a lookup in a collection you can't read, and a run reads
 with the permissions of whoever runs it. A dry run (`preview_step`, the workflow
@@ -178,7 +367,7 @@ page's preview) shows each record's resolved context and lookups.
 `workflows.step_contract.preview_step` runs a step and returns what it
 proposes without writing anything.
 
-## Trying, testing and starting points
+## Trying and testing
 
 - `civex workflow run NAME --sample 20 --dry-run` tries the workflow on the 20
   most recently changed records it is for and prints what it would change; with
@@ -194,10 +383,6 @@ proposes without writing anything.
   `civex workflow test` makes each record, runs the workflow on it, checks the
   record against `expect` and keeps nothing. The workflow page has the same
   Test cases panel.
-- `civex workflow templates` lists starting points (clean a field, compute a
-  field, validate, webhook, nightly summary, run sox on attached audio) and
-  `civex workflow templates clean-text --schema sample --field title` writes
-  one, with its step script, into the project.
 - `GET /workflows/types/{schema}` gives a TypedDict (or `?language=typescript`
   interface) for a schema, for completion while writing step code.
 
@@ -287,7 +472,7 @@ touched, until civex is updated.
 
 In the app, **Workflows → New workflow** offers a few starting points (fill a
 field from a file's name, copy a field, put files on matching records, make a
-record for each file, run your own plugin on a file, records from a table, or
+record for each file, records from a table, or
 nothing) and opens the **builder**. The builder is a form:
 
 - **When it runs**: the kind of record it runs on, and whether adding or
@@ -333,7 +518,7 @@ civex workflow try read-sample-time --record 3f2b8c1e
 civex workflow try ./draft.yaml --record 3f2b8c1e --input files='*.csv'
 ```
 
-A plugin of yours that reaches outside civex (a web request, a file of its
+A `run:` step of yours that reaches outside civex (a web request, a file of its
 own) still does that during a try.
 
 ### On and off
@@ -354,5 +539,5 @@ see [Stopping automation](automation.md#stopping-automation).
 Any text editor works too: the app and the builder write the same file, and
 changes take effect on the next run with nothing to register. To share
 workflows with other computers, see
-[the library](sync.md#sharing-workflows-and-plugins). For your own steps, see
-[Writing a plugin](../extending/writing-a-plugin.md).
+[the library](sync.md#sharing-workflows). For your own steps, see
+[Steps](steps.md).

@@ -9,20 +9,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from civex.plugins import builtins, registry
-from civex.plugins.base import PluginTier
+from civex.workflows.builtins import BUILTINS
 
 PROSE_DIR = Path(__file__).resolve().parents[2] / "docs" / "_prose" / "plugins"
 MARKER = "<!-- civex:tables -->"
 
 
 def _registered_builtin_slugs() -> set[str]:
-    registry.discover_plugins(builtins)
-    return {
-        pid.removeprefix("civex.").partition("@")[0]
-        for pid, reg in registry.all_plugins().items()
-        if reg.tier == PluginTier.BUILTIN
-    }
+    return {pid.removeprefix("civex.").partition("@")[0] for pid in BUILTINS}
 
 
 def test_prose_files_match_registered_plugins() -> None:

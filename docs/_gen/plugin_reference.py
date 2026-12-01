@@ -1,5 +1,5 @@
-"""Generates docs/reference/plugins/<slug>.md for every registered builtin
-plugin by splicing an IOSpec/config table into the hand-written prose at
+"""Generates docs/reference/plugins/<slug>.md for every built-in
+step by splicing an IOSpec/config table into the hand-written prose at
 docs/_prose/plugins/<slug>.md. The per-plugin YAML examples and gotchas in
 that prose can't be derived from the plugin declarations, so they're kept
 hand-written rather than generated (tests/docs/test_plugin_prose_complete.py
@@ -11,12 +11,9 @@ from pathlib import Path
 from typing import Any
 
 import mkdocs_gen_files
-from civex_plugin_sdk.plugin_base import IOSpec
 
-from civex.plugins import builtins, registry
-from civex.plugins.registry import PluginRegistration
-
-registry.discover_plugins(builtins)
+from civex.workflows.builtins import BUILTINS
+from civex.workflows.builtins.base import BuiltinStep, IOSpec
 
 PROSE_DIR = Path("docs/_prose/plugins")
 MARKER = "<!-- civex:tables -->"
@@ -28,10 +25,10 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|")
 
 
-def header(reg: PluginRegistration) -> str:
+def header(reg: BuiltinStep) -> str:
     capabilities = ", ".join(f"`{c}`" for c in reg.capabilities) or "none"
     return (
-        f"**Plugin ID:** `{reg.id}`  \n"
+        f"**Step ID:** `{reg.id}`  \n"
         f"**Category:** `{reg.category}`  \n"
         f"**Capabilities:** {capabilities}\n\n"
     )
@@ -73,8 +70,7 @@ def _prop_default(prop: dict[str, Any]) -> str:
 
 
 def config_table(schema: dict) -> str:
-    """The plugin's own Config schema, as `describe` gives it (the
-    registration's `config_model` is a pass-through for every tier)."""
+    """The step's own Config schema."""
     properties = schema.get("properties", {})
     if not properties:
         return ""
@@ -92,14 +88,12 @@ def config_table(schema: dict) -> str:
     return "\n".join(lines) + "\n\n"
 
 
-for pid, reg in sorted(registry.all_plugins().items()):
-    if not pid.startswith("civex."):
-        continue
+for pid, reg in sorted(BUILTINS.items()):
     slug = pid.removeprefix("civex.").partition("@")[0]  # one page per step
     prose = (PROSE_DIR / f"{slug}.md").read_text()
     tables = (
         header(reg)
-        + config_table(reg.config_schema or {})
+        + config_table(reg.Config.model_json_schema())
         + io_table(reg.inputs, "Inputs")
         + io_table(reg.outputs, "Outputs")
     )

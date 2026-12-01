@@ -77,8 +77,8 @@ For a hub that owns all settings, leave out of `features`:
 | `settings_members` | Members & access, which the host manages on its own pages. App only. |
 
 Also leave out the features that need a machine: `volumes`, `store_admin`,
-`db_admin`, `local_workflows`, `plugin_editor`, `terminal`, `updates`, `logs`,
-`ai`, `open_folder`, `desktop`, `server_path_export`, `plugin_install` and
+`db_admin`, `local_workflows`, `terminal`, `updates`, `logs`,
+`ai`, `open_folder`, `desktop`, `server_path_export` and
 `remote_dial`.
 
 **`releases` is the one feature a host turns *on*.** It is off by default and

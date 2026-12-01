@@ -44,7 +44,7 @@ src/civex/
     protocols.py # Protocol interfaces
     local/       # SQLAlchemy implementations; s3/ for the bucket store
   db/            # models.py (SQLAlchemy 2.0 ORM), engine/session, migrations
-  plugins/       # runtime, launchers, host_api, registry, builtins/
+  workflows/builtins/  # civex's own steps: plain `invoke(inputs, config, ctx: WorkflowContext)`; `BUILTINS` is the fixed mapping
   workflows/     # definition.py (YAML models), executor.py (Kahn's topological sort)
   server/        # FastAPI app factory, routers/ (one per resource)
   testing/       # shipped test harness (Projects, sync peers, scenarios, FakeS3); no pytest import
@@ -57,7 +57,7 @@ src/civex/
 - `cli` → `services` via `AppContext`. Never touches repos or DB models directly.
 - `services` → `repositories/protocols` (interfaces). Never imports from `cli` or `db`.
 - `repositories/local` → `db/models`. The only layer that imports SQLAlchemy models.
-- `plugins` → `WorkflowContext` only. Never imports SQLAlchemy or sessions.
+- `workflows/builtins` → `WorkflowContext` only. Never imports SQLAlchemy or sessions.
 - `domain` has no imports from the rest of civex.
 
 ### AppContext and the public API
@@ -93,7 +93,7 @@ src/civex/
 
 ### Records
 
-- **`RecordService.update` replaces `data` whole.** Code that changes some fields uses `patched_data`/`patch` (plugins: `WorkflowContext.patch_record`), or it erases the rest.
+- **`RecordService.update` replaces `data` whole.** Code that changes some fields uses `patched_data`/`patch` (built-ins: `WorkflowContext.patch_record`), or it erases the rest.
 - `_check_references`: a reference target must be live, in the same collection or a `global` one. A collection holds records of every schema (no per-collection schema list).
 - `_check_unique` is the single uniqueness enforcement point (scope: same collection, same parent, live records of exactly that schema; a key with any blank field doesn't constrain). Keys are own field ids (`schemas.unique_keys`), defined only by `SchemaService.set_unique_keys`. Every path that brings records back goes through `_restore_clashes`. Not enforced by the database.
 - **Moving records**: `plan_move`/`move` is the one rule. **The database holds a child to its parent's collection** (`fk_records_parent_same_dataset`, deferred to commit).
@@ -163,7 +163,7 @@ Star topology: a project follows one **authority** (`civex serve` with `[sync] s
 - `audit_log.apply_state` is `applied`, `held` (this device has an unsent change to that thing) or `superseded`.
 - Security: devices join by one-time invite or approved login and sign in with an Ed25519 key (`civex/keys.py` is the one crypto module); only `join` and `session` take no token. On a serving project remote hosts reach only `/api/sync/v1/`; an authority on a network runs `civex serve --sync-only` behind the proxy. Devices connect only over `https://` (or `http://` to loopback; `domain/hosts.is_loopback`). Device id and keys live in `~/.civex/sync.toml`, never in the project folder.
 - `ssh://` addresses are HTTP through an SSH tunnel, not a second transport.
-- Workflows and plugins are shared through the library, never synced, and **nothing is written into `_civex/workflows`/`_civex/plugins` by sync or publishing** (describing a plugin runs it). The authority checks text without running it.
+- Workflows are shared through the library, never synced, and **nothing is written into `_civex/workflows` by sync or publishing**. The authority checks text without running it. A workflow with custom code (a plugin, `script:`/`cmd:`) is never accepted.
 - Failures go through `domain/sync.plain_failure` (plain words; technical text in `detail`). A sync failure is not toasted; the status bar holds it.
 - A new sync scenario goes in `civex.testing`, with a thin wrapper test in `tests/sync`. `tests/sync/test_invariants.py` must keep passing.
 - **Hosting surface for workflows.** `civex.workflows.host` is public to hosts, in one module: `run_pending(project, workflows=, place=)`, `list_definitions(project | {name: text})` (summaries plus a stable sha256; a project's own come from its library), `match_triggers(project, definitions, after, through=)` (which workflows a feed range starts, on which record ids; bounded, one pass), `next_fire(cron, after)`, and the `StepRunner` protocol; `Project.step_runner` is how a host supplies who runs program steps. `AppContext.job_svc.enqueue_run/enqueue_scheduled` queue runs. A scheduled run (`schedule: {cron, schema?, where?, limit?}`) is about those records, or about none (`workflow_jobs.record_id` is nullable). Everything else in `civex.workflows` is private.
@@ -194,28 +194,28 @@ A `formula` field is **worked out when read, never stored**: nothing in `records
 
 ### Bundles
 
-`BundleService` exports/imports a zip of schemas, collections, records (`records.jsonl`), optional files, workflows and plugins. Import writes each record through `RecordService.add(record_id=, ...)`, so validation, references, uniqueness, history and sync all apply; files go through `FileService.store`; workflow/plugin members pass `member_name_problem`. Not carried: history, views, saved exports, settings. In the app a bundle is "a copy for another project": "Export" on screen only ever means files and tables for use outside civex (code, CLI and API keep "bundle"). Copies are written straight into a folder of this computer through `FileAccessService.save_to`, the one rule, not through the browser.
+`BundleService` exports/imports a zip of schemas, collections, records (`records.jsonl`), optional files and workflows. Import writes each record through `RecordService.add(record_id=, ...)`, so validation, references, uniqueness, history and sync all apply; files go through `FileService.store`; workflow/plugin members pass `member_name_problem`. Not carried: history, views, saved exports, settings. In the app a bundle is "a copy for another project": "Export" on screen only ever means files and tables for use outside civex (code, CLI and API keep "bundle"). Copies are written straight into a folder of this computer through `FileAccessService.save_to`, the one rule, not through the browser.
 
 ### Retention
 
 `RetentionService` runs only when started by a person or cron (no scheduler) and counts first (`dry_run` default). History pruning keeps entries about anything currently deleted and each thing's first and latest entry. Unreferenced files afterwards are `GCService`'s job.
 
-### Workflows and plugins
+### Workflows and steps
 
 - `executor.run()` commits nothing; both drains run it inside `AppContext.all_or_nothing()` and commit once, so a failed run keeps none of its writes.
-- **What a plugin may ask of civex is one table**, `plugins/host_api.HOST_API`; a new host function is an entry there plus the SDK `Ctx` method (`test_host_api` holds the docs table to it).
-- Every plugin, built-in or not, runs over the SDK wire protocol; a tier is only a `Launcher`. Built-ins get an SDK `Ctx`, never a `WorkflowContext`. Custom plugins live in `_civex/plugins/*.py`, define `class Plugin(civex_plugin_sdk.Plugin)`, and declare their contract in the PEP 723 header (`[tool.civex]`).
-- Files go by path in one run folder outside the project; `host_api.inside_run` refuses paths outside it.
+- **What a step may ask of the records is one table**, `workflows/host_api.HOST_API` (+ `granted`/`dispatch`, gated by `needs.capabilities`); the step command line uses it.
+- Built-in steps (`workflows/builtins/`) are plain in-process calls that get the run's `WorkflowContext` (`BUILTINS`, run by `run_builtin`); custom code is `run:` command steps only (custom plugins, `script:` and `cmd:` steps were removed; `docs/guides/steps.md#from-a-plugin`).
+- Files go by path in one run folder outside the project (`workflows/run_folder.py`).
 - Triggers: `trigger_for_record()`. On create, `record_updated` fires only with non-null fields in `changed_fields`. `changed` is computed from stored values, never the response form (derived `resolved_filename` once made a file-watching workflow re-trigger itself on every save).
-- Manual inputs: `initial_outputs["__input__"]`. A Files step set to `source: run` is asked for by its step id: the executor fills its optional `provided` input from `__input__.<step id>` (uploaded `FileRef`s, or `{folder, glob, subfolders}` read by the step through the explicit-only `store_folder` host function, gated by `features.SERVER_PATH_IMPORT`, off on a hub). `workflows.definition.run_inputs(wf)` is what a run asks for.
-- **Step versions** (`workflows/upgrades.py`): built-in ids carry a version (`civex.save_records@1`; none = version 0, the pre-versioning steps). A contract change (id, config keys, inputs/outputs) needs a new plugin id, a bump of `upgrades.LATEST`, an `@upgrade(base, from_version)` function that rewrites the raw workflow dict, and golden pairs in `tests/workflows/test_step_upgrades.py`. `load_workflow` upgrades a file on read and rewrites it (old text kept as `<name>.yaml.bak`, atomically, never overwritten); `parse_workflow` upgrades in memory (shared/pasted/saved text). A step version beyond `LATEST` raises `NeedsNewerCivex`. A setting `{from_field: x}` is resolved by the executor from the record (`resolve_from_fields`).
-- **Program steps** (`StepDef.run`, `workflows/step_contract.py`): the executor never gives them a plugin; it stages the run's records (`WorkflowContext.batch` for a batch run) and files, calls a `StepRunner` (`Project.step_runner`, else `step_runner.LocalStepRunner`), and applies the answer through the context (`patch_record`/`create_record`/`store_path`), so every normal write rule applies. A runner is told only the request and a work folder; keep host-specific confinement out of civex. The contract is versioned (`CONTRACT_VERSION`; the SDK `civex_plugin_sdk.step` is stdlib only).
-- **One execution path**: `workflows/run.py::process_job` runs a claimed job and records its outcome; the local drain (`server/background.py`), the CLI (`prepare_context`) and a host (`run_pending(project, workflows=, place=)`) share it. A host passes definitions in (no folder) and gets only built-in plugins; permissions/actor are the project's, so writes are checked like any request. Built-in steps act on the anchor record only; `ctx.batch` is for program steps. Run reads: `GET /runs` (feature `workflow_runs`), derived from the job row (`WorkflowJobDTO.duration_seconds/records_touched/batch_size`).
+- Manual inputs: `initial_outputs["__input__"]`. A Files step set to `source: run` is asked for by its step id: the executor fills its optional `provided` input from `__input__.<step id>` (uploaded `FileRef`s, or `{folder, glob, subfolders}` read by the step through the `WorkflowContext.store_folder`, gated by `features.SERVER_PATH_IMPORT`, off on a hub). `workflows.definition.run_inputs(wf)` is what a run asks for.
+- **Step versions** (`workflows/upgrades.py`): built-in ids carry a version (`civex.save_records@1`; none = version 0, the pre-versioning steps). A contract change (id, config keys, inputs/outputs) needs a new step id, a bump of `upgrades.LATEST`, an `@upgrade(base, from_version)` function that rewrites the raw workflow dict, and golden pairs in `tests/workflows/test_step_upgrades.py`. `load_workflow` upgrades a file on read and rewrites it (old text kept as `<name>.yaml.bak`, atomically, never overwritten); `parse_workflow` upgrades in memory (shared/pasted/saved text). A step version beyond `LATEST` raises `NeedsNewerCivex`. A setting `{from_field: x}` is resolved by the executor from the record (`resolve_from_fields`).
+- **Program steps** (`StepDef.run`, `workflows/step_contract.py`): the executor never gives them a built-in; it stages the run's records (`WorkflowContext.batch` for a batch run) and files, calls a `StepRunner` (`Project.step_runner`, else `step_runner.LocalStepRunner`), and applies the answer through the context (`patch_record`/`create_record`/`store_path`), so every normal write rule applies. A runner is told only the request and a work folder; keep host-specific confinement out of civex. The contract is versioned (`CONTRACT_VERSION`; the SDK `civex_plugin_sdk.step` is stdlib only).
+- **One execution path**: `workflows/run.py::process_job` runs a claimed job and records its outcome; the local drain (`server/background.py`), the CLI (`prepare_context`) and a host (`run_pending(project, workflows=, place=)`) share it. A host passes definitions in (no folder) and gets only built-in steps; permissions/actor are the project's, so writes are checked like any request. Built-in steps act on the anchor record only; `ctx.batch` is for program steps. Run reads: `GET /runs` (feature `workflow_runs`), derived from the job row (`WorkflowJobDTO.duration_seconds/records_touched/batch_size`).
 - `AutomationConfig.paused` is the kill switch; `WorkflowJobService` is its one decision point. Every drain must pass `WorkflowContext.job_depth` (chains stop at `MAX_JOB_DEPTH`).
 - `civex.save_records` (files) refuses to guess: clashing keys are skipped and listed as `ambiguous`.
 - `utils/runNarrative.runProblems` (frontend) is the one rule for "finished with problems"; a new plugin output meaning "left something undone" belongs there.
 
-Built-in steps (`plugins/builtins/`, auto-discovered), in the app's three groups: Bring in: `civex.files@1`, `civex.table@1`; Work out: `civex.value_from_filename@1`; Save: `civex.save_records@1`, `civex.set_fields@1`.
+Built-in steps (`workflows/builtins/`, listed in `BUILTINS`; `GET /steps`), in the app's three groups: Bring in: `civex.files@1`, `civex.table@1`; Work out: `civex.value_from_filename@1`; Save: `civex.save_records@1`, `civex.set_fields@1`.
 
 ## Frontend
 
@@ -241,8 +241,7 @@ React + TypeScript (Vite), React Router, TanStack Query v5. `api/` typed fetch w
 | Add a CLI command | `src/civex/cli/<group>.py` + register in `src/civex/main.py` |
 | Add business logic | `src/civex/services/<name>_service.py` |
 | Add a DB table | `src/civex/db/models.py` + `repositories/protocols.py` + `repositories/local/` + a migration |
-| Add a built-in plugin | `src/civex/plugins/builtins/<name>.py` + `docs/_prose/plugins/<slug>.md` |
-| Add a container-tier plugin starter | `plugin-templates/<language>/` (see `plugin-templates/r/`) |
+| Add a built-in step | `src/civex/workflows/builtins/<name>.py` + `docs/_prose/plugins/<slug>.md` |
 | Add an API endpoint | `src/civex/server/routers/<resource>.py` |
 | New domain types | `src/civex/domain/dtos.py` or `domain/exceptions.py` |
 | Add a frontend API call | `frontend/src/api/<resource>.ts` + `frontend/src/hooks/use<Resource>.ts` |
@@ -257,12 +256,12 @@ The docs site is under `docs/` (MkDocs Material). Some pages are generated; edit
 |---|---|
 | `docs/reference/cli/*` | Generated from `civex.main:app` by `docs/_gen/_cli.py` |
 | `docs/reference/http-api.md` + `openapi.json` | Generated from `create_app().openapi()` |
-| `docs/reference/plugins/*` | Generated from the plugin registry + `docs/_prose/plugins/*.md` |
+| `docs/reference/plugins/*` | Generated from `BUILTINS` + `docs/_prose/plugins/*.md` |
 | everything else under `docs/` | Hand-written |
 
 - New CLI command: prose help only; no indented line art, never `\b` escapes.
 - New HTTP endpoint: a docstring, and `Field(description=)` on new request/response models.
-- New built-in plugin: `docs/_prose/plugins/<slug>.md` with the `<!-- civex:tables -->` marker, or CI fails.
+- New built-in step: `docs/_prose/plugins/<slug>.md` with the `<!-- civex:tables -->` marker, or CI fails.
 
 `make docs` serves with live reload; `make docs-build` runs the strict build CI uses.
 

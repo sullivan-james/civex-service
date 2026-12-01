@@ -37,7 +37,6 @@ _civex/
   civex.db        the database (SQLite)
   objects/        stored files
   workflows/      workflow YAML
-  plugins/        your own plugins
 ```
 
 **Which database?** If Docker is running, `civex init` sets up a PostgreSQL

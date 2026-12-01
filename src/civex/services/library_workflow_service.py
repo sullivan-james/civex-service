@@ -136,18 +136,15 @@ class LibraryWorkflowService(WorkflowService):
                     "Wait for them to finish, or use force=true to delete anyway "
                     "(those jobs will fail when they run)."
                 )
-        # Every version of the workflow goes, and so does each script that no
-        # other workflow runs: nothing is left in the library to find or fill
-        # it. (A script another workflow uses stays, for that workflow.)
-        from civex.services.library_service import _script_paths
-
+        # Every version of the workflow goes, and so do the files of its own
+        # folder, which no other workflow has: nothing is left in the library to
+        # find or fill it.
         self.library.withdraw(None, WORKFLOW, stem)
-        still_used = {
-            p for other in self._stems() for p in _script_paths(self._text(other) or "")
-        }
-        for script in _script_paths(text):
-            if script not in still_used and self.library.script_text(script):
-                self.library.withdraw(None, SCRIPT, script)
+        for own in self.library.workflow_file_names(stem):
+            self.library.withdraw(None, SCRIPT, own)
+
+    def list_files(self, stem: str) -> list[str]:
+        return self.library.workflow_file_names(stem)
 
     def read_script(self, path: str) -> str | None:
         problem = name_problem(SCRIPT, path)

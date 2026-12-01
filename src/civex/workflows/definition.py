@@ -65,6 +65,61 @@ class StepCache(BaseModel):
         return v
 
 
+#: Most folders and most key files one job cache names.
+MAX_CACHE_PATHS = 10
+
+
+class JobCache(BaseModel):
+    """What the workflow keeps between runs: folders (`paths`, relative to the
+    workspace, e.g. `.cache/pip` or `node_modules`) restored before the first
+    `run:` step and saved after the job's steps passed, found again by `key`
+    (files of the workflow's own folder, e.g. `requirements.txt`; the cache
+    starts empty when one changes). The job sets `XDG_CACHE_HOME` to
+    `.cache` in the workspace, so a tool that honours it (pip, uv, go) caches
+    in `.cache/<tool>` with no further setting. Only regular files and folders
+    are kept (links are not). Where the cache lives, how much of it and for
+    how long is the host's decision; a device keeps none."""
+
+    paths: list[str]
+    key: list[str] = []
+
+    @field_validator("paths")
+    @classmethod
+    def _paths(cls, v: list[str]) -> list[str]:
+        if not v or len(v) > MAX_CACHE_PATHS:
+            raise ValueError(f"`cache.paths` names 1 to {MAX_CACHE_PATHS} folders")
+        for d in v:
+            parts = d.split("/")
+            if (
+                not _WORKDIR.match(d)
+                or d.startswith("/")
+                or any(p in ("", ".", "..") for p in parts)
+            ):
+                raise ValueError(
+                    f"cache path '{d}' must be a folder inside the workspace "
+                    "(no leading '/', no '..'; for example `.cache/pip`)"
+                )
+        return v
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: list[str]) -> list[str]:
+        if len(v) > MAX_CACHE_PATHS:
+            raise ValueError(f"`cache.key` names at most {MAX_CACHE_PATHS} files")
+        for k in v:
+            parts = k.split("/")
+            if (
+                not k
+                or k.startswith("/")
+                or "\\" in k
+                or any(p in ("", ".", "..") for p in parts)
+            ):
+                raise ValueError(
+                    f"cache key file '{k}' must be a file of the workflow's own folder"
+                )
+        return v
+
+
 class Lookup(BaseModel):
     """A file fetched from another collection, keyed on a value: `from` the
     collection, the record whose fields equal `where` (a value may be
@@ -84,28 +139,114 @@ class Lookup(BaseModel):
     missing: Literal["fail", "skip"] = "fail"
 
 
+#: Most child records one run stages for a step (`children:`); more is an error.
+MAX_CHILDREN = 10_000
+
+
+class ChildSpec(BaseModel):
+    """What a step is given of one kind of child record: the records of schema
+    `children:` names that sit directly under the run's records. `where` keeps
+    those whose fields equal the values (`{label: whistle}`), `files` names the
+    file fields whose bytes are staged for the children (default: none, only
+    their fields), `limit` is the most children of this kind one run may stage
+    (at most `MAX_CHILDREN`); more is an error, never a silent cut."""
+
+    where: dict[str, Any] = {}
+    files: list[str] = []
+    limit: int = Field(default=MAX_CHILDREN, ge=1, le=MAX_CHILDREN)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+def check_children(v: Any) -> Any:
+    """`children:` as written: a list of schema names, or a mapping from schema
+    name to its `ChildSpec` (an empty entry is the defaults)."""
+    if isinstance(v, list):
+        if not all(isinstance(n, str) for n in v) or len(set(v)) != len(v):
+            raise ValueError("`children` lists each schema name once")
+        return {n: {} for n in v}
+    if isinstance(v, dict):
+        return {k: ({} if x is None else x) for k, x in v.items()}
+    return v
+
+
 _PLACEHOLDER = re.compile(r"\{context\.([A-Za-z_][\w-]*)\}")
 _PATH = re.compile(r"^[A-Za-z_][\w-]*\.[A-Za-z_][\w-]*$")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_SHELL = re.compile(r"^[A-Za-z0-9_./+-]+( [A-Za-z0-9_./=+-]+){0,4}$")
+_WORKDIR = re.compile(r"^[A-Za-z0-9_.@+-][A-Za-z0-9_./@+-]*$")
+#: Most characters one shell step's commands may hold.
+MAX_COMMAND_CHARS = 64 * 1024
+#: Most bytes one environment value may hold.
+MAX_ENV_VALUE = 8 * 1024
+#: Most variables one `env:` may set.
+MAX_ENV_VARS = 100
+
+
+def check_image(v: str | None) -> str | None:
+    """An image reference as written in a workflow, or ValueError."""
+    if v is not None and not _IMAGE.match(v):
+        raise ValueError(
+            f"'{v}' isn't an image reference (no spaces, and it can't start with '-')"
+        )
+    return v
+
+
+def check_env(env: dict[str, Any]) -> dict[str, str]:
+    """An `env:` mapping as strings (a number or a flag in YAML is its text), its
+    names plain variable names. `CIVEX_*` names are the host's own."""
+    if len(env) > MAX_ENV_VARS:
+        raise ValueError(f"`env` sets {len(env)} variables: the most is {MAX_ENV_VARS}")
+    out: dict[str, str] = {}
+    for name, value in env.items():
+        if not isinstance(name, str) or not _ENV_NAME.match(name):
+            raise ValueError(f"env name '{name}' must be letters, digits and '_'")
+        if name.upper().startswith("CIVEX_"):
+            raise ValueError(f"env '{name}': names starting with CIVEX_ are reserved")
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        elif isinstance(value, (int, float)):
+            value = str(value)
+        if not isinstance(value, str):
+            raise ValueError(f"env '{name}' must be a text, number or true/false")
+        if "\0" in value or len(value.encode("utf-8")) > MAX_ENV_VALUE:
+            raise ValueError(
+                f"env '{name}' holds a NUL or is over {MAX_ENV_VALUE // 1024} KB"
+            )
+        out[name] = value
+    return out
+
+
+#: Said to whoever writes a plugin, a `script:` step, a `cmd:` step or an image
+#: with no commands: custom code is `run:` commands only.
+REFUSED_PLUGIN_MESSAGE = (
+    "custom plugins were removed; write this as a `run:` step "
+    "(docs/guides/steps.md#from-a-plugin)"
+)
 
 
 class StepRun(BaseModel):
-    """A step that is a program speaking the step contract: a `script` (a file,
-    relative to `_civex/`: Python with `civex_plugin_sdk.step`), an `image` (a
-    container image, ideally pinned by digest), or both. A script with an image
-    runs in that image (the environment it needs); where steps don't run in
-    containers the image is not used and the script runs under uv. An image
-    with no `script` and no `cmd` speaks the contract itself; with `cmd` it
-    is an existing program run once per record: `{in.<field>}` is that
-    record's file in a file field, `{out.<name>}` an output file, whose
-    extension `outputs` gives (`outputs: {audio: wav}`) and which is saved to
-    the record's field of that name, `{param.<name>}` a parameter, `{id}`
-    the record id."""
+    """A step that is shell commands (`run:`), run by a `StepRunner`: written to
+    a file and run in the workspace, in an `image` (a container image, ideally
+    pinned by digest) when the step names one and the host runs containers.
+    What it changes it says with the `civex` command or files in `$CIVEX_OUT`
+    (`workflows.step_cli`)."""
 
-    script: str | None = None
     image: str | None = None
-    cmd: list[str] | None = None
+    # Shell commands (`run: |` on the step): written to a file and run with
+    # `bash -e` (or `shell`, one more program and its options, the file's path
+    # added last) in the workspace, the workflow's own files, as the working
+    # directory (or `working-directory` inside it). stdout and stderr go to the
+    # log; the step passes when the commands exit 0. `env` adds to the
+    # environment (the workflow's `env` first, the step's over it).
+    command: str | None = None
+    shell: str | None = None
+    working_directory: str | None = Field(default=None, alias="working-directory")
+    env: dict[str, str] = {}
+    # `continue-on-error: true` (commands only): the step failing does not stop
+    # the job or the run; it is reported as failed and the next step runs.
+    continue_on_error: bool = Field(default=False, alias="continue-on-error")
     params: dict = {}
-    outputs: dict[str, str] = {}
     # Which file fields are staged for the step: only these (default: all of
     # them). Name them, so a step that needs one audio field is not given every
     # large file on the record.
@@ -122,19 +263,78 @@ class StepRun(BaseModel):
     # the tree, never one per record).
     context: dict[str, str] = {}
     lookup: dict[str, Lookup] = {}
+    # Child records of the run's records, one schema each (`[selection]`, or a
+    # mapping with `where`, `files`, `limit`): staged in `$CIVEX_CHILDREN`,
+    # and their changes applied like the records'. Needs the workflow's
+    # `record_schema`, and a schema directly beneath it.
+    children: dict[str, ChildSpec] = {}
     # `context.<name>`: split a batch into groups sharing that value, the step
     # run once per group (so a lookup's file is loaded once for its group).
     group_by: str | None = None
 
+    model_config = ConfigDict(populate_by_name=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_removed_kinds(cls, data: Any) -> Any:
+        if isinstance(data, dict) and ("script" in data or "cmd" in data):
+            raise ValueError(REFUSED_PLUGIN_MESSAGE)
+        return data
+
+    @field_validator("children", mode="before")
+    @classmethod
+    def _children(cls, v: Any) -> Any:
+        return check_children(v)
+
+    @field_validator("command")
+    @classmethod
+    def _command(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        if not v.strip():
+            raise ValueError("`run` has no commands in it")
+        if "\0" in v or len(v) > MAX_COMMAND_CHARS:
+            raise ValueError(
+                f"`run` holds a NUL or is over {MAX_COMMAND_CHARS // 1024} KB of text"
+            )
+        return v
+
+    @field_validator("shell")
+    @classmethod
+    def _shell(cls, v: str | None) -> str | None:
+        if v is not None and not _SHELL.match(v):
+            raise ValueError(
+                f"shell '{v}' should be a program and a few options "
+                "(`bash`, `sh`, `python`, `bash --noprofile`)"
+            )
+        return v
+
+    @field_validator("working_directory")
+    @classmethod
+    def _workdir(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        parts = v.split("/")
+        if (
+            not _WORKDIR.match(v)
+            or v.startswith("/")
+            or any(p in ("", "..") for p in parts)
+        ):
+            raise ValueError(
+                f"working-directory '{v}' must be a folder inside the workspace "
+                "(no leading '/', no '..')"
+            )
+        return v
+
+    @field_validator("env", mode="before")
+    @classmethod
+    def _env(cls, v: Any) -> Any:
+        return check_env(v) if isinstance(v, dict) else v
+
     @field_validator("image")
     @classmethod
     def _image_ref(cls, v: str | None) -> str | None:
-        if v is not None and not _IMAGE.match(v):
-            raise ValueError(
-                f"'{v}' isn't an image reference (no spaces, and it can't "
-                "start with '-')"
-            )
-        return v
+        return check_image(v)
 
     @field_validator("setup")
     @classmethod
@@ -145,14 +345,8 @@ class StepRun(BaseModel):
 
     @model_validator(mode="after")
     def _one_kind(self) -> "StepRun":
-        if self.script is None and self.image is None:
-            raise ValueError("a `run` step needs a `script`, an `image`, or both")
-        if self.cmd is not None and (self.image is None or self.script is not None):
-            raise ValueError(
-                "`cmd` goes with `image` and no `script` (a script is the program)"
-            )
-        if self.outputs and self.cmd is None:
-            raise ValueError("`outputs` goes with `cmd`")
+        if self.command is None:
+            raise ValueError(REFUSED_PLUGIN_MESSAGE)
         for name, path in self.context.items():
             if not _PATH.match(path):
                 raise ValueError(
@@ -199,14 +393,39 @@ class StepDef(BaseModel):
     run: StepRun | None = None
     config: dict = {}
     inputs: dict[str, str] = {}  # input_name → "step_id.output_name"
-    # Wall-clock budget in seconds for this step's plugin run; overrides
-    # [plugins].default_timeout_seconds from config.toml when set. Only
-    # consulted for subprocess/container-tier plugins.
+    # Wall-clock budget in seconds for this step; overrides
+    # [workflows].step_timeout from config.toml when set.
     timeout: int | None = None
     # Restricted boolean expression (see workflows/conditions.py) gating
     # whether the executor dispatches this step at all. "if" is a Python
     # keyword, hence the alias.
     if_: str | None = Field(default=None, alias="if")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _shell_form(cls, data: Any) -> Any:
+        """`run: |` with the commands as text: the step's other keys that belong
+        to the program (`image`, `shell`, `env`, `working-directory`, `setup`,
+        `cache`, ...) are the `run:` block's, written beside it as in
+        GitHub's workflow files. `run:` as a mapping stays as it was."""
+        if not isinstance(data, dict) or not isinstance(data.get("run"), str):
+            return data
+        own = {"id", "plugin", "run", "config", "inputs", "timeout", "if"}
+        data = dict(data)
+        block: dict[str, Any] = {"command": data.pop("run")}
+        for key in list(data):
+            if key not in own:
+                block[key] = data.pop(key)
+        known = {f.alias or n for n, f in StepRun.model_fields.items()} | set(
+            StepRun.model_fields
+        )
+        unknown = sorted(set(block) - known)
+        if unknown:
+            raise ValueError(
+                f"step '{data.get('id')}': '{unknown[0]}' isn't a key of a `run:` step"
+            )
+        data["run"] = block
+        return data
 
     @model_validator(mode="after")
     def _run_or_plugin(self) -> "StepDef":
@@ -312,6 +531,17 @@ class WorkflowDef(BaseModel):
     # edit) starts one run holding all of them, not one run per record.
     batch: bool = False
     needs: Needs = Needs()
+    # Variables every `run:` step starts with (a
+    # step's own `env` wins).
+    env: dict[str, str] = {}
+    # The container image `run:` steps run in when they name none
+    # of their own (a step's `image` wins): one image for the whole job.
+    image: str | None = None
+    # Folders the job keeps between runs (see `JobCache`).
+    cache: JobCache | None = None
+    # `children:` for every `run:` step that sets none of
+    # its own (see `StepRun.children`).
+    children: dict[str, ChildSpec] = {}
     triggers: Triggers | None = None
     record_schema: str | None = (
         None  # schema the anchor record must have; enforced on manual runs
@@ -319,8 +549,34 @@ class WorkflowDef(BaseModel):
     inputs: dict[str, WorkflowInput] | None = None
     steps: list[StepDef]
 
+    @field_validator("env", mode="before")
+    @classmethod
+    def _env(cls, v: Any) -> Any:
+        return check_env(v) if isinstance(v, dict) else v
+
+    @field_validator("image")
+    @classmethod
+    def _image_ref(cls, v: str | None) -> str | None:
+        return check_image(v)
+
+    @field_validator("children", mode="before")
+    @classmethod
+    def _children(cls, v: Any) -> Any:
+        return check_children(v)
+
     @model_validator(mode="after")
     def _consistent(self) -> "WorkflowDef":
+        if (self.children or any(s.run and s.run.children for s in self.steps)) and (
+            not self.record_schema
+        ):
+            raise ValueError(
+                "`children` needs `record_schema`: the kind of record whose "
+                "children are staged"
+            )
+        if self.cache is not None and not any(
+            s.run is not None and s.run.command is not None for s in self.steps
+        ):
+            raise ValueError("`cache` goes with a workflow that has `run:` commands")
         t = self.triggers
         if t is not None and t.schedule is not None and self.runs_on != "server":
             raise ValueError(
@@ -335,6 +591,19 @@ class WorkflowDef(BaseModel):
         if self.needs.secrets and self.runs_on != "server":
             raise ValueError("secrets are only available to `runs_on: server`")
         return self
+
+
+def effective_run(wf: WorkflowDef, spec: StepRun) -> StepRun:
+    """The step's `run:` as it is run: the workflow's `image` for a step that names none, and the workflow's `env` under the step's own.
+    The one place a host and the executor read these from."""
+    update: dict[str, Any] = {}
+    if spec.image is None and wf.image:
+        update["image"] = wf.image
+    if wf.env:
+        update["env"] = {**wf.env, **spec.env}
+    if wf.children and not spec.children:
+        update["children"] = wf.children
+    return spec.model_copy(update=update) if update else spec
 
 
 def run_inputs(wf: WorkflowDef) -> dict[str, WorkflowInput]:

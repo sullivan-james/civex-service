@@ -42,9 +42,6 @@ civex --version
     pip install civex
     ```
 
-    Custom plugins still need `uv` on your PATH. `civex doctor` says whether it's
-    found.
-
 ## Desktop app
 
 Download it from the release page. It opens civex in its own window, with a
@@ -95,11 +92,10 @@ In the app: **Settings → Updates**, or the notice in the status bar. Either wa
 ## Something wrong?
 
 ```bash
-civex doctor          # add --fix to clean up stale plugin environments
+civex doctor
 ```
 
-It checks for another `civex` earlier on your PATH, missing packages, `uv`, and
-whether custom plugins can start. Run inside a project, it checks the project's
+It checks for another `civex` earlier on your PATH and missing packages. Run inside a project, it checks the project's
 data too. Each problem comes with the fix.
 
 **Next:** [Your first project →](first-project.md)

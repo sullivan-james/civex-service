@@ -13,11 +13,12 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from civex.domain.exceptions import PluginExecutionError
-from civex.workflows.definition import _PLACEHOLDER
+from civex.domain.exceptions import StepExecutionError
+from civex.workflows import step_cli
+from civex.workflows.definition import _PLACEHOLDER, MAX_CHILDREN
 
 if TYPE_CHECKING:
-    from civex.plugins.base import WorkflowContext
+    from civex.workflows.workflow_context import WorkflowContext
     from civex.workflows.definition import Lookup, StepRun
 
 _MAX_DEPTH = 12
@@ -116,7 +117,7 @@ def resolve_lookups(
                 if lk.missing == "skip":
                     skipped[rid] = message
                     continue
-                raise PluginExecutionError(
+                raise StepExecutionError(
                     f"record {rid[:8]}: {message}", kind="lookup_missing"
                 )
             paths[rid][name] = found
@@ -135,7 +136,7 @@ def _schema_for(ctx: WorkflowContext, lk: Lookup, fields: list[str]) -> str:
         if need <= {f.name for f in ctx.schema_fields(s.name)}
     ]
     if len(fits) != 1:
-        raise PluginExecutionError(
+        raise StepExecutionError(
             f"say which kind of record to look up in {lk.from_} (`schema:`): "
             + (
                 f"{', '.join(fits)} all fit"
@@ -170,7 +171,7 @@ def _fetch(
     if not found:
         return None
     if len(found) > 1:
-        raise PluginExecutionError(
+        raise StepExecutionError(
             f"more than one {lk.from_} record where "
             + " and ".join(f"{k} = {v}" for k, v in where.items())
             + ": a lookup must match exactly one",
@@ -184,3 +185,83 @@ def _fetch(
     dest.parent.mkdir(parents=True, exist_ok=True)
     ctx.copy_file(ref["sha256"], dest)  # the same bounded fetch as input files
     return rel.as_posix()
+
+
+def stage_children(
+    ctx: WorkflowContext,
+    records: list[Any],
+    spec: StepRun,
+    work: Path,
+    budget_bytes: int | None = None,
+) -> list[str]:
+    """Stage the child records `spec.children` names, and return their ids.
+
+    The children of each record, one page at a time, go to `in/_children.jsonl`
+    (`$CIVEX_CHILDREN`, a line each: `{id, schema, parent, fields}`) and are
+    forgotten as they are written, so a run holds only their ids. A child's
+    files are staged (`in/<id>/<field>/<name>`, as a record's are) only for the
+    file fields its `children` entry lists. More than `limit` children of a
+    schema, `MAX_CHILDREN` in all, or more file bytes than `budget_bytes` (what
+    is left of the step's scratch space) is an error, never a silent cut."""
+    ids: list[str] = []
+    if not spec.children:
+        return ids
+    (work / "in").mkdir(parents=True, exist_ok=True)
+    used = 0
+    with (work / "in" / step_cli.CHILDREN_FILE).open("w") as out:
+        for schema, cs in spec.children.items():
+            names = {f.name for f in ctx.schema_fields(schema)}
+            missing = sorted({*cs.where, *cs.files} - names)
+            if missing:
+                raise StepExecutionError(
+                    f"children '{schema}': no field {', '.join(missing)}",
+                    kind="children_field",
+                )
+            nodes = [{"field": f, "op": "eq", "value": v} for f, v in cs.where.items()]
+            tree = (
+                None if not nodes else nodes[0] if len(nodes) == 1 else {"and": nodes}
+            )
+            found = 0
+            for rec in records:
+                for page in ctx.stream_children(str(rec.id), schema, tree):
+                    for child in page:
+                        found += 1
+                        if found > cs.limit or len(ids) >= MAX_CHILDREN:
+                            raise StepExecutionError(
+                                f"more than {min(cs.limit, MAX_CHILDREN)} "
+                                f"'{schema}' children in this run: narrow "
+                                "them with `where` (the most is "
+                                f"{MAX_CHILDREN})",
+                                kind="children_limit",
+                            )
+                        cid = str(child.id)
+                        ids.append(cid)
+                        out.write(
+                            json.dumps(
+                                {
+                                    "id": cid,
+                                    "schema": child.schema_name,
+                                    "parent": str(rec.id),
+                                    "fields": child.data,
+                                },
+                                default=str,
+                            )
+                            + "\n"
+                        )
+                        for field in cs.files:
+                            ref = child.data.get(field)
+                            if not (isinstance(ref, dict) and "sha256" in ref):
+                                continue
+                            dest = (
+                                work / "in" / cid / field / Path(ref["filename"]).name
+                            )
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            ctx.copy_file(ref["sha256"], dest)
+                            used += dest.stat().st_size
+                            if budget_bytes is not None and used > budget_bytes:
+                                raise StepExecutionError(
+                                    "the children's files are over the step's scratch "
+                                    "space (`needs.resources.scratch`)",
+                                    kind="scratch_exceeded",
+                                )
+    return ids

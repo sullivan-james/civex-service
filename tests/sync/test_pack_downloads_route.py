@@ -22,7 +22,7 @@ from civex.server.app import create_app
 from civex.services import sync_service
 from civex.services.sync_transport import PackAnswer
 
-from .test_parallel_downloads import Line, _cite, _phone
+from .test_parallel_downloads import Line, _phone
 
 URL = "/api/sync/v1/files/pack/download"
 

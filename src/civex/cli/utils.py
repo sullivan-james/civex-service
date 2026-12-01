@@ -158,7 +158,7 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list
     import io
     import logging as _logging
 
-    from civex.plugins import registry as plugin_registry
+    from civex.workflows.builtins import BUILTINS
     from civex.workflows import executor
     from civex.workflows.run import prepare_context
 
@@ -202,12 +202,6 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list
     root.setLevel(min(prev_level, _logging.DEBUG))
     try:
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
-            # Discovery runs inside the log-capture block (rather than once
-            # up front) so a broken plugin file's log.warning() -- and thus
-            # which file failed and why -- lands in this job's log instead of
-            # vanishing into the process's own stderr (CIVEX-112).
-            plugin_registry.discover_user_plugins(config.civex_dir / "plugins")
-            plugins = plugin_registry.all_plugins()
             # job_depth is what ends a chain of workflows that keep triggering
             # each other; without it every hop here would start again at 0.
             wf_ctx = prepare_context(ctx, job)
@@ -221,9 +215,9 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list
                     step_executions = executor.run(
                         wf_def,
                         wf_ctx,
-                        plugins,
+                        BUILTINS,
                         initial_outputs=job.input_data or None,
-                        default_timeout_seconds=config.plugins.default_timeout_seconds,
+                        default_timeout_seconds=config.workflows.step_timeout,
                         should_stop=lambda: ctx.job_svc.should_stop(job.id),
                     )
             except JobCancelled as e:

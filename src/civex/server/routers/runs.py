@@ -11,10 +11,15 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from civex.context import AppContext
-from civex.server.deps import get_read_ctx, reads_whole_project
+from civex.server.deps import get_ctx, get_read_ctx, reads_whole_project
 from civex.domain.features import HOSTED_RUNS
-from civex.server.models import WorkflowRunResponse
-from civex.workflows.hosted_runs import HostedRuns
+from civex.server.models import RerunRunRequest, WorkflowRunResponse
+from civex.workflows.hosted_runs import (
+    CancelsRuns,
+    HostedRuns,
+    RerunOptions,
+    RerunsRuns,
+)
 
 # A run's log holds the records it was about: for someone who can see everything.
 router = APIRouter(prefix="/runs", tags=["jobs"], dependencies=[reads_whole_project()])
@@ -69,7 +74,9 @@ def get_run(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
         found = hosted.get_run(run_id)
         if found is None:
             raise HTTPException(404, detail=f"Run '{run_id}' not found")
-        return WorkflowRunResponse.from_host(found.run, found.log)
+        return WorkflowRunResponse.from_host(
+            found.run, found.log, found.artifacts, found
+        )
     try:
         job = ctx.job_svc.get_job(uuid.UUID(run_id))
     except ValueError:
@@ -77,3 +84,35 @@ def get_run(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
     if job is None:
         raise HTTPException(404, detail=f"Run '{run_id}' not found")
     return WorkflowRunResponse.from_dto(job, detail=True)
+
+
+@router.post("/{run_id}/cancel", response_model=WorkflowRunResponse)
+def cancel_run(run_id: str, ctx: AppContext = Depends(get_ctx)):
+    """Stop a run the host made. The host decides who may, and says no with the
+    reason; a host that cannot stop runs answers 501."""
+    hosted = _hosted(ctx)
+    if hosted is None or not isinstance(hosted, CancelsRuns):
+        raise HTTPException(501, detail="Runs here cannot be stopped from this page.")
+    run = hosted.cancel(run_id)
+    return WorkflowRunResponse.from_host(run)
+
+
+@router.post("/{run_id}/rerun", response_model=WorkflowRunResponse, status_code=202)
+def rerun_run(
+    run_id: str,
+    body: RerunRunRequest | None = None,
+    ctx: AppContext = Depends(get_ctx),
+):
+    """Run a run again as the host allows: on every record again, only on the
+    ones it did not get done, and/or fresh. Answers the new run."""
+    hosted = _hosted(ctx)
+    if hosted is None or not isinstance(hosted, RerunsRuns):
+        raise HTTPException(501, detail="Runs here cannot be run again from this page.")
+    body = body or RerunRunRequest()
+    run = hosted.rerun(
+        run_id,
+        RerunOptions(
+            only_failed=body.only_failed, fresh=body.fresh, actor=ctx.project.actor
+        ),
+    )
+    return WorkflowRunResponse.from_host(run)

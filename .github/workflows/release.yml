@@ -57,14 +57,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Verify the SDK civex depends on is published
-        # civex declares civex-plugin-sdk as a normal dependency, so the
-        # in-repo SDK version must already be on PyPI or `pip install civex`
-        # can't resolve it (the v1.0.5 failure). Push the sdk-v* tag first.
-        run: |
-          uv run --no-project --with packaging python scripts/check_sdk_sync.py check
-          uv run --no-project --with packaging python scripts/check_sdk_sync.py require-published
-
       - name: Build wheel
         run: |
           pip install build

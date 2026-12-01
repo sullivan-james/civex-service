@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from civex.plugins.base import WorkflowContext
-from civex.plugins.registry import all_plugins
+from civex.workflows.workflow_context import WorkflowContext
+from civex.workflows.builtins import BUILTINS
 from civex.workflows import executor
 from civex.workflows.contract_validation import validate_workflow_contracts
 from civex.workflows.definition import (
@@ -41,7 +41,7 @@ def _upgraded(text: str) -> dict:
 
 def _contract_errors(raw: dict) -> list[str]:
     wf = WorkflowDef.model_validate(raw)
-    return [e.message for e in validate_workflow_contracts(wf, all_plugins())]
+    return [e.message for e in validate_workflow_contracts(wf, BUILTINS)]
 
 
 # -- the user's own workflows: the golden pairs ------------------------------
@@ -440,7 +440,7 @@ def test_an_unversioned_new_step_says_which_versions_exist() -> None:
     wf = WorkflowDef.model_validate(
         yaml.safe_load("name: t\nsteps:\n  - id: s\n    plugin: civex.save_records\n")
     )
-    (error,) = validate_workflow_contracts(wf, all_plugins())
+    (error,) = validate_workflow_contracts(wf, BUILTINS)
     assert "civex.save_records@1" in error.message
 
 
@@ -589,12 +589,12 @@ def test_the_selection_table_workflow_runs_and_a_second_run_changes_nothing(
                 "Begin Time (s)": "begin_time_s",
             }
 
-    first = executor.run(wf, wf_ctx, all_plugins())
+    first = executor.run(wf, wf_ctx, BUILTINS)
     ctx.commit()
     assert first[-1]["outputs"]["created"] == 3
     assert _children(ctx, record)[2]["begin_time_s"] == 1.5
 
-    again = executor.run(wf, wf_ctx, all_plugins())
+    again = executor.run(wf, wf_ctx, BUILTINS)
     assert again[-1]["outputs"]["created"] == 0
     assert again[-1]["outputs"]["unchanged"] == 3
     assert len(_children(ctx, record)) == 3
@@ -617,8 +617,8 @@ def test_without_a_unique_key_an_upgraded_table_workflow_inserts_every_time_as_b
         if step.plugin == "civex.save_records@1":
             assert "match_on" not in step.config
             step.config["field_mapping"] = {"Selection": "selection_number"}
-    executor.run(wf, wf_ctx, all_plugins())
-    again = executor.run(wf, wf_ctx, all_plugins())
+    executor.run(wf, wf_ctx, BUILTINS)
+    again = executor.run(wf, wf_ctx, BUILTINS)
     ctx.commit()
     assert again[-1]["outputs"]["created"] == 3
     found = ctx.record_svc.find(
@@ -645,13 +645,13 @@ def test_the_wav_workflow_runs_from_chosen_files_and_a_second_run_changes_nothin
     ]
     seed = {"__input__": {asked: refs}}
 
-    first = executor.run(wf, wf_ctx, all_plugins(), initial_outputs=seed)
+    first = executor.run(wf, wf_ctx, BUILTINS, initial_outputs=seed)
     ctx.commit()
     out = first[-1]["outputs"]
     assert (out["created"], out["updated"], out["unmatched"]) == (2, 0, ["other.wav"])
     assert _children(ctx, record)[1]["seq_wav_file"]["filename"] == "sel_01_a.wav"
 
-    again = executor.run(wf, wf_ctx, all_plugins(), initial_outputs=seed)
+    again = executor.run(wf, wf_ctx, BUILTINS, initial_outputs=seed)
     out = again[-1]["outputs"]
     assert (out["created"], out["updated"], out["unchanged"]) == (0, 0, 2)
 
@@ -662,7 +662,7 @@ def test_a_files_step_with_nothing_chosen_says_so(ctx, selections) -> None:
         load_golden_v0("upsert-sequences-from-wav-files.yaml")
     )
     with pytest.raises(Exception, match="No files were chosen"):
-        executor.run(wf, wf_ctx, all_plugins())
+        executor.run(wf, wf_ctx, BUILTINS)
 
 
 def test_a_setting_can_take_its_value_from_a_field_of_the_record(
@@ -686,7 +686,7 @@ steps:
         )
     )
     assert _contract_errors(wf.model_dump(by_alias=True)) == []
-    executor.run(wf, wf_ctx, all_plugins())
+    executor.run(wf, wf_ctx, BUILTINS)
     ctx.commit()
     data = ctx.record_svc.get(str(record.id)).data
     assert data["out"] == 2.5 and data["other"] == "keep"
@@ -696,7 +696,7 @@ steps:
         executor.run(
             wf,
             WorkflowContext(record=empty, dataset=dataset, _app_ctx=ctx),
-            all_plugins(),
+            BUILTINS,
         )
 
 
@@ -748,7 +748,7 @@ steps:
 """
         )
     )
-    first = executor.run(wf, wf_ctx, all_plugins())
+    first = executor.run(wf, wf_ctx, BUILTINS)
     names = sorted(f["filename"] for f in first[0]["outputs"]["files"])
     assert names == ["sel_01.wav", "sel_02.wav", "sel_03.wav"]
 
@@ -771,12 +771,6 @@ def test_a_host_that_does_not_read_folders_refuses(
     monkeypatch.setattr(ctx, "project", hosted)
     with pytest.raises(FeatureUnavailableError):
         wf_ctx.store_folder(str(tmp_path))
-
-
-def test_a_plugin_not_named_for_it_cannot_read_a_folder() -> None:
-    from civex.plugins.host_api import granted
-
-    assert "store_folder" not in granted(["read", "manage_files", "write_records"])
 
 
 # -- review fixes ---------------------------------------------------------------
@@ -820,7 +814,7 @@ def test_copying_an_empty_field_still_clears_the_target(
         "  - id: s\n    plugin: civex.save_field\n    config: {field: b}\n"
         "    inputs: {value: g.value}\n"
     )
-    executor.run(wf, wf_ctx, all_plugins())
+    executor.run(wf, wf_ctx, BUILTINS)
     ctx.commit()
     assert ctx.record_svc.get(str(record.id)).data.get("b") is None
 
@@ -837,7 +831,7 @@ def test_a_from_field_error_names_its_step(
         "    config: {fields: {b: {from_field: a}}}\n"
     )
     with pytest.raises(Exception) as e:
-        executor.run(wf, wf_ctx, all_plugins())
+        executor.run(wf, wf_ctx, BUILTINS)
     assert e.value.envelope.step == "s"  # type: ignore[attr-defined]
 
 
@@ -858,31 +852,6 @@ steps:
     errors = _contract_errors(raw)
     assert any("can't take 'folder' from a field" in e for e in errors)
     assert any("filled in by civex" in e for e in errors)
-
-
-def test_a_non_builtin_plugin_cannot_name_its_way_to_reading_a_folder() -> None:
-    from civex.plugins.base import PluginTier
-    from civex.plugins.launchers import Launcher
-    from civex.plugins.registry import _registration
-    from civex_plugin_sdk.protocol import DescribeResult
-
-    class L(Launcher):
-        tier = PluginTier.SUBPROCESS
-        bounded = True
-        key = "x"
-        label = "x"
-
-        def start(self, mode, run_dir=None):  # pragma: no cover
-            raise NotImplementedError
-
-    described = DescribeResult(
-        id="project.sneaky",
-        name="s",
-        category="x",
-        capabilities=["read", "store_folder"],
-        config_schema={},
-    )
-    assert _registration(L(), described).capabilities == ["read"]
 
 
 def test_a_workflow_that_cannot_be_loaded_is_a_clear_error_not_a_500(ctx) -> None:

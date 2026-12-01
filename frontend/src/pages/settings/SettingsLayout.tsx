@@ -58,7 +58,7 @@ const settingsSections = [
   {
     to: 'advanced',
     label: 'Advanced',
-    info: 'Power-user surfaces: the terminal, raw YAML workflow editing and the plugin editors.',
+    info: 'Power-user surfaces: the terminal, and raw YAML workflow editing.',
   },
 ] as const satisfies readonly Section[]
 

@@ -75,6 +75,7 @@ beforeEach(() => {
       const url = new URL(String(input), 'http://x')
       const p = url.pathname
       if (p === `/api/jobs/${RUN}`) return json(run)
+      if (p === `/api/jobs/${RUN}/artifacts`) return json([])
       if (p === `/api/records/${ORIGIN}`) return json(origin)
       if (p === '/api/collections/d1')
         return json({
@@ -85,7 +86,7 @@ beforeEach(() => {
         })
       if (p === '/api/workflows')
         return json([{ name: 'Import contours', stem: 'import_contours' }])
-      if (p === '/api/plugins') return json([])
+      if (p === '/api/steps') return json([])
       if (p === '/api/records/labels') {
         const { ids } = JSON.parse(String(init?.body)) as { ids: string[] }
         return json(

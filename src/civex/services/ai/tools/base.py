@@ -1,5 +1,5 @@
 """AiTool ABC + AiToolContext -- the tool registry's equivalent of
-the plugins' declarations and WorkflowContext, for AI-assistant tools.
+the built-in steps' declarations and WorkflowContext, for AI-assistant tools.
 
 A tool's run() body should read like a CLI command: unpack tool_input, call
 one or a few service methods, shape the result. Nothing else -- see CLAUDE.md
@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any, Iterator
 if TYPE_CHECKING:
     from civex.context import AppContext
     from civex.services.dataset_service import DatasetService
-    from civex.services.plugin_service import PluginService
     from civex.services.record_service import RecordService
     from civex.services.schema_service import SchemaService
     from civex.services.workflow_job_service import WorkflowJobService
@@ -30,7 +29,6 @@ class AiToolContext:
     record_svc: RecordService
     job_svc: WorkflowJobService
     workflow_svc: WorkflowService
-    plugin_svc: PluginService
     _app_ctx: AppContext  # escape hatch: validation_scope() needs the session
 
     @contextmanager

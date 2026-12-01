@@ -1,8 +1,9 @@
 """The step contract: how a step that is a program, not a built-in, is called.
 
-Language-neutral JSON, so a step can be written in anything that reads stdin
-and writes stdout (Python with `civex_plugin_sdk.step`, R, Julia, Go, a shell
-script, an image such as sox or ffmpeg).
+The request and answer are language-neutral JSON between civex and whoever
+runs the step (`StepRunner`); a `run:` step itself is shell commands, which see
+the request as environment variables and files (`$CIVEX_RECORDS`, ...) and
+answer with the `civex` command or files in `$CIVEX_OUT`.
 
 Request (one JSON document on stdin)::
 
@@ -25,7 +26,17 @@ only under `out/`. Response (one JSON document on stdout; stderr is a log)::
                  "fields": {...}, "parent": "<record id>" | null}],
      "files":  [{"record": "<id>", "field": "<file field>",
                  "path": "<relative to out/>", "filename": "..." | null}],
-     "log":    ["..."]}
+     "log":    ["..."],
+     "delete": ["<record id>"]}   # records of this request, removed after the step
+
+A step with `run` commands (a shell step) answers with its log: the commands'
+output, pass or fail by exit code. What it changes it says with the `civex`
+command or plain files in `$CIVEX_OUT` (`workflows.step_cli` defines them): the
+host reads them after the step as the same answer (`{"output": {name: value}}`
+too: text for later steps), merged with this document's for a script step. A
+shell or script step's request also carries `workspace` ({files, script}, `civex.workflows.workspace`):
+the workflow's own files for the runner to check out into the step's working
+directory.
 
 Pure data in and out; `civex.workflows.step_runner` runs a step, and
 `execute_step` here stages the files, asks a `StepRunner` and applies (or, for
@@ -35,6 +46,7 @@ a preview, only returns) what came back.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from contextlib import nullcontext
 import time
@@ -42,7 +54,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from civex.domain.exceptions import PluginContractError, PluginExecutionError
+from civex.domain.exceptions import StepContractError, StepExecutionError
+from civex.domain.permissions import WRITE_RECORDS
+from civex.workflows import step_cli, step_find
 from civex.workflows.step_files import folder_size, is_safe_output
 
 CONTRACT_VERSION = 1
@@ -178,6 +192,7 @@ RESPONSE_SCHEMA: dict[str, Any] = {
             },
         },
         "log": {"type": "array", "items": _STR},
+        "delete": {"type": "array", "items": _STR},
     },
 }
 
@@ -191,8 +206,8 @@ class StepRunner(Protocol):
     `work`, the folder holding `in/` (staged inputs) and `out/` (where the step
     writes); the runner sets `context.root` to where `work` is as the step sees
     it. `spec` is the step's `run:` block (`workflows.definition.StepRun`).
-    Returns the parsed response; raises `PluginExecutionError` (or a subclass,
-    `PluginTimeoutError` for a step that outran `timeout`) on failure.
+    Returns the parsed response; raises `StepExecutionError` (or a subclass,
+    `StepTimeoutError` for a step that outran `timeout`) on failure.
     """
 
     def run(
@@ -208,6 +223,13 @@ class StepChanges:
     create: list[dict[str, Any]] = field(default_factory=list)
     files: list[dict[str, Any]] = field(default_factory=list)
     log: list[str] = field(default_factory=list)
+    # Records of the request the step asks to delete (`civex records delete`).
+    delete: list[str] = field(default_factory=list)
+    # Named values the step leaves for later steps (`civex output name=value`).
+    outputs: dict[str, str] = field(default_factory=dict)
+    # Tables the step left as `$CIVEX_OUT/tables/<name>.csv`, in the table
+    # envelope a later built-in reads (`workflows.io_convert`).
+    tables: dict[str, Any] = field(default_factory=dict)
     duration_seconds: float = 0.0
     # What each record was given beyond its own fields: {id: {context, lookup}}
     # (or `skipped`: why a record was left out), for a dry run to show.
@@ -219,62 +241,148 @@ class StepChanges:
             "create": self.create,
             "files": self.files,
             "log": self.log,
+            "delete": self.delete,
+            "outputs": self.outputs,
             "duration_seconds": self.duration_seconds,
             "resolved": self.resolved,
         }
+
+    def absorb(self, other: StepChanges) -> None:
+        """`other`'s changes after this one's (a field set twice keeps the later)."""
+        for rid, fields in other.set.items():
+            self.set.setdefault(rid, {}).update(fields)
+        self.create += other.create
+        self.files += other.files
+        self.log += other.log
+        self.delete += [i for i in other.delete if i not in self.delete]
+        self.outputs.update(other.outputs)
+        self.tables.update(other.tables)
 
     def counts(self) -> dict[str, int]:
         return {
             "records_set": len(self.set),
             "records_created": len(self.create),
+            "records_deleted": len(self.delete),
             "files": len(self.files),
         }
 
 
+def given_ids(request: dict[str, Any]) -> set[str]:
+    """The ids a step may name: its records, and the children staged for it
+    (`request["child_ids"]`, set by `stage_children`)."""
+    return {r["id"] for r in request["records"]} | set(request.get("child_ids") or [])
+
+
 def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
-    """The response as `StepChanges`, or PluginContractError saying what is
+    """The response as `StepChanges`, or StepContractError saying what is
     wrong. A step may only name records it was given."""
     if not isinstance(raw, dict):
-        raise PluginContractError("the step's answer must be a JSON object")
-    unknown = set(raw) - {"set", "create", "files", "log", "contract"}
+        raise StepContractError("the step's answer must be a JSON object")
+    unknown = set(raw) - {
+        "set",
+        "create",
+        "files",
+        "log",
+        "contract",
+        "output",
+        "delete",
+    }
     if unknown:
-        raise PluginContractError(
+        raise StepContractError(
             f"the step answered with unknown keys: {sorted(unknown)}"
         )
-    given = {r["id"] for r in request["records"]}
+    given = given_ids(request)
     changes = StepChanges()
     sets = raw.get("set") or {}
     if not isinstance(sets, dict):
-        raise PluginContractError("'set' must map record ids to fields")
+        raise StepContractError("'set' must map record ids to fields")
     for rid, fields in sets.items():
         if rid not in given:
-            raise PluginContractError(f"'set' names record {rid}, which wasn't given")
+            raise StepContractError(f"'set' names record {rid}, which wasn't given")
         if not isinstance(fields, dict):
-            raise PluginContractError(f"'set' for record {rid} must be an object")
+            raise StepContractError(f"'set' for record {rid} must be an object")
     changes.set = sets
     creates = raw.get("create") or []
     for c in creates:
         if not isinstance(c, dict) or not isinstance(c.get("schema"), str):
-            raise PluginContractError("each 'create' needs a 'schema'")
+            raise StepContractError("each 'create' needs a 'schema'")
         if not isinstance(c.get("fields", {}), dict):
-            raise PluginContractError("'create' fields must be an object")
+            raise StepContractError("'create' fields must be an object")
         if c.get("parent") is not None and c["parent"] not in given:
-            raise PluginContractError(f"'create' names parent {c['parent']}, not given")
+            raise StepContractError(f"'create' names parent {c['parent']}, not given")
     changes.create = creates
     for f in raw.get("files") or []:
         if not isinstance(f, dict) or f.get("record") not in given:
-            raise PluginContractError("each 'files' entry must name a given record")
+            raise StepContractError("each 'files' entry must name a given record")
         if not isinstance(f.get("field"), str) or not isinstance(f.get("path"), str):
-            raise PluginContractError("each 'files' entry needs 'field' and 'path'")
+            raise StepContractError("each 'files' entry needs 'field' and 'path'")
         p = Path(f["path"])
         if p.is_absolute() or ".." in p.parts:
-            raise PluginContractError(f"output path '{f['path']}' leaves out/")
+            raise StepContractError(f"output path '{f['path']}' leaves out/")
         changes.files.append(f)
     log = raw.get("log") or []
     if not isinstance(log, list):
-        raise PluginContractError("'log' must be a list")
+        raise StepContractError("'log' must be a list")
     changes.log = [str(x)[:_MAX_LOG_LINE] for x in log[:_MAX_LOG_LINES]]
+    outputs = raw.get("output") or {}
+    if not isinstance(outputs, dict):
+        raise StepContractError("'output' must map names to text")
+    for name, value in outputs.items():
+        try:
+            step_cli.check_output(name, value)
+        except step_cli.ChangesError as e:
+            raise StepContractError(str(e)) from e
+    changes.outputs = dict(outputs)
+    gone = raw.get("delete") or []
+    if not isinstance(gone, list) or not all(isinstance(i, str) for i in gone):
+        raise StepContractError("'delete' must be a list of record ids")
+    for rid in gone:
+        if rid not in given:
+            raise StepContractError(
+                f"'delete' names record {rid}, which wasn't given: a step may "
+                "only delete the records it was given"
+            )
+    changes.delete = list(dict.fromkeys(gone))
     return changes
+
+
+def read_step_out(out: Path, request: dict[str, Any]) -> dict[str, Any]:
+    """What a step left in its output folder `out` (`civex` command, `set.json`,
+    plain files: `workflows.step_cli`), as an answer for `parse_response`. Only
+    what concerns the request's records can be attached to."""
+    try:
+        return step_cli.read_out(out, given_ids(request))
+    except step_cli.ChangesError as e:
+        raise StepContractError(str(e)) from e
+
+
+TABLES_FOLDER = "tables"
+_TABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+
+
+def read_step_tables(out: Path, scratch_dir: Path | None) -> dict[str, Any]:
+    """`{name: table}` for each `<out>/tables/<name>.csv` a step left: read as
+    text (every cell a string, as a spreadsheet shows it), in the table form a
+    later built-in takes as an input, named `<step id>.<name>`."""
+    folder = out / TABLES_FOLDER
+    if not folder.is_dir():
+        return {}
+    import pandas as pd
+
+    from civex.workflows.io_convert import to_wire_form
+
+    found: dict[str, Any] = {}
+    for path in sorted(folder.glob("*.csv")):
+        if not _TABLE_NAME.match(path.stem):
+            raise StepContractError(
+                f"tables/{path.name}: a table's name is letters, digits, '_' and '-'"
+            )
+        try:
+            df = pd.read_csv(path, dtype=str, keep_default_na=False)
+        except Exception as e:  # noqa: BLE001 - said in the step's own words
+            raise StepContractError(f"tables/{path.name} isn't a CSV: {e}") from e
+        found[path.stem] = to_wire_form("table", df, scratch_dir)
+    return found
 
 
 def _is_file_ref(v: Any) -> bool:
@@ -295,11 +403,17 @@ def build_request(
     only_files: list[str] | None = None,
     extras: dict[str, dict[str, Any]] | None = None,
     out_folder: str = "out",
-    script: dict[str, str] | None = None,
+    workspace: dict[str, Any] | None = None,
+    records_file: bool = False,
+    find: str | None = None,
 ) -> dict[str, Any]:
     """The request for `records`, their files staged under `work/in/<id>/`.
-    `script` ({path, sha256, text}) is the step's own file, for a runner with
-    no project folder to find it in."""
+    `records_file`: also `in/_records.jsonl`, one record per line (`$CIVEX_RECORDS`: `id`, `schema`, `fields`, `context`, and `lookup` as paths relative to the folder holding `in/`).
+    `find`: the offer of `step_find` for this step, in `context.find`; the
+    schemas and the collections the run may write to are staged beside the
+    records (`in/_schemas.json`, `in/_collections.json`).
+    `workspace` is the workflow's own files
+    to check out into the step's working directory (`workflows.workspace`)."""
     out: list[dict[str, Any]] = []
     for rec in records:
         files: dict[str, str] = {}
@@ -322,7 +436,22 @@ def build_request(
             }
         )
     (work / out_folder).mkdir(parents=True, exist_ok=True)
-    request = {
+    if records_file:
+        (work / "in").mkdir(parents=True, exist_ok=True)
+        with (work / "in").joinpath(step_cli.RECORDS_FILE).open("w") as f:
+            for r in out:
+                f.write(
+                    json.dumps(
+                        {
+                            k: r[k]
+                            for k in ("id", "schema", "fields", "context", "lookup")
+                        },
+                        default=str,
+                    )
+                    + "\n"
+                )
+        _stage_catalog(ctx, work / "in")
+    request: dict[str, Any] = {
         "contract": CONTRACT_VERSION,
         "records": out,
         "params": params,
@@ -348,30 +477,81 @@ def build_request(
             in getattr(_project_of(ctx), "features", {"local_workflows"}),
         },
     }
-    if script is not None:
-        request["script"] = script
+    if workspace is not None:
+        request["workspace"] = workspace
+    if find is not None:
+        request["context"]["find"] = find
     return request
+
+
+def _stage_catalog(ctx: Any, folder: Path) -> None:
+    """The project's schemas (with their fields, inherited ones included) and
+    the collections the run may write to, as `in/_schemas.json` and
+    `in/_collections.json` (written once per folder). Skipped for a context that
+    has no project behind it."""
+    app = getattr(ctx, "_app_ctx", None)
+    if app is None or not hasattr(ctx, "list_schemas"):
+        return
+    schemas_path = folder / step_cli.SCHEMAS_FILE
+    if schemas_path.exists():
+        return
+    all_schemas = ctx.list_schemas()
+    names = {s.id: s.name for s in all_schemas}
+    schemas = [
+        {
+            "name": s.name,
+            "label": s.label,
+            "description": s.description,
+            "parent": names.get(s.parent_id),
+            "fields": [
+                {
+                    "name": f.name,
+                    "label": f.label,
+                    "dtype": f.dtype,
+                    "required": f.required,
+                    "restrictions": f.restrictions,
+                    "default_value": f.default_value,
+                }
+                for f in ctx.schema_fields(s.name)
+            ],
+        }
+        for s in all_schemas
+    ]
+    may = app.permissions
+    collections = [
+        {
+            "name": d.name,
+            "description": d.description,
+            "scope": d.scope,
+            "timezone": d.timezone,
+        }
+        for d in ctx.list_collections()
+        if may.can(WRITE_RECORDS, d.id)
+    ]
+    for path, doc in (
+        (schemas_path, schemas),
+        (folder / step_cli.COLLECTIONS_FILE, collections),
+    ):
+        path.write_text(json.dumps(doc, default=str), encoding="utf-8")
 
 
 def _project_of(ctx: Any) -> Any:
     return getattr(getattr(ctx, "_app_ctx", None), "project", None)
 
 
-def script_of(ctx: Any, spec: Any) -> dict[str, str] | None:
-    """`{path, sha256, text}` for a `script` step whose text the context can
-    give (see `WorkflowContext.step_script`); None otherwise."""
-    if spec.script is None:
+def workspace_of(ctx: Any, spec: Any) -> dict[str, Any] | None:
+    """The workflow's own files to check out for a step (see
+    `workflows.workspace`); None for any other step, or a context with no
+    workflow (a plain preview)."""
+    if spec.command is None:
         return None
-    text = getattr(ctx, "step_script", lambda _p: None)(spec.script)
-    if text is None:
+    files = getattr(ctx, "workspace_files", None)
+    folder = getattr(ctx, "workflow_folder", None)
+    if files is None or not folder:
         return None
-    import hashlib
+    from civex.workflows.workspace import manifest
 
-    return {
-        "path": spec.script,
-        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-        "text": text,
-    }
+    return manifest(folder, files())
 
 
 def _groups(
@@ -390,6 +570,15 @@ def _groups(
 
 
 def _propose(
+    ctx: Any, *args: Any, **kw: Any
+) -> tuple[StepChanges, list[dict[str, Any]]]:
+    """`_propose_step`, with the step's offer of live lookups (`step_find`) held
+    open around it."""
+    with step_find.offered(ctx) as offer:
+        return _propose_step(ctx, *args, offer=offer, **kw)
+
+
+def _propose_step(
     ctx: Any,
     runner: StepRunner,
     spec: Any,
@@ -404,9 +593,14 @@ def _propose(
     resources: dict[str, Any] | None,
     timeout: float,
     scratch_bytes: int | None,
+    offer: str | None = None,
 ) -> tuple[StepChanges, list[dict[str, Any]]]:
-    from civex.domain.exceptions import PluginTimeoutError
-    from civex.workflows.step_context import resolve_context, resolve_lookups
+    from civex.domain.exceptions import StepTimeoutError
+    from civex.workflows.step_context import (
+        resolve_context,
+        resolve_lookups,
+        stage_children,
+    )
 
     # One time budget for the step: every record and every group draws on it.
     deadline = time.monotonic() + timeout
@@ -415,8 +609,7 @@ def _propose(
     total = StepChanges()
     requests: list[dict[str, Any]] = []
     groups = _groups(spec, records, contexts)
-    # Read once for every group (and never kept: see `requests` below).
-    script = script_of(ctx, spec)
+    workspace = workspace_of(ctx, spec)
     for n, group in enumerate(groups):
         lookups, skipped = resolve_lookups(ctx, group, contexts, spec, root, cache)
         for rid, why in skipped.items():
@@ -445,22 +638,42 @@ def _propose(
             only_files=spec.files,
             extras=extras,
             out_folder=out,
-            script=script,
+            workspace=workspace,
+            records_file=True,
+            find=offer,
         )
+        if spec.children:
+            budget = (
+                None
+                if scratch_bytes is None
+                else max(0, scratch_bytes - folder_size(root))
+            )
+            request["child_ids"] = stage_children(ctx, kept, spec, root, budget)
         _check_scratch(root, scratch_bytes)  # what was staged counts too
         left = deadline - time.monotonic()
         if left <= 0:
-            raise PluginTimeoutError(
+            raise StepTimeoutError(
                 f"step '{step}' used its {timeout:.0f}s before all its records were done"
             )
         t = time.perf_counter()
         # (in a trial that has written nothing, no transaction is held while a
         # remote step runs: `WorkflowContext.idle_connection`)
+        # (a step that may find records live is asking this very session, so
+        # the transaction stays open then)
         idle = getattr(ctx, "idle_connection", None)
-        with idle() if idle else nullcontext():
+        with idle() if idle and offer is None else nullcontext():
             raw = runner.run(spec, request, root, left)
         _check_scratch(root, scratch_bytes)
+        if True:
+            # What the step said with `civex` or plain files in its out folder
+            # joins what it answered (a shell step answers only its log).
+            # (A job's steps each have a folder of their own: `JobRunner`.)
+            said = parse_response(read_step_out(root / out, request), request)
+        else:
+            said = None
         part = parse_response(raw, request)
+        if said is not None:
+            part.absorb(said)
         prefix = out[len("out/") :] + "/" if out != "out" else ""
         if prefix:
             for f in part.files:
@@ -470,11 +683,15 @@ def _propose(
         total.create += part.create
         total.files += part.files
         total.log += part.log
+        total.outputs.update(part.outputs)
+        total.tables.update(read_step_tables(root / out, getattr(ctx, "run_dir", None)))
         for r in request["records"]:
             total.resolved[r["id"]] = {"context": r["context"], "lookup": r["lookup"]}
         # What a preview shows of the request: not the script's text, which can
         # be large and is not part of what the step was asked about.
-        requests.append({k: v for k, v in request.items() if k != "script"})
+        requests.append(
+            {k: v for k, v in request.items() if k not in ("workspace", "child_ids")}
+        )
     return total, requests
 
 
@@ -483,7 +700,7 @@ def _check_scratch(root: Path, limit: int | None) -> None:
         return
     used = folder_size(root)
     if used > limit:
-        raise PluginExecutionError(
+        raise StepExecutionError(
             f"the step used {used} bytes of scratch space; "
             f"`needs.resources.scratch` allows {limit}",
             kind="scratch_exceeded",
@@ -510,7 +727,7 @@ def preview_step(
     (dry run): the changes (with `resolved`: each record's context and lookups)
     and the requests that were sent, one per `group_by` group. Files the step
     wrote stay under `work` only until the caller is done with it."""
-    from civex.plugins.runtime import new_run_dir
+    from civex.workflows.run_folder import new_run_dir
 
     own = work is None
     root = work or new_run_dir()
@@ -544,7 +761,7 @@ def execute_step(
 ) -> StepChanges:
     """Run a step and apply its changes through the run's context (so
     validation, history and triggers all apply), returning them."""
-    from civex.plugins.runtime import new_run_dir
+    from civex.workflows.run_folder import new_run_dir
 
     work = new_run_dir()
     try:
@@ -559,13 +776,19 @@ def apply_changes(
     ctx: Any, changes: StepChanges, out_dir: Path, records: list[Any]
 ) -> None:
     by_id = {str(r.id): r for r in records}
+    if changes.delete and not _may_delete(ctx):
+        raise StepContractError(
+            "the step deleted records, but the workflow's `needs.capabilities` "
+            "doesn't allow it: add 'delete' (or 'delete_record')"
+        )
+    going = set(changes.delete)
     patches: dict[str, dict[str, Any]] = {
         rid: dict(f) for rid, f in changes.set.items()
     }
     for f in changes.files:
         path = out_dir / f["path"]
         if not is_safe_output(out_dir, f["path"]):
-            raise PluginContractError(
+            raise StepContractError(
                 f"the step named output file '{f['path']}' but didn't write a "
                 "regular file there (links and paths outside out/ are refused)"
             )
@@ -573,15 +796,32 @@ def apply_changes(
         ref = ctx.store_path(path, name)
         patches.setdefault(f["record"], {})[f["field"]] = ref.to_dict()
     for rid, fields in patches.items():
+        if rid in going:  # no use setting what is about to go
+            continue
         ctx.patch_record(rid, fields)
     for c in changes.create:
         dataset = c.get("collection")
         parent = c.get("parent")
         if dataset is None:
-            anchor = by_id.get(parent) if parent else next(iter(by_id.values()), None)
+            anchor = (
+                (by_id.get(parent) or ctx.get_record(parent))
+                if parent
+                else next(iter(by_id.values()), None)
+            )
             dataset = (anchor.dataset_name if anchor else None) or (
                 ctx.dataset.name if ctx.dataset else None
             )
         if dataset is None:
-            raise PluginContractError("'create' needs a 'collection' here")
+            raise StepContractError("'create' needs a 'collection' here")
         ctx.create_record(dataset, c["schema"], c.get("fields", {}), parent)
+    for rid in changes.delete:
+        ctx.delete_record(rid)
+
+
+def _may_delete(ctx: Any) -> bool:
+    """Whether the workflow lets its steps delete: `needs.capabilities` is
+    declared and grants `delete_record` (`delete` does). Not declared: no."""
+    from civex.workflows.host_api import granted
+
+    caps = getattr(ctx, "capabilities", None)
+    return caps is not None and "delete_record" in granted(caps)

@@ -15,12 +15,12 @@ import yaml
 from civex.domain.dtos import ErrorEnvelope
 from civex.domain.exceptions import (
     CapabilityDeniedError,
-    PluginExecutionError,
-    PluginTimeoutError,
+    StepExecutionError,
+    StepTimeoutError,
     ValidationError,
 )
-from civex.plugins.base import WorkflowContext
-from civex.plugins.registry import all_plugins
+from civex.workflows.workflow_context import WorkflowContext
+from civex.workflows.builtins import BUILTINS
 from civex.workflows import executor
 from civex.workflows.definition import WorkflowDef
 
@@ -30,7 +30,7 @@ def test_unclassified_exception_is_never_reported_as_retryable():
     "retryable" for it is how a permanently broken step gets re-run
     forever."""
     envelope = ErrorEnvelope.from_exception(ValueError("boom"), step="one")
-    assert envelope.kind == "plugin_error"
+    assert envelope.kind == "step_error"
     assert envelope.retryable is False
     assert envelope.message == "boom"
     assert envelope.step == "one"
@@ -39,12 +39,8 @@ def test_unclassified_exception_is_never_reported_as_retryable():
 def test_timeout_is_the_one_plugin_failure_classed_retryable():
     """A blown wall-clock budget is about the machine, not the code -- unlike
     every other plugin failure class, the same run can succeed next time."""
-    assert (
-        ErrorEnvelope.from_exception(PluginTimeoutError("too slow")).retryable is True
-    )
-    assert (
-        ErrorEnvelope.from_exception(PluginTimeoutError("too slow")).kind == "timeout"
-    )
+    assert ErrorEnvelope.from_exception(StepTimeoutError("too slow")).retryable is True
+    assert ErrorEnvelope.from_exception(StepTimeoutError("too slow")).kind == "timeout"
 
 
 @pytest.mark.parametrize(
@@ -52,9 +48,9 @@ def test_timeout_is_the_one_plugin_failure_classed_retryable():
     [
         (CapabilityDeniedError("get_file"), "capability_denied"),
         (ValidationError("bad field"), "validation_error"),
-        (PluginExecutionError("crashed"), "plugin_error"),
+        (StepExecutionError("crashed"), "step_error"),
         (
-            PluginExecutionError("rate limited", kind="rate_limited", retryable=True),
+            StepExecutionError("rate limited", kind="rate_limited", retryable=True),
             "rate_limited",
         ),
     ],
@@ -67,7 +63,7 @@ def test_a_plugin_declared_retryable_flag_is_believed():
     """Only the plugin knows whether its own failure was transient, so a
     subprocess plugin saying retryable=True is passed through, not
     re-derived."""
-    exc = PluginExecutionError("upstream 503", kind="upstream_error", retryable=True)
+    exc = StepExecutionError("upstream 503", kind="upstream_error", retryable=True)
     assert ErrorEnvelope.from_exception(exc).retryable is True
 
 
@@ -100,11 +96,11 @@ steps:
     )
 
     with pytest.raises(Exception) as excinfo:
-        executor.run(wf, wf_ctx, all_plugins())
+        executor.run(wf, wf_ctx, BUILTINS)
 
     envelope = excinfo.value.envelope
     assert envelope.step == "load-the-attachment"
-    assert envelope.kind == "plugin_error"
+    assert envelope.kind == "step_error"
     assert envelope.retryable is False
 
 
@@ -139,7 +135,7 @@ steps:
     assert failed.status == "failed"
     assert failed.error  # unchanged: still the plain message
     assert failed.error_details == {
-        "kind": "plugin_error",
+        "kind": "step_error",
         "message": failed.error,
         "retryable": False,
         "step": "load-the-attachment",

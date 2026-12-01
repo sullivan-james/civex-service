@@ -1,4 +1,4 @@
-import { configType, type PluginInfo } from '../api/plugins'
+import { configType, type StepInfo } from '../api/steps'
 
 export interface Suggestion {
   /** Text inserted in place of the matched prefix. */
@@ -481,21 +481,18 @@ export function getAutocompleteContext(
 
 /** Plugin ids matching whatever's already typed after `plugin:`. */
 function pluginIdSuggestions(
-  plugins: PluginInfo[],
+  plugins: StepInfo[],
   prefix: string,
 ): Suggestion[] {
   return plugins
     .filter((p) => p.id.toLowerCase().startsWith(prefix.toLowerCase()))
-    .sort(
-      (a, b) =>
-        Number(b.builtin) - Number(a.builtin) || a.id.localeCompare(b.id),
-    )
+    .sort((a, b) => a.id.localeCompare(b.id))
     .map((p) => ({ insertText: p.id, label: p.id, detail: p.description }))
 }
 
 /** Config keys declared by the step's own plugin, minus ones already set. */
 function configKeySuggestions(
-  plugins: PluginInfo[],
+  plugins: StepInfo[],
   text: string,
   cursor: number,
   prefix: string,
@@ -545,7 +542,7 @@ function configKeySuggestions(
 
 /** `step_id.output_name` references to steps declared earlier in the file. */
 function stepOutputSuggestions(
-  plugins: PluginInfo[],
+  plugins: StepInfo[],
   text: string,
   cursor: number,
   prefix: string,
@@ -580,7 +577,7 @@ function stepOutputSuggestions(
 
 export function getSuggestions(
   context: AutocompleteContext,
-  plugins: PluginInfo[],
+  plugins: StepInfo[],
   text: string,
   names: ProjectNames = { collections: [], schemas: [] },
 ): Suggestion[] {

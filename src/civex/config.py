@@ -48,10 +48,9 @@ class TelemetryConfig:
 
 
 @dataclass
-class PluginsConfig:
-    # Wall-clock budget for a subprocess/container-tier plugin run, overridable
-    # per-step via StepDef.timeout. Not consulted for tier BUILTIN.
-    default_timeout_seconds: float = 60.0
+class WorkflowsConfig:
+    # Wall-clock budget for one `run:` step, overridable per step with `timeout`.
+    step_timeout: float = 60.0
 
 
 def _interval(value: object) -> int:
@@ -140,10 +139,9 @@ class SyncConfig:
     # space). Keyed by id like placement, so a rename changes nothing.
     collection_files: dict[str, str] = field(default_factory=dict)
     # Serving: what devices may publish to this authority's library of shared
-    # workflows and plugins (`LIBRARY_MODES`, `domain/library.py`). "off": none;
-    # "workflows": workflow files only (they can name only plugins already
-    # shared or built in); "all": plugins too, which are code that a person who
-    # installs them runs. Only devices allowed to publish may (`civex sync
+    # workflows (`LIBRARY_MODES`, `domain/library.py`). "off": none;
+    # "workflows": workflow files only; "all": the files of a workflow's own
+    # folder too, which are code that a person who installs them runs. Only devices allowed to publish may (`civex sync
     # device allow-publish`); downloading needs only being a device.
     library: str = "workflows"
 
@@ -184,7 +182,7 @@ class RetentionConfig:
 
 @dataclass
 class UIConfig:
-    # Surfaces the Terminal/YAML-workflow-editor/plugin-editor nav group by
+    # Surfaces the Terminal/YAML-workflow-editor nav group by
     # default. Off for new projects — those are power-user escape hatches,
     # not the researcher-facing front door.
     show_advanced: bool = False
@@ -390,7 +388,7 @@ class Config:
     ai: AIConfig | None = None  # None when [ai] is absent and ANTHROPIC_API_KEY not set
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
-    plugins: PluginsConfig = field(default_factory=PluginsConfig)
+    workflows: WorkflowsConfig = field(default_factory=WorkflowsConfig)
     ui: UIConfig = field(default_factory=UIConfig)
     map: MapConfig = field(default_factory=MapConfig)
     retention: RetentionConfig = field(default_factory=RetentionConfig)
@@ -556,11 +554,9 @@ def parse_config(data: dict, root: Path) -> Config:
         environment=str(tel_data.get("environment", "local")),
     )
 
-    plugins_data = data.get("plugins", {})
-    plugins_cfg = PluginsConfig(
-        default_timeout_seconds=float(
-            plugins_data.get("default_timeout_seconds", 60.0)
-        ),
+    workflows_data = data.get("workflows", {})
+    workflows_cfg = WorkflowsConfig(
+        step_timeout=float(workflows_data.get("step_timeout", 60.0)),
     )
 
     ui_data = data.get("ui", {})
@@ -640,7 +636,7 @@ def parse_config(data: dict, root: Path) -> Config:
         ai=ai,
         logging=logging_cfg,
         telemetry=telemetry_cfg,
-        plugins=plugins_cfg,
+        workflows=workflows_cfg,
         ui=ui_cfg,
         map=map_cfg,
         import_=import_cfg,
@@ -763,10 +759,10 @@ def render_config(config: Config) -> str:
                 if not sc.s3.direct:
                     lines.append("direct = false\n")
 
-    if config.plugins.default_timeout_seconds != 60.0:
+    if config.workflows.step_timeout != 60.0:
         lines += [
-            "\n[plugins]\n",
-            f"default_timeout_seconds = {config.plugins.default_timeout_seconds}\n",
+            "\n[workflows]\n",
+            f"step_timeout = {config.workflows.step_timeout}\n",
         ]
 
     if config.ui.show_advanced:

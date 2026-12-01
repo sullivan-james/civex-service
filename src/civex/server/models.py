@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
-from civex.workflows.hosted_runs import HostRun
+from civex.workflows.hosted_runs import HostArtifact, HostRun, HostRunDetail
 from civex.domain.table_import import ColumnChoice, ImportSpec
 from civex.domain.dtos import (
     POINTS_DEFAULT_LIMIT,
@@ -45,7 +45,7 @@ from civex.services.analytics_service import (
     AuditEventPoint,
     DurationDistribution,
     JobStatusPoint,
-    PluginFailurePoint,
+    StepFailurePoint,
     RecordCount,
     RecordGrowthPoint,
     TriggerBreakdownPoint,
@@ -2099,18 +2099,6 @@ class WorkflowStepResponse(BaseModel):
     )
 
 
-class WorkflowTemplateResponse(BaseModel):
-    id: str
-    title: str
-    description: str
-    workflow: str = Field(
-        description="The workflow YAML; SCHEMA and FIELD are for the author to fill in."
-    )
-    script: str | None = Field(
-        description="The step script it uses, saved as steps/<id>.py."
-    )
-
-
 class WorkflowTestCaseResultResponse(BaseModel):
     name: str
     ok: bool
@@ -2169,6 +2157,17 @@ class WorkflowEnabledRequest(BaseModel):
     enabled: bool = Field(description="On: its triggers start runs. Off: they don't.")
     base_version: int | None = Field(
         None, description="As for a save: refused (409) when it is not the newest."
+    )
+
+
+class WorkflowFilesResponse(BaseModel):
+    folder: str = Field(
+        description="The workflow's own folder under _civex (`steps/<name>/`): "
+        "its files are checked out into each step's working directory."
+    )
+    files: list[str] = Field(
+        description="Paths under _civex of the files in it, as `/scripts/{path}` "
+        "reads and saves them."
     )
 
 
@@ -2358,6 +2357,39 @@ class WorkflowRunStepResponse(BaseModel):
     duration_seconds: float
 
 
+class ArtifactResponse(BaseModel):
+    """A set of files a run kept (`civex artifact upload`): downloaded as a zip."""
+
+    name: str
+    size: int = Field(description="Bytes in all its files.")
+    files: int | None = Field(default=None, description="How many files, when known.")
+    url: str | None = Field(
+        default=None,
+        description="Where to download it, when the host serves it elsewhere than "
+        "`GET /jobs/{id}/artifacts/{name}`.",
+    )
+
+    @classmethod
+    def from_host(cls, a: HostArtifact) -> ArtifactResponse:
+        return cls(name=a.name, size=a.size, url=a.url)
+
+
+class RerunRunRequest(BaseModel):
+    only_failed: bool = Field(
+        default=False, description="Run again only on the records it did not get done."
+    )
+    fresh: bool = Field(
+        default=False,
+        description="Without anything the host kept from earlier runs (a cache, "
+        "a warm machine).",
+    )
+
+
+class RunFailedRecordResponse(BaseModel):
+    record_id: str
+    error: str
+
+
 class WorkflowRunResponse(BaseModel):
     """One run of a workflow, as a host reads it (`GET /runs`): the stable,
     small form of a job. `log` and `steps` are only in the single-run read."""
@@ -2399,10 +2431,36 @@ class WorkflowRunResponse(BaseModel):
     )
     steps_done: int | None = None
     steps_total: int | None = None
+    artifacts: list[ArtifactResponse] | None = Field(
+        default=None, description="What the run kept, when the host shows it."
+    )
+    counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="What a host's run came to (`records`, `changed`), when it says.",
+    )
+    can_cancel: bool = Field(
+        default=False, description="Whether `POST /runs/{id}/cancel` may be asked."
+    )
+    can_rerun: bool = Field(
+        default=False, description="Whether `POST /runs/{id}/rerun` may be asked."
+    )
+    rerun_options: list[str] = Field(
+        default_factory=list,
+        description="What a rerun may ask for: `only_failed`, `fresh`.",
+    )
+    failed_records: list[RunFailedRecordResponse] | None = Field(
+        default=None,
+        description="The records a host's run did not get done, and why, when "
+        "the host tracks them (at most 100).",
+    )
 
     @classmethod
     def from_host(
-        cls, run: HostRun, log: list[str] | None = None
+        cls,
+        run: HostRun,
+        log: list[str] | None = None,
+        artifacts: list[HostArtifact] | None = None,
+        detail: HostRunDetail | None = None,
     ) -> WorkflowRunResponse:
         now = datetime.now(UTC)
         created = run.created_at or run.started_at or now
@@ -2422,15 +2480,44 @@ class WorkflowRunResponse(BaseModel):
             started_at=run.started_at,
             finished_at=run.finished_at,
             duration_seconds=duration,
-            records_touched=None,
+            records_touched=run.counts.get("changed"),
             error=run.error,
+            steps=[
+                WorkflowRunStepResponse(
+                    step_id=x.id,
+                    plugin="",
+                    status=x.status,
+                    duration_seconds=x.duration_seconds or 0.0,
+                )
+                for x in detail.steps
+            ]
+            if detail is not None and detail.steps is not None
+            else None,
+            steps_run=sum(
+                1
+                for x in (detail.steps or [] if detail is not None else [])
+                if x.status in ("completed", "failed", "running")
+            ),
             log="\n".join(log) if log is not None else None,
             url=run.url,
+            counts=dict(run.counts),
+            can_cancel=detail.can_cancel if detail is not None else False,
+            can_rerun=detail.can_rerun if detail is not None else False,
+            rerun_options=list(detail.rerun_options) if detail is not None else [],
+            failed_records=[
+                RunFailedRecordResponse(record_id=f.record_id, error=f.error)
+                for f in detail.failed_records
+            ]
+            if detail is not None and detail.failed_records is not None
+            else None,
             step=run.step,
             done=run.done,
             total=run.total,
             steps_done=run.steps_done,
             steps_total=run.steps_total,
+            artifacts=[ArtifactResponse.from_host(a) for a in artifacts]
+            if artifacts is not None
+            else None,
         )
 
     @classmethod
@@ -3493,19 +3580,19 @@ class JobDurationStatsResponse(BaseModel):
         )
 
 
-class PluginFailurePointResponse(BaseModel):
+class StepFailurePointResponse(BaseModel):
     bucket: str
     plugin: str
     count: int
 
     @classmethod
-    def from_dto(cls, d: PluginFailurePoint) -> PluginFailurePointResponse:
+    def from_dto(cls, d: StepFailurePoint) -> StepFailurePointResponse:
         return cls(bucket=d.bucket, plugin=d.plugin, count=d.count)
 
 
-class PluginFailureCountsResponse(BaseModel):
+class StepFailureCountsResponse(BaseModel):
     bucket: str
-    items: list[PluginFailurePointResponse]
+    items: list[StepFailurePointResponse]
 
 
 class TriggerBreakdownPointResponse(BaseModel):
@@ -4061,6 +4148,31 @@ class WorkflowTrialManyResponse(BaseModel):
     sampled: bool = Field(
         description="True when the records were picked here: the most recently "
         "changed of the kind it runs on."
+    )
+
+
+class HostedTrialResponse(BaseModel):
+    """A trial the host runs on its runner in place of running it here: asked
+    for with `POST /workflows/trials` (202), then polled with
+    `GET /workflows/trials/{id}` until `status` is completed, failed or cancelled."""
+
+    id: str = Field(description="The trial's id; empty when nothing was started.")
+    workflow: str
+    status: str = Field(description="pending, running, completed, failed or cancelled.")
+    error: str | None = Field(
+        default=None,
+        description="Why the trial as a whole failed (it took too long, no runner "
+        "was free); a step that fails is `ok: false` on its record instead.",
+    )
+    trials: list[TrialOnRecord] = Field(
+        default_factory=list,
+        description="One per record the host has an answer for, in the order "
+        "asked; on the first answer, the records it can't be tried on.",
+    )
+    sampled: bool = Field(
+        default=False,
+        description="On the first answer: the records were picked here, the most "
+        "recently changed of the kind it runs on.",
     )
 
 

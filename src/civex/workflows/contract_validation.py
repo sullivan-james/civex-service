@@ -1,13 +1,10 @@
-"""Validate a workflow's steps against the contracts their plugins declared
-in `describe` (CIVEX-142).
+"""Validate a workflow's steps against the contracts of civex's built-in steps.
 
-Runs at save time (WorkflowService.validate) and again at run time
-(executor.run) -- so a plugin whose contract changed after a workflow was
-saved against it is caught lazily, on the next save or run of that workflow,
-rather than needing a reverse index of "which workflows use plugin X".
+Runs at save time (WorkflowService.validate), when a workflow is installed
+from the library, and again at run time (executor.run), so a workflow saved
+against an older civex is caught on its next save or run.
 
-Everything here works off PluginRegistration, which already carries the same
-declarations for all three tiers, so none of these checks branch on tier.
+Everything here works off `BuiltinStep`: its `Config`, `inputs` and `outputs`.
 What's checked:
 
   * the plugin exists at all
@@ -25,10 +22,10 @@ inputs at run time are live Python objects (a DataFrame, raw bytes, FileRef
 dicts); IOSpec.type describes the shape a workflow author wires together,
 and nothing is ever validated against it.
 
-A plugin that declares `inputs`/`outputs` as None (the PluginBase default,
+A step that declares `inputs`/`outputs` as None (the BuiltinStep default,
 meaning "no contract declared") opts out of the name checks in that
 direction -- but never out of config validation, which every plugin has by
-virtue of having a Config model. See civex_plugin_sdk.PluginBase.inputs.
+virtue of having a Config model. See BuiltinStep.inputs.
 """
 
 from __future__ import annotations
@@ -39,10 +36,11 @@ from typing import TYPE_CHECKING, Any
 
 from jsonschema import Draft202012Validator
 
+from civex.workflows.definition import REFUSED_PLUGIN_MESSAGE
 from civex.workflows.conditions import ConditionError, condition_refs
 
 if TYPE_CHECKING:
-    from civex.plugins.registry import PluginRegistration
+    from civex.workflows.builtins.base import BuiltinStep
     from civex.workflows.definition import StepDef, WorkflowDef
 
 # The step-like id that manual-run inputs are exposed under; see
@@ -66,7 +64,7 @@ class ContractError:
 
 
 def _check_needs(
-    wf: "WorkflowDef", step: "StepDef", registration: "PluginRegistration"
+    wf: "WorkflowDef", step: "StepDef", registration: "BuiltinStep"
 ) -> list[ContractError]:
     """A step's plugin may not ask for more than the workflow's declared
     `needs.capabilities` (nothing is checked when none are declared)."""
@@ -85,8 +83,19 @@ def _check_needs(
     ]
 
 
+def custom_code_refusal(step: "StepDef") -> str | None:
+    """Why `step` is refused, or None: custom code is `run:` command steps
+    only, so a plugin that isn't one of civex's own is not accepted (a
+    `script:`/`cmd:` step or an image alone never parses: `StepRun`)."""
+    if step.run is None:
+        if not step.plugin.startswith("civex."):
+            return f"Step '{step.id}' uses plugin '{step.plugin}': {REFUSED_PLUGIN_MESSAGE}"
+
+    return None
+
+
 def validate_workflow_contracts(
-    wf: "WorkflowDef", plugins: Mapping[str, "PluginRegistration"]
+    wf: "WorkflowDef", plugins: Mapping[str, "BuiltinStep"]
 ) -> list[ContractError]:
     """Every contract violation in `wf`, each tagged with its step.
 
@@ -102,6 +111,10 @@ def validate_workflow_contracts(
     workflow_input_names = set(wf.inputs or {})
 
     for step in wf.steps:
+        refusal = custom_code_refusal(step)
+        if refusal:
+            errors.append(ContractError(step=step.id, message=refusal))
+            continue
         if step.run is not None:
             # A program step has no plugin contract to check against; its
             # inputs and `if` still have to name real steps.
@@ -139,7 +152,7 @@ def validate_workflow_contracts(
     return errors
 
 
-def _version_hint(plugin: str, plugins: Mapping[str, "PluginRegistration"]) -> str:
+def _version_hint(plugin: str, plugins: Mapping[str, "BuiltinStep"]) -> str:
     """What to say beside an unknown plugin id that is a built-in step written
     without its version (`civex.save_records`): the versions there are."""
     versions = sorted(p for p in plugins if p.startswith(plugin + "@"))
@@ -164,9 +177,7 @@ def _check_unique_step_ids(wf: "WorkflowDef") -> list[ContractError]:
     ]
 
 
-def _check_config(
-    step: "StepDef", registration: "PluginRegistration"
-) -> list[ContractError]:
+def _check_config(step: "StepDef", registration: "BuiltinStep") -> list[ContractError]:
     """Validate step.config against the plugin's declared config schema.
 
     Unknown keys are rejected on top of standard JSON Schema validation,
@@ -178,9 +189,7 @@ def _check_config(
     genuinely accepts arbitrary keys says so with `extra="allow"`, which
     emits `additionalProperties: true` and is honored here.
     """
-    schema = registration.config_schema
-    if schema is None:
-        schema = registration.config_model.model_json_schema()
+    schema = registration.config_model.model_json_schema()
 
     # A setting given as `{from_field: x}` takes its value from the record at
     # run time: whatever its type, its form is what is checked, not its value.
@@ -246,9 +255,7 @@ def _format_schema_error(error: Any) -> str:
     return f"{location}: {error.message}" if location else error.message
 
 
-def _check_inputs(
-    step: "StepDef", registration: "PluginRegistration"
-) -> list[ContractError]:
+def _check_inputs(step: "StepDef", registration: "BuiltinStep") -> list[ContractError]:
     if registration.inputs is None:
         return []  # plugin declares no input contract
     declared = {spec.name for spec in registration.inputs}
@@ -279,7 +286,7 @@ def _check_inputs(
 
 def _check_input_references(
     step: "StepDef",
-    plugins: Mapping[str, "PluginRegistration"],
+    plugins: Mapping[str, "BuiltinStep"],
     steps_by_id: Mapping[str, "StepDef"],
     workflow_input_names: set[str],
 ) -> list[ContractError]:
@@ -351,7 +358,7 @@ def _check_input_references(
 
 def _check_condition(
     step: "StepDef",
-    plugins: Mapping[str, "PluginRegistration"],
+    plugins: Mapping[str, "BuiltinStep"],
     steps_by_id: Mapping[str, "StepDef"],
     workflow_input_names: set[str],
 ) -> list[ContractError]:

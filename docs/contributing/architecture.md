@@ -4,8 +4,7 @@
 civex-service/
   src/civex/
     cli/           # Typer commands — thin: parse args → call service → format output
-    plugins/       # Plugin contract (BasePlugin, WorkflowContext) + built-ins + registry
-    workflows/     # YAML definition models + topological executor
+    workflows/     # YAML definition models + topological executor + built-in steps (builtins/)
     services/      # Business logic: SchemaService, DatasetService, RecordService, FileService
     repositories/  # Protocol interfaces + SQLAlchemy implementations
     domain/        # Plain dataclasses (DTOs) and exceptions — no framework dependency
@@ -22,7 +21,7 @@ civex-service/
 - `cli` → `services` via `AppContext`. Never touches repos or DB models directly.
 - `services` → `repositories/protocols` (interfaces). Never imports from `cli` or `db`.
 - `repositories/local` → `db/models`. The only layer that imports SQLAlchemy models.
-- `plugins` → `WorkflowContext` only. Never imports SQLAlchemy or sessions.
+- `workflows/builtins` → `WorkflowContext` only. Never imports SQLAlchemy or sessions.
 - `domain` has no imports from the rest of civex — it is always safe to import anywhere.
 
 These rules exist so a layer's implementation can change — a different repository backend, a non-SQL store, a plugin that runs out-of-process — without touching the layers above it. `services` code that imported SQLAlchemy directly, for example, would break the moment a repository stopped being backed by a database.
@@ -56,14 +55,8 @@ Schema inheritance is resolved recursively by `SchemaService.collect_fields()` �
 
 **File storage** mirrors the git object store: `_civex/objects/<sha256[:2]>/<sha256[2:]>`. Content-addressed and idempotent — the same file uploaded twice is stored once. Services see an `ObjectStore` (`repositories/protocols.py`); the drives on this machine are a `VolumeStore` (the same protocol plus everything about a volume as a place), and a project can keep its files in an S3 bucket instead (`[store.s3]`, `repositories/s3/store.py`): one logical volume, the same inventory table, and files that go straight between a device or browser and the bucket by presigned URL.
 
-## Workflow execution and plugin tiers
+## Workflow execution and steps
 
 **Workflow execution** is git-hook-like: definitions are YAML files in `_civex/workflows/`, checked into version control alongside your data config. The executor runs a topological sort of steps (Kahn's algorithm), resolves `step_id.output_name` input references, calls each plugin's `run()` in order, and commits once at the end.
 
-Plugins run in one of three tiers, in increasing order of isolation:
-
-- **Tier BUILTIN** — in-process. Ships with civex (`plugins/builtins/`); `invoke()` calls the real `WorkflowContext` directly, with no RPC boundary.
-- **Tier 1 (subprocess)** — a user-authored Python file in `_civex/plugins/`, run via `uv run` as a persistent subprocess speaking the wire protocol over stdin/stdout.
-- **Tier 2 (container)** — a Docker image, run fresh per operation (`docker run -i <image> <mode>`), for plugins that need a different language, system binaries, GPU access, or stricter resource limits than Tier 1 allows.
-
-All three tiers speak the same `describe`/`run` contract, so no consumer (CLI, HTTP API, the frontend plugin panel) needs a per-tier branch. See [Writing a plugin](../extending/writing-a-plugin.md), [Container plugins](../extending/container-plugins.md), and [Wire protocol](../extending/wire-protocol.md) for the author-facing detail.
+A step is either one of civex's own (**built-in**: `workflows/builtins/`, plain in-process code called as `invoke(inputs, config, ctx)` with the run's `WorkflowContext`, listed in `BUILTINS`) or a **`run:` step**: shell commands run by a `StepRunner` in the workflow's workspace (`workflows/step_runner.py`), which says what it changes with the `civex` step command or files in `$CIVEX_OUT`. Custom plugins were removed; see [Steps](../guides/steps.md).

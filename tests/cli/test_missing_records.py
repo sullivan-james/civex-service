@@ -4,7 +4,6 @@ server say so plainly, rather than failing with a bare "not found"."""
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner

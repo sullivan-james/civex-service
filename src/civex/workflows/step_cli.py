@@ -1,0 +1,838 @@
+#!/usr/bin/env python3
+"""The `civex` command a shell step runs, and the format of what it writes.
+
+Standard library only and one file: a host stages this very file as `civex` on
+the step's PATH (`workflows.step_sdk.sdk_files`), and civex itself imports it to
+read what a step wrote, so the format is defined once, here.
+
+A step is told where things are by environment variables:
+
+- ``CIVEX_RECORDS``: path of ``records.jsonl``, one record per line
+  (``{"id", "schema", "fields"}``) as they were when the job began.
+- ``CIVEX_CHILDREN`` (only for a step with `children:`): path of the child
+  records the same way, one per line (``{"id", "schema", "parent", "fields"}``);
+  ``CIVEX_CHILD_COUNT``. Their files are under ``CIVEX_INPUT_DIR`` like a
+  record's, for the file fields `children:` lists. ``civex records list
+  --children`` lists them; ``records get/set`` and ``file get/put`` take a
+  child's id like a record's.
+- ``CIVEX_RECORD_ID`` (set when the step has exactly one record) and
+  ``CIVEX_RECORD_COUNT``.
+- ``CIVEX_INPUT_DIR``: the staged files, ``<id>/<field>/<filename>``.
+- ``CIVEX_PARAMS``: the step's `params` as JSON.
+- ``CIVEX_OUT``: a folder of this step's own. What the step leaves there is
+  its answer. ``CIVEX_PRIOR_OUT``: the folders of the job's earlier steps
+  (``:``-separated, oldest first), whose changes the commands below show.
+
+- ``CIVEX_SCHEMAS``: the project's schemas with their fields, as one JSON list
+  (``civex schemas``, ``civex schemas get NAME``); ``CIVEX_COLLECTIONS``: the
+  collections the run may write to (``civex collections``). Both staged by the
+  host when the step starts, read-only.
+- ``CIVEX_SOCKET`` (only when the workflow's ``needs.capabilities`` lists
+  ``find_records`` or ``read``): a unix socket the host serves for this step,
+  for ``civex records find`` (below). No other command uses it.
+
+The commands read the files above and append to ``$CIVEX_OUT/changes.jsonl``
+and ``$CIVEX_OUT/files/``; the host applies what is there after the step,
+through civex (validation, history, triggers) as the workflow's own account.
+Only ``records find`` talks to anything, and only to that socket. The answer is
+made of:
+
+- ``changes.jsonl``: one change per line, each a piece of the step contract's
+  answer (``{"set": {id: {field: value}}}``, ``{"create": [{schema, fields,
+  collection, parent}]}``, ``{"files": [{record, field, path, filename}]}``,
+  ``{"log": [line]}``, ``{"delete": [id, ...]}``: records of the step, removed
+  after it, when ``needs.capabilities`` lists ``delete_record`` or ``delete``)
+  and ``{"output": {name: value}}``. Lines are merged in
+  order, a later ``set`` of a field wins. (``civex log`` only writes to stderr,
+  which is the step's log.)
+- ``set.json``: ``{id: {field: value}}``, applied before the lines.
+- ``<record id>/<field>.<ext>``: the file is attached to that field of that
+  record (the filename is the file's own). A top-level file or a folder that is
+  not a record id is the step's scratch space and is ignored.
+- ``files/``: where ``civex file put`` keeps what it attaches.
+
+Artifacts are files the job keeps for people (a report, a build), not changes
+to records. ``CIVEX_ARTIFACTS`` is the job's folder for them: ``civex artifact
+upload NAME PATH...`` copies files there, and a plain ``$CIVEX_ARTIFACTS/NAME/...``
+folder is the same thing. ``civex artifact get NAME [DEST]`` copies one back,
+from this job or (``CIVEX_ARTIFACTS_IN``) from an earlier job of the same run.
+The host keeps each artifact as ``NAME/manifest.json`` (`artifact_manifest`) and
+``NAME/files/...``.
+
+A step after another sees the earlier step's ``set`` and attached files in
+``civex records`` and ``civex file get`` (they read ``CIVEX_PRIOR_OUT`` too);
+``CIVEX_RECORDS`` itself is the file as the job began (a record an earlier step
+deleted is left out of ``civex records``). Records a step creates have no id
+yet, so a later step does not see them.
+
+``civex records find SCHEMA [--where field=value ...] [--limit N] [--fields a,b]``
+reads the project's records live, as the workflow's account may read them (any
+collection), one JSON line each, in the shape of ``$CIVEX_RECORDS`` lines
+(``{"id", "schema", "fields"}``). It sees the stored records, not changes this
+job has not applied yet. The protocol on the socket is one request per
+connection, one line of JSON each way (``FIND_VERSION``)::
+
+    {"v": 1, "op": "find", "schema": s, "where": ["f=v"], "fields": [..] | null,
+     "limit": n, "cursor": c | null}
+ -> {"v": 1, "ok": true, "count": k, "next": c | null}   (after k record lines)
+ -> {"v": 1, "ok": false, "error": "..."}
+
+The server answers ``count`` record lines then a trailer line, so a page is
+never one large document; a page holds at most ``MAX_PAGE`` records and
+``MAX_RESPONSE_BYTES`` bytes, and the command asks for the next page with the
+trailer's ``next`` until it has ``--limit`` records (default 1000).
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import os
+import re
+import shutil
+import socket
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+CHANGES = "changes.jsonl"
+SET_FILE = "set.json"
+FILES_DIR = "files"
+RECORDS_FILE = "_records.jsonl"  # where a host stages CIVEX_RECORDS, under in/
+CHILDREN_FILE = "_children.jsonl"  # where a host stages CIVEX_CHILDREN, under in/
+SCHEMAS_FILE = "_schemas.json"  # where a host stages CIVEX_SCHEMAS, under in/
+COLLECTIONS_FILE = "_collections.json"  # where a host stages CIVEX_COLLECTIONS
+ARTIFACTS_IN = "_artifacts"  # where a host stages earlier artifacts, under in/
+ARTIFACT_MANIFEST = "manifest.json"  # in a kept artifact's folder
+ARTIFACT_FILES = "files"  # in a kept artifact's folder
+
+MAX_CHANGES_BYTES = 64 * 1024 * 1024  # of changes.jsonl a step may leave
+MAX_LINE_BYTES = 8 * 1024 * 1024  # of one line
+MAX_OUTPUT_VALUE = 64 * 1024  # of one `output`
+MAX_DELETES = 100_000  # record ids a step may name for deletion
+FIND_VERSION = 1  # of the protocol on $CIVEX_SOCKET
+MAX_REQUEST_BYTES = 64 * 1024  # of one request line
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024  # of one page, all its lines
+MAX_RESPONSE_LINE = 4 * 1024 * 1024  # of one line (a record)
+MAX_PAGE = 500  # records in one page
+DEFAULT_FIND_LIMIT = 1000
+#: Names an `output` may not take: the keys a step's outcome already has.
+RESERVED_OUTPUTS = frozenset(
+    {
+        "records_set",
+        "records_created",
+        "records_deleted",
+        "files",
+        "log",
+        "resolved",
+        "ok",
+        "error",
+    }
+    | {"exit_code"}
+)
+_OUTPUT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ANSWER_KEYS = ("set", "create", "files", "log", "output", "delete")
+_ARTIFACT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+class ChangesError(ValueError):
+    """What a step left in its output folder isn't valid."""
+
+
+# -- reading what a step wrote (host and CLI share this) ---------------------------------
+
+
+def empty_answer() -> dict[str, Any]:
+    return {"set": {}, "create": [], "files": [], "log": [], "output": {}, "delete": []}
+
+
+def merge(into: dict[str, Any], part: dict[str, Any]) -> None:
+    """Fold one change (or a whole answer) into `into`, in order."""
+    for rid, fields in (part.get("set") or {}).items():
+        if not isinstance(fields, dict):
+            raise ChangesError(f"'set' for record {rid} must be an object")
+        into["set"].setdefault(rid, {}).update(fields)
+    into["create"] += list(part.get("create") or [])
+    into["files"] += list(part.get("files") or [])
+    into["log"] += [str(x) for x in (part.get("log") or [])]
+    ids = part.get("delete") or []
+    if not isinstance(ids, list) or not all(isinstance(i, str) and i for i in ids):
+        raise ChangesError("'delete' must be a list of record ids")
+    seen = set(into["delete"])
+    into["delete"] += [i for i in dict.fromkeys(ids) if i not in seen]
+    if len(into["delete"]) > MAX_DELETES:
+        raise ChangesError(f"'delete' names over {MAX_DELETES} records")
+    for name, value in (part.get("output") or {}).items():
+        check_output(name, value)
+        into["output"][name] = value
+
+
+def check_output(name: Any, value: Any) -> None:
+    if not isinstance(name, str) or not _OUTPUT_NAME.match(name):
+        raise ChangesError(
+            f"output name {name!r} must be letters, digits and underscores, "
+            "not starting with a digit"
+        )
+    if name in RESERVED_OUTPUTS:
+        raise ChangesError(f"'{name}' is a name civex keeps for itself")
+    if not isinstance(value, str) or len(value.encode("utf-8")) > MAX_OUTPUT_VALUE:
+        raise ChangesError(
+            f"output '{name}' must be text of at most {MAX_OUTPUT_VALUE} bytes"
+        )
+
+
+def _lines(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
+    if path.is_symlink() or not path.is_file():
+        return
+    if path.stat().st_size > MAX_CHANGES_BYTES:
+        raise ChangesError(
+            f"{CHANGES} is {path.stat().st_size} bytes: the most is {MAX_CHANGES_BYTES}"
+        )
+    with path.open("rb") as f:
+        for n, raw in enumerate(f, 1):
+            if len(raw) > MAX_LINE_BYTES:
+                raise ChangesError(f"{CHANGES} line {n} is over {MAX_LINE_BYTES} bytes")
+            text = raw.decode("utf-8", "replace").strip()
+            if not text:
+                continue
+            try:
+                change = json.loads(text)
+            except json.JSONDecodeError as e:
+                raise ChangesError(f"{CHANGES} line {n} isn't JSON: {e}") from e
+            if not isinstance(change, dict):
+                raise ChangesError(f"{CHANGES} line {n} must be a JSON object")
+            unknown = set(change) - set(_ANSWER_KEYS)
+            if unknown:
+                raise ChangesError(
+                    f"{CHANGES} line {n} has unknown keys: {sorted(unknown)}"
+                )
+            yield n, change
+
+
+def read_out(out: Path, given: set[str] | None = None) -> dict[str, Any]:
+    """Everything a step left in `out`, as one answer of the step contract
+    (plus `output`). Paths in `files` are relative to `out`. `given`: the record
+    ids a folder may be named for (None: any folder that isn't `files/`)."""
+    answer = empty_answer()
+    if not out.is_dir():
+        return answer
+    sets = out / SET_FILE
+    if sets.is_file() and not sets.is_symlink():
+        if sets.stat().st_size > MAX_CHANGES_BYTES:
+            raise ChangesError(f"{SET_FILE} is over {MAX_CHANGES_BYTES} bytes")
+        try:
+            doc = json.loads(sets.read_text("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            raise ChangesError(f"{SET_FILE} isn't JSON: {e}") from e
+        if not isinstance(doc, dict):
+            raise ChangesError(f"{SET_FILE} must map record ids to fields")
+        merge(answer, {"set": doc})
+    for child in sorted(out.iterdir()):
+        if (
+            child.name in (FILES_DIR,)
+            or child.is_symlink()
+            or not child.is_dir()
+            or (given is not None and child.name not in given)
+        ):
+            continue
+        for f in sorted(child.iterdir()):
+            if f.is_symlink() or not f.is_file():
+                continue
+            answer["files"].append(
+                {
+                    "record": child.name,
+                    "field": f.name.split(".", 1)[0],
+                    "path": f"{child.name}/{f.name}",
+                    "filename": f.name,
+                }
+            )
+    for n, change in _lines(out / CHANGES):
+        try:
+            merge(answer, change)
+        except ChangesError as e:
+            raise ChangesError(f"{CHANGES} line {n}: {e}") from e
+    return answer
+
+
+# -- artifacts (host and CLI share this) -------------------------------------------------
+
+
+def valid_artifact_name(name: Any) -> bool:
+    """Letters, digits, `.`, `_` and `-`, starting with a letter or digit, at most 100."""
+    return (
+        isinstance(name, str)
+        and bool(_ARTIFACT_NAME.match(name))
+        and not name.endswith(".")
+    )
+
+
+def artifact_files(folder: Path) -> Iterator[Path]:
+    """The regular files under `folder`, sorted, links and special files left out."""
+    if folder.is_symlink() or not folder.is_dir():
+        return
+    for base, dirs, names in os.walk(folder, followlinks=False):
+        dirs.sort()
+        for n in sorted(names):
+            path = Path(base) / n
+            if path.is_file() and not path.is_symlink():
+                yield path
+
+
+def file_sha256(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def artifact_manifest(name: str, folder: Path) -> dict[str, Any]:
+    """The manifest of the artifact whose files are under `folder`:
+    ``{"name", "size", "files": [{"path", "size", "sha256"}]}`` (paths relative
+    to `folder`, ``/``-separated, sorted)."""
+    files = [
+        {
+            "path": p.relative_to(folder).as_posix(),
+            "size": p.stat().st_size,
+            "sha256": file_sha256(p),
+        }
+        for p in artifact_files(folder)
+    ]
+    return {"name": name, "size": sum(f["size"] for f in files), "files": files}
+
+
+# -- the commands ---------------------------------------------------------------------------
+
+
+class _Fail(Exception):
+    pass
+
+
+def _env(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise _Fail(
+            f"{name} isn't set: `civex` here runs inside a workflow's command step"
+        )
+    return value
+
+
+def _out() -> Path:
+    out = Path(_env("CIVEX_OUT"))
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def _dirs() -> list[Path]:
+    """The folders whose changes show: earlier steps' (oldest first), then this one's."""
+    prior = [Path(p) for p in os.environ.get("CIVEX_PRIOR_OUT", "").split(":") if p]
+    return [*prior, Path(_env("CIVEX_OUT"))]
+
+
+def _pending() -> dict[str, Any]:
+    answer = empty_answer()
+    files: dict[tuple[str, str], str] = {}
+    for d in _dirs():
+        part = read_out(d)
+        merge(
+            answer,
+            {"set": part["set"], "output": part["output"], "delete": part["delete"]},
+        )
+        for f in part["files"]:
+            files[(f["record"], f["field"])] = str(d / f["path"])
+    answer["_files"] = files
+    return answer
+
+
+def _records() -> Iterator[dict[str, Any]]:
+    path = Path(_env("CIVEX_RECORDS"))
+    if not path.is_file():
+        return
+    with path.open("rb") as f:
+        for raw in f:
+            if raw.strip():
+                yield json.loads(raw)
+
+
+def _children() -> Iterator[dict[str, Any]]:
+    """The child records staged for the step (`children:`), as they were when
+    the job began (none when the step has no `children:`)."""
+    given = os.environ.get("CIVEX_CHILDREN")
+    if not given or not Path(given).is_file():
+        return
+    with Path(given).open("rb") as f:
+        for raw in f:
+            if raw.strip():
+                yield json.loads(raw)
+
+
+def _seen(
+    pending: dict[str, Any], children: bool | None = False
+) -> Iterator[dict[str, Any]]:
+    """The records as the job began with earlier changes laid over them
+    (`children`: True the child records only, None both)."""
+    sets = pending["set"]
+    gone = set(pending["delete"])
+    attached: dict[str, dict[str, str]] = {}
+    for (rid, field), path in pending["_files"].items():
+        attached.setdefault(rid, {})[field] = path
+    both = [] if children is True else _records()
+    for rec in itertools.chain(both, _children() if children is not False else ()):
+        if rec["id"] in gone:
+            continue
+        fields = {**rec["fields"], **sets.get(rec["id"], {})}
+        for field, path in attached.get(rec["id"], {}).items():
+            fields[field] = {"filename": Path(path).name, "pending": True}
+        yield {**rec, "fields": fields}
+
+
+def _known(rid: str) -> None:
+    if not any(r["id"] == rid for r in itertools.chain(_records(), _children())):
+        raise _Fail(f"no record {rid} in this step's records")
+
+
+def _append(change: dict[str, Any]) -> None:
+    with (_out() / CHANGES).open("a", encoding="utf-8") as f:
+        f.write(json.dumps(change, separators=(",", ":"), default=str) + "\n")
+
+
+def _pairs(items: list[str]) -> dict[str, Any]:
+    """`field=text`, `field:=<json>`, `field@=<file whose text is the value>`."""
+    fields: dict[str, Any] = {}
+    for item in items:
+        m = re.match(r"^([^=:@]+)(:=|@=|=)(.*)$", item, re.S)
+        if not m:
+            raise _Fail(f"'{item}' isn't field=value (or field:=json, field@=file)")
+        name, op, value = m.groups()
+        if op == ":=":
+            try:
+                fields[name] = json.loads(value)
+            except json.JSONDecodeError as e:
+                raise _Fail(f"{name}:= needs JSON: {e}") from e
+        elif op == "@=":
+            try:
+                fields[name] = Path(value).read_text("utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                raise _Fail(f"{name}@= can't read {value}: {e}") from e
+        else:
+            fields[name] = value
+    return fields
+
+
+def _cmd_records(a: argparse.Namespace) -> None:
+    if a.action == "list":
+        # Children are listed when asked for (`--children`, or `--schema` naming
+        # their kind); otherwise only the records the run is about.
+        for rec in _seen(_pending(), True if a.children else None):
+            if a.schema and rec["schema"] != a.schema:
+                continue
+            if not (a.children or a.schema) and "parent" in rec:
+                continue
+            print(rec["id"] if a.ids else json.dumps(rec, default=str))
+    elif a.action == "get":
+        for rec in _seen(_pending(), None):
+            if rec["id"] == a.id:
+                if a.field:
+                    value = rec["fields"].get(a.field)
+                    print(value if isinstance(value, str) else json.dumps(value))
+                else:
+                    print(json.dumps(rec, default=str))
+                return
+        raise _Fail(f"no record {a.id} in this step's records")
+    elif a.action == "set":
+        _known(a.id)
+        _append({"set": {a.id: _pairs(a.pairs)}})
+    elif a.action == "find":
+        _find(a)
+    elif a.action == "delete":
+        for rid in a.ids:
+            _known(rid)
+        _append({"delete": list(dict.fromkeys(a.ids))})
+    elif a.action == "create":
+        change: dict[str, Any] = {"schema": a.schema, "fields": _pairs(a.pairs)}
+        if a.collection:
+            change["collection"] = a.collection
+        if a.parent:
+            _known(a.parent)
+            change["parent"] = a.parent
+        _append({"create": [change]})
+
+
+def _find(a: argparse.Namespace) -> None:
+    """`records find`: pages of records from the socket the host serves."""
+    path = os.environ.get("CIVEX_SOCKET")
+    if not path:
+        raise _Fail(
+            "CIVEX_SOCKET isn't set: `records find` reads the project live, which "
+            "needs the workflow's `needs.capabilities` to list 'find_records' "
+            "(or 'read')"
+        )
+    if a.limit < 1:
+        raise _Fail("--limit must be at least 1")
+    fields = [f for f in (a.fields or "").split(",") if f] or None
+    # `--where` is civex's own field=value (the same as `civex record find`).
+    for item in a.where or []:
+        if "=" not in item:
+            raise _Fail(f"'{item}' isn't field=value")
+    left, cursor = a.limit, None
+    while left > 0:
+        request = {
+            "v": FIND_VERSION,
+            "op": "find",
+            "schema": a.schema,
+            "where": list(a.where or []),
+            "fields": fields,
+            "limit": min(left, MAX_PAGE),
+            "cursor": cursor,
+        }
+        count, cursor = _ask(path, request)
+        left -= count
+        if cursor is None or count == 0:
+            return
+
+
+def _ask(path: str, request: dict[str, Any]) -> tuple[int, str | None]:
+    """One request on the socket: the record lines it answers are printed as
+    they arrive; returns how many there were and the next page's cursor."""
+    line = json.dumps(request, separators=(",", ":")).encode() + b"\n"
+    if len(line) > MAX_REQUEST_BYTES:
+        raise _Fail(f"the request is over {MAX_REQUEST_BYTES} bytes")
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    except (AttributeError, OSError) as e:
+        raise _Fail(f"unix sockets aren't available here: {e}") from e
+    sock.settimeout(120)
+    count, total = 0, 0
+    trailer: dict[str, Any] = {}
+    try:
+        sock.connect(path)
+        sock.sendall(line)
+        with sock.makefile("rb") as f:
+            while True:
+                raw = f.readline(MAX_RESPONSE_LINE + 1)
+                total += len(raw)
+                if not raw:
+                    raise _Fail("the host's answer ended before its last line")
+                if len(raw) > MAX_RESPONSE_LINE or total > MAX_RESPONSE_BYTES + 1024:
+                    raise _Fail("the host's answer is larger than the most allowed")
+                try:
+                    last = json.loads(raw)
+                except json.JSONDecodeError:
+                    raise _Fail("the host's answer isn't JSON lines") from None
+                if isinstance(last, dict) and "ok" in last and "id" not in last:
+                    trailer = last
+                    break
+                sys.stdout.write(raw.decode("utf-8", "replace").rstrip("\n") + "\n")
+                count += 1
+    except (OSError, TimeoutError) as e:
+        raise _Fail(f"can't reach the host's socket ({path}): {e}") from e
+    finally:
+        sock.close()
+    if not trailer.get("ok"):
+        raise _Fail(str(trailer.get("error") or "the host refused the request"))
+    if trailer.get("v") != FIND_VERSION:
+        raise _Fail(f"the host speaks protocol {trailer.get('v')}, not {FIND_VERSION}")
+    nxt = trailer.get("next")
+    return count, nxt if isinstance(nxt, str) else None
+
+
+def _staged(env: str) -> list[dict[str, Any]]:
+    path = Path(_env(env))
+    try:
+        doc = json.loads(path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise _Fail(f"can't read {path}: {e}") from e
+    return doc if isinstance(doc, list) else []
+
+
+def _cmd_schemas(a: argparse.Namespace) -> None:
+    schemas = _staged("CIVEX_SCHEMAS")
+    if a.action == "get":
+        for sc in schemas:
+            if sc["name"] == a.name:
+                print(json.dumps(sc, default=str))
+                return
+        raise _Fail(f"no schema '{a.name}' (`civex schemas --names` lists them)")
+    for sc in schemas:
+        print(sc["name"] if a.names else json.dumps(sc, default=str))
+
+
+def _cmd_collections(a: argparse.Namespace) -> None:
+    for c in _staged("CIVEX_COLLECTIONS"):
+        print(c["name"] if a.names else json.dumps(c, default=str))
+
+
+def _cmd_file(a: argparse.Namespace) -> None:
+    if a.action == "get":
+        _known(a.id)
+        pending = _pending()["_files"].get((a.id, a.field))
+        if pending:
+            path = Path(pending)
+        else:
+            folder = Path(_env("CIVEX_INPUT_DIR")) / a.id / a.field
+            found = (
+                sorted(p for p in folder.glob("*") if p.is_file())
+                if folder.is_dir()
+                else []
+            )
+            if not found:
+                raise _Fail(
+                    f"record {a.id} has no file in '{a.field}' here (is it a file "
+                    "field, and does the step's `files:` leave it out?)"
+                )
+            path = found[0]
+        if a.to:
+            shutil.copyfile(path, a.to)
+            print(a.to)
+        else:
+            print(path)
+    else:
+        _known(a.id)
+        src = Path(a.path)
+        if not src.is_file():
+            raise _Fail(f"{a.path} isn't a file")
+        name = a.name or src.name
+        if "/" in name or name in ("", ".", ".."):
+            raise _Fail(f"'{name}' isn't a file name")
+        rel = Path(FILES_DIR) / a.id / a.field / name
+        dest = _out() / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dest)
+        _append(
+            {
+                "files": [
+                    {
+                        "record": a.id,
+                        "field": a.field,
+                        "path": rel.as_posix(),
+                        "filename": name,
+                    }
+                ]
+            }
+        )
+
+
+def _cmd_output(a: argparse.Namespace) -> None:
+    if a.items[0] == "get":
+        if len(a.items) != 2:
+            raise _Fail("usage: civex output get NAME")
+        name = a.items[1]
+        for d in reversed(_dirs()):
+            got = read_out(d)["output"].get(name)
+            if got is not None:
+                print(got)
+                return
+        raise _Fail(f"no output '{name}' yet")
+    out: dict[str, str] = {}
+    for item in a.items:
+        name, eq, value = item.partition("=")
+        if not eq:
+            raise _Fail(f"'{item}' isn't name=value")
+        check_output(name, value)
+        out[name] = value
+    _append({"output": out})
+
+
+def _artifacts() -> Path:
+    return Path(_env("CIVEX_ARTIFACTS"))
+
+
+def _artifact_name(name: str) -> str:
+    if not valid_artifact_name(name):
+        raise _Fail(
+            f"'{name}' isn't an artifact name: letters, digits, '.', '_' and '-' "
+            "(at most 100), starting with a letter or digit"
+        )
+    return name
+
+
+def _cmd_artifact(a: argparse.Namespace) -> None:
+    if a.action == "upload":
+        name = _artifact_name(a.name)
+        dest = _artifacts() / name
+        count = 0
+        for item in a.paths:
+            src = Path(item)
+            if src.is_symlink() or not src.exists():
+                raise _Fail(f"{item} isn't a file or folder")
+            if src.is_dir():
+                found = [
+                    (p, Path(src.name) / p.relative_to(src))
+                    for p in artifact_files(src)
+                ]
+            elif src.is_file():
+                found = [(src, Path(src.name))]
+            else:
+                raise _Fail(f"{item} isn't a file or folder")
+            for path, rel in found:
+                target = dest / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)
+                count += 1
+        if not count:
+            raise _Fail("nothing to upload: no files in " + " ".join(a.paths))
+        print(f"{name}: {count} file(s)")
+        return
+    if a.action == "list":
+        for root in (_artifacts(), _artifacts_in()):
+            if root is None or not root.is_dir():
+                continue
+            for d in sorted(p for p in root.iterdir() if p.is_dir()):
+                print(d.name)
+        return
+    name = _artifact_name(a.name)
+    src, manifest = _find_artifact(name)
+    dest = Path(a.dest) if a.dest else Path(name)
+    if manifest is not None:
+        for f in manifest["files"]:
+            path = src / f["path"]
+            if not path.is_file() or file_sha256(path) != f["sha256"]:
+                raise _Fail(
+                    f"artifact '{name}': {f['path']} doesn't match its manifest"
+                )
+    count = 0
+    for path in artifact_files(src):
+        target = dest / path.relative_to(src)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+        count += 1
+    print(f"{dest}: {count} file(s)")
+
+
+def _artifacts_in() -> Path | None:
+    given = os.environ.get("CIVEX_ARTIFACTS_IN")
+    return Path(given) if given else None
+
+
+def _find_artifact(name: str) -> tuple[Path, dict[str, Any] | None]:
+    """Where artifact `name`'s files are: this job's own folder first (plain
+    files), else an earlier job's, kept by the host (with its manifest)."""
+    own = _artifacts() / name
+    if own.is_dir() and not own.is_symlink():
+        return own, None
+    root = _artifacts_in()
+    if root is not None:
+        kept = root / name
+        try:
+            manifest = json.loads((kept / ARTIFACT_MANIFEST).read_text("utf-8"))
+        except (OSError, json.JSONDecodeError):
+            manifest = None
+        if isinstance(manifest, dict) and (kept / ARTIFACT_FILES).is_dir():
+            return kept / ARTIFACT_FILES, manifest
+    raise _Fail(f"no artifact '{name}' (an earlier job's, or this job's own)")
+
+
+def _cmd_log(a: argparse.Namespace) -> None:
+    # The step's log is its stderr (live on a host), so this is only a line there.
+    print(" ".join(a.message), file=sys.stderr, flush=True)
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="civex",
+        description="Read a workflow step's records and say what it changes. "
+        "The host applies it after the step; only `records find` asks the host "
+        "anything while the step runs.",
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+    rec = sub.add_parser(
+        "records", help="list, find, get, set, create or delete records"
+    )
+    rs = rec.add_subparsers(dest="action", required=True)
+    ls = rs.add_parser("list", help="the records, one JSON line each")
+    ls.add_argument("--schema")
+    ls.add_argument(
+        "--children",
+        action="store_true",
+        help="only the child records the step asked for (`children:`)",
+    )
+    ls.add_argument("--ids", action="store_true", help="only the ids")
+    gt = rs.add_parser("get", help="one record as JSON")
+    gt.add_argument("id")
+    gt.add_argument("--field", help="print only this field's value")
+    st = rs.add_parser("set", help="set fields: name=text, name:=json, name@=file")
+    st.add_argument("id")
+    st.add_argument("pairs", nargs="+")
+    fd = rs.add_parser(
+        "find", help="records of a schema, live, as JSON lines (needs a capability)"
+    )
+    fd.add_argument("schema")
+    fd.add_argument(
+        "--where", "-w", action="append", help="only records with field=value; repeat"
+    )
+    fd.add_argument(
+        "--limit",
+        "-n",
+        type=int,
+        default=DEFAULT_FIND_LIMIT,
+        help=f"the most records (default {DEFAULT_FIND_LIMIT})",
+    )
+    fd.add_argument("--fields", help="only these fields, a,b,c")
+    dl = rs.add_parser("delete", help="delete records of this step, after it")
+    dl.add_argument("ids", nargs="+")
+    cr = rs.add_parser("create", help="create a record of a schema")
+    cr.add_argument("schema")
+    cr.add_argument("pairs", nargs="*")
+    cr.add_argument("--collection")
+    cr.add_argument("--parent")
+    rec.set_defaults(run=_cmd_records)
+    sc = sub.add_parser("schemas", help="the project's schemas and their fields")
+    ss = sc.add_subparsers(dest="action")
+    sg = ss.add_parser("get", help="one schema with its fields, as JSON")
+    sg.add_argument("name")
+    sc.add_argument("--names", action="store_true", help="only the names")
+    sc.set_defaults(run=_cmd_schemas)
+    co = sub.add_parser("collections", help="the collections this run may write to")
+    co.add_argument("--names", action="store_true", help="only the names")
+    co.set_defaults(run=_cmd_collections)
+    fl = sub.add_parser("file", help="get or put a record's file field")
+    fs = fl.add_subparsers(dest="action", required=True)
+    fg = fs.add_parser("get", help="print the path of a record's file")
+    fg.add_argument("id")
+    fg.add_argument("field")
+    fg.add_argument("--to", help="copy it here instead")
+    fp = fs.add_parser("put", help="attach a file to a record's field")
+    fp.add_argument("id")
+    fp.add_argument("field")
+    fp.add_argument("path")
+    fp.add_argument("--name", help="the filename to store (default: the file's own)")
+    fl.set_defaults(run=_cmd_file)
+    ar = sub.add_parser("artifact", help="keep files with the run, or get one back")
+    asub = ar.add_subparsers(dest="action", required=True)
+    au = asub.add_parser("upload", help="keep files or folders as artifact NAME")
+    au.add_argument("name")
+    au.add_argument("paths", nargs="+")
+    ag = asub.add_parser("get", help="copy artifact NAME to DEST (default ./NAME)")
+    ag.add_argument("name")
+    ag.add_argument("dest", nargs="?")
+    asub.add_parser("list", help="the names of the artifacts you can get")
+    ar.set_defaults(run=_cmd_artifact)
+    lg = sub.add_parser("log", help="add a line to the step's log")
+    lg.add_argument("message", nargs="+")
+    lg.set_defaults(run=_cmd_log)
+    op = sub.add_parser(
+        "output", help="name=value for later steps; `output get NAME` reads one"
+    )
+    op.add_argument("items", nargs="+")
+    op.set_defaults(run=_cmd_output)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        args.run(args)
+    except (_Fail, ChangesError) as e:
+        print(f"civex: {e}", file=sys.stderr)
+        return 1
+    except BrokenPipeError:
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

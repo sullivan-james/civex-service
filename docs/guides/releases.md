@@ -29,7 +29,7 @@ A release has:
   records chosen in the explorer (each with the records above it and everything inside it, so an encounter comes with its recordings and it reads
   back whole);
 - a small **bundle of records**: schemas, collections and records with their
-  ids (and, only if you tick **Include workflows and plugins**, their code:
+  ids (and, only if you tick **Include workflows**, their code:
   it is left out by default, since code may not be yours to publish), plus a
   `release.json` manifest and a
   `CITATION.cff`;
@@ -88,7 +88,7 @@ and collections with their ids).
 The content hash is a sha256 over what the release **holds**, not over the
 zip's bytes (a zip records the time it was written). It covers, in a fixed
 order: the structure, every record's hash (by record id), the sha256 of
-every file the records cite (sorted), and any workflows and plugins it
+every file the records cite (sorted), and any workflows it
 was made with. A file
 is covered by its own hash, so no file is read to make or check it. Making a
 release of the same data again gives the same hash; changing one value, or
@@ -201,7 +201,7 @@ civex clone https://hub.example.org/ada/seals/data --release v1
 This makes a new project from the release: nothing is joined or synced, and
 it starts **read-only** (a copy to read and cite; `--writable` allows
 changes). A private repository needs the host's token (`--token`, or
-`CIVEX_TOKEN`). Workflows and plugins in the bundle are not installed.
+`CIVEX_TOKEN`). Workflows in the bundle are not installed.
 
 
 ## On a project that syncs

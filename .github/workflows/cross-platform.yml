@@ -28,7 +28,7 @@ on:
       - "src/civex/services/store_service.py"
       - "src/civex/services/transfer*.py"
       - "src/civex/services/db_move_service.py"
-      - "src/civex/plugins/**"
+      - "src/civex/workflows/step_runner.py"
       - "src/civex/desktop/**"
       - "tests/conftest.py"
       - "pyproject.toml"

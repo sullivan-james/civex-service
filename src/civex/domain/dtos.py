@@ -1682,17 +1682,12 @@ class AuditEventDTO:
 
 @dataclass
 class ErrorEnvelope:
-    """How a failed workflow step is recorded, identically for every tier.
+    """How a failed workflow step is recorded: a built-in raising and a `run:`
+    command exiting non-zero arrive here in the same shape.
 
-    `kind`/`message`/`retryable` are the wire protocol's envelope
-    (civex_plugin_sdk.errors) -- a built-in raising in-process, a subprocess
-    plugin sending an error frame, and a container exiting non-zero all
-    arrive here in the same shape.
-
-    `step` is added host-side and is deliberately not part of the wire
-    envelope: a plugin has no idea which step id it was invoked as, and
-    shouldn't. The executor knows, and a job error that doesn't say which
-    step failed is close to useless in a multi-step workflow.
+    `step` is added by the executor, which knows which step id was running: a
+    job error that doesn't say which step failed is close to useless in a
+    multi-step workflow.
     """
 
     kind: str
@@ -1709,7 +1704,7 @@ class ErrorEnvelope:
         reported as such, and never as retryable, because there's no basis
         to guess and guessing wrong re-runs a permanently broken step."""
         return cls(
-            kind=getattr(exc, "kind", None) or "plugin_error",
+            kind=getattr(exc, "kind", None) or "step_error",
             message=str(exc) or exc.__class__.__name__,
             retryable=bool(getattr(exc, "retryable", False)),
             step=step,
@@ -1726,7 +1721,7 @@ class ErrorEnvelope:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "ErrorEnvelope":
         return cls(
-            kind=raw.get("kind", "plugin_error"),
+            kind=raw.get("kind", "step_error"),
             message=raw.get("message", ""),
             retryable=bool(raw.get("retryable", False)),
             step=raw.get("step"),

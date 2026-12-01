@@ -37,15 +37,15 @@ export interface JobDurationStats {
   percentile_markers: DurationPercentileMarker[]
 }
 
-export interface PluginFailurePoint {
+export interface StepFailurePoint {
   bucket: string
   plugin: string
   count: number
 }
 
-export interface PluginFailureCounts {
+export interface StepFailureCounts {
   bucket: string
-  items: PluginFailurePoint[]
+  items: StepFailurePoint[]
 }
 
 export interface TriggerBreakdownPoint {
@@ -117,9 +117,9 @@ export const analyticsApi = {
     api.get<JobStatusCounts>(`/analytics/jobs/status?${qs(filters)}`),
   jobDurationStats: (filters: AnalyticsFiltersState) =>
     api.get<JobDurationStats>(`/analytics/jobs/duration?${qs(filters)}`),
-  pluginFailureCounts: (filters: AnalyticsFiltersState) =>
-    api.get<PluginFailureCounts>(
-      `/analytics/jobs/failures-by-plugin?${qs(filters)}`,
+  stepFailureCounts: (filters: AnalyticsFiltersState) =>
+    api.get<StepFailureCounts>(
+      `/analytics/jobs/failures-by-step?${qs(filters)}`,
     ),
   jobTriggerBreakdown: (filters: AnalyticsFiltersState) =>
     api.get<TriggerBreakdown>(`/analytics/jobs/by-trigger?${qs(filters)}`),

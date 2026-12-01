@@ -1,5 +1,5 @@
-import type { ConfigProperty, PluginInfo, PluginIOSpec } from '../api/plugins'
-import { configType } from '../api/plugins'
+import type { ConfigProperty, StepInfo, IOSpec } from '../api/steps'
+import { configType } from '../api/steps'
 import { INPUT_SOURCE, type DraftInput, type DraftStep } from './workflowModel'
 
 /**
@@ -63,7 +63,7 @@ function pydanticTitle(key: string): string {
     .join(' ')
 }
 
-export function settingsOf(plugin: PluginInfo | undefined): Setting[] {
+export function settingsOf(plugin: StepInfo | undefined): Setting[] {
   const schema = plugin?.config_schema
   const required = new Set(schema?.required ?? [])
   return Object.entries(schema?.properties ?? {}).map(([key, raw]) => {
@@ -87,10 +87,7 @@ export function settingsOf(plugin: PluginInfo | undefined): Setting[] {
 }
 
 /** A step's settings that are blank but must be given. */
-export function missingSettings(
-  step: DraftStep,
-  plugin: PluginInfo | undefined,
-) {
+export function missingSettings(step: DraftStep, plugin: StepInfo | undefined) {
   return settingsOf(plugin).filter((s) => {
     if (!s.required) return false
     const v = step.config[s.key]
@@ -115,7 +112,7 @@ const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1)
 /** An input as a person would name it: its description's first clause
  * ("The files to put on records" -> "Files to put on records"), else its
  * name. */
-export function inputLabel(spec: PluginIOSpec): string {
+export function inputLabel(spec: IOSpec): string {
   const first = spec.description?.split(/[.;:(]/)[0]?.trim()
   if (first && first.length <= 48) {
     const t = first.replace(/^The /, '')
@@ -126,7 +123,7 @@ export function inputLabel(spec: PluginIOSpec): string {
 
 /** The sentence a plugin gives for what a step does, with `{setting}` and
  * `{input}` blanks; null when it gives none. */
-export function sentenceOf(plugin: PluginInfo | undefined): string | null {
+export function sentenceOf(plugin: StepInfo | undefined): string | null {
   const says = (
     plugin?.config_schema as { 'x-civex-says'?: unknown } | undefined
   )?.['x-civex-says']
@@ -142,11 +139,11 @@ function fits(want: string, have: string): boolean {
  * first. Those of a fitting type come first (`fitting`); the rest are still
  * offered, since the server checks names, not types. */
 export function sourcesFor(
-  spec: PluginIOSpec,
+  spec: IOSpec,
   index: number,
   steps: DraftStep[],
   inputs: DraftInput[],
-  plugins: PluginInfo[],
+  plugins: StepInfo[],
 ): { fitting: Source[]; others: Source[] } {
   const all: Source[] = []
   for (const input of inputs) {
@@ -187,7 +184,7 @@ export function sourcesFor(
 
 /** An output said the way a person would: its description's first clause,
  * else its name. */
-function outputWords(out: PluginIOSpec): string {
+function outputWords(out: IOSpec): string {
   const first = out.description?.split(/[.;(:]/)[0]?.trim()
   if (first && first.length <= 48) return first
   return `its ${out.name.replace(/_/g, ' ')}`
@@ -200,7 +197,7 @@ export function autoWire(
   index: number,
   steps: DraftStep[],
   inputs: DraftInput[],
-  plugins: PluginInfo[],
+  plugins: StepInfo[],
 ): DraftStep {
   const plugin = plugins.find((p) => p.id === step.plugin)
   let changed = false

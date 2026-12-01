@@ -1,6 +1,6 @@
 import type {
   JobStatusPoint,
-  PluginFailurePoint,
+  StepFailurePoint,
   AuditEventPoint,
   RecordCount,
   RecordGrowthPoint,
@@ -105,8 +105,8 @@ export function sumRecordCountsBySchema(
 /** Sums per-bucket-per-plugin failure counts into one total per plugin,
  * most failures first -- the widget cares about "which plugin fails most
  * in this range", not a per-bucket trend. */
-export function sumFailuresByPlugin(
-  items: PluginFailurePoint[],
+export function sumFailuresByStep(
+  items: StepFailurePoint[],
 ): BarBreakdownDatum[] {
   const totals = new Map<string, number>()
   for (const item of items) {

@@ -64,8 +64,6 @@ describe('a page whose feature the server turned off', () => {
   it.each([
     ['/terminal', 'terminal'],
     ['/ai', 'ai'],
-    ['/plugins', 'plugin_editor'],
-    ['/plugins/new', 'plugin_editor'],
     ['/workflows', 'local_workflows'],
     ['/workflows/new', 'local_workflows'],
     ['/runs', 'local_workflows'],
@@ -118,7 +116,7 @@ describe('a page whose feature the server turned off', () => {
   })
 
   it('is hidden from the navigation too', async () => {
-    renderApp('/collections', ['terminal', 'plugin_editor', 'local_workflows'])
+    renderApp('/collections', ['terminal', 'local_workflows'])
     await screen.findByRole('navigation', { name: 'Primary' })
     // Until the server answers a local civex is assumed, so wait for it.
     await waitFor(() =>

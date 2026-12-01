@@ -38,11 +38,6 @@ export default function ToolCallRow({ entry }: { entry: ToolCallEntry }) {
             lang="yaml"
             code={(parsed?.content ?? safeInput.content) as string}
           />
-        ) : entry.name === 'save_plugin' && (parsed?.code ?? safeInput.code) ? (
-          <CodeBlock
-            lang="python"
-            code={(parsed?.code ?? safeInput.code) as string}
-          />
         ) : isActTool ? (
           parsed?.preview ? (
             <pre className="text-fg-muted whitespace-pre-wrap break-words">

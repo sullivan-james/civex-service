@@ -126,7 +126,7 @@ def test_files_added_through_the_cli_path_follow_the_collections_home(
 def test_a_workflow_plugin_stores_files_in_the_trigger_records_collection(
     ctx: AppContext, tmp_path: Path, make_collection, make_schema, make_record
 ) -> None:
-    from civex.plugins.base import WorkflowContext
+    from civex.workflows.workflow_context import WorkflowContext
 
     ctx.store_svc.add_volume("archive", str(_drive(tmp_path, "archive")))
     study = make_collection("study")

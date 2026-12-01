@@ -7,7 +7,6 @@ on:
     paths:
       - "src/**"
       - "tests/**"
-      - "civex-plugin-sdk/**"
       - "scripts/**"
       - "pyproject.toml"
       - "uv.lock"
@@ -38,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # tags version civex and civex-plugin-sdk
+          fetch-depth: 0  # tags version civex
 
       - uses: astral-sh/setup-uv@v7
         with:
@@ -48,13 +47,13 @@ jobs:
         run: uv sync --extra dev
 
       - name: Ruff lint
-        run: uv run ruff check src/ civex-plugin-sdk/src/
+        run: uv run ruff check src/
 
       - name: Ruff format check
         run: uv run ruff format --check src/
 
       - name: Mypy
-        run: uv run mypy src/civex civex-plugin-sdk/src/civex_plugin_sdk
+        run: uv run mypy src/civex
 
   test:
     # Sharded by recorded durations (.test_durations, pytest-split); each shard
@@ -68,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # tags version civex and civex-plugin-sdk
+          fetch-depth: 0  # tags version civex
 
       - uses: astral-sh/setup-uv@v7
         with:
@@ -89,10 +88,6 @@ jobs:
         run: uv run --with pytest-split==0.11.0 pytest tests/ -q -n auto --splits 6 --group ${{ matrix.group }} --cov=civex --cov-fail-under=0 --durations=15
         env:
           COVERAGE_FILE: .coverage.${{ matrix.group }}
-
-      - name: Run SDK tests
-        if: matrix.group == 1
-        run: uv run pytest civex-plugin-sdk/tests -q
 
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
@@ -160,7 +155,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # tags version civex and civex-plugin-sdk
+          fetch-depth: 0  # tags version civex
 
       - uses: astral-sh/setup-uv@v7
         with:
@@ -182,31 +177,12 @@ jobs:
           CIVEX_TEST_POSTGRES_URL: postgresql+psycopg://civex:civex@localhost:5432/postgres
         run: uv run --with "psycopg[binary]>=3.1" pytest tests/services/test_restore_bulk_postgres.py tests/services/test_restore_core_postgres.py -q
 
-  sdk-sync:
-    # civex and civex-plugin-sdk release separately; these keep them in step.
-    # See docs/contributing/sdk-release.md.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - uses: astral-sh/setup-uv@v7
-
-      - name: SDK/civex consistency (range, changelog, version bump)
-        run: |
-          BASE=""
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="--base origin/${{ github.base_ref }}"
-          fi
-          uv run --no-project --with packaging python scripts/check_sdk_sync.py check $BASE
-
   audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # tags version civex and civex-plugin-sdk
+          fetch-depth: 0  # tags version civex
 
       - uses: astral-sh/setup-uv@v7
         with:
@@ -223,7 +199,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # tags version civex and civex-plugin-sdk
+          fetch-depth: 0  # tags version civex
 
       - uses: astral-sh/setup-uv@v7
         with:

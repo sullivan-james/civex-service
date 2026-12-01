@@ -5,26 +5,30 @@ import logging
 import shutil
 import time
 from collections import deque
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
 
 from civex.domain.dtos import ErrorEnvelope, StepExecution
 from civex.domain.exceptions import (
     JobCancelled,
-    PluginExecutionError,
-    PluginContractError,
-    PluginTimeoutError,
+    StepExecutionError,
+    StepContractError,
+    StepTimeoutError,
 )
-from civex.plugins.base import StepResult, WorkflowContext
-from civex.plugins.registry import PluginRegistration
-from civex.plugins.runtime import new_run_dir
+from civex.workflows.workflow_context import StepResult, WorkflowContext
+from civex.workflows.builtins import run_builtin
+from civex.workflows.builtins.base import BuiltinStep
+from civex.workflows.run_folder import new_run_dir
 from civex.workflows.conditions import (
     SKIPPED_OUTPUTS,
     condition_refs,
     evaluate_condition,
 )
 from civex.workflows.contract_validation import validate_workflow_contracts
-from civex.workflows.definition import StepDef, WorkflowDef, size_bytes
+from civex.workflows.definition import StepDef, WorkflowDef, effective_run, size_bytes
+from civex.workflows import jobs as jobs_mod
+from civex.workflows.artifacts import ARTIFACTS_FOLDER
 from civex.workflows.progress import RUNS
 
 log = logging.getLogger(__name__)
@@ -201,15 +205,13 @@ def _assert_json_safe_outputs(
     try:
         json.dumps(outputs)
     except TypeError as e:
-        raise PluginContractError(
+        raise StepContractError(
             f"step '{step_id}' ({plugin_id}) returned outputs that aren't "
             f"JSON-serializable: {e}"
         ) from e
 
 
-def _validate_contracts(
-    wf: WorkflowDef, plugins: dict[str, PluginRegistration]
-) -> None:
+def _validate_contracts(wf: WorkflowDef, plugins: Mapping[str, BuiltinStep]) -> None:
     """Re-check the workflow against its plugins' declared contracts before
     running a single step (CIVEX-142).
 
@@ -238,7 +240,7 @@ def _take_duplicates(ctx: Any) -> list[dict[str, Any]]:
 def run(
     wf: WorkflowDef,
     ctx: WorkflowContext,
-    plugins: dict[str, PluginRegistration],
+    plugins: Mapping[str, BuiltinStep],
     initial_outputs: dict[str, dict[str, Any]] | None = None,
     default_timeout_seconds: float = 60.0,
     should_stop: Callable[[], bool] | None = None,
@@ -256,6 +258,7 @@ def run(
     running is not interrupted: it finishes, or hits its own timeout.
     """
     job_id = getattr(ctx, "job_id", None)
+    ctx.capabilities = wf.needs.capabilities
     # One folder for the whole run: files plugins ask for and values too
     # large to send inline are kept here, so a later step can read what an
     # earlier one wrote; removed when the run ends, however it ends.
@@ -275,9 +278,25 @@ def run(
     finally:
         if job_id is not None:
             RUNS.finished(job_id)
+        _keep_artifacts(ctx)
         if made is not None:
             shutil.rmtree(made, ignore_errors=True)
             ctx.run_dir = None
+
+
+def _keep_artifacts(ctx: WorkflowContext) -> None:
+    """Hand the run's artifacts to the host's keeper; a failure to keep them is a
+    log line, not the run's failure."""
+    keep = getattr(ctx, "keep_artifacts", None)
+    run_dir = getattr(ctx, "run_dir", None)
+    store = (run_dir / ARTIFACTS_FOLDER) if run_dir is not None else None
+    if keep is None or store is None or not store.is_dir():
+        return
+    try:
+        if any(store.iterdir()):
+            keep(store)
+    except Exception:  # noqa: BLE001 - whatever the keeper hit
+        log.exception("could not keep the run's artifacts")
 
 
 #: How many records' resolved context/lookups a program step's output keeps.
@@ -289,7 +308,7 @@ def runner_for(ctx: WorkflowContext) -> Any:
     the project's `step_runner`, else this machine's."""
     runner = ctx.step_runner or getattr(ctx._app_ctx.project, "step_runner", None)
     if runner is None and ctx.place == "server":
-        raise PluginExecutionError(
+        raise StepExecutionError(
             "This host supplied no step runner, so program steps can't run here "
             "(to try the workflow on this device, change `runs_on` to device)."
         )
@@ -325,6 +344,9 @@ def _run_program_step(
     records = ctx.batch or ([ctx.record] if ctx.record is not None else [])
     spec = step.run
     assert spec is not None
+    # The workflow's `image` for a step that names none, its `env` first and the
+    # step's own over it: the step spec the runner receives carries both.
+    spec = effective_run(wf, spec)
     if ctx.batch and _has_from_field(spec.params):
         # `{from_field: x}` is one record's field; a batch has many.
         raise ValueError(
@@ -353,6 +375,8 @@ def _run_program_step(
         log.info("  [%s] %s", step.id, line)
     return StepResult(
         outputs={
+            **changes.outputs,
+            **changes.tables,
             **changes.counts(),
             "log": changes.log,
             # What the records were given (context, lookups); a long batch
@@ -365,8 +389,8 @@ def _run_program_step(
 
 def _out_of_time(
     step: StepDef, budget: int, step_executions: list[dict[str, Any]]
-) -> PluginTimeoutError:
-    e = PluginTimeoutError(
+) -> StepTimeoutError:
+    e = StepTimeoutError(
         f"The workflow used its {budget} s time budget before step '{step.id}'."
     )
     e.envelope = ErrorEnvelope.from_exception(e, step=step.id)  # type: ignore[attr-defined]
@@ -374,23 +398,247 @@ def _out_of_time(
     return e
 
 
+def _log_printed(step_id: str, lines: Any) -> None:
+    """What a failed step printed, into the run's log before why it failed: a
+    runner's answer for the step (`log`), or the same on the error a runner
+    raised for it (a runner that keeps the step's output may set `log`)."""
+    if not isinstance(lines, (list, tuple)):
+        return
+    for line in lines[-_MAX_FAILED_LINES:]:
+        log.info("  [%s] %s", step_id, line)
+
+
+#: The most of a failed step's printed lines that go into the run's log.
+_MAX_FAILED_LINES = 200
+
+
+def _failed_outputs(e: Exception, log_lines: list[str] | None = None) -> dict[str, Any]:
+    """What a step that failed under `continue-on-error` leaves for the steps after it."""
+    return {
+        "records_set": 0,
+        "records_created": 0,
+        "records_deleted": 0,
+        "files": 0,
+        "log": log_lines or [],
+        "resolved": {},
+        "ok": False,
+        "error": str(e),
+    }
+
+
+def _run_segment(
+    wf: WorkflowDef,
+    seg: list[StepDef],
+    ctx: WorkflowContext,
+    step_outputs: dict[str, dict[str, Any]],
+    dependency_graph: dict[str, set[str]],
+    default_timeout_seconds: float,
+    wf_start: float,
+    step_executions: list[dict[str, Any]],
+    job_id: str | None,
+) -> None:
+    """The steps of one segment (`workflows.jobs`) through the runner's `run_job`:
+    one sandbox, one workspace, the steps in order. Records each step like the
+    per-step loop does, and stops the run at the first step that failed unless it
+    says `continue-on-error`."""
+    from civex.workflows.step_contract import StepChanges, execute_step
+
+    live: list[StepDef] = []
+    for step in seg:
+        if step.if_ is not None and not evaluate_condition(step.if_, step_outputs):
+            log.info("  [%s] ⏭ skipped ('if' was false)", step.id)
+            step_outputs[step.id] = SKIPPED_OUTPUTS
+            step_executions.append(
+                StepExecution(
+                    step_id=step.id,
+                    plugin=step.plugin,
+                    status="skipped",
+                    inputs={},
+                    outputs=None,
+                    duration_seconds=0.0,
+                    depends_on=sorted(dependency_graph[step.id]),
+                ).to_dict()
+            )
+        else:
+            live.append(step)
+    if not live:
+        return
+    lead = live[0]
+    t0 = time.perf_counter()
+    if job_id is not None:
+        RUNS.step_started(job_id, wf.name, lead.id, lead.plugin)
+    budget = wf.needs.resources.timeout
+    left = None
+    if budget is not None:
+        left = budget - (time.perf_counter() - wf_start)
+        if left <= 0:
+            raise _out_of_time(lead, budget, step_executions)
+    inputs: dict[str, Any] = {}
+    try:
+        records = ctx.batch or ([ctx.record] if ctx.record is not None else [])
+        job_steps: list[jobs_mod.JobStep] = []
+        for n, step in enumerate(live):
+            assert step.run is not None
+            spec = effective_run(wf, step.run)
+            timeout = (
+                step.timeout if step.timeout is not None else default_timeout_seconds
+            )
+            if left is not None:
+                timeout = min(timeout, left)
+            step_inputs = _resolve_inputs(step.inputs, step_outputs)
+            if step is lead:
+                inputs = step_inputs
+            job_steps.append(
+                jobs_mod.JobStep(
+                    id=step.id,
+                    spec=spec.model_dump(),
+                    timeout=float(timeout),
+                    continue_on_error=spec.continue_on_error,
+                    params=resolve_from_fields(spec.params, ctx),
+                    inputs=_json_safe(step_inputs),
+                    out=jobs_mod.out_name(n),
+                )
+            )
+        total = sum(js.timeout for js in job_steps)
+        if left is not None:
+            total = min(total, left)
+        lead_spec = effective_run(wf, lead.run)  # type: ignore[arg-type]
+        adapter = jobs_mod.JobRunner(
+            runner_for(ctx), job_steps, lead_spec.image, wf.cache, ctx, records
+        )
+        execute_step(
+            ctx,
+            adapter,
+            lead_spec,
+            records,
+            workflow=wf.name,
+            step=lead.id,
+            params=job_steps[0].params or {},
+            inputs=inputs,
+            network=wf.needs.network,
+            resources=wf.needs.resources.model_dump(exclude_none=True),
+            timeout=total,
+            scratch_bytes=(
+                size_bytes(wf.needs.resources.scratch)
+                if wf.needs.resources.scratch
+                else None
+            ),
+        )
+    except Exception as e:
+        e.envelope = ErrorEnvelope.from_exception(e, step=lead.id)  # type: ignore[attr-defined]
+        _log_printed(lead.id, getattr(e, "log", None))
+        log.error("  [%s] ✗ %s: %s", lead.id, type(e).__name__, e)
+        step_executions.append(
+            StepExecution(
+                step_id=lead.id,
+                plugin=lead.plugin,
+                status="failed",
+                inputs=_json_safe(inputs),
+                outputs=None,
+                duration_seconds=time.perf_counter() - t0,
+                error=str(e),
+                depends_on=sorted(dependency_graph[lead.id]),
+            ).to_dict()
+        )
+        e.step_executions = step_executions  # type: ignore[attr-defined]
+        raise
+    # What the runner says of each step: absent for steps it never reached.
+    answered = {
+        r.get("id"): r
+        for r in ((adapter.result or {}).get("steps") or [])
+        if isinstance(r, dict)
+    }
+    for step in live:
+        r = answered.get(step.id)
+        if r is None and adapter.result is not None:
+            break  # a step before it failed: this one did not run
+        if job_id is not None and step is not lead:
+            RUNS.step_started(job_id, wf.name, step.id, step.plugin)
+        lines = [str(x) for x in (r or {}).get("log") or []]
+        took = float((r or {}).get("seconds") or 0.0)
+        failed = r is not None and r.get("status") != "success"
+        tolerated = (
+            step.run is not None
+            and step.run.continue_on_error
+            and not (r or {}).get("fatal")
+        )
+        if failed:
+            err = str((r or {}).get("error") or "the step failed")
+            exc = StepExecutionError(f"step '{step.id}': {err}")
+            exc.envelope = ErrorEnvelope.from_exception(exc, step=step.id)  # type: ignore[attr-defined]
+            _log_printed(step.id, lines)
+            log.error("  [%s] ✗ %s", step.id, err)
+            outputs = _failed_outputs(exc, lines)
+            outputs["exit_code"] = (r or {}).get("exit_code")
+            step_outputs[step.id] = outputs
+            step_executions.append(
+                StepExecution(
+                    step_id=step.id,
+                    plugin=step.plugin,
+                    status="failed",
+                    inputs={},
+                    outputs=_json_safe(outputs) if tolerated else None,
+                    duration_seconds=took,
+                    error=err,
+                    depends_on=sorted(dependency_graph[step.id]),
+                ).to_dict()
+            )
+            if tolerated:
+                continue
+            exc.step_executions = step_executions  # type: ignore[attr-defined]
+            raise exc
+        for line in lines:
+            log.info("  [%s] %s", step.id, line)
+        changes = adapter.applied.get(step.id, StepChanges())
+        # What the step said with `civex output` is read by later steps as
+        # `<step>.<name>` (`if:`, `inputs:`), beside the keys every step has.
+        outputs = {
+            **changes.outputs,
+            **changes.tables,
+            **changes.counts(),
+            "log": lines,
+            "resolved": {},
+        }
+        step_outputs[step.id] = outputs
+        log.info("  [%s] ✓ %.3fs", step.id, took)
+        step_executions.append(
+            StepExecution(
+                step_id=step.id,
+                plugin=step.plugin,
+                status="success",
+                inputs={},
+                outputs=_json_safe(outputs),
+                duration_seconds=took,
+                depends_on=sorted(dependency_graph[step.id]),
+            ).to_dict()
+        )
+
+
 def _run(
     wf: WorkflowDef,
     ctx: WorkflowContext,
-    plugins: dict[str, PluginRegistration],
+    plugins: Mapping[str, BuiltinStep],
     initial_outputs: dict[str, dict[str, Any]] | None,
     default_timeout_seconds: float,
     should_stop: Callable[[], bool] | None,
     job_id: str | None,
 ) -> list[dict[str, Any]]:
-    log.info(wf)
     _validate_contracts(wf, plugins)
     virtual_ids = set(initial_outputs.keys()) if initial_outputs else None
-    log.info("Virtual IDs: %s", virtual_ids)
     order = topological_sort(wf.steps, virtual_ids=virtual_ids)
     log.info("Execution order: %s", [s.id for s in order])
     dependency_graph = _build_dependency_graph(wf.steps, virtual_ids=virtual_ids)
     step_outputs: dict[str, dict[str, Any]] = dict(initial_outputs or {})
+    # Steps that share a sandbox (`workflows.jobs`): run together, from their
+    # first step, when the host's runner can run a job.
+    job_segments = {
+        seg[0].id: seg for seg in jobs_mod.segments(wf, order, dependency_graph)
+    }
+    in_segment = {st.id for seg in job_segments.values() for st in seg}
+    jobs_on: bool | None = (
+        None  # decided at the first segment: does the runner run jobs?
+    )
+    done_ids: set[str] = set()
 
     log.info(
         "▶ workflow '%s' | record %s | %d step(s)",
@@ -406,6 +654,25 @@ def _run(
             cancelled = JobCancelled(f"Stopped before step '{step.id}'.")
             cancelled.step_executions = step_executions  # type: ignore[attr-defined]
             raise cancelled
+        if step.id in done_ids:
+            continue  # run with its segment
+        if step.id in in_segment:
+            if jobs_on is None:
+                jobs_on = hasattr(runner_for(ctx), "run_job")
+            if jobs_on and step.id in job_segments:
+                _run_segment(
+                    wf,
+                    job_segments[step.id],
+                    ctx,
+                    step_outputs,
+                    dependency_graph,
+                    default_timeout_seconds,
+                    wf_start,
+                    step_executions,
+                    job_id,
+                )
+                done_ids.update(st.id for st in job_segments[step.id])
+                continue
         registration = plugins.get(step.plugin) if step.run is None else None
         if registration is None and step.run is None:
             raise ValueError(f"Unknown plugin '{step.plugin}'")
@@ -469,7 +736,7 @@ def _run(
                 spec.name == RUN_CHOICE_INPUT for spec in registration.inputs or []
             ):
                 inputs[RUN_CHOICE_INPUT] = chosen
-            result = registration.invoke(inputs, config, ctx, timeout)
+            result = StepResult(outputs=run_builtin(registration, inputs, config, ctx))
             refused = _take_duplicates(ctx)
             if refused:
                 # A step that skips a row a uniqueness policy refused and
@@ -483,6 +750,7 @@ def _run(
             # step was running, and a job error that doesn't name the failing
             # step is close to useless in a multi-step workflow (CIVEX-143).
             e.envelope = ErrorEnvelope.from_exception(e, step=step.id)  # type: ignore[attr-defined]
+            _log_printed(step.id, getattr(e, "log", None))
             log.error(
                 "  [%s] ✗ %s (%s): %s",
                 step.id,
@@ -490,6 +758,26 @@ def _run(
                 e.envelope.kind,  # type: ignore[attr-defined]
                 e,
             )
+            if (
+                step.run is not None
+                and step.run.continue_on_error
+                and isinstance(e, StepExecutionError)
+            ):
+                # `continue-on-error`: reported as failed, the run goes on.
+                step_outputs[step.id] = _failed_outputs(e)
+                step_executions.append(
+                    StepExecution(
+                        step_id=step.id,
+                        plugin=step.plugin,
+                        status="failed",
+                        inputs=_json_safe(inputs),
+                        outputs=_json_safe(step_outputs[step.id]),
+                        duration_seconds=time.perf_counter() - t,
+                        error=str(e),
+                        depends_on=sorted(dependency_graph[step.id]),
+                    ).to_dict()
+                )
+                continue
             step_executions.append(
                 StepExecution(
                     step_id=step.id,

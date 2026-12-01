@@ -14,7 +14,7 @@ from civex.context import build_context
 from civex.domain import permissions as p
 from civex.domain.permissions import Permissions
 from civex.domain.sync import PROTOCOL_MAX, SyncEntry
-from civex.testing import connect, device, principal, push, snapshots, statuses
+from civex.testing import connect, device, principal, snapshots, statuses
 
 SECRET = "TOPSECRET"
 

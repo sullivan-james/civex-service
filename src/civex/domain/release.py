@@ -27,7 +27,7 @@ The **content hash** is over what the release holds, never the zip's bytes:
 (canonical JSON), the sorted `(id, record hash)` pairs of `records.hashes`,
 the sha256 of every file the records cite, sorted (a file's hash is its
 content, so the files are covered without reading one), then the workflows
-and plugins (name and sha256 of their bytes), sorted. Canonical JSON is
+(name and sha256 of their bytes), sorted. Canonical JSON is
 `sort_keys`, no spaces, UTF-8. `release.json` and `CITATION.cff` (written
 after the hash) are not part of it. `hash_bundle` recomputes it from the
 sidecar and checks the sidecar against the record lines.
@@ -502,7 +502,7 @@ def hash_bundle(zf: zipfile.ZipFile) -> HashResult:
     members = sorted(
         (n, _sha_of(zf, n))
         for n in names
-        if n.startswith((spec.WORKFLOWS_DIR, spec.PLUGINS_DIR)) and not n.endswith("/")
+        if n.startswith(spec.WORKFLOWS_DIR) and not n.endswith("/")
     )
     files = sorted(cited)
     h = hashlib.sha256(f"civex-release-content/{HASH_VERSION}\n".encode())

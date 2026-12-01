@@ -15,7 +15,6 @@ def run_pending_jobs(make_context: ContextFactory | None = None) -> None:
     from civex.config import ConfigError
     from civex.context import local_context
     from civex.domain.features import LOCAL_WORKFLOWS
-    from civex.plugins import registry as plugin_registry
 
     try:
         ctx = (make_context or local_context)()
@@ -26,17 +25,12 @@ def run_pending_jobs(make_context: ContextFactory | None = None) -> None:
         return
     from civex.workflows.run import process_job
 
-    def plugins():
-        # Discovery runs inside the run's log capture (CIVEX-112).
-        plugin_registry.discover_user_plugins(ctx.config.civex_dir / "plugins")
-        return plugin_registry.all_plugins()
-
     try:
         while True:
             job = ctx.job_svc.claim_pending()
             if job is None:
                 break
-            if not process_job(ctx, job, ctx.job_svc.find_workflow, plugins):
+            if not process_job(ctx, job, ctx.job_svc.find_workflow):
                 break
     finally:
         ctx.close()

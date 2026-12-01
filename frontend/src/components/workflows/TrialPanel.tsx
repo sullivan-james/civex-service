@@ -8,10 +8,12 @@ import type {
   TrialResult,
   WorkflowInput,
 } from '../../api/workflows'
-import type { PluginInfo } from '../../api/plugins'
+import type { StepInfo } from '../../api/steps'
 import { ApiError } from '../../api/client'
 import { useWorkflowPreview } from '../../hooks/useWorkflows'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
+import { useFeatures, useFeaturesSettled } from '../../hooks/useFeatures'
+import { triesOnHost } from '../../utils/features'
 import { useSchemas } from '../../hooks/useSchemas'
 import { displayLabel } from '../../utils/naming'
 import {
@@ -45,7 +47,7 @@ interface Props {
   /** The kind of record it runs on ('' while not chosen). */
   schema: string
   inputs: Record<string, WorkflowInput>
-  plugins: PluginInfo[]
+  plugins: StepInfo[]
   /** Whether it is finished enough to try; `waiting` says what is missing. */
   ready?: boolean
   waiting?: string
@@ -200,7 +202,7 @@ function Outcome({
   plugins,
 }: {
   result: TrialResult
-  plugins: PluginInfo[]
+  plugins: StepInfo[]
 }) {
   const problems = stepProblems(result.steps)
   const failure = result.error ? explainFailure(result.error) : null
@@ -268,6 +270,16 @@ function Outcome({
           </ol>
         </Disclosure>
       )}
+      {result.log && (
+        <Disclosure summary="Log" defaultOpen={!!failure}>
+          <pre
+            aria-label="Log"
+            className="max-h-64 overflow-auto whitespace-pre-wrap p-3 font-mono text-xs"
+          >
+            {result.log}
+          </pre>
+        </Disclosure>
+      )}
     </div>
   )
 }
@@ -279,7 +291,7 @@ function Brief({
   plugins,
 }: {
   trial: TrialOnRecord
-  plugins: PluginInfo[]
+  plugins: StepInfo[]
 }) {
   const r = trial.result
   if (!r) return <span className="text-fg-muted">{trial.problem}</span>
@@ -380,6 +392,9 @@ export function TrialPanel({
 }: Props) {
   const [chosen, setChosen] = useState<string[] | null>(null)
   const [files, setFiles] = useState<Record<string, File[]>>({})
+  const onHost = triesOnHost(useFeatures())
+  // Where it runs (here or on the host) is known only once the server has said.
+  const knowsWhere = useFeaturesSettled()
   const { data: schemas = [] } = useSchemas()
   const kind = schemas.find((s) => s.name === schema)
   const label = kind ? displayLabel(kind.name, kind.label) : schema
@@ -396,6 +411,7 @@ export function TrialPanel({
   // Only what is on screen is tried: `ready` describes it, not the YAML of a
   // moment ago that the pause is still holding.
   const enabled =
+    knowsWhere &&
     !!schema &&
     ready &&
     asked === content &&
@@ -408,6 +424,7 @@ export function TrialPanel({
     files,
     enabled,
     JSON.parse(askedScripts),
+    onHost,
   )
   const changed = useChangedSince(preview.data)
   const invalid =

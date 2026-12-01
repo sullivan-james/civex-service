@@ -182,18 +182,16 @@ def test_chosen_records_come_with_what_is_inside_them(ctx, study):
 def test_code_is_left_out_of_a_release_unless_asked_for(ctx, study, project_dir):
     civex_dir = project_dir / "_civex"
     (civex_dir / "workflows").mkdir(exist_ok=True)
-    (civex_dir / "plugins").mkdir(exist_ok=True)
     (civex_dir / "workflows" / "tidy.yaml").write_text("name: tidy\nsteps: []\n")
-    (civex_dir / "plugins" / "mine.py").write_text("class Plugin: ...\n")
 
     data = _make(ctx, "data")
-    assert (data.counts["workflows"], data.counts["plugins"]) == (0, 0)
+    assert data.counts["workflows"] == 0
     assert not [n for n in _members(ctx, data) if n.endswith((".yaml", ".py"))]
     assert ctx.release_svc.plan().workflows == 0
 
     code = _make(ctx, "code", include_workflows=True)
-    assert (code.counts["workflows"], code.counts["plugins"]) == (1, 1)
-    assert [n for n in _members(ctx, code) if n.endswith(".py")]
+    assert code.counts["workflows"] == 1
+    assert [n for n in _members(ctx, code) if n.endswith(".yaml")]
 
 
 def test_a_value_left_under_a_field_that_no_longer_exists_is_not_in_the_way(ctx, study):

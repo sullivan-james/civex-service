@@ -93,6 +93,24 @@ def _invocations(text: str) -> list[tuple[int, str]]:
     return found
 
 
+def _step_commands() -> set[str]:
+    """What the `civex` command inside a workflow step takes (`workflows.step_cli`):
+    a different program under the same name, documented in the workflows guide."""
+    import argparse
+
+    from civex.workflows import step_cli
+
+    (sub,) = (
+        a
+        for a in step_cli.parser()._actions
+        if isinstance(a, argparse._SubParsersAction)
+    )
+    return set(sub.choices)
+
+
+_STEP_ONLY = _step_commands()
+
+
 def _resolve(rest: str) -> tuple[bool, str | None, list[str], Any]:
     """Walk the Typer command tree following `rest`'s tokens.
 
@@ -113,6 +131,8 @@ def _resolve(rest: str) -> tuple[bool, str | None, list[str], Any]:
         if not hasattr(node, "commands"):
             break
         if token not in node.commands:
+            if not path and token in _STEP_ONLY:
+                return True, None, path, node  # the in-step `civex`, not this CLI
             return False, token, path, node
         node = node.commands[token]
         path.append(token)

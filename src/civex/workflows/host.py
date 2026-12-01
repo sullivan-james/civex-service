@@ -12,6 +12,36 @@ One module, so a host never reaches into civex's internals:
   `enqueue_scheduled`).
 - `Project.hosted_runs` (`HostedRuns`): where a host makes the runs itself
   (starts them, lists them, shows one); offered with `features.HOSTED_RUNS`.
+- `TriesWorkflows` (`Project.hosted_runs` too): where the editor's Try runs on
+  the host's runner. `try_for_host(project, content, record_ids, ...)` is what
+  the host's worker calls: civex's own trial (rolled back, nothing kept) with
+  `project.step_runner` running the program steps, answered per record as
+  `HostTrialRecord`.
+- `sdk_files()`: the `civex` step command as `{path: bytes}`, for a host to
+  stage into a sandbox and put `bin/` on `PATH`.
+- Artifacts (`workflows.artifacts`): a runner leaves a job's under
+  `work/artifacts/<name>/`; `keep_artifacts(produced, store)` checks them and
+  keeps each as `<name>/manifest.json` + `<name>/files/...` in `store`
+  (`ARTIFACT_MANIFEST`, `ARTIFACT_FILES`), `list_artifacts(store)` reads the
+  manifests back, and `HostRunDetail.artifacts` shows them on the run's page.
+  What a run keeps, where and for how long is the host's.
+- Live lookups for a step (`civex records find`, `workflows.step_find`): when
+  the workflow's `needs.capabilities` lists `find_records` (or `read`), the
+  request carries `context["find"]`. A runner of a host's own then calls
+  `find_wanted(request)` and, around the process it starts,
+  `serve_find(request, socket_path, run)`: civex serves the unix socket at
+  `socket_path` (a private folder, a short path) on the calling thread, which
+  must be the one that owns the run's context, while `run()` executes the step
+  on another, and returns what `run()` returns. The runner puts the socket
+  where the step can reach it (a bind mount, a relay) and names that path
+  `CIVEX_SOCKET` in the step's environment. Answers carry the run's own
+  permissions; no network port is opened. A step with no such environment
+  variable gets a clear error from the command.
+- The step command also reads `CIVEX_SCHEMAS` and `CIVEX_COLLECTIONS` (staged
+  by civex in `in/_schemas.json` and `in/_collections.json`: set them when the
+  files exist, as for `CIVEX_RECORDS`), and a step may delete the records it was
+  given (`{"delete": [id]}`, applied by civex after the step when the
+  workflow's `needs.capabilities` lists `delete`).
 - `Project.step_runner` (`civex.project.Project`): who runs program steps; the
   `StepRunner` protocol is re-exported here. A host runs program steps only
   through a runner it supplies.
@@ -25,40 +55,94 @@ it), read by `list_definitions`. A host that keeps them elsewhere passes
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from civex.workflows.definition import WorkflowDef, parse_workflow
+from civex.workflows.definition import (
+    MAX_RUN_RECORDS,
+    WorkflowDef,
+    effective_run,
+    parse_workflow,
+)
 from civex.workflows.hosted_runs import (
+    MAX_FAILED_RECORDS,
+    RERUN_FRESH,
+    RERUN_ONLY_FAILED,
+    CancelsRuns,
+    HostArtifact,
     HostedRuns,
+    HostFailedRecord,
     HostRun,
     HostRunDetail,
+    HostStep,
+    HostTrial,
+    HostTrialRecord,
+    RerunOptions,
+    RerunsRuns,
     RunRequest,
+    TriesWorkflows,
+    TrialRequest,
+    TRIAL_FINISHED,
+)
+from civex.workflows.artifacts import (
+    keep as keep_artifacts,
+    list_artifacts,
 )
 from civex.workflows.run import run_job, run_pending
 from civex.workflows.schedule import parse_cron
 from civex.workflows.step_contract import StepRunner
+from civex.workflows.step_cli import (
+    ARTIFACT_FILES,
+    ARTIFACT_MANIFEST,
+    valid_artifact_name,
+)
+from civex.workflows.step_find import serve_find, wanted as find_wanted
+from civex.workflows.step_sdk import sdk_files
 
 if TYPE_CHECKING:
     from civex.project import Project
 
 __all__ = [
+    "ARTIFACT_FILES",
+    "ARTIFACT_MANIFEST",
+    "MAX_FAILED_RECORDS",
+    "MAX_RUN_RECORDS",
+    "RERUN_FRESH",
+    "RERUN_ONLY_FAILED",
+    "CancelsRuns",
     "Definition",
+    "HostArtifact",
+    "HostFailedRecord",
     "HostRun",
     "HostRunDetail",
+    "HostStep",
+    "HostTrial",
+    "HostTrialRecord",
     "HostedRuns",
+    "RerunOptions",
+    "RerunsRuns",
     "RunRequest",
     "StepRunner",
+    "TRIAL_FINISHED",
+    "TriesWorkflows",
+    "TrialRequest",
     "TriggerMatch",
     "TriggerScan",
+    "try_for_host",
     "list_definitions",
     "match_triggers",
     "feed_head",
+    "keep_artifacts",
+    "list_artifacts",
     "next_fire",
+    "find_wanted",
     "run_job",
     "run_pending",
+    "serve_find",
+    "sdk_files",
+    "valid_artifact_name",
 ]
 
 #: Most record ids kept for one workflow in one scan; `TriggerMatch.truncated`
@@ -77,6 +161,10 @@ class Definition:
     batch: bool = False
     needs: dict[str, Any] = field(default_factory=dict)
     steps: list[dict[str, Any]] = field(default_factory=list)
+    image: str | None = (
+        None  # the workflow's `image` (steps without their own run in it)
+    )
+    cache: dict[str, Any] | None = None  # the workflow's `cache`: {paths, key}
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -88,6 +176,8 @@ class Definition:
             "batch": self.batch,
             "needs": self.needs,
             "steps": self.steps,
+            "image": self.image,
+            "cache": self.cache,
         }
 
 
@@ -95,7 +185,6 @@ def _summary(
     name: str,
     text: str,
     version: int | None,
-    scripts: Mapping[str, tuple[str, int]] | None = None,
 ) -> Definition:
     wf = parse_workflow(text)
     schedule = wf.triggers.schedule if wf.triggers else None
@@ -104,28 +193,16 @@ def _summary(
         if s.run is None:
             steps.append({"id": s.id, "kind": "plugin", "plugin": s.plugin})
             continue
-        r = s.run
-        published = (scripts or {}).get(r.script or "")
+        r = effective_run(wf, s.run)
         steps.append(
             {
                 "id": s.id,
-                "kind": "script" if r.script else "image",
+                "kind": "shell",
                 "image": r.image,
-                "script": r.script,
-                # The step's file as published with the workflow, so a host
-                # with no project folder can hand it to its runner:
-                # {path, sha256, text, version}; None when none was published
-                # (or the step is an image).
-                "script_file": (
-                    {
-                        "path": r.script,
-                        "sha256": hashlib.sha256(published[0].encode()).hexdigest(),
-                        "text": published[0],
-                        "version": published[1],
-                    }
-                    if published and r.script
-                    else None
-                ),
+                "continue_on_error": r.continue_on_error,
+                "shell": r.shell,
+                "env": r.env,
+                "working_directory": r.working_directory,
                 "setup": r.setup,
                 "setup_hash": r.setup_hash(),
                 "group_by": r.group_by,
@@ -143,28 +220,23 @@ def _summary(
         batch=wf.batch,
         needs=wf.needs.model_dump(),
         steps=steps,
+        image=wf.image,
+        cache=wf.cache.model_dump() if wf.cache else None,
     )
 
 
 def list_definitions(
     source: Project | Mapping[str, str],
-    scripts: Mapping[str, str] | None = None,
 ) -> tuple[list[Definition], dict[str, str]]:
     """`(definitions, problems)`: every workflow of `source` (a `Project`, whose
     library is read, or `{name: yaml text}`), and `{name: why}` for those that
-    don't parse or a newer civex is needed for. A step's `script_file` is the
-    script published with the workflow (a project's library), or for a mapping
-    source the text in `scripts` ({path under _civex: text})."""
+    don't parse or a newer civex is needed for."""
     items: list[tuple[str, str, int | None]] = []
-    shared: dict[str, tuple[str, int]] = {p: (t, 1) for p, t in (scripts or {}).items()}
-    # A library's scripts are those the workflow was published with (pinned).
-    per_workflow: dict[str, dict[str, tuple[str, int]]] = {}
     if isinstance(source, Mapping):
         items = [(n, t, None) for n, t in source.items()]
     else:
         from civex.context import build_context
         from civex.domain.library import WORKFLOW
-        from civex.services.library_service import _script_paths
 
         ctx = build_context(source, read_only=True)
         try:
@@ -172,19 +244,13 @@ def list_definitions(
                 if it.kind == WORKFLOW:
                     full = ctx.library_svc.item(WORKFLOW, it.name)
                     items.append((it.name, full.content or "", full.version))
-                    paths = _script_paths(full.content or "")
-                    per_workflow[it.name] = {
-                        p: got
-                        for p in paths
-                        if (got := ctx.library_svc.script_text(p, it.name))
-                    }
         finally:
             ctx.close()
     found: list[Definition] = []
     problems: dict[str, str] = {}
     for name, text, version in sorted(items):
         try:
-            found.append(_summary(name, text, version, per_workflow.get(name, shared)))
+            found.append(_summary(name, text, version))
         except Exception as e:  # reported, never fatal to the others
             problems[name] = str(e)
     return found, problems
@@ -324,3 +390,68 @@ def next_fire(cron: str, after: datetime) -> datetime:
     """The first minute strictly after `after` (UTC) that the cron expression
     names; ValueError for an expression that is wrong or never comes due."""
     return parse_cron(cron).next_after(after)
+
+
+def try_for_host(
+    project: Project,
+    content: str,
+    record_ids: Iterable[str],
+    *,
+    inputs: dict[str, Any] | None = None,
+    scripts: Mapping[str, str] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_record: Callable[[HostTrialRecord], None] | None = None,
+) -> list[HostTrialRecord]:
+    """Try the workflow `content` (as on screen, saved or not) on each record,
+    one after the other, as `POST /workflows/try` does on a machine: it runs as
+    a real run would, program steps through `project.step_runner`, inside a
+    transaction that is always rolled back, and each answer says what it would
+    have done. A record it can't run on is answered with `problem`. `should_stop`
+    is asked before each record and each step; once it says yes the records
+    not yet tried are left out. `on_record` is told each answer as it comes.
+    Raises `WorkflowValidationError` when `content` does not pass its checks."""
+    from civex.context import build_context
+    from civex.domain.exceptions import NotFoundError, ValidationError
+    from civex.workflows.trial import try_workflow
+
+    stop = should_stop or (lambda: False)
+    answers: list[HostTrialRecord] = []
+
+    def answer(item: HostTrialRecord) -> None:
+        answers.append(item)
+        if on_record is not None:
+            on_record(item)
+
+    ctx = build_context(project)
+    try:
+        wf_def = ctx.workflow_svc.check(content)
+        for record_id in record_ids:
+            if stop():
+                break
+            try:
+                result = try_workflow(
+                    ctx, wf_def, record_id, inputs, dict(scripts or {}), should_stop
+                )
+                name = ctx.record_svc.get(record_id).natural_name
+            except (ValidationError, NotFoundError) as e:
+                answer(HostTrialRecord(record_id=record_id, ok=False, problem=str(e)))
+                continue
+            finally:
+                ctx.rollback()
+            got = result.to_dict()
+            answer(
+                HostTrialRecord(
+                    record_id=record_id,
+                    name=name,
+                    ok=got["ok"],
+                    steps=got["steps"],
+                    changes=got["changes"],
+                    would_start=got["would_start"],
+                    error=got["error"],
+                    log=got["log"],
+                )
+            )
+    finally:
+        ctx.rollback()
+        ctx.close()
+    return answers

@@ -3,7 +3,7 @@
  * date format parsed server-side by `civex/domain/filename_extract.py`
  * (`parse_by_format`, which the `civex.value_from_filename` plugin and the
  * `from_filename` field rule both use), and the plain-regex capture-group
- * extraction in `civex/plugins/builtins/_file_rows.py`.
+ * extraction in `civex/workflows/builtins/_file_rows.py`.
  *
  * Keeping this logic in JS (rather than round-tripping every keystroke to
  * the server) is what makes a live preview against real filenames possible.

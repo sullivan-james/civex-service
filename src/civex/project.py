@@ -79,9 +79,9 @@ class Project:
     # project id. None: the project's folder.
     cache_scope: str | None = None
     # A host that runs steps in containers of its own sets this: a workflow
-    # whose `run.script` step names no `image` is then refused when saved or
-    # tried (`WorkflowService.check`), since the host has no environment to run
-    # the script in. False: a script runs under uv on this machine.
+    # whose `run:` step names no `image` is then refused when saved or tried
+    # (`WorkflowService.check`), since the host has no environment to run the
+    # commands in. False: they run on this machine.
     require_step_image: bool = False
 
     @classmethod
@@ -126,12 +126,11 @@ Do not edit its contents manually — use the civex CLI or UI instead.
   civex.db      SQLite database (records, schemas, workflows)
   objects/      content-addressed file storage
   workflows/    YAML workflow definitions
-  plugins/      custom Python plugins
 """
 
 # Keeps secrets (API keys in config.toml) and local state out of any surrounding
-# git repository. workflows/ and plugins/ are intentionally NOT ignored — they
-# are shareable definitions.
+# git repository. workflows/ is intentionally NOT ignored — it
+# holds shareable definitions.
 _GITIGNORE = """\
 # civex local state — do not commit
 config.toml
@@ -166,7 +165,7 @@ def scaffold_project(
 
     path.mkdir(parents=True, exist_ok=True)
     civex_dir.mkdir()
-    for sub in ("objects", "workflows", "plugins"):
+    for sub in ("objects", "workflows"):
         (civex_dir / sub).mkdir()
 
     (civex_dir / "README").write_text(_README)

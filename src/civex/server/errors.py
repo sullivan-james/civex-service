@@ -193,7 +193,7 @@ def _status_for(exc: CivexError) -> int:
     if isinstance(exc, (DatabaseUnavailableError, DatabaseTooNewError)):
         return 503
     # Any other CivexError that declares itself retryable (VolumeUnavailableError,
-    # PluginTimeoutError, ...) is a transient/environmental failure rather than a
+    # StepTimeoutError, ...) is a transient/environmental failure rather than a
     # client mistake -- 503 lets a caller distinguish "retry me" from "you did
     # something wrong" (4xx) or "we have a bug" (an unclassified 500).
     if exc.retryable:

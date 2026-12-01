@@ -1,4 +1,4 @@
-import type { PluginInfo, PluginIOSpec } from '../../../api/plugins'
+import type { StepInfo, IOSpec } from '../../../api/steps'
 import {
   Badge,
   Card,
@@ -47,19 +47,14 @@ export function ActionSelect({
   id,
 }: {
   value: string
-  plugins: PluginInfo[]
+  plugins: StepInfo[]
   onChange: (pluginId: string) => void
   id?: string
 }) {
-  const groups = new Map<string, PluginInfo[]>()
-  const ordered = [...plugins].sort(
-    (a, b) =>
-      Number(b.builtin) - Number(a.builtin) || a.name.localeCompare(b.name),
-  )
+  const groups = new Map<string, StepInfo[]>()
+  const ordered = [...plugins].sort((a, b) => a.name.localeCompare(b.name))
   for (const p of ordered) {
-    const group = p.builtin
-      ? (CATEGORY_LABELS[p.category] ?? 'Other')
-      : 'Your plugins'
+    const group = CATEGORY_LABELS[p.category] ?? 'Other'
     groups.set(group, [...(groups.get(group) ?? []), p])
   }
   return (
@@ -93,7 +88,7 @@ interface Props {
   index: number
   steps: DraftStep[]
   inputs: DraftInput[]
-  plugins: PluginInfo[]
+  plugins: StepInfo[]
   ctx: Omit<SettingContext, 'config' | 'settings'>
   errors: string[]
   onChange: (step: DraftStep) => void
@@ -212,12 +207,12 @@ function InputSource({
   showMissing,
   onChange,
 }: {
-  spec: PluginIOSpec
+  spec: IOSpec
   step: DraftStep
   index: number
   steps: DraftStep[]
   inputs: DraftInput[]
-  plugins: PluginInfo[]
+  plugins: StepInfo[]
   broken: boolean
   showMissing: boolean
   onChange: (ref: string) => void

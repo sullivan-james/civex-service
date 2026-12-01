@@ -20,11 +20,10 @@ from civex.domain import permissions as p
 from civex.domain.exceptions import NotAllowedError
 from civex.domain.library import SCRIPT, WORKFLOW, name_problem
 from civex.domain.permissions import Permissions
-from civex.plugins.base import WorkflowContext
+from civex.workflows.workflow_context import WorkflowContext
 from civex.project import Project
 from civex.server.app import create_app
 from civex.services import progress as progress_module
-from civex.workflows.host import list_definitions
 from civex.workflows.step_files import is_safe_output
 
 HOST = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.ACCOUNTS})
@@ -33,7 +32,7 @@ HOST = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.ACCOUNTS})
 def _wf(extra: str = "", script: str = "steps/a.py") -> str:
     return (
         "name: w\nruns_on: server\nrecord_schema: doc\nsteps:\n  - id: s\n"
-        f"    run:\n      script: {script}\n{extra}"
+        f"    run:\n      command: echo {script}\n{extra}"
     )
 
 
@@ -67,8 +66,8 @@ def _host_ctx(project_dir: Path):
         "plugins/x.py",
         "workflows/a.yaml",
         "config.toml",
-        "steps/config.toml",
-        "steps/a.yaml",
+        "steps/a.bin",
+        "steps/Makefile",
         "steps/../plugins/x.py",
         "steps/.hidden.py",
         "a.py",
@@ -83,6 +82,9 @@ def test_a_good_script_path_is_accepted_and_the_editor_refuses_the_others(
     host: TestClient, client: TestClient
 ) -> None:
     assert name_problem(SCRIPT, "steps/sub/fit.R") is None
+    # a workflow's own files may be config and data beside its code
+    assert name_problem(SCRIPT, "steps/w/requirements.txt") is None
+    assert name_problem(SCRIPT, "steps/w/config.toml") is None
     assert (
         host.put(
             "/api/workflows/scripts/plugins/x.py", json={"content": ""}
@@ -237,35 +239,6 @@ def test_an_out_folder_that_is_a_link_is_refused(tmp_path: Path) -> None:
 # -- 8: the script is read once and not kept in the preview ----------------
 
 
-def test_the_script_is_read_once_and_kept_out_of_the_requests(
-    tmp_path: Path, ctx, monkeypatch
-) -> None:
-    import sys
-
-    from civex.workflows import step_contract
-    from civex.workflows.definition import StepRun
-    from civex.workflows.step_runner import LocalStepRunner
-
-    d = ctx.config.civex_dir / "steps"
-    d.mkdir(parents=True)
-    (d / "s.py").write_text("import json\nprint(json.dumps({'contract':1}))\n")
-    calls = []
-    real = step_contract.script_of
-    monkeypatch.setattr(
-        step_contract, "script_of", lambda c, s: calls.append(1) or real(c, s)
-    )
-    wf_ctx = WorkflowContext(record=None, dataset=None, _app_ctx=ctx)
-    runner = LocalStepRunner(
-        ctx.config.civex_dir, script_argv=lambda q: [sys.executable, str(q)]
-    )
-    ctx.schema_svc.create("doc")
-    ctx.dataset_svc.create("c")
-    rec = ctx.record_svc.add("c", "doc", {})
-    _, requests = step_contract.preview_step(
-        wf_ctx, runner, StepRun(script="steps/s.py"), [rec]
-    )
-    assert calls == [1]
-    assert requests and all("script" not in r for r in requests)
 
 
 # -- 9: progress is the caller's own ---------------------------------------
@@ -321,24 +294,6 @@ def test_a_limited_reader_reads_no_workflow_or_script(project_dir: Path) -> None
 # -- 11: delete and pruning ------------------------------------------------
 
 
-def test_delete_takes_its_scripts_unless_another_workflow_runs_them(
-    host: TestClient,
-) -> None:
-    host.put("/api/workflows/scripts/steps/a.py", json={"content": "a\n"})
-    host.put("/api/workflows/scripts/steps/shared.py", json={"content": "s\n"})
-    host.put("/api/workflows/one", json={"content": _wf(script="steps/a.py")})
-    two = _wf(script="steps/shared.py").replace("name: w", "name: two")
-    host.put("/api/workflows/two", json={"content": two})
-    one_with_shared = (
-        _wf(script="steps/a.py")
-        + "  - id: t\n    run:\n      script: steps/shared.py\n"
-    )
-    host.put("/api/workflows/one", json={"content": one_with_shared})
-    assert host.delete("/api/workflows/one").status_code == 204
-    assert host.get("/api/workflows/scripts/steps/a.py").json()["content"] is None
-    assert host.get("/api/workflows/scripts/steps/shared.py").json()["content"] == "s\n"
-
-
 def test_editing_never_fills_the_library(
     host: TestClient, project_dir: Path, monkeypatch
 ) -> None:
@@ -377,33 +332,6 @@ def test_a_form_trial_with_bad_scripts_is_422_not_500(
 
 
 # -- 13: the pinned script is what runs ------------------------------------
-
-
-def test_what_runs_is_the_script_saved_with_the_workflow(
-    host: TestClient, project_dir: Path
-) -> None:
-    host.put("/api/workflows/scripts/steps/a.py", json={"content": "v1\n"})
-    host.put("/api/workflows/w", json={"content": _wf()})
-    host.put("/api/workflows/scripts/steps/a.py", json={"content": "v2\n"})
-    project, ctx = _host_ctx(project_dir)
-    try:
-        defs, problems = list_definitions(project)
-        assert not problems
-        assert defs[0].steps[0]["script_file"]["text"] == "v1\n"
-        assert defs[0].steps[0]["script_file"]["version"] == 1
-        # a file in the scratch folder is never what a host runs
-        folder = ctx.config.civex_dir / "steps"
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "a.py").write_text("from the folder\n")
-        wf_ctx = WorkflowContext(
-            record=None, dataset=None, _app_ctx=ctx, workflow_name="w"
-        )
-        assert wf_ctx.step_script("steps/a.py") == "v1\n"
-        # saving the workflow again pins what is newest
-        host.put("/api/workflows/w", json={"content": _wf("# again\n")})
-        assert list_definitions(project)[0][0].steps[0]["script_file"]["text"] == "v2\n"
-    finally:
-        ctx.close()
 
 
 # -- the trial runs off the event loop, and the request carries the size ---
@@ -473,7 +401,7 @@ def test_a_run_and_a_trial_send_what_the_workflow_declared(tmp_path: Path, ctx) 
     rec = ctx.record_svc.add("c", "doc", {})
     wf = parse_workflow(
         "name: w\nneeds: {resources: {cpu: 2, memory: 2g, timeout: 90}}\n"
-        "steps:\n  - id: s\n    run: {image: img:1}\n"
+        "steps:\n  - id: s\n    run: {command: ls, image: img:1}\n"
     )
     wf_ctx = WorkflowContext(
         record=rec, dataset=ctx.dataset_svc.get("c"), _app_ctx=ctx, step_runner=Spy()

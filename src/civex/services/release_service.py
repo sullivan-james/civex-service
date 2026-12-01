@@ -117,7 +117,6 @@ class ReleasePlan:
     file_bytes: int = 0
     by_drive: list[dict[str, Any]] = field(default_factory=list)
     workflows: int = 0
-    plugins: int = 0
     feed_seq: int | None = None
     local_seq: int = 0
     unsent: int = 0
@@ -324,7 +323,6 @@ class ReleaseService:
                 for v, n, b in self._repo.cited_by_drive(collections, ids)
             ],
             workflows=counted.workflows,
-            plugins=counted.plugins,
             feed_seq=feed,
             local_seq=self._repo.history_position(),
             unsent=unsent,
@@ -446,7 +444,6 @@ class ReleaseService:
                 "files": len(hashed.cited),
                 "file_bytes": plan.file_bytes,
                 "workflows": plan.workflows,
-                "plugins": plan.plugins,
             }
             draft = ReleaseDTO(
                 id=uuid.uuid4(),

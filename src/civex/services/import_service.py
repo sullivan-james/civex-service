@@ -30,12 +30,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from civex_plugin_sdk.io_convert import to_invoke_form
+from civex.workflows.io_convert import to_invoke_form
 
 from civex.domain import permissions
 from civex.domain.exceptions import (
     NotFoundError,
-    PluginExecutionError,
+    StepExecutionError,
     ValidationError,
 )
 from civex.domain.naming import validate_name
@@ -48,10 +48,10 @@ from civex.domain.table_import import (
     derive_key,
     infer_dtype,
 )
-from civex.plugins.base import WorkflowContext
-from civex.plugins.registry import get_plugin
-from civex.plugins.builtins.table import detect_delimiter
-from civex.plugins.runtime import new_run_dir, runs_folder
+from civex.workflows.workflow_context import WorkflowContext
+from civex.workflows.builtins import BUILTINS, run_builtin
+from civex.workflows.builtins.table import detect_delimiter
+from civex.workflows.run_folder import new_run_dir, runs_folder
 
 if TYPE_CHECKING:
     from civex.context import AppContext
@@ -64,8 +64,6 @@ SAMPLE_ROWS = 1000
 SHOWN_ROWS = 10
 #: Most rows one call handles.
 MAX_BATCH = 5000
-#: Seconds a step may take for one part.
-STEP_TIMEOUT = 600.0
 _EXCEL = (".xlsx", ".xlsm", ".xls")
 #: Rows between the marks that let a batch start in the middle of the file.
 _BLOCK = 1000
@@ -249,12 +247,10 @@ class ImportService:
             delimiters=[",", "tab", ";"],
         )
         try:
-            result = step.invoke(
-                {"files": [file]}, config, self._workflow_ctx(), STEP_TIMEOUT
-            )
-        except PluginExecutionError as e:
+            result = run_builtin(step, {"files": [file]}, config, self._workflow_ctx())
+        except StepExecutionError as e:
             raise ValidationError(_plain(e)) from e
-        return to_invoke_form("table", result.outputs["table"])
+        return to_invoke_form("table", result["table"])
 
     def inspect(
         self, sha256: str, filename: str, sheet: str | None = None
@@ -547,10 +543,8 @@ class ImportService:
             first_row=start + 2,  # the spreadsheet's own row number
         )
         try:
-            out = save.invoke(
-                inputs, config, self._workflow_ctx(), STEP_TIMEOUT
-            ).outputs
-        except PluginExecutionError as e:
+            out = run_builtin(save, inputs, config, self._workflow_ctx())
+        except StepExecutionError as e:
             raise ValidationError(_plain(e)) from e
         return ImportBatch(
             start=start,
@@ -794,11 +788,8 @@ def _cell(v: Any) -> str:
     return str(v)
 
 
-def _step(plugin_id: str) -> Any:
-    step = get_plugin(plugin_id)
-    if step is None:
-        raise PluginExecutionError(f"The step {plugin_id} is not available.")
-    return step
+def _step(step_id: str) -> Any:
+    return BUILTINS[step_id]
 
 
 def _plain(e: Exception) -> str:

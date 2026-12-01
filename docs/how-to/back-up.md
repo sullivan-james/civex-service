@@ -12,7 +12,6 @@ my-project/
     civex.db        the database (SQLite projects only)
     objects/        files on the default volume
     workflows/      workflow YAML
-    plugins/        custom plugins
     exports/        export folders (can be rebuilt; skip them if you like)
 /media/archive/civex/   any volume outside the project, one folder per volume
 ```
@@ -54,7 +53,7 @@ pg_dump --format=custom --file civex.pgdump "postgresql://…"
 ## A portable copy: `civex bundle`
 
 `civex bundle export` writes schemas, collections, records, the stored files
-the records cite, and the project's workflows and plugins to one file that
+the records cite, and the project's workflows to one file that
 any civex can read, whatever its database. Records keep their ids, so a record
 inside another, and one that references another, still line up in the project
 the bundle is read into. In the app it is **Copy to another project…** and **Bring in from another project…** on the Collections page. The copy can be put straight onto a drive of this computer (its exports folder), or downloaded.
@@ -75,8 +74,6 @@ Importing matches schemas and collections by name (one already there is
 reused, and a schema gains only the fields it lacks) and records by id (one
 already there, live or deleted, is left as it is), so a bundle can be imported
 again after more records were added. The import is one event in Activity.
-A bundle's plugins are code: read what lands in `_civex/plugins/` before
-running workflows.
 
 A bundle is **not** a full backup. It leaves out:
 

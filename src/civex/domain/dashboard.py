@@ -37,7 +37,7 @@ WIDGETS: dict[str, tuple[str, str]] = {
     "storage": ("Storage", "small"),
     "schema_lint": ("Schema names", "small"),
     "run_success": ("Workflow runs", "small"),
-    "plugin_failures": ("Failures by plugin", "small"),
+    "step_failures": ("Failures by step", "small"),
     "durations": ("Step durations", "small"),
     "triggers": ("Runs by trigger", "small"),
     "activity": ("Activity over time", "small"),

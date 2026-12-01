@@ -35,6 +35,7 @@ from civex.domain.features import HOSTED_RUNS, LOCAL_WORKFLOWS
 from civex.server.deps import (
     edits_workflows,
     get_ctx,
+    get_read_ctx,
     reads_whole_project,
     requires,
     requires_any,
@@ -42,30 +43,38 @@ from civex.server.deps import (
 from civex.server.models import (
     RunManyRequest,
     HostedRunResponse,
+    HostedTrialResponse,
     RunManyResponse,
     SkippedJob,
     WorkflowDetailResponse,
     WorkflowInputResponse,
     WorkflowJobResponse,
+    WorkflowFilesResponse,
     WorkflowScriptResponse,
     WorkflowScriptSave,
     WorkflowResponse,
     WorkflowEnabledRequest,
     WorkflowSaveRequest,
     TrialOnRecord,
+    TrialRecordChange,
     WorkflowTrialManyRequest,
     WorkflowTrialManyResponse,
     WorkflowTrialRequest,
     WorkflowTrialResponse,
     WorkflowStepResponse,
-    WorkflowTemplateResponse,
     WorkflowTestCaseResultResponse,
     WorkflowTestsRequest,
     WorkflowTestsResponse,
     WorkflowTypesResponse,
     WorkflowTriggerResponse,
 )
-from civex.workflows.hosted_runs import HostedRuns, RunRequest
+from civex.workflows.hosted_runs import (
+    HostedRuns,
+    HostTrial,
+    RunRequest,
+    TriesWorkflows,
+    TrialRequest,
+)
 from civex.workflows.definition import WorkflowDef, run_inputs, trigger_summaries
 from civex.workflows.trial import try_workflow
 
@@ -156,14 +165,6 @@ def list_workflows(ctx: AppContext = Depends(get_ctx)):
     ]
 
 
-@router.get("/templates", response_model=list[WorkflowTemplateResponse])
-def list_templates():
-    """Starting points: a workflow (and the step script it uses) to begin from."""
-    from civex.workflows.authoring import TEMPLATES
-
-    return [WorkflowTemplateResponse(**t.__dict__) for t in TEMPLATES]
-
-
 @router.get("/types/{schema}", response_model=WorkflowTypesResponse)
 def schema_types(
     schema: str,
@@ -243,6 +244,23 @@ def run_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
     finally:
         ctx.rollback()
     return [WorkflowTestCaseResultResponse(**r.to_dict()) for r in results]
+
+
+@router.get(
+    "/{stem}/files",
+    response_model=WorkflowFilesResponse,
+    dependencies=[reads_whole_project()],
+)
+def list_workflow_files(stem: str, ctx: AppContext = Depends(get_ctx)):
+    """The files of a workflow's own folder, which each step runs beside."""
+    from civex.domain.library import name_problem, workflow_folder, WORKFLOW
+
+    problem = name_problem(WORKFLOW, stem)
+    if problem:
+        raise HTTPException(422, detail=problem)
+    return WorkflowFilesResponse(
+        folder=workflow_folder(stem), files=ctx.workflow_svc.list_files(stem)
+    )
 
 
 @router.get(
@@ -590,6 +608,156 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
     return WorkflowTrialManyResponse(trials=trials, sampled=sampled)
 
 
+def _trying(ctx: AppContext) -> TriesWorkflows:
+    """The host's way of trying a workflow on its runner (a trial)."""
+    hosted = ctx.project.hosted_runs
+    if (
+        HOSTED_RUNS not in ctx.project.features
+        or hosted is None
+        or not isinstance(hosted, TriesWorkflows)
+    ):
+        raise HTTPException(501, detail="Trying a workflow is not offered here.")
+    return hosted
+
+
+def _trial_answer(
+    trial: HostTrial, workflow: str, shown: list[TrialOnRecord] | None = None
+) -> HostedTrialResponse:
+    rows = [
+        TrialOnRecord(
+            record_id=r.record_id,
+            name=r.name,
+            problem=r.problem,
+            result=None
+            if r.problem
+            else WorkflowTrialResponse(
+                ok=r.ok,
+                steps=r.steps,
+                changes=[TrialRecordChange.model_validate(c) for c in r.changes],
+                would_start=r.would_start,
+                error=r.error,
+                log=r.log,
+            ),
+        )
+        for r in trial.records
+    ]
+    return HostedTrialResponse(
+        id=trial.run.id,
+        workflow=workflow,
+        status=trial.run.status,
+        error=trial.run.error,
+        trials=[*(shown or []), *rows],
+    )
+
+
+@router.post(
+    "/trials",
+    response_model=HostedTrialResponse,
+    status_code=202,
+    dependencies=[requires_any(HOSTED_RUNS), reads_whole_project(), edits_workflows()],
+)
+def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ctx)):
+    """`POST /workflows/try-many` where the host runs the workflow: the host
+    tries it on its runner exactly as it would run it (the YAML and scripts sent
+    here, saved or not), applying and keeping nothing, and this answers at once
+    with the trial's id (202) to poll at `GET /workflows/trials/{id}`. Records it
+    can't be tried on come back in `trials` with their `problem`. Names no
+    records and it takes the most recently changed of the kind it runs on."""
+    hosted = _trying(ctx)
+    try:
+        wf_def = ctx.workflow_svc.check(body.content)
+    except WorkflowValidationError as e:
+        raise HTTPException(422, detail=e.errors)
+    sampled = not body.record_ids
+    if sampled:
+        if not wf_def.record_schema:
+            raise HTTPException(
+                422, detail="Choose the kind of record it runs on to try it."
+            )
+        ids = [
+            str(r.id)
+            for r in ctx.record_svc.recently_changed(wf_def.record_schema, body.sample)
+        ]
+    else:
+        ids = list(dict.fromkeys(body.record_ids))
+    if any(i.type == "files" for i in run_inputs(wf_def).values()):
+        raise HTTPException(
+            422, detail="This host can't take files with a trial; it needs none to try."
+        )
+    problems: list[TrialOnRecord] = []
+    valid: list[str] = []
+    for raw in ids:
+        try:
+            record = ctx.record_svc.get(raw)
+        except (NotFoundError, ValueError):
+            problems.append(TrialOnRecord(record_id=raw, problem="No such record."))
+            continue
+        if record.deleted_at is not None:
+            problem = "That record is deleted, so a workflow can't run on it."
+        elif wf_def.record_schema and record.schema_name != wf_def.record_schema:
+            problem = (
+                f"This workflow runs on {wf_def.record_schema} records; that one "
+                f"is a {record.schema_name}."
+            )
+        else:
+            valid.append(str(record.id))
+            continue
+        problems.append(
+            TrialOnRecord(
+                record_id=str(record.id), name=record.natural_name, problem=problem
+            )
+        )
+    if not valid:
+        return HostedTrialResponse(
+            id="",
+            workflow=wf_def.name,
+            status="completed",
+            trials=problems,
+            sampled=sampled,
+        )
+    run = hosted.start_trial(
+        TrialRequest(
+            workflow=wf_def.name,
+            content=body.content,
+            record_ids=tuple(valid),
+            scripts=_scripts(body.scripts),
+            actor=ctx.project.actor,
+        )
+    )
+    return HostedTrialResponse(
+        id=run.id,
+        workflow=wf_def.name,
+        status=run.status,
+        error=run.error,
+        trials=problems,
+        sampled=sampled,
+    )
+
+
+@router.get(
+    "/trials/{trial_id}",
+    response_model=HostedTrialResponse,
+    dependencies=[requires_any(HOSTED_RUNS), reads_whole_project(), edits_workflows()],
+)
+def get_trial(trial_id: str, ctx: AppContext = Depends(get_read_ctx)):
+    """A trial as it stands: its status and the answers it has so far."""
+    found = _trying(ctx).get_trial(trial_id)
+    if found is None:
+        raise HTTPException(404, detail="No such trial.")
+    return _trial_answer(found, found.run.workflow)
+
+
+@router.delete(
+    "/trials/{trial_id}",
+    status_code=204,
+    dependencies=[requires_any(HOSTED_RUNS), reads_whole_project(), edits_workflows()],
+)
+def cancel_trial(trial_id: str, ctx: AppContext = Depends(get_read_ctx)):
+    """Stop a trial nobody is waiting for any more (the editor changed). A
+    finished one is left as it is."""
+    _trying(ctx).cancel_trial(trial_id)
+
+
 def _hosted(ctx: AppContext) -> HostedRuns | None:
     """The host's way of making runs, when it makes them in place of this
     machine (`workflows.hosted_runs`)."""
@@ -679,7 +847,7 @@ def run_workflow_on_many(
         if not valid:
             return RunManyResponse(skipped=skipped)
         return RunManyResponse(
-            hosted=_hand_over(hosted, ctx, name, valid, {}), skipped=skipped
+            hosted=_hand_over(hosted, ctx, wf_def.name, valid, {}), skipped=skipped
         )
     ctx.commit()
     if started:
@@ -755,7 +923,7 @@ async def run_workflow(
 
     if hosted is not None:
         return await run_in_threadpool(
-            _hand_over, hosted, ctx, name, [str(record_id)], input_data or {}
+            _hand_over, hosted, ctx, wf_def.name, [str(record_id)], input_data or {}
         )
     job = ctx.job_svc.enqueue_manual(name, record, input_data=input_data)
     ctx.commit()

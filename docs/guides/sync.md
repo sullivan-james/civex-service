@@ -35,7 +35,7 @@ civex sync connect https://… --invite civex_inv_…   # an existing project
   ABCD-2345 laptop` (or Settings → Sync → *Asking to join*) lets it in by name,
   `civex sync device deny` turns it away, and a code nobody approves in 15
   minutes lapses. The device is then a device like any invited one. When the
-  server has a page for it (the hub does), the device shows that address with
+  server has a page for it (a host does), the device shows that address with
   the code instead: open it and enter the code. `civex clone <address>` does
   the same without `--invite`, and `civex auth status` shows this device's
   name, id, whether it has joined, and the last sync error.
@@ -268,30 +268,28 @@ Your changes carry your OS user name, or the name set with
 and Activity shows both ("Dana via laptop"). A device key proves the device, not
 the person.
 
-## Sharing workflows and plugins
+## Sharing workflows
 
-Workflows and plugins don't sync. A plugin is code, so they are shared on purpose
-through the authority's **library**: one person publishes, another installs.
+Workflows don't sync. They are shared on purpose through the authority's
+**library**: one person publishes, another installs.
 
 ```bash
 civex sync library list                            # what's shared and how it stands here
-civex sync library publish workflow tidy           # with the plugins it uses
-civex sync library show plugin my_step -v 2        # read a version first
+civex sync library publish workflow tidy           # with the files of its own folder
+civex sync library show workflow tidy -v 2         # read a version first
 civex sync library install workflow tidy           # asks before writing anything
-civex sync library install plugin my_step -v 1     # roll back
+civex sync library install workflow tidy -v 1      # roll back
 civex sync library remove workflow tidy -v 1
 ```
 
 - **Nothing arrives by itself.** Published text is kept in the authority's
   database and written into `_civex/` only when someone installs it, after
-  showing every file, its version and hash, and (for a plugin) its code.
+  showing every file, its version and hash.
 - **The authority checks without running:** safe names, 256 KB at most, valid
-  YAML with no aliases, valid Python defining `Plugin`, no built-in ids.
+  YAML with no aliases. A workflow with custom code (a plugin, a `script:` or
+  `cmd:` step) is never installed.
 - **Versions:** each changed publish is the next version, and all are kept. A
-  workflow pins the plugin versions it was published with. Before installing a
-  new plugin version, civex checks every workflow here that uses it, and installs
-  nothing that would break one unless you choose **Install anyway**. For a
-  breaking change, publish a new plugin (new id) instead.
+  workflow pins the versions of its own folder's files it was published with.
 - **Who may publish:** the authority's own computer always may. A device may
   once allowed (`civex sync device allow-publish laptop`), within
   `civex sync authority library off|workflows|all` (default `workflows`).
@@ -340,7 +338,7 @@ Schemas, fields, collections, saved views, the Analytics page, records, the
 notes left on them and their files sync. These
 stay on each computer:
 
-- saved exports, and workflows and plugins (use the library);
+- saved exports, and workflows (use the library);
 - `config.toml` settings: volumes, retention, the map, automation;
 - workflow runs and their logs;
 - pins and recent items (kept by each browser).

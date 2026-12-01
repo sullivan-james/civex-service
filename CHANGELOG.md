@@ -8,6 +8,137 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **`run:` steps can see the project's shape, find records and delete.** `civex
+  schemas`, `civex schemas get NAME` and `civex collections` read what civex
+  stages beside the records (`$CIVEX_SCHEMAS`, `$CIVEX_COLLECTIONS`: the schemas
+  with their fields, and the collections the run may write to).
+  `civex records delete ID...` deletes records the step was given, applied after
+  the step through the normal path (validation, history, triggers, the account's
+  permission); the workflow lists `delete` in `needs.capabilities`.
+  `civex records find SCHEMA [--where f=v] [--limit N] [--fields a,b]` reads the
+  project's records live, as the workflow's account may read them, over a unix
+  socket (`$CIVEX_SOCKET`, set only when `needs.capabilities` lists
+  `find_records` or `read`): one request per connection, line-delimited JSON,
+  pages of at most 500 records and 8 MiB. The local runner serves it; a host with
+  its own runner calls `workflows.host.serve_find(request, path, run)` around the
+  step's process and relays the socket (`find_wanted(request)` says whether to).
+- **Custom plugins are gone: custom code is `run:` command steps only.** A
+  plugin that is not one of civex's own, a `script:` step, a `cmd:` step and an
+  image step with no commands are refused when a workflow is saved, run or
+  installed ("custom plugins were removed; write this as a `run:` step",
+  `docs/guides/steps.md#from-a-plugin`). Removed with them: `_civex/plugins/`,
+  `civex plugin ...`, `GET /plugins` and the plugin editor, container plugins,
+  the `civex-plugin-sdk` package, the `plugin_editor` and `plugin_install`
+  features, plugins in bundles and in the library (a migration deletes the
+  library's plugin items), `civex doctor --fix`, the step templates, and the
+  AI's `save_plugin`. `GET /steps` lists the built-in steps; the step timeout
+  is `[workflows].step_timeout` (was `[plugins].default_timeout_seconds`);
+  `PluginExecutionError`/`PluginTimeoutError`/`PluginContractError` are now
+  `StepExecutionError`/`StepTimeoutError`/`StepContractError` and the error
+  kinds `step_error`/`step_contract_error`; the Analytics widget and route
+  "failures by plugin" are "failures by step". Built-in steps are plain
+  in-process calls with the run's `WorkflowContext`. A host that lists
+  definitions no longer gets `script`/`script_file` per step.
+- **Try works where a host runs the workflows.** A host that makes the runs
+  (`Project.hosted_runs`) and also has `start_trial`, `get_trial` and
+  `cancel_trial` (`TriesWorkflows`) is asked for a trial instead of civex trying
+  the workflow in the server's own process, where a step that runs a program has
+  no runner. `POST /workflows/trials` takes what `/try-many` takes (the YAML and
+  scripts on screen, saved or not; the records, or the latest of the kind) and
+  answers at once (202) with the trial's id; `GET /workflows/trials/{id}` gives
+  its status and, per record, the steps, the changes it would make, `would_start`
+  and the log, and `DELETE` stops one nobody waits for. The Try panel starts a
+  trial and polls it, showing the result as it does on a machine. A host's
+  trial applies nothing, keeps no artifacts and is limited in time (the host's
+  rule). `host.try_for_host` is what a host's worker calls to run one. Try on a
+  machine is as before.
+
+- **One run page where a host makes the runs, and a record's runs read there
+  too.** A host's runs (`Project.hosted_runs`) may now say what a run came to
+  (`counts`), which steps ran (`steps`), which records it did not get done
+  (`failed_records`) and what the page may do (`can_cancel`, `can_rerun`,
+  `rerun_options` of `only_failed` and `fresh`); a host that also has `cancel` and
+  `rerun` gets `POST /runs/{id}/cancel` and `/rerun`, and the run page shows Stop,
+  Run again, Run again on failed and Run fresh, the counts ("1 record, 0
+  changed"), the steps and the failed records. "View run" is not shown when the
+  address is the page you are on. `GET /runs/{id}` may be given the id of a run
+  (job) the host made, so a record's "Runs that changed this record" reach the
+  host's page. The read-only `/jobs` routes (list, one, count, filter fields,
+  failure groups) are now also mounted where a host makes runs, without each run's
+  log, step inputs/outputs or trigger detail (those stay with the host); stopping,
+  repeating and deleting stay local. A run's log no longer begins with the whole
+  workflow definition or the schema-check lines.
+
+- **A workflow can ask for the child records of the records it runs on:
+  `children:`.** `children: [selection]` (on the workflow or a step; with
+  `record_schema`) stages the selections beneath each run record in
+  `$CIVEX_CHILDREN` (`id`, `schema`, `parent`, `fields`), streamed, never held
+  in memory. `children: {selection: {where: {...}, files: [table], limit: N}}`
+  narrows them and names the file fields whose files are staged (none by default;
+  they are at `$CIVEX_INPUT_DIR/<id>/<field>/<name>` and count toward
+  `needs.resources.scratch`). More than `limit` (at most 10,000) is an error.
+  `civex records list --children`, `records get|set|create --parent` and `file
+  get|put` work on child ids, and changes are applied as the workflow's account
+  with history. Saving refuses a schema that isn't directly beneath
+  `record_schema`. Works the same in a local run, Try and on a host.
+
+- **A job can keep files with its run: artifacts.** `civex artifact upload NAME
+  PATH...` (or a plain `$CIVEX_ARTIFACTS/NAME/...` folder) keeps files, with a
+  manifest (name, size, each file's path, size and sha256); `civex artifact get
+  NAME [DEST]` reads one back in the same job or in a later job of the same run
+  (checked against the manifest), and a failed job keeps what it uploaded. A
+  run on this device keeps them beside its record, listed on the run's page and
+  downloadable as a zip (`GET /jobs/{id}/artifacts[/{name}]`); deleting the run
+  deletes them. For a host that makes the runs itself, `HostRunDetail` gains an
+  optional `artifacts` (`HostArtifact`: name, size, url), listed with download
+  links on its run page; the host chooses where they are kept and for how long.
+
+- **Command steps read records and say what they change with a `civex` command.**
+  A command or script step gets `CIVEX_RECORDS` (a `records.jsonl`),
+  `CIVEX_RECORD_ID`, `CIVEX_RECORD_COUNT`, `CIVEX_INPUT_DIR`, `CIVEX_PARAMS` and
+  `CIVEX_OUT`, and a command steps can use: `civex records list|get|set|create`,
+  `civex file get|put`, `civex output name=value`, `civex log`. It reads the
+  staged files and appends to `$CIVEX_OUT/changes.jsonl` (one change per line, the
+  step contract's answer); plain files work with no tool (`set.json`,
+  `<record id>/<field>.<ext>`). A step's changes are applied after it through the
+  run's context (validation, history, triggers), in step order; a step after
+  another in a job sees what it set. Named outputs are readable by later steps
+  as `<step>.<name>`. The format is `civex.workflows.step_cli`; a host stages the
+  command with the SDK (`sdk_files()`, `bin/civex`, which it makes executable
+  and puts on `PATH`) and gives each job step its own out folder
+  (`JobStep.out`, `out/step-<n>`).
+
+- **Commands share one sandbox, and a workflow can name an image and a cache.**
+  Consecutive `run:` command steps are one job: on a host that runs steps in
+  sandboxes they run in order in one sandbox and one workspace (files a step
+  writes are there for the next), and the first failing step stops the run unless
+  it says `continue-on-error: true`. `image:` at the top of the workflow is the
+  image of every command or script step that names none (the step's own wins,
+  and either satisfies a host that requires one). `cache: {paths: [...], key:
+  [...]}` names workspace folders a host keeps between runs, found again by the
+  contents of the `key` files. A host opts in to jobs with `StepRunner.run_job`
+  (`civex.workflows.jobs` says which steps share one); `civex.workflows.host`
+  summaries carry the resolved `image`, `continue_on_error` and the workflow's
+  `image` and `cache`. The local runner runs a job in one workspace and keeps no
+  cache.
+
+- **Steps can be shell commands, run in the workflow's own files.** `run: |`
+  with the commands (and `shell:`, `env:`, `working-directory:`, `image:`,
+  `setup:` beside it, as in a CI file; `run:` as a block takes `command:`) runs
+  with `bash -e`; stdout and stderr are the log and exit 0 passes. A workflow
+  and each step may set `env:` (`CIVEX_*` names are reserved; a script step
+  takes it too). Before a shell or script step runs, the workflow's files, the
+  text files under `_civex/steps/<workflow>/`, are checked out into its working
+  directory, `$CIVEX_WORKSPACE`, with that prefix taken off (the request's
+  `workspace` carries them; they are published with the workflow, up to 30 files
+  and 1 MB, and `GET /workflows/{name}/files` lists them). A script a step
+  names keeps its path; a script finds its helpers in the workspace. A host
+  that requires an image requires it on shell steps too. The step SDK
+  (`civex_plugin_sdk.step`, standard library only) now imports without pydantic,
+  and `civex.workflows.step_sdk.sdk_files()` gives its files for a host to stage
+  into a sandbox, so a script step runs in a bare Python image. The workflow
+  editor lists the workflow's files, opens them and adds new ones.
+
 - **A script step can name the image it runs in.** `run: {script: steps/x.py,
   image: python:3.12-slim@sha256:...}` is allowed (a step still needs a script,
   an image, or both; `cmd` stays with an image alone). The image is in the step

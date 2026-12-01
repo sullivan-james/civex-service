@@ -12,19 +12,21 @@ through that project.
 from __future__ import annotations
 
 import logging
+import shutil
 import uuid
 from collections.abc import Callable, Collection, Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from civex.domain.dtos import ErrorEnvelope, WorkflowJobDTO
 from civex.domain.exceptions import JobCancelled, NotFoundError
-from civex.plugins.base import PluginTier, WorkflowContext
+from civex.workflows.builtins import BUILTINS
+from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows.definition import WorkflowDef
 from civex.workflows.logs import capture_output
 
 if TYPE_CHECKING:
     from civex.context import AppContext
-    from civex.plugins.registry import PluginRegistration
     from civex.project import Project
 
 log = logging.getLogger(__name__)
@@ -66,6 +68,18 @@ def prepare_context(ctx: AppContext, job: WorkflowJobDTO) -> WorkflowContext:
     )
 
 
+def _local_keeper(ctx: AppContext, run_id: str) -> Callable[[Path], None]:
+    from civex.workflows.artifacts import local_root
+
+    def keep(store: Path) -> None:
+        dest = local_root(ctx.config.civex_dir, run_id)
+        shutil.rmtree(dest, ignore_errors=True)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(store, dest)
+
+    return keep
+
+
 def _with_nothing_kept(log_text: str, wf_ctx: WorkflowContext | None) -> str | None:
     """A failed run's log, saying that what it changed was undone."""
     if wf_ctx is not None and wf_ctx.affected_records:
@@ -80,7 +94,6 @@ def process_job(
     ctx: AppContext,
     job: WorkflowJobDTO,
     find_workflow: Callable[[str], WorkflowDef | None],
-    plugins: Callable[[], Mapping[str, PluginRegistration]],
     *,
     place: str = "device",
 ) -> bool:
@@ -94,9 +107,6 @@ def process_job(
     failure: Exception | None = None
     with capture_output() as buf:
         try:
-            # `plugins()` runs inside the capture so a broken plugin file's
-            # warning lands in this run's log (CIVEX-112).
-            available = plugins()
             wf_def = find_workflow(job.workflow_name)
             if wf_def is None:
                 raise ValueError(f"Workflow '{job.workflow_name}' not found")
@@ -106,6 +116,10 @@ def process_job(
                 )
             wf_ctx = prepare_context(ctx, job)
             wf_ctx.place = place
+            if wf_ctx.step_runner is None and ctx.project.step_runner is None:
+                # Run here: what its jobs leave as artifacts stays here, beside
+                # this run's record. (A host's own runner keeps its own.)
+                wf_ctx.keep_artifacts = _local_keeper(ctx, str(job.id))
             # Whatever the run writes is one event in history, and is kept
             # only if the run gets to the end.
             with (
@@ -115,9 +129,9 @@ def process_job(
                 step_executions = executor.run(
                     wf_def,
                     wf_ctx,
-                    dict(available),
+                    BUILTINS,
                     initial_outputs=job.input_data or None,
-                    default_timeout_seconds=ctx.config.plugins.default_timeout_seconds,
+                    default_timeout_seconds=ctx.config.workflows.step_timeout,
                     should_stop=lambda: ctx.job_svc.should_stop(job.id),
                 )
         except Exception as e:  # recorded on the job below
@@ -163,16 +177,6 @@ def process_job(
     return True
 
 
-def builtin_plugins() -> dict[str, PluginRegistration]:
-    """Only civex's own steps: what a host that runs other people's workflows
-    offers (a plugin file in a folder is code the host didn't choose)."""
-    from civex.plugins import registry
-
-    return {
-        k: v for k, v in registry.all_plugins().items() if v.tier == PluginTier.BUILTIN
-    }
-
-
 def run_pending(
     project: Project,
     *,
@@ -185,8 +189,8 @@ def run_pending(
 
     The execution entry for a host: no local project folder or
     `LOCAL_WORKFLOWS` needed. `workflows` maps a run's workflow name to its
-    definition (None: read `_civex/workflows` of the project, and discover its
-    plugins, as the local drain does); only runs of workflows that run in
+    definition (None: read `_civex/workflows` of the project, as the local
+    drain does); only runs of workflows that run in
     `place` (`runs_on`) are executed. A paused project (`[automation] paused`)
     runs nothing. `max_jobs` bounds one call so a host can interleave
     projects. With `job_ids`, only those runs are claimed, whatever else is
@@ -206,12 +210,6 @@ def run_pending(
             def find(name: str) -> WorkflowDef | None:
                 return ctx.job_svc.find_workflow(name)
 
-            def plugins() -> Mapping[str, PluginRegistration]:
-                from civex.plugins import registry
-
-                registry.discover_user_plugins(ctx.config.civex_dir / "plugins")
-                return registry.all_plugins()
-
         else:
             known = {**workflows, **{wf.name: wf for wf in workflows.values()}}
             # Only runs of the workflows this host was given, that run here.
@@ -220,13 +218,12 @@ def run_pending(
             def find(name: str) -> WorkflowDef | None:
                 return known.get(name)
 
-            plugins = builtin_plugins
         while max_jobs is None or len(done) < max_jobs:
             job = ctx.job_svc.claim_pending(place, names, wanted)
             if job is None:
                 break
             ctx.commit()  # the claim: other drainers must see it as running
-            if not process_job(ctx, job, find, plugins, place=place):
+            if not process_job(ctx, job, find, place=place):
                 break
             finished = ctx.job_svc.get_job(job.id)
             done.append(finished or job)

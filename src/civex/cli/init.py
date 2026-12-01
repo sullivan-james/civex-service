@@ -34,7 +34,6 @@ def _init_working(target: Path, use_sqlite: bool = False) -> None:
     console.print(f"  Database   {_display_url(db_url)}")
     console.print(f"  Objects    {civex_dir / 'objects'}")
     console.print(f"  Workflows  {civex_dir / 'workflows'}")
-    console.print(f"  Plugins    {civex_dir / 'plugins'}")
     console.print(f"  Config     {civex_dir / 'config.toml'}")
 
 
