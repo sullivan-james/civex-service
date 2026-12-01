@@ -3,10 +3,8 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
-import yaml
 
 from pydantic import ValidationError as PydanticValidationError
 from fastapi import (
@@ -39,7 +37,6 @@ from civex.server.deps import (
     get_ctx,
     get_read_ctx,
     reads_whole_project,
-    requires,
     requires_any,
 )
 from civex.server.models import (
@@ -71,11 +68,6 @@ from civex.server.models import (
     WorkflowTrialRequest,
     WorkflowTrialResponse,
     WorkflowStepResponse,
-    TestSetRequest,
-    TestSetResponse,
-    WorkflowTestCaseResultResponse,
-    WorkflowTestsRequest,
-    WorkflowTestsResponse,
     WorkflowTypesResponse,
     WorkflowTriggerResponse,
 )
@@ -202,66 +194,6 @@ def schema_types(
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
-
-
-@router.get(
-    "/{stem}/tests",
-    response_model=WorkflowTestsResponse,
-    dependencies=[requires(LOCAL_WORKFLOWS)],
-)
-def get_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
-    from civex.workflows.authoring import tests_path
-
-    path = tests_path(ctx.config.civex_dir, Path(stem).name)
-    return WorkflowTestsResponse(
-        content=path.read_text(encoding="utf-8") if path.is_file() else ""
-    )
-
-
-@router.put(
-    "/{stem}/tests",
-    response_model=WorkflowTestsResponse,
-    dependencies=[requires(LOCAL_WORKFLOWS)],
-)
-def save_tests(
-    stem: str, body: WorkflowTestsRequest, ctx: AppContext = Depends(get_ctx)
-):
-    """Save a workflow's test cases (a YAML list of `{name, fields, expect}`);
-    refused when they don't parse."""
-    from civex.workflows.authoring import parse_cases, tests_path
-
-    try:
-        parse_cases(body.content)
-    except (ValidationError, yaml.YAMLError) as e:
-        raise HTTPException(422, detail=str(e))
-    path = tests_path(ctx.config.civex_dir, Path(stem).name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body.content, encoding="utf-8")
-    return WorkflowTestsResponse(content=body.content)
-
-
-@router.post(
-    "/{stem}/tests/run",
-    response_model=list[WorkflowTestCaseResultResponse],
-    dependencies=[requires(LOCAL_WORKFLOWS), reads_whole_project()],
-)
-def run_tests(stem: str, ctx: AppContext = Depends(get_ctx)):
-    """Run the saved test cases on the saved workflow. Each makes a record,
-    tries the workflow on it and checks the result; nothing is kept."""
-    from civex.workflows.authoring import parse_cases, run_cases, tests_path
-
-    try:
-        _, wf, _ = ctx.workflow_svc.get(stem)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    path = tests_path(ctx.config.civex_dir, Path(stem).name)
-    if not path.is_file():
-        return []
-    try:
-        results = run_cases(ctx, wf, parse_cases(path.read_text(encoding="utf-8")))
-    finally:
-        ctx.rollback()
-    return [WorkflowTestCaseResultResponse(**r.to_dict()) for r in results]
 
 
 @router.get(
@@ -478,30 +410,6 @@ def _sample(ctx: AppContext, body: SourcesRequest):
             "stand_ins": trial_cache.stand_ins((wf.name, str(record.id))),
         }
     return wf, record, kept, info
-
-
-@router.post(
-    "/test-set",
-    response_model=TestSetResponse,
-    dependencies=[reads_whole_project(), edits_workflows()],
-)
-def run_test_set_endpoint(body: TestSetRequest, ctx: AppContext = Depends(get_ctx)):
-    """Try the workflow (the YAML and scripts sent, saved or not) on every record
-    of its `test:` set, saving nothing, and compare each record with what it
-    should become: what it holds now, unless the set pins a value."""
-    from civex.workflows.test_set import run_test_set
-
-    try:
-        wf = ctx.workflow_svc.check(body.content)
-    except WorkflowValidationError as e:
-        raise HTTPException(422, detail=e.errors)
-    try:
-        result = run_test_set(ctx, wf, _scripts(body.scripts))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
-    finally:
-        ctx.rollback()
-    return result.to_dict()
 
 
 @router.post("/sources", dependencies=[reads_whole_project(), edits_workflows()])

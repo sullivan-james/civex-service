@@ -186,11 +186,6 @@ def test_without_the_hook_runs_are_unchanged(project_dir: Path) -> None:
     )
 
 
-def test_tests_routes_stay_local_only(setup) -> None:
-    c, _, _ = setup
-    assert c.post("/api/workflows/w/tests/run").status_code == 501
-
-
 # -- what a host adds to its runs: counts, steps, failed records, stop and run again --
 
 

@@ -2107,63 +2107,6 @@ class WorkflowStepResponse(BaseModel):
     )
 
 
-class WorkflowTestCaseResultResponse(BaseModel):
-    name: str
-    ok: bool
-    problems: list[str]
-
-
-class WorkflowTestsResponse(BaseModel):
-    content: str = Field(
-        description="The saved test cases (YAML); empty when there are none."
-    )
-
-
-class TestSetRowResponse(BaseModel):
-    __test__ = False
-
-    field: str
-    label: str
-    now: Any = None
-    after: Any = None
-    expected: Any = None
-    pinned: bool
-    match: bool
-
-
-class TestSetRecordResponse(BaseModel):
-    __test__ = False
-
-    record_id: str
-    name: str | None = None
-    ran: bool
-    error: str | None = None
-    match: bool
-    rows: list[TestSetRowResponse]
-
-
-class TestSetResponse(BaseModel):
-    """A workflow tried on every record of its `test:` set, nothing saved."""
-
-    __test__ = False
-
-    summary: str = Field(description='"9 of 10 match · 1 differs"')
-    total: int
-    matching: int
-    results: list[TestSetRecordResponse]
-
-
-class TestSetRequest(BaseModel):
-    __test__ = False
-
-    content: str
-    scripts: dict[str, str] = {}
-
-
-class WorkflowTestsRequest(BaseModel):
-    content: str
-
-
 class WorkflowTypesResponse(BaseModel):
     language: str
     source: str

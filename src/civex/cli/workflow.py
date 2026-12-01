@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 import glob as _glob
 import logging
 from pathlib import Path
@@ -261,100 +260,6 @@ def _run_sample(app_ctx, wf_def, n: int, dry_run: bool, input_args: list[str]) -
     app_ctx.commit()
     console.print(f"Enqueued {len(records)} run(s), draining the queue")
     drain_jobs(app_ctx)
-
-
-@app.command("test")
-def workflow_test(
-    name: str | None = typer.Argument(
-        None,
-        help="Workflow name or stem; all workflows with a test set or saved tests "
-        "when left out",
-    ),
-) -> None:
-    """Test a workflow: run it on the records of its `test:` set.
-
-    The workflow is tried on every record the set names (`test: {records: [...],
-    where: {...}}`) through the same trial as `civex workflow try`, saving
-    nothing, and each record is compared with what it should become: what it
-    holds now, unless `test.expect` pins a value. A workflow with no `test:` but
-    saved test cases (`_civex/workflow-tests/<name>.yaml`) runs those instead.
-    Exits 1 when any record differs or fails.
-    """
-    from civex.workflows.authoring import parse_cases, run_cases, tests_path
-    from civex.workflows.test_set import run_test_set
-
-    config = cli_load_config()
-    wf_dir = config.civex_dir / "workflows"
-    tests_dir = config.civex_dir / "workflow-tests"
-    app_ctx = get_ctx()
-    if name:
-        stems = [name]
-    else:
-        stems = sorted(
-            {
-                *(p.stem for p in tests_dir.glob("*.yaml")),
-                *(
-                    p.stem
-                    for p in wf_dir.glob("*.yaml")
-                    if re.search(r"^test:", p.read_text("utf-8"), re.M)
-                ),
-            }
-        )
-    bad = 0
-    try:
-        for stem in stems:
-            wf_def = _find_workflow(stem, wf_dir)
-            if wf_def is None:
-                console.print(f"[error]Workflow '{stem}' not found[/error]")
-                raise typer.Exit(1)
-            if wf_def.test is not None:
-                try:
-                    outcome = run_test_set(app_ctx, wf_def)
-                except CivexError as e:
-                    console.print(f"[error]{wf_def.name}: {e}[/error]")
-                    raise typer.Exit(1)
-                finally:
-                    app_ctx.rollback()
-                console.print(f"{wf_def.name}: {outcome.summary()}")
-                for r in outcome.results:
-                    console.print(
-                        f"  {'✓' if r.match else '✗'} {r.name or r.record_id}"
-                    )
-                    if r.error:
-                        console.print(f"      [error]{r.error}[/error]")
-                    for row in r.rows:
-                        if not row.match:
-                            console.print(
-                                f"      [error]{row.label}: now {_show_value(row.now)}"
-                                f" → {_show_value(row.after)}, expected "
-                                f"{_show_value(row.expected)}[/error]"
-                            )
-                    bad += 0 if r.match else 1
-                continue
-            path = tests_path(config.civex_dir, stem)
-            if not path.exists():
-                path = tests_path(config.civex_dir, wf_def.name)
-            if not path.exists():
-                console.print(f"[info]{wf_def.name}: no tests[/info]")
-                continue
-            try:
-                results = run_cases(
-                    app_ctx, wf_def, parse_cases(path.read_text("utf-8"))
-                )
-            except CivexError as e:
-                console.print(f"[error]{e}[/error]")
-                raise typer.Exit(1)
-            finally:
-                app_ctx.rollback()
-            for case in results:
-                console.print(f"  {'✓' if case.ok else '✗'} {wf_def.name}: {case.name}")
-                for p in case.problems:
-                    console.print(f"      [error]{p}[/error]")
-                bad += 0 if case.ok else 1
-    finally:
-        app_ctx.close()
-    if bad:
-        raise typer.Exit(1)
 
 
 def _show_value(value: Any) -> str:
