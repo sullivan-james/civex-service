@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter as Router, Route, Routes } from 'react-router'
 import HostedRunsPage from './HostedRunsPage'
-import HostedRunDetailPage from './HostedRunDetailPage'
+import RunPage from './RunPage'
 import { countsText } from './hostedRuns'
 
 afterEach(() => {
@@ -28,6 +28,17 @@ const json = (b: unknown) =>
   new Response(JSON.stringify(b), {
     headers: { 'Content-Type': 'application/json' },
   })
+/** A finished run's page also asks what it changed: answer "nothing". */
+const noChanges = {
+  kinds: [],
+  fields: [],
+  fields_partial: false,
+  records: [],
+  more_records: 0,
+  total: 0,
+}
+const isChanges = (input: RequestInfo | URL) =>
+  String(input).includes('/changes')
 const wrap = (ui: React.ReactNode, path = '/') => (
   <QueryClientProvider
     client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -139,7 +150,8 @@ describe('HostedRunsPage', () => {
   it('follows a run log and stops asking once it has finished', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let calls = 0
-    const fetchMock = vi.fn(async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (isChanges(input)) return json(noChanges)
       calls++
       return json({
         ...base,
@@ -153,7 +165,7 @@ describe('HostedRunsPage', () => {
     render(
       wrap(
         <Routes>
-          <Route path="/runs/:id" element={<HostedRunDetailPage />} />
+          <Route path="/runs/:id" element={<RunPage hosted />} />
         </Routes>,
         '/runs/a',
       ),
@@ -181,7 +193,7 @@ describe('countsText', () => {
   })
 })
 
-describe('HostedRunDetailPage with what the host offers', () => {
+describe('RunPage with what the host offers', () => {
   const finished = {
     ...base,
     id: 'a',
@@ -201,7 +213,7 @@ describe('HostedRunDetailPage with what the host offers', () => {
     render(
       wrap(
         <Routes>
-          <Route path="/runs/:id" element={<HostedRunDetailPage />} />
+          <Route path="/runs/:id" element={<RunPage hosted />} />
           <Route path="/runs/:id/other" element={<p>nope</p>} />
         </Routes>,
         '/runs/a',
@@ -230,7 +242,9 @@ describe('HostedRunDetailPage with what the host offers', () => {
       async (input: RequestInfo | URL, _init?: RequestInit) =>
         String(input).endsWith('/rerun')
           ? json({ ...finished, id: 'b', status: 'pending' })
-          : json(finished),
+          : isChanges(input)
+            ? json(noChanges)
+            : json(finished),
     )
     vi.stubGlobal('fetch', fetchMock)
     page()
@@ -309,21 +323,33 @@ describe('warnings on a host run', () => {
   it('lists the warnings by record on the run page', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        json({
-          ...warned,
-          log: 'x',
-          warnings: [
-            { level: 'warn', step: 'check', message: 'odd rate', record: null },
-            { level: 'warn', step: 'check', message: 'no name', record: 'r-1' },
-          ],
-        }),
+      vi.fn(async (input: RequestInfo | URL) =>
+        isChanges(input)
+          ? json(noChanges)
+          : json({
+              ...warned,
+              log: 'x',
+              warnings: [
+                {
+                  level: 'warn',
+                  step: 'check',
+                  message: 'odd rate',
+                  record: null,
+                },
+                {
+                  level: 'warn',
+                  step: 'check',
+                  message: 'no name',
+                  record: 'r-1',
+                },
+              ],
+            }),
       ),
     )
     render(
       wrap(
         <Routes>
-          <Route path="/runs/:id" element={<HostedRunDetailPage />} />
+          <Route path="/runs/:id" element={<RunPage hosted />} />
         </Routes>,
         '/runs/w1',
       ),

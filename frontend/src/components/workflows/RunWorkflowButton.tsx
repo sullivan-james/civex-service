@@ -1,21 +1,20 @@
-import { useState } from 'react'
+import { useNavigate } from 'react-router'
 import { isHostedRun, type Workflow } from '../../api/workflows'
 import { useRunWorkflow } from '../../hooks/useWorkflows'
 import { Button, Menu, useToast } from '../ui'
 import { ChevronDown, Play } from '../ui/icons'
-import { WorkflowRunModal } from './WorkflowRunModal'
 import { askedValues } from './StartValues'
 
-/** Files to give, or values to say: asked in a dialog before it starts. */
+/** Files to give, or values to say: asked on a page before it starts. */
 const asks = (wf: Workflow) =>
   Object.values(wf.inputs ?? {}).some((i) => i.type === 'files') ||
   askedValues(wf).length > 0
 
 /** Run a workflow on this record, from the page itself. One workflow is one
  * button; several are one button that lists them. A workflow that needs no
- * files just starts, and says so with a way to see the run; only one that
- * wants files or values asks for them (values filled in with their defaults), in a dialog that doesn't make you look at the
- * record's ID. */
+ * files or values just starts, and says so with a way to see the run; one
+ * that wants them asks on a page of its own (values filled in with their
+ * defaults). */
 export function RunWorkflowButton({
   workflows,
   recordId,
@@ -28,7 +27,7 @@ export function RunWorkflowButton({
 }) {
   const toast = useToast()
   const run = useRunWorkflow()
-  const [asking, setAsking] = useState<Workflow | null>(null)
+  const navigate = useNavigate()
 
   if (workflows.length === 0) return null
 
@@ -56,7 +55,9 @@ export function RunWorkflowButton({
 
   function choose(wf: Workflow) {
     if (asks(wf)) {
-      setAsking(wf)
+      navigate(
+        `/records/${encodeURIComponent(recordId)}/run/${encodeURIComponent(wf.stem)}`,
+      )
       return
     }
     run.mutate(
@@ -100,14 +101,6 @@ export function RunWorkflowButton({
               <ChevronDown size={14} aria-hidden="true" />
             </Button>
           )}
-        />
-      )}
-      {asking && (
-        <WorkflowRunModal
-          workflow={asking}
-          recordId={recordId}
-          onStarted={() => started(asking)}
-          onClose={() => setAsking(null)}
         />
       )}
     </>

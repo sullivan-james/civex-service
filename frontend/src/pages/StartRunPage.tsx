@@ -1,0 +1,50 @@
+import { useNavigate, useParams } from 'react-router'
+import { Page, useToast } from '../components/ui'
+import { ErrorState, LoadingState } from '../components/ui/States'
+import { StartRunForm } from '../components/workflows/StartRunForm'
+import { useWorkflows } from '../hooks/useWorkflows'
+import { useRecord } from '../hooks/useRecords'
+import { useCollection } from '../hooks/useCollections'
+import { recordTrail } from '../utils/recordTrail'
+
+/** Start a workflow on a record when it asks for something first (files, or
+ * values to give): a page of its own under the record, back to the record's
+ * runs once it has started. */
+export default function StartRunPage() {
+  const { id = '', stem = '' } = useParams()
+  const navigate = useNavigate()
+  const toast = useToast()
+  const { data: record } = useRecord(id)
+  const { data: collection } = useCollection(record?.dataset_id ?? '')
+  const { data: workflows, isLoading } = useWorkflows()
+  const workflow = workflows?.find((w) => w.stem === stem)
+  const back = `/records/${id}?tab=runs`
+  const crumbs = record
+    ? recordTrail(collection, [...(record.ancestors ?? []), record])
+    : []
+
+  if (isLoading) return <Page breadcrumbs={crumbs} loading={<LoadingState />} />
+  if (!workflow)
+    return (
+      <Page
+        breadcrumbs={crumbs}
+        error={<ErrorState message="Workflow not found" />}
+      />
+    )
+  return (
+    <Page
+      breadcrumbs={[...crumbs, { label: `Run ${workflow.name}` }]}
+      title={`Run ${workflow.name}`}
+    >
+      <StartRunForm
+        workflow={workflow}
+        recordId={id}
+        onCancel={() => navigate(`/records/${id}`)}
+        onStarted={() => {
+          toast.success(`Started ${workflow.name}.`)
+          navigate(back)
+        }}
+      />
+    </Page>
+  )
+}
