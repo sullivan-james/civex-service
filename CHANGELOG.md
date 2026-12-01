@@ -8,6 +8,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Values asked for at start.** A workflow's `inputs:` can declare plain
+  values with a default (`cutoff: {type: value, default: 40}`); steps read them
+  as `__input__.cutoff`. The builder has **Asks for** in Start; Run on a record
+  and Run workflow on N ask for them, filled in with the defaults; the Test pane
+  has a field for each, and a test with other values is out of date. The API
+  takes them as `values` on run, run-many, try-many and trials, checked against
+  what the workflow declares. On a host, `POST /workflows/{name}/run` no longer
+  passes a raw `inputs` object on: send `values`.
 - **A step's code in a file.** `file: clean.py` runs a file of the
   workflow's folder by its extension (`.py`, `.R`, `.js`, `.jl`, `.sh`), in that
   language's pinned image unless the step or the workflow names one. A host

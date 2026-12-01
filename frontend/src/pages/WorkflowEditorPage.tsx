@@ -545,6 +545,18 @@ export default function WorkflowEditorPage({
         .map((x) => ({
           name: x.id,
           label: typeof x.config.label === 'string' ? x.config.label : x.id,
+        }))
+        .concat(
+          (draft?.inputs ?? [])
+            .filter((i) => i.type === 'files')
+            .map((i) => ({ name: i.key, label: i.label || i.key })),
+        )}
+      values={(draft?.inputs ?? [])
+        .filter((i) => i.type === 'value')
+        .map((i) => ({
+          name: i.key,
+          label: i.label || i.key,
+          default: i.default ?? null,
         }))}
     >
       <WorkflowFilesProvider workflow={stem || undefined} scripts={scripts}>

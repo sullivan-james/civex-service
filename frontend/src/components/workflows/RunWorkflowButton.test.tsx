@@ -190,4 +190,28 @@ describe('RunWorkflowButton', () => {
     expect(await screen.findByText('Started load.')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
+
+  it('asks for the values it takes, filled in with their defaults', async () => {
+    const user = userEvent.setup()
+    renderIt([
+      wf('grade', {
+        inputs: {
+          cutoff: { type: 'value', label: 'Cutoff', default: 40 },
+          note: { type: 'value', label: 'Note', default: null },
+        } as never,
+      }),
+    ])
+
+    await user.click(screen.getByRole('button', { name: 'Run grade' }))
+    const dialog = await screen.findByRole('dialog')
+    const cutoff = within(dialog).getByRole('textbox', { name: 'Cutoff' })
+    expect(cutoff).toHaveValue('40')
+    await user.clear(cutoff)
+    await user.type(cutoff, '55')
+    await user.click(within(dialog).getByRole('button', { name: 'Run' }))
+
+    await waitFor(() => expect(runs()).toHaveLength(1))
+    // A number where the default is one; a blank one is left to its default.
+    expect(runs()[0].body).toEqual({ record_id: RID, values: { cutoff: 55 } })
+  })
 })

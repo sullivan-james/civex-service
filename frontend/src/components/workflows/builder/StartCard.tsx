@@ -10,6 +10,7 @@ import { useMatchingCount } from '../../../hooks/useWorkflows'
 import { useHasFeature } from '../../../hooks/useFeatures'
 import { WhenSection } from '../editor/WhenSection'
 import { KindSelect, RunsForSection } from '../editor/RunsForSection'
+import { AsksSection } from '../editor/AsksSection'
 
 /** The Start card: what the workflow runs on and what starts it (one
  * sentence, edited below it), and the environment every step uses. */
@@ -104,6 +105,12 @@ export function StartCard({
               Runs within the repository owner’s rights.
             </p>
           )}
+        </section>
+        <section aria-label="Asks for" className="space-y-2">
+          <h3 className="text-xs font-semibold uppercase text-fg-subtle">
+            Asks for
+          </h3>
+          <AsksSection draft={draft} onChange={onChange} />
         </section>
       </div>
     </Card>
