@@ -593,6 +593,16 @@ class WorkflowJobService:
     def get_job(self, job_id: uuid.UUID) -> WorkflowJobDTO | None:
         return self._repo.get_by_id(job_id)
 
+    def step_totals(self, job_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
+        """How each step went across these runs (one host run's civex runs)."""
+        return self._repo.step_totals(job_ids)
+
+    def job_with_step(
+        self, job_ids: list[uuid.UUID], step_id: str, record_id: uuid.UUID | None = None
+    ) -> uuid.UUID | None:
+        """One of these runs that reached `step_id`, a failed one first."""
+        return self._repo.job_with_step(job_ids, step_id, record_id)
+
     def warnings_for_record(self, record_id: str, limit: int = 50) -> list[dict]:
         """What runs flagged about one record, newest run first."""
         return self._repo.warnings_for_record(record_id, limit)

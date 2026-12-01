@@ -337,6 +337,45 @@ class LocalAuditRepository:
         )
         return _batch_dto(row) if row else None
 
+    def batches_by_refs(self, kind: str, refs: list[str]) -> list[AuditBatchDTO]:
+        """The batches these things started (`refs`: workflow run ids), oldest
+        first, a chunk of refs per query."""
+        rows: list[AuditBatch] = []
+        for i in range(0, len(refs), _ID_CHUNK):
+            rows += (
+                self._s.query(AuditBatch)
+                .filter(
+                    AuditBatch.kind == kind, AuditBatch.ref.in_(refs[i : i + _ID_CHUNK])
+                )
+                .all()
+            )
+        rows.sort(key=lambda r: (r.created_at, str(r.id)))
+        return [_batch_dto(r) for r in rows]
+
+    def record_counts(
+        self, batch_ids: list[uuid.UUID]
+    ) -> list[tuple[str | None, str, int]]:
+        """How many record entries these batches hold, by the record's kind
+        (None: the record is gone for good) and action, a chunk of batches per
+        query."""
+        totals: dict[tuple[str | None, str], int] = {}
+        for i in range(0, len(batch_ids), _ID_CHUNK):
+            rows = (
+                self._s.query(Schema.name, AuditLog.action, func.count(AuditLog.id))
+                .select_from(AuditLog)
+                .outerjoin(Record, Record.id == AuditLog.entity_id)
+                .outerjoin(Schema, Schema.id == Record.schema_id)
+                .filter(
+                    AuditLog.batch_id.in_(batch_ids[i : i + _ID_CHUNK]),
+                    AuditLog.entity_type == "record",
+                )
+                .group_by(Schema.name, AuditLog.action)
+                .all()
+            )
+            for name, action, n in rows:
+                totals[(name, action)] = totals.get((name, action), 0) + n
+        return [(k, a, n) for (k, a), n in totals.items()]
+
     def batch_entries(
         self, batch_id: uuid.UUID
     ) -> list[tuple[uuid.UUID, str, str, uuid.UUID]]:
@@ -1236,6 +1275,8 @@ class LocalAuditRepository:
             q = q.filter(AuditLog.entity_type == f.entity_type)
         if f.batch_id is not None:
             q = q.filter(AuditLog.batch_id == f.batch_id)
+        if f.batch_ids is not None:
+            q = q.filter(AuditLog.batch_id.in_(f.batch_ids))
         if f.where is not None:
             q = q.filter(_tree(f.where))
         if f.search:

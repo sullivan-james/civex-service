@@ -98,6 +98,13 @@ class HostRun:
     # For a run made in chunks: how many are done, and how many there are.
     chunks_done: int | None = None
     chunks_total: int | None = None
+    # Who started it, as the host names them; None for a run that started by
+    # itself, or when the host does not say.
+    started_by: str | None = None
+    # What the run cost on the host's runners: minutes its steps ran, and the
+    # runner class they ran on. None (or 0 minutes): not reported, not shown.
+    minutes: float | None = None
+    runner_class: str | None = None
 
 
 STAGE_QUEUED = "queued"
@@ -198,6 +205,14 @@ class HostRunDetail:
     # `warning_count` says how many there were in all); None: the host does not
     # keep them.
     warnings: list[HostWarning] | None = None
+    # Whether the caller may see what the steps took in and gave (and the
+    # records and fields the run changed), read from civex's own runs
+    # (`ListsRunJobs`). A host that keeps logs from someone keeps these too.
+    may_see_details: bool = False
+    # Whether `POST /runs/{id}/undo` may be asked (the host's to decide, as
+    # for cancel and rerun); civex still checks each change against the
+    # caller's own rights.
+    can_undo: bool = False
 
 
 @runtime_checkable
@@ -217,6 +232,18 @@ class HostedRuns(Protocol):
         is the host's own id for the run, or the id of a civex run (job) the
         host made for it: that is how a record's "runs that changed this
         record" reach the host's page."""
+        ...
+
+
+@runtime_checkable
+class ListsRunJobs(Protocol):
+    """What a host adds to `HostedRuns` so the run page can show a run's steps,
+    what each gave and what it changed from civex's own runs (jobs): the host
+    makes one civex run per record (or chunk) of each of its runs."""
+
+    def jobs_of(self, run_id: str) -> list[str] | None:
+        """The ids of the civex runs the host made for `run_id`, in the order
+        it made them (None: no such run, or the host cannot say)."""
         ...
 
 
