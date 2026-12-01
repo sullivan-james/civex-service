@@ -87,10 +87,81 @@ function page(fetchMock: ReturnType<typeof vi.fn>, hosted = false) {
   )
 }
 
+const records = {
+  rows: [
+    {
+      job_id: 'j1',
+      record_id: 'rec-1',
+      name: 'First',
+      kind: 'doc',
+      status: 'completed',
+      seconds: 2,
+      error: null,
+      summary: 'fitted 3 lines',
+      changes: [
+        {
+          record_id: 'rec-1',
+          action: 'changed',
+          name: 'First',
+          kind: 'doc',
+          fields: [
+            { field: 'title', label: 'Title', before: 'old', after: 'new' },
+          ],
+          field_names: ['Title'],
+          field_count: 1,
+        },
+      ],
+      more_changes: 0,
+    },
+    {
+      job_id: 'j2',
+      record_id: 'rec-2',
+      name: 'Second',
+      kind: 'doc',
+      status: 'failed',
+      seconds: 1,
+      error: 'no title',
+      summary: '',
+      changes: [
+        {
+          record_id: 'rec-2',
+          action: 'changed',
+          name: 'Second',
+          kind: 'doc',
+          fields: [],
+          field_names: ['Title', 'Body', 'Date', 'Author'],
+          field_count: 4,
+        },
+      ],
+      more_changes: 0,
+    },
+  ],
+  total: 2,
+  statuses: { completed: 1, failed: 1 },
+  offset: 0,
+  limit: 50,
+}
+
 function answer(extra: Record<string, unknown> = {}) {
   return vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = String(input)
     if (url.includes('/changes')) return json(changes)
+    if (url.includes('/records')) return json(records)
+    if (url.includes('/steps/fit'))
+      return json({
+        step_id: 'fit',
+        plugin: 'x',
+        status: 'success',
+        duration_seconds: 1,
+        inputs: {
+          title: 'old',
+          sheet: { file: 'a.csv', size: 1200, type: 'text/csv' },
+        },
+        outputs: { slope: 0.5 },
+        job_id: 'j1',
+        record_id: 'rec-1',
+        clipped: false,
+      })
     if (url.includes('/undo')) return json(revert(2))
     if (url.includes('/artifacts')) return json([])
     if (url.includes('/workflows')) return json([])
@@ -99,22 +170,79 @@ function answer(extra: Record<string, unknown> = {}) {
 }
 
 describe('RunPage', () => {
-  it('says who started it, what it cost, how each step went and what it changed', async () => {
+  it('says what it came to, who started it, what it cost, and each record', async () => {
     page(answer(), true)
-    expect(await screen.findByText('by ann')).toBeInTheDocument()
+    expect(await screen.findByText('Saved 2 records')).toBeInTheDocument()
+    expect(screen.getByText('Started by ann')).toBeInTheDocument()
     expect(screen.getByText('2.5 runner minutes (small)')).toBeInTheDocument()
     expect(screen.getByText(/119 records · 2 failed/)).toBeInTheDocument()
-    const impact = await screen.findByLabelText('What it changed')
-    expect(
-      within(impact).getByText('Updated Title on 2 docs'),
-    ).toBeInTheDocument()
-    await userEvent.click(within(impact).getByRole('button', { name: 'View' }))
-    const table = within(impact).getByRole('table', { name: 'Changes to doc' })
-    expect(within(table).getByText('old → new')).toBeInTheDocument()
+    const tiles = screen.getByLabelText('Outcome')
+    expect(within(tiles).getByText('Updated').nextSibling).toHaveTextContent(
+      '2',
+    )
+    const changed = screen.getByLabelText('What changed')
+    const table = await within(changed).findByRole('region', {
+      name: 'Records',
+    })
     expect(within(table).getByRole('link', { name: 'First' })).toHaveAttribute(
       'href',
       '/records/rec-1',
     )
+    expect(within(table).queryByText('rec-1')).toBeNull()
+    expect(within(table).getByText('fitted 3 lines')).toBeInTheDocument()
+    expect(within(table).getByText('no title')).toBeInTheDocument()
+    await userEvent.click(
+      within(table).getByRole('button', { name: '4 fields' }),
+    )
+    expect(
+      within(table).getByText(': Title, Body, Date, Author'),
+    ).toBeInTheDocument()
+    expect(
+      within(changed).getByRole('button', { name: 'Undo this run' }),
+    ).toBeInTheDocument()
+  })
+
+  it('shows what each step got and gave on a record picked in the table', async () => {
+    page(answer({ flow_hours: 6, flow_kept: true }), true)
+    const table = await screen.findByRole('region', { name: 'Records' })
+    await userEvent.click(within(table).getByText('fitted 3 lines'))
+    const step = screen.getByLabelText('Step 1')
+    expect(
+      await within(step).findByText('Gave on this record'),
+    ).toBeInTheDocument()
+    expect(
+      within(step).getByText('a.csv · 1,200 B · text/csv'),
+    ).toBeInTheDocument()
+    expect(within(step).getByText(/slope/)).toBeInTheDocument()
+  })
+
+  it('says how long step details are kept once they are gone', async () => {
+    page(answer({ flow_hours: 6, flow_kept: false }), true)
+    expect(
+      await screen.findByText('Step details are kept for 6 hours.'),
+    ).toBeInTheDocument()
+  })
+
+  it('links the run it was started again from', async () => {
+    page(answer({ rerun_of: 'run-0abcdef1', total: 25 }), true)
+    expect(
+      await screen.findByText(/Run again by ann on 25 records/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'run run-0abc' })).toHaveAttribute(
+      'href',
+      '/runs/run-0abcdef1',
+    )
+  })
+
+  it('says what a run here changed, per kind', async () => {
+    page(answer())
+    const impact = await screen.findByLabelText('What it changed')
+    expect(
+      await within(impact).findByText('Updated Title on 2 docs'),
+    ).toBeInTheDocument()
+    await userEvent.click(within(impact).getByRole('button', { name: 'View' }))
+    const table = within(impact).getByRole('table', { name: 'Changes to doc' })
+    expect(within(table).getByText('old → new')).toBeInTheDocument()
     expect(within(impact).getByText('and 1 more change')).toBeInTheDocument()
   })
 
@@ -140,15 +268,16 @@ describe('RunPage', () => {
 
   it('offers no undo, and no details, when it may not be asked', async () => {
     page(answer({ can_undo: false, may_see_details: false }), true)
-    await screen.findByText('by ann')
+    await screen.findByText('Started by ann')
     expect(screen.queryByLabelText('What it changed')).toBeNull()
+    expect(screen.queryByLabelText('What changed')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Undo this run' })).toBeNull()
   })
 
   it('shows what a failed run changed: on a host, the records that went through', async () => {
     page(answer({ status: 'failed', error: 'boom' }), true)
-    expect(await screen.findByText('boom')).toBeInTheDocument()
-    expect(await screen.findByLabelText('What it changed')).toBeInTheDocument()
+    expect(await screen.findByText('Failed: boom')).toBeInTheDocument()
+    expect(await screen.findByLabelText('What changed')).toBeInTheDocument()
   })
 
   describe('steps', () => {
@@ -223,11 +352,11 @@ describe('RunPage', () => {
       page(answer(ocean))
       const first = await screen.findByLabelText('Step 1')
       expect(
-        within(first).getByText('Got 8 files from the upload'),
+        within(first).getByText('8 files from the upload'),
       ).toBeInTheDocument()
       const second = screen.getByLabelText('Step 2')
       expect(
-        within(second).getByText(/Got 8 files from step 1/),
+        within(second).getByText(/8 files from step 1/),
       ).toBeInTheDocument()
       expect(within(second).getByLabelText('Saved')).toHaveTextContent(
         '8 created',
@@ -246,9 +375,13 @@ describe('RunPage', () => {
       const why = within(third).getByLabelText('Not saved')
       expect(why).toHaveTextContent('2 files not saved:')
       expect(why).toHaveTextContent('e.g. x_sel_01.ctr (and 1 more)')
-      expect(within(third).getByText('Full log')).toBeInTheDocument()
+      expect(within(third).getByLabelText('Problems')).toBeInTheDocument()
+      expect(
+        within(screen.getByLabelText('Step 2')).queryByLabelText('Problems'),
+      ).toBeNull()
+      expect(within(third).getByText('Log')).toBeInTheDocument()
       expect(screen.queryByText('secret raw line')).toBeNull()
-      await userEvent.click(within(third).getByText('Full log'))
+      await userEvent.click(within(third).getByText('Log'))
       expect(screen.getByText('secret raw line')).toBeVisible()
     })
 
@@ -332,13 +465,10 @@ describe('RunPage', () => {
         }),
       )
       const second = await screen.findByLabelText('Step 2')
-      await within(second).findByText(/^Gets/)
+      await within(second).findByText(/^Saves/)
       expect(
-        within(second).getAllByText(
-          (_, el) => el?.textContent === 'files · from step 1',
-        ).length,
-      ).toBeGreaterThan(0)
-      expect(within(second).getByText(/^Saves/)).toBeInTheDocument()
+        within(second).getByText(/8 files from step 1/),
+      ).toBeInTheDocument()
       expect(screen.queryByText(/\bwould\b/)).toBeNull()
       expect(screen.queryByText(/^test$/)).toBeNull()
     })

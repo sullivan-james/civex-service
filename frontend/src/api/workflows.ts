@@ -790,6 +790,12 @@ export interface RunRow {
         saved?: RunStepSaved | null
         /** Why a saving step left rows or files out, once per reason. */
         problems?: RunStepProblem[]
+        /** A host's runs: each output it gave, on how many records. */
+        gave?: { name: string; records: number; items: number }[]
+        /** got/saved/problems/gave were read from the first records only. */
+        stories_partial?: boolean
+        /** How its environment was made, when the host can say. */
+        built?: StepBuilt | null
       }[]
     | null
   /** The record a run on one record was for. */
@@ -803,6 +809,71 @@ export interface RunRow {
   can_undo?: boolean
   /** Whether what it changed and what each step gave may be read. */
   may_see_details?: boolean
+  /** The run this one was started again from. */
+  rerun_of?: string | null
+  /** How long the host keeps what each step took in and gave per record
+   * (null: kept with the run), and whether it still has it. */
+  flow_hours?: number | null
+  flow_kept?: boolean
+}
+
+/** How a step's environment was made; each part null when not known. */
+export interface StepBuilt {
+  image?: string | null
+  digest?: string | null
+  image_pulled?: boolean | null
+  image_seconds?: number | null
+  setup: {
+    command: string
+    seconds?: number | null
+    exit_code?: number | null
+  }[]
+  setup_seconds?: number | null
+  setup_reused_from?: string | null
+  packages: string[]
+  packages_more: number
+  cache_restored?: boolean | null
+  cache_saved?: boolean | null
+  cache_detail?: string | null
+  cpu?: number | null
+  memory_mb?: number | null
+  scratch_mb?: number | null
+  peak_memory_mb?: number | null
+  cpu_seconds?: number | null
+  runner?: string | null
+  sandbox?: string | null
+  sandbox_reused?: boolean | null
+  sandbox_seconds?: number | null
+}
+
+/** One record of a run (`GET /runs/{id}/records`). */
+export interface RunRecordRow {
+  job_id: string
+  record_id: string | null
+  name: string | null
+  kind: string | null
+  status: string
+  seconds: number | null
+  error: string | null
+  summary: string | null
+  changes: {
+    record_id: string
+    action: string
+    name: string | null
+    kind: string | null
+    fields: { field: string; label: string; before: unknown; after: unknown }[]
+    field_names: string[]
+    field_count: number
+  }[]
+  more_changes: number
+}
+
+export interface RunRecords {
+  rows: RunRecordRow[]
+  total: number
+  statuses: Record<string, number>
+  offset: number
+  limit: number
 }
 
 /** What a saving step of a run did with what it was given. */
@@ -898,6 +969,18 @@ export const runsApi = {
     ),
   changes: (id: string) =>
     api.get<RunChanges>(`/runs/${encodeURIComponent(id)}/changes`),
+  /** A run's records, a page at a time. */
+  records: (
+    id: string,
+    q: { offset?: number; limit?: number; status?: string; sort?: string } = {},
+  ) => {
+    const p = new URLSearchParams()
+    for (const [k, v] of Object.entries(q))
+      if (v !== undefined && v !== '') p.set(k, String(v))
+    return api.get<RunRecords>(
+      `/runs/${encodeURIComponent(id)}/records${p.size ? `?${p}` : ''}`,
+    )
+  },
   /** One step's inputs and outputs (on many records: `record`'s, else a
    * failed one's, else the first). */
   step: (id: string, step: string, record?: string) =>
@@ -906,6 +989,8 @@ export const runsApi = {
         job_id: string
         record_id: string | null
         clipped: boolean
+        /** Too big to keep: only the names of what it took in and gave. */
+        names_only?: boolean
       }
     >(
       `/runs/${encodeURIComponent(id)}/steps/${encodeURIComponent(step)}${

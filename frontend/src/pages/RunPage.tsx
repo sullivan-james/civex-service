@@ -5,7 +5,8 @@ import { jobsApi, runsApi, type RunRow } from '../api/workflows'
 import { Button, Disclosure, Page, ProgressBar } from '../components/ui'
 import { ErrorState, LoadingState } from '../components/ui/States'
 import RunSteps from '../components/jobs/RunSteps'
-import RunImpact from '../components/jobs/RunImpact'
+import RunRecords from '../components/jobs/RunRecords'
+import RunImpact, { Undo } from '../components/jobs/RunImpact'
 import RunArtifacts from '../components/jobs/RunArtifacts'
 import RunWarnings from '../components/jobs/RunWarnings'
 import { RecordLink } from '../components/records/RecordLink'
@@ -14,16 +15,16 @@ import { useRecord } from '../hooks/useRecords'
 import { useCollection } from '../hooks/useCollections'
 import { recordTrail } from '../utils/recordTrail'
 import { GLOSSARY } from '../utils/glossary'
-import { triggerText } from '../utils/startsText'
+import { formatTimestamp } from '../utils/dates'
 import { RunBadge } from './HostedRunsPage'
 import {
-  countsText,
   elapsedMs,
   formatElapsed,
   fraction,
   isActive,
   useNow,
 } from './hostedRuns'
+import { runTally, verdictText, whyText, type RunTally } from './runSummary'
 
 const POLL_MS = 2000
 
@@ -34,16 +35,60 @@ function costText(run: RunRow): string {
   return `${m} runner minutes${run.runner_class ? ` (${run.runner_class})` : ''}`
 }
 
-/** One run, made here or by the host, on one page: where it stands, each
- * step and what it gave, what it changed (and undo), what it left to
- * download, its problems, and its log, folded. While it is going the page
- * asks again every couple of seconds. `hosted`: the host makes the runs, so
- * stopping and running again are the host's to allow. */
+const TILES: [keyof RunTally, string, boolean][] = [
+  ['created', 'Created', false],
+  ['updated', 'Updated', false],
+  ['unchanged', 'Unchanged', true],
+  ['notSaved', 'Not saved', true],
+  ['failed', 'Failed', true],
+]
+
+/** Created / updated / unchanged / not saved / failed; a tile that is not
+ * known is left out, and the last three also when nothing is in them. */
+function Tiles({ tally }: { tally: RunTally }) {
+  const shown = TILES.filter(
+    ([k, , hideZero]) => tally[k] != null && !(hideZero && tally[k] === 0),
+  )
+  if (shown.length === 0) return null
+  return (
+    <dl aria-label="Outcome" className="flex flex-wrap gap-2">
+      {shown.map(([k, label]) => (
+        <div
+          key={k}
+          className={`min-w-28 rounded-md border px-3 py-2 ${
+            (k === 'failed' || k === 'notSaved') && tally[k]
+              ? 'border-attention-muted bg-attention-subtle'
+              : 'border-border'
+          }`}
+        >
+          <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">
+            {label}
+          </dt>
+          <dd className="text-xl font-semibold tabular-nums">
+            {tally[k]!.toLocaleString()}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+const H2 = ({ children }: { children: React.ReactNode }) => (
+  <h2 className="mb-2 text-sm font-semibold text-fg">{children}</h2>
+)
+
+/** One run, made here or by the host, read top to bottom: what it came to in
+ * one sentence, its tiles, each step as a card (got → gave), each record it
+ * ran on and what it changed, then its log, folded. Who, why, when and what it
+ * cost sit quietly by the title. While it is going the page asks again every
+ * couple of seconds. `hosted`: the host makes the runs, so stopping and
+ * running again are the host's to allow. */
 export default function RunPage({ hosted }: { hosted: boolean }) {
   const { id = '' } = useParams()
   const nav = useNavigate()
   const qc = useQueryClient()
   const [fresh, setFresh] = useState(false)
+  const [picked, setPicked] = useState<string | null>(null)
   const {
     data: run,
     error,
@@ -55,12 +100,18 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
       q.state.data && !isActive(q.state.data) ? false : POLL_MS,
   })
   const live = !!run && isActive(run)
+  const details = !!run && run.may_see_details !== false
   const now = useNow(live)
   const { data: workflows } = useWorkflows()
   const { data: localArtifacts } = useQuery({
     queryKey: ['job-artifacts', id],
     queryFn: () => jobsApi.artifacts(id),
     enabled: !hosted && !!run && !live,
+  })
+  const { data: changes } = useQuery({
+    queryKey: ['run-changes', id],
+    queryFn: () => runsApi.changes(id),
+    enabled: hosted && !!run && !live && details,
   })
   const cancelJob = useCancelJob()
   const rerunJob = useRerunJob()
@@ -108,22 +159,29 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
 
   const f = fraction(run)
   const options = run.rerun_options ?? []
-  const failed = run.failed_records ?? []
   const warnings = run.warnings ?? []
-  const counts = countsText(run.counts)
   const canStop = hosted ? run.can_cancel && live : live
   const canAgain = hosted ? run.can_rerun && !live : !live
   const wf = (Array.isArray(workflows) ? workflows : []).find(
     (w) => w.name === run.workflow,
   )
   const cost = costText(run)
-  const ended = !live
-  const details = run.may_see_details !== false
   const actionError = (stop.error ?? again.error) as Error | null
   const steps = run.steps ?? []
   const hasStepLogs = steps.some(
     (st) => (st.log?.length ?? 0) > 0 || (st.notes?.length ?? 0) > 0,
   )
+  const tally = runTally(run, changes)
+  const fields = [...new Set((changes?.fields ?? []).map((x) => x.label))]
+  const kept = run.flow_kept !== false
+  const expired = run.flow_hours != null && !kept
+  const when = run.started_at ?? run.created_at
+  const failedAgain =
+    hosted &&
+    canAgain &&
+    options.includes('only_failed') &&
+    (tally.failed ?? 0) > 0
+  const records = hosted && details && steps.length > 0
   return (
     <Page
       breadcrumbs={[...crumbs, { label: `Run ${run.id.slice(0, 8)}` }]}
@@ -142,11 +200,22 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
       meta={
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <RunBadge run={run} />
-          {live && run.step && (
-            <span>
-              {GLOSSARY.step} {run.step}
-            </span>
-          )}
+          <span>
+            {whyText(run)}
+            {run.rerun_of && (
+              <>
+                {' from '}
+                <Link
+                  to={`/runs/${run.rerun_of}${keepFrom}`}
+                  className="text-accent hover:underline"
+                >
+                  run {run.rerun_of.slice(0, 8)}
+                </Link>
+              </>
+            )}
+          </span>
+          {run.record_id && <RecordLink id={run.record_id} />}
+          {when && <span>{formatTimestamp(when, { seconds: false })}</span>}
           {live ? (
             <span>{formatElapsed(elapsedMs(run, now))}</span>
           ) : (
@@ -154,13 +223,6 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
               <span>{formatElapsed(run.duration_seconds * 1000)}</span>
             )
           )}
-          {run.started_by && <span>by {run.started_by}</span>}
-          {run.trigger && (
-            <span>
-              {GLOSSARY.why}: {triggerText(run.trigger)}
-            </span>
-          )}
-          {run.record_id && <RecordLink id={run.record_id} />}
           {cost && <span>{cost}</span>}
         </span>
       }
@@ -178,15 +240,8 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
               </Button>
             ) : (
               <>
-                <Button
-                  size="sm"
-                  disabled={again.isPending}
-                  onClick={() => again.mutate(false)}
-                >
-                  {GLOSSARY.runAgain}
-                </Button>
                 {hosted && options.includes('fresh') && (
-                  <label className="flex items-center gap-1.5 text-sm">
+                  <label className="flex items-center gap-1.5 text-sm text-fg-muted">
                     <input
                       type="checkbox"
                       checked={fresh}
@@ -195,116 +250,148 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
                     {GLOSSARY.runFresh}
                   </label>
                 )}
+                <Button
+                  size="sm"
+                  disabled={again.isPending}
+                  onClick={() => again.mutate(false)}
+                >
+                  {GLOSSARY.runAgain}
+                </Button>
               </>
             )}
           </div>
         ) : undefined
       }
     >
-      {actionError && (
-        <p role="alert" className="mb-3 text-sm text-danger">
-          {actionError.message}
-        </p>
-      )}
-      {f != null && (
-        <div className="mb-3 flex items-center gap-2">
-          <ProgressBar fraction={f} label="Progress" />
-          <span className="text-sm text-fg-muted">
-            {run.done?.toLocaleString()} of {run.total?.toLocaleString()}{' '}
-            records
-          </span>
-        </div>
-      )}
-      {counts && <p className="mb-3 text-sm">{counts}</p>}
-
-      <h2 className="mb-2 text-sm font-semibold text-fg">Steps</h2>
-      {steps.length > 0 ? (
-        <RunSteps
-          steps={steps}
-          stem={wf?.stem}
-          runId={details ? run.id : undefined}
-          details={details}
-        />
-      ) : (
-        <p className="mb-3 text-sm text-fg-muted">
-          {live ? 'Waiting for the first step…' : 'No steps ran.'}
-        </p>
-      )}
-
-      {ended && details && (
-        <RunImpact runId={run.id} canUndo={!!run.can_undo} />
-      )}
-
-      <RunArtifacts
-        runId={run.id}
-        artifacts={(hosted ? run.artifacts : localArtifacts) ?? []}
-      />
-
-      {(run.error || warnings.length > 0 || failed.length > 0) && (
-        <section aria-label="Problems" className="mb-4">
-          <h2 className="mb-2 text-sm font-semibold text-fg">Problems</h2>
-          {run.error && (
-            <p className="mb-2 whitespace-pre-wrap break-words text-sm text-danger">
+      <div className="flex max-w-5xl flex-col gap-6">
+        <section aria-label="Verdict" className="flex flex-col gap-3">
+          <p className="text-xl font-semibold text-fg">
+            {verdictText(run, tally)}
+          </p>
+          {actionError && (
+            <p role="alert" className="text-sm text-danger">
+              {actionError.message}
+            </p>
+          )}
+          {f != null && live && <ProgressBar fraction={f} label="Progress" />}
+          {!live && <Tiles tally={tally} />}
+          {run.error && run.status !== 'failed' && (
+            <p className="whitespace-pre-wrap break-words text-sm text-danger">
               {run.error}
             </p>
           )}
-          {warnings.length > 0 && (
-            <div className="mb-3">
-              <h3 className="mb-2 text-sm font-medium text-fg">
-                Warnings ({run.warning_count || warnings.length})
-              </h3>
-              <RunWarnings notes={warnings} />
-            </div>
+          {run.error && run.status === 'failed' && run.error.includes('\n') && (
+            <Disclosure summary="Why it failed">
+              <pre className="whitespace-pre-wrap break-words p-3 text-xs text-danger">
+                {run.error}
+              </pre>
+            </Disclosure>
           )}
-          {failed.length > 0 && (
-            <div aria-label="Failed records">
-              <div className="mb-2 flex items-center gap-3">
-                <h3 className="text-sm font-medium text-fg">
-                  Failed records ({failed.length}
-                  {failed.length >= 100 ? '+' : ''})
-                </h3>
-                {hosted && canAgain && options.includes('only_failed') && (
-                  <Button
-                    size="sm"
-                    disabled={again.isPending}
-                    onClick={() => again.mutate(true)}
-                  >
-                    {GLOSSARY.runAgainOnFailed}
-                  </Button>
-                )}
+          {warnings.length > 0 && (
+            <Disclosure
+              summary={`Warnings (${(run.warning_count || warnings.length).toLocaleString()})`}
+            >
+              <div className="p-3">
+                <RunWarnings notes={warnings} />
               </div>
-              <ul className="divide-y divide-border-muted rounded-md border border-border text-sm">
-                {failed.map((r) => (
-                  <li key={r.record_id} className="flex gap-3 px-4 py-2">
-                    <Link
-                      to={`/records/${r.record_id}`}
-                      className="shrink-0 font-mono text-accent hover:underline"
-                    >
-                      {r.record_id.slice(0, 8)}
-                    </Link>
-                    <span className="min-w-0 break-words text-fg-muted">
-                      {r.error}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            </Disclosure>
           )}
         </section>
-      )}
 
-      {(run.log || (live && !hasStepLogs)) && (
-        <Disclosure summary="Full log" defaultOpen={live && !hasStepLogs}>
-          <div className="p-3">
-            <pre
-              aria-label="Log"
-              className="max-h-[60vh] overflow-auto rounded border border-border bg-canvas-inset p-3 font-mono text-xs"
-            >
-              {run.log || 'Waiting for output…'}
-            </pre>
+        <section aria-label="Steps">
+          <div className="mb-2 flex flex-wrap items-baseline gap-x-3">
+            <H2>Steps</H2>
+            {picked && kept && (
+              <span className="text-xs text-fg-muted">
+                On <RecordLink id={picked} />{' '}
+                <Button
+                  variant="link"
+                  size="sm"
+                  onClick={() => setPicked(null)}
+                >
+                  Show the whole run
+                </Button>
+              </span>
+            )}
+            {!picked && records && kept && run.flow_hours != null && (
+              <span className="text-xs text-fg-muted">
+                Pick a record below to see what each step got and gave on it.
+              </span>
+            )}
+            {expired && (
+              <span className="text-xs text-fg-muted">
+                Step details are kept for {run.flow_hours} hours.
+              </span>
+            )}
           </div>
-        </Disclosure>
-      )}
+          {steps.length > 0 ? (
+            <RunSteps
+              steps={steps}
+              stem={wf?.stem}
+              runId={details ? run.id : undefined}
+              details={details}
+              record={kept ? picked : null}
+              flowKept={kept}
+              fields={fields}
+            />
+          ) : (
+            <p className="text-sm text-fg-muted">
+              {live ? 'Waiting for the first step…' : 'No steps ran.'}
+            </p>
+          )}
+        </section>
+
+        {records ? (
+          <section aria-label="What changed">
+            <H2>What changed</H2>
+            <RunRecords
+              runId={run.id}
+              live={live}
+              selected={picked}
+              onSelect={setPicked}
+              action={
+                <>
+                  {failedAgain && (
+                    <Button
+                      size="sm"
+                      disabled={again.isPending}
+                      onClick={() => again.mutate(true)}
+                    >
+                      {GLOSSARY.runAgainOnFailed}
+                    </Button>
+                  )}
+                  {!live && run.can_undo && (
+                    <span className="ml-auto">
+                      <Undo runId={run.id} />
+                    </span>
+                  )}
+                </>
+              }
+            />
+          </section>
+        ) : (
+          !live &&
+          details && <RunImpact runId={run.id} canUndo={!!run.can_undo} />
+        )}
+
+        <RunArtifacts
+          runId={run.id}
+          artifacts={(hosted ? run.artifacts : localArtifacts) ?? []}
+        />
+
+        {(run.log || (live && !hasStepLogs)) && (
+          <Disclosure summary="Full log" defaultOpen={live && !hasStepLogs}>
+            <div className="p-3">
+              <pre
+                aria-label="Log"
+                className="max-h-[60vh] overflow-auto rounded border border-border bg-canvas-inset p-3 font-mono text-xs"
+              >
+                {run.log || 'Waiting for output…'}
+              </pre>
+            </div>
+          </Disclosure>
+        )}
+      </div>
     </Page>
   )
 }

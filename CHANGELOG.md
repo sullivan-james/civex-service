@@ -10,6 +10,28 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- A run on a host's runner has a page you can read top to bottom: what it
+  came to in one sentence ("Saved 25 records (3 new)"), tiles for created,
+  updated, unchanged, not saved and failed, then each step as a card that
+  always reads the same way (what it got on the left, what it gave on the
+  right, one problems box only when there were problems, then Environment and
+  Log, folded), then every record it ran on, by name: status, time, what it
+  changed (old → new, or "12 fields" that opens to their names) and the last
+  line it printed, filtered by how it ended, sorted, a page of 50 at a time.
+  Who started it and why ("Run again by jamie on 25 records from run …"),
+  when and its runner minutes sit quietly by the title. Environment tells how
+  the step's environment was made, in order, when the host says: the image
+  and its digest (pulled or already there, and how long), each setup command
+  with its time and exit code (or the earlier environment it reused), the
+  packages, the cache, the resources given and used, and where it ran.
+  "Gave" counts each declared output across the run and leaves empty ones
+  out; a Save to record step says "Saved 25 records" and which fields it set.
+  While the host keeps them, picking a record shows what each step got and
+  gave on it; after that a line says how long they are kept. For hosts: new
+  `HostEnvironment`/`HostSetupCommand` (`HostStep.built`), `HostRun.rerun_of`,
+  `HostRunDetail.flow_hours`/`flow_kept`, the `KeepsStepFlow` hook and
+  `civex.workflows.host.step_flow` (a step's inputs and outputs cut to a
+  bounded preview, with the host's own masking); `GET /runs/{id}/records`.
 - A workflow run's page explains what each step did, drawn like the
   workflow's builder: what it got and from where ("8 files from the upload",
   "from step 1 (Files)"), what it saved (created, updated, unchanged, with
