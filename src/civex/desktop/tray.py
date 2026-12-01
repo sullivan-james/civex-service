@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import html
 import json
@@ -16,6 +17,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from civex.desktop import windows
 from civex.project import scaffold_project
 
 if TYPE_CHECKING:
@@ -85,16 +87,23 @@ def _save_recent(path: Path) -> None:
     entry = {"path": str(path), "name": path.name}
     items = [i for i in items if i["path"] != str(path)]  # deduplicate
     items.insert(0, entry)
-    _RECENT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    _RECENT_FILE.write_text(json.dumps(items[:10], indent=2))
+    _write_atomic(_RECENT_FILE, json.dumps(items[:10], indent=2))
 
 
 def _remove_from_recent(path_str: str) -> None:
     items = _load_recent()
-    _RECENT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    _RECENT_FILE.write_text(
-        json.dumps([i for i in items if i["path"] != path_str], indent=2)
+    _write_atomic(
+        _RECENT_FILE, json.dumps([i for i in items if i["path"] != path_str], indent=2)
     )
+
+
+def _write_atomic(file: Path, text: str) -> None:
+    """Whole or not at all: several windows (processes) write these files, and
+    one must never read another's half-written file."""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    temp = file.with_name(f"{file.name}.{os.getpid()}.tmp")
+    temp.write_text(text, "utf-8")
+    os.replace(temp, file)
 
 
 # ── Project initialisation ────────────────────────────────────────────────────
@@ -271,14 +280,42 @@ _WANT = (1280, 860)
 _SMALL_SCREEN = (1440, 900)
 
 
+#: How far each further window sits from the one before (down and right).
+_CASCADE = 32
+
+
 def window_place(
-    screen: tuple[int, int, int, int] | None, saved: dict | None
+    screen: tuple[int, int, int, int] | None, saved: dict | None, others: int = 0
 ) -> tuple[str, int, int, int, int]:
     """Where a project window opens, as ("maximize", ...) or ("place", x, y,
     width, height). `screen` is (x, y, width, height) of the screen it is on;
-    `saved` what it was when last closed. The size it was left at wins, kept
-    within the screen; else it fills a small screen, or sits centred at a
-    comfortable size on a larger one."""
+    `saved` what it was when last closed; `others` how many other windows are
+    open (each further one sits a little lower and to the right, so it doesn't
+    hide the last exactly). The size it was left at wins, kept within the
+    screen; else it fills a small screen, or sits centred at a comfortable
+    size on a larger one."""
+    first = _first_window_place(screen, saved)
+    if not others:
+        return first
+    if screen is None:
+        return ("place", _CASCADE * others, _CASCADE * others, *_WANT)
+    sx, sy, sw, sh = screen
+    how, x, y, w, h = first
+    if how == "maximize":
+        # The first window fills the screen: a further one is a little
+        # smaller, so the cascade shows.
+        w = min(sw, max(640, min(_WANT[0], sw - _CASCADE * 4)))
+        h = min(sh, max(480, min(_WANT[1], sh - _CASCADE * 4)))
+        x, y = sx, sy
+    step = _CASCADE * others
+    x = max(sx, min(x + step, sx + sw - w))
+    y = max(sy, min(y + step, sy + sh - h))
+    return ("place", x, y, w, h)
+
+
+def _first_window_place(
+    screen: tuple[int, int, int, int] | None, saved: dict | None
+) -> tuple[str, int, int, int, int]:
     if screen is None:
         return ("place", 0, 0, *_WANT)
     sx, sy, sw, sh = screen
@@ -336,8 +373,7 @@ def _remember_window(window: "webview.Window") -> None:
     def save(**changes: object) -> None:
         state.update(changes)
         try:
-            _WINDOW_FILE.parent.mkdir(parents=True, exist_ok=True)
-            _WINDOW_FILE.write_text(json.dumps(state), "utf-8")
+            _write_atomic(_WINDOW_FILE, json.dumps(state))
         except OSError:
             pass
 
@@ -349,8 +385,16 @@ def _remember_window(window: "webview.Window") -> None:
     window.events.restored += lambda: save(maximized=False)
 
 
+_placed: set[int] = set()
+
+
 def _place_project_window(window: "webview.Window") -> None:
-    how, x, y, w, h = window_place(_screen(), _read_window())
+    """Size and place the window for a project, the first time it shows one
+    (a window moving on to another project stays where it was put)."""
+    if id(window) in _placed:
+        return
+    _placed.add(id(window))
+    how, x, y, w, h = window_place(_screen(), _read_window(), len(windows.others()))
     if how == "maximize":
         window.maximize()
     else:
@@ -455,10 +499,24 @@ def _upgrade_before_serving(window, path: Path) -> str | None:
     return None
 
 
+#: The project this window shows (or is opening), None on the start screen.
+_current: Path | None = None
+
+
 def _launch_project(path: Path) -> dict:
     """Start the server for path and navigate the window to it (stopping the
-    one for the project open now, if any)."""
+    one for the project open now, if any). A project another window already
+    shows is not opened twice: that window comes forward instead."""
+    global _current
+    other = windows.claim(path)
+    if other is not None and windows.bring_forward(other):
+        return {"focused": True}
     _save_recent(path)
+    previous, _current = _current, path
+    if previous is not None and windows.project_key(previous) != windows.project_key(
+        path
+    ):
+        windows.release(previous)
 
     def _switch() -> None:
         assert _window is not None
@@ -497,8 +555,12 @@ def _launch_project(path: Path) -> dict:
 def _show_start() -> None:
     """Back to the start screen: the window shows it at once and the
     project's server stops behind it."""
+    global _current
     assert _window is not None
     _window.load_html(_WELCOME_HTML)
+    if _current is not None:
+        windows.release(_current)
+        _current = None
 
     def _stop() -> None:
         with _switching:
@@ -507,12 +569,56 @@ def _show_start() -> None:
     threading.Thread(target=_stop, daemon=True).start()
 
 
+def _open_in_new_window(path: Path) -> dict:
+    if _current is not None and windows.project_key(_current) == windows.project_key(
+        path
+    ):
+        return {"focused": True}  # this very window shows it
+    if windows.focus_if_open(path):
+        return {"focused": True}
+    _save_recent(path)
+    try:
+        windows.spawn(path)
+    except OSError as exc:
+        _log.exception("Opening a new window failed")
+        return {"error": f"civex couldn't open a new window: {exc}"}
+    return {"ok": True}
+
+
+_minimized = False
+
+
+def _note_minimized(value: bool) -> None:
+    global _minimized
+    _minimized = value
+
+
+def _bring_forward() -> None:
+    """Another window asked this one to come forward (its project was asked
+    for there)."""
+    window = _window
+    if window is None:
+        return
+    # GTK's restore also raises the window and leaves it maximized if it was;
+    # elsewhere restore un-maximizes, so only a minimized window gets it.
+    if _minimized or sys.platform.startswith("linux"):
+        window.restore()
+    window.show()
+    window.on_top = True
+    window.on_top = False
+
+
 # ── JS bridge ─────────────────────────────────────────────────────────────────
 
 
 class _Api:
     def get_recent(self) -> list[dict]:
-        return _load_recent()
+        """The recent projects; `here` marks the one this window shows."""
+        here = windows.project_key(_current) if _current is not None else None
+        return [
+            {**item, "here": windows.project_key(item["path"]) == here}
+            for item in _load_recent()
+        ]
 
     def open_project(self) -> dict | None:
         import webview
@@ -544,6 +650,30 @@ class _Api:
             _remove_from_recent(path_str)
             return {"error": f"Project not found: {path_str}"}
         return _launch_project(path)
+
+    def open_in_new_window(self, path_str: str) -> dict:
+        """Open a project in a window of its own (a process of its own), or
+        bring forward the window already showing it."""
+        path = Path(path_str)
+        if not (path / "_civex").exists():
+            _remove_from_recent(path_str)
+            return {"error": f"Project not found: {path_str}"}
+        return _open_in_new_window(path)
+
+    def open_project_in_new_window(self) -> dict | None:
+        """Choose a project folder and open it in a window of its own."""
+        import webview
+
+        assert _window is not None
+        result = _window.create_file_dialog(webview.FOLDER_DIALOG, allow_multiple=False)
+        if not result:
+            return None
+        path = Path(result[0])
+        if not (path / "_civex").exists():
+            return {
+                "error": f"'{path.name}' is not a civex project — use Create project to initialise it."
+            }
+        return _open_in_new_window(path)
 
     def show_start(self) -> dict:
         """The start screen (open, create, recent projects), from a project."""
@@ -720,6 +850,22 @@ _WELCOME_HTML = """<!DOCTYPE html>
   @keyframes spin { to { transform: rotate(360deg); } }
 
   .loading-msg { font-size: 13px; color: #656d76; }
+
+  /* ── Right-click menu on a recent project ── */
+  .ctx {
+    position: fixed; z-index: 10; display: none; min-width: 190px;
+    background: white; border: 1px solid #d0d7de; border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(140,149,159,.2); padding: 4px 0;
+  }
+  .ctx.show { display: block; }
+  .ctx button {
+    display: block; width: 100%; text-align: left; border: none;
+    background: none; padding: 6px 14px; font: inherit; font-size: 13px;
+    color: #1f2328; cursor: pointer;
+  }
+  .ctx button:hover, .ctx button:focus { background: #f0f6ff; outline: none; }
+  .ctx button.danger { color: #d1242f; }
+  .ctx hr { border: none; border-top: 1px solid #f0f2f4; margin: 4px 0; }
 </style>
 </head>
 <body>
@@ -748,6 +894,13 @@ _WELCOME_HTML = """<!DOCTYPE html>
 
   <p class="recent-label">Recent</p>
   <div class="recent-list" id="recent"></div>
+</div>
+
+<div class="ctx" id="ctx" role="menu">
+  <button role="menuitem" onclick="ctxDo('open')">Open</button>
+  <button role="menuitem" onclick="ctxDo('window')">Open in a new window</button>
+  <hr>
+  <button role="menuitem" class="danger" onclick="ctxDo('remove')">Remove from list</button>
 </div>
 
 <div class="loading" id="loading">
@@ -788,7 +941,8 @@ _WELCOME_HTML = """<!DOCTYPE html>
       return;
     }
     el.innerHTML = items.map(item => `
-      <div class="recent-item" data-path="${esc(item.path)}" onclick="doOpenRecent(this.dataset.path)">
+      <div class="recent-item" data-path="${esc(item.path)}" onclick="doOpenRecent(this.dataset.path)"
+        oncontextmenu="showCtx(event,this.dataset.path)">
         <span class="ri-icon">⬡</span>
         <div class="ri-info">
           <div class="ri-name">${esc(item.name)}</div>
@@ -809,6 +963,7 @@ _WELCOME_HTML = """<!DOCTYPE html>
     const r = await window.pywebview.api.open_project();
     if (!r) { setBusy(false); return; }
     if (r.error) { showErr(r.error); setBusy(false); return; }
+    if (r.focused) { setBusy(false); return; }
     showLoading('Opening project…');
   }
 
@@ -824,8 +979,42 @@ _WELCOME_HTML = """<!DOCTYPE html>
     const r = await window.pywebview.api.open_recent(pathStr);
     if (!r) return;
     if (r.error) { showErr(r.error); loadRecent(); return; }
+    if (r.focused) return;  // already open in another window: it came forward
     showLoading('Opening project…');
   }
+
+  async function doOpenInNewWindow(pathStr) {
+    const r = await window.pywebview.api.open_in_new_window(pathStr);
+    if (r && r.error) { showErr(r.error); }
+    loadRecent();
+  }
+
+  let ctxPath = null;
+  function showCtx(e, pathStr) {
+    e.preventDefault();
+    ctxPath = pathStr;
+    const m = document.getElementById('ctx');
+    m.classList.add('show');
+    const x = Math.min(e.clientX, window.innerWidth - m.offsetWidth - 4);
+    const y = Math.min(e.clientY, window.innerHeight - m.offsetHeight - 4);
+    m.style.left = x + 'px';
+    m.style.top = y + 'px';
+    m.querySelector('button').focus();
+  }
+  function hideCtx() { document.getElementById('ctx').classList.remove('show'); }
+  function ctxDo(what) {
+    const p = ctxPath;
+    hideCtx();
+    if (p === null) return;
+    if (what === 'open') doOpenRecent(p);
+    else if (what === 'window') doOpenInNewWindow(p);
+    else if (what === 'remove') window.pywebview.api.remove_recent(p).then(loadRecent);
+  }
+  document.addEventListener('click', e => {
+    if (!document.getElementById('ctx').contains(e.target)) hideCtx();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hideCtx(); });
+  window.addEventListener('blur', hideCtx);
 
   async function doRemove(e, pathStr) {
     e.stopPropagation();
@@ -857,9 +1046,11 @@ def _project_arg(argv: list[str]) -> Path | None:
 def _storage_dir() -> str:
     """Where the app's window keeps what its pages store: in the launcher's
     folder when the launcher started it (beside `logs`), else beside the
-    recent-projects list."""
+    recent-projects list. Several windows open at once share it where the web
+    view allows that (`windows.storage_folder`)."""
     logs = os.environ.get(LOG_DIR_ENV)
-    folder = (Path(logs).parent if logs else _RECENT_FILE.parent) / "webview"
+    base = (Path(logs).parent if logs else _RECENT_FILE.parent) / "webview"
+    folder = windows.storage_folder(base)
     folder.mkdir(parents=True, exist_ok=True)
     return str(folder)
 
@@ -872,6 +1063,14 @@ def main() -> None:
 
     _setup_logging()
     _log.info("civex desktop starting (log: %s)", _LOG_FILE)
+    project = _project_arg(sys.argv[1:])
+    if project is not None and (other := windows.open_elsewhere(project)):
+        # Already open in a window: that one comes forward, no second server.
+        windows.bring_forward(other)
+        _log.info("%s is open in another window: brought it forward", project)
+        return
+    windows.listen(_bring_forward)
+    atexit.register(windows.release_all)
 
     # Off by default in pywebview: every download (a file, a zip, a dump) was
     # silently cancelled. On, each one opens the OS's own Save dialog.
@@ -887,6 +1086,9 @@ def main() -> None:
         min_size=(560, 480),
         resizable=True,
     )
+    _window.events.minimized += lambda: _note_minimized(True)
+    _window.events.restored += lambda: _note_minimized(False)
+    _window.events.maximized += lambda: _note_minimized(False)
     # Updating from the app (civex.updates): close, and the launcher that
     # started this app updates it and starts it again.
     on_quit_for_update(lambda: _window.destroy() if _window else None)
@@ -896,7 +1098,6 @@ def main() -> None:
 
     for record in running.start_remembered():
         _log.info("Started again after an update: %s", record.describe())
-    project = _project_arg(sys.argv[1:])
     # Not private: what the pages keep (pins, recent items, choices such as
     # dismissing a notice or including pre-releases) lasts from one opening
     # of the app to the next, in a folder of the app's own.
