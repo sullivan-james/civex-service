@@ -80,6 +80,7 @@ from civex.workflows.hosted_runs import (
     HostedRuns,
     HostTrial,
     HostTrialRecord,
+    STAGES,
     RunRequest,
     StopsWorkflows,
     TriesWorkflows,
@@ -1103,6 +1104,7 @@ def _trial_answer(
         workflow=workflow,
         status=trial.run.status,
         error=trial.run.error,
+        stage=trial.run.stage if trial.run.stage in STAGES else None,
         trials=[*(shown or []), *rows],
         live=(
             TrialLiveResponse(
@@ -1212,6 +1214,7 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
         workflow=wf_def.name,
         status=run.status,
         error=run.error,
+        stage=run.stage if run.stage in STAGES else None,
         trials=problems,
         sampled=sampled,
     )

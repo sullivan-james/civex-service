@@ -317,6 +317,8 @@ export const workflowsApi = {
     values: Record<string, unknown> = {},
     /** Told how far it has got each time it is asked, null once over. */
     onLive?: (live: TrialLive | null) => void,
+    /** Told where it waits before it starts (`HostedTrial.stage`). */
+    onStage?: (stage: TrialStage | null) => void,
   ): Promise<TrialMany> => {
     const started = await api.post<HostedTrial>('/workflows/trials', {
       content,
@@ -329,6 +331,7 @@ export const workflowsApi = {
       ...(Object.keys(values).length > 0 ? { values } : {}),
     })
     const done = (t: HostedTrial) => TRIAL_FINISHED.includes(t.status)
+    onStage?.(started.stage ?? null)
     if (!started.id || done(started))
       return { trials: started.trials, sampled: started.sampled }
     const id = encodeURIComponent(started.id)
@@ -339,6 +342,7 @@ export const workflowsApi = {
       }
       const now = await api.get<HostedTrial>(`/workflows/trials/${id}`)
       onLive?.(done(now) ? null : (now.live ?? null))
+      onStage?.(done(now) ? null : (now.stage ?? null))
       if (done(now)) {
         if (now.error) throw new Error(now.error)
         return {
@@ -497,9 +501,15 @@ export interface HostedTrial {
   error: string | null
   trials: TrialOnRecord[]
   sampled: boolean
+  /** Where it stands before it has ended, when the host says: not picked
+   * up yet, waiting for a runner, getting ready, running. */
+  stage?: TrialStage | null
   /** While it runs: how far the record being tried has got. */
   live?: TrialLive | null
 }
+
+export type TrialStage =
+  'queued' | 'waiting_for_runner' | 'preparing' | 'running'
 
 /** Where a step of a test is: not started, handed to a runner that hasn't
  * taken it, getting ready, running, or over. */
