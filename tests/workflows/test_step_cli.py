@@ -440,7 +440,7 @@ def test_step_two_sees_step_ones_changes(world) -> None:
             },
         ]
     )
-    assert [o["status"] for o in out] == ["success", "success"]
+    assert [o["status"] for o in out] == ["success"] * 3  # with the Apply
     assert out[1]["outputs"]["log"][:2] == ["saw=first", "file still: 0"]
     assert (
         out[0]["outputs"]["records_set"] == 1 and out[1]["outputs"]["records_set"] == 1
@@ -531,7 +531,9 @@ def test_an_invalid_change_names_the_step_and_the_reason(world) -> None:
     done = raised.value.step_executions
     assert [(e["step_id"], e["status"]) for e in done] == [
         ("a", "success"),
-        ("b", "failed"),
+        ("b", "success"),
+        ("c", "success"),
+        ("apply", "failed"),  # names b (a real run then keeps nothing)
     ]
 
 
@@ -550,6 +552,7 @@ def test_outputs_reach_later_segments(world) -> None:
     assert [(o["step_id"], o["status"]) for o in out] == [
         ("a", "success"),
         ("b", "success"),
+        ("apply", "success"),
     ]
 
 
@@ -1010,7 +1013,7 @@ def test_a_failure_under_continue_on_error_goes_on(world) -> None:
             {"id": "b", "run": {"command": "true"}},
         ]
     )
-    assert [s["status"] for s in out] == ["failed", "success"]
+    assert [s["status"] for s in out] == ["failed", "success", "success"]
     assert _notes(out[0]["outputs"]) == [("fail", "meh", None)]
 
 
@@ -1116,3 +1119,40 @@ def test_a_file_that_is_here_is_staged_as_always(world) -> None:
     )
     assert _notes(out[0]["outputs"]) == []
     assert _data(ctx, recs[0])["note"] == "ran"
+
+
+def test_nothing_is_written_until_apply_and_later_steps_see_it(world) -> None:
+    go, recs, ctx = world
+    with pytest.raises(StepExecutionError) as raised:
+        go(
+            [
+                {"id": "a", "run": 'civex records set "$CIVEX_RECORD_ID" note=first'},
+                # another job (a condition ends the job): sees the pending value
+                {
+                    "id": "b",
+                    "if": "a.records_set == 1",
+                    "run": {
+                        "command": 'civex records get "$CIVEX_RECORD_ID"'
+                        ' --field note > "$CIVEX_OUT/seen"'
+                    },
+                },
+                {"id": "c", "if": "a.records_set == 1", "run": "exit 3"},
+                {"id": "save", "plugin": "civex.apply@1"},
+            ]
+        )
+    out = raised.value.step_executions
+    assert out[1]["outputs"]["seen"].strip() == "first"
+    assert out[2]["status"] != "success"
+    assert _data(ctx, recs[0]).get("note") is None  # failed before Apply
+
+
+def test_an_apply_step_writes_what_is_pending(world) -> None:
+    go, recs, ctx = world
+    out, _ = go(
+        [
+            {"id": "a", "run": 'civex records set "$CIVEX_RECORD_ID" note=kept'},
+            {"id": "save", "plugin": "civex.apply@1"},
+        ]
+    )
+    assert out[-1]["outputs"]["records_set"] == 1
+    assert _data(ctx, recs[0])["note"] == "kept"

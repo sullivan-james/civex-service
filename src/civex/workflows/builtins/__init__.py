@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from civex.domain.exceptions import StepExecutionError
-from civex.workflows.builtins import files, save_records, set_fields, table
+from civex.workflows.builtins import apply, files, save_records, set_fields, table
 from civex.workflows.builtins import value_from_filename
 from civex.workflows.builtins.base import BuiltinStep
 from civex.workflows.io_convert import convert_inputs, convert_outputs
@@ -22,6 +22,7 @@ from civex.workflows.run_folder import new_run_dir
 from civex.workflows.workflow_context import WorkflowContext
 
 _STEPS: tuple[type[BuiltinStep], ...] = (
+    apply.Step,
     files.Step,
     save_records.Step,
     set_fields.Step,

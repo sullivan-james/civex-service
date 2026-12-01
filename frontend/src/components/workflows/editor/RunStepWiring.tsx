@@ -5,7 +5,8 @@ import { useSources } from './SourceChooser'
 
 /** What a commands step gives. Results are found, not declared by hand: a run
  * lists what was written to `$CIVEX_OUT` and keeps it as an output; here they
- * can be renamed or removed. Ways to write each kind are behind Examples. */
+ * can be renamed or removed. The line for each kind of result is behind
+ * "Lines for giving a result", for steps whose code is shell commands. */
 export function RunStepWiring({
   step,
   fileFields,
@@ -66,37 +67,48 @@ export function RunStepWiring({
           </div>
         ))
       )}
-      <Disclosure summary="Examples">
-        <div className="p-3">
-          <AddGive
-            fileFields={fileFields}
-            insertRef={insertRef}
-            onName={(name) =>
-              run.outputs.includes(name)
-                ? undefined
-                : set([...run.outputs, name])
-            }
-          />
-        </div>
-      </Disclosure>
+      {isShell(run) && (
+        <Disclosure summary="Lines for giving a result">
+          <div className="p-3">
+            <AddGive
+              fileFields={fileFields}
+              insertRef={insertRef}
+              onName={(name) =>
+                run.outputs.includes(name)
+                  ? undefined
+                  : set([...run.outputs, name])
+              }
+            />
+          </div>
+        </Disclosure>
+      )}
     </section>
   )
 }
 
-type Kind = 'file' | 'table' | 'value' | 'files' | 'update'
+type Kind = 'file' | 'table' | 'value' | 'files' | 'update' | 'create'
+
+/** Shell commands, or a shell script file: the lines below are shell. */
+export const isShell = (run: { file?: string }) =>
+  !run.file || /\.(sh|bash)$/.test(run.file)
 
 /** The line a commands step uses to give each kind of thing, to put in the
- * commands: each is its own name in `$CIVEX_OUT`. */
+ * commands. Changes to records are written as changes.json lines by the
+ * `civex` helpers (applied by the Apply step); results are each their own
+ * name in `$CIVEX_OUT`. `name` is the field, the kind (create) or the
+ * result's name. */
 export const giveLine = (kind: Kind, name: string) =>
   kind === 'update'
-    ? `printf '{"%s": {"${name}": "<value>"}}' "$CIVEX_RECORD_ID" > "$CIVEX_OUT/set.json"`
+    ? `civex records set "$CIVEX_RECORD_ID" ${name}=<value>`
     : kind === 'file'
       ? `civex file put "$CIVEX_RECORD_ID" ${name} <path>`
-      : kind === 'table'
-        ? `<command> > "$CIVEX_OUT/${name}.csv"`
-        : kind === 'files'
-          ? `mkdir -p "$CIVEX_OUT/${name}" && cp <files> "$CIVEX_OUT/${name}/"`
-          : `echo <value> > "$CIVEX_OUT/${name}"`
+      : kind === 'create'
+        ? `civex records create ${name} <field>=<value>`
+        : kind === 'table'
+          ? `<command> > "$CIVEX_OUT/${name}.csv"`
+          : kind === 'files'
+            ? `mkdir -p "$CIVEX_OUT/${name}" && cp <files> "$CIVEX_OUT/${name}/"`
+            : `echo <value> > "$CIVEX_OUT/${name}"`
 
 /** One kind of thing to give, with the exact line for it and a button to put
  * the line in the commands. */
@@ -127,7 +139,8 @@ function AddGive({
           <option value="">Give something…</option>
           <option value="file">A file on the record</option>
           <option value="table">A table, then Save as records</option>
-          <option value="update">Update fields directly</option>
+          <option value="update">Change a field of the record</option>
+          <option value="create">A new record</option>
           <option value="value">A value</option>
           <option value="files">Files</option>
         </Select>
@@ -151,7 +164,13 @@ function AddGive({
               size="sm"
               aria-label="Name"
               className="w-32 font-mono"
-              placeholder="name"
+              placeholder={
+                kind === 'update'
+                  ? 'field'
+                  : kind === 'create'
+                    ? 'kind'
+                    : 'name'
+              }
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -167,7 +186,8 @@ function AddGive({
             size="sm"
             onClick={() => {
               insertRef.current?.(giveLine(kind as Kind, name))
-              if (kind !== 'file' && kind !== 'update') onName(name)
+              if (kind !== 'file' && kind !== 'update' && kind !== 'create')
+                onName(name)
               setKind('')
               setName('')
             }}
