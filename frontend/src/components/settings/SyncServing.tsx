@@ -5,6 +5,7 @@ import type {
   SyncInvite,
   SyncLogin,
 } from '../../api/remote'
+import { useHasFeature } from '../../hooks/useFeatures'
 import { useAuthority, useAuthorityActions } from '../../hooks/useRemote'
 import { errorMessage } from '../../lib/errors'
 import {
@@ -55,6 +56,9 @@ const INVITES: DataTableColumn<SyncInvite>[] = [
  * authority` and `civex sync device`, through the same calls. */
 export function SyncServing() {
   const { data } = useAuthority()
+  // On a host where people approve their own devices on its sign-in page,
+  // there is nothing for anyone to approve here.
+  const hostedSignin = useHasFeature()('hosted_signin')
   const {
     setServing,
     invite,
@@ -82,7 +86,7 @@ export function SyncServing() {
     allowPublish.error ??
     approveLogin.error ??
     denyLogin.error
-  const logins = data.logins ?? []
+  const logins = hostedSignin ? [] : (data.logins ?? [])
   const devices: DataTableColumn<SyncDevice>[] = [
     ...DEVICES,
     {
@@ -105,7 +109,11 @@ export function SyncServing() {
   return (
     <Card
       title="Other devices following this project"
-      info="A device joins with an invite that works once, or asks to join and shows a code for you to approve here; from then on it signs in with a key that never leaves it."
+      info={
+        hostedSignin
+          ? 'A device joins with an invite that works once, or by its person signing in; from then on it signs in with a key that never leaves it.'
+          : 'A device joins with an invite that works once, or asks to join and shows a code for you to approve here; from then on it signs in with a key that never leaves it.'
+      }
       action={
         <Button
           size="sm"

@@ -14,8 +14,26 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   delete goes to Recently Deleted, so a plain confirmation is always enough; a
   host or client that read `confirm` should just ask for one.
 
+### Added
+
+- `civex clone` and `civex sync connect` without an invite open your browser at
+  the server's sign-in page to approve this computer, and print the link and
+  code as well, for another device such as a phone. `--no-browser` only prints;
+  nothing opens when the output isn't a terminal, under CI, or over SSH with no
+  display.
+- `civex sync now` signs in again when the server says this computer acts for
+  nobody there yet (a refusal coded `sign_in_required`), then syncs once more.
+  A refusal because you may not write is shown as it is.
+- A host can switch on the feature `hosted_signin` when people approve their
+  own devices on its sign-in page: the app then shows no list of devices asking
+  to join.
+- The devices listed under `/remote/authority` carry their `device_id`, so a
+  host can match them by id rather than by name.
+
 ### Changed
 
+- The sign-in and "not found" messages no longer tell you to ask an admin:
+  they point to the server's sign-in page, or say to check the address.
 - Deleting records, a collection or a kind no longer asks you to type its name,
   however much it takes with it: it all goes to Recently Deleted. The dialog
   still says what goes with it and now says it can be restored from Recently
@@ -23,6 +41,8 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- `civex sync connect` shows (and opens) only a sign-in page on the server's own
+  address, as the app already did.
 - On a host that keeps workflows in its library, a device may publish to it
   whenever the person it acts for may edit workflows. It no longer also needs
   `civex sync device allow-publish`, which is for a server with no people of

@@ -69,6 +69,8 @@ export interface RemoteStatus {
 
 export interface SyncDevice {
   name: string
+  /** The id it signs in as: stable where the name may be reused. */
+  device_id: string
   /** Its key's short code. */
   fingerprint: string
   created_at: string

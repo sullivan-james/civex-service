@@ -129,6 +129,10 @@ def test_the_app_serves_and_invites_as_the_cli_does(
     joined = client.get("/api/remote/authority").json()
     assert joined["invites"] == [] and joined["devices"][0]["name"] == "laptop"
     assert joined["devices"][0]["fingerprint"]
+    import uuid
+
+    # The id it signs in as, for a host to match by (a name may be reused).
+    assert uuid.UUID(joined["devices"][0]["device_id"])
     revoked = client.post("/api/remote/authority/devices/laptop/revoke").json()
     assert revoked["devices"][0]["revoked"] is True
     assert client.post("/api/remote/authority/devices/laptop/revoke").status_code == 404
@@ -338,7 +342,7 @@ def test_a_private_project_is_not_called_a_non_civex_server():
 
     text = str(status_error(Reply(404, {}, b"")))
     assert "not a civex sync server" not in text
-    assert "private" in text and "invite" in text
+    assert "private" in text and "sign in" in text
 
     from civex.services.sync_transport import HttpSyncTransport
 
@@ -358,7 +362,7 @@ def test_a_private_project_is_not_called_a_non_civex_server():
             try:
                 t.request_login()
             except SyncError as e:
-                assert "private" in str(e) and "invite" in str(e)
+                assert "private" in str(e) and "sign in" in str(e)
             else:
                 raise AssertionError("no refusal")
         finally:

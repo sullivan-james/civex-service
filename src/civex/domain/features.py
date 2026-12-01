@@ -34,6 +34,7 @@ RELEASES = "releases"
 WORKFLOW_RUNS = "workflow_runs"
 HOSTED_RUNS = "hosted_runs"
 HOST_RIGHTS = "host_rights"
+HOSTED_SIGNIN = "hosted_signin"
 SETTINGS = "settings"
 SETTINGS_APPEARANCE = "settings_appearance"
 SETTINGS_RETENTION = "settings_retention"
@@ -68,6 +69,9 @@ FEATURES: dict[str, str] = {
     WORKFLOW_RUNS: "reading the runs of workflows: when, how long, what they touched, their logs",
     HOST_RIGHTS: "a host says its workflows run within the repository owner's rights",
     HOSTED_RUNS: "starting workflow runs and listing them through the host, which runs them",
+    HOSTED_SIGNIN: "a person approves their own device on the host's sign-in page "
+    "(the device-login `verify_url`); the app shows no list of devices asking to "
+    "join",
     RELEASES: "releases: permanent, citable versions of the data, published on a host",
     SETTINGS: "the Settings area",
     SETTINGS_APPEARANCE: "appearance settings",

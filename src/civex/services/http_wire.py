@@ -230,9 +230,8 @@ def status_error(reply: Reply, not_found: str | None = None) -> SyncError:
     if status == 404:
         return err(
             not_found
-            or "Nothing was found at that address. The project may not exist, or "
-            "it is private: sign in to the host or use an invite from its admin "
-            "(or sync is not switched on there)",
+            or "Nothing was found at that address. Check it, or sign in to the "
+            "server if the project is private (or sync is not switched on there)",
             False,
         )
     if status == 413:
