@@ -8,6 +8,7 @@ import {
   Disclosure,
   Field,
   FormGrid,
+  IconButton,
   Input,
   Textarea,
 } from '../../ui'
@@ -40,7 +41,7 @@ import { StartCard } from './StartCard'
 import { NetworkField } from '../editor/NetworkField'
 import { flowOf } from '../../../utils/workflowFlow'
 import type { FlowFocus } from './StepFlow'
-import { Menu } from '../../ui/Menu'
+import { StepChooser, type StepKind } from './StepChooser'
 import type { Problems } from '../../../utils/workflowChecks'
 
 interface Props {
@@ -66,8 +67,9 @@ interface Props {
   /** The editor's own path, which the pages hang from. */
   base?: string
   onScripts?: (scripts: Record<string, string>) => void
-  /** Called with the new step's id after Add a step: the editor opens it. */
-  onAdded?: (id: string) => void
+  /** Called with the new step's id and place (from 0) once it is added: the
+   * editor opens it. */
+  onAdded?: (id: string, at: number) => void
   /** The step to mark on the pipeline for a moment (the one just added). */
   highlight?: string | null
   /** Called after the step on show is removed. */
@@ -205,6 +207,8 @@ export function WorkflowBuilder({
   const schema = schemas.find((s) => s.name === draft.schema)
   const kind = schema ? displayLabel(schema.name, schema.label) : 'record'
   const [focus, setFocus] = useState<FlowFocus | null>(null)
+  // Where the step chooser is open (one at a time), if anywhere.
+  const [chooserAt, setChooserAt] = useState<number | null>(null)
   const writes =
     draft.steps.some((s) => s.run !== undefined) ||
     draft.steps.some((s) =>
@@ -290,40 +294,49 @@ export function WorkflowBuilder({
     setSteps(steps)
   }
 
-  function addRunStep() {
-    const id = newStepId(
-      'run',
-      draft.steps.map((s) => s.id),
-    )
-    // Its code file runs in its language's environment: nobody has to choose
-    // one to get started.
-    onChange({
-      ...draft,
-      steps: [
-        ...draft.steps,
-        {
-          id,
-          plugin: '',
-          config: {},
-          inputs: {},
-          condition: '',
-          run: { command: '', image: '', setup: [], files: [], outputs: [] },
-        },
-      ],
-    })
-    onAdded?.(id)
-  }
-
-  function addStep() {
-    const id = newStepId(
-      'step',
-      draft.steps.map((s) => s.id),
-    )
-    setSteps([
-      ...draft.steps,
-      { id, plugin: '', config: {}, inputs: {}, condition: '' },
-    ])
-    onAdded?.(id)
+  /** Make a step already of its kind at `at` and open it. Only the new
+   * step is wired; every other step stays exactly as it was. */
+  function insertStep(at: number, pick: StepKind) {
+    const taken = draft.steps.map((s) => s.id)
+    let step: DraftStep
+    if (pick.kind === 'code') {
+      // Its code file runs in its language's environment: nobody has to
+      // choose one to get started.
+      step = {
+        id: newStepId('run', taken),
+        plugin: '',
+        config: {},
+        inputs: {},
+        condition: '',
+        run: { command: '', image: '', setup: [], files: [], outputs: [] },
+      }
+    } else if (pick.kind === 'folder') {
+      const f = folders.find((x) => x.path === pick.path)
+      step = {
+        id: newStepId(f?.name || pick.path, taken),
+        plugin: '',
+        config: {},
+        inputs: {},
+        condition: '',
+        uses: `./${pick.path}`,
+        with: {},
+      }
+    } else {
+      const plugin = plugins.find((p) => p.id === pick.id)
+      step = {
+        id: newStepId(plugin?.name ?? 'step', taken),
+        plugin: pick.id,
+        config: {},
+        inputs: {},
+        condition: '',
+      }
+    }
+    const steps = [...draft.steps]
+    steps.splice(at, 0, step)
+    steps[at] = autoWire(step, at, steps, draft.inputs, plugins)
+    setChooserAt(null)
+    setSteps(steps)
+    onAdded?.(step.id, at)
   }
 
   const general = errors.get('') ?? []
@@ -364,20 +377,32 @@ export function WorkflowBuilder({
     const pl = plugins.find((p) => p.id === st.plugin)
     return !st.plugin || missingSettings(st, pl).length > 0
   }
-  const addMenu = (
-    <Menu
-      align="left"
-      items={[
-        { label: 'Run commands', onClick: addRunStep },
-        { label: 'Another step', onClick: addStep },
-      ]}
-      trigger={({ toggle }) => (
-        <Button onClick={toggle}>
+  /** Where a step can be added (`at`, from 0): a "+" that opens the
+   * chooser in place. The last place is the "Add a step" button. */
+  const addAt = (at: number) =>
+    chooserAt === at ? (
+      <StepChooser
+        plugins={plugins}
+        folders={folders}
+        onPick={(pick) => insertStep(at, pick)}
+        onCancel={() => setChooserAt(null)}
+      />
+    ) : at === draft.steps.length ? (
+      <div>
+        <Button onClick={() => setChooserAt(at)}>
           <Plus size={14} aria-hidden /> Add a step
         </Button>
-      )}
-    />
-  )
+      </div>
+    ) : (
+      <div className="flex justify-center">
+        <IconButton
+          icon={Plus}
+          size="sm"
+          aria-label={`Insert a step before step ${at + 1}`}
+          onClick={() => setChooserAt(at)}
+        />
+      </div>
+    )
   const generalErrors = general.length > 0 && (
     <ul className="list-disc rounded-md border border-danger-subtle-border bg-danger-subtle p-3 pl-7 text-xs text-danger">
       {general.map((e, i) => (
@@ -531,7 +556,7 @@ export function WorkflowBuilder({
         focus={focus}
         onFocus={setFocus}
         base={base}
-        add={readOnly ? null : addMenu}
+        addAt={readOnly ? undefined : addAt}
         content={content ?? ''}
         scripts={scripts ?? {}}
         schemas={schemas}
@@ -611,7 +636,7 @@ export function WorkflowBuilder({
             </div>
           ))}
           <Arrow />
-          <div>{addMenu}</div>
+          {addAt(draft.steps.length)}
         </section>
         {moreOptions}
         {generalErrors}

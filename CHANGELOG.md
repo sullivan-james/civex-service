@@ -8,6 +8,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Choose a step's kind as you add it, anywhere.** "Add a step", and a "+"
+  before each step, open a searchable list in place: Code file, Apply
+  changes, your step folders and the built-ins, each with a line on what it
+  does. Picking makes the step already of that kind and opens it; Cancel
+  makes nothing. A new step is wired on its own; the steps around it are
+  left as they were. A step with no kind (only from a hand-written file) is
+  shown as broken until it is given one.
+
 - **One progress bar per action.** Deleting, restoring, moving and changing
   many records shows one bar that fills once, start to end, through all the
   action's stages, with a mark where each stage ends; the label says which

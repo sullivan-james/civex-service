@@ -50,13 +50,11 @@ import type { Problems } from '../../../utils/workflowChecks'
 import { environmentOf } from '../../../utils/workflowEnvironments'
 import { StepNumber } from './PipelineView'
 
-/** The groups of built-in steps, in the order they are offered. */
-const CATEGORY_LABELS: Record<string, string> = {
-  'bring-in': 'Bring in',
-  'work-out': 'Work out',
-  save: 'Save',
-}
-const GROUP_ORDER = [...Object.values(CATEGORY_LABELS), 'Other', 'Your plugins']
+import { CATEGORY_LABELS, GROUP_ORDER } from './StepChooser'
+
+/** What a step loaded without a kind says (nothing in the builder makes one). */
+export const KINDLESS =
+  "This step doesn't say what it does: choose it here or remove the step."
 
 /** The actions to choose from, grouped by what they do, each by its name. */
 export function ActionSelect({
@@ -86,7 +84,8 @@ export function ActionSelect({
       value={value}
       onChange={(e) => onChange(e.target.value)}
     >
-      <option value="">— choose what this step does —</option>
+      {/* Only a step loaded without a kind has none; nothing makes one. */}
+      {!value && <option value="">—</option>}
       {value &&
         !plugins.some((p) => p.id === value) &&
         !folders.some((f) => `uses:./${f.path}` === value) && (
@@ -389,7 +388,7 @@ export function StepCard(props: Props) {
             ? 'Run commands'
             : step.uses !== undefined
               ? (usedFolder?.name ?? step.uses)
-              : (plugin?.name ?? (step.plugin || 'New step'))}
+              : (plugin?.name ?? (step.plugin || 'Step without a kind'))}
           {step.run?.image && (
             <Badge variant="default">
               {environmentOf(step.run.image)?.label ?? step.run.image}
@@ -502,9 +501,7 @@ export function StepCard(props: Props) {
                 label="What it does"
                 info={plugin?.description || undefined}
                 error={
-                  showMissing && !step.plugin && step.uses === undefined
-                    ? 'Choose what this step does.'
-                    : undefined
+                  !step.plugin && step.uses === undefined ? KINDLESS : undefined
                 }
               >
                 <ActionSelect

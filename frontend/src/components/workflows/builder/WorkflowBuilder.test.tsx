@@ -212,10 +212,14 @@ beforeAll(() => {
   })) as unknown as typeof window.matchMedia
 })
 
-/** The Add a step menu, then one of its items. */
+/** Add a step, then pick one kind in the chooser (by its name). */
 async function add(user: ReturnType<typeof userEvent.setup>, item: string) {
-  await user.click(screen.getByRole('button', { name: /Add a step/ }))
-  await user.click(screen.getByRole('menuitem', { name: item }))
+  await user.click(screen.getByRole('button', { name: /^Add a step/ }))
+  await user.click(
+    await screen.findByRole('button', {
+      name: new RegExp(`^${item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+    }),
+  )
 }
 
 describe('WorkflowBuilder', () => {
@@ -223,14 +227,8 @@ describe('WorkflowBuilder', () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Tables', schema: 'recording' })
 
-    await add(user, 'Another step')
-    await user.selectOptions(
-      screen.getByLabelText('What it does'),
-      'civex.load_file',
-    )
-    await add(user, 'Another step')
-    const second = screen.getAllByLabelText('What it does')[1]
-    await user.selectOptions(second, 'civex.parse_table')
+    await add(user, 'Read a file')
+    await add(user, 'Read a table from a file')
 
     expect(latest.steps.map((s) => s.id)).toEqual([
       'read_a_file',
@@ -416,12 +414,7 @@ describe('WorkflowBuilder', () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'W', schema: 'recording' }, 'w')
 
-    await add(user, 'Another step')
-    await screen.findByRole('option', { name: 'Contour statistics' })
-    await user.selectOptions(
-      screen.getByLabelText('What it does'),
-      'uses:./contour',
-    )
+    await add(user, 'Contour statistics')
     expect(latest.steps[0].uses).toBe('./contour')
     expect(screen.getByLabelText('Threshold')).toHaveValue(0.5)
     expect(screen.getByLabelText('Mode')).toHaveValue('fast')
@@ -438,7 +431,7 @@ describe('the editor: Starts when, Runs for, steps', () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
 
-    await add(user, 'Run commands')
+    await add(user, 'Code file')
     expect(screen.getByLabelText('Commands')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Change' }))
     await user.selectOptions(screen.getByLabelText('Environment'), 'python')
@@ -461,7 +454,7 @@ describe('the editor: Starts when, Runs for, steps', () => {
   it('takes an image of your own', async () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
-    await add(user, 'Run commands')
+    await add(user, 'Code file')
     await user.click(screen.getByRole('button', { name: 'Change' }))
     await user.selectOptions(screen.getByLabelText('Environment'), 'own')
     await user.type(screen.getByLabelText('Image'), 'ghcr.io/me/tool:1')
@@ -495,7 +488,7 @@ describe('the editor: Starts when, Runs for, steps', () => {
       name: 'Stats',
       schema: 'recording',
     })
-    await add(user, 'Run commands')
+    await add(user, 'Code file')
     first.unmount()
     renderIt(latest, undefined, { view: { step: 0 }, test: { canRun: true } })
     const build = screen.getByRole('region', { name: 'Build' })

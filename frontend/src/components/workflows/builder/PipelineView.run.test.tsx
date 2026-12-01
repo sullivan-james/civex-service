@@ -77,7 +77,6 @@ function show(
               focus={null}
               onFocus={() => {}}
               base="/w"
-              add={null}
               content={content}
               scripts={{}}
               schemas={[]}

@@ -50,15 +50,13 @@ async function pick(title: string) {
   const user = userEvent.setup()
   openNew()
   await user.click(await screen.findByText(title))
-  await screen.findByRole('button', { name: /Add a step/ })
+  await screen.findByRole('button', { name: /^Add a step/ })
   return user
 }
 
 async function addStep(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: /Add a step/ }))
-  await user.click(
-    await screen.findByRole('menuitem', { name: 'Run commands' }),
-  )
+  await user.click(screen.getByRole('button', { name: /^Add a step/ }))
+  await user.click(await screen.findByRole('button', { name: /^Code file/ }))
 }
 
 describe('a new workflow stays in the builder', () => {
@@ -90,7 +88,7 @@ describe('a new workflow stays in the builder', () => {
     await user.click(screen.getByRole('link', { name: 'Close' }))
     expect(picker()).toBeNull()
     expect(
-      screen.getByRole('button', { name: /Add a step/ }),
+      screen.getByRole('button', { name: /^Add a step/ }),
     ).toBeInTheDocument()
   })
 })

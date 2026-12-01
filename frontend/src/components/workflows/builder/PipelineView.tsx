@@ -209,7 +209,7 @@ export function PipelineView({
   focus,
   onFocus,
   base,
-  add,
+  addAt,
   content,
   scripts,
   schemas,
@@ -253,7 +253,9 @@ export function PipelineView({
   onFocus: (f: FlowFocus | null) => void
   /** The editor's own path; each card links to `<base>/start` or `<base>/steps/<n>`. */
   base: string
-  add: ReactNode
+  /** What goes at place `at` (from 0) to add a step there: before each step
+   * and after the last. None when not given. */
+  addAt?: (at: number) => ReactNode
 }) {
   const [shown, setShown] = useState<string | null>(null)
   // A step can't move past one whose result it uses, or that uses its result.
@@ -358,7 +360,10 @@ export function PipelineView({
           ? (step.run.file ?? stepName(step.id))
           : step.uses
             ? step.uses.replace(/^\.\//, '')
-            : (plugin?.name ?? (step.plugin || 'New step'))
+            : (plugin?.name ?? (step.plugin || 'Step without a kind'))
+        // Loaded without a plugin, code or folder: nothing in the builder
+        // makes one, so it is shown as broken until it is given a kind.
+        const kindless = !step.run && step.uses === undefined && !step.plugin
         const savesOf = (st: DraftStep) => {
           if (!st.plugin.startsWith('civex.save_records')) return undefined
           const t = schemas.find((x) => x.name === st.config.schema)
@@ -391,6 +396,7 @@ export function PipelineView({
             ) : (
               <Arrow />
             )}
+            {addAt?.(i)}
             <Loop
               label={(() => {
                 const l = loopOf(step)
@@ -402,7 +408,7 @@ export function PipelineView({
             >
               <div
                 ref={selected === i ? openRef : undefined}
-                className={`rounded-md border-l-4 transition-shadow ${highlight === step.id || selected === i ? 'ring-2 ring-accent' : ''}`}
+                className={`rounded-md border-l-4 transition-shadow ${highlight === step.id || selected === i ? 'ring-2 ring-accent' : kindless ? 'ring-1 ring-danger' : ''}`}
                 style={{ borderLeftColor: stepColor(i + 1).edge }}
               >
                 <Card
@@ -486,6 +492,19 @@ export function PipelineView({
                   }
                 >
                   <div className="space-y-2" data-step={step.id}>
+                    {kindless && (
+                      <p className="text-xs text-danger">
+                        It doesn’t say what it does.{' '}
+                        {!readOnly && (
+                          <Link
+                            to={`${base}/steps/${i + 1}`}
+                            className="underline"
+                          >
+                            Choose it or remove the step
+                          </Link>
+                        )}
+                      </p>
+                    )}
                     {!readOnly && sample.toFix[step.id] && (
                       <p className="whitespace-pre-wrap text-xs text-danger">
                         {sample.toFix[step.id]}{' '}
@@ -537,10 +556,10 @@ export function PipelineView({
           </div>
         )
       })}
-      {add && (
+      {addAt && (
         <>
           <Arrow />
-          <div>{add}</div>
+          {addAt(draft.steps.length)}
         </>
       )}
     </div>

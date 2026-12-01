@@ -657,10 +657,11 @@ export default function WorkflowEditorPage({
                     view={view}
                     base={base}
                     highlight={added}
-                    onAdded={(id) => {
+                    onAdded={(id, at) => {
                       setAdded(id)
-                      const n = (draft?.steps.length ?? 0) + 1
-                      navigate(`${base}/steps/${n}`, { state: { focus: true } })
+                      navigate(`${base}/steps/${at + 1}`, {
+                        state: { focus: true },
+                      })
                     }}
                     onScripts={setScripts}
                     onLeave={() => navigate(base)}
