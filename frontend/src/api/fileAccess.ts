@@ -234,6 +234,15 @@ export interface FileProgress {
   bytes_total?: number
   rate?: number
   eta?: number | null
+  /** The whole action, 0 to 1, when it declared its stages (else null): it
+   * only ever rises. */
+  overall?: number | null
+  stages?: {
+    label: string
+    start: number
+    end: number
+    state: 'done' | 'current' | 'next'
+  }[]
 }
 
 const PROGRESS_HEADER = 'X-Civex-Progress'

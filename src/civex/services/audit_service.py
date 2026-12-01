@@ -55,7 +55,7 @@ from civex.repositories.protocols import AuditRepository, ObjectStore
 from civex.services.dataset_service import DatasetService
 from civex.services.progress import Progress
 from civex.services.restore_plans import restore_plans
-from civex.services.record_service import MAX_REPORTED, RecordService
+from civex.services.record_service import MAX_REPORTED, RESTORE_STAGES, RecordService
 from civex.services.schema_service import SchemaResolver, SchemaService
 
 DELETED_AGAIN = "Deleted again by another change."
@@ -666,6 +666,12 @@ class AuditService:
         `key` of a plan made for the same filter (`plan_restore_all`), what that
         plan found is used as it is, unless history has moved since: then it is
         found again."""
+        if progress:
+            progress.plan(
+                ("Finding what was deleted", 1),
+                ("Restoring collections, schemas and fields", 1),
+                *RESTORE_STAGES,
+            )
         found = None
         if plan_key:
             found = restore_plans.get(

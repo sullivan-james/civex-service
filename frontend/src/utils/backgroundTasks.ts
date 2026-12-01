@@ -23,7 +23,7 @@ export interface BackgroundTask {
   /** A bar, when how far along it is is known. Without it, no bar is drawn.
    * `label` names it for a screen reader; `count` is shown beside it
    * ("12 of 50 files"), else the percentage is. */
-  progress?: { fraction: number; label: string; count?: string }
+  progress?: TaskProgress
   /** The particulars: counts, speed, time left. */
   detail?: string
   /** Something muted beside it, such as how many more are waiting. */
@@ -31,6 +31,25 @@ export interface BackgroundTask {
   actions?: TaskAction[]
   /** Drawn with the bar, for a dialog one of the actions opens. */
   overlay?: ReactNode
+}
+
+/** How far along a task is. With `stages`, the action declared its stages and
+ * `fraction` is the whole action's (it only ever rises); `waiting` says the
+ * current stage can't count yet, so its segment shimmers. */
+export interface TaskProgress {
+  fraction: number
+  label: string
+  count?: string
+  stages?: ProgressStage[]
+  waiting?: boolean
+}
+
+/** One stage of an action, as a stretch of its bar (0 to 1). */
+export interface ProgressStage {
+  label: string
+  start: number
+  end: number
+  state: 'done' | 'current' | 'next'
 }
 
 /** A button, or -- with `to` -- a link, at the end of a task's row. */

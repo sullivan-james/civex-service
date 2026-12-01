@@ -8,6 +8,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **One progress bar per action.** Deleting, restoring, moving and changing
+  many records shows one bar that fills once, start to end, through all the
+  action's stages, with a mark where each stage ends; the label says which
+  stage it is in, a stage that can't count yet shimmers only its own stretch,
+  and the bar never goes back. It moves every few hundred records, not every
+  5,000. In a host's page the bar stays at the bottom of the window. The
+  progress answer (`GET /file-access/progress/{id}`) adds `overall` and
+  `stages` (additive; `null` and `[]` for work that declares no stages).
+
 - **Code steps propose, Apply changes writes.** A code step (`run:`, `file:`,
   `uses: ./folder`) no longer writes to the project: what it leaves in
   `changes.json` is checked when it ends and held. A new built-in, **Apply

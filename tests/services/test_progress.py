@@ -38,6 +38,8 @@ def test_work_reports_a_stage_and_how_far_it_has_got() -> None:
         "bytes_total": 0,
         "rate": 0.0,
         "eta": None,
+        "overall": None,
+        "stages": [],
     }
 
 
