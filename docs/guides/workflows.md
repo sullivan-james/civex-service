@@ -405,7 +405,7 @@ path, size and sha256 (`civex.workflows.step_cli.artifact_manifest`).
 
 `civex artifact get NAME [DEST]` copies an artifact back (default `./NAME`), from
 the same job or from an earlier job of the same run: a step after an `if:` or a
-plugin step starts a new job, and is given what the jobs before it kept. A file
+built-in step starts a new job, and is given what the jobs before it kept. A file
 that no longer matches its manifest is refused. `civex artifact list` names what
 can be had. A job that fails keeps what it uploaded.
 
