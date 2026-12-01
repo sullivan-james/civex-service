@@ -36,7 +36,7 @@ import { useWorkflowFiles } from '../WorkflowFiles'
 import { failedPlace } from '../../../utils/editorLanguages'
 import { RunThisStep, failedLine } from '../editor/RunThisStep'
 import { LiveLog, TestOutcome, TestPane } from './TestPane'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { StartCard } from './StartCard'
 import { NetworkField } from '../editor/NetworkField'
 import { flowOf } from '../../../utils/workflowFlow'
@@ -287,11 +287,33 @@ export function WorkflowBuilder({
     setSteps(wireFrom(steps, index, draft, plugins))
   }
 
+  // The open step is named by its place: it follows the step when that moves.
+  const navigate = useNavigate()
+  const openAt = typeof view === 'object' ? view.step : null
+  const reopen = (at: number) =>
+    navigate(`${base}/steps/${at + 1}`, { replace: true })
+
   function move(index: number, by: -1 | 1) {
     const steps = [...draft.steps]
     const [step] = steps.splice(index, 1)
     steps.splice(index + by, 0, step)
     setSteps(steps)
+    if (openAt === index) reopen(index + by)
+    else if (openAt === index + by) reopen(index)
+  }
+
+  function remove(index: number) {
+    setSteps(draft.steps.filter((_, j) => j !== index))
+    if (openAt === index) onLeave?.()
+    else if (openAt !== null && openAt > index) reopen(openAt - 1)
+  }
+
+  function rename(index: number, name: string) {
+    setSteps(
+      draft.steps.map((s, j) =>
+        j === index ? { ...s, name: name || undefined } : s,
+      ),
+    )
   }
 
   /** Make a step already of its kind at `at` and open it. Only the new
@@ -509,11 +531,6 @@ export function WorkflowBuilder({
           })
         }
         onChildren={(next) => set({ children: next })}
-        onMove={(by) => move(i, by)}
-        onRemove={() => {
-          setSteps(draft.steps.filter((_, j) => j !== i))
-          onLeave?.()
-        }}
       />
     )
   }
@@ -562,6 +579,8 @@ export function WorkflowBuilder({
         schemas={schemas}
         readOnly={readOnly}
         onMove={readOnly ? undefined : move}
+        onRename={readOnly ? undefined : rename}
+        onRemove={readOnly ? undefined : remove}
         highlight={highlight}
         result={result}
         selected={selected}

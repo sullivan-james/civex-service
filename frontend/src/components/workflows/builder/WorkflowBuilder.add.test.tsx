@@ -90,7 +90,7 @@ const PLUGINS = [
   ),
   info(
     'civex.apply@1',
-    'Apply changes',
+    'Save to record',
     'Writes what the code steps above asked to change.',
   ),
 ]
@@ -189,7 +189,7 @@ describe('the step chooser', () => {
         .getAllByRole('button', { name: /^(?!Cancel)/ })
         .map((b) => b.textContent),
     ).toEqual([
-      'Apply changesWrites what the code steps above asked to change.',
+      'Save to recordWrites what the code steps above asked to change.',
     ])
     await user.clear(screen.getByLabelText('Search steps'))
     await user.type(screen.getByLabelText('Search steps'), 'nothing like it')

@@ -13,6 +13,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 - `POST /records/delete-preview` no longer returns `confirm`. Every record
   delete goes to Recently Deleted, so a plain confirmation is always enough; a
   host or client that read `confirm` should just ask for one.
+- A step may carry an optional `name:` (what it is called on screen). A civex
+  before this version refuses `name:` on a `run:`, `file:` or `uses:` step, so
+  a host that runs such workflows needs this version.
 
 ### Added
 
@@ -55,7 +58,6 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   on this computer. Download it to test?"), and a Download button fetches them
   and tests again. The trial answer carries them as `files_not_here`. A host
   is unchanged.
-
 - The record a workflow test runs on is chosen from the records explorer, with
   the same search, filters, saved filters, columns and sort as a collection,
   across every collection. A row click (or its "Test on this" button) picks
@@ -66,6 +68,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 - The records inside a record show the same tools as a collection: filters,
   saved filters, columns and export are there at once, with no Filter button
   to open them first.
+- The built-in "Apply changes" step is now called "Save to record" everywhere
+  (step list, Add menu, run logs, help, test panel). Its card shows one line
+  saying whose work it saves, with counts after a test: "Saves what step 1
+  (ctr) made: 54 fields, 1 file". Its YAML is unchanged (`civex.apply@1`).
+- An open step has one header: its number and name show once, and Rename,
+  Move up, Move down and Remove step are in its ⋮ menu.
 
 ### Fixed
 
@@ -75,6 +83,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   whenever the person it acts for may edit workflows. It no longer also needs
   `civex sync device allow-publish`, which is for a server with no people of
   its own.
+- A step can be renamed: click its name (or Rename in the ⋮ menu), Enter or
+  leaving the box saves, Escape cancels. The name is kept as `name:` in the
+  YAML; the step's `id`, which other steps use, does not change.
 
 ## v2.4.1 — large releases list their files again, tests say where they wait (2026-12-01)
 

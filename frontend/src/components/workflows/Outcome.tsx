@@ -291,7 +291,9 @@ export function Outcome({
         </p>
       ))}
       {result.unapplied && result.changes.length > 0 && (
-        <p className="text-xs text-fg-muted">Not written until Apply.</p>
+        <p className="text-xs text-fg-muted">
+          Not written until Save to record.
+        </p>
       )}
       {result.changes.map((c) => (
         <ChangeCard key={c.record_id} change={c} />

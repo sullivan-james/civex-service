@@ -2,17 +2,13 @@ import { useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import type { StepInfo, IOSpec } from '../../../api/steps'
 import {
-  Badge,
-  Card,
   CheckRow,
   Disclosure,
   Field,
-  IconButton,
   Input,
   SegmentedControl,
   Select,
 } from '../../ui'
-import { ArrowDown, ArrowUp, Trash2 } from '../../ui/icons'
 import {
   brokenInputs,
   inputLabel,
@@ -49,8 +45,6 @@ import { useSample } from '../Sample'
 import { gaveOf } from '../../../utils/stepGave'
 import type { IoKind, StarterIo } from '../../../utils/starterCode'
 import type { Problems } from '../../../utils/workflowChecks'
-import { environmentOf } from '../../../utils/workflowEnvironments'
-import { StepNumber } from './PipelineView'
 
 import { CATEGORY_LABELS, GROUP_ORDER } from './StepChooser'
 
@@ -140,8 +134,6 @@ interface Props {
   /** Make a step's environment the workflow's, for every step. */
   onUseForAll?: (image: string) => void
   onChildren?: (next: DraftChild[]) => void
-  onMove: (by: -1 | 1) => void
-  onRemove: () => void
   /** Whether the settings left blank are shown as missing yet. */
   showMissing: boolean
   /** The step folders of the workflow (`step.yaml`), for `uses:` steps. */
@@ -270,8 +262,6 @@ export function StepCard(props: Props) {
     children,
     onChildren,
     onUseForAll,
-    onMove,
-    onRemove,
     showMissing,
     folders = [],
     runCtx,
@@ -380,80 +370,53 @@ export function StepCard(props: Props) {
     />
   )
 
+  // The card around it (`PipelineView`) carries the step's number, name and
+  // actions: this is only what is inside.
   return (
-    <Card
-      variant={errors.length ? 'danger' : 'static'}
-      title={
-        <span className="flex min-w-0 flex-wrap items-center gap-2">
-          <StepNumber n={index + 1} />
-          {step.run !== undefined
-            ? 'Run commands'
-            : step.uses !== undefined
-              ? (usedFolder?.name ?? step.uses)
-              : (plugin?.name ?? (step.plugin || 'Step without a kind'))}
-          {step.run?.image && (
-            <Badge variant="default">
-              {environmentOf(step.run.image)?.label ?? step.run.image}
-            </Badge>
-          )}
-        </span>
-      }
-      action={
-        <div className="flex items-center gap-1">
-          <IconButton
-            icon={ArrowUp}
-            aria-label="Move up"
-            disabled={index === 0}
-            onClick={() => onMove(-1)}
-          />
-          <IconButton
-            icon={ArrowDown}
-            aria-label="Move down"
-            disabled={index === steps.length - 1}
-            onClick={() => onMove(1)}
-          />
-          <IconButton
-            icon={Trash2}
-            aria-label="Remove step"
-            onClick={onRemove}
-          />
-        </div>
-      }
-    >
+    <>
       <div className="space-y-3" data-step={step.id} ref={firstControl}>
-        <ComesFrom
-          step={step}
-          index={index}
-          content={content}
-          scripts={scripts}
-          kind={runCtx?.kind}
-          children={children}
-          schemas={ctx.schemas}
-          onChildren={onChildren}
-          specs={
-            step.run !== undefined
-              ? undefined
-              : (plugin?.inputs ?? []).filter(
-                  (spec) =>
-                    // civex fills it with what is chosen at the run.
-                    spec.name !== 'provided' &&
-                    (!twoModes ||
-                      (filesMode
-                        ? spec.name === 'files'
-                        : spec.name === 'rows' ||
-                          (spec.name === 'earlier' && !!step.inputs.earlier))),
-                )
-          }
-          given={
-            step.plugin === APPLY_STEP
-              ? savesChangesFrom(steps, index)
-              : plugin?.inputs?.some((i) => i.name === 'provided') &&
-                  (step.config.source ?? 'run') === 'run'
+        {step.plugin === APPLY_STEP ? (
+          <p className="text-sm text-fg-muted">
+            {savesChangesFrom(
+              steps,
+              index,
+              (id) => sourceGroups?.find((g) => g.id === id)?.writes,
+            )}
+          </p>
+        ) : (
+          <ComesFrom
+            step={step}
+            index={index}
+            content={content}
+            scripts={scripts}
+            kind={runCtx?.kind}
+            children={children}
+            schemas={ctx.schemas}
+            onChildren={onChildren}
+            specs={
+              step.run !== undefined
+                ? undefined
+                : (plugin?.inputs ?? []).filter(
+                    (spec) =>
+                      // civex fills it with what is chosen at the run.
+                      spec.name !== 'provided' &&
+                      (!twoModes ||
+                        (filesMode
+                          ? spec.name === 'files'
+                          : spec.name === 'rows' ||
+                            (spec.name === 'earlier' &&
+                              !!step.inputs.earlier))),
+                  )
+            }
+            given={
+              plugin?.inputs?.some((i) => i.name === 'provided') &&
+              (step.config.source ?? 'run') === 'run'
                 ? 'The files chosen each time the workflow is run.'
                 : undefined
-          }
-          onChange={onChange}
-        />
+            }
+            onChange={onChange}
+          />
+        )}
         {step.run !== undefined && (
           <HowOften
             step={step}
@@ -498,16 +461,18 @@ export function StepCard(props: Props) {
           </>
         ) : (
           <>
-            {step.uses === undefined && !twoModes && (
-              <StepSays
-                step={step}
-                index={index}
-                steps={steps}
-                inputs={inputs}
-                plugins={plugins}
-                ctx={settingCtx}
-              />
-            )}
+            {step.uses === undefined &&
+              !twoModes &&
+              step.plugin !== APPLY_STEP && (
+                <StepSays
+                  step={step}
+                  index={index}
+                  steps={steps}
+                  inputs={inputs}
+                  plugins={plugins}
+                  ctx={settingCtx}
+                />
+              )}
             {!twoModes && (
               <Field
                 label="What it does"
@@ -637,6 +602,6 @@ export function StepCard(props: Props) {
           </ul>
         )}
       </div>
-    </Card>
+    </>
   )
 }

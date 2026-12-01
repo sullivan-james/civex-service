@@ -12,9 +12,9 @@ from civex.workflows.workflow_context import WorkflowContext
 
 class Step(BuiltinStep):
     id = APPLY_STEP
-    name = "Apply changes"
+    name = "Save to record"
     description = (
-        "Save what the code steps above would change. Until this step, "
+        "Save to the record what the code steps above made. Until this step, "
         "nothing they change is written."
     )
     category = "save"
@@ -27,7 +27,9 @@ class Step(BuiltinStep):
     ]
 
     class Config(BaseModel):
-        model_config = ConfigDict(json_schema_extra=says("Applies changes."))
+        model_config = ConfigDict(
+            json_schema_extra=says("Saves what the steps above made.")
+        )
 
     def invoke(
         self, inputs: dict[str, Any], config: Any, ctx: WorkflowContext

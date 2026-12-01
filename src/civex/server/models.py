@@ -2488,8 +2488,8 @@ class WorkflowTrialResponse(BaseModel):
     )
     unapplied: bool = Field(
         False,
-        description="`changes` are what the steps tried would change: no Apply "
-        "step ran after them, so a run writes them only at its Apply.",
+        description="`changes` are what the steps tried would change: no Save "
+        "to record step ran after them, so a run writes them only at that step.",
     )
     would_start: dict[str, int] = Field(
         default_factory=dict,

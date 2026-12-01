@@ -463,6 +463,8 @@ class StepDef(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     id: str
+    # What the step is called on screen; `id` stays what other steps name it by.
+    name: str | None = None
     plugin: str = RUN_STEP_PLUGIN
     # Set: the step is a program (see StepRun), not a plugin.
     run: StepRun | None = None
@@ -513,7 +515,17 @@ class StepDef(BaseModel):
             and "file" not in data
         ):
             return data
-        own = {"id", "plugin", "run", "config", "inputs", "timeout", "if", "for_each"}
+        own = {
+            "id",
+            "name",
+            "plugin",
+            "run",
+            "config",
+            "inputs",
+            "timeout",
+            "if",
+            "for_each",
+        }
         data = dict(data)
         block: dict[str, Any] = {}
         if "run" in data:
