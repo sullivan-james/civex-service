@@ -5,85 +5,83 @@ Every change is recorded, and deletes are reversible until you choose to purge.
 
 ## Put back an edit
 
-Find the change in the record's history:
+1. Open the record and go to its **History** tab.
+2. Click the change, then **Revert…**.
+3. civex shows each field as it is and as it would become. Click **Revert**.
 
-```bash
-civex history record 2d69dc46
-```
+![Revert: Status goes back from Lost to On loan](../assets/screens/undo/02-revert.png)
 
-```text
-Entry     When              Action  Changes
-077ba5fe  2026-10-09 12:09  update  Site: North Ridge → East Point
-6d774cad  2026-10-09 12:07  create  Site: (none) → North Ridge
-```
+A field that was edited again since that change is left alone unless you say
+otherwise. The revert is itself a change, so it can be reverted too.
 
-Revert it. civex shows what goes back and asks first:
+??? note "From the command line"
 
-```bash
-civex history revert 077ba5fe
-civex history revert 077ba5fe --field site        # only some fields
-civex history revert 077ba5fe --force             # even fields edited since
-```
+    ```bash
+    civex history record 2d69dc46
+    ```
 
-A field that was edited again after that entry is left alone unless you pass
-`--force`. The revert is itself a change, so it can be reverted too.
+    ```text
+    Entry     When              Action  Changes
+    077ba5fe  2026-10-09 12:09  update  Status: On loan → Lost
+    6d774cad  2026-10-09 12:07  create  Title: (none) → The Left Hand of Darkness
+    ```
 
-**In the app:** the record's **History** tab, click the entry, then
-**Revert…**. It shows each field as it is and as it would become.
+    ```bash
+    civex history revert 077ba5fe
+    civex history revert 077ba5fe --field status      # only some fields
+    civex history revert 077ba5fe --force             # even fields edited since
+    ```
 
 ## Undo a bulk edit
 
-An edit made to many records at once (**Edit…** in the explorer, or
-`civex record set`) is one line in **Activity**. Click **Undo** on that line
-and every record it changed gets its old values back, as one new event that
-can itself be undone. It says first how many records go back, which were
-edited again since (left as they are unless you tick the box to overwrite
-them), and which can't go back and why, such as a record deleted since.
+An edit made to many records at once (**Edit…** on a list of records) is one
+line in **Activity**. Click **Undo** on that line and every record it changed
+gets its old values back, as one new change that can itself be undone. It says
+first how many records go back, which were edited again since (left as they
+are unless you tick the box to overwrite them), and which can't go back and
+why, such as a record deleted since.
 
-```bash
-civex history undo-edit --last          # the most recent bulk edit
-civex history undo-edit --last --force  # even fields edited since
-```
+??? note "From the command line"
 
-## Bring back a deleted record
+    ```bash
+    civex history undo-edit --last          # the most recent bulk edit
+    civex history undo-edit --last --force  # even fields edited since
+    ```
 
-```bash
-civex trash list
-```
+## Bring back something deleted
 
-```text
-Type    Name            ID        Deleted
-record  1 in survey-2024  bfcdc007  today
-Retention: 30 day(s). Restore with `civex schema|collection|record restore <name/id>` …
-```
+1. Click **Activity** in the menu on the left.
+2. Click **Deleted**: the list shows only what is deleted now.
+3. Click **Restore** on the row, or **Restore all N…** for everything listed.
+   civex says what comes back before it does it.
 
-```bash
-civex record restore bfcdc007
-```
+![Activity, showing what is deleted, with Restore](../assets/screens/undo/03-activity-deleted.png)
 
-```text
-Restored record 'bfcdc007'.
-```
+A record comes back with everything that was deleted with it. A bulk delete is
+one row ("Deleted 71 records"): **Restore** brings all of it back, or open it
+and tick only the records you want.
 
-A record comes back with the children that were deleted with it. To be choosy:
+??? note "From the command line"
 
-```bash
-civex record restore bfcdc007 --only-this      # leave its children deleted
-civex record restore bfcdc007 --with-parents   # also bring back deleted records above it
-```
-
-**In the app:** **Activity** in the sidebar → press **Deleted** → **Restore** on
-the row. A bulk delete is one row ("Deleted 71 records"): **Restore** brings all
-of it back, or open it and tick only the records you want.
+    ```bash
+    civex trash list
+    civex record restore bfcdc007
+    civex record restore bfcdc007 --only-this      # leave its children deleted
+    civex record restore bfcdc007 --with-parents   # also bring back deleted records above it
+    ```
 
 ## Bring back a field, schema or collection
 
-```bash
-civex schema restore sample
-civex collection restore survey-2024
-civex trash list --kind field                  # find the field's id
-civex schema restore-field sample <field-id>    # values come back too
-```
+These are in **Activity → Deleted** too, restored the same way.
+
+??? note "From the command line"
+
+    ```bash
+    civex schema restore book
+    civex collection restore books
+    civex trash list --kind field                  # find the field's id
+    civex schema restore-field book <field-id>     # values come back too
+    ```
 
 Restoring a schema or collection brings back the records deleted *with* it, not
 ones you had deleted separately before.
@@ -100,14 +98,10 @@ ones you had deleted separately before.
 
 Deleted items stay restorable until they are purged. Nothing is purged by
 itself. A clean-up you run purges what was deleted more than
-`purge_after_days` ago (30 by default), and only if that is switched on in
-Settings → Retention:
+30 days ago (you can change that), and only if that is switched on in
+**Settings → Retention** (`civex retention show` on the command line).
 
-```bash
-civex retention show
-```
-
-Purging (`civex record purge <id>`, **Delete permanently**) can't be undone and
+Purging (**Delete permanently…** on a deleted thing, or `civex record purge <id>`) can't be undone and
 removes the record's history too, leaving only a note that it existed.
 
 ## See also
