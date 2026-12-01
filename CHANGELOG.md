@@ -47,6 +47,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   however much it takes with it: it all goes to Recently Deleted. The dialog
   still says what goes with it and now says it can be restored from Recently
   Deleted. Typing is still asked for deletes that cannot be undone.
+- The records inside a record show the same tools as a collection: filters,
+  saved filters, columns and export are there at once, with no Filter button
+  to open them first.
 
 ### Fixed
 
