@@ -8,6 +8,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Build and Test, side by side.** A workflow's Steps tab is split: Build
+  on the left, where a step's settings open inside its card, and a Test pane
+  on the right, headed "Test run · nothing is saved", with the record to test
+  on, **Test**, what the test would do and the open step's output and log.
+  Test results always say what would happen ("Would create 3 Calls"); the
+  strips between cards are marked "test". Below 1280 px wide the two stack.
 - **A step's inputs are slots.** Each input reads "contour: [ table from Read CSV · 139 rows ▾ ]";
   the slot opens a menu of what is available, grouped by where it comes from ("From the record",
   "From Read CSV", "Given at start"), each with its kind and a short preview. "+ Add input" picks

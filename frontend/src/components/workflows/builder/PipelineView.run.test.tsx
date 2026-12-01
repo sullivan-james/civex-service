@@ -98,9 +98,9 @@ describe('running on the sample from the pipeline', () => {
     render(show('v1', [{ name: 'files', label: 'Selection tables' }]))
     const user = userEvent.setup()
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /Run all/ })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: /^Test$/ })).toBeEnabled(),
     )
-    await user.click(screen.getByRole('button', { name: /Run all/ }))
+    await user.click(screen.getByRole('button', { name: /^Test$/ }))
     expect(
       await screen.findByText('Add the files this workflow is started with.'),
     ).toBeInTheDocument()
@@ -110,7 +110,7 @@ describe('running on the sample from the pipeline', () => {
     expect(
       screen.getByText('with 1 file · Selection tables'),
     ).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /Run all/ }))
+    await user.click(screen.getByRole('button', { name: /^Test$/ }))
     await waitFor(() => expect(tryMany).toHaveBeenCalled())
     expect(tryMany.mock.calls[0][2]).toEqual({ files: [file] })
   })
@@ -133,11 +133,11 @@ describe('running on the sample from the pipeline', () => {
     render(show('v1'))
     const user = userEvent.setup()
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /Run all/ })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: /^Test$/ })).toBeEnabled(),
     )
-    await user.click(screen.getByRole('button', { name: /Run all/ }))
+    await user.click(screen.getByRole('button', { name: /^Test$/ }))
     expect(
-      await screen.findByText('Can’t run: 1 step needs fixing'),
+      await screen.findByText('Can’t test: 1 step needs fixing'),
     ).toBeInTheDocument()
     expect(
       screen.getByText(/Step 'clean' uses a plugin that is gone/),
@@ -199,11 +199,11 @@ describe('running on the sample from the pipeline', () => {
     ).toBeInTheDocument()
     expect(screen.queryByText(/match now/)).toBeNull()
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /Run all/ })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: /^Test$/ })).toBeEnabled(),
     )
-    await user.click(screen.getByRole('button', { name: /Run all/ }))
+    await user.click(screen.getByRole('button', { name: /^Test$/ }))
     const line = await screen.findByText('table · 4 rows × 2 cols')
-    // Run all is one trial of every step, as a real run is.
+    // Test is one trial of every step, as a real run is.
     expect(tryMany).toHaveBeenCalledWith('v1', ['rec-1'], {}, 1, {}, undefined)
     expect(screen.getByText('Annotation: Y')).toBeInTheDocument()
     // One line by default; the first rows on a click.
@@ -211,7 +211,7 @@ describe('running on the sample from the pipeline', () => {
     await user.click(line)
     expect(screen.getByText('Selection')).toBeInTheDocument()
     // A card's own Run runs up to that step.
-    await user.click(screen.getByRole('button', { name: 'Run up to step 1' }))
+    await user.click(screen.getByRole('button', { name: 'Test up to step 1' }))
     expect(tryMany).toHaveBeenLastCalledWith('v1', ['rec-1'], {}, 1, {}, 'read')
     // Once the workflow has changed, what it gave is marked out of date.
     rerender(show('v2'))

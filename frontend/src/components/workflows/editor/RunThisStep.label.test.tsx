@@ -29,23 +29,20 @@ function renderIt() {
           content="name: w"
           scripts={{}}
           plugins={[]}
-          declared={[]}
-          schema="recording"
-          onDeclare={() => {}}
-          onFailedLine={() => {}}
+          onTest={() => {}}
         />
       </MemoryRouter>
     </QueryClientProvider>,
   )
 }
 
-describe('Run this step, as a notebook cell', () => {
+describe('Test this step, as a notebook cell', () => {
   it('says which earlier steps it runs first', async () => {
     groups = [group(1, 'new'), group(2, 'new')]
     renderIt()
     expect(
       await screen.findByRole('button', {
-        name: 'Run steps 1–2, then this one',
+        name: 'Test steps 1–2, then this one',
       }),
     ).toBeInTheDocument()
   })
@@ -53,7 +50,7 @@ describe('Run this step, as a notebook cell', () => {
   it('runs just this step when the earlier ones are current', async () => {
     groups = [group(1, 'ran'), group(2, 'ran')]
     renderIt()
-    await screen.findByRole('button', { name: 'Run this step' })
+    await screen.findByRole('button', { name: 'Test this step' })
     expect(screen.queryByText(/then this one/)).toBeNull()
   })
 })

@@ -243,9 +243,12 @@ function ResolvedInputs({ step }: { step: StepExecution }) {
 export function Outcome({
   result,
   plugins,
+  summary: said,
 }: {
   result: TrialResult
   plugins: StepInfo[]
+  /** What it would do, said instead of the counts. */
+  summary?: string
 }) {
   const problems = stepProblems(result.steps)
   const failure = result.error ? explainFailure(result.error) : null
@@ -281,9 +284,10 @@ export function Outcome({
         </div>
       ) : (
         <p className="text-sm text-fg">
-          {summary.length
-            ? `It would ${summary.join(' and ')}.`
-            : 'It would change nothing.'}
+          {said ??
+            (summary.length
+              ? `It would ${summary.join(' and ')}.`
+              : 'It would change nothing.')}
         </p>
       )}
       {notOnHost.length > 0 && (
