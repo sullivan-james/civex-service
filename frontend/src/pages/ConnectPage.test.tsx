@@ -127,7 +127,7 @@ describe('ConnectPage', () => {
     )
     expect(
       screen.getByRole('checkbox', {
-        name: /hub.civex.uk.evil.com, a hub I have not used before/,
+        name: /hub.civex.uk.evil.com, a server I have not used before/,
       }),
     ).toBeInTheDocument()
   })

@@ -19,8 +19,8 @@ export function addedOn(reason: string | null | undefined): string | null {
 export function notOnHub(reason?: string | null): string {
   const device = addedOn(reason)
   return device
-    ? `Not on the hub yet. It will appear when ‘${device}’ next syncs.`
-    : 'Not on the hub yet. It will appear when the device that added it next syncs.'
+    ? `Not on the server yet. It will appear when ‘${device}’ next syncs.`
+    : 'Not on the server yet. It will appear when the device that added it next syncs.'
 }
 
 /** A file past the wait: it is missing. */
@@ -34,7 +34,7 @@ export function missingOnHub(reason?: string | null): string {
 export type HostedFileState =
   'ok' | 'missing' | 'unavailable' | 'arriving' | 'kept'
 
-/** What a hosted file's state comes to: present, not on the hub yet, there
+/** What a hosted file's state comes to: present, not on the server yet, there
  * but out of reach, or on its way up. */
 export function hostedState(
   loc: Pick<FileLocation, 'state' | 'available' | 'volume'> | null | undefined,
@@ -57,7 +57,7 @@ export const HOSTED_STATE_TEXT: Record<
   unavailable: TEMPORARILY_UNAVAILABLE,
   kept: 'Kept on devices. This field keeps its files on the devices that hold them.',
   arriving:
-    'Not on the hub yet. It will appear when the device that added it next syncs.',
+    'Not on the server yet. It will appear when the device that added it next syncs.',
 }
 
 /** The sentence for a hosted file's state; null when nothing is wrong. */

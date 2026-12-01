@@ -22,7 +22,7 @@ import {
 } from '../components/ui'
 import { formatTime } from '../utils/dates'
 
-/** "Connect to a hub": a full page that joins this project to a project on
+/** "Connect to a server": a full page that joins this project to a project on
  * a host. `?url=` fills the address in (the host's "open in the app" link).
  * It uses the same connect as Settings -> Sync; this page only says what will
  * happen first and then follows it through to the end. */
@@ -86,7 +86,7 @@ export default function ConnectPage() {
   })
   if (!dials)
     return (
-      <Page title="Connect to a hub">
+      <Page title="Connect to a server">
         <ErrorState message="This server does not connect to another one." />
       </Page>
     )
@@ -95,7 +95,7 @@ export default function ConnectPage() {
   const loaded = collections.isSuccess && schemas.isSuccess
   const empty =
     (collections.data?.length ?? 0) + (schemas.data?.length ?? 0) === 0
-  const name = (target ?? parsed)?.name ?? 'the hub'
+  const name = (target ?? parsed)?.name ?? 'the server'
 
   function start() {
     if (!parsed) return
@@ -125,19 +125,19 @@ export default function ConnectPage() {
     } else {
       body = (
         <div className="max-w-xl space-y-4">
-          <Field label="Hub address">
+          <Field label="Server address">
             <Input
               value={raw}
               onChange={(e) => setRaw(e.target.value)}
-              placeholder="https://hub.example.com/owner/repo"
+              placeholder="https://data.example.org/owner/project"
               className="font-mono"
               autoFocus={!raw}
             />
           </Field>
           {raw.trim() && !parsed && (
             <p role="alert" className="text-xs text-danger">
-              Use a web address like https://hub.example.com/owner/repo, with no
-              user name or password in it.
+              Use a web address like https://data.example.org/owner/project,
+              with no user name or password in it.
             </p>
           )}
           <Disclosure summary="Have an invite code?">
@@ -153,12 +153,12 @@ export default function ConnectPage() {
           {parsed && loaded && (
             <div className="space-y-2 text-sm" data-testid="plan">
               <p>
-                Hub: <strong className="font-mono">{parsed.host}</strong>
+                Server: <strong className="font-mono">{parsed.host}</strong>
               </p>
               {joinedBefore === false && (
                 <p className="text-attention">
                   This project has not connected to {parsed.host} before. Check
-                  that this is the hub you mean.
+                  that this is the server you mean.
                 </p>
               )}
               <p className="text-fg-muted">
@@ -176,7 +176,7 @@ export default function ConnectPage() {
                   />
                   <span>
                     {joinedBefore === false
-                      ? `Send this project's data to ${parsed.host}, a hub I have not used before`
+                      ? `Send this project's data to ${parsed.host}, a server I have not used before`
                       : `Send this project's data to ${parsed.host}`}
                   </span>
                 </label>
@@ -243,8 +243,8 @@ export default function ConnectPage() {
     body = (
       <Card title="Approve in your browser">
         <p className="text-sm">
-          The hub needs to let this computer in. Check that the page shows this
-          code:
+          The server needs to let this computer in. Check that the page shows
+          this code:
         </p>
         <p className="my-3 font-mono text-2xl tracking-wider">
           {s.awaiting_approval.code}
@@ -298,7 +298,7 @@ export default function ConnectPage() {
   }
 
   return (
-    <Page title="Connect to a hub" loading={undefined}>
+    <Page title="Connect to a server" loading={undefined}>
       {body}
     </Page>
   )

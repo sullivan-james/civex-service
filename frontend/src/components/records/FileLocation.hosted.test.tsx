@@ -162,7 +162,7 @@ describe('files on a host (accounts, no drives)', () => {
     expect(document.body.textContent).not.toMatch(/vault|Plug it in|drive/i)
   })
 
-  it('says a file still arriving is not on the hub yet', async () => {
+  it('says a file still arriving is not on the server yet', async () => {
     renderIt(
       <FileLocationChip
         file={file({
@@ -173,7 +173,7 @@ describe('files on a host (accounts, no drives)', () => {
         })}
       />,
     )
-    await screen.findByText('not on the hub yet')
+    await screen.findByText('not on the server yet')
   })
 
   it('does not say files are downloaded to this computer', async () => {
@@ -186,7 +186,7 @@ describe('files on a host (accounts, no drives)', () => {
 
   it('summarises a record as hub status, with no way to change a drive', async () => {
     renderIt(<RecordStorageSummary recordId="r1" name="R" filesHref="/f" />)
-    await screen.findByText(/3 files are not on the hub yet/)
+    await screen.findByText(/3 files are not on the server yet/)
     expect(screen.getByText(/2 files are missing/)).toBeTruthy()
     expect(screen.getByText(/1 file is temporarily unavailable/)).toBeTruthy()
     expect(screen.queryByText(/drive/i)).toBeNull()

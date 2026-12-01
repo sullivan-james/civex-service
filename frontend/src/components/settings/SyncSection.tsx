@@ -71,7 +71,7 @@ function ConnectForm() {
         />
       </Field>
       <p className="text-xs text-fg-muted">
-        Connecting to a hub project?{' '}
+        Connecting to a project on a server?{' '}
         <Link to="/connect" className="text-accent hover:underline">
           Use the guided page
         </Link>

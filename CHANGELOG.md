@@ -155,6 +155,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   the kind not stored, or None when its field doesn't upload) instead of a
   set. A new `sync_meta.stores_files` column (migration `a4c7e2b9d6f3`):
   a host migrates its projects' schemas before serving this version.
+- The app and the command line say "server" where they said "hub": Connect to
+  a server, Server address, "Not on the server yet" for a file still on its way
+  from another computer, and "Releases are published on a server" (also the
+  sync refusal for a release).
 
 ### Fixed
 

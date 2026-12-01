@@ -89,7 +89,7 @@ def test_a_protocol_5_device_sending_a_release_is_refused_with_its_code(serving,
     (result,) = reply.json()["results"]
     assert result["status"] == "rejected"
     assert [c["code"] for c in result["conflicts"]] == [REFUSAL_NOT_SYNCED]
-    assert "published on a civex hub" in result["message"]
+    assert "published on a server" in result["message"]
     assert ctx.release_svc.list_all() == []
 
 

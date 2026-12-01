@@ -388,7 +388,7 @@ REFUSAL_INVALID = "invalid"
 # on a host). Never sent again; the device keeps what it made.
 REFUSAL_NOT_SYNCED = "not_synced"
 NOT_SYNCED_MESSAGE = (
-    "Releases are published on a civex hub and are not synced: make this one there."
+    "Releases are published on a server and are not synced: make this one there."
 )
 
 # A change that went in (a record) although its values break a data rule of the

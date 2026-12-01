@@ -348,7 +348,7 @@ function HostedFileStatus({ file }: { file: ListedFile }) {
   )
 }
 
-/** The files that aren't simply there, each a filter: not on the hub yet,
+/** The files that aren't simply there, each a filter: not on the server yet,
  * temporarily unavailable. Nothing when all is well. */
 function HostedStatus({
   summary,
@@ -365,7 +365,7 @@ function HostedStatus({
   const parts = [
     {
       place: 'arriving',
-      label: 'Not on the hub yet',
+      label: 'Not on the server yet',
       files: count('arriving'),
     },
     { place: 'missing', label: 'Missing', files: count('missing') },
