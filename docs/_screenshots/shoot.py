@@ -4,7 +4,7 @@ Starts a civex server on a free port in 8130-8139 with a throwaway project,
 drives the app in headless Chromium and writes PNGs to
 ``docs/assets/screens/<guide>/NN-name.png`` (1280x800, light theme).
 
-Guides: ``first-project``, ``find-and-edit``. Run them with ``make docs-screens``
+Guides: see ``GUIDES`` at the bottom (first-project, find-and-edit, connect, around, import, undo, settings, automate). Run them with ``make docs-screens``
 (or ``make docs-screens GUIDES=first-project``).
 It needs ``frontend/dist`` (``make frontend-build``) and Playwright's Chromium
 (``uv run --with playwright==1.63.0 playwright install chromium``). Where
@@ -652,7 +652,9 @@ def guide_automate(page: Page, base: str) -> None:
         ("year", "Year", "string"),
         ("thumbnail", "Thumbnail", "file"),
     ]:
-        api.call("POST", "/schemas/book/fields", {"name": name, "label": label, "type": kind})
+        api.call(
+            "POST", "/schemas/book/fields", {"name": name, "label": label, "type": kind}
+        )
     api.call(
         "POST",
         "/schemas",
@@ -681,7 +683,12 @@ def guide_automate(page: Page, base: str) -> None:
     today = datetime.date.today()
     loans = []
     for title, borrower, due, returned in [
-        ("The Left Hand of Darkness", "Ana Ruiz", today - datetime.timedelta(days=12), None),
+        (
+            "The Left Hand of Darkness",
+            "Ana Ruiz",
+            today - datetime.timedelta(days=12),
+            None,
+        ),
         ("Things Fall Apart", "Tom Becker", today + datetime.timedelta(days=9), None),
         ("Never Let Me Go", "Mei Lin", None, today - datetime.timedelta(days=2)),
     ]:
@@ -690,13 +697,19 @@ def guide_automate(page: Page, base: str) -> None:
             data["due"] = due.isoformat()
         if returned:
             data["returned"] = returned.isoformat()
-        rec = api.call("POST", "/collections/books/records", {"schema_name": "loan", "data": data})
+        rec = api.call(
+            "POST", "/collections/books/records", {"schema_name": "loan", "data": data}
+        )
         loans.append(rec["id"])
     api.call("POST", "/workflows/overdue-report/run-many", {"record_ids": loans})
     book = ids["Things Fall Apart"]
     data = api.call("GET", f"/records/{book}")["data"]
     cover = api.upload("things-fall-apart.png", png(300, 450, (150, 90, 40)))
-    api.call("PATCH", f"/records/{book}", {"data": {**data, "isbn": "9780385474542", "cover": cover}})
+    api.call(
+        "PATCH",
+        f"/records/{book}",
+        {"data": {**data, "isbn": "9780385474542", "cover": cover}},
+    )
 
     page.goto(base + "/runs")
     page.get_by_text("overdue-report").first.wait_for()
@@ -713,7 +726,9 @@ def guide_automate(page: Page, base: str) -> None:
     shot("report-run")
 
     page.goto(base + "/runs")
-    page.locator("tr", has_text="Overdue since").locator("a[href^='/runs/']").first.click()
+    page.locator("tr", has_text="Overdue since").locator(
+        "a[href^='/runs/']"
+    ).first.click()
     page.get_by_text("Steps").first.wait_for()
     page.wait_for_timeout(1000)
     shot("check-run")
