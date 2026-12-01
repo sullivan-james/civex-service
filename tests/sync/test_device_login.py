@@ -340,3 +340,53 @@ def test_a_really_revoked_device_needs_approval_again(project, authority):
     assert laptop.sync_svc.needs_approval("https://authority.test", None) is True
     # An invite never needs it.
     assert laptop.sync_svc.needs_approval("https://authority.test", "x") is False
+
+
+def test_a_push_refused_for_sign_in_keeps_its_code_and_goes_after_signing_in(
+    pair, authority, monkeypatch
+):
+    """The real path from the wire to the CLI: the host's 403 coded
+    `sign_in_required` comes out of `sync()` with its code, and once this
+    computer signs in again the next sync sends the change."""
+    from civex.domain.sync import SIGN_IN_REQUIRED
+
+    laptop, _, record = pair
+    laptop.record_svc.update(str(record.id), {"site": "moved", "depth": 2.0})
+    laptop.commit()
+    real_push = Loopback.push
+    refusals = [
+        SyncError(
+            "This device is not linked to anyone here",
+            retryable=False,
+            status=403,
+            code=SIGN_IN_REQUIRED,
+        )
+    ]
+
+    def push(self, entries):
+        if refusals:
+            raise refusals.pop()
+        return real_push(self, entries)
+
+    monkeypatch.setattr(Loopback, "push", push)
+    with pytest.raises(SyncError) as refused:
+        laptop.sync_svc.sync()
+    assert refused.value.code == SIGN_IN_REQUIRED and refused.value.status == 403
+
+    svc = object.__getattribute__(laptop.sync_svc, "_svc")
+    svc._sleep = lambda _s: None
+    shown: list[str] = []
+    laptop.sync_svc.sign_in_again(_approver(authority, "laptop", shown))
+    assert len(shown) == 1
+    assert laptop.sync_svc.sync().pushed >= 1
+
+
+def test_the_code_comes_off_the_wire_and_is_empty_without_one():
+    from civex.domain.sync import SIGN_IN_REQUIRED
+    from civex.services.http_wire import Reply, status_error
+
+    coded = status_error(
+        Reply(403, {"X-Civex-Code": SIGN_IN_REQUIRED}, b'{"detail": "not linked"}')
+    )
+    assert coded.code == SIGN_IN_REQUIRED and coded.status == 403
+    assert status_error(Reply(403, {}, b'{"detail": "may not"}')).code == ""

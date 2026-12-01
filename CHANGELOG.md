@@ -19,8 +19,8 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 - `civex clone` and `civex sync connect` without an invite open your browser at
   the server's sign-in page to approve this computer, and print the link and
   code as well, for another device such as a phone. `--no-browser` only prints;
-  nothing opens when the output isn't a terminal, under CI, or over SSH with no
-  display.
+  nothing opens when the output isn't a terminal, under CI, or with no display
+  (over SSH, or a Linux console).
 - `civex sync now` signs in again when the server says this computer acts for
   nobody there yet (a refusal coded `sign_in_required`), then syncs once more.
   A refusal because you may not write is shown as it is.
