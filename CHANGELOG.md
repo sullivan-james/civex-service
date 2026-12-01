@@ -26,6 +26,7 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   Whether a workflow is on is each place's own, so its `enabled:` line is no
   longer compared: a library version now carries the hash of its text without
   that line (a migration fills it in for the versions already kept).
+- A record's page says where it stands with its server once, not twice.
 
 ## v2.4.0 — code steps and Apply changes, workflows you can test, one run page with undo (2026-12-01)
 
