@@ -78,3 +78,48 @@ describe('suggest', () => {
     expect(suggest('banana', choices)).toBeNull()
   })
 })
+
+describe('TableEditor with no sample file', () => {
+  function renderSplit(config: Record<string, unknown>) {
+    const onChange = vi.fn()
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TableEditor
+          config={config}
+          schema={schema}
+          schemas={[schema]}
+          recordKind=""
+          parts={{ split: true, fields: true }}
+          content=""
+          scripts={{}}
+          index={0}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    )
+    return onChange
+  }
+
+  it('offers the separators, found from the file until one is ticked', async () => {
+    const onChange = renderSplit({})
+    expect(screen.getByText('Separators: found from the file')).toBeTruthy()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Tab' }))
+    expect(onChange).toHaveBeenLastCalledWith({ delimiters: ['\t'] })
+  })
+
+  it('goes back to finding them when the last is unticked', async () => {
+    const onChange = renderSplit({ delimiters: [';'] })
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Semicolon' }))
+    expect(onChange).toHaveBeenLastCalledWith({ delimiters: undefined })
+  })
+
+  it('takes a column by name and sends it to a field', async () => {
+    const onChange = renderSplit({})
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Column name' }),
+      'Count{Enter}',
+    )
+    expect(screen.getByText('Count')).toBeTruthy()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+})
