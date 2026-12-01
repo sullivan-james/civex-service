@@ -21,6 +21,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   still says what goes with it and now says it can be restored from Recently
   Deleted. Typing is still asked for deletes that cannot be undone.
 
+### Fixed
+
+- On a host that keeps workflows in its library, a device may publish to it
+  whenever the person it acts for may edit workflows. It no longer also needs
+  `civex sync device allow-publish`, which is for a server with no people of
+  its own.
+
 ## v2.4.1 — large releases list their files again, tests say where they wait (2026-12-01)
 
 ### Added

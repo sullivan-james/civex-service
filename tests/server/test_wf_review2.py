@@ -117,9 +117,6 @@ def test_install_never_writes_outside_steps(project_dir: Path, ctx) -> None:
 def _peer(permissions, features=HOST):
     from civex.server.routers.sync_peer import Peer
 
-    project = (
-        Project.local(types.SimpleNamespace(project_root=Path("."))) if False else None
-    )
     ctx = types.SimpleNamespace(
         project=types.SimpleNamespace(features=features, permissions=permissions)
     )
@@ -145,6 +142,44 @@ def test_a_device_needs_edit_workflows_to_publish_or_withdraw_code_on_a_host() -
     # a machine is as it was
     machine = _peer(Permissions.of(p.READ), frozenset({f.LOCAL_WORKFLOWS}))
     assert _hosted_library_items(machine, items) is items
+
+
+def test_on_a_host_the_person_decides_a_publish_not_the_device_flag() -> None:
+    """A host judges the person a device acts for: the device's own
+    allow-publish flag (for a server with no people) is not asked."""
+    from civex.server.routers.sync_peer import (
+        LibraryPublishRequest,
+        publish,
+        unpublish,
+    )
+
+    calls: list[tuple[str, bool]] = []
+
+    class _Lib:
+        def accept(self, who, items, by_person=False):
+            calls.append(("accept", by_person))
+            return types.SimpleNamespace(to_dict=lambda: {"items": [], "warnings": []})
+
+        def withdraw(self, who, kind, name, version, force, by_person=False):
+            calls.append(("withdraw", by_person))
+
+    def peer(perms, features=HOST):
+        call = _peer(perms, features)
+        call.ctx.library_svc = _Lib()
+        return call
+
+    body = LibraryPublishRequest(items=[])
+    publish(body, peer(Permissions.of(p.READ, p.EDIT_WORKFLOWS)))
+    unpublish(
+        WORKFLOW, "w", None, False, peer(Permissions.of(p.READ, p.EDIT_WORKFLOWS))
+    )
+    assert calls == [("accept", True), ("withdraw", True)]
+    with pytest.raises(NotAllowedError):
+        publish(body, peer(Permissions.of(p.READ)))
+    calls.clear()
+    machine = frozenset({f.LOCAL_WORKFLOWS})
+    publish(body, peer(Permissions.of(p.READ), machine))
+    assert calls == [("accept", False)]
 
 
 # -- 3: the newest save is the one served ----------------------------------
