@@ -29,9 +29,10 @@ const built = {
 describe('StepBuilt', () => {
   it('tells how the environment was made, in order', async () => {
     render(<StepBuilt built={built} />)
-    expect(
-      screen.getByText('Prepared in 41s: image 2s · setup 37s · sandbox 2s'),
-    ).toBeInTheDocument()
+    expect(preparedText(built)).toBe(
+      'Prepared in 41s: image 2s · setup 37s · sandbox 2s',
+    )
+    expect(screen.queryByText(/Prepared in/)).toBeNull() // on the step's line
     expect(screen.getByText('python:3.12-slim')).toBeInTheDocument()
     expect(screen.getByText(/pulled in/)).toBeInTheDocument()
     expect(screen.getByText('exit 1')).toBeInTheDocument()

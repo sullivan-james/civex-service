@@ -89,6 +89,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
   const qc = useQueryClient()
   const [fresh, setFresh] = useState(false)
   const [picked, setPicked] = useState<string | null>(null)
+  const [pickedName, setPickedName] = useState<string | null>(null)
   const {
     data: run,
     error,
@@ -303,7 +304,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
             <H2>Steps</H2>
             {picked && kept && (
               <span className="text-xs text-fg-muted">
-                On <RecordLink id={picked} />{' '}
+                On <RecordLink id={picked} fallback={pickedName} />{' '}
                 <Button
                   variant="link"
                   size="sm"
@@ -348,7 +349,10 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
               runId={run.id}
               live={live}
               selected={picked}
-              onSelect={setPicked}
+              onSelect={(id, name) => {
+                setPicked(id)
+                setPickedName(name ?? null)
+              }}
               action={
                 <>
                   {failedAgain && (

@@ -106,7 +106,7 @@ export default function RunRecords({
   runId: string
   live: boolean
   selected?: string | null
-  onSelect?: (recordId: string | null) => void
+  onSelect?: (recordId: string | null, name?: string | null) => void
   /** Beside the filter (Run again on failed). */
   action?: React.ReactNode
 }) {
@@ -170,17 +170,26 @@ export default function RunRecords({
         </span>
       ),
     },
-    { key: 'changes', header: 'Changes', render: (r) => <Changes row={r} /> },
+    {
+      key: 'changes',
+      header: 'Changes',
+      // The table sizes to its content: a cap makes long values wrap.
+      render: (r) => (
+        <div className="max-w-[22rem] whitespace-normal">
+          <Changes row={r} />
+        </div>
+      ),
+    },
     {
       key: 'said',
       header: 'Said',
       render: (r) =>
         r.error ? (
-          <span className="text-danger [overflow-wrap:anywhere]">
+          <span className="block max-w-[16rem] whitespace-normal text-danger [overflow-wrap:anywhere]">
             {r.error}
           </span>
         ) : (
-          <span className="text-fg-muted [overflow-wrap:anywhere]">
+          <span className="block max-w-[16rem] whitespace-normal text-fg-muted [overflow-wrap:anywhere]">
             {r.summary}
           </span>
         ),
@@ -235,7 +244,9 @@ export default function RunRecords({
             onSelect
               ? (r) =>
                   r.record_id &&
-                  onSelect(r.record_id === selected ? null : r.record_id)
+                  (r.record_id === selected
+                    ? onSelect(null)
+                    : onSelect(r.record_id, r.name))
               : undefined
           }
           rowClassName={(r) =>
