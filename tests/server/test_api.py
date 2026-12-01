@@ -83,3 +83,30 @@ def test_api_update_record_replaces_data_rather_than_merging(
     partial = client.patch(f"/api/records/{record_id}", json={"data": {"age": 32}})
     assert partial.status_code == 200
     assert partial.json()["data"] == {"age": 32}
+
+
+def test_api_update_record_with_merge_changes_only_the_fields_sent(
+    client: TestClient,
+) -> None:
+    """`merge` keeps every field the body leaves out; null clears one."""
+    client.post("/api/schemas", json={"name": "trial"})
+    for name, type_ in (("age", "integer"), ("site", "string"), ("note", "string")):
+        client.post("/api/schemas/trial/fields", json={"name": name, "type": type_})
+    client.post("/api/collections", json={"name": "study-2024"})
+    create = client.post(
+        "/api/collections/study-2024/records",
+        json={
+            "schema_name": "trial",
+            "data": {"age": 30, "site": "north", "note": "x"},
+        },
+    )
+    record_id = create.json()["id"]
+
+    res = client.patch(
+        f"/api/records/{record_id}",
+        json={"data": {"age": 31, "note": None}, "merge": True},
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()["data"]
+    assert data["age"] == 31 and data["site"] == "north"
+    assert data.get("note") is None

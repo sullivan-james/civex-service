@@ -912,3 +912,72 @@ def test_anthropic_stream_halts_after_a_proposed_tool(ctx, monkeypatch) -> None:
     assert not any("SECOND ROUND" in _json.dumps(e) for e in events)
     tr = next(e for e in events if e["type"] == "tool_result")
     assert _json.loads(tr["content"])["status"] == "proposed"
+
+
+# ---------------------------------------------------------------------------
+# Applying a proposal
+# ---------------------------------------------------------------------------
+
+
+def _apply(proposal: dict, ctx):
+    """Send a proposal's request as the app does when it is approved
+    (`applyProposal` in the frontend)."""
+    from fastapi.testclient import TestClient
+
+    from civex.server.app import create_app
+
+    ctx.commit()  # end the tool's read, so the app may write (SQLite)
+    req = proposal["request"]
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    return client.request(req["method"], req["path"], json=req.get("body"))
+
+
+def test_approved_update_record_changes_only_the_fields_named(ctx) -> None:
+    """The tool is told to send only the fields to change; approving it must
+    leave every other field as it is, not clear it."""
+    ctx.schema_svc.add_field("trial", "site", "string")
+    ctx.schema_svc.add_field("trial", "notes", "string")
+    rec = ctx.record_svc.add(
+        "study", "trial", {"subject": "S1", "site": "north", "notes": "keep me"}
+    )
+    ctx.commit()
+
+    proposal = _call(
+        "update_record", {"record_id": str(rec.id), "data": {"subject": "S2"}}, ctx
+    )
+    assert proposal["status"] == "proposed"
+    res = _apply(proposal, ctx)
+    assert res.status_code == 200, res.text
+    assert res.json()["data"] == {"subject": "S2", "site": "north", "notes": "keep me"}
+
+
+def test_two_approved_updates_to_one_record_both_stay(ctx) -> None:
+    """Proposed together, approved together ("Approve all"): the second must
+    not undo the first."""
+    ctx.schema_svc.add_field("trial", "site", "string")
+    rec = ctx.record_svc.add("study", "trial", {"subject": "S1", "site": "north"})
+    ctx.commit()
+
+    first = _call(
+        "update_record", {"record_id": str(rec.id), "data": {"subject": "S2"}}, ctx
+    )
+    second = _call(
+        "update_record", {"record_id": str(rec.id), "data": {"site": "south"}}, ctx
+    )
+    assert _apply(first, ctx).status_code == 200
+    res = _apply(second, ctx)
+    assert res.status_code == 200, res.text
+    assert res.json()["data"] == {"subject": "S2", "site": "south"}
+
+
+def test_update_record_with_a_required_field_left_out_is_proposed(ctx) -> None:
+    """A field the change doesn't name keeps its value, so a required one
+    left out of `data` is no reason to refuse."""
+    ctx.schema_svc.add_field("trial", "code", "string", required=True)
+    rec = ctx.record_svc.add("study", "trial", {"subject": "S1", "code": "A"})
+    ctx.commit()
+    proposal = _call(
+        "update_record", {"record_id": str(rec.id), "data": {"subject": "S2"}}, ctx
+    )
+    assert proposal["status"] == "proposed", proposal
+    assert _apply(proposal, ctx).json()["data"] == {"subject": "S2", "code": "A"}

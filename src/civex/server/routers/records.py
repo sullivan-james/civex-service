@@ -574,7 +574,10 @@ def update_record(
     ctx: AppContext = Depends(get_ctx),
 ):
     try:
-        dto = ctx.record_svc.update(record_id, body.data)
+        if body.merge:
+            dto = ctx.record_svc.patch(record_id, body.data)
+        else:
+            dto = ctx.record_svc.update(record_id, body.data)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:
