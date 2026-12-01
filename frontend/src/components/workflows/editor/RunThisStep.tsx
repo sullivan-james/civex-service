@@ -21,6 +21,7 @@ const XTerm = lazy(() =>
 /** What a step gave that a later step can use, as `name: value`. */
 const BUILT_IN = new Set([
   'undeclared',
+  'notes',
   'log',
   'warnings',
   'resolved',

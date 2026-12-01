@@ -384,6 +384,15 @@ def _program_call(
     )
 
 
+def _where(error: str, lines: list[str]) -> str:
+    """ " (clean.py line 12)" when what a failed step printed names the file and
+    line it stopped at, else nothing."""
+    from civex.workflows.failure_place import places_in
+
+    places = places_in(f"{error}\n" + "\n".join(lines))
+    return f" ({places[-1][0]} line {places[-1][1]})" if places else ""
+
+
 def _program_result(step: StepDef, changes: Any) -> StepResult:
     """What a program step's `changes` come to for the steps after it."""
     undelivered = _undelivered(step, changes)
@@ -691,7 +700,7 @@ def _run_segment(
     live: list[StepDef] = []
     for step in seg:
         if step.if_ is not None and not evaluate_condition(step.if_, step_outputs):
-            log.info("  [%s] ⏭ skipped ('if' was false)", step.id)
+            log.info("  [%s] skipped: its condition was not met", step.id)
             step_outputs[step.id] = SKIPPED_OUTPUTS
             step_executions.append(
                 StepExecution(
@@ -810,7 +819,7 @@ def _run_segment(
             exc = StepExecutionError(f"step '{step.id}': {err}")
             exc.envelope = ErrorEnvelope.from_exception(exc, step=step.id)  # type: ignore[attr-defined]
             _log_printed(step.id, lines)
-            log.error("  [%s] ✗ %s", step.id, err)
+            log.error("  [%s] ✗ %s%s", step.id, err, _where(err, lines))
             env = (r or {}).get("environment") or {}
             notes = [
                 *((r or {}).get("warnings") or []),
@@ -925,7 +934,7 @@ def _run(
     dependency_graph = _build_dependency_graph(wf.steps, virtual_ids=virtual_ids)
     if only_step is not None:
         order = _needed_for(only_step, order, dependency_graph, initial_outputs or {})
-    log.info("Execution order: %s", [s.id for s in order])
+    log.debug("Execution order: %s", [s.id for s in order])
     step_outputs: dict[str, dict[str, Any]] = dict(initial_outputs or {})
     # `__record__.<field>`: the record's own fields (and files) as step inputs.
     step_outputs["__record__"] = dict(getattr(ctx.record, "data", None) or {})
@@ -940,7 +949,7 @@ def _run(
     )
     done_ids: set[str] = set()
 
-    log.info(
+    log.debug(
         "▶ workflow '%s' | record %s | %d step(s)",
         wf.name,
         str(ctx.record.id)[:8] if ctx.record else "-",
@@ -978,7 +987,7 @@ def _run(
             raise ValueError(f"Unknown plugin '{step.plugin}'")
 
         if step.if_ is not None and not evaluate_condition(step.if_, step_outputs):
-            log.info("  [%s] ⏭ skipped ('if' was false)", step.id)
+            log.info("  [%s] skipped: its condition was not met", step.id)
             step_outputs[step.id] = SKIPPED_OUTPUTS
             step_executions.append(
                 StepExecution(
@@ -993,7 +1002,7 @@ def _run(
             )
             continue
 
-        log.info("  [%s] → %s", step.id, step.plugin)
+        log.debug("  [%s] → %s", step.id, step.plugin)
         if job_id is not None:
             RUNS.step_started(job_id, wf.name, step.id, step.plugin)
         t = time.perf_counter()
@@ -1119,5 +1128,5 @@ def _run(
     # Nothing is committed here: whoever ran the workflow keeps its writes
     # with the run's outcome, or drops them all if it failed
     # (`AppContext.all_or_nothing`).
-    log.info("✓ done (%.3fs total)", time.perf_counter() - wf_start)
+    log.debug("✓ done (%.3fs total)", time.perf_counter() - wf_start)
     return step_executions

@@ -422,6 +422,16 @@ page's preview) shows each record's resolved context and lookups.
 `workflows.step_contract.preview_step` runs a step and returns what it
 proposes without writing anything.
 
+## What a run logs
+
+A run's log is kept short. Each step says what it read and what it saved in a line
+("Read 4 rows and 11 columns from selections.txt", "Saved Selection: 1 added, 3
+changed, 0 unchanged"), rows a save left out are named once with their reason, and a
+failed commands step ends with the file and line it stopped at. A line repeated in a
+row is written once with `×N`; lines that differ only by a record id count as the
+same, so a step that prints a line per record stays readable. What your own code
+prints is kept as it is, apart from that.
+
 ## Trying
 
 - `civex workflow run NAME --sample 20 --dry-run` tries the workflow on the 20

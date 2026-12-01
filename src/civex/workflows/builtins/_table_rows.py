@@ -30,6 +30,47 @@ from civex.workflows.builtins._refusals import GONE, refused
 
 log = logging.getLogger(__name__)
 
+
+_SHOWN_REASONS = 3
+
+
+def skipped_summary(rows: list[str]) -> str:
+    """The rows a save left out, in one line: how many, and the first reasons,
+    each once with how many rows it covers ("Skipped 4 rows: Field 'annotation':
+    'no' must be one of: Y, M, N (rows 1-4)")."""
+    by_reason: dict[str, list[str]] = {}
+    for text in rows:
+        number, _, reason = text.partition(": ")
+        by_reason.setdefault(reason or text, []).append(
+            number.removeprefix("Row ").strip()
+        )
+    parts = []
+    for reason, numbers in list(by_reason.items())[:_SHOWN_REASONS]:
+        where = (
+            f"row {numbers[0]}"
+            if len(numbers) == 1
+            else f"rows {numbers[0]}-{numbers[-1]}"
+            if _consecutive(numbers)
+            else f"{len(numbers)} rows, first {numbers[0]}"
+        )
+        parts.append(f"{reason} ({where})")
+    more = len(by_reason) - _SHOWN_REASONS
+    n = len(rows)
+    return (
+        f"Skipped {n} row{'' if n == 1 else 's'}: "
+        + "; ".join(parts)
+        + (f"; and {more} more reason{'' if more == 1 else 's'}" if more > 0 else "")
+    )
+
+
+def _consecutive(numbers: list[str]) -> bool:
+    try:
+        ns = [int(x) for x in numbers]
+    except ValueError:
+        return False
+    return ns == list(range(ns[0], ns[0] + len(ns)))
+
+
 #: The types a row can be matched by: those a unique key can be made of, and
 #: long text, compared whole.
 _MATCHABLE = UNIQUE_DTYPES | {"longtext"}
@@ -269,7 +310,7 @@ def save_rows(
             f"The table has no column {', '.join(repr(c) for c in absent)}: "
             "mark it optional, or fix its name."
         )
-    log.info(
+    log.debug(
         "Saving %d rows → collection '%s', kind '%s'%s",
         len(df),
         dataset_name,
@@ -424,15 +465,16 @@ def save_rows(
             # refused one rather than ending the run.
             if not refused(e, GONE):
                 raise
-            log.warning("  ✗ skipped row %d: %s", number, e)
+            log.debug("  ✗ skipped row %d: %s", number, e)
             out.skip(f"Row {number}: {e}")
     log.info(
-        "Done: %d created, %d updated, %d unchanged, %d skipped",
+        "%s %s: %d added, %d changed, %d unchanged",
+        "Saved" if out.created or out.updated else "Saved no",
+        schema_name,
         out.created,
         out.updated,
         out.unchanged,
-        out.skipped,
     )
     if out.skipped_rows:
-        log.warning("Skipped rows: %s", out.skipped_rows)
+        log.warning("%s", skipped_summary(out.skipped_rows))
     return out.outputs()

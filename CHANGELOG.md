@@ -8,6 +8,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Run and Try logs are short.** The engine's lines are plain words with no level column or
+  module name, and it no longer announces the order, each step's start or the end. A table step
+  says "Read 4 rows and 11 columns from selections.txt"; Save as records says "Saved Selection:
+  1 added, 3 changed, 0 unchanged" and names skipped rows once ("Skipped 4 rows: Field
+  'annotation': 'no' must be one of: Y, M, N (rows 1-4)") instead of a line per row and the
+  list again. A failed commands step ends with the file and line it stopped at. The same line
+  in a row is written once with "×N", and lines that differ only by a record id count as the
+  same. What a host's runner did on the way (a reused sandbox, a restored cache) is shown only
+  for a step that failed, and a run's whole log leaves out what its steps already show.
 - **The workflows list says what starts each one, in words.** "When a Selection's Contour File
   changes" in place of `record_updated on Selection (contour_file)`; a long description is cut
   to one line so the other columns stay on screen, and a row opens the workflow. The examples

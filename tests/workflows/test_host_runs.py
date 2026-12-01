@@ -227,4 +227,5 @@ def test_a_run_log_starts_with_the_run_not_its_definition_or_the_schema_check(
     assert run.log is not None
     assert "Context impl" not in run.log and "alembic" not in run.log
     assert "name='tag'" not in run.log and "WorkflowDef" not in run.log
-    assert "▶ workflow 'tag'" in run.log
+    assert "[s] ✓" in run.log and "▶ workflow" not in run.log
+    assert "civex.workflows" not in run.log and "INFO" not in run.log

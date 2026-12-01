@@ -172,8 +172,8 @@ export default function HostedRunDetailPage() {
         </section>
       )}
       <RunArtifacts runId={run.id} artifacts={run.artifacts ?? []} />
-      {hasStepLogs ? (
-        <Disclosure summary="Everything it printed">
+      {hasStepLogs && !run.log && !live ? null : hasStepLogs ? (
+        <Disclosure summary="Other lines">
           <div className="p-3">
             <pre
               aria-label="Log"
