@@ -114,6 +114,7 @@ class LocalLibraryRepository:
                 version=version,
                 content=item.content or "",
                 sha256=item.sha256,
+                shared_sha256=item.shared_sha256,
                 size=item.size,
                 title=item.title,
                 description=item.description,
@@ -187,6 +188,7 @@ def _dto(row: LibraryItem, history: list[LibraryItem]) -> LibraryItemDTO:
         kind=row.kind,
         name=row.name,
         sha256=row.sha256,
+        shared_sha256=row.shared_sha256,
         size=row.size,
         version=row.version,
         title=row.title,
@@ -200,6 +202,7 @@ def _dto(row: LibraryItem, history: list[LibraryItem]) -> LibraryItemDTO:
             {
                 "version": h.version,
                 "sha256": h.sha256,
+                "shared_sha256": h.shared_sha256,
                 "published_by": h.published_by,
                 "published_at": _when(h),
                 "pins": dict(h.pins or {}),

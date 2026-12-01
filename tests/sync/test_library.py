@@ -16,8 +16,15 @@ import pytest
 
 from civex.db.models import LibraryItem
 from civex.domain.exceptions import NotAllowedError, ValidationError
-from civex.domain.library import ABSENT, DIFFERENT, OLDER, SAME, WORKFLOW
-from civex.workflows.definition import strip_enabled_text
+from civex.domain.library import (
+    ABSENT,
+    DIFFERENT,
+    OLDER,
+    SAME,
+    WORKFLOW,
+    LibraryItemDTO,
+)
+from civex.workflows.definition import set_enabled_text, strip_enabled_text
 
 from civex.testing.peers import connect, device
 
@@ -266,3 +273,41 @@ def test_installing_checks_the_lookups_even_when_forced(authority, pair):
     with pytest.raises(ValidationError, match="no collection"):
         phone.library_svc.install(WORKFLOW, "looks-up", force=True)
     assert _project_files(phone, "workflows") == []
+
+
+def test_a_workflow_kept_with_its_enabled_line_is_the_same_once_installed(
+    authority, pair
+):
+    """A host keeps each version with its own `enabled:` line (switched on there,
+    or stored off as a device published it). Whether it is on is each place's own:
+    a fresh install matches the version it came from, not "changed here"."""
+    _, phone = pair
+    on = set_enabled_text(_BUILTIN_ONLY, True)
+    authority.library_svc.accept(None, [LibraryItemDTO.of(WORKFLOW, "tidy-sites", on)])
+    # Switched off there: a new version that differs only in that line.
+    off = set_enabled_text(_BUILTIN_ONLY, False)
+    authority.library_svc.accept(
+        None, [LibraryItemDTO.of(WORKFLOW, "tidy-sites", off)], latest=True
+    )
+    authority.commit()
+
+    phone.library_svc.install(WORKFLOW, "tidy-sites")
+    [listed] = phone.library_svc.browse()
+    assert (listed.version, listed.here, listed.local_version) == (2, SAME, 2)
+    assert phone.library_svc.show(WORKFLOW, "tidy-sites", 1).here == SAME
+    assert phone.library_svc.show(WORKFLOW, "tidy-sites", 2).here == SAME
+
+    # On here or not, it is still the shared one, and installing again is not
+    # blocked as if it had been changed here.
+    phone.workflow_svc.set_enabled("tidy-sites", True)
+    [listed] = phone.library_svc.browse()
+    assert listed.here == SAME
+    plan = phone.library_svc.plan_install(WORKFLOW, "tidy-sites", 1)
+    assert not plan.blocked and not any("goes back" in w for w in plan.warnings)
+
+    # A real edit here still shows.
+    phone.workflow_svc.save(
+        "tidy-sites", _BUILTIN_ONLY.replace("Reads the site", "Reads it")
+    )
+    [listed] = phone.library_svc.browse()
+    assert listed.here == DIFFERENT

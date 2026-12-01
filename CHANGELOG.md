@@ -21,6 +21,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   already holds, took time in the square of the release's size: hours for a
   release of 200,000 records, during which the request (or a host's task) held
   its database transaction open. It now takes time in step with the release.
+- A workflow installed from a host's library no longer shows "Changed here"
+  straight after it is installed, nor asks to replace it when installed again.
+  Whether a workflow is on is each place's own, so its `enabled:` line is no
+  longer compared: a library version now carries the hash of its text without
+  that line (a migration fills it in for the versions already kept).
 
 ## v2.4.0 — code steps and Apply changes, workflows you can test, one run page with undo (2026-12-01)
 

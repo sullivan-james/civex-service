@@ -405,6 +405,7 @@ class LibraryService:
             out.title = wf.name[:200]
             out.description = wf.description
             out.triggers = trigger_summaries(wf)
+            out.shared_sha256 = sha256_of(strip_enabled_text(content))
         return out
 
     # ==================================================================
@@ -729,7 +730,7 @@ class LibraryService:
                     f"{item.filename} has been changed here (it matches no version in "
                     "the library): replace it, or keep yours."
                 )
-            if had is not None and had > item.version:
+            if here != SAME and had is not None and had > item.version:
                 plan.warnings.append(
                     f"{item.filename} goes back from v{had} to v{item.version}."
                 )
