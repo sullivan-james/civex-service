@@ -578,21 +578,6 @@ class Needs(BaseModel):
     resources: Resources = Resources()
 
 
-class TestSet(BaseModel):
-    """The records a workflow is tested on: Try runs on all of them and each is
-    compared with what it should become. What a record should become is what
-    it holds now, unless `expect` pins a value (`{record id: {field: value}}`)."""
-
-    # Not a test class for pytest.
-    __test__ = False
-
-    records: list[str] = []
-    # More records, by a filter tree on the kind the workflow runs on.
-    where: dict | None = None
-    expect: dict[str, dict[str, Any]] = {}
-    limit: int = Field(default=50, ge=1, le=200)
-
-
 class WorkflowDef(BaseModel):
     name: str
     description: str | None = None
@@ -625,8 +610,6 @@ class WorkflowDef(BaseModel):
         None  # schema the anchor record must have; enforced on manual runs
     )
     inputs: dict[str, WorkflowInput] | None = None
-    # The records it is tested on (`civex workflow test`, the editor's Test).
-    test: TestSet | None = None
     steps: list[StepDef]
 
     @field_validator("env", mode="before")

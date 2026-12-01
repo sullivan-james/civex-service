@@ -8,6 +8,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Saved test cases are gone.** `civex workflow test`, `_civex/workflow-tests/<name>.yaml`,
+  `GET`/`PUT /workflows/{stem}/tests` and `POST /workflows/{stem}/tests/run` are removed, and so
+  is the editor's Test cases box. A workflow is checked by running it on a sample record
+  (`civex workflow try`, Run in the editor), which keeps nothing.
 - **Settings a workflow asks for have defaults.** A `value` input in `inputs:` can carry a
   `default:`; a run that is not given it uses the default, and a step reads it as
   `inputs: {threshold: __input__.threshold}` (`$CIVEX_IN_THRESHOLD`). A threshold is changed
@@ -20,13 +24,6 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   one new event in history that can itself be undone. It is the bulk-edit undo applied to the
   batch the run's writes were logged as; the plan's `batch_id` lists each record's changed
   fields at `GET /audit/batches/{batch_id}`. A run that wrote nothing answers 404.
-- **A workflow's test set.** `test:` names the records a workflow is tested on (`records:`
-  and/or `where:`, a filter tree) and optionally pins what a field should become
-  (`expect: {record id: {field: value}}`). `civex workflow test` and `POST
-  /workflows/test-set` try the workflow on every one through the Try path, saving nothing, and
-  compare each record with what it holds now (or the pinned value): "9 of 10 match · 1
-  differs", with each field's now, after and expected. A workflow with no `test:` still runs
-  its saved test cases.
 - **Workflows saved with a Table step's `field:` keep loading.** On read, `config.field: X`
   becomes the step's input `files: __record__.X` (unless it already has one) and is written
   that way on the next save, the old text kept as `.bak`. A setting a step does not take now

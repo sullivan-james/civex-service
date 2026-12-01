@@ -39,7 +39,6 @@ import { SampleBar, SampleProvider } from '../components/workflows/Sample'
 import { saveScripts, runsOn, defaultToServer } from '../utils/stepScripts'
 import { useFeatures } from '../hooks/useFeatures'
 import { workflowsInLibrary } from '../utils/features'
-import { WorkflowTestsPanel } from '../components/workflows/WorkflowTestsPanel'
 import {
   getAutocompleteContext,
   getSuggestions,
@@ -675,13 +674,6 @@ export default function WorkflowEditorPage({
                   }
                   onInvalid={setIssues}
                 />
-              )}
-              {pipeline && routeStem && (
-                <Disclosure summary="Test cases">
-                  <div className="p-3">
-                    <WorkflowTestsPanel stem={routeStem} />
-                  </div>
-                </Disclosure>
               )}
             </div>
           )}
