@@ -81,7 +81,12 @@ from civex.workflows.hosted_runs import (
     TriesWorkflows,
     TrialRequest,
 )
-from civex.workflows.definition import WorkflowDef, run_inputs, trigger_summaries
+from civex.workflows.definition import (
+    WorkflowDef,
+    given_values,
+    run_inputs,
+    trigger_summaries,
+)
 from civex.workflows.selection import count_matching, matching_record_ids, regroup
 from civex.workflows.trial import (
     MAX_LOG_CHARS,
@@ -137,7 +142,9 @@ def _triggers(wf: WorkflowDef) -> dict[str, WorkflowTriggerResponse] | None:
 
 def _inputs(wf: WorkflowDef) -> dict[str, WorkflowInputResponse] | None:
     return {
-        k: WorkflowInputResponse(type=v.type, label=v.label, description=v.description)
+        k: WorkflowInputResponse(
+            type=v.type, label=v.label, description=v.description, default=v.default
+        )
         for k, v in run_inputs(wf).items()
     } or None
 
@@ -433,7 +440,11 @@ def _sample(ctx: AppContext, body: SourcesRequest):
     kept = {}
     info: dict[str, Any] = {}
     if record is not None:
-        fps = trial_cache.fingerprints(wf, record, scripts)
+        try:
+            values = given_values(wf, body.values)
+        except ValueError:
+            values = {}
+        fps = trial_cache.fingerprints(wf, record, scripts, values)
         kept = trial_cache.seed((wf.name, str(record.id)), wf, fps)
         info = {
             "status": trial_cache.status((wf.name, str(record.id)), wf, fps),
@@ -720,6 +731,30 @@ def _given_inputs(
     return {"__input__": resolved} if resolved else None
 
 
+def _started_with(
+    wf_def: WorkflowDef, files: dict[str, Any] | None, values: Any
+) -> dict[str, Any] | None:
+    """What a run or trial starts with (`{"__input__": ...}`, None for nothing):
+    the files already resolved (`files`, in that form) and the `value` inputs
+    given, checked (422 for one the workflow doesn't ask for)."""
+    if values is not None and not isinstance(values, dict):
+        raise HTTPException(422, detail="`values` must name each value it gives.")
+    try:
+        checked = given_values(wf_def, values)
+    except ValueError as e:
+        raise HTTPException(422, detail=str(e))
+    merged = {**((files or {}).get("__input__") or {}), **checked}
+    return {"__input__": merged} if merged else None
+
+
+def _form_values(form: Any) -> Any:
+    """The `values` part of a form: JSON, so a number stays a number."""
+    try:
+        return json.loads(str(form.get("values") or "{}"))
+    except json.JSONDecodeError as e:
+        raise HTTPException(422, detail=f"Invalid values: {e}")
+
+
 MADE_UP_PART = "made_up."
 
 
@@ -893,6 +928,7 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
                 "scripts": json.loads(str(form.get("scripts") or "{}")),
                 "only_step": str(form.get("only_step") or "") or None,
                 "made_up": json.loads(str(form.get("made_up") or "null")),
+                "values": json.loads(str(form.get("values") or "{}")),
             }
         else:
             raw = await request.json()
@@ -923,11 +959,16 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
         if body.made_up is not None:
             made_up = await _make_up(ctx, form, body.made_up)
             ids = [made_up]
-        input_data = (
-            await _form_inputs(form, wf_def, ids[0] if ids else "", ctx)
-            if form is not None
-            else None
-        ) or _given_inputs(body, wf_def, ctx)
+        input_data = _started_with(
+            wf_def,
+            (
+                await _form_inputs(form, wf_def, ids[0] if ids else "", ctx)
+                if form is not None
+                else None
+            )
+            or _given_inputs(body, wf_def, ctx),
+            body.values,
+        )
         for record_id in ids:
             try:
                 record = ctx.record_svc.get(record_id)
@@ -1056,7 +1097,7 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
         ]
     else:
         ids = list(dict.fromkeys(body.record_ids))
-    given = _given_inputs(body, wf_def, ctx)
+    given = _started_with(wf_def, _given_inputs(body, wf_def, ctx), body.values)
     if made_up is not None:
         cited = [sha for v in made_up.data.values() for sha in _cited(v)]
         _may_make_up(ctx, made_up, bool(cited))
@@ -1215,6 +1256,7 @@ def run_workflow_on_many(
             "run on several records at once.",
         )
     hosted = _hosted(ctx)
+    started_with = _started_with(wf_def, None, body.values)
     skipped: list[SkippedJob] = []
     if body.record_ids is not None:
         valid: list[str] = []
@@ -1260,11 +1302,13 @@ def run_workflow_on_many(
     runs = records = 0
     for chunk in chunks:
         if hosted is not None:
-            made = _hand_over(hosted, ctx, wf_def.name, chunk, {})
+            made = _hand_over(hosted, ctx, wf_def.name, chunk, started_with or {})
             first = first or made
             runs += 1
         else:
-            jobs = ctx.job_svc.enqueue_many(wf_def, [uuid.UUID(i) for i in chunk])
+            jobs = ctx.job_svc.enqueue_many(
+                wf_def, [uuid.UUID(i) for i in chunk], input_data=started_with
+            )
             ctx.commit()  # each page on its own: the transaction stays small
             runs += len(jobs)
             room = _MAX_STARTED_LISTED - len(started)
@@ -1309,22 +1353,25 @@ async def run_workflow(
                 raise ValidationError(
                     "This host can't take files with a run; run it without them."
                 )
-            input_data = {k: str(v) for k, v in form.items() if k != "record_id"}
+            input_data = _started_with(wf_def, None, _form_values(form))
         else:
-            input_data = await _form_inputs(form, wf_def, record_id, ctx)
+            input_data = _started_with(
+                wf_def,
+                await _form_inputs(form, wf_def, record_id, ctx),
+                _form_values(form),
+            )
     else:
         try:
             body = await request.json()
         except json.JSONDecodeError as e:
             raise HTTPException(422, detail=f"Invalid JSON body: {e}")
         record_id = body.get("record_id", "")
-        if hosted is not None:
-            given = body.get("inputs")
-            input_data = given if isinstance(given, dict) else {}
-        else:
-            folders = _folder_choices(body.get("folders"), wf_def, ctx)
-            if folders:
-                input_data = {"__input__": folders}
+        folders = (
+            _folder_choices(body.get("folders"), wf_def, ctx) if hosted is None else {}
+        )
+        input_data = _started_with(
+            wf_def, {"__input__": folders} if folders else None, body.get("values")
+        )
 
     if not record_id:
         raise HTTPException(422, detail="record_id is required")

@@ -120,10 +120,16 @@ _entries: OrderedDict[tuple[str, str], dict[str, tuple[str, dict[str, Any]]]] = 
 )
 
 
-def fingerprints(wf: Any, record: Any, scripts: dict[str, str] | None) -> list[str]:
+def fingerprints(
+    wf: Any,
+    record: Any,
+    scripts: dict[str, str] | None,
+    values: dict[str, Any] | None = None,
+) -> list[str]:
     """For each step of `wf`, in order, a hash of everything its outputs depend
-    on: the workflow outside its steps, the record, the scripts, and this step
-    and every one before it."""
+    on: the workflow outside its steps, the record, the scripts, the values it
+    was started with (none given: the same as before there were any), and this
+    step and every one before it."""
     base = hashlib.sha256(
         json.dumps(
             [
@@ -131,6 +137,7 @@ def fingerprints(wf: Any, record: Any, scripts: dict[str, str] | None) -> list[s
                 str(record.id),
                 record.updated_at.isoformat(),
                 scripts or {},
+                *([values] if values else []),
             ],
             sort_keys=True,
             default=str,

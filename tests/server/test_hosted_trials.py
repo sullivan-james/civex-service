@@ -360,6 +360,21 @@ def test_files_go_to_the_host_stored_first(setup) -> None:
     assert r.status_code == 202, r.text
     assert hook.asked[0].inputs == {"__input__": {"scans": [ref]}}
 
+    # Values asked for at start go with the files, under the same name space.
+    asks = WF_FILES.replace("{type: files}\n", "{type: files}\n  n: {type: value}\n")
+    r = c.post(
+        "/api/workflows/trials",
+        json={
+            "content": asks,
+            "record_ids": [ids[0]],
+            "inputs": {"scans": [ref]},
+            "values": {"n": 2},
+        },
+    )
+    assert r.status_code == 202, r.text
+    assert hook.asked[-1].inputs == {"__input__": {"scans": [ref], "n": 2}}
+    hook.asked.pop()
+
     made = {
         "id": str(uuid.uuid4()),
         "collection": "study",
