@@ -244,6 +244,8 @@ export const workflowsApi = {
     madeUp?: MadeUpRecord,
     /** The values it is started with, by name. */
     values: Record<string, unknown> = {},
+    /** A word naming this test, to follow its steps (`watchTry`). */
+    watch?: string,
   ) => {
     const files = Object.entries(fileInputs).filter(([, f]) => f.length > 0)
     const madeUpFiles = madeUp?.files ?? []
@@ -257,6 +259,7 @@ export const workflowsApi = {
         ...(onlyStep ? { only_step: onlyStep } : {}),
         ...(madeUpBody ? { made_up: madeUpBody } : {}),
         ...(Object.keys(values).length > 0 ? { values } : {}),
+        ...(watch ? { watch } : {}),
       })
     const form = new FormData()
     form.append('content', content)
@@ -266,12 +269,20 @@ export const workflowsApi = {
     if (madeUpBody) form.append('made_up', JSON.stringify(madeUpBody))
     if (Object.keys(values).length > 0)
       form.append('values', JSON.stringify(values))
+    if (watch) form.append('watch', watch)
     for (const id of recordIds) form.append('record_ids', id)
     for (const [name, list] of files) for (const f of list) form.append(name, f)
     for (const { field, file } of madeUpFiles)
       form.append(`made_up.${field}`, file, file.name)
     return api.upload<TrialMany>('/workflows/try-many', form)
   },
+
+  /** How far the test started with `watch` has got, step by step; empty
+   * when it isn't running (yet, or any more). */
+  watchTry: (watch: string) =>
+    api.get<TrialLive>(
+      `/workflows/try-many/${encodeURIComponent(watch)}/steps`,
+    ),
 
   /** Try it where the host runs workflows: ask the host for a trial (it runs on
    * the host's runner, nothing is applied or kept), then poll it until it has
@@ -290,6 +301,8 @@ export const workflowsApi = {
      * (`storeForTest`). */
     inputs: Record<string, FileRef[]> = {},
     values: Record<string, unknown> = {},
+    /** Told how far it has got each time it is asked, null once over. */
+    onLive?: (live: TrialLive | null) => void,
   ): Promise<TrialMany> => {
     const started = await api.post<HostedTrial>('/workflows/trials', {
       content,
@@ -311,6 +324,7 @@ export const workflowsApi = {
         throw new DOMException('Cancelled', 'AbortError')
       }
       const now = await api.get<HostedTrial>(`/workflows/trials/${id}`)
+      onLive?.(done(now) ? null : (now.live ?? null))
       if (done(now)) {
         if (now.error) throw new Error(now.error)
         return {
@@ -469,6 +483,28 @@ export interface HostedTrial {
   error: string | null
   trials: TrialOnRecord[]
   sampled: boolean
+  /** While it runs: how far the record being tried has got. */
+  live?: TrialLive | null
+}
+
+/** Where a step of a test is: not started, handed to a runner that hasn't
+ * taken it, getting ready, running, or over. */
+export type LiveState =
+  'waiting' | 'queued' | 'preparing' | 'running' | 'done' | 'failed' | 'skipped'
+
+/** One step of a test while it runs: `seconds` so far (or taken, once
+ * over), and the last lines it printed. */
+export interface LiveStep {
+  id: string
+  state: LiveState
+  seconds: number | null
+  log: string[]
+}
+
+/** A running test's steps, for the record being tried now. */
+export interface TrialLive {
+  record_id: string | null
+  steps: LiveStep[]
 }
 
 /** One value a trial run would change. */

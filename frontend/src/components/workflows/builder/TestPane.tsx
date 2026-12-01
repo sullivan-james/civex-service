@@ -55,3 +55,34 @@ export function TestOutcome({
     </div>
   )
 }
+
+/** While a test runs: the last lines the open step printed so far (else the
+ * step running now's), as it prints them. */
+export function LiveLog({ step, index }: { step?: string; index?: number }) {
+  const { live, running } = useSample()
+  if (running === null) return null
+  const steps = Object.values(live)
+  const shown =
+    (step && live[step]?.log.length ? live[step] : undefined) ??
+    steps.find((s) => s.state === 'running' || s.state === 'preparing')
+  if (!shown || shown.log.length === 0) return null
+  const n = steps.findIndex((s) => s.id === shown.id)
+  const label =
+    shown.id === step && index !== undefined
+      ? `Step ${index + 1}`
+      : n >= 0
+        ? `Step ${n + 1}`
+        : shown.id
+  return (
+    <section aria-label={`What ${label} printed so far`} className="space-y-1">
+      <h3 className="text-xs font-semibold text-fg-muted">{label} so far</h3>
+      <pre
+        role="log"
+        aria-live="polite"
+        className="max-h-60 overflow-auto rounded bg-canvas-inset p-2 font-mono text-xs whitespace-pre-wrap"
+      >
+        {shown.log.join('\n')}
+      </pre>
+    </section>
+  )
+}

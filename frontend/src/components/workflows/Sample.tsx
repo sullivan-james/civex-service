@@ -12,8 +12,10 @@ import { ApiError, stepProblems } from '../../api/client'
 import { recordsApi } from '../../api/records'
 import {
   storeForTest,
+  type LiveStep,
   type MadeUpRecord,
   type StepExecution,
+  type TrialLive,
   type TrialMany,
   type TrialRecordChange,
   type TrialResult,
@@ -88,6 +90,8 @@ interface Value {
   queued: string[]
   /** When the step running now started. */
   since: number | null
+  /** While a test runs: where each of its steps is, by step id. */
+  live: Record<string, LiveSeen>
   /** Why the last run could not happen. */
   problem: string | null
   /** What has to be fixed in a step before anything can run, by step id. */
@@ -101,6 +105,31 @@ interface Value {
     /** For a run of every step: their ids, in order. */
     order?: string[],
   ) => Promise<TrialMany | null>
+}
+
+/** A step of a running test as this page saw it: `since` is this page's
+ * clock when it entered its state (preparing or running), for its timer. */
+export interface LiveSeen extends LiveStep {
+  since: number | null
+}
+
+/** Where each step is now, from what the test said: a step keeps its timer
+ * while it stays in the same state. */
+export function seenLive(
+  prev: Record<string, LiveSeen>,
+  live: TrialLive,
+  now: number,
+): Record<string, LiveSeen> {
+  const out: Record<string, LiveSeen> = {}
+  for (const step of live.steps) {
+    const was = prev[step.id]
+    const going = step.state === 'preparing' || step.state === 'running'
+    out[step.id] = {
+      ...step,
+      since: !going ? null : was?.state === step.state ? was.since : now,
+    }
+  }
+  return out
 }
 
 /** A value a workflow asks for when it is started. */
@@ -153,6 +182,7 @@ const Ctx = createContext<Value>({
   running: null,
   queued: [],
   since: null,
+  live: {},
   problem: null,
   toFix: {},
   at: null,
@@ -256,6 +286,7 @@ export function SampleProvider({
   const [running, setRunning] = useState<string | null>(null)
   const [queued, setQueued] = useState<string[]>([])
   const [since, setSince] = useState<number | null>(null)
+  const [live, setLive] = useState<Record<string, LiveSeen>>({})
   const [problem, setProblem] = useState<string | null>(null)
   const [toFix, setToFix] = useState<Record<string, string>>({})
   const [at, setAt] = useState<number | null>(null)
@@ -389,7 +420,9 @@ export function SampleProvider({
             inputs,
             values: typedValues(JSON.parse(valuesKey) as AskedValue[], given),
             madeUp: made,
+            onLive: (l) => setLive((prev) => seenLive(prev, l, Date.now())),
           })
+          setLive({})
           last = data
           const one = madeUpNamed(data.trials[0], kind)
           const at = Date.now()
@@ -439,6 +472,7 @@ export function SampleProvider({
         setRunning(null)
         setQueued([])
         setSince(null)
+        setLive({})
       }
     },
     [
@@ -482,6 +516,7 @@ export function SampleProvider({
       running,
       queued,
       since,
+      live,
       problem,
       toFix,
       at,
@@ -509,6 +544,7 @@ export function SampleProvider({
       running,
       queued,
       since,
+      live,
       problem,
       toFix,
       at,

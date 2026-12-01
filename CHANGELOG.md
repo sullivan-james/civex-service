@@ -8,6 +8,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **A test as it goes.** While a workflow is tested, each step's card says
+  where it is: Waiting, Waiting for a runner…, Preparing… (first run only)
+  while a Prepare box is built, Testing… with its time, then ✓ or ✗. The Test
+  pane shows the last lines the open step has printed so far (or the running
+  step's). A step whose Prepare box has been built is tagged "prepared" until
+  that text changes. A local test is followed by a word the page names
+  (`watch` on try-many, `GET /workflows/try-many/{watch}/steps`); a host is
+  told each step's change through `try_for_host(on_step=...)` and answers it
+  on the trial as `live`.
 - **Values asked for at start.** A workflow's `inputs:` can declare plain
   values with a default (`cutoff: {type: value, default: 40}`); steps read them
   as `__input__.cutoff`. The builder has **Asks for** in Start; Run on a record

@@ -11,7 +11,7 @@ import {
   stepName,
   type StepFlow as Flow,
 } from '../../../utils/workflowFlow'
-import { runKey, useSample, type StepRan } from '../Sample'
+import { runKey, useSample, type LiveSeen, type StepRan } from '../Sample'
 import { StepGave } from './StepGave'
 import { firstLine } from '../../../utils/stepGave'
 import { findSource, useSources } from '../editor/SourceChooser'
@@ -85,6 +85,8 @@ function StepState({
   running,
   waiting,
   since,
+  live,
+  builds,
 }: {
   ran?: StepRan
   stale: boolean
@@ -95,10 +97,61 @@ function StepState({
   waiting?: boolean
   /** When the running step started, for its timer. */
   since?: number | null
+  /** Where it is in the test running now, when the test says. */
+  live?: LiveSeen
+  /** Getting it ready is a one-off build (a Prepare box, or any step run
+   * here); otherwise it is the host starting a sandbox for it. */
+  builds?: boolean
 }) {
-  const now = useNow(running)
+  const now = useNow(running || !!live?.since)
   const status = ran?.exec.status
   const secs = running && since ? Math.max(0, (now - since) / 1000) : 0
+  if (live) {
+    const s = live.since
+      ? ` ${Math.max(0, (now - live.since) / 1000).toFixed(0)} s`
+      : ''
+    const [text, mark, danger] =
+      live.state === 'waiting'
+        ? ['Waiting', '', false]
+        : live.state === 'queued'
+          ? ['Waiting for a runner…', '', false]
+          : live.state === 'preparing'
+            ? [
+                builds ? `Preparing…${s} (first run only)` : `Starting…${s}`,
+                '',
+                false,
+              ]
+            : live.state === 'running'
+              ? [`Testing…${s}`, '', false]
+              : live.state === 'failed'
+                ? ['Failed', '✗', true]
+                : live.state === 'skipped'
+                  ? ['Skipped', '–', false]
+                  : [
+                      live.seconds !== null
+                        ? `Tested in ${live.seconds.toFixed(1)} s`
+                        : 'Tested',
+                      '✓',
+                      false,
+                    ]
+    return mark ? (
+      <span
+        className={`text-xs ${danger ? 'text-danger' : 'text-fg-muted'}`}
+        title={text}
+        aria-label={text}
+        role="img"
+      >
+        {mark}
+        {live.state === 'done' && live.seconds !== null && (
+          <span aria-hidden> {live.seconds.toFixed(1)} s</span>
+        )}
+      </span>
+    ) : (
+      <span className="text-xs text-fg-muted" role="status">
+        {text}
+      </span>
+    )
+  }
   if (running || waiting)
     return (
       <span className="text-xs text-fg-muted" role="status">
@@ -212,6 +265,23 @@ export function PipelineView({
   }
   const sample = useSample()
   const key = runKey(content, scripts)
+  // The Prepare text of each step at its last good test: built then, and
+  // reused until that text changes.
+  const [prepared, setPrepared] = useState<Record<string, string>>({})
+  const [stepsSeen, setStepsSeen] = useState(sample.steps)
+  if (stepsSeen !== sample.steps) {
+    // A test ended: what it built is the Prepare text as it is now (a later
+    // edit must not count as prepared).
+    setStepsSeen(sample.steps)
+    const now: Record<string, string> = {}
+    for (const st of draft.steps) {
+      const ran = sample.steps[st.id]
+      if (ran?.exec.status === 'success' && (st.run?.setup.length ?? 0) > 0)
+        now[st.id] = st.run!.setup.join('\n')
+    }
+    if (Object.keys(now).length > 0)
+      setPrepared((prev) => ({ ...prev, ...now }))
+  }
   const fieldLabel = (f: string) => {
     const own = schemas.find((x) => x.name === draft.schema)
     return displayLabel(f, own?.fields.find((x) => x.name === f)?.label)
@@ -347,8 +417,17 @@ export function PipelineView({
                           running={runningThis}
                           waiting={waiting}
                           since={sample.since}
+                          live={sample.live[step.id]}
+                          builds={
+                            !sample.onHost || (step.run?.setup.length ?? 0) > 0
+                          }
                         />
                       )}
+                      {!readOnly &&
+                        (step.run?.setup.length ?? 0) > 0 &&
+                        prepared[step.id] === step.run?.setup.join('\n') && (
+                          <Badge>prepared</Badge>
+                        )}
                       {title}
                       {needs(i) && NEEDS}
                     </span>

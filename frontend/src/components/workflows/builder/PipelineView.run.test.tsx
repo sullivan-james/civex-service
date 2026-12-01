@@ -10,9 +10,12 @@ import { SampleBar, SampleProvider } from '../Sample'
 import { PipelineView } from './PipelineView'
 
 const tryMany = vi.hoisted(() => vi.fn())
+const watchTry = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({ record_id: null, steps: [] }),
+)
 vi.mock('../../../api/workflows', async (original) => ({
   ...(await original<typeof import('../../../api/workflows')>()),
-  workflowsApi: { sources: vi.fn().mockResolvedValue([]), tryMany },
+  workflowsApi: { sources: vi.fn().mockResolvedValue([]), tryMany, watchTry },
 }))
 const record = {
   id: 'rec-1',
@@ -51,8 +54,11 @@ const exec = (step_id: string, outputs: Record<string, unknown>) => ({
   depends_on: [],
 })
 
-function show(content: string, asks: { name: string; label: string }[] = []) {
-  const steps = [run('read'), run('clean')]
+function show(
+  content: string,
+  asks: { name: string; label: string }[] = [],
+  steps: DraftStep[] = [run('read'), run('clean')],
+) {
   const draft = { ...emptyDraft(), name: 'W', schema: 'r', steps }
   return (
     <QueryClientProvider client={new QueryClient()}>
@@ -212,6 +218,8 @@ describe('running on the sample from the pipeline', () => {
       {},
       undefined,
       undefined,
+      {},
+      expect.any(String),
     )
     expect(screen.getByText('Annotation: Y')).toBeInTheDocument()
     // One line by default; the first rows on a click.
@@ -228,9 +236,71 @@ describe('running on the sample from the pipeline', () => {
       {},
       'read',
       undefined,
+      {},
+      expect.any(String),
     )
     // Once the workflow has changed, what it gave is marked out of date.
     rerender(show('v2'))
     expect(screen.getAllByText('· out of date').length).toBeGreaterThan(0)
+  })
+})
+
+describe('a test as it goes', () => {
+  it('says where each step is while it runs, then marks a built step prepared', async () => {
+    window.matchMedia ??= ((q: string) => ({
+      matches: false,
+      media: q,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    localStorage.clear()
+    tryMany.mockReset()
+    let finish: (v: unknown) => void = () => {}
+    tryMany.mockReturnValue(new Promise((r) => (finish = r)))
+    watchTry.mockResolvedValue({
+      record_id: 'rec-1',
+      steps: [
+        { id: 'read', state: 'preparing', seconds: 2, log: [] },
+        { id: 'clean', state: 'waiting', seconds: null, log: [] },
+      ],
+    })
+    const built = {
+      ...run('read'),
+      run: { ...run('read').run!, setup: ['pip install pandas'] },
+    }
+    render(show('v1', [], [built, run('clean')]))
+    const user = userEvent.setup()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^Test$/ })).toBeEnabled(),
+    )
+    await user.click(screen.getByRole('button', { name: /^Test$/ }))
+    expect(
+      await screen.findByText(/Preparing… .*\(first run only\)/, undefined, {
+        timeout: 3000,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Waiting')).toBeInTheDocument()
+    // The test named itself so the page could follow it.
+    expect(watchTry).toHaveBeenCalledWith(tryMany.mock.calls[0][8])
+    finish({
+      sampled: false,
+      trials: [
+        {
+          record_id: 'rec-1',
+          name: '2021-02-18_0810',
+          problem: null,
+          result: {
+            ok: true,
+            changes: [],
+            would_start: {},
+            error: null,
+            log: null,
+            steps: [exec('read', {}), exec('clean', {})],
+          },
+        },
+      ],
+    })
+    expect(await screen.findByText('prepared')).toBeInTheDocument()
+    expect(screen.queryByText(/Preparing…/)).toBeNull()
   })
 })
