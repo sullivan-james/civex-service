@@ -2665,20 +2665,29 @@ def _step_story(step: dict[str, Any]) -> dict[str, Any]:
     return story
 
 
-# What a program step's outputs carry besides what it gave.
+# What a step's outputs carry besides what it gave (the page's `MACHINERY`,
+# and every `records_*` count).
 _NOT_GIVEN = frozenset(
     {
         "log",
         "warnings",
+        "notes",
         "undeclared",
         "updates",
         "resolved",
-        "records_set",
-        "records_created",
-        "records_deleted",
+        "environment",
+        "exit_code",
+        "items",
+        "items_failed",
+        "ok",
+        "error",
+        "files_staged",
         "files",
     }
 )
+
+
+_WROTE = ("records_created", "records_set", "records_deleted")
 
 
 def _items(value: Any) -> int:
@@ -2733,17 +2742,37 @@ def run_stories(
                 )[:3]
         if (
             isinstance(outputs, dict)
+            and saved is None
+            and any(_items(outputs.get(k)) for k in _WROTE)
+        ):
+            # A step that wrote records (Save to record): what it saved.
+            wrote = st.setdefault("wrote", [0, 0, 0])
+            for i, k in enumerate(_WROTE):
+                wrote[i] += _items(outputs.get(k))
+        if (
+            isinstance(outputs, dict)
             and status != "skipped"
             and not not_saved.is_saving(outputs)
         ):
             for k, v in outputs.items():
-                if k in _NOT_GIVEN:
+                if k in _NOT_GIVEN or k.startswith("records_"):
                     continue
                 n = _items(v)
                 if n:
                     g = st["gave"].setdefault(k, [0, 0])
                     g[0] += 1
                     g[1] += n
+    for v in out.values():
+        if v["saved"] is None and "wrote" in v:
+            created, changed, _ = v["wrote"]
+            v["saved"] = StepSavedResponse(
+                created=created,
+                updated=changed,
+                unchanged=0,
+                not_saved=0,
+                not_for_step=0,
+                unit="record",
+            )
     return {
         k: {
             "got": [StepGotResponse(name=n, count=c) for n, c in v["got"].items()],
