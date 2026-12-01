@@ -1,6 +1,9 @@
 site_name: Civex
 site_description: Research data management — schemas, records, files, and workflows.
-site_url: https://civexdata.github.io/civex-docs/
+# The public site's address. A host that bundles these docs (served under its
+# own path, e.g. /help) builds with CIVEX_DOCS_SITE_URL= (empty): every link and
+# the diagram script are then relative, and no page points at the public site.
+site_url: !ENV [CIVEX_DOCS_SITE_URL, "https://civexdata.github.io/civex-docs/"]
 # No repo_url/edit_uri: the source repo is private, so a header repo link and an
 # "Edit this page" pencil would 404 for every visitor to the public site.
 use_directory_urls: false

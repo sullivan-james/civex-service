@@ -530,9 +530,47 @@ def guide_find_and_edit(page: Page, base: str) -> None:
     shot("history")
 
 
+def guide_connect(page: Page, base: str) -> None:
+    """Connecting an empty project to one on a server (up to the approval)."""
+    shot = Shots(page, "connect")
+    page.goto(base + "/")
+    link = page.get_by_role("link", name="connect to a server")
+    link.wait_for()
+    shot("home-link", link.locator("xpath=ancestor::p[1]"), pad=24)
+    link.click()
+    address = page.get_by_label("Server address")
+    address.wait_for()
+    shot("connect-empty")
+    address.fill("https://data.example.org/library/books")
+    page.get_by_test_id("plan").wait_for()
+    shot("connect-plan")
+    page.goto(base + "/settings/sync")
+    page.get_by_text("Authority").first.wait_for()
+    shot("settings-sync")
+
+
+def guide_around(page: Page, base: str) -> None:
+    """Find your way around: home, a collection, Jump to, the Project menu."""
+    shot = Shots(page, "around")
+    seed_library(Api(base))
+    page.goto(base + "/")
+    page.locator("main").get_by_text("Recent activity").wait_for()
+    shot("home")
+    page.goto(base + "/collections/books")
+    page.get_by_text("The Left Hand of Darkness").first.wait_for()
+    shot("collection")
+    page.get_by_role("button", name="Jump to").click()
+    page.get_by_placeholder("Jump to a collection", exact=False).fill("earth")
+    page.get_by_role("dialog").get_by_text("A Wizard of Earthsea").first.wait_for()
+    shot("jump-to", settle=False)
+    page.keyboard.press("Escape")
+
+
 GUIDES: dict[str, Callable[[Page, str], None]] = {
     "first-project": guide_first_project,
     "find-and-edit": guide_find_and_edit,
+    "connect": guide_connect,
+    "around": guide_around,
 }
 
 
