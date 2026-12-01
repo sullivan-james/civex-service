@@ -439,11 +439,11 @@ def try_for_host(
     not yet tried are left out. `on_record` is told each answer as it comes.
     `only_step` runs just that step (`try_workflow`). `made_up` (`TrialRequest.
     made_up`) is a record made up for the trial: it is created first, in the
-    same rolled-back transaction, and tried on in place of `record_ids`.
+    same rolled-back transaction, whatever the workflow may do (the person who
+    asked for it was checked then), and tried on in place of `record_ids`.
     Raises `WorkflowValidationError` when `content` does not pass its checks."""
     from civex.context import build_context
     from civex.domain.exceptions import (
-        NotAllowedError,
         NotFoundError,
         ValidationError,
     )
@@ -467,18 +467,16 @@ def try_for_host(
                 break
             try:
                 if made_up is not None:
-                    try:
-                        ctx.record_svc.add(
-                            str(made_up["collection"]),
-                            str(made_up["schema_name"]),
-                            dict(made_up.get("data") or {}),
-                            parent_record_id=made_up.get("parent_record_id"),
-                            record_id=uuid.UUID(str(made_up["id"])),
-                        )
-                    except NotAllowedError as e:
-                        raise ValidationError(
-                            f"The made-up record can't be made for this test: {e}"
-                        )
+                    # The person who asked was checked then (`may_make_up`): the
+                    # record is theirs, not the workflow's, so a workflow that
+                    # only reads is tested on one too.
+                    ctx.record_svc.add_made_up(
+                        str(made_up["collection"]),
+                        str(made_up["schema_name"]),
+                        dict(made_up.get("data") or {}),
+                        parent_record_id=made_up.get("parent_record_id"),
+                        record_id=uuid.UUID(str(made_up["id"])),
+                    )
                 result = try_workflow(
                     ctx,
                     wf_def,

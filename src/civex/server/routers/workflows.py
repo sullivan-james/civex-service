@@ -723,6 +723,28 @@ def _given_inputs(
 MADE_UP_PART = "made_up."
 
 
+def _may_make_up(ctx: AppContext, spec: MadeUpRecord, with_files: bool) -> None:
+    """The made-up record is the tester's, not the workflow's: the person must
+    be able to add one of its kind in that collection (and add files when it
+    carries any), whatever the workflow itself may do."""
+    from civex.domain.file_access import pluralize
+    from civex.domain.naming import display_label
+    from civex.domain.permissions import ADD_FILES, WRITE_RECORDS
+
+    dataset = ctx.dataset_svc.get(spec.collection)
+    perms = ctx.project.permissions
+    if perms.can(WRITE_RECORDS, dataset.id) and (
+        not with_files or perms.can(ADD_FILES, dataset.id)
+    ):
+        return
+    schema = ctx.schema_svc.get(spec.schema_name)
+    kind = pluralize(display_label(schema.name, schema.label))
+    raise HTTPException(
+        403,
+        detail=f"You can't add {kind} here, so you can't make one up to test on.",
+    )
+
+
 async def _make_up(ctx: AppContext, form: Any, spec: MadeUpRecord) -> str:
     """Create the record a trial is to run on, in the trial's own transaction
     (which is always rolled back): its files are the form's `made_up.<field>`
@@ -743,7 +765,14 @@ async def _make_up(ctx: AppContext, form: Any, spec: MadeUpRecord) -> str:
         raise HTTPException(422, detail="The made-up record's id is not valid.")
     dataset = ctx.dataset_svc.get(spec.collection)
     data = dict(spec.data)
-    _check_held(ctx, (sha for v in data.values() for sha in _cited(v)))
+    parts = [
+        key
+        for key, part in (form.multi_items() if form is not None else ())
+        if key.startswith(MADE_UP_PART) and isinstance(part, UploadFile)
+    ]
+    cited = [sha for v in data.values() for sha in _cited(v)]
+    _may_make_up(ctx, spec, bool(parts or cited))
+    _check_held(ctx, cited)
     for key, part in form.multi_items() if form is not None else ():
         if not key.startswith(MADE_UP_PART) or not isinstance(part, UploadFile):
             continue
@@ -1029,7 +1058,9 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
         ids = list(dict.fromkeys(body.record_ids))
     given = _given_inputs(body, wf_def, ctx)
     if made_up is not None:
-        _check_held(ctx, (sha for v in made_up.data.values() for sha in _cited(v)))
+        cited = [sha for v in made_up.data.values() for sha in _cited(v)]
+        _may_make_up(ctx, made_up, bool(cited))
+        _check_held(ctx, cited)
     problems: list[TrialOnRecord] = []
     valid: list[str] = []
     for raw in ids:
