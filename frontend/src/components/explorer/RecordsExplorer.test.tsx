@@ -926,8 +926,7 @@ describe('RecordsExplorer', () => {
     expect(within(rail).getByText('Selection')).toBeInTheDocument()
   })
 
-  it('inside a record it is just the rows, with its tools opened in place', async () => {
-    const user = userEvent.setup()
+  it('inside a record it shows the same tools as a collection, no toggle', async () => {
     renderExplorer({ root: { id: 'e1' }, scopeLabel: 'E1' }, '/records/e1')
     await screen.findByText('96')
     // The kinds inside are a click each.
@@ -940,37 +939,18 @@ describe('RecordsExplorer', () => {
     ).toBeInTheDocument()
     // The page's own heading says where we are: no trail repeating it.
     expect(screen.queryByRole('heading', { name: 'Recording' })).toBeNull()
-    // What it contains is the heading; Filter and Charts sit by the search.
     expect(
       within(kinds).getByRole('heading', { name: 'Contains' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Filter' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    )
     expect(screen.getByRole('button', { name: 'Charts' })).toBeInTheDocument()
-    // No tools until asked for; and no second place to go for them.
+    // Filters, columns and export are there at once: no Filter toggle.
     expect(screen.getByRole('searchbox')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Export/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Columns/ })).toBeNull()
-    // Rows can be ticked here as on any list (to edit, run or delete).
-    expect(screen.getAllByRole('checkbox').length).toBeGreaterThan(0)
-    expect(screen.queryByRole('link', { name: /Filter/ })).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Filter' }))
-    expect(screen.getByRole('button', { name: 'Filter' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
     expect(screen.getByRole('button', { name: /^Export/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Columns/ })).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Add filter' }),
-    ).toBeInTheDocument()
-    // Still the same list, inside the same record.
+    expect(screen.getByRole('button', { name: /Filter/ })).toBeInTheDocument()
+    // Rows can be ticked here as on any list (to edit, run or delete).
+    expect(screen.getAllByRole('checkbox').length).toBeGreaterThan(0)
     expect(lastRecordCall().params.get('within')).toBe('e1')
-    await user.click(screen.getByRole('button', { name: 'Filter' }))
-    expect(screen.queryByRole('button', { name: /^Export/ })).toBeNull()
   })
 
   it('moving up a level sets aside a sort and a bare filter that only fit the level below', async () => {

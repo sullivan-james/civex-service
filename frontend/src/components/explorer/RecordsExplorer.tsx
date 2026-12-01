@@ -39,7 +39,6 @@ import {
 import {
   AlertTriangle,
   BarChart3,
-  ListFilter,
   MessageSquare,
   PanelRightOpen,
   ChevronDown,
@@ -151,13 +150,9 @@ export function RecordsExplorer({
   const x = useExplorer(scope)
   const { state, patch, listed, listedName, allKinds } = x
   const dataset = scope.dataset
-  // Shown under a record's fields ("Inside this …"): a quieter explorer.
+  // Shown under a record's fields ("Inside this …"): the same tools as a
+  // collection, a quieter look (no trail, charts folded, no totals).
   const inside = !!scope.root
-  // There it starts as just the rows. Its tools (filters, saved filters,
-  // columns, charts, export, ticking rows) open in place, in this same list,
-  // so there is one place for a record's contents, not two.
-  const [tools, setTools] = useState(false)
-  const quiet = inside && !tools && !x.filter
   const { data: collection } = useCollection(dataset ?? '')
   const location = useLocation()
 
@@ -221,8 +216,7 @@ export function RecordsExplorer({
     listed &&
       !x.page.error &&
       x.page.data !== undefined &&
-      // Not counted under a record's fields, where it isn't shown.
-      (showChecks || (!quiet && listedTotal <= CHECK_COUNT_UP_TO))
+      (showChecks || listedTotal <= CHECK_COUNT_UP_TO)
       ? queryBody({ ...x.query, sort: undefined }, dataset)
       : null,
   )
@@ -306,7 +300,7 @@ export function RecordsExplorer({
   // --- totals under the table, for every record listed.
   const totalsAsk = listed ? totalsMeasures(x.columnNames, listed.fields) : []
   const totals = useRecordSummary(
-    rowsIn && !quiet && totalsAsk.length > 0 && listedTotal > 0
+    rowsIn && !inside && totalsAsk.length > 0 && listedTotal > 0
       ? { ...records, group_by: [], measures: totalsAsk }
       : null,
   )
@@ -766,16 +760,6 @@ export function RecordsExplorer({
           </div>
           {inside && listed && !aside && (
             <>
-              {/* The list's own tools (filters, saved filters, columns,
-                  export, ticking rows), opened here. */}
-              <Button
-                size="sm"
-                aria-pressed={tools || !!x.filter}
-                disabled={!!x.filter}
-                onClick={() => setTools((on) => !on)}
-              >
-                <ListFilter size={14} /> Filter
-              </Button>
               <Button
                 size="sm"
                 aria-pressed={!chartsHidden}
@@ -804,12 +788,8 @@ export function RecordsExplorer({
         </div>
 
         {/* The view's own controls: which rows (saved filters and the conditions
-            below), which columns, and Export of what that leaves. Inside a
-            record's page they open with the list's other tools. */}
-        <div
-          hidden={quiet}
-          className={`flex flex-wrap items-start gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10 ${quiet ? 'hidden' : ''}`}
-        >
+            below), which columns, and Export of what that leaves. */}
+        <div className="flex flex-wrap items-start gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10">
           <div className="w-full min-w-0 sm:w-auto sm:flex-1">
             {/* A saved filter belongs to one kind of record. */}
             {!allKinds && (
@@ -892,14 +872,12 @@ export function RecordsExplorer({
           </div>
         </div>
 
-        {(listed || allKinds) && (!quiet || x.filter) && (
+        {(listed || allKinds) && (
           <FilterControls
             wire={x.filter}
             fields={x.filterFields}
             listedSchema={listed?.name ?? ''}
             records={listed ? records : undefined}
-            // Beside a Filter button that opened this, it adds a condition.
-            addLabel={inside ? 'Add filter' : undefined}
             onChange={(filter) => patch({ filter })}
           />
         )}
@@ -996,27 +974,20 @@ export function RecordsExplorer({
                             : plural(listedLabel)}
                         </p>
                       )}
-                      {listed &&
-                        !quiet &&
-                        !!issuesFound &&
-                        !showChecks &&
-                        !showFiles && (
-                          // A fact beside the count: nothing is shown when all is well.
-                          <Button
-                            size="sm"
-                            variant="link"
-                            onClick={() => setShow('checks')}
-                          >
-                            <AlertTriangle
-                              size={14}
-                              className="text-attention"
-                            />
-                            {issuesFound.toLocaleString()}{' '}
-                            {issuesFound === 1 ? 'problem' : 'problems'}
-                          </Button>
-                        )}
+                      {listed && !!issuesFound && !showChecks && !showFiles && (
+                        // A fact beside the count: nothing is shown when all is well.
+                        <Button
+                          size="sm"
+                          variant="link"
+                          onClick={() => setShow('checks')}
+                        >
+                          <AlertTriangle size={14} className="text-attention" />
+                          {issuesFound.toLocaleString()}{' '}
+                          {issuesFound === 1 ? 'problem' : 'problems'}
+                        </Button>
+                      )}
                       {/* Beside the count of the records whose columns they are. */}
-                      {!quiet && !aside && !chartsOnly && columnsButton}
+                      {!aside && !chartsOnly && columnsButton}
                       {openNotes > 0 && !aside && (
                         // Clicking it lists them: the filter gains "has open notes".
                         <Button
@@ -1270,7 +1241,7 @@ export function RecordsExplorer({
                             onSortChange={toggleSort}
                             selection={dataset ? picked.table : undefined}
                             totals={
-                              !quiet && totalsAsk.length > 0 && totals.data
+                              !inside && totalsAsk.length > 0 && totals.data
                                 ? {
                                     label: `All ${total.toLocaleString()}`,
                                     cells: totalsCells(
