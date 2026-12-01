@@ -23,13 +23,14 @@ civex opens the new project at its home page.
 
 ## 2. Start a collection
 
-1. Click **Start a collection** (or **Collections** in the menu on the left,
-   then **New collection**).
+1. Click **Start a collection** (or **Collections** in the menu on the left),
+   then **New collection**.
 2. Type a name, `books`, and a description if you like.
 
     ![The New collection form with the name books](../assets/screens/first-project/03-new-collection.png)
 
-3. Click **Create collection**, then click **books** in the list.
+3. Click **Create collection**, then click **books** in the list. (If
+   **books** isn't listed yet, reload the page.)
 
 The collection is empty. Before you add a book, tell civex what a book looks
 like.
