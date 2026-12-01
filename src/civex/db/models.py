@@ -746,8 +746,20 @@ class WorkflowJob(Base):
     created_at: Mapped[datetime] = mapped_column(_UTCDateTime(), default=_now)
     started_at: Mapped[datetime | None] = mapped_column(_UTCDateTime(), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(_UTCDateTime(), nullable=True)
+    # How many warnings (`civex warn`) the run's steps left; a run that
+    # completed with some is "completed with warnings". The warnings themselves
+    # are `JobWarning` rows.
+    warning_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
 
     record: Mapped[Record] = relationship("Record")
+    warnings: Mapped[list["JobWarning"]] = relationship(
+        "JobWarning",
+        cascade="all, delete-orphan",
+        order_by="JobWarning.position",
+        lazy="selectin",
+    )
     steps: Mapped[list["StepExecution"]] = relationship(
         "StepExecution",
         back_populates="job",
@@ -827,6 +839,25 @@ class JobAffectedSchema(Base):
     schema_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("schemas.id", ondelete="CASCADE"), primary_key=True
     )
+
+
+class JobWarning(Base):
+    """A note a workflow step left with `civex warn` (level "warn") or `civex
+    fail` (level "fail"), kept apart from the step's JSON so "what was flagged
+    on record X" is a lookup. `record_id` is not a FK: it is what the step
+    named. A note never holds back or undoes a record change."""
+
+    __tablename__ = "job_warnings"
+    __table_args__ = (Index("ix_job_warnings_record", "record_id"),)
+
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workflow_jobs.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    step_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    level: Mapped[str] = mapped_column(String(10), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    record_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class JobAffectedRecord(Base):

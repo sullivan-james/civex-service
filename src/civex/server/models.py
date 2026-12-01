@@ -13,7 +13,14 @@ from pydantic import BaseModel, Field, field_validator
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
-from civex.workflows.hosted_runs import HostArtifact, HostRun, HostRunDetail
+from civex.workflows.step_environment import bounded as bounded_environment
+from civex.workflows.hosted_runs import (
+    MAX_STEP_LOG_LINES,
+    MAX_WARNINGS,
+    HostArtifact,
+    HostRun,
+    HostRunDetail,
+)
 from civex.domain.table_import import ColumnChoice, ImportSpec
 from civex.domain.dtos import (
     POINTS_DEFAULT_LIMIT,
@@ -2160,6 +2167,27 @@ class WorkflowEnabledRequest(BaseModel):
     )
 
 
+class StepOptionResponse(BaseModel):
+    name: str
+    type: str = Field(description="string, number, integer, boolean or choice")
+    label: str
+    description: str | None = None
+    default: Any = None
+    required: bool
+    choices: list[Any] = []
+
+
+class StepFolderResponse(BaseModel):
+    path: str = Field(description="The folder, relative to the workflow's files.")
+    name: str | None = None
+    description: str | None = None
+    image: str | None = None
+    options: list[StepOptionResponse] = []
+    error: str | None = Field(
+        default=None, description="Why its step.yaml can't be used, when it can't."
+    )
+
+
 class WorkflowFilesResponse(BaseModel):
     folder: str = Field(
         description="The workflow's own folder under _civex (`steps/<name>/`): "
@@ -2251,6 +2279,20 @@ class TrialFieldChange(BaseModel):
     )
     before: Any = Field(None, description="The value before the run (null: none).")
     after: Any = Field(None, description="The value the run would leave.")
+    clipped: bool = Field(
+        False, description="A long value was cut short (text, or a long list)."
+    )
+
+
+class TrialFilePreview(BaseModel):
+    """What a small file a trial would store looks like, inline: its first
+    bytes as text, or a small raster image as a data URL."""
+
+    kind: str = Field(description="text or image.")
+    text: str | None = Field(None, description="For text: the file's first bytes.")
+    data_url: str | None = Field(
+        None, description="For an image: `data:image/...;base64,...`."
+    )
 
 
 class TrialRecordChange(BaseModel):
@@ -2260,7 +2302,16 @@ class TrialRecordChange(BaseModel):
     action: str = Field(description="created, updated or deleted.")
     fields: list[TrialFieldChange] = Field(
         default_factory=list,
-        description="The values that would differ; for a new record, those it sets.",
+        description="The values that would differ; for a new record, those it sets "
+        "(a file field's value is the file's name, size and hash).",
+    )
+    more_fields: int = Field(
+        0, description="Changed values left out: only the first are listed."
+    )
+    previews: dict[str, TrialFilePreview] = Field(
+        default_factory=dict,
+        description="Small files the run would store, by sha256 (the `sha256` of "
+        "the file value in `fields`): shown inline. A file with none has no preview.",
     )
 
 
@@ -2272,7 +2323,11 @@ class WorkflowTrialResponse(BaseModel):
     )
     changes: list[TrialRecordChange] = Field(
         default_factory=list,
-        description="Every record the run would create, change or delete.",
+        description="Every record the run would create, change or delete (the "
+        "tried record first; at most the first 50).",
+    )
+    more_changes: int = Field(
+        0, description="Records it touched beyond those in `changes`."
     )
     would_start: dict[str, int] = Field(
         default_factory=dict,
@@ -2285,6 +2340,27 @@ class WorkflowTrialResponse(BaseModel):
 
 
 # --- Jobs ---
+
+
+class RunNoteResponse(BaseModel):
+    """One thing a workflow step flagged: `civex warn` (level `warn`, the step
+    went on) or `civex fail` (level `fail`, the step stopped)."""
+
+    level: Literal["warn", "fail"]
+    step: str
+    message: str
+    record: str | None = Field(
+        default=None, description="The record it is about, when the step named one."
+    )
+
+
+class RunWarningResponse(RunNoteResponse):
+    """A note with the run it came from, for showing beside a record."""
+
+    job_id: str
+    workflow_name: str
+    status: str
+    finished_at: datetime | None = None
 
 
 class WorkflowJobResponse(BaseModel):
@@ -2328,6 +2404,24 @@ class WorkflowJobResponse(BaseModel):
         ),
     )
 
+    outcome: str = Field(
+        default="",
+        description=(
+            "`status`, except a run that completed but left warnings "
+            "(`civex warn`) is `completed_with_warnings`."
+        ),
+    )
+    warning_count: int = Field(
+        default=0, description="How many warnings (not failures) the run's steps left."
+    )
+    warnings: list[RunNoteResponse] = Field(
+        default_factory=list,
+        description=(
+            "What the steps flagged with `civex warn` / `civex fail`, in order. "
+            "Notes on the run only: they never held back a record change."
+        ),
+    )
+
     @classmethod
     def from_dto(cls, dto: WorkflowJobDTO) -> WorkflowJobResponse:
         return cls(
@@ -2347,6 +2441,9 @@ class WorkflowJobResponse(BaseModel):
             finished_at=dto.finished_at,
             depth=dto.depth,
             trigger_detail=dto.trigger_detail,
+            outcome=dto.outcome,
+            warning_count=dto.warning_count,
+            warnings=[RunNoteResponse(**w) for w in dto.warnings],
         )
 
 
@@ -2355,6 +2452,18 @@ class WorkflowRunStepResponse(BaseModel):
     plugin: str
     status: str
     duration_seconds: float
+    log: list[str] = Field(
+        default_factory=list, description="What the step printed, a line each."
+    )
+    notes: list[str] = Field(
+        default_factory=list,
+        description="What the host did for the step (cache restored, ...), a host's runs only.",
+    )
+    environment: dict[str, str] = Field(
+        default_factory=dict,
+        description="What the step ran in (an image and its digest, or this "
+        "machine's OS and tools), when the host says.",
+    )
 
 
 class ArtifactResponse(BaseModel):
@@ -2453,6 +2562,19 @@ class WorkflowRunResponse(BaseModel):
         description="The records a host's run did not get done, and why, when "
         "the host tracks them (at most 100).",
     )
+    outcome: str = Field(
+        default="",
+        description="`status`, except a completed run that left warnings is "
+        "`completed_with_warnings`.",
+    )
+    warning_count: int = Field(
+        default=0, description="How many warnings the run's steps left (`civex warn`)."
+    )
+    warnings: list[RunNoteResponse] | None = Field(
+        default=None,
+        description="The warnings a host's run left, in order, when it keeps "
+        "them (at most 100; `warning_count` is the total).",
+    )
 
     @classmethod
     def from_host(
@@ -2488,6 +2610,9 @@ class WorkflowRunResponse(BaseModel):
                     plugin="",
                     status=x.status,
                     duration_seconds=x.duration_seconds or 0.0,
+                    log=x.log[-MAX_STEP_LOG_LINES:],
+                    notes=x.notes[-MAX_STEP_LOG_LINES:],
+                    environment=bounded_environment(x.environment),
                 )
                 for x in detail.steps
             ]
@@ -2509,6 +2634,18 @@ class WorkflowRunResponse(BaseModel):
                 for f in detail.failed_records
             ]
             if detail is not None and detail.failed_records is not None
+            else None,
+            outcome="completed_with_warnings"
+            if run.status == "completed" and run.warning_count > 0
+            else run.status,
+            warning_count=run.warning_count,
+            warnings=[
+                RunNoteResponse(
+                    level="warn", step=w.step, message=w.message, record=w.record_id
+                )
+                for w in detail.warnings[:MAX_WARNINGS]
+            ]
+            if detail is not None and detail.warnings is not None
             else None,
             step=run.step,
             done=run.done,
@@ -2613,11 +2750,17 @@ class RerunJobsResponse(BaseModel):
     )
 
 
-class RunManyRequest(BaseModel):
-    record_ids: list[str] = Field(
+class RunManyRequest(RecordQueryRequest):
+    """Which records to run on: exactly `record_ids`, or every record the query
+    (`schema_name`, `collection`, `within`, `filter`, `where`, `search`) lists:
+    "all N matching" is what a list with those filters shows."""
+
+    record_ids: list[str] | None = Field(
+        default=None,
         min_length=1,
-        max_length=500,
-        description="Ids of the records to run the workflow on, one run each.",
+        max_length=2000,
+        description="Exactly these records (the query fields are then ignored). "
+        "To go past 2000, send the query instead.",
     )
 
 
@@ -2641,12 +2784,20 @@ class RunManyResponse(BaseModel):
     hosted: HostedRunResponse | None = Field(
         default=None,
         description="Set instead of `started` when the host makes the runs "
-        "itself: one run for all the records.",
+        "itself: the first run it was handed (one run for up to 10,000 records).",
     )
     skipped: list[SkippedJob] = Field(
         default_factory=list,
         description="Records the workflow was not run on, each with why: not "
         "found, or not the schema the workflow is for.",
+    )
+    runs: int = Field(
+        default=0,
+        description="How many runs were queued (or handed to the host) in all; "
+        "`started` lists at most the first 500.",
+    )
+    records: int = Field(
+        default=0, description="How many records those runs are for, in all."
     )
 
 
@@ -3176,6 +3327,24 @@ class BatchRevertResponse(BaseModel):
     reasons: list[dict[str, str]] = Field(
         description="The first of those left, as `record_id` and `reason`."
     )
+    records: int = Field(default=0, description="Distinct records involved.")
+    fields: int = Field(default=0, description="Fields put back (or that would be).")
+    not_undone: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Changes that are not to records, so not undone: `kind`, "
+        "`action` and `count`.",
+    )
+
+
+class RevertAfterRequest(BaseModel):
+    anchor: str = Field(
+        description="The id of an entry or batch, as in `/audit/events`: "
+        "everything written after it is undone."
+    )
+    filter: str | None = Field(
+        default=None, description="The history filter, as for `/audit/events`."
+    )
+    q: str | None = Field(default=None, description="Text filter, as for events.")
 
 
 class PaginatedAuditLogResponse(BaseModel):

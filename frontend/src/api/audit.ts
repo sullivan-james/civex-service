@@ -230,6 +230,23 @@ export const auditApi = {
     api.post<AuditBatch>('/audit/batches', { kind, label }),
   revertBatch: (batchId: string, force = false) =>
     api.post<BatchRevert>(`/audit/batches/${batchId}/revert`, { force }),
+
+  /** What rolling back to a point (undoing everything after an entry or
+   * batch, by anyone, narrowed by the filter) would do. */
+  revertAfterPlan: (anchor: string, query: AuditEventQuery = {}) => {
+    const qs = new URLSearchParams({ anchor })
+    if (query.filter) qs.set('filter', JSON.stringify(query.filter))
+    if (query.search) qs.set('q', query.search)
+    return api.get<BatchRevert>(`/audit/revert-after?${qs}`)
+  },
+
+  /** Roll back to the point, as one new event in history. */
+  revertAfter: (anchor: string, query: AuditEventQuery = {}) =>
+    api.post<BatchRevert>('/audit/revert-after', {
+      anchor,
+      filter: query.filter ? JSON.stringify(query.filter) : null,
+      q: query.search ?? null,
+    }),
 }
 
 /** Undoing a whole bulk edit: planned, or done. */
@@ -245,6 +262,12 @@ export interface BatchRevert {
   /** Changes that can't be undone; the first few, with why, in `reasons`. */
   left: number
   reasons: { record_id: string; reason: string }[]
+  /** Distinct records involved. */
+  records: number
+  /** Fields put back, or that would be. */
+  fields: number
+  /** Rolling back to a point: changes that are not to records, so not undone. */
+  not_undone: { kind: string; action: string; count: number }[]
 }
 
 /** What restoring everything deleted that a filter matches would do. */
@@ -272,7 +295,15 @@ export interface RestoreAllResult {
  * workflow run. */
 export interface AuditBatch {
   id: string
-  kind: 'import' | 'delete' | 'restore' | 'purge' | 'workflow' | 'move' | 'edit'
+  kind:
+    | 'import'
+    | 'delete'
+    | 'restore'
+    | 'purge'
+    | 'workflow'
+    | 'move'
+    | 'edit'
+    | 'undo'
   /** A workflow's name, or the file imported. */
   label: string | null
   /** What started it: a workflow run's id. */

@@ -207,6 +207,7 @@ class JobRunner:
         `continue-on-error`), and the steps after it are dropped, unapplied."""
         from civex.workflows.step_contract import (
             apply_changes,
+            failure_of,
             parse_response,
             read_step_out,
             read_step_tables,
@@ -217,11 +218,35 @@ class JobRunner:
         out_root = work / request["context"].get("out", "out")
         for i, r in enumerate(results):
             step = by_id.get(r.get("id"))
-            if step is None or r.get("status") != "success":
+            if step is None:
                 continue
             out = out_root / step.out
+            if r.get("status") != "success":
+                # A step that exited non-zero may have said why (`civex fail`),
+                # and flagged things before it did (`civex warn`).
+                try:
+                    said = parse_response(read_step_out(out, request), request)
+                except Exception:  # noqa: BLE001 - the step's own error stands
+                    continue
+                if said.warnings:
+                    r["warnings"] = said.warnings
+                why = failure_of(said)
+                if why is not None:
+                    r["error"] = why
+                continue
             try:
                 changes = parse_response(read_step_out(out, request), request)
+                why = failure_of(changes)
+                if why is not None:
+                    # Said `civex fail` but went on to exit 0: it failed. Its
+                    # changes are not applied.
+                    r["status"] = "failed"
+                    r["error"] = why
+                    r["warnings"] = changes.warnings
+                    if not step.continue_on_error:
+                        del results[i + 1 :]
+                        return
+                    continue
                 changes.tables = read_step_tables(
                     out, getattr(self._ctx, "run_dir", None)
                 )
@@ -232,4 +257,5 @@ class JobRunner:
                 r["fatal"] = True
                 del results[i + 1 :]
                 return
+            r["warnings"] = changes.warnings
             self.applied[step.id] = changes

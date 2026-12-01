@@ -3,7 +3,11 @@ import { useNavigate } from 'react-router'
 import type { Workflow } from '../../api/workflows'
 import { useListParams } from '../../hooks/useListParams'
 import { useLibrary, useRemoteStatus } from '../../hooks/useRemote'
-import { useDeleteWorkflow, useWorkflows } from '../../hooks/useWorkflows'
+import {
+  useDeleteWorkflow,
+  useLastRuns,
+  useWorkflows,
+} from '../../hooks/useWorkflows'
 import { errorMessage } from '../../lib/errors'
 import {
   SHOW_OPTIONS,
@@ -31,9 +35,11 @@ import { LibraryInstallDialog } from './LibraryInstallDialog'
 import { PublishDialog } from './PublishDialog'
 import { useFeatures } from '../../hooks/useFeatures'
 import { workflowsInLibrary } from '../../utils/features'
+import { runOnHref } from '../../utils/runOn'
+import { ago } from '../../utils/syncState'
+import { runStatusLabel } from '../../utils/glossary'
 
 interface WorkflowsPanelProps {
-  onRun: (workflow: Workflow) => void
   /** Only show workflows triggered by this schema's records (`record_schema`),
    * and not those only in the library. Omit for the full list (the Workflows
    * page). */
@@ -46,11 +52,7 @@ interface WorkflowsPanelProps {
  * one in the library, in one list: searchable, filterable by how each stands
  * with the library, and each a page of its own. Sharing is a row's actions,
  * not a separate place. */
-export function WorkflowsPanel({
-  onRun,
-  schemaName,
-  ns = '',
-}: WorkflowsPanelProps) {
+export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
   const navigate = useNavigate()
   const { data: local, isLoading, error } = useWorkflows()
   const { data: status } = useRemoteStatus()
@@ -59,6 +61,7 @@ export function WorkflowsPanel({
   const { data: library, error: libraryError } = useLibrary()
   const list = useListParams(ns, ['show'])
   const deleteWf = useDeleteWorkflow()
+  const lastRuns = useLastRuns()
 
   const [installing, setInstalling] = useState<WorkflowRow | null>(null)
   const [publishing, setPublishing] = useState<WorkflowRow | null>(null)
@@ -177,19 +180,36 @@ export function WorkflowsPanel({
       render: (r) =>
         r.triggers.length === 0 ? (
           <span className="text-fg-muted">By hand</span>
-        ) : r.local && !r.local.enabled ? (
-          <span className="text-xs text-fg-muted">
-            <Badge variant="attention">Off</Badge> {r.triggers.join('; ')}
-          </span>
         ) : (
-          <span className="text-xs">
-            {r.triggers.map((t) => (
-              <span key={t} className="block">
-                {t}
-              </span>
-            ))}
+          <span className="flex items-start gap-2 text-xs">
+            {r.local?.enabled === false && (
+              <span className="text-fg-muted">Off</span>
+            )}
+            <span className={r.local?.enabled === false ? 'text-fg-muted' : ''}>
+              {r.triggers.map((t) => (
+                <span key={t} className="block">
+                  {t}
+                </span>
+              ))}
+            </span>
           </span>
         ),
+    },
+    {
+      key: 'last',
+      header: 'Last run',
+      render: (r) => {
+        const last = r.local ? lastRuns.get(r.local.name) : undefined
+        return last ? (
+          <span className="text-xs text-fg-muted">
+            {ago(last.created_at)} · {runStatusLabel(last.status)}
+          </span>
+        ) : (
+          <span className="text-xs text-fg-muted">
+            {r.local ? 'Not run yet' : ''}
+          </span>
+        )
+      },
     },
     {
       key: 'steps',
@@ -285,8 +305,8 @@ export function WorkflowsPanel({
         actions={(r) => (
           <span className="inline-flex items-center justify-end gap-1">
             {r.local ? (
-              <Button size="sm" onClick={() => onRun(r.local!)}>
-                Run
+              <Button size="sm" onClick={() => navigate(runOnHref(r.stem))}>
+                Run on…
               </Button>
             ) : (
               <Button size="sm" onClick={() => setInstalling(r)}>

@@ -22,6 +22,7 @@ __all__ = [
     "HostArtifact",
     "HostFailedRecord",
     "HostRun",
+    "HostWarning",
     "HostRunDetail",
     "HostStep",
     "HostedRuns",
@@ -38,6 +39,10 @@ __all__ = [
 
 # The most failed records a host lists on one run.
 MAX_FAILED_RECORDS = 100
+# The most warnings a host lists on one run.
+MAX_WARNINGS = 100
+# Most lines of one step's log (and of its host notes) a run page shows.
+MAX_STEP_LOG_LINES = 2000
 
 
 @dataclass(frozen=True)
@@ -78,6 +83,10 @@ class HostRun:
     # What the run came to, as named counts (`records`: what it ran on,
     # `changed`: what it created or updated); empty until the host knows.
     counts: dict[str, int] = field(default_factory=dict)
+    # How many warnings (`civex warn`) the run's steps left. A completed run
+    # with some shows as "completed with warnings"; 0: none, or the host does
+    # not say.
+    warning_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -88,6 +97,18 @@ class HostStep:
     # pending, running, completed, failed, cancelled or skipped.
     status: str
     duration_seconds: float | None = None
+    # What the step itself printed, one line each (at most `MAX_STEP_LOG_LINES`,
+    # the last ones when there were more).
+    log: list[str] = field(default_factory=list)
+    # What the host did for this step, in its own words ("cache restored",
+    # "warm sandbox reused", "installed requirements"), apart from `log`.
+    notes: list[str] = field(default_factory=list)
+    # What the step ran in, as short facts a person can read: for a container
+    # `{"where": "image", "image": "python:3.12-slim", "digest":
+    # "python@sha256:...", "runtime": "gVisor"}`, for the host's own tools
+    # `{"where": "this machine", "os": ...}`. Empty when the host says nothing
+    # (at most 20 entries, each a short string).
+    environment: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -96,6 +117,17 @@ class HostFailedRecord:
 
     record_id: str
     error: str
+
+
+@dataclass(frozen=True)
+class HostWarning:
+    """One warning a step left (`civex warn`), with the record it is about."""
+
+    message: str
+    # The record it is about, when the step named one.
+    record_id: str | None = None
+    # The id of the step that left it.
+    step: str = ""
 
 
 @dataclass(frozen=True)
@@ -144,6 +176,10 @@ class HostRunDetail:
     # The records the run did not get done, newest problem first, at most
     # `MAX_FAILED_RECORDS`; None: the host does not track them.
     failed_records: list[HostFailedRecord] | None = None
+    # The warnings the run left, in order, at most `MAX_WARNINGS` (the run's
+    # `warning_count` says how many there were in all); None: the host does not
+    # keep them.
+    warnings: list[HostWarning] | None = None
 
 
 @runtime_checkable
@@ -213,7 +249,18 @@ class HostTrialRecord:
     them, `changes` (each record it would create, change or delete, with the
     values before and after), `would_start` (runs its saves would start, by
     workflow) and `error`/`log`. `problem` is set instead when the host could
-    not try it on this record."""
+    not try it on this record.
+
+    What the page shows beyond that, all optional: each step's `outputs` may
+    carry `log` (lines it printed), `warnings` ({level warn|fail, message,
+    record}: `civex warn`/`civex fail`) and `environment` (what it ran in), as
+    in a run's steps; each change may carry `previews` ({sha256 of a file it
+    stores: {kind: "text", text} or {kind: "image", data_url}}, small files
+    only; civex drops any that are too large or not text/raster images) and
+    `more_fields`; `more_changes` counts records it left out of `changes`. A file
+    a change adds or replaces is read from its field's value (`filename`,
+    `size`, `sha256`), so the host fills nothing else for it. civex itself
+    keeps at most 50 changes of 100 values each, whatever the host sends."""
 
     record_id: str
     name: str | None = None
@@ -224,6 +271,7 @@ class HostTrialRecord:
     error: dict[str, Any] | None = None
     log: str | None = None
     problem: str | None = None
+    more_changes: int = 0
 
 
 @dataclass(frozen=True)

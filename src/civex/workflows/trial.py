@@ -32,6 +32,31 @@ if TYPE_CHECKING:
 # How many pending runs are looked at to tell which ones the trial queued.
 _PENDING_LOOKED_AT = 1000
 
+# What one trial answer may hold, however much the workflow touched: it is
+# built in memory and sent to the page whole. The tried record comes first, so
+# the cut falls on the others; the totals say how much was left out.
+MAX_CHANGES = 50  # records per trial answer
+MAX_FIELDS = 100  # changed values per record
+MAX_VALUE_CHARS = 2000  # of one text value
+MAX_VALUE_ITEMS = 100  # of one list value
+MAX_LOG_LINES = 1000  # a step's printed lines, per step
+MAX_NOTES = 200  # `civex warn` / `civex fail` notes, per step
+MAX_LOG_CHARS = 200_000  # of the trial's own log
+MAX_PREVIEWS = 5  # file previews per record
+PREVIEW_TEXT_BYTES = 4096  # a text file is previewed by its first bytes
+PREVIEW_IMAGE_BYTES = 64 * 1024  # an image only when it is this small
+_TEXT_FILES = frozenset(
+    {".txt", ".csv", ".tsv", ".json", ".md", ".log", ".yaml", ".yml", ".py"}
+)
+# Raster only: an SVG can carry script, so it is never previewed.
+_IMAGE_FILES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
+
 
 @dataclass
 class FieldChange:
@@ -40,6 +65,8 @@ class FieldChange:
     dtype: str | None
     before: Any
     after: Any
+    # A long value was cut to `MAX_VALUE_CHARS` / `MAX_VALUE_ITEMS`.
+    clipped: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -48,6 +75,7 @@ class FieldChange:
             "dtype": self.dtype,
             "before": self.before,
             "after": self.after,
+            "clipped": self.clipped,
         }
 
 
@@ -61,6 +89,11 @@ class RecordChange:
     name: str | None
     action: str
     fields: list[FieldChange] = field(default_factory=list)
+    # Changed values left out past `MAX_FIELDS`.
+    more_fields: int = 0
+    # {sha256 of a file the run would store: {kind: "text" | "image", ...}}
+    # for the small ones (see `file_preview`); the page shows them inline.
+    previews: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -69,6 +102,8 @@ class RecordChange:
             "name": self.name,
             "action": self.action,
             "fields": [f.to_dict() for f in self.fields],
+            "more_fields": self.more_fields,
+            "previews": self.previews,
         }
 
 
@@ -81,12 +116,15 @@ class TrialResult:
     would_start: dict[str, int]
     error: dict[str, Any] | None = None
     log: str | None = None
+    # Records the run touched beyond `MAX_CHANGES`, not shown.
+    more_changes: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
             "steps": self.steps,
             "changes": [c.to_dict() for c in self.changes],
+            "more_changes": self.more_changes,
             "would_start": self.would_start,
             "error": self.error,
             "log": self.log,
@@ -165,7 +203,11 @@ def try_workflow(
                     e
                 )
                 error = envelope.to_dict()
-            touched = [a["record_id"] for a in wf_ctx.affected_records]
+            touched_all = [a["record_id"] for a in wf_ctx.affected_records]
+            # The tried record first, then the order they were touched in.
+            touched_all.sort(key=lambda rid: rid != str(record.id))
+            touched = touched_all[:MAX_CHANGES]
+            more_changes = len(touched_all) - len(touched)
             for rid in touched:
                 after[rid] = _live(ctx, rid)
             for job in ctx.job_svc.list_jobs(
@@ -184,6 +226,7 @@ def try_workflow(
         would_start=would_start,
         error=error,
         log=log_buf.getvalue() or None,
+        more_changes=more_changes,
     )
 
 
@@ -216,12 +259,19 @@ def _change(
     old = without_file_locations(before.data) if before else {}
     new = without_file_locations(after.data) if after else {}
     fields: list[FieldChange] = []
+    more = 0
+    previews: dict[str, dict[str, Any]] = {}
     if action != "deleted":
         for name, label, dtype in _field_order(ctx, shown, old, new):
             o, n = old.get(name), new.get(name)
             if _same(o, n):
                 continue
-            fields.append(FieldChange(name, label, dtype, o, n))
+            if len(fields) >= MAX_FIELDS:
+                more += 1
+                continue
+            (o, cut_o), (n, cut_n) = clip_value(o), clip_value(n)
+            fields.append(FieldChange(name, label, dtype, o, n, cut_o or cut_n))
+            _preview_new_files(ctx, o, n, previews)
         if action == "updated" and not fields:
             return None  # saved with the values it already had
     return RecordChange(
@@ -230,7 +280,149 @@ def _change(
         name=shown.natural_name,
         action=action,
         fields=fields,
+        more_fields=more,
+        previews=previews,
     )
+
+
+def clip_value(value: Any) -> tuple[Any, bool]:
+    """`value` with long text and long lists cut (`MAX_VALUE_CHARS`,
+    `MAX_VALUE_ITEMS`), and whether anything was."""
+    if isinstance(value, str) and len(value) > MAX_VALUE_CHARS:
+        return value[:MAX_VALUE_CHARS], True
+    if isinstance(value, list):
+        cut = len(value) > MAX_VALUE_ITEMS
+        out = []
+        for item in value[:MAX_VALUE_ITEMS]:
+            item, c = clip_value(item)
+            out.append(item)
+            cut = cut or c
+        return out, cut
+    if isinstance(value, dict):
+        cut = False
+        out_d = {}
+        for k, item in value.items():
+            item, c = clip_value(item)
+            out_d[k] = item
+            cut = cut or c
+        return out_d, cut
+    return value, False
+
+
+def _file_refs(value: Any) -> list[dict[str, Any]]:
+    if isinstance(value, dict):
+        return [value] if "sha256" in value and "filename" in value else []
+    if isinstance(value, list):
+        return [r for v in value for r in _file_refs(v)]
+    return []
+
+
+def _preview_new_files(
+    ctx: AppContext, before: Any, after: Any, previews: dict[str, dict[str, Any]]
+) -> None:
+    """Add a preview for each file `after` holds that `before` did not."""
+    had = {r["sha256"] for r in _file_refs(before)}
+    for ref in _file_refs(after):
+        sha = ref["sha256"]
+        if sha in had or sha in previews or len(previews) >= MAX_PREVIEWS:
+            continue
+        shown = file_preview(ctx, ref)
+        if shown is not None:
+            previews[sha] = shown
+
+
+def file_preview(ctx: AppContext, ref: dict[str, Any]) -> dict[str, Any] | None:
+    """What a stored file looks like in a line of the page: `{kind: "text",
+    text}` (its first bytes) or `{kind: "image", data_url}` (a small raster
+    image), None for anything else or a file whose bytes aren't here. Reads at
+    most the preview's own limit, never the whole file."""
+    import base64
+    import posixpath
+
+    ext = posixpath.splitext(str(ref.get("filename") or ""))[1].lower()
+    is_text = ext in _TEXT_FILES
+    mime = _IMAGE_FILES.get(ext)
+    if not is_text and mime is None:
+        return None
+    limit = PREVIEW_TEXT_BYTES if is_text else PREVIEW_IMAGE_BYTES
+    size = ref.get("size")
+    if mime is not None and (not isinstance(size, int) or size > limit):
+        return None
+    try:
+        data = b""
+        for chunk in ctx.file_svc.stream(ref["sha256"]):
+            data += chunk
+            if len(data) > limit:
+                break
+    except Exception:  # noqa: BLE001 - no bytes here means no preview, nothing else
+        return None
+    if mime is not None:
+        if len(data) > limit:
+            return None
+        return {
+            "kind": "image",
+            "data_url": f"data:{mime};base64,{base64.b64encode(data).decode()}",
+        }
+    if b"\x00" in data:
+        return None
+    return {"kind": "text", "text": data[:limit].decode("utf-8", errors="replace")}
+
+
+def clamp_changes(
+    changes: list[dict[str, Any]], more: int = 0, first: str | None = None
+) -> tuple[list[dict[str, Any]], int]:
+    """A host's `changes` held to the same limits a local trial keeps (a host
+    is not trusted to cap them): the record `first` leads, at most
+    `MAX_CHANGES` records, `MAX_FIELDS` values each, long values cut, previews
+    only the kinds and sizes `file_preview` makes. Returns the changes and how
+    many records were left out in all."""
+    ordered = sorted(changes, key=lambda c: c.get("record_id") != first)
+    kept = ordered[:MAX_CHANGES]
+    out: list[dict[str, Any]] = []
+    for c in kept:
+        fields = list(c.get("fields") or [])
+        fields_kept: list[dict[str, Any]] = []
+        for f in fields[:MAX_FIELDS]:
+            (b, cut_b), (a, cut_a) = (
+                clip_value(f.get("before")),
+                clip_value(f.get("after")),
+            )
+            fields_kept.append(
+                {
+                    **f,
+                    "before": b,
+                    "after": a,
+                    "clipped": bool(f.get("clipped")) or cut_b or cut_a,
+                }
+            )
+        previews: dict[str, dict[str, Any]] = {}
+        for sha, p in (c.get("previews") or {}).items():
+            if len(previews) >= MAX_PREVIEWS or not isinstance(p, dict):
+                break
+            if p.get("kind") == "text" and isinstance(p.get("text"), str):
+                previews[str(sha)] = {
+                    "kind": "text",
+                    "text": p["text"][:PREVIEW_TEXT_BYTES],
+                }
+            elif (
+                p.get("kind") == "image"
+                and isinstance(p.get("data_url"), str)
+                and len(p["data_url"]) <= PREVIEW_IMAGE_BYTES * 2
+                and p["data_url"].startswith(
+                    tuple(f"data:{m};base64," for m in set(_IMAGE_FILES.values()))
+                )
+            ):
+                previews[str(sha)] = {"kind": "image", "data_url": p["data_url"]}
+        out.append(
+            {
+                **c,
+                "fields": fields_kept,
+                "more_fields": int(c.get("more_fields") or 0)
+                + max(0, len(fields) - MAX_FIELDS),
+                "previews": previews,
+            }
+        )
+    return out, max(0, more) + len(ordered) - len(kept)
 
 
 def _field_order(
@@ -274,3 +466,21 @@ def _plain(value: Any) -> Any:
     if value == "":
         return None
     return value
+
+
+def clamp_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A host's steps with each one's printed lines and notes held to
+    `MAX_LOG_LINES` and `MAX_NOTES` (the last lines, which are the ones that
+    say why it stopped)."""
+    out: list[dict[str, Any]] = []
+    for st in steps:
+        o = st.get("outputs")
+        if isinstance(o, dict):
+            o = dict(o)
+            if isinstance(o.get("log"), list):
+                o["log"] = [str(x)[:MAX_VALUE_CHARS] for x in o["log"][-MAX_LOG_LINES:]]
+            if isinstance(o.get("warnings"), list):
+                o["warnings"] = o["warnings"][:MAX_NOTES]
+            st = {**st, "outputs": o}
+        out.append(st)
+    return out

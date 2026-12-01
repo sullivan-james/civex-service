@@ -47,6 +47,7 @@ from civex.services.transfer_engine import Step, plan_steps
 from civex.domain.file_refs import collect_sha256_refs
 from civex.domain.file_access import (
     arriving_location,
+    kept_location,
     PLACE_SENT,
     PLACE_UNSENT,
     SERVER_STATES,
@@ -1846,6 +1847,22 @@ class FileAccessService:
                     None,
                     h.on_server if following else None,
                 )
+            elif h.kept:
+                kept_here = kept_location()
+                item = FileItem(
+                    "",
+                    h.sha256,
+                    h.filename,
+                    h.size,
+                    record_id,
+                    "",
+                    h.field,
+                    None,
+                    kept_here["state"],
+                    False,
+                    kept_here["reason"],
+                    kept_here["fix"],
+                )
             elif following and h.server_lacks and not h.on_server:
                 item = FileItem(
                     "",
@@ -2619,7 +2636,14 @@ def _places(items: list[FileItem]) -> list[PlaceSummary]:
         )
         row.files += 1
         row.bytes += item.size
-    rank = {"drive": 0, "unreachable": 1, "server": 2, "arriving": 3, "missing": 4}
+    rank = {
+        "drive": 0,
+        "unreachable": 1,
+        "server": 2,
+        "arriving": 3,
+        "kept": 4,
+        "missing": 5,
+    }
     return sorted(out.values(), key=lambda r: (rank[r.kind], -r.bytes, r.place))
 
 

@@ -1,52 +1,64 @@
 import { type WorkflowJob } from '../../api/workflows'
 import { Badge } from '../ui'
 import { Check, XCircle, RefreshCw, Clock } from '../ui/icons'
+import { runStatusLabel } from '../../utils/glossary'
 import { runProblems } from '../../utils/runNarrative'
 
 export default function JobStatusBadge({
   status,
   problems = 0,
+  warnings = 0,
 }: {
   status: WorkflowJob['status']
   /** Things a completed run still got wrong (see `runProblems`). */
   problems?: number
+  /** Warnings the run's steps left (`civex warn`). */
+  warnings?: number
 }) {
   switch (status) {
     case 'completed':
-      if (problems > 0)
+      if (problems > 0 || warnings > 0) {
+        const parts = [
+          problems > 0 &&
+            `${problems} ${problems === 1 ? 'problem' : 'problems'}`,
+          warnings > 0 &&
+            `${warnings} ${warnings === 1 ? 'warning' : 'warnings'}`,
+        ].filter(Boolean)
         return (
           <Badge variant="attention" className="gap-1">
-            <XCircle size={12} /> completed with {problems}{' '}
-            {problems === 1 ? 'problem' : 'problems'}
+            <XCircle size={12} /> {runStatusLabel('completed')} with{' '}
+            {parts.join(' and ')}
           </Badge>
         )
+      }
       return (
         <Badge variant="success" className="gap-1">
-          <Check size={12} /> completed
+          <Check size={12} /> {runStatusLabel('completed')}
         </Badge>
       )
     case 'failed':
       return (
         <Badge variant="danger" className="gap-1">
-          <XCircle size={12} /> failed
+          <XCircle size={12} /> {runStatusLabel('failed')}
         </Badge>
       )
     case 'cancelled':
       return (
         <Badge variant="default" className="gap-1">
-          <XCircle size={12} /> cancelled
+          <XCircle size={12} /> {runStatusLabel('cancelled')}
         </Badge>
       )
     case 'running':
       return (
         <span className="inline-flex items-center gap-1 text-xs font-medium text-accent">
-          <RefreshCw size={12} className="animate-spin" /> running
+          <RefreshCw size={12} className="animate-spin" />{' '}
+          {runStatusLabel('running')}
         </span>
       )
     default:
       return (
         <Badge variant="default" className="gap-1">
-          <Clock size={12} /> pending
+          <Clock size={12} /> {runStatusLabel('pending')}
         </Badge>
       )
   }

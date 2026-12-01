@@ -11,7 +11,6 @@ import type {
 import type { StepInfo } from '../../api/steps'
 import { ApiError } from '../../api/client'
 import { useWorkflowPreview } from '../../hooks/useWorkflows'
-import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useFeatures, useFeaturesSettled } from '../../hooks/useFeatures'
 import { triesOnHost } from '../../utils/features'
 import { useSchemas } from '../../hooks/useSchemas'
@@ -40,6 +39,16 @@ import {
   stepStory,
 } from '../../utils/runNarrative'
 import type { WorkflowValidationIssue } from '../../utils/workflowValidationErrors'
+import {
+  fileChanges,
+  hasStepLogs,
+  stepLogs,
+  stepNotes,
+} from '../../utils/trialFiles'
+import { TrialFiles } from './TrialFiles'
+import RunStepLog from '../jobs/RunStepLog'
+import RunWarnings from '../jobs/RunWarnings'
+import { GLOSSARY } from '../../utils/glossary'
 
 interface Props {
   /** The YAML to try: what is on screen, saved or not. */
@@ -81,7 +90,14 @@ const ACTION_WORDS: Record<TrialRecordChange['action'], string> = {
   deleted: 'Would be deleted',
 }
 
+/** How many changed values a card lists before "Show all". */
+const FIELDS_SHOWN = 10
+
 function ChangeCard({ change }: { change: TrialRecordChange }) {
+  const [all, setAll] = useState(false)
+  const { files, rest } = fileChanges(change)
+  const shown = all ? rest : rest.slice(0, FIELDS_SHOWN)
+  const left = (change.more_fields ?? 0) + rest.length - shown.length
   const columns: DataTableColumn<TrialRecordChange['fields'][number]>[] = [
     { key: 'label', header: 'Field', render: (f) => f.label },
   ]
@@ -94,7 +110,12 @@ function ChangeCard({ change }: { change: TrialRecordChange }) {
   columns.push({
     key: 'after',
     header: change.action === 'created' ? 'Value' : 'After the run',
-    render: (f) => <FieldValue value={f.after} field={asField(f)} />,
+    render: (f) => (
+      <>
+        <FieldValue value={f.after} field={asField(f)} />
+        {f.clipped && <span className="text-fg-muted"> … cut short</span>}
+      </>
+    ),
   })
   return (
     <Card
@@ -124,15 +145,35 @@ function ChangeCard({ change }: { change: TrialRecordChange }) {
           )}
         </span>
       }
-      flush={change.fields.length > 0}
+      flush={shown.length > 0}
     >
-      {change.fields.length > 0 && (
+      {shown.length > 0 && (
         <DataTable
           dense
           columns={columns}
-          rows={change.fields}
+          rows={shown}
           getRowId={(f) => f.field}
         />
+      )}
+      {left > 0 && (
+        <p className="px-3 py-2 text-xs text-fg-muted">
+          {all ? (
+            `${change.more_fields} more aren’t shown.`
+          ) : (
+            <>
+              <Button size="sm" variant="ghost" onClick={() => setAll(true)}>
+                Show all {rest.length + (change.more_fields ?? 0)}
+              </Button>
+              {(change.more_fields ?? 0) > 0 &&
+                ` (only the first ${rest.length} can be shown)`}
+            </>
+          )}
+        </p>
+      )}
+      {files.length > 0 && (
+        <div className="px-3">
+          <TrialFiles files={files} />
+        </div>
       )}
     </Card>
   )
@@ -214,10 +255,17 @@ function Outcome({
   }
   const created = result.changes.filter((c) => c.action === 'created').length
   const changed = result.changes.length - created
+  const fileCount = result.changes.reduce(
+    (n, c) => n + fileChanges(c).files.length,
+    0,
+  )
   const summary = [
     created > 0 && `add ${created} record${created === 1 ? '' : 's'}`,
     changed > 0 && `change ${changed} record${changed === 1 ? '' : 's'}`,
+    fileCount > 0 && `store ${fileCount} file${fileCount === 1 ? '' : 's'}`,
   ].filter(Boolean)
+  const { notes, notOnHost } = stepNotes(result.steps)
+  const logs = stepLogs(result.steps)
 
   return (
     <div className="space-y-3" role="status">
@@ -236,6 +284,27 @@ function Outcome({
             : 'It would change nothing.'}
         </p>
       )}
+      {notOnHost.length > 0 && (
+        <div className="rounded-md border border-attention-muted bg-attention-subtle p-3 text-sm">
+          <p className="font-medium">Not on the host yet</p>
+          <ul className="mt-1 list-disc pl-5 text-xs">
+            {notOnHost.map((m, i) => (
+              <li key={i}>
+                {m.file}
+                {m.record && (
+                  <>
+                    {' '}
+                    (<RecordLink id={m.record} fallback={null} />)
+                  </>
+                )}{' '}
+                was left out: its bytes are kept on a device that hasn’t sent
+                them.
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <RunWarnings notes={notes} />
       {problems.total > 0 && (
         <div className="rounded-md border border-attention-muted bg-attention-subtle p-3 text-sm">
           <p className="font-medium">{problems.lines.join('; ')}.</p>
@@ -254,6 +323,13 @@ function Outcome({
       {result.changes.map((c) => (
         <ChangeCard key={c.record_id} change={c} />
       ))}
+      {(result.more_changes ?? 0) > 0 && (
+        <p className="text-xs text-fg-muted">
+          It touched {result.more_changes} more record
+          {result.more_changes === 1 ? '' : 's'}; the first{' '}
+          {result.changes.length} are shown.
+        </p>
+      )}
       {result.steps.length > 0 && (
         <Disclosure
           summary="Step by step"
@@ -268,6 +344,13 @@ function Outcome({
               </li>
             ))}
           </ol>
+        </Disclosure>
+      )}
+      {hasStepLogs(logs) && (
+        <Disclosure summary={GLOSSARY.output}>
+          <div className="p-3">
+            <RunStepLog steps={logs} />
+          </div>
         </Disclosure>
       )}
       {result.log && (
@@ -324,7 +407,19 @@ function Brief({
     )
   if (count('deleted')) more.push(`deletes ${count('deleted')}`)
   const problems = stepProblems(r.steps)
-  if (!own && more.length === 0 && problems.total === 0)
+  const { notes, notOnHost } = stepNotes(r.steps)
+  const aside = [
+    ...problems.lines,
+    notes.length > 0 &&
+      `${notes.length} warning${notes.length === 1 ? '' : 's'}`,
+  ].filter(Boolean)
+  if (notOnHost.length > 0 && !own && more.length === 0)
+    return (
+      <span className="text-attention">
+        Not on the host yet: {notOnHost.map((m) => m.file).join(', ')}
+      </span>
+    )
+  if (!own && more.length === 0 && aside.length === 0)
     return <span className="text-fg-muted">Changes nothing</span>
   return (
     <span className="flex flex-wrap items-baseline gap-x-2">
@@ -337,8 +432,8 @@ function Brief({
         <span className="text-fg-muted">+{own.fields.length - 2} more</span>
       )}
       {more.length > 0 && <span>{more.join(', ')}</span>}
-      {problems.total > 0 && (
-        <span className="text-attention">{problems.lines.join('; ')}</span>
+      {aside.length > 0 && (
+        <span className="text-attention">{aside.join('; ')}</span>
       )}
     </span>
   )
@@ -404,28 +499,38 @@ export function TrialPanel({
   const filesGiven = fileInputs.every(
     ([name]) => (files[name]?.length ?? 0) > 0,
   )
-  // Typing in the builder asks once it pauses, not on every key.
-  const asked = useDebouncedValue(content, 600)
-  const askedScripts = useDebouncedValue(JSON.stringify(scripts ?? {}), 600)
-  const ids = chosen ?? []
-  // Only what is on screen is tried: `ready` describes it, not the YAML of a
-  // moment ago that the pause is still holding.
-  const enabled =
-    knowsWhere &&
-    !!schema &&
-    ready &&
-    asked === content &&
-    askedScripts === JSON.stringify(scripts ?? {}) &&
-    filesGiven &&
-    (chosen === null || chosen.length > 0)
+  // Nothing runs until Try is pressed: a trial can take a while on a host.
+  // What was asked is kept, so edits since then are told apart.
+  const scriptsKey = JSON.stringify(scripts ?? {})
+  const [asked, setAsked] = useState<{
+    content: string
+    scriptsKey: string
+    ids: string[]
+    files: Record<string, File[]>
+    run: number
+  } | null>(null)
+  const ready_ = knowsWhere && !!schema && ready && filesGiven
+  const canTry = ready_ && (chosen === null || chosen.length > 0)
   const preview = useWorkflowPreview(
-    asked,
-    ids,
-    files,
-    enabled,
-    JSON.parse(askedScripts),
+    asked?.content ?? '',
+    asked?.ids ?? [],
+    asked?.files ?? {},
+    asked !== null,
+    JSON.parse(asked?.scriptsKey ?? '{}'),
     onHost,
+    asked?.run ?? 0,
   )
+  const stale =
+    asked !== null &&
+    (asked.content !== content || asked.scriptsKey !== scriptsKey)
+  const tryIt = () =>
+    setAsked({
+      content,
+      scriptsKey,
+      ids: chosen ?? [],
+      files,
+      run: (asked?.run ?? 0) + 1,
+    })
   const changed = useChangedSince(preview.data)
   const invalid =
     preview.error instanceof ApiError && Array.isArray(preview.error.detail)
@@ -437,25 +542,25 @@ export function TrialPanel({
     onInvalid?.(invalid)
   }
   const refused = preview.error && !invalid ? preview.error.message : null
-  const shown = !!schema && ready && filesGiven
+  const shown = asked !== null
   const trials = shown && !preview.error ? (preview.data?.trials ?? []) : []
   const changing = trials.filter(
     (t) => t.result?.ok && t.result.changes.length > 0,
   ).length
   const failing = trials.filter((t) => t.result && !t.result.ok).length
-  const busy = preview.isFetching || asked !== content
+  const busy = preview.isFetching
 
   return (
     <Card
       title={
         <span className="flex items-center gap-2">
-          Preview
-          {shown && busy && (
-            <span className="text-xs font-normal text-fg-muted">Updating…</span>
+          Try it
+          {busy && (
+            <span className="text-xs font-normal text-fg-muted">Trying…</span>
           )}
         </span>
       }
-      info="It runs on a few records each time you change it, then undoes everything, so you can see what it would do. A plugin of yours that reaches outside civex (a web request, a file of its own) still does that for real."
+      info="See what it would change. It runs on a few records, then undoes everything, so nothing is saved. A plugin of yours that reaches outside civex (a web request, a file of its own) still does that for real."
     >
       <div className="space-y-3">
         {!schema ? (
@@ -466,13 +571,7 @@ export function TrialPanel({
           <>
             {chosen === null ? (
               <p className="flex flex-wrap items-center gap-2 text-sm">
-                <span>
-                  On the{' '}
-                  {preview.data && preview.data.trials.length < 5
-                    ? preview.data.trials.length
-                    : 5}{' '}
-                  {label} records changed last.
-                </span>
+                <span>On the {label} records changed last.</span>
                 <Button size="sm" variant="ghost" onClick={() => setChosen([])}>
                   Choose records…
                 </Button>
@@ -514,6 +613,13 @@ export function TrialPanel({
             {!ready && waiting && (
               <p className="text-sm text-fg-muted">{waiting}</p>
             )}
+            <Button
+              variant="primary"
+              onClick={tryIt}
+              disabled={!canTry || busy}
+            >
+              {busy ? 'Trying…' : asked ? 'Try again' : 'Try'}
+            </Button>
           </>
         )}
         {refused && <p className="text-sm text-danger">{refused}</p>}
@@ -535,8 +641,13 @@ export function TrialPanel({
         {trials.length > 0 && (
           <div
             role="status"
-            className={`space-y-2 ${busy ? 'opacity-60' : ''}`}
+            className={`space-y-2 ${busy || stale ? 'opacity-60' : ''}`}
           >
+            {stale && !busy && (
+              <p className="text-xs text-attention">
+                You’ve edited it since. Try again to see what it does now.
+              </p>
+            )}
             <p className="text-sm">
               {failing > 0 ? `Fails on ${failing} of ${trials.length}. ` : ''}
               {changing > 0

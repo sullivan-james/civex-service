@@ -21,6 +21,7 @@ from civex.workflows.hosted_runs import (
     HostRun,
     HostRunDetail,
     HostStep,
+    HostWarning,
     RerunOptions,
     RunRequest,
 )
@@ -114,6 +115,24 @@ def test_run_many_hands_over_one_run_and_skips_missing(setup) -> None:
     assert hook.asked[0].record_ids == tuple(ids)
 
 
+def test_run_many_on_a_filter_hands_the_host_the_ids_in_runs_of_the_limit(
+    setup, monkeypatch
+) -> None:
+    from civex.workflows import selection
+
+    c, hook, ids = setup
+    r = c.post("/api/workflows/w/run-many", json={"schema_name": "doc"})
+    assert r.status_code == 202, r.text
+    assert r.json()["records"] == 2 and r.json()["runs"] == 1
+    assert sorted(hook.asked[0].record_ids) == sorted(ids)
+
+    hook.asked.clear()
+    monkeypatch.setattr(selection, "MAX_RUN_RECORDS", 1)
+    r = c.post("/api/workflows/w/run-many", json={"schema_name": "doc"})
+    assert r.json()["runs"] == 2 and r.json()["hosted"]["id"] == "r1"
+    assert [len(a.record_ids) for a in hook.asked] == [1, 1]
+
+
 def test_a_run_named_by_its_file_reaches_the_host_by_its_name(setup) -> None:
     c, hook, ids = setup
     content = WF.replace("name: w", "name: Shown name")
@@ -193,7 +212,17 @@ class FullHost(FakeHost):
             can_cancel=True,
             can_rerun=True,
             rerun_options=("only_failed", "fresh"),
-            steps=[HostStep("fit", "completed", 2.5), HostStep("plot", "pending")],
+            steps=[
+                HostStep(
+                    "fit",
+                    "completed",
+                    2.5,
+                    log=["epoch 1", "epoch 2"],
+                    notes=["cache restored"],
+                    environment={"where": "image", "digest": "py@sha256:ab"},
+                ),
+                HostStep("plot", "pending"),
+            ],
             failed_records=[HostFailedRecord("rec1", "bad wav")],
         )
 
@@ -217,6 +246,14 @@ def test_a_run_carries_counts_steps_failed_records_and_what_may_be_done(
     assert got["records_touched"] == 1
     assert [s["step_id"] for s in got["steps"]] == ["fit", "plot"]
     assert got["steps"][0]["status"] == "completed" and got["steps_run"] == 1
+    assert got["steps"][0]["log"] == ["epoch 1", "epoch 2"]
+    assert got["steps"][0]["notes"] == ["cache restored"]
+    assert got["steps"][0]["environment"] == {
+        "where": "image",
+        "digest": "py@sha256:ab",
+    }
+    assert got["steps"][1]["environment"] == {}
+    assert got["steps"][1]["log"] == [] and got["steps"][1]["notes"] == []
     assert got["failed_records"] == [{"record_id": "rec1", "error": "bad wav"}]
     assert got["can_cancel"] and got["can_rerun"]
     assert got["rerun_options"] == ["only_failed", "fresh"]
@@ -342,3 +379,41 @@ def test_a_host_with_read_limited_collections_cannot_read_jobs(setup) -> None:
         permissions=Permissions.of("read", read_collections=[uuid.uuid4()]),
     )
     assert c.get("/api/jobs").status_code == 403
+
+
+class WarnHost(FakeHost):
+    def __init__(self, n: int = 2) -> None:
+        super().__init__()
+        self.n = n
+
+    def _run(self, n: int = 1) -> HostRun:
+        return dataclasses.replace(
+            super()._run(n), status="completed", warning_count=self.n
+        )
+
+    def get_run(self, run_id: str) -> HostRunDetail | None:
+        return HostRunDetail(
+            self._run(),
+            warnings=[HostWarning(f"w{i}", "rec1", "check") for i in range(150)],
+        )
+
+
+def test_a_host_run_with_warnings_is_completed_with_warnings(project_dir: Path) -> None:
+    c = _client(project_dir, WarnHost())
+    row = c.get("/api/runs").json()[0]
+    assert row["warning_count"] == 2 and row["outcome"] == "completed_with_warnings"
+    got = c.get("/api/runs/r1").json()
+    assert len(got["warnings"]) == 100 and got["warning_count"] == 2
+    assert got["warnings"][0] == {
+        "level": "warn",
+        "step": "check",
+        "message": "w0",
+        "record": "rec1",
+    }
+
+
+def test_a_host_run_without_warnings_is_unchanged(setup) -> None:
+    c, _, _ = setup
+    got = c.get("/api/runs/r1").json()
+    assert got["warning_count"] == 0 and got["warnings"] is None
+    assert got["outcome"] == got["status"]

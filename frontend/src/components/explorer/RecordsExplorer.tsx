@@ -1117,8 +1117,6 @@ export function RecordsExplorer({
                           deleting={
                             deleteMany.isPending || deleteMatching.isPending
                           }
-                          // Runs are queued for the records ticked, not for "all matching":
-                          // that would be every record the filters match, on every page.
                           actions={
                             <>
                               <FileAccessActions
@@ -1148,11 +1146,15 @@ export function RecordsExplorer({
                                   </Button>
                                 </>
                               )}
-                              {!allMatching && (
+                              {dataset && !(allKinds && allMatching) && (
                                 <BulkRunWorkflow
                                   workflows={runnable}
-                                  recordIds={[...selected]}
-                                  onStarted={picked.clear}
+                                  selection={
+                                    allMatching
+                                      ? { query: x.query, collection: dataset }
+                                      : { ids: [...selected] }
+                                  }
+                                  count={bulkCount}
                                 />
                               )}
                               {listed &&

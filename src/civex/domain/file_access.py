@@ -164,6 +164,7 @@ class FileItem:
 PLACE_SERVER = "server"  # another device added it; only the server has it
 PLACE_MISSING = "missing"  # on no drive this project knows, and no server
 PLACE_ARRIVING = "arriving"  # a device just sent the record and is uploading it
+PLACE_KEPT = "kept"  # its field keeps files on devices, off the host
 # Filters that group places.
 PLACE_HERE = "here"  # on a drive of this computer that can be read now
 PLACE_UNREACHABLE = "unreachable"  # on a drive of this computer that can't
@@ -184,6 +185,8 @@ def place_of(item: FileItem) -> tuple[str, str]:
         return PLACE_SERVER, "server"
     if item.state == "arriving":
         return PLACE_ARRIVING, "arriving"
+    if item.state == "kept":
+        return PLACE_KEPT, "kept"
     return PLACE_MISSING, "missing"
 
 
@@ -195,6 +198,18 @@ def arriving_location() -> dict[str, Any]:
         "state": "arriving",
         "available": None,
         "reason": "Uploading: the computer that added it is still sending it.",
+        "fix": "",
+    }
+
+
+def kept_location() -> dict[str, Any]:
+    """The `location` of a file whose field is set not to upload to the host
+    that no drive here holds: it stays on the devices that have it."""
+    return {
+        "volume": None,
+        "state": "kept",
+        "available": None,
+        "reason": "Kept on devices: this field doesn't upload its files to the host.",
         "fix": "",
     }
 
@@ -243,6 +258,8 @@ class HeldFile(NamedTuple):
     server_lacks: bool = False  # the server said it hasn't got it
     # A search matched it (always true when nothing was searched for).
     found: bool = True
+    # Its field is set not to upload to the host: kept on devices.
+    kept: bool = False
 
 
 def record_key(raw: Any) -> str:

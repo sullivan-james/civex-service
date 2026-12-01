@@ -2,8 +2,12 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router'
 import { runsApi, type RunRow } from '../api/workflows'
-import { Badge, Button, Page, ProgressBar } from '../components/ui'
+import { Button, Disclosure, Page, ProgressBar } from '../components/ui'
+import RunStepLog from '../components/jobs/RunStepLog'
+import { GLOSSARY } from '../utils/glossary'
 import RunArtifacts from '../components/jobs/RunArtifacts'
+import RunWarnings from '../components/jobs/RunWarnings'
+import { RunBadge } from './HostedRunsPage'
 import { ErrorState, LoadingState } from '../components/ui/States'
 import {
   countsText,
@@ -12,14 +16,7 @@ import {
   fraction,
   isActive,
   useNow,
-  viewRunUrl,
 } from './hostedRuns'
-
-const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
-  completed: 'success',
-  failed: 'danger',
-  running: 'accent',
-}
 
 const POLL_MS = 2000
 
@@ -66,10 +63,13 @@ export default function HostedRunDetailPage() {
       />
     )
   const f = fraction(run)
-  const view = viewRunUrl(run)
   const options = run.rerun_options ?? []
   const failed = run.failed_records ?? []
+  const warnings = run.warnings ?? []
   const counts = countsText(run.counts)
+  const hasStepLogs = (run.steps ?? []).some(
+    (st) => (st.log?.length ?? 0) > 0 || (st.notes?.length ?? 0) > 0,
+  )
   const actionError = (stop.error ?? again.error) as Error | null
   return (
     <Page
@@ -77,27 +77,22 @@ export default function HostedRunDetailPage() {
       title={run.workflow}
       meta={
         <span className="flex items-center gap-2">
-          <Badge variant={VARIANT[run.status] ?? 'default'}>{run.status}</Badge>
-          {live && run.step && <span>Step {run.step}</span>}
-          {live && <span>{formatElapsed(elapsedMs(run, now))}</span>}
-          {view && (
-            <a
-              href={view}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-accent hover:underline"
-            >
-              View run
-            </a>
+          <RunBadge run={run} />
+          {live && run.step && (
+            <span>
+              {GLOSSARY.step} {run.step}
+            </span>
           )}
+          {live && <span>{formatElapsed(elapsedMs(run, now))}</span>}
         </span>
       }
     >
-      {live && f != null && (
+      {f != null && (
         <div className="mb-3 flex items-center gap-2">
           <ProgressBar fraction={f} label="Progress" />
           <span className="text-sm text-fg-muted">
-            {run.done?.toLocaleString()} of {run.total?.toLocaleString()}
+            {run.done?.toLocaleString()} of {run.total?.toLocaleString()}{' '}
+            records
           </span>
         </div>
       )}
@@ -107,7 +102,7 @@ export default function HostedRunDetailPage() {
         <div className="mb-3 flex flex-wrap items-center gap-3">
           {live ? (
             <Button disabled={stop.isPending} onClick={() => stop.mutate()}>
-              Stop
+              {GLOSSARY.stop}
             </Button>
           ) : (
             <>
@@ -115,14 +110,14 @@ export default function HostedRunDetailPage() {
                 disabled={again.isPending}
                 onClick={() => again.mutate(false)}
               >
-                Run again
+                {GLOSSARY.runAgain}
               </Button>
               {options.includes('only_failed') && failed.length > 0 && (
                 <Button
                   disabled={again.isPending}
                   onClick={() => again.mutate(true)}
                 >
-                  Run again on failed
+                  {GLOSSARY.runAgainOnFailed}
                 </Button>
               )}
               {options.includes('fresh') && (
@@ -132,7 +127,7 @@ export default function HostedRunDetailPage() {
                     checked={fresh}
                     onChange={(e) => setFresh(e.target.checked)}
                   />
-                  Run fresh
+                  {GLOSSARY.runFresh}
                 </label>
               )}
             </>
@@ -144,29 +139,14 @@ export default function HostedRunDetailPage() {
           {actionError.message}
         </p>
       )}
-      {(run.steps ?? []).length > 0 && (
-        <section aria-label="Steps" className="mb-3">
-          <ul className="divide-y divide-border-muted rounded-md border border-border text-sm">
-            {(run.steps ?? []).map((st) => (
-              <li
-                key={st.step_id}
-                className="flex items-center justify-between gap-3 px-4 py-2"
-              >
-                <span className="font-mono">{st.step_id}</span>
-                <span className="flex items-center gap-2">
-                  {st.duration_seconds > 0 && (
-                    <span className="text-fg-muted">
-                      {formatElapsed(st.duration_seconds * 1000)}
-                    </span>
-                  )}
-                  <Badge variant={VARIANT[st.status] ?? 'default'}>
-                    {st.status}
-                  </Badge>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
+      <RunStepLog steps={run.steps ?? []} />
+      {warnings.length > 0 && (
+        <div className="mb-3">
+          <h3 className="mb-2 text-sm font-medium text-fg">
+            Warnings ({run.warning_count || warnings.length})
+          </h3>
+          <RunWarnings notes={warnings} />
+        </div>
       )}
       {failed.length > 0 && (
         <section aria-label="Failed records" className="mb-3">
@@ -192,12 +172,25 @@ export default function HostedRunDetailPage() {
         </section>
       )}
       <RunArtifacts runId={run.id} artifacts={run.artifacts ?? []} />
-      <pre
-        aria-label="Log"
-        className="max-h-[60vh] overflow-auto rounded border border-border bg-canvas-inset p-3 font-mono text-xs"
-      >
-        {run.log || (live ? 'Waiting for output…' : 'No output.')}
-      </pre>
+      {hasStepLogs ? (
+        <Disclosure summary="Everything it printed">
+          <div className="p-3">
+            <pre
+              aria-label="Log"
+              className="max-h-[60vh] overflow-auto rounded border border-border bg-canvas-inset p-3 font-mono text-xs"
+            >
+              {run.log || (live ? 'Waiting for output…' : 'No output.')}
+            </pre>
+          </div>
+        </Disclosure>
+      ) : (
+        <pre
+          aria-label="Log"
+          className="max-h-[60vh] overflow-auto rounded border border-border bg-canvas-inset p-3 font-mono text-xs"
+        >
+          {run.log || (live ? 'Waiting for output…' : 'No output.')}
+        </pre>
+      )}
     </Page>
   )
 }

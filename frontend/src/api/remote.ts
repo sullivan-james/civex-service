@@ -19,6 +19,9 @@ export interface RemoteStatus {
   /** Like `files_missing`, but a record citing them changed lately: the
    * device that added them may still be uploading them. */
   files_arriving?: number
+  /** Files of fields set not to upload to the host: kept on the devices that
+   * hold them, so neither missing nor arriving. */
+  files_kept?: number
   /** Files records here cite that aren't on this computer and can be
    * downloaded: what keeping every file would fetch. */
   files_not_here?: number

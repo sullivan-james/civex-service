@@ -54,21 +54,3 @@ export function countsText(counts: Record<string, number> | undefined): string {
     parts.push(plural(counts.runs, 'run'))
   return parts.join(', ')
 }
-
-/** Where the host shows the run, unless that is this app's own page for it
- * (a host that serves civex's pages gives their address): then there is nothing
- * more to view. */
-export function viewRunUrl(run: Pick<RunRow, 'id' | 'url'>): string | null {
-  if (!run.url) return null
-  try {
-    const target = new URL(run.url, window.location.href)
-    if (
-      target.origin === window.location.origin &&
-      target.pathname.replace(/\/$/, '').endsWith(`/runs/${run.id}`)
-    )
-      return null
-  } catch {
-    // an address that does not parse is shown as given
-  }
-  return run.url
-}

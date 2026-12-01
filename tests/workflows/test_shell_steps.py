@@ -303,3 +303,69 @@ def test_on_a_host_the_workspace_is_the_folder_of_the_file_not_of_the_name(
         assert _workspace_paths(host) == ["requirements.txt"]
     finally:
         host.close()
+
+
+# -- what a step ran in
+
+
+@pytest.fixture
+def no_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+    from civex.config import ConfigError
+    from civex.workflows import step_runner
+
+    def gone() -> str:
+        raise ConfigError("No 'docker' binary found.")
+
+    monkeypatch.setattr(step_runner, "find_docker_binary", gone)
+
+
+_IMAGE = "python:3.12-slim@sha256:" + "0" * 64
+
+
+def test_a_step_records_the_machine_it_ran_on(no_docker) -> None:
+    env = LocalStepRunner()._environment(StepRun(command="true"))
+    assert env["where"] == "this machine"
+    assert env["python"] and env["arch"] and env["os"] and env["shell"] == "bash"
+    assert all(isinstance(v, str) and len(v) <= 200 for v in env.values())
+
+
+def test_an_image_without_docker_ran_on_the_machine_with_a_warning(no_docker) -> None:
+    from civex.workflows.step_environment import missing_image_warning
+
+    runner = LocalStepRunner()
+    spec = StepRun(command="true", image=_IMAGE)
+    env = runner._environment(spec)
+    assert env["where"] == "this machine"
+    note = missing_image_warning(spec.image, env)
+    assert note == {
+        "level": "warn",
+        "message": "Ran without its image: Docker isn't installed here.",
+    }
+    assert missing_image_warning(None, env) is None
+
+
+def test_the_environment_and_warning_reach_the_step_outputs(
+    ctx, make_schema, make_collection, no_docker
+) -> None:
+    make_schema("doc", fields=[("title", "string")])
+    ds = make_collection("study")
+    rec = ctx.record_svc.add("study", "doc", {"title": "t"})
+    ctx.commit()
+    wf = WorkflowDef.model_validate(
+        {
+            "name": "w",
+            "steps": [{"id": "a", "run": {"command": "echo hi", "image": _IMAGE}}],
+        }
+    )
+    wf_ctx = WorkflowContext(
+        record=rec,
+        dataset=ds,
+        _app_ctx=ctx,
+        step_runner=LocalStepRunner(),
+        workflow_name="w",
+    )
+    out = executor.run(wf, wf_ctx, {})[0]["outputs"]
+    assert out["environment"]["where"] == "this machine"
+    assert [w["message"] for w in out["warnings"]] == [
+        "Ran without its image: Docker isn't installed here."
+    ]

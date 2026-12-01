@@ -1,7 +1,8 @@
 import { useNavigate } from 'react-router'
+import type { RecordSelection } from '../../api/records'
 import type { Workflow } from '../../api/workflows'
-import { useRunWorkflowOnMany } from '../../hooks/useWorkflows'
-import { Button, Menu, useToast } from '../ui'
+import { runOnHref, type RunOnState } from '../../utils/runOn'
+import { Button, Menu } from '../ui'
 import { ChevronDown, Play } from '../ui/icons'
 
 const needsFiles = (wf: Workflow) =>
@@ -20,88 +21,40 @@ export function bulkRunnable(
   )
 }
 
-/** "Run workflow" for a selection of records: pick a workflow and each selected
- * record gets a run, queued in one request. Says how many started and, plainly,
- * any it could not run on and why. */
+/** "Run workflow" for a selection of records: pick a workflow and the Run on…
+ * page opens with these records, where the count is said and confirmed. */
 export function BulkRunWorkflow({
   workflows,
-  recordIds,
-  onStarted,
+  selection,
+  count,
 }: {
   workflows: Workflow[]
-  recordIds: string[]
-  /** Called once the runs are queued, e.g. to clear the selection. */
-  onStarted?: () => void
+  selection: RecordSelection
+  /** How many records the selection is. */
+  count: number
 }) {
-  const toast = useToast()
   const navigate = useNavigate()
-  const run = useRunWorkflowOnMany()
-
   if (workflows.length === 0) return null
-
-  function choose(wf: Workflow) {
-    run.mutate(
-      { name: wf.name, recordIds },
-      {
-        onSuccess: ({ started, skipped, hosted }) => {
-          if (hosted) {
-            const url = hosted.url
-            toast.success(
-              'Run started.',
-              url
-                ? {
-                    action: {
-                      label: 'View run',
-                      onClick: () => window.open(url, '_blank', 'noopener'),
-                    },
-                  }
-                : undefined,
-            )
-          }
-          if (started.length > 0)
-            toast.success(
-              `Started ${wf.name} on ${started.length.toLocaleString()} ${started.length === 1 ? 'record' : 'records'}.`,
-              {
-                action: {
-                  label: 'View runs',
-                  onClick: () =>
-                    navigate(`/runs?workflow=${encodeURIComponent(wf.name)}`),
-                },
-              },
-            )
-          if (skipped.length > 0)
-            toast.error(
-              `Couldn't run ${wf.name} on ${skipped.length.toLocaleString()}: ${skipped[0].reason}${skipped.length > 1 ? ` (and ${skipped.length - 1} more)` : ''}`,
-            )
-          onStarted?.()
-        },
-        onError: (err) =>
-          toast.error(
-            `Couldn't start ${wf.name}: ${err instanceof Error ? err.message : 'something went wrong'}`,
-          ),
-      },
-    )
-  }
 
   return (
     <Menu
       items={workflows.map((wf) => ({
         label: wf.name,
         icon: Play,
-        onClick: () => choose(wf),
+        onClick: () =>
+          navigate(runOnHref(wf.stem), {
+            state: { selection, count } satisfies RunOnState,
+          }),
       }))}
       trigger={({ toggle, open }) => (
         <Button
           size="sm"
-          disabled={run.isPending}
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={toggle}
         >
           <Play size={14} aria-hidden="true" />
-          {run.isPending
-            ? 'Starting…'
-            : `Run workflow on ${recordIds.length.toLocaleString()}`}
+          {`Run workflow on ${count.toLocaleString()}`}
           <ChevronDown size={14} aria-hidden="true" />
         </Button>
       )}

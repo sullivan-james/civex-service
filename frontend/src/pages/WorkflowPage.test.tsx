@@ -114,13 +114,13 @@ describe('WorkflowPage', () => {
       within(v2).queryByRole('button', { name: /Update|Roll back/ }),
     ).toBeNull()
     expect(within(v1).getByRole('button', { name: 'Roll back…' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Run' })).toBeTruthy()
+    expect(screen.getByText('Run on…')).toBeTruthy()
   })
 
   it('has a page for a workflow only in the library, to install it from', async () => {
     renderAt('/workflows/from-elsewhere')
     expect(await screen.findByText(/Not installed here/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Install…' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Run' })).toBeNull()
+    expect(screen.queryByText('Run on…')).toBeNull()
   })
 })

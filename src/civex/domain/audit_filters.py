@@ -36,6 +36,7 @@ HOWS = [
     "move",
     "edit",
     "workflow",
+    "undo",
 ]
 # Where the record a change is about is now.
 NOWS = ["live", "deleted", "gone"]
@@ -52,7 +53,7 @@ AUDIT_FIELDS: list[AuditField] = [
         "How",
         "enum",
         "On its own, or as part of an import, a delete, a restore, a move, an "
-        "edit of many records or a workflow run.",
+        "edit of many records, a workflow run or an undo.",
         HOWS,
         _CHOICE_OPS,
     ),

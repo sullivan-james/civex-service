@@ -8,6 +8,115 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+- **Try shows what a workflow would change.** In the editor, **Try** (not
+  automatic any more) runs the workflow on the chosen records, or the latest
+  five, and shows per record each value as now and after, records it would
+  add or delete, the files it would add, replace or remove (name, kind, size,
+  and a look at small text and images), `civex warn` and `civex fail` notes, each
+  step's output and environment, and a record left out because a file is not on
+  the host yet. Nothing is saved. Answers are capped (50 records, 100 values
+  each) and say how much more there was. A host's trial may now also send
+  `previews`, `more_fields`, `more_changes` and steps' `log`, `warnings` and
+  `environment`, all optional.
+
+- **The workflow editor: When, On what, Do.** The builder is three sections.
+  *When*: a record added or changed (and which fields), or a schedule (every
+  hour, day or week in UTC, or a cron text). *On what*: the kind of record, the
+  filter a schedule starts on, and the child records each step is given with
+  their files. *Do*: steps that run commands in an Environment (Python, Java, R,
+  Node, or an image of your own) with setup lines and the files they are given,
+  next to the built-in and folder steps. Problems show beside their field before
+  saving. Editing the form or the YAML keeps the other in step, and keys the
+  form doesn't know are kept. The on/off switch is gone from the editor (it is
+  in Settings).
+
+- **Workflow pages, and a Run on… page.** The workflow list shows each
+  workflow's last run, a quiet "Off" for disabled ones (the switch is in the workflow's Settings tab), and
+  examples to start from. A workflow's page lists its recent runs. "Run on…" is
+  a page, not a popup: records ticked in the explorer (or everything its query
+  shows) arrive with their count, or are chosen there by collection or by
+  pasting IDs; afterwards it lists the records it skipped and why, with "Run
+  again on skipped".
+
+- **One run page, with a log for each step.** A run has one page, whether it ran
+  here or on a host: the "View run" hop to a second page is gone. The page
+  lists each step with what it printed and, for a host's runs, what the host
+  did for it (cache restored, warm sandbox reused, what an install printed).
+  A step that failed opens by itself. A host passes `HostStep.log` and
+  `HostStep.notes` (at most `MAX_STEP_LOG_LINES` each); both default to empty,
+  and `steps[].log` and `steps[].notes` are on `GET /runs/{id}`. A local run's
+  failed step now keeps its output with the step. Run status and action words
+  are the same on every run screen: Waiting, Working, Done, Failed, Stopped;
+  Stop, Run again, Run again on failed, Run fresh.
+- **Undo a workflow run, and undo everything after a point.** A workflow run
+  in Activity can now be undone as the one batch it is (it was refused
+  before: only bulk edits, deletes and restores could). New "Undo after" on
+  every Activity line rolls the project back to that moment: every record
+  change after it, by anyone, narrowed by the page's filters, is undone as one
+  new entry (`kind` `undo`, itself undoable). Later edits are overwritten; a
+  preview says how many changes, records and fields first, and lists what is
+  not undone (structure and other non-record changes). New routes:
+  `GET /audit/revert-after?anchor=` (preview) and `POST /audit/revert-after`.
+  The undo is saved a chunk at a time (`revert_after_chunks`), so one stopped
+  half way keeps what was done and running it again finishes it. Each record
+  also nets out by its oldest change in the undo (made then edited: deleted),
+  where a batch undo used to report the edit as left.
+- **Run a workflow on more than 50 records.** In the records explorer, "Run
+  workflow" now stays available with "select all N matching" on: it confirms
+  the count, then runs on every record the list shows (up to 100,000; more is
+  refused, narrow the filter). `POST /workflows/{name}/run-many` takes either
+  `record_ids` (now up to 2000) or the list's query (`schema_name`,
+  `collection`, `filter`, `search`, ...). The matching records are read a page
+  at a time and runs are queued 500 at a time. A `batch` workflow gets runs of
+  up to 10,000 records instead of one run per record. The answer adds `runs`
+  and `records` (`started` lists the first 500). A host that makes the runs
+  itself is handed runs of up to 10,000 record ids; `civex.workflows.host`
+  also exports `matching_record_ids`, `count_matching` and `regroup` for a host
+  that resolves a filter on its own routes.
+- **Warnings on a host's runs.** A host that makes runs itself can pass
+  `HostRun.warning_count` and `HostRunDetail.warnings` (`HostWarning`: message,
+  record id, step; at most 100). The runs list shows "completed with N
+  warnings" and the run page lists the warnings by record, as the local runs
+  list does. Both default to none.
+- **Upload to host, per file field.** A `file` or `file_list` field can be set
+  not to upload (`restrictions: {upload_to_host: false}`, a switch in the field
+  settings; on by default). Devices then never send that field's file bytes to
+  the host during sync, while the record and the file's details (name, size,
+  hash, who holds it) sync in full. The setting is schema structure: it syncs
+  with the schema and needs the right to change structure. Such files show as
+  **Kept on devices** (a `kept` file location and place, `files_kept` in sync
+  status) instead of missing or arriving, and are left out of `civex files
+  missing`. A workflow step that declares such a file in `files:` (or any file
+  whose bytes the host lacks) skips that record with a warning ("<file> isn't
+  on the host") and the run completes with warnings. Runs on a device that has
+  the file are unchanged. A host that serves civex's own routes needs no
+  change.
+- **`civex warn` and `civex fail` in `run:` steps.** `civex warn "message"
+  [--record ID]` flags something and lets the step go on: the run, when it
+  ends, is **completed with warnings** (a run outcome of its own,
+  `outcome: completed_with_warnings` and `warning_count` on a run, a `warnings`
+  field to filter the run list by, shown differently in the run list and on the
+  run page, which groups notes by record). `civex fail "message" [--record ID]`
+  stops the step and fails the run with that message instead of "exited with 1".
+  Notes that name a record are listed by `GET /jobs/warnings?record_id=ID` for
+  showing beside it. A lookup with `missing: skip` that leaves a record out now
+  leaves a warning for it. The steps write to `changes.jsonl` and civex reads it
+  after the step, so a host that runs steps elsewhere needs no change. A warning
+  or failure never blocks, holds back or rolls back the save that started the
+  run. New table `job_warnings` and column `workflow_jobs.warning_count`.
+- **Reusable steps: `step.yaml` and `uses: ./folder`.** A folder of the
+  workflow's files with a `step.yaml` (`name`, `description`, optional `image` and
+  `files`, `options` of type string, number, integer, boolean or choice, and
+  `run`) is a step other steps can use: `uses: ./folder` with `with: {...}` runs
+  its commands in that folder, the options (defaults filled in) arriving as
+  `$CIVEX_PARAMS`. `with:` is checked when the workflow is saved (unknown key,
+  wrong type, missing required option, no `step.yaml`), and a step can't combine
+  `uses:` with `run:`. It becomes an ordinary `run:` step before anything runs,
+  so local runs, `civex workflow try`, jobs and a host's runner need no change.
+  The builder shows the options as a form (`GET /workflows/{stem}/step-folders`).
+  `uses: owner/repo/folder@v1` is understood but refused ("not supported yet")
+  unless the project has a `StepSource` (`Project.step_source`), which a host can
+  supply to hand over a referenced folder's files.
 - **`run:` steps can see the project's shape, find records and delete.** `civex
   schemas`, `civex schemas get NAME` and `civex collections` read what civex
   stages beside the records (`$CIVEX_SCHEMAS`, `$CIVEX_COLLECTIONS`: the schemas

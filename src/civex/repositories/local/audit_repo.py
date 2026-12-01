@@ -347,6 +347,48 @@ class LocalAuditRepository:
             )
         ]
 
+    def entries_after(
+        self, anchor_id: uuid.UUID, f: AuditFilter
+    ) -> tuple[list[tuple[uuid.UUID, str, str, uuid.UUID]], list[tuple[str, str, int]]]:
+        """What was written after one entry (not it), narrowed by `f`: the
+        record changes as `batch_entries` gives them, newest first, columns
+        only; and, for everything else, how many there are by (entity type,
+        action). Newer is by write order here, falling back to the time for
+        an entry written before write order was kept."""
+        anchor = self._s.get(AuditLog, anchor_id)
+        if anchor is None:
+            return [], []
+        q = self._audit_query(f)
+        if anchor.local_seq is not None:
+            q = q.filter(AuditLog.local_seq > anchor.local_seq)
+        else:
+            q = q.filter(
+                or_(
+                    AuditLog.local_seq.is_not(None),
+                    AuditLog.timestamp > anchor.timestamp,
+                )
+            )
+        records = [
+            (i, t, a, e)
+            for i, t, a, e in q.filter(AuditLog.entity_type == "record")
+            .with_entities(
+                AuditLog.id, AuditLog.entity_type, AuditLog.action, AuditLog.entity_id
+            )
+            .order_by(
+                AuditLog.local_seq.desc().nullslast(),
+                AuditLog.timestamp.desc(),
+                AuditLog.id,
+            )
+        ]
+        others = [
+            (t, a, n)
+            for t, a, n in q.filter(AuditLog.entity_type != "record")
+            .with_entities(AuditLog.entity_type, AuditLog.action, func.count())
+            .group_by(AuditLog.entity_type, AuditLog.action)
+            .order_by(AuditLog.entity_type, AuditLog.action)
+        ]
+        return records, others
+
     def deletes_since_restore(
         self, entity_ids: list[uuid.UUID]
     ) -> dict[uuid.UUID, set[uuid.UUID]]:

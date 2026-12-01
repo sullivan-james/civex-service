@@ -583,3 +583,31 @@ describe('formula controls', () => {
     )
   })
 })
+
+describe('toggle control (upload to host)', () => {
+  const d = {
+    ...desc('upload_to_host', 'toggle', 'Upload to host'),
+    help: 'Off keeps the file on the devices that hold it.',
+  }
+
+  it('is on by default and shows its hint line', () => {
+    render(<Harness d={d} />)
+    expect(screen.getByLabelText('Upload to host')).toBeChecked()
+    expect(screen.getByText(/keeps the file on the devices/)).toBeVisible()
+    expect(rules()).toEqual({})
+  })
+
+  it('stores false when switched off and clears the rule when on again', async () => {
+    render(<Harness d={d} />)
+    await userEvent.click(screen.getByLabelText('Upload to host'))
+    expect(rules()).toEqual({ upload_to_host: false })
+    expect(screen.getByLabelText('Upload to host')).not.toBeChecked()
+    await userEvent.click(screen.getByLabelText('Upload to host'))
+    expect(rules()).toEqual({})
+  })
+
+  it('shows an existing off setting as off', () => {
+    render(<Harness d={d} initial={{ upload_to_host: false }} />)
+    expect(screen.getByLabelText('Upload to host')).not.toBeChecked()
+  })
+})

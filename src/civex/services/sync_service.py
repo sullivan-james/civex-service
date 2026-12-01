@@ -320,6 +320,9 @@ class SyncStatus:
     # the rest, `files_missing`.
     files_missing: int = 0
     files_arriving: int = 0
+    # Files of fields set not to upload to the host that no drive here holds:
+    # kept on the devices that have them, so neither missing nor arriving.
+    files_kept: int = 0
     # Files records here cite that no drive here holds and that can be
     # downloaded (the authority hasn't said it lacks them): what choosing to
     # keep every file would fetch, whatever the collections' own settings.
@@ -526,6 +529,7 @@ class SyncService:
             files_to_fetch=self.files_to_fetch(),
             files_missing=missing,
             files_arriving=arriving,
+            files_kept=self.files_kept(),
             files_not_here=self.files_not_here(),
             earlier_history=bool(meta.history_from and self.fetches_files),
             files_to_send=(
@@ -595,6 +599,8 @@ class SyncService:
         status: dict[str, Any] = {}
         offline: dict[str, int] = {}
         copies = self._repo.unconfirmed_copies(limit)
+        kept = self._repo.kept_on_devices(copies)
+        copies = {sha: v for sha, v in copies.items() if sha not in kept}
         for volumes in copies.values():
             if not volumes:
                 continue
@@ -639,6 +645,9 @@ class SyncService:
                 for s in self._repo.never_stored(page)
                 if self._files.size_of(s) is None
             )
+        # Kept on devices on purpose (the field doesn't upload): not missing.
+        left_out = self._repo.kept_on_devices(candidates) if candidates else set()
+        candidates = [s for s in candidates if s not in left_out]
         report = MissingFilesReport()
         if candidates and self.configured and self.fetches_files:
             try:
@@ -2751,6 +2760,34 @@ class SyncService:
             ):
                 drain()
 
+        def sendable(raw: list[str]) -> tuple[list[str], str]:
+            """Of a slice, what goes up: files kept on devices (every field
+            citing one is set not to upload to the host) are left out, and
+            stop counting toward the total. A slice that is all of them
+            leads to the next. Also the last hash read, where to go on from."""
+            nonlocal total_files, total_bytes
+            last = ""
+            while raw:
+                last = raw[-1]
+                kept = self._repo.kept_on_devices(raw)
+                if kept and progress:
+                    owed_up = self._repo.unconfirmed_of(kept)
+                    total_files -= len(owed_up)
+                    total_bytes -= sum(
+                        max((v for _, v in rows), default=0)
+                        for rows in self._files.copies(sorted(owed_up)).values()
+                    )
+                    total_files, total_bytes = max(total_files, 0), max(total_bytes, 0)
+                if out := [sha for sha in raw if sha not in kept]:
+                    return out, last
+                raw = self._repo.referenced_shas(
+                    last,
+                    PACKED_CHECK_PAGE if packing else FILE_CHECK_PAGE,
+                    unconfirmed=not everything,
+                )
+            return [], last
+
+        page, scanned = sendable(page)
         say(force=True)
         try:
             while page:
@@ -2831,10 +2868,12 @@ class SyncService:
                     settle(sha, why)
                 # No pause here: the next slice is asked about while this one's
                 # packs and big files are still on their way.
-                page = self._repo.referenced_shas(
-                    page[-1],
-                    PACKED_CHECK_PAGE if packing else FILE_CHECK_PAGE,
-                    unconfirmed=not everything,
+                page, scanned = sendable(
+                    self._repo.referenced_shas(
+                        scanned,
+                        PACKED_CHECK_PAGE if packing else FILE_CHECK_PAGE,
+                        unconfirmed=not everything,
+                    )
                 )
             drain()  # the last of the packs and big files, kept before returning
         finally:
@@ -3426,7 +3465,33 @@ class SyncService:
         since = (
             datetime.now(timezone.utc) - timedelta(hours=hours) if hours > 0 else None
         )
-        return self._repo.count_files_lacked(since)
+        arriving = missing = 0
+        for _kept, latest in self._lacked()[1]:
+            if latest is not None and latest.tzinfo is None:
+                latest = latest.replace(tzinfo=timezone.utc)
+            if since is not None and latest is not None and latest >= since:
+                arriving += 1
+            else:
+                missing += 1
+        return arriving, missing
+
+    def files_kept(self) -> int:
+        """How many files records here cite that no drive here holds and the
+        server hasn't got because their field is set not to upload to the host:
+        kept on the devices that hold them (not missing, not arriving)."""
+        if not self.fetches_files:
+            return 0
+        return len(self._lacked()[0])
+
+    def _lacked(self) -> tuple[set[str], list[tuple[str, Any]]]:
+        """The files the server lacks and no drive here holds, split into
+        (those kept on devices, the rest with when a record citing each
+        changed)."""
+        lacked = self._repo.lacked_files()
+        kept: set[str] = set()
+        for at in range(0, len(lacked), 500):
+            kept |= self._repo.kept_on_devices(s for s, _ in lacked[at : at + 500])
+        return kept, [(s, t) for s, t in lacked if s not in kept]
 
     def files_missing(self) -> int:
         """How many files records here cite that no drive here holds and the

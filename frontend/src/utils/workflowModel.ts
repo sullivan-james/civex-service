@@ -1,3 +1,4 @@
+import type { FilterTreeWire } from './filterTree'
 import {
   isMap,
   isSeq,
@@ -24,6 +25,40 @@ export interface DraftStep {
   inputs: Record<string, string>
   /** The step's `if:`, or '' for none. */
   condition: string
+  /** A step that runs a folder of the workflow's files (`uses: ./folder`),
+   * with the values of its options in `with`. */
+  uses?: string
+  with?: Record<string, unknown>
+  /** A step that is shell commands (`run:`), with what sits beside it. */
+  run?: DraftRun
+}
+
+export interface DraftRun {
+  command: string
+  /** The container image it runs in; '' = the workflow's, or this machine. */
+  image: string
+  /** Lines run once on top of the image (`pip install …`). */
+  setup: string[]
+  /** The file fields it is given; empty = every file. */
+  files: string[]
+}
+
+/** The child records of the run's records a step is given (`children:`). */
+export interface DraftChild {
+  schema: string
+  /** The child file fields staged for it; empty = none, only their fields. */
+  files: string[]
+}
+
+/** The `schedule` trigger: a clock, in UTC. */
+export interface DraftSchedule {
+  cron: string
+  /** Start it on the records of the workflow's kind (else on none). */
+  records: boolean
+  /** Only the records matching this (a filter tree). */
+  where: FilterTreeWire | null
+  /** The most records one tick starts it on; null = civex's default. */
+  limit: number | null
 }
 
 export interface DraftInput {
@@ -43,6 +78,14 @@ export interface WorkflowDraft {
   onUpdated: boolean
   /** The fields whose change starts it; empty = any field. */
   watchFields: string[]
+  schedule: DraftSchedule | null
+  /** `runs_on: server`: a host runs it, not this computer. */
+  runsOn: 'device' | 'server'
+  /** The addresses it may reach; null = no internet (`network: none`). */
+  network: string[] | null
+  /** The environment (container image) of every `run:` step naming none. */
+  image: string
+  children: DraftChild[]
   inputs: DraftInput[]
   steps: DraftStep[]
 }
@@ -58,6 +101,11 @@ export function emptyDraft(): WorkflowDraft {
     onCreated: false,
     onUpdated: false,
     watchFields: [],
+    schedule: null,
+    runsOn: 'device',
+    network: null,
+    image: '',
+    children: [],
     inputs: [],
     steps: [],
   }
@@ -77,6 +125,37 @@ function stringMap(value: unknown): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(plain(value))) out[k] = text(v)
   return out
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.map(text) : []
+}
+
+/** What a `run:` step holds: `run: |` text with its other keys beside it, or
+ * `run:` as a mapping (`command`, `image`, …). */
+function readRun(step: Record<string, unknown>): DraftRun {
+  const held = typeof step.run === 'string' ? step : plain(step.run)
+  const command = typeof step.run === 'string' ? step.run : held.command
+  return {
+    command: text(command),
+    image: text(held.image),
+    setup: strings(held.setup),
+    files: strings(held.files),
+  }
+}
+
+function readNetwork(needs: unknown): string[] | null {
+  const network = plain(needs).network
+  return Array.isArray(network) ? network.map(text) : null
+}
+
+function readChildren(value: unknown): DraftChild[] {
+  if (Array.isArray(value))
+    return value.map((n) => ({ schema: text(n), files: [] }))
+  return Object.entries(plain(value)).map(([schema, spec]) => ({
+    schema,
+    files: strings(plain(spec).files),
+  }))
 }
 
 export type ReadResult =
@@ -109,6 +188,7 @@ export function readDraft(content: string): ReadResult {
   const updated = triggers.record_updated
     ? plain(triggers.record_updated)
     : null
+  const sched = triggers.schedule ? plain(triggers.schedule) : null
   const steps = ((wf.steps as unknown[]) ?? []).map((s) => {
     const step = plain(s)
     return {
@@ -117,6 +197,12 @@ export function readDraft(content: string): ReadResult {
       config: { ...plain(step.config) },
       inputs: stringMap(step.inputs),
       condition: text(step.if),
+      ...(typeof step.uses === 'string'
+        ? { uses: step.uses, with: { ...plain(step.with) } }
+        : {}),
+      ...(step.run !== undefined && step.uses === undefined
+        ? { run: readRun(step) }
+        : {}),
     }
   })
   const inputs = Object.entries(plain(wf.inputs)).map(([key, v]) => {
@@ -136,12 +222,28 @@ export function readDraft(content: string): ReadResult {
       schema:
         text(wf.record_schema) ||
         text(created?.schema) ||
-        text(updated?.schema),
+        text(updated?.schema) ||
+        text(sched?.schema),
       onCreated: created !== null,
       onUpdated: updated !== null,
       watchFields: Array.isArray(updated?.fields)
         ? (updated.fields as unknown[]).map(text)
         : [],
+      schedule: sched
+        ? {
+            cron: text(sched.cron),
+            records: sched.schema != null,
+            where:
+              sched.where && typeof sched.where === 'object'
+                ? (sched.where as FilterTreeWire)
+                : null,
+            limit: typeof sched.limit === 'number' ? sched.limit : null,
+          }
+        : null,
+      runsOn: wf.runs_on === 'server' ? 'server' : 'device',
+      network: readNetwork(wf.needs),
+      image: text(wf.image),
+      children: readChildren(wf.children),
       inputs,
       steps,
     },
@@ -194,6 +296,73 @@ function blank(value: unknown): boolean {
   )
 }
 
+/** Like `put` for a list: empty removes the key, but an empty list that is
+ * already written stays as written. */
+function putList(doc: Doc, map: YAMLMap, key: string, list: string[]) {
+  if (list.length > 0) return put(doc, map, key, list)
+  const current = map.get(key, true)
+  if (isSeq(current) && current.items.length === 0) return
+  map.delete(key)
+}
+
+/** A `run:` step's keys. `run: |` keeps its other keys beside it; `run:` as a
+ * mapping keeps them inside, the commands under `command`. */
+function writeRun(doc: Doc, node: YAMLMap, run: DraftRun) {
+  const held = node.get('run', true)
+  const inside = isMap(held)
+  const holder = inside ? (held as YAMLMap) : node
+  if (!inside) put(doc, node, 'run', run.command)
+  if (inside) put(doc, holder, 'command', run.command)
+  put(doc, holder, 'image', run.image || undefined)
+  putList(doc, holder, 'setup', run.setup)
+  putList(doc, holder, 'files', run.files)
+}
+
+/** `children:` as a list of kinds while none asks for files, else a mapping;
+ * a kind's `where` and `limit` are left as they are. */
+function writeChildren(
+  doc: Doc,
+  root: YAMLMap,
+  children: DraftChild[],
+  addTop: (key: string) => void,
+) {
+  if (children.length === 0) return void root.delete('children')
+  const current = root.get('children', true)
+  const wantMap = children.some((c) => c.files.length > 0)
+  if (isSeq(current) && !wantMap) {
+    const names = children.map((c) => c.schema)
+    put(doc, root, 'children', names)
+    return
+  }
+  addTop('children')
+  const map = isMap(current) ? current : (doc.createNode({}) as YAMLMap)
+  for (const p of [...map.items]) {
+    const k = text((p.key as { value?: unknown })?.value ?? p.key)
+    if (!children.some((c) => c.schema === k)) map.delete(k)
+  }
+  for (const c of children) {
+    const spec = map.get(c.schema, true)
+    if (c.files.length === 0 && !isMap(spec)) {
+      if (!map.has(c.schema)) map.set(c.schema, doc.createNode({}))
+      continue
+    }
+    putList(doc, mapAt(doc, map, c.schema), 'files', c.files)
+  }
+  root.set('children', map)
+}
+
+/** Move the top-level keys in `keys` to just before `anchor`. */
+function moveBefore(root: YAMLMap, keys: Set<string>, anchor: string) {
+  if (keys.size === 0) return
+  const name = (p: { key: unknown }) =>
+    text((p.key as { value?: unknown })?.value ?? p.key)
+  const moved = root.items.filter((p) => keys.has(name(p)))
+  const rest = root.items.filter((p) => !keys.has(name(p)))
+  const at = rest.findIndex((p) => name(p) === anchor)
+  if (at < 0) return
+  root.items = [...rest.slice(0, at), ...moved, ...rest.slice(at)]
+}
+
 /** `content` with `draft` written into it. Only what the form owns changes;
  * a step keeps its node (and comments) when its id is kept. */
 export function writeDraft(content: string, draft: WorkflowDraft): string {
@@ -209,22 +378,61 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
   else if (root.has('enabled')) put(doc, root, 'enabled', true)
   put(doc, root, 'record_schema', draft.schema || undefined)
 
-  if (draft.schema && (draft.onCreated || draft.onUpdated)) {
+  const made = new Set<string>()
+  const topKeys = new Set(
+    root.items.map((p) => text((p.key as { value?: unknown })?.value ?? p.key)),
+  )
+  const addTop = (key: string) => {
+    if (!topKeys.has(key)) made.add(key)
+  }
+
+  const wantCreated = !!draft.schema && draft.onCreated
+  const wantUpdated = !!draft.schema && draft.onUpdated
+  if (wantCreated || wantUpdated || draft.schedule) {
+    addTop('triggers')
     const triggers = mapAt(doc, root, 'triggers')
-    if (draft.onCreated) {
+    if (wantCreated) {
       put(doc, mapAt(doc, triggers, 'record_created'), 'schema', draft.schema)
     } else triggers.delete('record_created')
-    if (draft.onUpdated) {
+    if (wantUpdated) {
       const upd = mapAt(doc, triggers, 'record_updated')
       put(doc, upd, 'schema', draft.schema)
+      putList(doc, upd, 'fields', draft.watchFields)
+    } else triggers.delete('record_updated')
+    const s = draft.schedule
+    if (s) {
+      const sch = mapAt(doc, triggers, 'schedule')
+      put(doc, sch, 'cron', s.cron)
       put(
         doc,
-        upd,
-        'fields',
-        draft.watchFields.length ? draft.watchFields : undefined,
+        sch,
+        'schema',
+        s.records && draft.schema ? draft.schema : undefined,
       )
-    } else triggers.delete('record_updated')
+      put(doc, sch, 'where', s.where ?? undefined)
+      put(doc, sch, 'limit', s.limit ?? undefined)
+    } else triggers.delete('schedule')
   } else root.delete('triggers')
+
+  if (draft.runsOn === 'server') {
+    addTop('runs_on')
+    put(doc, root, 'runs_on', 'server')
+  } else if (root.has('runs_on')) put(doc, root, 'runs_on', 'device')
+
+  if (draft.network !== null) {
+    addTop('needs')
+    put(doc, mapAt(doc, root, 'needs'), 'network', draft.network)
+  } else {
+    const needs = root.get('needs', true)
+    if (isMap(needs)) {
+      needs.delete('network')
+      if (needs.items.length === 0) root.delete('needs')
+    }
+  }
+
+  addTop('image')
+  put(doc, root, 'image', draft.image || undefined)
+  writeChildren(doc, root, draft.children, addTop)
 
   if (draft.inputs.length > 0) {
     const inputs = mapAt(doc, root, 'inputs')
@@ -250,11 +458,32 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
   const steps = draft.steps.map((step) => {
     const node = byId.get(step.id) ?? (doc.createNode({}) as YAMLMap)
     put(doc, node, 'id', step.id)
-    put(doc, node, 'plugin', step.plugin)
+    if (step.run !== undefined) {
+      node.delete('uses')
+      node.delete('with')
+      node.delete('plugin')
+      writeRun(doc, node, step.run)
+    } else if (step.uses !== undefined) {
+      put(doc, node, 'uses', step.uses)
+      node.delete('plugin')
+      node.delete('config')
+      const given = Object.fromEntries(
+        Object.entries(step.with ?? {}).filter(([, v]) => !blank(v)),
+      )
+      if (Object.keys(given).length)
+        syncKeys(doc, mapAt(doc, node, 'with'), given)
+      else node.delete('with')
+    } else {
+      node.delete('uses')
+      node.delete('with')
+      put(doc, node, 'plugin', step.plugin)
+    }
     const config = Object.fromEntries(
       Object.entries(step.config).filter(([, v]) => !blank(v)),
     )
-    if (Object.keys(config).length)
+    if (step.uses !== undefined || step.run !== undefined) {
+      // a folder or a `run:` step has no `config` of the form's
+    } else if (Object.keys(config).length)
       syncKeys(doc, mapAt(doc, node, 'config'), config)
     else node.delete('config')
     const inputs = Object.fromEntries(
@@ -269,6 +498,7 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
   const seq = isSeq(oldSteps) ? oldSteps : new YAMLSeq()
   seq.items = steps
   if (!isSeq(oldSteps)) root.set('steps', seq)
+  moveBefore(root, made, 'steps')
   const out = doc.toString({ lineWidth: 0, flowCollectionPadding: false })
   // Nothing the form owns changed: the file is left exactly as it was.
   const before = parseDocument(content || '{}').toJS()

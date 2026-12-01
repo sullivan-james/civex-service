@@ -84,6 +84,7 @@ beforeEach(() => {
           warnings: [],
         })
       }
+      if (url.pathname === '/api/jobs') return json([])
       return json({})
     }),
   )
@@ -96,7 +97,7 @@ function renderIt(url = '/workflows') {
     <QueryClientProvider client={qc}>
       <ToastProvider>
         <MemoryRouter initialEntries={[url]}>
-          <WorkflowsPanel onRun={() => {}} />
+          <WorkflowsPanel />
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,

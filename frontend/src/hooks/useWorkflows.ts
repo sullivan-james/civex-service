@@ -17,6 +17,7 @@ import {
 } from '../api/workflows'
 import { useToast } from '../components/ui/ToastProvider'
 import type { FilterTreeWire } from '../utils/filterTree'
+import type { RecordSelection } from '../api/records'
 
 /** After anything that queues, finishes or stops runs: the lists, and the status
  * bar's tracker at once, instead of whenever it next polls (idle, that is every
@@ -78,7 +79,8 @@ export function useSetWorkflowEnabled() {
 
 /** Try a workflow on a record; nothing it does is kept. */
 /** What the workflow on screen would do, tried on records and undone; asked
- * again whenever the YAML, the records or the files change. */
+ * again whenever the YAML, the records or the files change, or `run` does
+ * (pressing Try again). */
 export function useWorkflowPreview(
   content: string,
   recordIds: string[],
@@ -86,6 +88,7 @@ export function useWorkflowPreview(
   enabled: boolean,
   scripts: Record<string, string> = {},
   onHost = false,
+  run = 0,
 ) {
   const fileKey = Object.entries(files).map(([k, list]) => [
     k,
@@ -99,6 +102,7 @@ export function useWorkflowPreview(
       fileKey,
       scripts,
       onHost,
+      run,
     ],
     // Where a host runs the workflows the trial runs there and is polled; a
     // newer ask (or leaving) stops the wait and the host's trial.
@@ -140,8 +144,13 @@ export function useRunWorkflow() {
 export function useRunWorkflowOnMany() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ name, recordIds }: { name: string; recordIds: string[] }) =>
-      workflowsApi.runMany(name, recordIds),
+    mutationFn: ({
+      name,
+      selection,
+    }: {
+      name: string
+      selection: RecordSelection
+    }) => workflowsApi.runMany(name, selection),
     onSuccess: () => refreshRuns(qc),
   })
 }
@@ -358,3 +367,19 @@ function useAutomationAction(fn: () => Promise<AutomationStatus>) {
 export const useStopAutomation = () => useAutomationAction(automationApi.stop)
 export const useResumeAutomation = () =>
   useAutomationAction(automationApi.resume)
+
+/** The newest run of each workflow, by name, among the latest runs. */
+export function useLastRuns(): Map<string, WorkflowJob> {
+  const { data } = useQuery({
+    queryKey: ['jobs', 'latest'],
+    queryFn: () => jobsApi.list(undefined, undefined, 0, 200),
+    refetchInterval: 10000,
+  })
+  const last = new Map<string, WorkflowJob>()
+  for (const job of data ?? []) {
+    const seen = last.get(job.workflow_name)
+    if (!seen || job.created_at > seen.created_at)
+      last.set(job.workflow_name, job)
+  }
+  return last
+}

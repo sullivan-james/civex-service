@@ -91,6 +91,36 @@ export function useRevertBatch(onDone?: () => void) {
   })
 }
 
+/** What rolling back to a point would do: counts only, nothing changes. */
+export function useRevertAfterPlan(anchor: string, query: AuditEventQuery) {
+  return useQuery({
+    queryKey: ['audit-revert-after-plan', anchor, query],
+    queryFn: () => auditApi.revertAfterPlan(anchor, query),
+    gcTime: 0,
+  })
+}
+
+/** Roll back to a point: everything after it undone, as one event. */
+export function useRevertAfter(onDone?: () => void) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: (vars: { anchor: string; query: AuditEventQuery }) =>
+      auditApi.revertAfter(vars.anchor, vars.query),
+    onSuccess: (result) => {
+      const n = (c: number) =>
+        `${c.toLocaleString()} change${c === 1 ? '' : 's'}`
+      toast.success(
+        `Undid ${n(result.applied)}` +
+          (result.left ? `. ${n(result.left)} could not be undone.` : ''),
+      )
+      onDone?.()
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+    onSettled: () => refreshAfterRevert(qc),
+  })
+}
+
 /** The fields a history filter may test, from the server. */
 export function useAuditFilterFields() {
   return useQuery({

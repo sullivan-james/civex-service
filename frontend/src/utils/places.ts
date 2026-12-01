@@ -8,6 +8,7 @@ export function placeLabel(p: { place: string; kind: PlaceKind }): string {
   if (p.kind === 'server') return 'Not on this computer'
   if (p.kind === 'missing') return 'Missing'
   if (p.kind === 'arriving') return 'Uploading'
+  if (p.kind === 'kept') return 'Kept on devices'
   if (p.kind === 'unreachable') return `${p.place} (not reachable)`
   return p.place
 }
@@ -23,6 +24,7 @@ export function placeCount(p: {
   if (p.kind === 'server') return `${n} not on this computer`
   if (p.kind === 'missing') return `${n} missing`
   if (p.kind === 'arriving') return `${n} uploading`
+  if (p.kind === 'kept') return `${n} kept on devices`
   if (p.kind === 'unreachable')
     return `${n} on ${p.place}, which can't be reached`
   return `${n} on ${p.place}`
@@ -37,4 +39,5 @@ export const PLACE_TONE: Record<PlaceKind, Tone> = {
   server: 'neutral',
   missing: 'danger',
   arriving: 'neutral',
+  kept: 'neutral',
 }

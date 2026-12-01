@@ -144,3 +144,38 @@ describe('names', () => {
     )
   })
 })
+
+describe('a step that uses a folder', () => {
+  it('reads and writes uses and with, and no plugin', () => {
+    const text =
+      'name: x\nsteps:\n  - id: s\n    uses: ./c\n    with: {n: 1}\n    timeout: 9\n'
+    const read = readDraft(text)
+    if (!read.ok) throw new Error(read.problem)
+    expect(read.draft.steps[0]).toMatchObject({ uses: './c', with: { n: 1 } })
+    const d = {
+      ...read.draft,
+      steps: [{ ...read.draft.steps[0], with: { n: 2, mode: 'full' } }],
+    }
+    const out = parse(writeDraft(text, d))
+    expect(out.steps[0]).toEqual({
+      id: 's',
+      uses: './c',
+      with: { n: 2, mode: 'full' },
+      timeout: 9,
+    })
+  })
+
+  it('drops uses and with when the step becomes an action', () => {
+    const text = 'name: x\nsteps:\n  - id: s\n    uses: ./c\n    with: {n: 1}\n'
+    const read = readDraft(text)
+    if (!read.ok) throw new Error(read.problem)
+    const step = {
+      ...read.draft.steps[0],
+      plugin: 'civex.load_file',
+      uses: undefined,
+      with: undefined,
+    }
+    const out = parse(writeDraft(text, { ...read.draft, steps: [step] }))
+    expect(out.steps[0]).toEqual({ id: 's', plugin: 'civex.load_file' })
+  })
+})

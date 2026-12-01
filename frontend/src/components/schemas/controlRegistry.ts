@@ -16,6 +16,7 @@ import {
   PrecisionControl,
   SchemaControl,
   TimezoneControl,
+  ToggleControl,
   UnitControl,
   type ControlProps,
 } from './RestrictionControls'
@@ -42,4 +43,5 @@ export const CONTROLS: Record<string, ComponentType<ControlProps>> = {
   formula: FormulaControl,
   formula_result: FormulaResultControl,
   decimals: DecimalsControl,
+  toggle: ToggleControl,
 }

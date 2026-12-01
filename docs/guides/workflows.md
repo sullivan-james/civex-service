@@ -210,6 +210,7 @@ civex records create SCHEMA field=value ... [--collection C] [--parent ID]
 civex file get ID FIELD [--to PATH]         civex file put ID FIELD PATH [--name N]
 civex output name=value                     civex output get NAME
 civex log MESSAGE...
+civex warn MESSAGE... [--record ID]         civex fail MESSAGE... [--record ID]
 civex artifact upload NAME PATH...          civex artifact get NAME [DEST]
 ```
 
@@ -221,13 +222,41 @@ that isn't there, text for a number) fails that step with the reason, and later
 steps are not applied. A step that fails applies nothing. The changed count of a
 run counts what was applied.
 
+### Warnings and failures
+
+`civex warn "message" [--record ID]` flags something and lets the step go on. The
+warning is kept on the step and on the run, and a run that completed with
+warnings is shown as **completed with warnings** (`outcome`
+`completed_with_warnings` in the API, a `warnings` count to filter the run list
+on), not as a clean run. `civex fail "message" [--record ID]` stops the step
+(the script, under the default `bash -e`; a script that goes on anyway still
+fails afterwards) and fails the run with that message instead of "exited with
+1". Changes the failed step asked for are not applied, as for any failed step.
+
+With `--record`, the note is about that record: the run page groups notes by
+record, and `GET /jobs/warnings?record_id=ID` lists what runs flagged about one
+record, for showing beside it. A lookup with `missing: skip` that leaves a record
+out of the step now leaves a warning for it, instead of skipping silently.
+
+Both commands only write a line to `changes.jsonl` (`{"warn": [{"message",
+"record"}]}`, `{"fail": [...]}`), so they work the same wherever the step runs:
+a host that runs steps elsewhere only has to ship the step's out folder back, as
+it already does.
+
+**A warning or failure never blocks a save.** Workflows run after a record
+change has been saved; a note or a failed run is a record of what the workflow
+found, and never refuses, holds back or rolls back the change that started it.
+(A failed run drops its own writes, as any failed run does.) A check that must
+stop an edit is a validation on the schema, not a workflow.
+
 A tool with no `civex` needs only files. In `$CIVEX_OUT`:
 
 - `set.json`: `{"<record id>": {"field": value}}`.
 - `<record id>/<field>.<ext>`: attaches the file to that field of that record.
 - `changes.jsonl`: one change per line, each a piece of the step contract's answer
-  (`{"set": {...}}`, `{"create": [...]}`, `{"files": [...]}`) or
-  `{"output": {"name": "text"}}`; what `civex` writes.
+  (`{"set": {...}}`, `{"create": [...]}`, `{"files": [...]}`),
+  `{"warn": [...]}`, `{"fail": [...]}` or `{"output": {"name": "text"}}`; what
+  `civex` writes.
 
 Anything else in `$CIVEX_OUT` (loose files, other folders) is the step's scratch
 space and is ignored.
@@ -323,6 +352,13 @@ The same command and variables are there when a device runs the workflow
 (`civex workflow run`, Try), so the steps behave the same on a laptop.
 
 ### Running steps
+
+Without Docker, a step runs with the machine's own tools (its `bash`, Python,
+and whatever is on `PATH`) and its `image:` is not used; the run is flagged
+"Ran without its image" so a result that differs from a colleague's is no
+mystery. Every step records what it ran in: the image and its digest, or this
+machine's OS, architecture, shell, Python, `uv` and civex versions. See it under
+"Environment" on each step of the run page.
 
 A host may run steps itself by giving the project a `step_runner`; civex's own
 runs them on this machine (a step with an `image` needs `docker`, and has no
@@ -475,9 +511,19 @@ field from a file's name, copy a field, put files on matching records, make a
 record for each file, records from a table, or
 nothing) and opens the **builder**. The builder is a form:
 
-- **When it runs**: the kind of record it runs on, and whether adding or
-  changing one starts it (and which fields to watch).
-- **Then, in order**: each step's action, chosen by name ("Read a file",
+- **1 · When**: what starts it by itself: a record added, a record changed
+  (and which fields to watch), or **On a schedule** (every hour, day or week,
+  in UTC, or a cron text). Starting it by hand is always possible.
+- **2 · On what**: the kind of record, for a schedule which of them it starts on
+  (**Only the records that match** takes the explorer's filter), and which
+  child records each step is given, with their files when ticked (`children:`).
+- **3 · Do, in order**: **Run commands** adds a step that runs shell commands
+  in an **Environment**: Python, Java, R or Node, or an image of your own,
+  with setup lines run once on top and the files it is given. One environment
+  can be set for every such step. **More options**: keep running when this
+  computer is off (`runs_on: server`; a schedule needs it) and internet
+  access (`needs.network`). The other kind of step is described below.
+- Another kind of step: its action, chosen by name ("Read a file",
   "Take a value from a file name"), with a sentence saying what it will do
   with what you chose ("Sets this record's **Recorded on** to **the value it
   took from the name**"), and its settings as lists of your fields and
@@ -494,22 +540,37 @@ nothing) and opens the **builder**. The builder is a form:
   marked. **Write the pattern yourself** takes a regular expression.
 
 **YAML** at the top switches to the file itself, and back: the builder changes
-only what it shows, so comments and anything else in the file are kept. A
+only what it shows, so comments and anything else in the file are kept. What
+is wrong shows beside its field (a schedule that isn't a schedule, an image
+name with a space, setup with no environment), before saving. Switching a
+workflow on or off is in its Settings tab, not the editor. A
 schema's **Automations** tab has **New workflow for these**, which starts with
 that schema chosen.
 
-### Preview
+### Try it
 
-The **Preview** beside the builder runs what is on screen, saved or not, on
-the five records of its kind changed last, and runs again a moment after each
-change, so you see what a change does as you make it. **Choose records…**
-picks up to ten others. For each record it says in a line what it would set
-or where it fails, marks the records whose result just changed, and opens to
-the full account: each record it would add, change or delete with the values
-before and after, files that matched no record, and other workflows its saves
-would start. Everything it did is undone each time. A workflow that asks for
-files when it starts shows a place to give some. Each workflow's page has the
-same preview as a tab.
+**Try it** beside the builder runs what is on screen, saved or not, when you
+press **Try**: on the five records of its kind changed last, or on records you
+pick with **Choose records…** (up to ten). It does not run by itself; on a
+host a try takes a while. If you edit afterwards it says so and waits for
+**Try again**. Nothing is saved. For each record it says in a line what it
+would set or where it fails, and opens to the full account:
+
+- each record it would add, change or delete, with every changed value as
+  *now* and *after* (the first ten, then **Show all**; a very long value is cut
+  short);
+- the files it would add, replace or remove, with name, kind and size, and a
+  look at a small text file or image (never an SVG);
+- what its steps flagged (`civex warn`, `civex fail`), what each printed and
+  what it ran in, as a run's page shows them;
+- a record it left out because a file it needs is **not on the host yet**
+  (kept on a device);
+- files that matched no record, and other workflows its saves would start.
+
+At most 50 records, 100 values each and five file previews are returned; it
+says how many more there were. Everything it did is undone each time. A
+workflow that asks for files when it starts shows a place to give some. Each
+workflow's page has the same Try as a tab.
 
 From the command line, a try runs on one record:
 

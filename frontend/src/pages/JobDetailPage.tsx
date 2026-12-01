@@ -28,10 +28,12 @@ import StepExecutionCard from '../components/jobs/StepExecutionCard'
 import JobStepsDiagram from '../components/jobs/JobStepsDiagram'
 import JobStatusBadge from '../components/jobs/JobStatusBadge'
 import RunSummary from '../components/jobs/RunSummary'
+import RunWarnings from '../components/jobs/RunWarnings'
 import RecordsTouched from '../components/jobs/RecordsTouched'
 import FailureExplanation from '../components/jobs/FailureExplanation'
 import { RefreshCw } from '../components/ui/icons'
 import { RecordLink } from '../components/records/RecordLink'
+import { GLOSSARY } from '../utils/glossary'
 import { formatTimestamp } from '../utils/dates'
 
 const RUN_TABS = [
@@ -138,6 +140,7 @@ export default function JobDetailPage() {
           <JobStatusBadge
             status={job.status}
             problems={runProblems(job).total}
+            warnings={job.warning_count ?? 0}
           />
           {isActive && (
             <Button
@@ -146,7 +149,7 @@ export default function JobDetailPage() {
               disabled={cancel.isPending}
               onClick={() => cancel.mutate(job.id)}
             >
-              {cancel.isPending ? 'Cancelling…' : 'Cancel run'}
+              {cancel.isPending ? 'Stopping…' : GLOSSARY.stop}
             </Button>
           )}
           <Button
@@ -159,7 +162,7 @@ export default function JobDetailPage() {
             }
           >
             <RefreshCw size={12} />
-            {rerun.isPending ? 'Re-running…' : 'Re-run'}
+            {rerun.isPending ? 'Starting…' : GLOSSARY.runAgain}
           </Button>
         </div>
       }
@@ -170,6 +173,8 @@ export default function JobDetailPage() {
           <div className="border border-border rounded-md p-4 bg-canvas-subtle">
             <RunSummary job={job} />
           </div>
+
+          <RunWarnings notes={job.warnings ?? []} />
 
           {/* Failure, explained */}
           {job.status === 'failed' && <FailureExplanation job={job} />}
@@ -216,7 +221,7 @@ export default function JobDetailPage() {
               <dd className="text-fg">{job.schema_name}</dd>
             </div>
             <div>
-              <dt className="text-fg-muted font-medium">Trigger</dt>
+              <dt className="text-fg-muted font-medium">{GLOSSARY.why}</dt>
               <dd>
                 <Badge variant="default">{job.trigger}</Badge>
               </dd>

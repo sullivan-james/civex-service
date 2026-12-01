@@ -39,6 +39,7 @@ export function useFileLocationDisplay(
     (unavailable ||
       location.state === 'remote' ||
       location.state === 'arriving' ||
+      location.state === 'kept' ||
       location.sent === false ||
       advanced ||
       (multiVolume && location.volume != null))

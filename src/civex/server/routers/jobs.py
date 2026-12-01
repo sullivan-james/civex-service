@@ -15,6 +15,7 @@ from civex.server.deps import get_ctx, reads_whole_project
 from civex.domain.run_filters import RUN_FIELDS
 from civex.workflows import artifacts
 from civex.server.models import (
+    RunWarningResponse,
     ArtifactResponse,
     AutomationStatusResponse,
     DeleteJobsRequest,
@@ -375,6 +376,20 @@ def download_job_artifact(job_id: str, name: str, ctx: AppContext = Depends(get_
         filename=f"{name}.zip",
         background=BackgroundTask(zipped.unlink, missing_ok=True),
     )
+
+
+@read_router.get("/warnings", response_model=list[RunWarningResponse])
+def record_warnings(
+    record_id: str = Query(description="The record the warnings were left about."),
+    limit: int = Query(default=50, ge=1, le=500),
+    ctx: AppContext = Depends(get_ctx),
+):
+    """What runs flagged about one record with `civex warn --record` (or `civex
+    fail --record`), newest run first. For showing beside the record."""
+    return [
+        RunWarningResponse(**w)
+        for w in ctx.job_svc.warnings_for_record(record_id, limit)
+    ]
 
 
 @read_router.get("/{job_id}", response_model=WorkflowJobResponse)

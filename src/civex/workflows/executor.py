@@ -257,6 +257,11 @@ def run(
     `JobCancelled` (carrying the steps that already ran). A step that is already
     running is not interrupted: it finishes, or hits its own timeout.
     """
+    from civex.workflows.step_folders import resolve_for_run
+
+    # `uses:` steps become the `run:` steps they stand for, before anything
+    # (segments, requests, a host's runner) looks at the steps.
+    wf = resolve_for_run(wf, ctx)
     job_id = getattr(ctx, "job_id", None)
     ctx.capabilities = wf.needs.capabilities
     # One folder for the whole run: files plugins ask for and values too
@@ -379,6 +384,7 @@ def _run_program_step(
             **changes.tables,
             **changes.counts(),
             "log": changes.log,
+            "warnings": changes.warnings,
             # What the records were given (context, lookups); a long batch
             # shows its first records.
             "resolved": dict(list(changes.resolved.items())[:_RESOLVED_SHOWN]),
@@ -398,6 +404,15 @@ def _out_of_time(
     return e
 
 
+def _image_note(step: Any, env: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The warning for a step that names an `image` but ran without it."""
+    from civex.workflows.step_environment import missing_image_warning
+
+    image = getattr(getattr(step, "run", None), "image", None)
+    note = missing_image_warning(image, env)
+    return [note] if note else []
+
+
 def _log_printed(step_id: str, lines: Any) -> None:
     """What a failed step printed, into the run's log before why it failed: a
     runner's answer for the step (`log`), or the same on the error a runner
@@ -412,7 +427,11 @@ def _log_printed(step_id: str, lines: Any) -> None:
 _MAX_FAILED_LINES = 200
 
 
-def _failed_outputs(e: Exception, log_lines: list[str] | None = None) -> dict[str, Any]:
+def _failed_outputs(
+    e: Exception,
+    log_lines: list[str] | None = None,
+    warnings: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """What a step that failed under `continue-on-error` leaves for the steps after it."""
     return {
         "records_set": 0,
@@ -420,6 +439,7 @@ def _failed_outputs(e: Exception, log_lines: list[str] | None = None) -> dict[st
         "records_deleted": 0,
         "files": 0,
         "log": log_lines or [],
+        "warnings": warnings or [],
         "resolved": {},
         "ok": False,
         "error": str(e),
@@ -506,7 +526,7 @@ def _run_segment(
         adapter = jobs_mod.JobRunner(
             runner_for(ctx), job_steps, lead_spec.image, wf.cache, ctx, records
         )
-        execute_step(
+        staged = execute_step(
             ctx,
             adapter,
             lead_spec,
@@ -568,7 +588,14 @@ def _run_segment(
             exc.envelope = ErrorEnvelope.from_exception(exc, step=step.id)  # type: ignore[attr-defined]
             _log_printed(step.id, lines)
             log.error("  [%s] ✗ %s", step.id, err)
-            outputs = _failed_outputs(exc, lines)
+            env = (r or {}).get("environment") or {}
+            notes = [
+                *((r or {}).get("warnings") or []),
+                *_image_note(step, env),
+            ]
+            outputs = _failed_outputs(exc, lines, notes)
+            if env:
+                outputs["environment"] = env
             outputs["exit_code"] = (r or {}).get("exit_code")
             step_outputs[step.id] = outputs
             step_executions.append(
@@ -577,7 +604,22 @@ def _run_segment(
                     plugin=step.plugin,
                     status="failed",
                     inputs={},
-                    outputs=_json_safe(outputs) if tolerated else None,
+                    outputs=(
+                        _json_safe(outputs)
+                        if tolerated
+                        else (
+                            {
+                                k: v
+                                for k, v in (
+                                    ("warnings", notes),
+                                    ("log", lines),
+                                    ("environment", env),
+                                )
+                                if v
+                            }
+                            or None
+                        )
+                    ),
                     duration_seconds=took,
                     error=err,
                     depends_on=sorted(dependency_graph[step.id]),
@@ -592,12 +634,21 @@ def _run_segment(
         changes = adapter.applied.get(step.id, StepChanges())
         # What the step said with `civex output` is read by later steps as
         # `<step>.<name>` (`if:`, `inputs:`), beside the keys every step has.
+        env_said = (r or {}).get("environment")
         outputs = {
             **changes.outputs,
             **changes.tables,
             **changes.counts(),
             "log": lines,
+            # (`staged` holds only what staging noted, such as a record a lookup
+            # skipped: the steps' own notes come back in `r`.)
+            "warnings": [
+                *((staged.warnings if step is lead else None) or []),
+                *((r or {}).get("warnings") or []),
+                *_image_note(step, env_said),
+            ],
             "resolved": {},
+            **({"environment": env_said} if env_said else {}),
         }
         step_outputs[step.id] = outputs
         log.info("  [%s] ✓ %.3fs", step.id, took)
@@ -764,7 +815,9 @@ def _run(
                 and isinstance(e, StepExecutionError)
             ):
                 # `continue-on-error`: reported as failed, the run goes on.
-                step_outputs[step.id] = _failed_outputs(e)
+                step_outputs[step.id] = _failed_outputs(
+                    e, warnings=getattr(e, "warnings", None)
+                )
                 step_executions.append(
                     StepExecution(
                         step_id=step.id,
@@ -784,7 +837,11 @@ def _run(
                     plugin=step.plugin,
                     status="failed",
                     inputs=_json_safe(inputs),
-                    outputs=None,
+                    outputs=(
+                        {"warnings": e.warnings}  # type: ignore[attr-defined]
+                        if getattr(e, "warnings", None)
+                        else None
+                    ),
                     duration_seconds=time.perf_counter() - t,
                     error=str(e),
                     depends_on=sorted(dependency_graph[step.id]),

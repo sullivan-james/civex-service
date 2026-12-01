@@ -41,7 +41,8 @@ made of:
   answer (``{"set": {id: {field: value}}}``, ``{"create": [{schema, fields,
   collection, parent}]}``, ``{"files": [{record, field, path, filename}]}``,
   ``{"log": [line]}``, ``{"delete": [id, ...]}``: records of the step, removed
-  after it, when ``needs.capabilities`` lists ``delete_record`` or ``delete``)
+  after it, when ``needs.capabilities`` lists ``delete_record`` or ``delete``),
+  ``{"warn": [{message, record}]}`` and ``{"fail": [{message, record}]}`` (below)
   and ``{"output": {name: value}}``. Lines are merged in
   order, a later ``set`` of a field wins. (``civex log`` only writes to stderr,
   which is the step's log.)
@@ -50,6 +51,15 @@ made of:
   record (the filename is the file's own). A top-level file or a folder that is
   not a record id is the step's scratch space and is ignored.
 - ``files/``: where ``civex file put`` keeps what it attaches.
+
+``civex warn "message" [--record ID]`` leaves a warning: the step goes on, and
+the run, when it ends, is "completed with warnings" with the message (on the
+step, and next to the record when one is named). ``civex fail "message"
+[--record ID]`` leaves a failure and exits 1: the step stops (the script, under
+``bash -e``) and the run fails with that message instead of "exited with 1".
+Both only write to ``changes.jsonl``, so they work the same on a remote runner:
+what comes back is the step's out folder. A warning or failure never holds back
+or undoes the record change that started the run; it is a note on the run.
 
 Artifacts are files the job keeps for people (a report, a build), not changes
 to records. ``CIVEX_ARTIFACTS`` is the job's folder for them: ``civex artifact
@@ -129,11 +139,14 @@ RESERVED_OUTPUTS = frozenset(
         "resolved",
         "ok",
         "error",
+        "warnings",
     }
     | {"exit_code"}
 )
 _OUTPUT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_ANSWER_KEYS = ("set", "create", "files", "log", "output", "delete")
+_ANSWER_KEYS = ("set", "create", "files", "log", "output", "delete", "warn", "fail")
+MAX_NOTES = 1000  # warnings (and failures) one step may leave
+MAX_NOTE_CHARS = 2000  # of one message
 _ARTIFACT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
@@ -145,7 +158,40 @@ class ChangesError(ValueError):
 
 
 def empty_answer() -> dict[str, Any]:
-    return {"set": {}, "create": [], "files": [], "log": [], "output": {}, "delete": []}
+    return {
+        "set": {},
+        "create": [],
+        "files": [],
+        "log": [],
+        "output": {},
+        "delete": [],
+        "warn": [],
+        "fail": [],
+    }
+
+
+def note(message: Any, record: Any = None) -> dict[str, Any]:
+    """One warning or failure as written: `{"message", "record"}` (record null
+    when it is about the step, not a record)."""
+    if not isinstance(message, str) or not message.strip():
+        raise ChangesError("a warning or failure needs a message")
+    if record is not None and (not isinstance(record, str) or not record):
+        raise ChangesError("a note's 'record' must be a record id")
+    return {"message": message.strip()[:MAX_NOTE_CHARS], "record": record or None}
+
+
+def _notes(part: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    items = part.get(key) or []
+    if not isinstance(items, list):
+        raise ChangesError(f"'{key}' must be a list")
+    out = []
+    for item in items:
+        if isinstance(item, str):
+            item = {"message": item}
+        if not isinstance(item, dict):
+            raise ChangesError(f"'{key}' holds {{message, record}} objects")
+        out.append(note(item.get("message"), item.get("record")))
+    return out
 
 
 def merge(into: dict[str, Any], part: dict[str, Any]) -> None:
@@ -157,6 +203,10 @@ def merge(into: dict[str, Any], part: dict[str, Any]) -> None:
     into["create"] += list(part.get("create") or [])
     into["files"] += list(part.get("files") or [])
     into["log"] += [str(x) for x in (part.get("log") or [])]
+    for key in ("warn", "fail"):
+        into[key] += _notes(part, key)
+        if len(into[key]) > MAX_NOTES:
+            raise ChangesError(f"a step may leave at most {MAX_NOTES} {key} notes")
     ids = part.get("delete") or []
     if not isinstance(ids, list) or not all(isinstance(i, str) and i for i in ids):
         raise ChangesError("'delete' must be a list of record ids")
@@ -310,6 +360,13 @@ def artifact_manifest(name: str, folder: Path) -> dict[str, Any]:
 
 class _Fail(Exception):
     pass
+
+
+class _Exit(Exception):
+    """End the command with this exit code, nothing more to say."""
+
+    def __init__(self, code: int) -> None:
+        self.code = code
 
 
 def _env(name: str) -> str:
@@ -726,6 +783,19 @@ def _find_artifact(name: str) -> tuple[Path, dict[str, Any] | None]:
     raise _Fail(f"no artifact '{name}' (an earlier job's, or this job's own)")
 
 
+def _cmd_warn(a: argparse.Namespace) -> None:
+    text = " ".join(a.message)
+    _append({"warn": [note(text, a.record)]})
+    print(f"warning: {text}", file=sys.stderr, flush=True)
+
+
+def _cmd_fail(a: argparse.Namespace) -> None:
+    text = " ".join(a.message)
+    _append({"fail": [note(text, a.record)]})
+    print(f"failed: {text}", file=sys.stderr, flush=True)
+    raise _Exit(1)
+
+
 def _cmd_log(a: argparse.Namespace) -> None:
     # The step's log is its stderr (live on a host), so this is only a line there.
     print(" ".join(a.message), file=sys.stderr, flush=True)
@@ -814,6 +884,14 @@ def parser() -> argparse.ArgumentParser:
     lg = sub.add_parser("log", help="add a line to the step's log")
     lg.add_argument("message", nargs="+")
     lg.set_defaults(run=_cmd_log)
+    for name, what, run in (
+        ("warn", "keep going, but flag it on the run", _cmd_warn),
+        ("fail", "stop this step and fail the run with this message", _cmd_fail),
+    ):
+        w = sub.add_parser(name, help=what)
+        w.add_argument("message", nargs="+")
+        w.add_argument("--record", help="the record this is about (its id)")
+        w.set_defaults(run=run)
     op = sub.add_parser(
         "output", help="name=value for later steps; `output get NAME` reads one"
     )
@@ -829,6 +907,8 @@ def main(argv: list[str] | None = None) -> int:
     except (_Fail, ChangesError) as e:
         print(f"civex: {e}", file=sys.stderr)
         return 1
+    except _Exit as e:
+        return e.code
     except BrokenPipeError:
         return 0
     return 0

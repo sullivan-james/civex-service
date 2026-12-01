@@ -35,8 +35,6 @@ import { KindCharts } from '../components/schemas/KindCharts'
 import { AuditTrail } from '../components/audit/AuditTrail'
 import { describeAuditEntry as describeSchemaAuditEntry } from '../utils/schemaAudit'
 import { WorkflowsPanel } from '../components/workflows/WorkflowsPanel'
-import { WorkflowRunModal } from '../components/workflows/WorkflowRunModal'
-import type { Workflow } from '../api/workflows'
 
 function describeDeleteImpact(childCount: number, recordCount: number): string {
   const records = `${recordCount.toLocaleString()} record${recordCount === 1 ? '' : 's'}`
@@ -166,7 +164,6 @@ export default function SchemaDetailPage() {
   const { data: deleteImpact, isLoading: deleteImpactLoading } =
     useSchemaDeleteImpact(schema?.name ?? '', confirmDelete)
   const deleteSchema = useDeleteSchema()
-  const [runTarget, setRunTarget] = useState<Workflow | null>(null)
 
   const breadcrumbs = [{ label: 'Schemas', to: '/schemas' }]
 
@@ -279,11 +276,7 @@ export default function SchemaDetailPage() {
       </TabPanel>
 
       <TabPanel id="automations" value={tab}>
-        <WorkflowsPanel
-          schemaName={schema.name}
-          onRun={(wf) => setRunTarget(wf)}
-          ns="wf."
-        />
+        <WorkflowsPanel schemaName={schema.name} ns="wf." />
       </TabPanel>
 
       <TabPanel id="history" value={tab}>
@@ -296,13 +289,6 @@ export default function SchemaDetailPage() {
           emptyMessage="No changes yet."
         />
       </TabPanel>
-
-      {runTarget && (
-        <WorkflowRunModal
-          workflow={runTarget}
-          onClose={() => setRunTarget(null)}
-        />
-      )}
 
       {confirmDelete &&
         (() => {

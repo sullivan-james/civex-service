@@ -68,6 +68,8 @@ from civex.workflows.definition import (
 )
 from civex.workflows.hosted_runs import (
     MAX_FAILED_RECORDS,
+    MAX_STEP_LOG_LINES,
+    MAX_WARNINGS,
     RERUN_FRESH,
     RERUN_ONLY_FAILED,
     CancelsRuns,
@@ -79,6 +81,7 @@ from civex.workflows.hosted_runs import (
     HostStep,
     HostTrial,
     HostTrialRecord,
+    HostWarning,
     RerunOptions,
     RerunsRuns,
     RunRequest,
@@ -92,6 +95,12 @@ from civex.workflows.artifacts import (
 )
 from civex.workflows.run import run_job, run_pending
 from civex.workflows.schedule import parse_cron
+from civex.workflows.selection import (
+    MAX_RUN_MANY_RECORDS,
+    count_matching,
+    matching_record_ids,
+    regroup,
+)
 from civex.workflows.step_contract import StepRunner
 from civex.workflows.step_cli import (
     ARTIFACT_FILES,
@@ -108,6 +117,9 @@ __all__ = [
     "ARTIFACT_FILES",
     "ARTIFACT_MANIFEST",
     "MAX_FAILED_RECORDS",
+    "MAX_STEP_LOG_LINES",
+    "MAX_WARNINGS",
+    "MAX_RUN_MANY_RECORDS",
     "MAX_RUN_RECORDS",
     "RERUN_FRESH",
     "RERUN_ONLY_FAILED",
@@ -120,6 +132,7 @@ __all__ = [
     "HostStep",
     "HostTrial",
     "HostTrialRecord",
+    "HostWarning",
     "HostedRuns",
     "RerunOptions",
     "RerunsRuns",
@@ -128,6 +141,9 @@ __all__ = [
     "TRIAL_FINISHED",
     "TriesWorkflows",
     "TrialRequest",
+    "count_matching",
+    "matching_record_ids",
+    "regroup",
     "TriggerMatch",
     "TriggerScan",
     "try_for_host",
@@ -198,6 +214,7 @@ def _summary(
             {
                 "id": s.id,
                 "kind": "shell",
+                "uses": r.uses,
                 "image": r.image,
                 "continue_on_error": r.continue_on_error,
                 "shell": r.shell,

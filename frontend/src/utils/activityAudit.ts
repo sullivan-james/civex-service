@@ -165,6 +165,11 @@ function describeEvent(event: AuditEvent): AuditSummary {
         title: `Workflow “${batch.label ?? 'run'}” made ${items(total)} changes`,
         detail: describeParts(event.parts),
       }
+    case 'undo':
+      return {
+        title: batch.label ?? `Undid ${items(total)}`,
+        detail: describeParts(event.parts),
+      }
     case 'delete':
       return {
         title: `Deleted ${describeParts(event.parts).replace(/ deleted/g, '')}`,

@@ -342,6 +342,35 @@ class WorkflowJobService:
             input_data=input_data,
         )
 
+    def enqueue_many(
+        self, wf: WorkflowDef, record_ids: list[uuid.UUID]
+    ) -> list[WorkflowJobDTO]:
+        """Queue a manual run of `wf` for these records: a `batch: true`
+        workflow gets runs of up to `MAX_RUN_RECORDS` records each (the first
+        record is the anchor, all are in `trigger_detail["record_ids"]`), any
+        other one run per record. Ids only, so a caller can go a page at a
+        time; the caller commits."""
+        if self.is_paused():
+            raise ValidationError(PAUSED_MESSAGE)
+        if wf.runs_on != "device":
+            raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
+        if not wf.batch:
+            return [self._repo.enqueue(wf.name, rid, "manual") for rid in record_ids]
+        return [
+            self._repo.enqueue(
+                wf.name,
+                part[0],
+                "manual",
+                trigger_detail={"record_ids": [str(r) for r in part]}
+                if len(part) > 1
+                else None,
+            )
+            for part in (
+                record_ids[i : i + MAX_RUN_RECORDS]
+                for i in range(0, len(record_ids), MAX_RUN_RECORDS)
+            )
+        ]
+
     def enqueue_run(
         self,
         wf: WorkflowDef,
@@ -556,6 +585,10 @@ class WorkflowJobService:
 
     def get_job(self, job_id: uuid.UUID) -> WorkflowJobDTO | None:
         return self._repo.get_by_id(job_id)
+
+    def warnings_for_record(self, record_id: str, limit: int = 50) -> list[dict]:
+        """What runs flagged about one record, newest run first."""
+        return self._repo.warnings_for_record(record_id, limit)
 
     def count_active_for_workflow(self, workflow_name: str) -> int:
         """Pending/running jobs currently queued against this workflow name."""

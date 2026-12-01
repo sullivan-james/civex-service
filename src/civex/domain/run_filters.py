@@ -93,6 +93,15 @@ RUN_FIELDS: list[RunField] = [
         _NUMBER_OPS,
     ),
     RunField(
+        "warnings",
+        "Warnings",
+        "integer",
+        "How many warnings the run's steps left (`civex warn`); more than 0 is "
+        "'completed with warnings'.",
+        None,
+        _NUMBER_OPS,
+    ),
+    RunField(
         "record",
         "Record id",
         "string",

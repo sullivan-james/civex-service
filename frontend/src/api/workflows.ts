@@ -1,5 +1,6 @@
 import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
+import { queryBody, type RecordSelection } from './records'
 import { apiUrl, hostFetch } from '../utils/host'
 
 export interface WorkflowInput {
@@ -94,6 +95,24 @@ export interface TriggerDetail {
   caused_by: { job_id: string; workflow: string | null } | null
 }
 
+/** Something a step flagged: `civex warn` (the step went on) or `civex fail`
+ * (it stopped). */
+export interface RunNote {
+  level: 'warn' | 'fail'
+  step: string
+  message: string
+  /** The record it is about, when the step named one. */
+  record: string | null
+}
+
+/** A note with the run it came from, as listed for one record. */
+export interface RecordRunWarning extends RunNote {
+  job_id: string
+  workflow_name: string
+  status: string
+  finished_at: string | null
+}
+
 export interface WorkflowJob {
   id: string
   workflow_name: string
@@ -114,6 +133,13 @@ export interface WorkflowJob {
   depth: number
   /** Null for a run started by hand, or one from before this was recorded. */
   trigger_detail: TriggerDetail | null
+  /** `status`, but a completed run that left warnings is
+   * `completed_with_warnings`. */
+  outcome?: string
+  /** How many warnings (not failures) the run's steps left. */
+  warning_count?: number
+  /** What the steps flagged, in order. */
+  warnings?: RunNote[]
 }
 
 export interface WorkflowTemplate {
@@ -130,7 +156,34 @@ export interface TestCaseResult {
   problems: string[]
 }
 
+/** One option of a reusable step (`step.yaml`), shown as a form field. */
+export interface StepOption {
+  name: string
+  type: 'string' | 'number' | 'integer' | 'boolean' | 'choice'
+  label: string
+  description?: string | null
+  default?: unknown
+  required: boolean
+  choices: (string | number)[]
+}
+
+/** A folder of a workflow's files holding a `step.yaml`. */
+export interface StepFolder {
+  path: string
+  name?: string | null
+  description?: string | null
+  image?: string | null
+  options: StepOption[]
+  /** Why its `step.yaml` can't be used. */
+  error?: string | null
+}
+
 export const workflowsApi = {
+  /** The folders of the workflow's files that hold a `step.yaml`. */
+  stepFolders: (stem: string) =>
+    api.get<StepFolder[]>(
+      `/workflows/${encodeURIComponent(stem)}/step-folders`,
+    ),
   templates: () => api.get<WorkflowTemplate[]>('/workflows/templates'),
   /** Source typing a record of `schema`, for completion in step code. */
   types: (schema: string, language: 'python' | 'typescript' = 'python') =>
@@ -163,11 +216,15 @@ export const workflowsApi = {
     api.delete<void>(
       `/workflows/${encodeURIComponent(stem)}${force ? '?force=true' : ''}`,
     ),
-  /** One run of a workflow per record, in one request. */
-  runMany: (name: string, record_ids: string[]) =>
-    api.post<RerunResult>(`/workflows/${encodeURIComponent(name)}/run-many`, {
-      record_ids,
-    }),
+  /** One run of a workflow per record (or per batch), in one request: for
+   * the ticked records, or every record a list's query shows. */
+  runMany: (name: string, selection: RecordSelection) =>
+    api.post<RerunResult>(
+      `/workflows/${encodeURIComponent(name)}/run-many`,
+      'ids' in selection
+        ? { record_ids: selection.ids }
+        : queryBody(selection.query, selection.collection),
+    ),
   run: (name: string, record_id: string) =>
     api.post<WorkflowJob | HostedRun>(
       `/workflows/${encodeURIComponent(name)}/run`,
@@ -318,6 +375,16 @@ export interface TrialFieldChange {
   dtype: string | null
   before: unknown
   after: unknown
+  /** A long value was cut short. */
+  clipped?: boolean
+}
+
+/** A small file a trial would store, shown inline: its first bytes, or a
+ * small raster image. */
+export interface TrialFilePreview {
+  kind: 'text' | 'image'
+  text?: string | null
+  data_url?: string | null
 }
 
 /** One record a trial run would create, change or delete. */
@@ -327,6 +394,10 @@ export interface TrialRecordChange {
   name: string | null
   action: 'created' | 'updated' | 'deleted'
   fields: TrialFieldChange[]
+  /** Changed values left out: only the first are listed. */
+  more_fields?: number
+  /** Previews of the small files it would store, by their sha256. */
+  previews?: Record<string, TrialFilePreview>
 }
 
 /** What trying a workflow on a record would have done; nothing was kept. */
@@ -349,6 +420,8 @@ export interface TrialResult {
   ok: boolean
   steps: StepExecution[]
   changes: TrialRecordChange[]
+  /** Records it touched beyond `changes` (only the first are listed). */
+  more_changes?: number
   /** Runs its saves would start, by workflow name. */
   would_start: Record<string, number>
   error: ErrorDetails | null
@@ -393,6 +466,10 @@ export interface RerunResult {
   skipped: { id: string; reason: string }[]
   /** Set instead of `started` where the host makes the runs itself. */
   hosted?: HostedRun | null
+  /** Runs queued in all (`started` lists the first 500) and the records they
+   * are for. */
+  runs?: number
+  records?: number
 }
 
 /** A run the host started in place of this machine (answered 202). */
@@ -447,8 +524,28 @@ export interface RunRow {
   rerun_options?: string[]
   /** The records the run did not get done, and why (at most 100). */
   failed_records?: RunFailedRecord[] | null
+  /** `status`, but a completed run that left warnings is
+   * `completed_with_warnings`. */
+  outcome?: string
+  /** How many warnings (`civex warn`) the run's steps left. */
+  warning_count?: number
+  /** The warnings, in the single-run read, when the host keeps them (at most
+   * 100). */
+  warnings?: RunNote[] | null
   /** Each step and how it went, in the single-run read. */
-  steps?: { step_id: string; status: string; duration_seconds: number }[] | null
+  steps?:
+    | {
+        step_id: string
+        status: string
+        duration_seconds: number
+        /** What the step printed, a line each. */
+        log?: string[]
+        /** What the host did for it (cache restored, ...). */
+        notes?: string[]
+        /** What it ran in (image and digest, or this machine's tools). */
+        environment?: Record<string, string>
+      }[]
+    | null
 }
 
 export interface RunFailedRecord {
@@ -494,6 +591,12 @@ export const runsApi = {
 }
 
 export const jobsApi = {
+  /** What runs flagged about one record (`civex warn --record`), newest run
+   * first: for showing beside the record. */
+  warningsFor: (recordId: string, limit = 50) =>
+    api.get<RecordRunWarning[]>(
+      `/jobs/warnings?record_id=${encodeURIComponent(recordId)}&limit=${limit}`,
+    ),
   list: (
     status?: string,
     recordId?: string,

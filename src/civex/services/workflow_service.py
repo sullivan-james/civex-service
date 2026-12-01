@@ -11,6 +11,7 @@ import logging
 import re
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 
 from civex.domain.exceptions import (
@@ -32,6 +33,7 @@ from civex.workflows.definition import (
 from civex.workflows.upgrades import NeedsNewerCivex, WorkflowUpgradeError, upgrade_text
 from civex.workflows.builtins import BUILTINS
 from civex.workflows.executor import topological_sort
+from civex.workflows.step_folders import resolve_uses
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +50,7 @@ class WorkflowService:
         lookup_checker: Callable[[str], str | None] | None = None,
         children_checker: Callable[[str, str], str | None] | None = None,
         require_step_image: bool = False,
+        step_source: Any = None,
     ) -> None:
         """`active_job_counter` is called fresh per delete rather than
         held as a snapshot -- it backs the pre-delete "used by" check, which
@@ -62,6 +65,8 @@ class WorkflowService:
         # The host runs steps in a container image only (`Project.
         # require_step_image`): a step must name one.
         self._require_step_image = require_step_image
+        # `workflows.step_folders.StepSource` of the project, or None.
+        self._step_source = step_source
 
     def list_defs(self) -> list[tuple[Path, WorkflowDef]]:
         """Every parseable workflow file as (path, parsed def). Files that
@@ -171,7 +176,7 @@ class WorkflowService:
             raise ValidationError(
                 "stem must contain only letters, numbers, hyphens, and underscores"
             )
-        return self.check(content)
+        return self.check(content, stem)
 
     def _script_file(self, path: str) -> Path:
         from civex.domain.library import SCRIPT, SCRIPT_FOLDER, name_problem
@@ -269,9 +274,19 @@ class WorkflowService:
             and not wf.image
         ]
 
-    def check(self, content: str) -> WorkflowDef:
+    def step_folder_files(self, stem: str) -> dict[str, str]:
+        """The workflow's own files as saved, relative to its folder: where its
+        `uses:` steps find their `step.yaml`."""
+        from civex.workflows.step_folders import relative_files
+        from civex.workflows.workspace import read_folder
+
+        return relative_files(stem, read_folder(self._dir.parent, stem))
+
+    def check(self, content: str, stem: str | None = None) -> WorkflowDef:
         """Everything `validate` checks but the file name: what a workflow that
-        isn't saved yet must pass before it is tried."""
+        isn't saved yet must pass before it is tried. With the workflow's `stem`
+        its `uses:` steps are also checked against the step folders it has
+        saved; without, only the form of each `uses:` is."""
         try:
             wf = parse_workflow(content)
         except (NeedsNewerCivex, WorkflowUpgradeError) as e:
@@ -280,9 +295,16 @@ class WorkflowService:
             raise ValidationError(f"Invalid workflow YAML: {e}")
 
         errors = validate_workflow_contracts(wf, BUILTINS)
-        errors += self.lookup_errors(wf)
-        errors += self.children_errors(wf)
-        errors += self.image_errors(wf)
+        # A `uses:` step is checked as the `run:` step it stands for.
+        found = resolve_uses(
+            wf,
+            self.step_folder_files(stem) if stem else None,
+            self._step_source,
+        )
+        errors += [ContractError(step=i, message=m) for i, m in found.errors]
+        errors += self.lookup_errors(found.wf)
+        errors += self.children_errors(found.wf)
+        errors += self.image_errors(found.wf)
 
         try:
             topological_sort(wf.steps, virtual_ids={INPUT_STEP_ID})
@@ -323,7 +345,7 @@ class WorkflowService:
         workflow that no longer matches its plugins can't be switched on."""
         path, _, content = self.get(stem)
         changed = set_enabled_text(content, enabled)
-        wf = self.check(changed)
+        wf = self.check(changed, stem)
         path.write_text(changed, encoding="utf-8")
         return path, wf, changed
 

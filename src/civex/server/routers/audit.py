@@ -17,6 +17,7 @@ from civex.server.routers.file_access import report_progress
 from civex.services.progress import Progress
 from civex.server.models import (
     BatchRevertRequest,
+    RevertAfterRequest,
     BatchRevertResponse,
     AuditBatchResponse,
     AuditEventResponse,
@@ -309,6 +310,43 @@ def revert_audit_batch(
     with ctx.chunked_writes() as turn:
         for result in ctx.history_svc.revert_batch_chunks(
             result.batch_id, force=body.force, dry_run=False
+        ):
+            turn()
+    ctx.commit()
+    return BatchRevertResponse(**result.to_dict())
+
+
+@router.get("/audit/revert-after", response_model=BatchRevertResponse)
+def plan_revert_after(
+    anchor: str = Query(description="The id of an entry or batch to roll back to."),
+    filter: str | None = Query(
+        default=None, description="The history filter, as for `/audit/events`."
+    ),
+    q: str | None = Query(default=None),
+    ctx: AppContext = Depends(get_ctx),
+):
+    """Preview rolling back to a point: what undoing every change written after
+    this entry (narrowed by the filter) would do, without doing it. Later edits
+    by others would be overwritten; changes that are not to records are
+    listed in `not_undone`."""
+    plan = ctx.history_svc.revert_after(_audit_id(anchor), filter, q)
+    return BatchRevertResponse(**plan.to_dict())
+
+
+@router.post("/audit/revert-after", response_model=BatchRevertResponse)
+def revert_audit_after(
+    body: RevertAfterRequest,
+    ctx: AppContext = Depends(get_ctx),
+):
+    """Roll back to a point: undo every change written after this entry
+    (narrowed by the filter), by anyone, as one new event in history that can
+    itself be undone. Preview it first (GET). Committed a chunk at a time; if
+    it stops, what was done stays and asking again finishes it."""
+    anchor = _audit_id(body.anchor)
+    result = BatchRevertDTO(anchor)
+    with ctx.chunked_writes() as turn:
+        for result in ctx.history_svc.revert_after_chunks(
+            anchor, body.filter, body.q, dry_run=False
         ):
             turn()
     ctx.commit()

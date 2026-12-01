@@ -36,6 +36,8 @@ descriptors later; nothing here assumes they live in `restrictions`.
                          (`domain/formulas.py`), previewed by the server
     formula_result       what kind of value a formula gives
     decimals             0 to 10 decimal places
+    toggle               on or off (the key holds `false` when off; absent
+                         means on)
 """
 
 from __future__ import annotations
@@ -124,6 +126,10 @@ _FROM_FILENAME = _R(
     "changes.",
 )
 
+#: The file-field restriction that keeps a field's bytes on devices: `false`
+#: means a device never uploads that field's files to the host in sync.
+UPLOAD_KEY = "upload_to_host"
+
 _FILE_RULES = (
     _R(
         "accept",
@@ -132,6 +138,13 @@ _FILE_RULES = (
         "Leave empty to accept any file.",
     ),
     _R("max_size", "Largest file", "bytes"),
+    _R(
+        UPLOAD_KEY,
+        "Upload to host",
+        "toggle",
+        "Off keeps the file on the devices that hold it; the host still "
+        "sees the record and the file's details.",
+    ),
     _R(
         "filename_template",
         "Download file name",

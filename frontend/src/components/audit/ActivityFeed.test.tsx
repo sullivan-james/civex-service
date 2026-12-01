@@ -150,6 +150,19 @@ beforeEach(() => {
             { record_id: 'r9', reason: 'This record no longer exists.' },
           ],
         })
+      if (url.pathname === '/api/audit/revert-after')
+        return json({
+          batch_id: 'e1',
+          entries: 12,
+          applied: 11,
+          conflicts: 3,
+          same: 0,
+          left: 0,
+          reasons: [],
+          records: 7,
+          fields: 9,
+          not_undone: [{ kind: 'field', action: 'create', count: 2 }],
+        })
       if (url.pathname === '/api/audit/filter-fields') return json(FIELDS)
       if (url.pathname === '/api/collections') return json([])
       if (url.pathname === '/api/schemas') return json([])
@@ -480,6 +493,68 @@ describe('ActivityFeed', () => {
         calls.some(
           (c) =>
             c.method === 'POST' && c.path === '/api/audit/batches/e1/revert',
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('undoes a workflow run as one batch from its line', async () => {
+    events = [
+      {
+        ...batch,
+        id: 'e1',
+        count: 40,
+        batch: { ...batch.batch!, id: 'e1', kind: 'workflow', label: 'tidy' },
+        parts: [{ entity_type: 'record', action: 'update', count: 40 }],
+      },
+    ]
+    renderFeed()
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Undo this run')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Undo' }))
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'POST' && c.path === '/api/audit/batches/e1/revert',
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('rolls back to a line only after saying how much is overwritten', async () => {
+    renderFeed(
+      undefined,
+      '/?activity.filter=' +
+        encodeURIComponent(
+          JSON.stringify({ field: 'kind', op: 'eq', value: 'record' }),
+        ),
+    )
+    await screen.findByText('Deleted 1,204 records')
+    await userEvent.click(
+      screen.getAllByRole('button', { name: 'Undo after' })[1],
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('11 changes to 7 records (9 fields)')
+    expect(dialog).toHaveTextContent('3 changes were edited again since')
+    expect(dialog).toHaveTextContent('2 fields created')
+    const planned = calls.find((c) => c.path === '/api/audit/revert-after')!
+    expect(planned.params.get('anchor')).toBe('e1')
+    expect(planned.params.get('filter')).toContain('"kind"')
+    // Nothing is written until it is confirmed.
+    expect(
+      calls.some(
+        (c) => c.method === 'POST' && c.path === '/api/audit/revert-after',
+      ),
+    ).toBe(false)
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Undo everything after' }),
+    )
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.method === 'POST' && c.path === '/api/audit/revert-after',
         ),
       ).toBe(true),
     )

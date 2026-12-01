@@ -18,9 +18,11 @@ const n = (count: number) =>
  * happens before doing it. */
 export function UndoEditDialog({
   batchId,
+  title = 'Undo this edit',
   onClose,
 }: {
   batchId: string
+  title?: string
   onClose: () => void
 }) {
   const [force, setForce] = useState(false)
@@ -31,7 +33,7 @@ export function UndoEditDialog({
   return (
     <Modal onClose={onClose} size="md" dismissible={!undo.isPending}>
       <ModalHeader onClose={undo.isPending ? undefined : onClose}>
-        Undo this edit
+        {title}
       </ModalHeader>
       <ModalBody className="space-y-3">
         {error ? (

@@ -114,6 +114,10 @@ class WorkflowContext:
     # Step scripts being tried that are not saved yet (`{path under _civex:
     # text}`), which win over the files and the library.
     script_overrides: dict[str, str] = field(default_factory=dict)
+    # Files of step folders from a `StepSource` (`workflows.step_folders`),
+    # `{path in the workflow's folder: text}`, set when the run's `uses:` steps
+    # are resolved.
+    uses_files: dict[str, str] = field(default_factory=dict)
     _affected_at: dict[str, int] = field(default_factory=dict, init=False, repr=False)
     _folder: str | None = field(default=None, init=False, repr=False)
 
@@ -257,7 +261,17 @@ class WorkflowContext:
             files.update(
                 {p: t for p, t in self.script_overrides.items() if p.startswith(prefix)}
             )
+            files.update({prefix + p: t for p, t in self.uses_files.items()})
         return files
+
+    @property
+    def step_source(self) -> Any:
+        """The project's `StepSource`, or None (`Project.step_source`)."""
+        return getattr(self._app_ctx.project, "step_source", None)
+
+    def has_file(self, sha256: str) -> bool:
+        """Whether this project's store holds the file's bytes."""
+        return bool(self._app_ctx.file_svc.exists(sha256))
 
     def copy_file(self, sha256: str, dest: Path) -> None:
         """Write a stored file's bytes to `dest`, a chunk at a time."""

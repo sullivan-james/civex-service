@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +52,7 @@ from civex.server.models import (
     WorkflowInputResponse,
     WorkflowJobResponse,
     WorkflowFilesResponse,
+    StepFolderResponse,
     WorkflowScriptResponse,
     WorkflowScriptSave,
     WorkflowResponse,
@@ -71,12 +74,19 @@ from civex.server.models import (
 from civex.workflows.hosted_runs import (
     HostedRuns,
     HostTrial,
+    HostTrialRecord,
     RunRequest,
     TriesWorkflows,
     TrialRequest,
 )
 from civex.workflows.definition import WorkflowDef, run_inputs, trigger_summaries
-from civex.workflows.trial import try_workflow
+from civex.workflows.selection import count_matching, matching_record_ids, regroup
+from civex.workflows.trial import (
+    MAX_LOG_CHARS,
+    clamp_changes,
+    clamp_steps,
+    try_workflow,
+)
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
 
@@ -261,6 +271,26 @@ def list_workflow_files(stem: str, ctx: AppContext = Depends(get_ctx)):
     return WorkflowFilesResponse(
         folder=workflow_folder(stem), files=ctx.workflow_svc.list_files(stem)
     )
+
+
+@router.get(
+    "/{stem}/step-folders",
+    response_model=list[StepFolderResponse],
+    dependencies=[reads_whole_project()],
+)
+def list_step_folders(stem: str, ctx: AppContext = Depends(get_ctx)):
+    """The folders of the workflow's files that hold a `step.yaml` (what a
+    step's `uses: ./folder` runs), with their options, for the builder's form."""
+    from civex.domain.library import name_problem, WORKFLOW
+    from civex.workflows.step_folders import step_folders
+
+    problem = name_problem(WORKFLOW, stem)
+    if problem:
+        raise HTTPException(422, detail=problem)
+    return [
+        StepFolderResponse(**f)
+        for f in step_folders(ctx.workflow_svc.step_folder_files(stem))
+    ]
 
 
 @router.get(
@@ -620,27 +650,30 @@ def _trying(ctx: AppContext) -> TriesWorkflows:
     return hosted
 
 
+def _host_row(r: HostTrialRecord) -> TrialOnRecord:
+    """A host's answer for one record, held to the limits of a local trial."""
+    if r.problem:
+        return TrialOnRecord(record_id=r.record_id, name=r.name, problem=r.problem)
+    changes, more = clamp_changes(r.changes, r.more_changes, first=r.record_id)
+    return TrialOnRecord(
+        record_id=r.record_id,
+        name=r.name,
+        result=WorkflowTrialResponse(
+            ok=r.ok,
+            steps=clamp_steps(r.steps),
+            changes=[TrialRecordChange.model_validate(c) for c in changes],
+            more_changes=more,
+            would_start=r.would_start,
+            error=r.error,
+            log=r.log[-MAX_LOG_CHARS:] if r.log else r.log,
+        ),
+    )
+
+
 def _trial_answer(
     trial: HostTrial, workflow: str, shown: list[TrialOnRecord] | None = None
 ) -> HostedTrialResponse:
-    rows = [
-        TrialOnRecord(
-            record_id=r.record_id,
-            name=r.name,
-            problem=r.problem,
-            result=None
-            if r.problem
-            else WorkflowTrialResponse(
-                ok=r.ok,
-                steps=r.steps,
-                changes=[TrialRecordChange.model_validate(c) for c in r.changes],
-                would_start=r.would_start,
-                error=r.error,
-                log=r.log,
-            ),
-        )
-        for r in trial.records
-    ]
+    rows = [_host_row(r) for r in trial.records]
     return HostedTrialResponse(
         id=trial.run.id,
         workflow=workflow,
@@ -758,6 +791,10 @@ def cancel_trial(trial_id: str, ctx: AppContext = Depends(get_read_ctx)):
     _trying(ctx).cancel_trial(trial_id)
 
 
+# The most runs `run-many` lists in its answer (it says how many in all).
+_MAX_STARTED_LISTED = 500
+
+
 def _hosted(ctx: AppContext) -> HostedRuns | None:
     """The host's way of making runs, when it makes them in place of this
     machine (`workflows.hosted_runs`)."""
@@ -805,12 +842,15 @@ def run_workflow_on_many(
     background_tasks: BackgroundTasks,
     ctx: AppContext = Depends(get_ctx),
 ):
-    """Run one workflow on several records: one queued run per record, in one
-    request, one commit and one pass of the worker. A record that is missing, or
-    is not the schema the workflow is for, is listed under `skipped` with the
-    reason and the rest are still queued. A workflow that asks for files cannot
-    be run this way (422): the files differ per run. Refused (422) while
-    automation is paused."""
+    """Run one workflow on several records, named by `record_ids` (at most
+    2000) or by a query (`schema_name`, `filter`, ... -- "all N matching", up to
+    100,000, read a page at a time). One queued run per record, or for a
+    `batch` workflow runs of up to 10,000 records; a host that makes the runs
+    is handed runs of up to 10,000 records. Queued a page at a time. A record
+    that is missing, or is not the schema the workflow is for, is listed under
+    `skipped` with the reason and the rest are still queued. A workflow that
+    asks for files cannot be run this way (422): the files differ per run.
+    Refused (422) while automation is paused."""
     wf_def = ctx.workflow_svc.find_by_name(name)
     if wf_def is None:
         raise HTTPException(404, detail=f"Workflow '{name}' not found")
@@ -821,39 +861,65 @@ def run_workflow_on_many(
             "run on several records at once.",
         )
     hosted = _hosted(ctx)
-    started = []
-    skipped = []
-    valid: list[str] = []
-    for raw in dict.fromkeys(body.record_ids):
-        try:
-            record = ctx.record_svc.get(raw)
-        except (NotFoundError, ValueError):
-            skipped.append(SkippedJob(id=raw, reason="No such record."))
-            continue
-        if wf_def.record_schema and record.schema_name != wf_def.record_schema:
-            skipped.append(
-                SkippedJob(
-                    id=raw,
-                    reason=f"Not a {wf_def.record_schema} record "
-                    f"(it is a {record.schema_name}).",
+    skipped: list[SkippedJob] = []
+    if body.record_ids is not None:
+        valid: list[str] = []
+        for raw in dict.fromkeys(body.record_ids):
+            try:
+                record = ctx.record_svc.get(raw)
+            except (NotFoundError, ValueError):
+                skipped.append(SkippedJob(id=raw, reason="No such record."))
+                continue
+            if wf_def.record_schema and record.schema_name != wf_def.record_schema:
+                skipped.append(
+                    SkippedJob(
+                        id=raw,
+                        reason=f"Not a {wf_def.record_schema} record "
+                        f"(it is a {record.schema_name}).",
+                    )
                 )
+                continue
+            valid.append(str(record.id))
+        chunks: Iterator[list[str]] = iter([valid] if valid else [])
+    else:
+        kind = body.schema_name or wf_def.record_schema
+        if not kind or (wf_def.record_schema and kind != wf_def.record_schema):
+            raise HTTPException(
+                422,
+                detail=f"Choose the records: 'record_ids', or a query for "
+                f"{wf_def.record_schema or 'one kind of record'} records.",
             )
-            continue
+        query = body.model_copy(update={"schema_name": kind}).to_query()
+        try:
+            if count_matching(ctx, query) == 0:
+                return RunManyResponse()
+        except NotFoundError as e:
+            raise HTTPException(404, detail=str(e))
+        chunks = matching_record_ids(ctx, query)
+
+    # A host gets, and a batch workflow runs on, whole runs of up to
+    # MAX_RUN_RECORDS records; any other workflow is queued a page at a time.
+    if hosted is not None or wf_def.batch:
+        chunks = regroup(chunks)
+    started: list[WorkflowJobResponse] = []
+    first: HostedRunResponse | None = None
+    runs = records = 0
+    for chunk in chunks:
         if hosted is not None:
-            valid.append(raw)
-            continue
-        started.append(ctx.job_svc.enqueue_manual(name, record))
-    if hosted is not None:
-        if not valid:
-            return RunManyResponse(skipped=skipped)
-        return RunManyResponse(
-            hosted=_hand_over(hosted, ctx, wf_def.name, valid, {}), skipped=skipped
-        )
-    ctx.commit()
-    if started:
+            made = _hand_over(hosted, ctx, wf_def.name, chunk, {})
+            first = first or made
+            runs += 1
+        else:
+            jobs = ctx.job_svc.enqueue_many(wf_def, [uuid.UUID(i) for i in chunk])
+            ctx.commit()  # each page on its own: the transaction stays small
+            runs += len(jobs)
+            room = _MAX_STARTED_LISTED - len(started)
+            started += [WorkflowJobResponse.from_dto(j) for j in jobs[:room]]
+        records += len(chunk)
+    if runs and hosted is None:
         background_tasks.add_task(run_pending_jobs, context_factory(ctx.project))
     return RunManyResponse(
-        started=[WorkflowJobResponse.from_dto(j) for j in started], skipped=skipped
+        started=started, hosted=first, skipped=skipped, runs=runs, records=records
     )
 
 

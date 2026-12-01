@@ -584,6 +584,11 @@ def status() -> None:
             f"Arriving    {s.files_arriving} file(s) aren't on the server yet: "
             "the device that added them hasn't uploaded them"
         )
+    if s.files_kept:
+        console.print(
+            f"Kept        {s.files_kept} file(s) stay on the devices that hold "
+            "them (their field doesn't upload to the host)"
+        )
     if s.files_missing:
         console.print(
             f"Missing     {s.files_missing} file(s) the server hasn't got either "

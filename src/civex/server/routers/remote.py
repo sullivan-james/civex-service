@@ -78,6 +78,12 @@ class RemoteStatusResponse(BaseModel):
         "within `sync.arriving_hours`: the device that added them may still be "
         "uploading them.",
     )
+    files_kept: int = Field(
+        default=0,
+        description="Files no drive here holds that the server hasn't got "
+        "because their field is set not to upload to the host: kept on the "
+        "devices that hold them, so neither missing nor arriving.",
+    )
     files_not_here: int = Field(
         default=0,
         description="Files records here cite that no drive here holds and the "
@@ -459,6 +465,7 @@ def _status(ctx: AppContext) -> RemoteStatusResponse:
         files_to_fetch=s.files_to_fetch,
         files_missing=s.files_missing,
         files_arriving=s.files_arriving,
+        files_kept=s.files_kept,
         files_not_here=s.files_not_here,
         earlier_history=s.earlier_history,
         files_to_send=s.files_to_send,

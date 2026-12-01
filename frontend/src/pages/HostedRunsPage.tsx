@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
 import { runsApi, type RunRow } from '../api/workflows'
 import { Badge, Page, ProgressBar } from '../components/ui'
+import { runStatusLabel } from '../utils/glossary'
+import JobStatusBadge from '../components/jobs/JobStatusBadge'
 import { LoadingState } from '../components/ui/States'
 import { formatDuration } from '../utils/dbFormat'
 import { formatDateTime } from '../utils/dates'
@@ -14,7 +16,6 @@ import {
   fraction,
   isActive,
   useNow,
-  viewRunUrl,
 } from './hostedRuns'
 
 const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
@@ -67,6 +68,17 @@ function Progress({ run, now }: { run: RunRow; now: number }) {
   )
 }
 
+/** The status, with "completed with N warnings" as its own badge. */
+export function RunBadge({ run }: { run: RunRow }) {
+  if (run.status === 'completed' && (run.warning_count ?? 0) > 0)
+    return <JobStatusBadge status="completed" warnings={run.warning_count} />
+  return (
+    <Badge variant={VARIANT[run.status] ?? 'default'}>
+      {runStatusLabel(run.status)}
+    </Badge>
+  )
+}
+
 function Row({ run, now }: { run: RunRow; now: number }) {
   return (
     <tr className="border-t border-border align-top">
@@ -76,7 +88,7 @@ function Row({ run, now }: { run: RunRow; now: number }) {
         </Link>
       </td>
       <td className="px-3 py-2">
-        <Badge variant={VARIANT[run.status] ?? 'default'}>{run.status}</Badge>
+        <RunBadge run={run} />
         {isActive(run) && <Progress run={run} now={now} />}
       </td>
       <td className="px-3 py-2 text-sm text-fg-muted">{run.trigger}</td>
@@ -88,18 +100,6 @@ function Row({ run, now }: { run: RunRow; now: number }) {
       </td>
       <td className="px-3 py-2 text-sm text-fg-muted">
         {formatDuration(run.duration_seconds)}
-      </td>
-      <td className="px-3 py-2 text-sm">
-        {viewRunUrl(run) && (
-          <a
-            href={viewRunUrl(run)!}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-accent hover:underline"
-          >
-            View run
-          </a>
-        )}
       </td>
     </tr>
   )

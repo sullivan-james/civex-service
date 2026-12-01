@@ -763,6 +763,7 @@ def build_context(
         lookup_checker=_lookup_checker(dataset_svc, may),
         children_checker=_children_checker(schema_svc),
         require_step_image=project.require_step_image,
+        step_source=project.step_source,
     )
     policy_svc = PolicyService(config.civex_dir)
     view_svc = ViewService(
@@ -876,6 +877,7 @@ def build_context(
         return sync_repo.received_since(cited, since)
 
     record_svc.recently_received = _recently_received
+    record_svc.kept_on_devices = lambda shas: sync_repo.kept_on_devices(shas)
     record_svc.why_not_here = lambda shas: _sync().not_here_reasons(shas)
     file_info_svc.files_from_server = lambda: _sync().fetches_files
     file_access_svc.fetch_missing = (

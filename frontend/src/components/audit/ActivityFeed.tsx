@@ -29,6 +29,7 @@ import {
 } from '../ui'
 import { RestoreBatchDialog } from '../trash/RestoreBatchDialog'
 import { UndoEditDialog } from './UndoEditDialog'
+import { UndoAfterDialog } from './UndoAfterDialog'
 import { RestoreDialog } from '../trash/RestoreDialog'
 import { AuditEntryDialog } from './AuditEntryDialog'
 import { BatchDialog } from './BatchDialog'
@@ -55,6 +56,7 @@ const BATCH_LABEL: Record<string, string> = {
   move: 'move',
   edit: 'edit',
   workflow: 'workflow',
+  undo: 'undo',
 }
 
 /** The record a page's scope is under, if that is what it is. */
@@ -129,7 +131,11 @@ export function ActivityFeed({
   const [open, setOpen] = useState<AuditEvent | null>(null)
   const [restoring, setRestoring] = useState<RestoreTarget | null>(null)
   const [restoringBatch, setRestoringBatch] = useState<AuditEvent | null>(null)
-  const [undoingBatch, setUndoingBatch] = useState<string | null>(null)
+  const [undoingBatch, setUndoingBatch] = useState<{
+    id: string
+    title: string
+  } | null>(null)
+  const [rollingBack, setRollingBack] = useState<AuditEvent | null>(null)
   const [confirmAll, setConfirmAll] = useState(false)
   const narrowed = !!(filter || list.q)
   // Earlier history comes from the server: all of it, or a record's, newest
@@ -155,6 +161,59 @@ export function ActivityFeed({
   const doId = useProgressId(confirmAll)
   const restoreAll = useRestoreAll(() => setConfirmAll(false), doId)
   const doStage = useProgressWatch(doId, restoreAll.isPending)
+
+  const rowAction = (e: AuditEvent) => {
+    // A bulk delete is one line: undo it as a whole from here, rather
+    // than finding the parent among everything it took with it.
+    if (e.batch?.kind === 'delete')
+      return (
+        <Button size="sm" onClick={() => setRestoringBatch(e)}>
+          Restore
+        </Button>
+      )
+    // A bulk edit, a workflow run or an undo likewise: put every record it
+    // changed back at once.
+    if (
+      e.batch?.kind === 'edit' ||
+      e.batch?.kind === 'workflow' ||
+      e.batch?.kind === 'undo'
+    )
+      return (
+        <Button
+          size="sm"
+          onClick={() =>
+            setUndoingBatch({
+              id: e.batch!.id,
+              title:
+                e.batch!.kind === 'edit'
+                  ? 'Undo this edit'
+                  : e.batch!.kind === 'workflow'
+                    ? 'Undo this run'
+                    : 'Undo this undo',
+            })
+          }
+        >
+          Undo
+        </Button>
+      )
+    const now = e.entry?.now
+    return e.entry?.action === 'delete' &&
+      now?.status === 'deleted' &&
+      now.ref ? (
+      <Button
+        size="sm"
+        onClick={() =>
+          setRestoring({
+            kind: now.kind,
+            ref: now.ref!,
+            schema: now.schema_name ?? undefined,
+          })
+        }
+      >
+        Restore
+      </Button>
+    ) : null
+  }
 
   return (
     <div aria-busy={isFetching} className="space-y-3">
@@ -200,41 +259,19 @@ export function ActivityFeed({
         }
         onSortChange={list.toggleSort}
         onRowClick={setOpen}
-        actions={(e) => {
-          // A bulk delete is one line: undo it as a whole from here, rather
-          // than finding the parent among everything it took with it.
-          if (e.batch?.kind === 'delete')
-            return (
-              <Button size="sm" onClick={() => setRestoringBatch(e)}>
-                Restore
-              </Button>
-            )
-          // A bulk edit likewise: put every record it changed back at once.
-          if (e.batch?.kind === 'edit')
-            return (
-              <Button size="sm" onClick={() => setUndoingBatch(e.batch!.id)}>
-                Undo
-              </Button>
-            )
-          const now = e.entry?.now
-          return e.entry?.action === 'delete' &&
-            now?.status === 'deleted' &&
-            now.ref ? (
+        actions={(e) => (
+          <span className="flex items-center justify-end gap-1">
+            {rowAction(e)}
             <Button
               size="sm"
-              onClick={() =>
-                setRestoring({
-                  kind: now.kind,
-                  ref: now.ref!,
-                  schema: now.schema_name ?? undefined,
-                })
-              }
+              title="Undo every change after this one, by anyone"
+              onClick={() => setRollingBack(e)}
             >
-              Restore
+              Undo after
             </Button>
-          ) : null
-        }}
-        actionsWidth="7rem"
+          </span>
+        )}
+        actionsWidth="13rem"
         columns={[
           {
             key: 'actor',
@@ -326,8 +363,17 @@ export function ActivityFeed({
       )}
       {undoingBatch && (
         <UndoEditDialog
-          batchId={undoingBatch}
+          batchId={undoingBatch.id}
+          title={undoingBatch.title}
           onClose={() => setUndoingBatch(null)}
+        />
+      )}
+      {rollingBack && (
+        <UndoAfterDialog
+          anchor={rollingBack.id}
+          when={rollingBack.timestamp}
+          query={query}
+          onClose={() => setRollingBack(null)}
         />
       )}
       {restoringBatch && (

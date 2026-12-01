@@ -1023,6 +1023,25 @@ export function FormulaResultControl({ desc, rules, set }: ControlProps) {
   )
 }
 
+/** An on/off rule held as `false` when off (absent: on), with its hint shown
+ * beside it. */
+export function ToggleControl({ desc, rules, set }: ControlProps) {
+  return (
+    <Shell label={desc.label}>
+      <label className="flex select-none items-center gap-2 text-sm">
+        <Checkbox
+          checked={rules[desc.key] !== false}
+          aria-label={desc.label}
+          onChange={(e) => set(desc.key, e.target.checked ? undefined : false)}
+        />
+        {desc.help && (
+          <span className="text-xs text-fg-muted">{desc.help}</span>
+        )}
+      </label>
+    </Shell>
+  )
+}
+
 /** 0 to 10 decimal places. */
 export function DecimalsControl({ desc, rules, set }: ControlProps) {
   const stored = rules[desc.key]

@@ -5,11 +5,10 @@ import {
   Button,
   Card,
   CheckRow,
+  Disclosure,
   Field,
   FormGrid,
   Input,
-  MultiPick,
-  Select,
   Textarea,
 } from '../../ui'
 import { Plus } from '../../ui/icons'
@@ -21,7 +20,14 @@ import {
   type DraftStep,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
+import { useQuery } from '@tanstack/react-query'
+import { workflowsApi } from '../../../api/workflows'
 import { StepCard } from './StepCard'
+import { WhenSection } from '../editor/WhenSection'
+import { OnWhatSection } from '../editor/OnWhatSection'
+import { NetworkField } from '../editor/NetworkField'
+import { EnvironmentSelect } from '../editor/EnvironmentSelect'
+import type { Problems } from '../../../utils/workflowChecks'
 
 interface Props {
   draft: WorkflowDraft
@@ -29,9 +35,14 @@ interface Props {
   plugins: StepInfo[]
   schemas: Schema[]
   collections: Collection[]
-  /** What the server said is wrong, by step id ('' for the workflow). */
+  /** What the server said is wrong, by step id ('' for the workflow), that
+   * is not beside a field. */
   errors: Map<string, string[]>
+  /** What is wrong with a field, by key (`utils/workflowChecks.ts`). */
+  problems: Problems
   showMissing: boolean
+  /** The saved workflow, whose step folders (`step.yaml`) steps can use. */
+  stem?: string
 }
 
 /** `steps` with every reference to step `from` pointing at `to` instead. */
@@ -78,8 +89,15 @@ export function WorkflowBuilder({
   schemas,
   collections,
   errors,
+  problems,
   showMissing,
+  stem,
 }: Props) {
+  const { data: folders = [] } = useQuery({
+    queryKey: ['workflows', stem, 'step-folders'],
+    queryFn: () => workflowsApi.stepFolders(stem ?? ''),
+    enabled: !!stem,
+  })
   const set = (patch: Partial<WorkflowDraft>) =>
     onChange({ ...draft, ...patch })
   const schema = schemas.find((s) => s.name === draft.schema)
@@ -90,13 +108,15 @@ export function WorkflowBuilder({
         label: f.label,
       }))
     : []
-  const writes = draft.steps.some((s) =>
-    plugins
-      .find((p) => p.id === s.plugin)
-      ?.capabilities.some(
-        (c) => c === 'update_record' || c === 'create_record',
-      ),
-  )
+  const writes =
+    draft.steps.some((s) => s.run !== undefined) ||
+    draft.steps.some((s) =>
+      plugins
+        .find((p) => p.id === s.plugin)
+        ?.capabilities.some(
+          (c) => c === 'update_record' || c === 'create_record',
+        ),
+    )
   // A Files step set to "chosen when the workflow is run" asks for files.
   const takesFiles = draft.steps.some(
     (s) =>
@@ -109,6 +129,30 @@ export function WorkflowBuilder({
   }
 
   function changePlugin(index: number, pluginId: string) {
+    if (pluginId.startsWith('uses:')) {
+      // A step folder: the step runs it, its options in `with`.
+      const uses = pluginId.slice(5)
+      const steps = draft.steps.map((s, i) =>
+        i === index
+          ? { ...s, plugin: '', config: {}, inputs: {}, uses, with: {} }
+          : s,
+      )
+      const folder = folders.find((f) => `./${f.path}` === uses)
+      const old = draft.steps[index]
+      setSteps(
+        folder && madeUp(old.id)
+          ? renameStep(
+              steps,
+              old.id,
+              newStepId(
+                folder.name || folder.path,
+                steps.filter((_, i) => i !== index).map((s) => s.id),
+              ),
+            )
+          : steps,
+      )
+      return
+    }
     const plugin = plugins.find((p) => p.id === pluginId)
     const old = draft.steps[index]
     const keys = new Set(settingsOf(plugin).map((s) => s.key))
@@ -118,6 +162,8 @@ export function WorkflowBuilder({
         ? {
             ...s,
             plugin: pluginId,
+            uses: undefined,
+            with: undefined,
             config: Object.fromEntries(
               Object.entries(s.config).filter(([k]) => keys.has(k)),
             ),
@@ -147,6 +193,24 @@ export function WorkflowBuilder({
     setSteps(steps)
   }
 
+  function addRunStep() {
+    const id = newStepId(
+      'run',
+      draft.steps.map((s) => s.id),
+    )
+    setSteps([
+      ...draft.steps,
+      {
+        id,
+        plugin: '',
+        config: {},
+        inputs: {},
+        condition: '',
+        run: { command: '', image: '', setup: [], files: [] },
+      },
+    ])
+  }
+
   function addStep() {
     const id = newStepId(
       'step',
@@ -159,12 +223,20 @@ export function WorkflowBuilder({
   }
 
   const general = errors.get('') ?? []
+  const fileFields = schema
+    ? fieldsWithInherited(schema, schemas, false)
+        .filter((f) => f.dtype === 'file' || f.dtype === 'file_list')
+        .map((f) => ({ value: f.name, label: f.label }))
+    : []
+  const hasRun = draft.steps.some((s) => s.run !== undefined)
+  // What the form says of a field only once it is touched or saved.
+  const need = (key: string) => (showMissing ? problems[key] : undefined)
 
   return (
     <div className="flex flex-col gap-4">
       <Card title="About">
         <FormGrid>
-          <Field label="Name" span={6} required>
+          <Field label="Name" span={6} required error={need('name')}>
             <Input
               value={draft.name}
               onChange={(e) => set({ name: e.target.value })}
@@ -181,80 +253,43 @@ export function WorkflowBuilder({
         </FormGrid>
       </Card>
 
-      <Card title="When it runs">
-        <div className="space-y-3">
-          <Field
-            label="Runs on"
-            info="The kind of record it works on: the one it starts from."
-            error={
-              showMissing && !draft.schema
-                ? 'Choose the kind of record it runs on.'
-                : undefined
-            }
-          >
-            <Select
-              value={draft.schema}
-              onChange={(e) => set({ schema: e.target.value, watchFields: [] })}
-            >
-              <option value="">— choose a kind of record —</option>
-              {draft.schema && !schema && (
-                <option value={draft.schema}>{draft.schema}</option>
-              )}
-              {schemas.map((s) => (
-                <option key={s.id} value={s.name}>
-                  {displayLabel(s.name, s.label)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <p className="text-sm text-fg-muted">
-            You can always start it yourself from a {kind}’s page. It can also
-            start by itself:
-          </p>
-          <CheckRow
-            checked={draft.onCreated}
-            disabled={!draft.schema}
-            onChange={(on) => set({ onCreated: on })}
-            title={`When a ${kind} is added`}
-          />
-          <CheckRow
-            checked={draft.onUpdated}
-            disabled={!draft.schema}
-            onChange={(on) => set({ onUpdated: on })}
-            title={`When a ${kind} changes`}
-          >
-            <div className="space-y-2">
-              <MultiPick
-                label="Fields to watch"
-                options={fieldOptions}
-                value={draft.watchFields}
-                onChange={(watchFields) => set({ watchFields })}
-              />
-              {writes && draft.watchFields.length === 0 && (
-                <p className="text-xs text-attention">
-                  It changes records itself, so watching every field can start
-                  it again by its own save. Choose the fields it should react
-                  to.
-                </p>
-              )}
-            </div>
-          </CheckRow>
-          {draft.onCreated || draft.onUpdated ? (
-            <p className="text-xs text-fg-muted">
-              {draft.enabled
-                ? 'It is on: these start it.'
-                : 'It is off: nothing starts it by itself until you turn it on, after trying it.'}
-            </p>
-          ) : null}
-        </div>
+      <Card title="1 · When">
+        <WhenSection
+          draft={draft}
+          kind={kind}
+          fieldOptions={fieldOptions}
+          warnAllFields={writes}
+          problems={problems}
+          onChange={set}
+        />
       </Card>
 
-      <section className="flex flex-col gap-3" aria-label="Steps">
-        <h2 className="text-sm font-semibold text-fg">Then, in order</h2>
+      <Card title="2 · On what">
+        <OnWhatSection
+          draft={draft}
+          schemas={schemas}
+          problems={{ ...problems, schema: need('schema') ?? '' }}
+          onChange={set}
+        />
+      </Card>
+
+      <section className="flex flex-col gap-3" aria-label="Do">
+        <h2 className="text-sm font-semibold text-fg">3 · Do, in order</h2>
+        {hasRun && (
+          <Card>
+            <EnvironmentSelect
+              label="Environment for every step that runs commands"
+              value={draft.image}
+              none="None: this computer"
+              error={problems.image}
+              onChange={(image) => set({ image })}
+            />
+          </Card>
+        )}
         {draft.steps.length === 0 && (
           <p className="text-sm text-fg-muted">
-            No steps yet. Each step does one thing: read a file, take a value
-            from a name, set a field, make records.
+            No steps yet. A step runs commands, reads a file, sets a field or
+            makes records.
           </p>
         )}
         {draft.steps.map((step, i) => (
@@ -271,6 +306,17 @@ export function WorkflowBuilder({
               collections,
               takesFiles,
             }}
+            folders={folders}
+            runCtx={{
+              workflowImage: draft.image,
+              fileFields,
+              kind,
+              problems: Object.fromEntries(
+                Object.entries(problems).filter(
+                  ([k]) => !k.endsWith('/command') || showMissing,
+                ),
+              ),
+            }}
             errors={errors.get(step.id) ?? []}
             showMissing={showMissing}
             onChange={(next) =>
@@ -281,12 +327,39 @@ export function WorkflowBuilder({
             onRemove={() => setSteps(draft.steps.filter((_, j) => j !== i))}
           />
         ))}
-        <div>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={addRunStep}>
+            <Plus size={14} aria-hidden /> Run commands
+          </Button>
           <Button onClick={addStep}>
             <Plus size={14} aria-hidden /> Add a step
           </Button>
         </div>
       </section>
+
+      <Disclosure summary="More options">
+        <div className="space-y-2 p-3">
+          <CheckRow
+            compact
+            checked={draft.runsOn === 'server'}
+            onChange={(on) => set({ runsOn: on ? 'server' : 'device' })}
+            title="Keep running when my computer is off"
+            description="A host runs it, not this computer."
+          />
+          <CheckRow
+            compact
+            checked={draft.network !== null}
+            onChange={(on) => set({ network: on ? [] : null })}
+            title="Allow internet access"
+          >
+            <NetworkField
+              hosts={draft.network ?? []}
+              error={problems.network}
+              onChange={(network) => set({ network })}
+            />
+          </CheckRow>
+        </div>
+      </Disclosure>
 
       {general.length > 0 && (
         <ul className="list-disc rounded-md border border-danger-subtle-border bg-danger-subtle p-3 pl-7 text-xs text-danger">
