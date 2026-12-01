@@ -266,7 +266,7 @@ civex artifact upload NAME PATH...          civex artifact get NAME [DEST]
 ```
 
 The command never talks to a server: it reads the files above and appends to
-`$CIVEX_OUT/changes.jsonl` and `$CIVEX_OUT/files/`. After the step, civex reads
+`$CIVEX_OUT/changes.json` and `$CIVEX_OUT/files/`. After the step, civex reads
 them and applies them through the run's own account, like any step's changes:
 validation, history and triggers all apply, and a change it refuses (a field
 that isn't there, text for a number) fails that step with the reason, and later
@@ -289,8 +289,8 @@ record, and `GET /jobs/warnings?record_id=ID` lists what runs flagged about one
 record, for showing beside it. A lookup with `missing: skip` that leaves a record
 out of the step now leaves a warning for it, instead of skipping silently.
 
-Both commands only write a line to `changes.jsonl` (`{"warn": [{"message",
-"record"}]}`, `{"fail": [...]}`), so they work the same wherever the step runs:
+Both commands only write a line to `changes.json` (`{"op": "warn", "message",
+"record"}`, `{"op": "fail", ...}`), so they work the same wherever the step runs:
 a host that runs steps elsewhere only has to ship the step's out folder back, as
 it already does.
 
@@ -304,10 +304,19 @@ A tool with no `civex` needs only files. In `$CIVEX_OUT`:
 
 - `set.json`: `{"<record id>": {"field": value}}`.
 - `<record id>/<field>.<ext>`: attaches the file to that field of that record.
-- `changes.jsonl`: one change per line, each a piece of the step contract's answer
-  (`{"set": {...}}`, `{"create": [...]}`, `{"files": [...]}`),
-  `{"warn": [...]}`, `{"fail": [...]}` or `{"output": {"name": "text"}}`; what
-  `civex` writes.
+- `changes.json`: one change per line (or one JSON list of them), what `civex`
+  writes:
+  - `{"op": "update", "record": ID, "set": {"field": value}, "unset": ["field"]}`
+  - `{"op": "create", "kind": K, "fields": {...}, "collection": C, "parent": ID,
+    "ref": "name"}`: later lines name the new record `"@name"` (also as a
+    `parent`).
+  - `{"op": "attach", "record": ID or "@name", "field": F, "path": P,
+    "filename": N}`: the file at `P` in `$CIVEX_OUT`.
+  - `{"op": "delete", "record": ID}`
+  - `{"op": "warn" or "fail", "message": M, "record": ID}`, `{"op": "log",
+    "message": M}`
+
+  A step names only the records it was given and the ones it creates.
 
 Anything else in `$CIVEX_OUT` (loose files, other folders) is the step's scratch
 space and is ignored.

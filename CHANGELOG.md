@@ -326,7 +326,7 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   stops the step and fails the run with that message instead of "exited with 1".
   Notes that name a record are listed by `GET /jobs/warnings?record_id=ID` for
   showing beside it. A lookup with `missing: skip` that leaves a record out now
-  leaves a warning for it. The steps write to `changes.jsonl` and civex reads it
+  leaves a warning for it. The steps write to `changes.json` and civex reads it
   after the step, so a host that runs steps elsewhere needs no change. A warning
   or failure never blocks, holds back or rolls back the save that started the
   run. New table `job_warnings` and column `workflow_jobs.warning_count`.
@@ -433,8 +433,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   `CIVEX_RECORD_ID`, `CIVEX_RECORD_COUNT`, `CIVEX_INPUT_DIR`, `CIVEX_PARAMS` and
   `CIVEX_OUT`, and a command steps can use: `civex records list|get|set|create`,
   `civex file get|put`, `civex output name=value`, `civex log`. It reads the
-  staged files and appends to `$CIVEX_OUT/changes.jsonl` (one change per line, the
-  step contract's answer); plain files work with no tool (`set.json`,
+  staged files and appends to `$CIVEX_OUT/changes.json` (one change per line:
+  `{"op": "update", "record", "set", "unset"}`, `create` with `kind`,
+  `collection`, `parent` and a `ref` later lines name as `@ref`, `attach`,
+  `delete`, `warn`, `fail`, `log`; or one JSON list of them); plain files work with no tool (`set.json`,
   `<record id>/<field>.<ext>`). A step's changes are applied after it through the
   run's context (validation, history, triggers), in step order; a step after
   another in a job sees what it set. Named outputs are readable by later steps

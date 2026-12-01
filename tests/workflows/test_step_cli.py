@@ -51,7 +51,7 @@ def cli(*args: str) -> int:
 
 
 def changes(step_dir: Path) -> list[dict[str, Any]]:
-    path = step_dir / "out" / "step-0" / "changes.jsonl"
+    path = step_dir / "out" / "step-0" / "changes.json"
     return [json.loads(x) for x in path.read_text().splitlines()]
 
 
@@ -82,7 +82,11 @@ def test_set_appends_a_change_in_each_value_form(step_dir, tmp_path) -> None:
         == 0
     )
     assert changes(step_dir) == [
-        {"set": {R1: {"title": "a=b", "n": 3, "tags": [1, 2], "body": "from a file"}}}
+        {
+            "op": "update",
+            "record": R1,
+            "set": {"title": "a=b", "n": 3, "tags": [1, 2], "body": "from a file"},
+        }
     ]
     assert cli("records", "set", "ghost", "a=b") == 1  # a record it was not given
     assert cli("records", "set", R1, "oops") == 1
@@ -92,7 +96,7 @@ def test_create_and_log(step_dir, capsys) -> None:
     assert cli("records", "create", "doc", "title=new", "--parent", R1) == 0
     assert cli("log", "hello", "there") == 0
     assert changes(step_dir) == [
-        {"create": [{"schema": "doc", "fields": {"title": "new"}, "parent": R1}]},
+        {"op": "create", "kind": "doc", "fields": {"title": "new"}, "parent": R1},
     ]
     assert "hello there" in capsys.readouterr().err
 
@@ -110,14 +114,11 @@ def test_file_put_and_get(step_dir, tmp_path, capsys) -> None:
     assert stored.read_text() == "words"
     assert changes(step_dir) == [
         {
-            "files": [
-                {
-                    "record": R1,
-                    "field": "transcript_file",
-                    "path": f"files/{R1}/transcript_file/x.txt",
-                    "filename": "x.txt",
-                }
-            ]
+            "op": "attach",
+            "record": R1,
+            "field": "transcript_file",
+            "path": f"files/{R1}/transcript_file/x.txt",
+            "filename": "x.txt",
         }
     ]
     capsys.readouterr()
@@ -157,8 +158,9 @@ def test_plain_files_are_an_answer_too(tmp_path) -> None:
     (out / "scratch" / "x.txt").write_text("not an answer")
     (out / "loose.txt").write_text("not an answer")
     (out / "set.json").write_text(json.dumps({R1: {"status": "done"}}))
-    (out / "changes.jsonl").write_text(
-        json.dumps({"set": {R1: {"status": "final", "n": 2}}}) + "\n\n"
+    (out / "changes.json").write_text(
+        json.dumps({"op": "update", "record": R1, "set": {"status": "final", "n": 2}})
+        + "\n\n"
     )
     answer = step_cli.read_out(out, {R1, R2})
     assert answer["set"] == {R1: {"status": "final", "n": 2}}  # lines after set.json
@@ -176,13 +178,14 @@ def test_plain_files_are_an_answer_too(tmp_path) -> None:
     "text,message",
     [
         ("not json\n", "line 1 isn't JSON"),
-        ("[1]\n", "must be a JSON object"),
-        ('{"nope": 1}\n', "unknown keys"),
-        ('{"set": {"a": 3}}\n', "must be an object"),
+        ("1\n", "must be a JSON object"),
+        ('{"nope": 1}\n', "'op' must be one of"),
+        ('{"op": "update", "record": "a", "sett": {}}\n', "unknown keys"),
+        ('{"op": "update", "record": "a", "set": 3}\n', "must map fields"),
     ],
 )
 def test_a_bad_changes_file_says_which_line(tmp_path, text, message) -> None:
-    (tmp_path / "changes.jsonl").write_text(text)
+    (tmp_path / "changes.json").write_text(text)
     with pytest.raises(step_cli.ChangesError, match=message):
         step_cli.read_out(tmp_path)
 
@@ -214,7 +217,7 @@ def test_the_command_is_staged_and_runs_as_a_script(tmp_path) -> None:
         text=True,
     )
     assert done.returncode == 0, done.stderr
-    assert (tmp_path / "o" / "changes.jsonl").is_file()
+    assert (tmp_path / "o" / "changes.json").is_file()
 
 
 # -- through civex: a shell step that changes records
@@ -293,6 +296,68 @@ def test_a_shell_step_sets_a_field_and_attaches_a_file(world) -> None:
     assert data["att"]["filename"] == "t.txt"
     assert [a["record_id"] for a in wf_ctx.affected_records] == [str(recs[0].id)]
     assert _data(ctx, recs[1]).get("note") is None
+
+
+def test_changes_json_unsets_creates_by_ref_and_attaches_to_the_new_record(
+    world,
+) -> None:
+    go, recs, ctx = world
+    rid = str(recs[0].id)
+    ops = [
+        {"op": "update", "record": rid, "set": {"note": "seen"}, "unset": ["title"]},
+        {"op": "create", "kind": "doc", "fields": {"title": "made"}, "ref": "m"},
+        {"op": "attach", "record": "@m", "field": "att", "path": "t.txt"},
+    ]
+    out, _ = go(
+        [
+            {
+                "id": "a",
+                "run": {
+                    "command": (
+                        'echo hi > "$CIVEX_OUT/t.txt"\n'
+                        f"cat > \"$CIVEX_OUT/changes.json\" <<'EOF'\n"
+                        f"{json.dumps(ops)}\nEOF\n"
+                    )
+                },
+            }
+        ]
+    )
+    assert out[0]["status"] == "success", out[0]
+    data = _data(ctx, recs[0])
+    assert data["note"] == "seen" and data.get("title") is None
+    made = [
+        r
+        for r in ctx.record_svc.find("study", schema_name="doc")
+        if (r.data or {}).get("title") == "made"
+    ]
+    assert len(made) == 1 and made[0].data["att"]["filename"] == "t.txt"
+
+
+def test_a_ref_names_a_record_the_step_creates(tmp_path) -> None:
+    request = {"records": [{"id": R1}]}
+    (tmp_path / "changes.json").write_text(
+        json.dumps({"op": "attach", "record": "@m", "field": "f", "path": "x"})
+        + "\n"
+        + json.dumps({"op": "create", "kind": "doc", "ref": "n"})
+        + "\n"
+    )
+    with pytest.raises(Exception, match="one it creates"):
+        parse_response(step_cli.read_out(tmp_path), request)
+    (tmp_path / "changes.json").write_text(
+        json.dumps(
+            [
+                {"op": "create", "kind": "doc", "ref": "m"},
+                {"op": "create", "kind": "row", "parent": "@m", "ref": "r"},
+                {"op": "attach", "record": "@r", "field": "f", "path": "x"},
+            ]
+        )
+    )
+    said = parse_response(step_cli.read_out(tmp_path), request)
+    assert [c.get("parent") for c in said.create] == [None, "@m"]
+    with pytest.raises(Exception, match="parent @n"):
+        parse_response({"create": [{"schema": "x", "parent": "@n"}]}, request)
+    with pytest.raises(Exception, match="give a new record's fields"):
+        parse_response({"set": {"@m": {"a": 1}}}, request)
 
 
 def test_the_env_describes_the_records(world, tmp_path) -> None:
@@ -535,7 +600,7 @@ def test_schemas_and_collections_read_the_staged_files(
 
 def test_records_delete_is_a_change_and_hides_the_record(step_dir, capsys) -> None:
     assert cli("records", "delete", R1, R1) == 0
-    assert changes(step_dir) == [{"delete": [R1]}]
+    assert changes(step_dir) == [{"op": "delete", "record": R1}]
     assert cli("records", "list", "--ids") == 0
     assert capsys.readouterr().out.split() == [R2]
     assert cli("records", "get", R1) == 1
@@ -546,16 +611,17 @@ def test_records_delete_is_a_change_and_hides_the_record(step_dir, capsys) -> No
 def test_delete_is_part_of_the_answer_and_only_for_given_ids(tmp_path) -> None:
     out = tmp_path / "o"
     out.mkdir()
-    (out / "changes.jsonl").write_text(
-        '{"delete": ["a", "b"]}\n{"delete": ["b", "c"]}\n'
+    (out / "changes.json").write_text(
+        '{"op": "delete", "record": "a"}\n{"op": "delete", "record": "b"}\n'
+        '{"op": "delete", "record": "b"}\n{"op": "delete", "record": "c"}\n'
     )
     assert step_cli.read_out(out)["delete"] == ["a", "b", "c"]
     request = {"records": [{"id": "a"}, {"id": "b"}]}
     with pytest.raises(Exception, match="'delete' names record c"):
         parse_response({"delete": ["a", "c"]}, request)
     assert parse_response({"delete": ["a", "a"]}, request).delete == ["a"]
-    (out / "changes.jsonl").write_text('{"delete": "a"}\n')
-    with pytest.raises(step_cli.ChangesError, match="list of record ids"):
+    (out / "changes.json").write_text('{"op": "delete", "record": 3}\n')
+    with pytest.raises(step_cli.ChangesError, match="must be a record id"):
         step_cli.read_out(out)
 
 
@@ -850,10 +916,10 @@ def test_a_note_needs_a_message_and_a_record_id(step_dir) -> None:
     out = step_dir / "out" / "step-0"
     out.mkdir(parents=True)
     for bad in (
-        {"warn": [{"message": " "}]},
-        {"fail": [{"message": "x", "record": 3}]},
+        {"op": "warn", "message": " "},
+        {"op": "fail", "message": "x", "record": 3},
     ):
-        (out / "changes.jsonl").write_text(json.dumps(bad) + "\n")
+        (out / "changes.json").write_text(json.dumps(bad) + "\n")
         with pytest.raises(step_cli.ChangesError):
             step_cli.read_out(out)
 
