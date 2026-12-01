@@ -6,12 +6,6 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
-## v2.4.1 — files chosen when a workflow is run, on a host (unreleased)
-
-### Fixed
-
-- **A workflow that asks for files when it is run can be run on a host.** The Run dialog stores the chosen files first and then starts the run with them, as a test already did; before, a host refused the run ("This host can't take files with a run"). A host's `POST /workflows/{name}/run` takes them as `inputs` (files already stored with `PUT /files/batch`, by input name), and answers a run sent with the files themselves with how to send them.
-
 ## v2.4.0 — code steps and Apply changes, workflows you can test, one run page with undo (2026-12-01)
 
 civex 2.4 is the workflows release. A step runs your own code from a file in
@@ -261,6 +255,11 @@ offers it.
 - **A host tests workflows on its own runner** (`TriesWorkflows`:
   `POST /workflows/trials`, `GET`/`DELETE /workflows/trials/{id}`), with the
   same results and live step state as a test on a machine.
+- **Files chosen when a workflow is run reach a host's run.** The Run dialog
+  stores them first and starts the run naming them, as a test does: a host's
+  `POST /workflows/{name}/run` takes `inputs` (files stored with
+  `PUT /files/batch`, by input name), and answers a run sent with the files
+  themselves with how to send them.
 - **A workflow a host has stopped says so** ("Stopped after 5 failures · Start
   again"; `StopsWorkflows`, `POST /workflows/{stem}/start-again`).
 - **A host with no project folder keeps workflows in the library** (feature
