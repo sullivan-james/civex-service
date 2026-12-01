@@ -6,6 +6,21 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+### Upgrading
+
+- `POST /records/delete-preview` no longer returns `confirm`. Every record
+  delete goes to Recently Deleted, so a plain confirmation is always enough; a
+  host or client that read `confirm` should just ask for one.
+
+### Changed
+
+- Deleting records, a collection or a kind no longer asks you to type its name,
+  however much it takes with it: it all goes to Recently Deleted. The dialog
+  still says what goes with it and now says it can be restored from Recently
+  Deleted. Typing is still asked for deletes that cannot be undone.
+
 ## v2.4.1 — large releases list their files again, tests say where they wait (2026-12-01)
 
 ### Added

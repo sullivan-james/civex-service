@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router'
 import { errorMessage } from '../lib/errors'
 import { SchemaMissing } from '../components/schemas/SchemaMissing'
-import { HIGH_IMPACT_RECORD_THRESHOLD } from '../lib/deleteImpact'
 import { schemasApi } from '../api/schemas'
 import {
   useSchema,
@@ -48,7 +47,7 @@ function describeDeleteImpact(childCount: number, recordCount: number): string {
   if (recordCount > 0) {
     return `Deleting it will also delete ${records}.`
   }
-  return "It moves to Recently Deleted and can be restored until it's purged."
+  return ''
 }
 
 // --- Inline metadata editor ---
@@ -301,9 +300,6 @@ export default function SchemaDetailPage() {
           const childCount = deleteImpact?.child_schema_count ?? 0
           const recordCount = deleteImpact?.record_count ?? 0
           const impactReady = !!deleteImpact && !deleteImpactLoading
-          const highImpact =
-            impactReady &&
-            (childCount > 0 || recordCount > HIGH_IMPACT_RECORD_THRESHOLD)
 
           return (
             <ConfirmDialog
@@ -316,6 +312,9 @@ export default function SchemaDetailPage() {
                       ? describeDeleteImpact(childCount, recordCount)
                       : 'Checking what depends on this schema…'}
                   </p>
+                  <p className="mt-2">
+                    You can restore it from Recently Deleted.
+                  </p>
                 </>
               }
               confirmLabel={
@@ -327,7 +326,6 @@ export default function SchemaDetailPage() {
               }
               variant="danger"
               confirmDisabled={!impactReady}
-              typedConfirmationValue={highImpact ? schema.name : undefined}
               warning={
                 deleteSchema.error
                   ? errorMessage(deleteSchema.error)

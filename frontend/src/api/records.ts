@@ -50,7 +50,6 @@ export interface RecordDeletePreview {
   chosen: number
   records: number
   cascading: number
-  confirm: 'plain' | 'type'
 }
 
 /** The records a person chose in a list: the rows ticked, or everything the

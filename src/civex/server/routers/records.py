@@ -7,7 +7,6 @@ from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Qu
 from fastapi.responses import JSONResponse
 
 from civex.context import AppContext, context_factory
-from civex.domain.delete_policy import delete_tier
 from civex.domain.dtos import (
     RecordBulkEditResultDTO,
     RecordMoveResultDTO,
@@ -771,8 +770,7 @@ def preview_delete_records(
     progress: Progress | None = Depends(report_progress),
 ):
     """What deleting these records would take (each with everything beneath
-    it) and the confirmation to ask for: `plain`, or `type` for a large delete.
-    Nothing is changed. Tag the request with `X-Civex-Progress` to follow it."""
+    it). Nothing is changed. Tag the request with `X-Civex-Progress` to follow it."""
     try:
         chosen, total = ctx.record_svc.delete_preview(
             progress=progress, **_selection(body, "delete")
@@ -785,7 +783,6 @@ def preview_delete_records(
         chosen=chosen,
         records=total,
         cascading=max(total - chosen, 0),
-        confirm=delete_tier(total),
     )
 
 

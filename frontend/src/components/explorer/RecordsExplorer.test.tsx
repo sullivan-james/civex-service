@@ -172,7 +172,7 @@ function handle(method: string, path: string, p: URLSearchParams) {
   if (path.includes('/views/') && method === 'DELETE')
     return new Response(null, { status: 204 })
   if (path === '/api/records/delete-preview')
-    return json({ chosen: 2, records: 2, cascading: 0, confirm: 'plain' })
+    return json({ chosen: 2, records: 2, cascading: 0 })
   if (method === 'DELETE') return json({ deleted: 1 })
   if (path.endsWith('/records')) {
     const schemaName = p.get('schema')
@@ -745,7 +745,7 @@ describe('RecordsExplorer', () => {
       method === 'GET' && url.pathname.endsWith('/records')
         ? json(big)
         : url.pathname === '/api/records/delete-preview'
-          ? json({ chosen: 120, records: 120, cascading: 0, confirm: 'type' })
+          ? json({ chosen: 120, records: 120, cascading: 0 })
           : undefined
 
     const filter = JSON.stringify(EMPTY_TABLES.filter_tree)
@@ -763,9 +763,13 @@ describe('RecordsExplorer', () => {
     )
     await user.click(screen.getByRole('button', { name: 'Delete 120' }))
     const dialog = await screen.findByRole('dialog')
-    // over the high-impact threshold: the schema name must be typed
-    await user.type(within(dialog).getByRole('textbox'), 'selection')
-    await user.click(within(dialog).getByRole('button', { name: 'Delete 120' }))
+    // undoable from Recently Deleted, so however many: nothing to type
+    expect(within(dialog).queryByRole('textbox')).toBeNull()
+    const confirm120 = within(dialog).getByRole('button', {
+      name: 'Delete 120',
+    })
+    await waitFor(() => expect(confirm120).toBeEnabled())
+    await user.click(confirm120)
 
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'DELETE')).toBe(true),
@@ -776,6 +780,34 @@ describe('RecordsExplorer', () => {
     expect(del.params.get('within')).toBe('r1')
     expect(del.params.get('search')).toBe('a')
     expect(del.params.get('filter')).toBe(filter)
+  })
+
+  it('a big cascade is confirmed with one click and says it can be restored', async () => {
+    const user = userEvent.setup()
+    override = (url) =>
+      url.pathname === '/api/records/delete-preview'
+        ? json({ chosen: 2, records: 32, cascading: 30 })
+        : undefined
+    renderExplorer({}, '/collections/hb?schema=selection&within=r1')
+    await screen.findByText('a.txt')
+
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Select all records' }),
+    )
+    await user.click(screen.getByRole('button', { name: /^Delete 2$/ }))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText(/30 records beneath them go too/)
+    within(dialog).getByText('You can restore them from Recently Deleted.')
+    expect(within(dialog).queryByRole('textbox')).toBeNull()
+    const confirm = within(dialog).getByRole('button', { name: 'Delete 2' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    await user.click(confirm)
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === '/api/records/bulk-delete')).toBe(
+        true,
+      ),
+    )
   })
 
   it('a plain bulk delete is confirmed with one click, nothing typed', async () => {
