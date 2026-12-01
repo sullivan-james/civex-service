@@ -3,7 +3,8 @@ import {
   useRunWorkflow,
   useRunWorkflowWithFiles,
 } from '../../hooks/useWorkflows'
-import { useHasFeature } from '../../hooks/useFeatures'
+import { useFeatures, useHasFeature } from '../../hooks/useFeatures'
+import { triesOnHost } from '../../utils/features'
 import { FolderBrowser } from '../settings/FolderBrowser'
 import { Button, CheckRow, Field, FileDropZone, Input } from '../ui'
 import { type FolderChoice, type Workflow } from '../../api/workflows'
@@ -49,6 +50,10 @@ export function StartRunForm({
     ([, v]) => v.type === 'files',
   )
   const hasFileInputs = filesInputs.length > 0
+  // A host's runs cannot take files chosen at the start (only a Try can):
+  // the Files step has to read them from a field of the record instead.
+  const onHost = triesOnHost(useFeatures())
+  const blocked = onHost && hasFileInputs
   const isPending = runPlain.isPending || runFiles.isPending
 
   function handleFiles(inputName: string, files: File[]) {
@@ -96,6 +101,19 @@ export function StartRunForm({
           const chosen = fileInputs[inputName] ?? []
           const dropzoneLabel = decl.label ?? inputName
           const folder = folders[inputName]
+          if (onHost) {
+            return (
+              <div key={inputName} className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-fg-muted">
+                  {dropzoneLabel}
+                </span>
+                <p role="note" className="text-sm text-fg-muted">
+                  Files can't be chosen when running here. In the workflow, set
+                  this Files step to “A field of this record”.
+                </p>
+              </div>
+            )
+          }
           if (browsing === inputName) {
             return (
               <div key={inputName} className="flex flex-col gap-1">
@@ -230,7 +248,7 @@ export function StartRunForm({
           variant="primary"
           type="submit"
           form="wf-run-form"
-          disabled={isPending}
+          disabled={isPending || blocked}
         >
           {isPending ? 'Queuing…' : 'Run'}
         </Button>
