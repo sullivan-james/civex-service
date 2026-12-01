@@ -9,7 +9,7 @@ database administrator are needed. Use it from the web app or the command line.
 1. [Install](getting-started/install.md)
 2. [Your first project](getting-started/first-project.md)
 3. [Schemas, collections and records](getting-started/concepts.md), the three ideas
-4. [Five-minute tour](getting-started/tour.md)
+4. [Find your way around](getting-started/tour.md)
 
 ## I want to…
 

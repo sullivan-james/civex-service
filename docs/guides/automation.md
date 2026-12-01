@@ -1,92 +1,89 @@
 # Automation
 
 Every time a [workflow](workflows.md) runs, by a trigger or by hand, it is a
-**run** (a *job* in the CLI). Runs queue and go one at a time:
-`pending → running → completed | failed | cancelled`.
+**run** (a *job* on the command line). Runs wait their turn and go one at a time.
 
 ## Runs happen by themselves
 
-Record changes made in the app, over the API or with `civex record add/update`
-start their runs straight away. Two cases need a nudge:
+Changes made in the app, over the API or from the command line start their
+runs straight away. While runs are going, a bar at the bottom of the window
+shows their progress.
 
-```bash
-civex automation run              # run whatever is waiting, then exit
-civex automation run --watch      # keep running new ones (every 5 s; --interval)
-civex automation enqueue --workflow my-workflow --record 2d69dc46   # queue without running
-```
+**Run automation** on the **Runs** page runs whatever is still waiting (for
+example after automation was stopped and resumed).
 
-The **Runs** page's **Run automation** button does the same as
-`civex automation run`.
+## The Runs page
 
-## Seeing runs
+**Runs** in the menu lists every run with its workflow, record, why it ran,
+result and time. **+ Filter** narrows the list by workflow, status, trigger,
+schema, time, error and so on, like a record filter. The filter is in the
+address, so a filtered list can be linked.
 
-```bash
-civex automation jobs --status failed     # pending|running|completed|failed|cancelled
-civex automation logs <job id>            # one run's log, and what started it
-civex automation stats                    # failures per step
-```
+When runs have failed, a box above the list says how many, **in N groups: why
+they failed**: runs with the same workflow and error are grouped, so a thousand
+failures read as the few causes they are. **Show** lists one group's runs, and
+**Re-run N** repeats them once the cause is fixed.
 
-```text
-ID         Workflow      Schema     Record             Trigger  Changed  Status
-1adcfb22…  read-sample-…  sample  Sample 01 bfcdc007…  manual   —        failed
-```
+To repeat chosen runs, tick them and click **Re-run N**, or **Re-run all N**
+for everything the filter matches (up to 1,000). Runs that can't be repeated,
+for example because their record was deleted, are listed with the reason.
 
-**The Runs page** lists runs with their workflow, record, trigger, result and
-time. **+ Filter** builds conditions on workflow, status, trigger, schema, time,
-failure type, error message, failing step and chain depth, like a record
-filter. It's all in the address, so a filtered list can be linked.
+## A run's page
 
-**A run's page** has three tabs: **Summary** (what started it, what it did, how
-it ended), **Steps** (each step's input and output) and **Records touched**.
-Opened from a record's **Runs** tab, its breadcrumb leads back to that record.
+Click a run to open its page. The top says **Why it ran**, the record it ran
+on, and, while it runs, its progress.
 
-- **What started it:** for an edit, exactly which fields changed, from what to
-  what, and which of them the workflow watches. For a run started by another
-  run, which one, and how deep the chain is.
-- **Completed with N problems:** a run that finished but skipped rows, or left
-  files that matched no record (or matched ambiguously), is never shown as a plain
-  success. The Summary opens with what went wrong.
+- **Steps**: each step, in order, with how it went and its log.
+- **Problems**: shown when something went wrong: the error, warnings, and the
+  **Failed records** with the reason for each. A run that finished but skipped
+  rows, or left files that matched no record, is never shown as a plain
+  success.
 
-The status bar at the bottom of every page shows runs in progress (and how many
-are waiting), a progress bar for a batch, and a notice if a batch ended with
-failures.
+While a run is going, **Stop** ends it before its next step. Afterwards, **Run
+again** repeats it. On a server, **Run again on failed** repeats it for the
+failed records only, and **Run fresh** starts without anything kept from
+earlier runs.
 
-## Failures: triage and re-run
+??? note "From the command line"
 
-When runs fail, **why they failed** on the Runs page groups them by workflow and
-error, so a thousand failures read as the few causes they are. **Show** lists a
-group, and **Re-run N** repeats it once the cause is fixed.
+    ```bash
+    civex automation run              # run whatever is waiting, then exit
+    civex automation run --watch      # keep running new ones (every 5 s; --interval)
+    civex automation enqueue --workflow my-workflow --record 2d69dc46   # queue without running
+    civex automation jobs --status failed     # pending|running|completed|failed|cancelled
+    civex automation logs <job id>            # one run's log, and what started it
+    civex automation stats                    # failures per step
+    ```
 
-Tick runs and **Re-run N** to repeat them (same workflow, record and input), or
-**Re-run all N** for everything the filter matches (up to 1,000). Runs that can't
-be repeated, for example because their record was deleted, are listed with the
-reason.
+    The command line calls a run a *job*.
 
-Over HTTP: `GET /api/jobs?filter=…`, `GET /api/jobs/failure-groups`,
-`POST /api/jobs/rerun` (`ids` or `filter`), `POST /api/workflows/{name}/run-many`.
+    Over HTTP: `GET /api/jobs?filter=…`, `GET /api/jobs/failure-groups`,
+    `POST /api/jobs/rerun` (`ids` or `filter`), `POST /api/workflows/{name}/run-many`.
 
 ## Stopping automation
 
-Workflows can trigger each other, or themselves. civex ends a chain after 10
-hops, but you can stop everything sooner:
+Workflows can start each other, or themselves. civex ends a chain after 10
+steps, but you can stop everything sooner: **Stop automation…** on the
+**Runs** page. Until you click **Resume automation**:
 
-```bash
-civex automation stop            # pause, and cancel waiting and running runs
-civex automation status          # paused or running, and how many wait
-civex automation resume
-civex automation cancel <job>    # one run
-civex automation delete <job>…   # remove runs (a waiting one never starts)
-civex automation delete --pending
-```
+- changes start no runs, waiting runs aren't picked up, and manual runs are
+  refused; the pause holds when you close and reopen the project;
+- a running run stops **before its next step** (a step already running
+  finishes first);
+- whatever a run already changed stays, and is in the records' history.
 
-- **Stop** pauses automation: edits start no runs, waiting runs aren't picked
-  up, and manual runs are refused, until **Resume**. The pause is saved in
-  `config.toml` (`[automation] paused = true`), so it holds across restarts and
-  for every terminal.
-- A running run stops **before its next step**. A step already running finishes
-  first, because a built-in step can't be interrupted.
-- Cancelling or deleting a run keeps whatever it already changed in records,
-  which is in their history.
+To stop one run, open it and click **Stop**.
 
-In the app: **Stop automation** on the Runs page and in the status bar, and a
-run's **×** or **Cancel run**.
+??? note "From the command line"
+
+    ```bash
+    civex automation stop            # pause, and cancel waiting and running runs
+    civex automation status          # paused or running, and how many wait
+    civex automation resume
+    civex automation cancel <job>    # one run
+    civex automation delete <job>…   # remove runs (a waiting one never starts)
+    civex automation delete --pending
+    ```
+
+    The pause is saved in `config.toml` (`[automation] paused = true`), so it
+    holds for every terminal too.

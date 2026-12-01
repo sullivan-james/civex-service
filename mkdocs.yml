@@ -89,7 +89,7 @@ nav:
       - Your first project: getting-started/first-project.md
       - Find and edit records: guides/find-and-edit-records.md
       - Schemas, collections, records: getting-started/concepts.md
-      - Five-minute tour: getting-started/tour.md
+      - Find your way around: getting-started/tour.md
   - How-to:
       - Import files: how-to/import-data.md
       - Fill fields from file names: how-to/fill-fields-from-filenames.md

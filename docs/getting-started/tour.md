@@ -1,137 +1,78 @@
-# Five-minute tour
+# Find your way around
 
-One example from start to finish: a *Sample* schema, a collection to hold
-samples, a sample record, and a workflow that fills a field by itself. Use the
-app or the CLI; both build the same project.
+Where things are in the civex app. The pictures use a small library project:
+a *books* collection and an *authors* collection.
 
-If you haven't yet, read [Schemas, collections and records](concepts.md)
-first: a schema is the blank form, a record is one filled-in copy.
+## Home
 
-## 1. A schema: what a sample looks like
+A project opens on **Home**: its collections, with how many records each holds,
+and what has run lately.
 
-You do this **once**. Every sample you add afterwards uses this form.
+![Home: the collections and recent activity](../assets/screens/around/01-home.png)
 
-=== "Web UI"
+## The menu on the left
 
-    `civex serve --open`, then **Collections → New collection**, named
-    `survey-2024`. Its page says what to do first: **New schema…**, which
-    takes you to the Schemas page with the collection remembered. **New schema**, labelled
-    *Sample*, opens its page: **Add field** four times, *number* (whole
-    number, required), *depth* (number, unit `m`), *condition* (text, allowed
-    values `good`, `damaged`, `lost`) and *summary* (text). Then back to
-    `survey-2024`.
+| Section | Item | What it's for |
+|---|---|---|
+| **Data** | **Collections** | Your records, one collection under another. Each collection is listed below it. |
+| | **Exports** | Files you have exported, and new exports. |
+| | **Activity** | Every change made to the project, newest first, by whom. |
+| **Insights** | **Analytics** | Charts and counts across the project. |
+| **Structure** | **Schemas** | The forms records are filled in on: their fields and views. |
+| **Automation** | **Workflows** | Steps that run by themselves, such as checking new records. |
+| | **Runs** | What workflows have done, and what went wrong. |
+| **Settings** | **Settings** | Appearance, storage, sync, updates and more. |
 
-=== "CLI"
+**Advanced** (Health and Terminal) appears once you tick **Show Advanced section
+in navigation** in **Settings → Advanced**. The button at the top of the menu
+folds it away.
 
-    ```bash
-    civex schema create sample --label "Sample" --description "One physical sample"
-    civex schema add-field sample number --type integer --required
-    civex schema add-field sample depth --type float --unit m
-    civex schema add-field sample condition --type string --choices "good,damaged,lost"
-    civex schema add-field sample summary --type string
-    ```
+## A collection
 
-    ```text
-    Created schema 'sample'.
-    Added 'number' (integer (required)) to schema 'sample'.
-    Added 'depth' (float) {'unit': 'm'} to schema 'sample'.
-    Added 'condition' (string) {'choices': ['good', 'damaged', 'lost']} to schema 'sample'.
-    Added 'summary' (string) to schema 'sample'.
-    ```
+A collection's page lists its records. Search, filter and add records here,
+and choose columns or add a chart beside the table.
 
-## 2. A collection to hold samples
+![The books collection](../assets/screens/around/02-collection.png)
 
-A collection is the binder: it holds records of any schema.
+See [Find and edit records](../guides/find-and-edit-records.md).
 
-=== "Web UI"
+## Jump to
 
-    Already done: the collection was made first, in step 1.
+**Jump to** in the top bar (or **Ctrl K**; **⌘K** on a Mac) finds a collection, schema, saved
+filter or record by name, and runs commands such as **Connect to a server**.
 
-=== "CLI"
+![Jump to, finding a book by a word of its title](../assets/screens/around/03-jump-to.png)
 
-    ```bash
-    civex collection create survey-2024 --description "2024 field season"
-    ```
+## The top bar
 
-## 3. A record
+- **Jump to**: see above.
+- The **sync** button, once the project is connected to a server: when it last
+  synced, or what is waiting. Click it to sync now. See
+  [Connect to a server](../how-to/set-up-sync.md).
+- **Ask AI**, when it is set up: ask about the project in your own words.
 
-This is the step you repeat: one record per sample, on the same form.
+## Handy everywhere
 
-=== "Web UI"
-
-    Open `survey-2024`, then **New ▸ Sample**. Fill in number, depth and
-    condition, leave summary blank, and save. **Add and add another** keeps the
-    form open for the next one.
-
-=== "CLI"
-
-    ```bash
-    civex record add --to survey-2024 --schema sample
-    ```
-
-    It asks for each field. Leave `summary` blank, because the workflow below
-    fills it in:
-
-    ```text
-      number (integer) [required]: 1
-      depth (float) []: 12.5
-      condition (string) []: good
-      summary (string) []:
-    Added record f623c8d7-eb75-41e1-b2ec-d6feb7f02f7a.
-    ```
-
-!!! tip "Not a new schema"
-    The second sample is **New ▸ Sample** again. **New schema…** is only for
-    a kind of record the collection doesn't have yet.
-
-## 4. A workflow: fill a field automatically
-
-Create `_civex/workflows/sample-summary.yaml` (or paste it into **Workflows →
-New workflow**):
-
-```yaml
-name: sample-summary
-description: Copy the condition into the summary field on new samples.
-
-triggers:
-  record_created:
-    schema: sample
-
-steps:
-  - id: write_summary
-    plugin: civex.set_fields@1
-    config:
-      fields:
-        summary: {from_field: condition}    # copy another field of this record
-```
-
-Add another sample (step 3 again) and the workflow runs straight away:
-
-```text
-Added record 9a1c47e2-5b3d-4f08-8e61-0c2d7b5a3f90.
-  → workflow 'sample-summary' (trigger: record_created)
-    ✓ done
-```
-
-```bash
-civex record find --in survey-2024 --schema sample
-```
-
-```text
-ID         number  depth  condition  summary  Created
-f623c8d7…  1       12.5   good                2026-10-09
-9a1c47e2…  2       8.0    damaged    damaged  2026-10-09
-```
-
-In the app, the second sample's `summary` shows `damaged`, and **Runs** lists
-the run.
+- **The star** pins a collection, record, saved filter or place to the top of
+  the navigation. Pins and recent items are kept in this browser only.
+- **Shift-click** a second tick box to tick everything between it and the last
+  one you clicked.
+- **The bar at the bottom** shows work going on in the background (file
+  moves, workflow runs, sync) and anything that needs you.
+- **Dates** are shown and typed as **DD/MM/YYYY** unless you choose another
+  pattern in **Settings → Appearance → Date format**: MM/DD/YYYY, YYYY-MM-DD
+  or D MMM YYYY (14 Jun 2019). Times are 24-hour. A date field that takes a
+  month or a year shows it the same way (`06/2019`, `2019`). Every date box
+  reads what you type in that pattern (an ISO date like `2019-06-14` works in
+  any) and has a calendar button. The choice is kept in this browser only, and
+  it changes only what you see: what is stored, the API, exported tables and
+  the CLI keep `YYYY-MM-DD`.
 
 ## Where next
 
 | To… | Read |
 |---|---|
-| Bring in a folder of files | [Import files](../how-to/import-data.md) |
-| Put samples inside visits and sites | [Schemas & fields](../guides/schemas-and-fields.md#types-inside-other-types) |
-| Keep files on an external drive | [Put files on another drive](../how-to/storage-drives.md) |
-| Work on several computers | [Sync a project](../how-to/set-up-sync.md) |
-| Automate more | [Fill fields from file names](../how-to/fill-fields-from-filenames.md) |
+| Make a project and add records | [Your first project](first-project.md) |
+| Bring in a spreadsheet or a folder of files | [Import data](../how-to/import-data.md) |
+| Work on several computers, or with other people | [Connect to a server](../how-to/set-up-sync.md) |
+| Put things right | [Undo a mistake](../how-to/undo-mistakes.md) |
