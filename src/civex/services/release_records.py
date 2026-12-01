@@ -127,12 +127,12 @@ class FrozenRecords:
 
         needle = (search or "").casefold()
         kinds = set(picked.kinds) if getattr(picked, "kinds", None) else None
-        wanted = set(picked.ids) if getattr(picked, "ids", None) else None
+        wanted = {str(w) for w in picked.ids} if getattr(picked, "ids", None) else None
         records = [
             self._by_id[i]
             for i in self._order
             if (kinds is None or self._by_id[i].schema_name in kinds)
-            and (wanted is None or str(i) in {str(w) for w in wanted})
+            and (wanted is None or str(i) in wanted)
         ]
         values, _ = self.file_values(records)
         out = []

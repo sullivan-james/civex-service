@@ -6,6 +6,15 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## v2.4.1 — large releases list their files again (2026-12-01)
+
+### Fixed
+
+- Listing the files of a release, or checking which of its files a host
+  already holds, took time in the square of the release's size: hours for a
+  release of 200,000 records, during which the request (or a host's task) held
+  its database transaction open. It now takes time in step with the release.
+
 ## v2.4.0 — code steps and Apply changes, workflows you can test, one run page with undo (2026-12-01)
 
 civex 2.4 is the workflows release. A step runs your own code from a file in
