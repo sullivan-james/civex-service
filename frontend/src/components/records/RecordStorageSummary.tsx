@@ -47,7 +47,7 @@ export function RecordStorageSummary({
         {arriving > 0 && (
           <span>
             {arriving.toLocaleString()}{' '}
-            {arriving === 1 ? 'file is' : 'files are'} not on the hub yet.
+            {arriving === 1 ? 'file is' : 'files are'} not on the server yet.
           </span>
         )}
         {missing > 0 && (

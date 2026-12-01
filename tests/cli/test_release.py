@@ -15,7 +15,7 @@ def test_civex_release_says_where_releases_are_published():
     bare = runner.invoke(app, ["release"])
     assert bare.exit_code == 0
     text = " ".join(bare.output.split())
-    assert "published on a civex hub" in text
+    assert "published on a server" in text
     assert "civex clone <repo-url> --release NAME" in text
 
 

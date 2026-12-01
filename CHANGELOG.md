@@ -6,6 +6,15 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+### Changed
+
+- The app and the command line say "server" where they said "hub": Connect to
+  a server, Server address, "Not on the server yet" for a file still on its way
+  from another computer, and "Releases are published on a server" (also the
+  sync refusal for a release).
+
 ## v2.4.0 — code steps and Apply changes, workflows you can test, one run page with undo (2026-12-01)
 
 civex 2.4 is the workflows release. A step runs your own code from a file in

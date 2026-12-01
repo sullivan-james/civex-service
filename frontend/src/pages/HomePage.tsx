@@ -141,7 +141,7 @@ export default function HomePage() {
               {' '}
               Or{' '}
               <Link to="/connect" className="text-accent hover:underline">
-                connect to a hub
+                connect to a server
               </Link>
               .
             </>

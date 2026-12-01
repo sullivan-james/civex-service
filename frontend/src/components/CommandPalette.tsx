@@ -84,7 +84,13 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         ),
         exports: (exportDefs ?? []).map(exportTarget),
         actions: dials
-          ? [placeTarget('/connect', 'Connect to a hub', 'sync, remote, clone')]
+          ? [
+              placeTarget(
+                '/connect',
+                'Connect to a server',
+                'sync, remote, clone',
+              ),
+            ]
           : [],
         records:
           recordQuery.length >= MIN_RECORD_QUERY
