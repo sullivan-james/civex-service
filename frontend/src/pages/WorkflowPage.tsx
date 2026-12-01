@@ -15,7 +15,6 @@ import {
 import {
   Badge,
   Button,
-  CheckRow,
   ConfirmDialog,
   ErrorState,
   Page,
@@ -176,6 +175,7 @@ export default function WorkflowPage() {
               {starts && (
                 <Button
                   aria-pressed={!off}
+                  title={startsText(row.triggers, schemas).join(' · ')}
                   disabled={setEnabled.isPending}
                   onClick={() => toggle(off)}
                 >
@@ -191,17 +191,9 @@ export default function WorkflowPage() {
               <RecentRuns workflow={row.local.name} />
             </div>
           ),
-          settings: (
+          settings: (!starts || !inLibrary) && (
             <div className="flex max-w-xl flex-col gap-6">
-              {starts ? (
-                <CheckRow
-                  title="Starts by itself"
-                  description={startsText(row.triggers, schemas).join(' · ')}
-                  checked={!off}
-                  disabled={setEnabled.isPending}
-                  onChange={toggle}
-                />
-              ) : (
+              {!starts && (
                 <p className="text-sm text-fg-muted">
                   It starts only when you start it. Choose what else starts it
                   under Steps.
