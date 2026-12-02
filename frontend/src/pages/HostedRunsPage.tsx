@@ -26,12 +26,17 @@ const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
   running: 'accent',
 }
 
-type Filter = 'all' | 'active' | 'completed' | 'failed'
+type Filter = 'all' | 'active' | 'approval' | 'completed' | 'failed'
 
 const FILTERS: { id: Filter; label: string; match: (r: RunRow) => boolean }[] =
   [
     { id: 'all', label: 'All', match: () => true },
     { id: 'active', label: 'In progress', match: isActive },
+    {
+      id: 'approval',
+      label: 'Waiting for approval',
+      match: (r) => r.status === 'approval' || r.status === 'review',
+    },
     {
       id: 'completed',
       label: 'Completed',

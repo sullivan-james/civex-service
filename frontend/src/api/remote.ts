@@ -1,4 +1,5 @@
 import { api } from './client'
+import type { RunRow } from './workflows'
 
 /** How this project stands with the authority it follows. */
 export interface RemoteStatus {
@@ -356,6 +357,14 @@ export interface FreeUp {
 }
 
 export const remoteApi = {
+  /** Runs on the server waiting for you (to run, or to save); empty when
+   * offline or not connected. */
+  reviews: () => api.get<RunRow[]>('/remote/reviews'),
+  decideReview: (id: string, approve: boolean) =>
+    api.post<RunRow>(
+      `/remote/reviews/${encodeURIComponent(id)}/${approve ? 'approve' : 'reject'}`,
+      {},
+    ),
   status: () => api.get<RemoteStatus>('/remote'),
   collectionFiles: () => api.get<CollectionFiles[]>('/remote/files'),
   setCollectionMode: (collection: string, mode: 'keep' | 'opened' | null) =>

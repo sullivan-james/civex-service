@@ -42,6 +42,10 @@ export function runStatusLabel(status: string): string {
       return 'Stopped'
     case 'review':
       return 'Waiting for review'
+    case 'approval':
+      return 'Waiting for approval'
+    case 'not_started':
+      return 'Not started'
     case 'rejected':
       return 'Rejected'
     case 'expired':

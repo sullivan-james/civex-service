@@ -8,6 +8,7 @@ import {
 import { Page, Button } from '../components/ui'
 import { RefreshCw } from '../components/ui/icons'
 import JobsTable from '../components/jobs/JobsTable'
+import { ServerReviews } from '../components/reviews/ServerReviews'
 import { StopAutomationDialog } from '../components/workflows/StopAutomationDialog'
 
 export default function JobsPage() {
@@ -65,6 +66,7 @@ export default function JobsPage() {
         )
       }
     >
+      <ServerReviews />
       {paused && (
         <p
           role="status"

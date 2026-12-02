@@ -80,6 +80,16 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   to the version it ran.
 - A host's setup commands each report whether they were reused from an
   earlier setup (`reused`).
+- Runs a server waits to approve: a run there can wait for approval before
+  anything of it runs (status `approval`). Its page says who caused it, which
+  secrets and internet access it would get, and offers Approve and Reject to
+  whoever may; the Runs list has a *Waiting for approval* filter. A computer
+  connected to such a server lists what waits for its person (on Home and the
+  Runs page) and approves or rejects from there. For a host: `HostRun.approval`
+  (`HostApproval`), the `ListsReviews` hook (`reviews()`), the sync routes
+  `GET /sync/v1/reviews` and `POST /sync/v1/reviews/{id}/approve|reject`, and
+  `TriggerMatch.causes` (who made the entries that started a run).
+
 - A run's page shows what each step got and gave: the records it was handed
   (with their fields, or by name for a batch), the files staged for it, what
   it took from earlier steps, and the values it proposed, whole while the step
