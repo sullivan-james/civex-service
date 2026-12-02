@@ -32,8 +32,47 @@ describe('savedByField', () => {
       savedByField(changes).map((l) => [l.field, l.saved, l.refused]),
     ).toEqual([
       ['Site', 0, 2],
-      ['new records', 0, 1],
+      ['New records', 0, 1],
       ['Name', 3, 0],
+    ])
+  })
+
+  it('takes the save stage when the run has one', () => {
+    const stage = {
+      rows: [
+        {
+          kind: 'sample',
+          collection: null,
+          op: 'update',
+          field: 'Site',
+          saved: 0,
+          not_allowed: 479,
+          unchanged: 0,
+          reason: "Site: can't edit",
+        },
+        {
+          kind: 'sample',
+          collection: null,
+          op: 'add',
+          field: null,
+          saved: 2,
+          not_allowed: 0,
+          unchanged: 1,
+          reason: null,
+        },
+      ],
+      more_rows: 0,
+      saved: 2,
+      not_allowed: 479,
+      unchanged: 1,
+    }
+    expect(
+      savedByField({ ...changes, save: stage } as unknown as RunChanges).map(
+        (l) => [l.field, l.saved, l.refused, l.unchanged, l.reasons],
+      ),
+    ).toEqual([
+      ['Site', 0, 479, 0, ["Site: can't edit"]],
+      ['New records', 2, 0, 1, []],
     ])
   })
 })
