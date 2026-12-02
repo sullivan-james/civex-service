@@ -13,7 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
-from civex.workflows import not_saved
+from civex.workflows import not_saved, step_counts
+from civex.workflows.step_counts import count_of
 from civex.workflows.failure_place import failed_at
 from civex.workflows.trial import clip_value
 from civex.workflows.logs import collapse, in_step_order
@@ -2616,29 +2617,13 @@ class WorkflowJobResponse(BaseModel):
         )
 
 
-def _count_of(value: Any) -> int | None:
-    """How many items an input was: a list's length, a table's rows."""
-    if isinstance(value, list):
-        return len(value)
-    if isinstance(value, dict) and value.get("encoding") in ("inline", "ndjson_path"):
-        n = value.get("rows")
-        if isinstance(n, int):
-            return n
-        data = value.get("data")
-        if isinstance(data, dict) and data:
-            return max(
-                (len(c) for c in data.values() if isinstance(c, list)), default=0
-            )
-    return None
-
-
 def _step_story(step: dict[str, Any]) -> dict[str, Any]:
     """What a step of this machine's run got, gave and left out, for its card."""
     outputs = step.get("outputs") or {}
     story: dict[str, Any] = {
         "depends_on": list(step.get("depends_on") or []),
         "got": [
-            StepGotResponse(name=k, count=_count_of(v))
+            StepGotResponse(name=k, count=count_of(v))
             for k, v in (step.get("inputs") or {}).items()
         ],
         "outputs": clip_value(outputs)[0] if outputs else None,
@@ -2665,67 +2650,30 @@ def _step_story(step: dict[str, Any]) -> dict[str, Any]:
     return story
 
 
-# What a step's outputs carry besides what it gave (the page's `MACHINERY`,
-# and every `records_*` count).
-_NOT_GIVEN = frozenset(
-    {
-        "log",
-        "warnings",
-        "notes",
-        "undeclared",
-        "updates",
-        "resolved",
-        "environment",
-        "exit_code",
-        "items",
-        "items_failed",
-        "ok",
-        "error",
-        "files_staged",
-        "files",
-    }
-)
-
-
-_WROTE = ("records_created", "records_set", "records_deleted")
-
-
-def _items(value: Any) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    n = _count_of(value)
-    if n is not None:
-        return n
-    return 1 if value not in (None, "", {}) else 0
-
-
 def run_stories(
     rows: list[tuple[Any, ...]],
     weights: dict[Any, int] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """What each step got, saved, left out and gave across a host's run's
     records (civex runs' `step_outputs`: step id, status, inputs, outputs and
-    optionally the run's id), by step id, for its card. `weights`: how many
-    records a run of many (a batch) stands for, by its id."""
+    optionally the run's id), by step id, for its card. A row may hold only
+    its counts (`step_counts.stored`). `weights`: how many records a run of
+    many (a batch) stands for, by its id."""
     out: dict[str, dict[str, Any]] = {}
     for step_id, status, inputs, outputs, *job in rows:
         weight = (weights or {}).get(job[0], 1) if job else 1
-        one = _step_story({"inputs": inputs, "outputs": outputs})
+        one = step_counts.counts_of(status, inputs, outputs)
         st = out.setdefault(
             step_id,
             {"got": {}, "saved": None, "problems": {}, "gave": {}},
         )
-        for g in one["got"]:
-            have = st["got"].get(g.name, 0)
-            st["got"][g.name] = (
-                None if have is None or g.count is None else have + g.count
-            )
+        for name, count in one["got"].items():
+            have = st["got"].get(name, 0)
+            st["got"][name] = None if have is None or count is None else have + count
         saved = one.get("saved")
         if saved is not None:
             if st["saved"] is None:
-                st["saved"] = saved.model_copy()
+                st["saved"] = StepSavedResponse(**saved)
             else:
                 for k in (
                     "created",
@@ -2734,38 +2682,28 @@ def run_stories(
                     "not_saved",
                     "not_for_step",
                 ):
-                    setattr(st["saved"], k, getattr(st["saved"], k) + getattr(saved, k))
+                    setattr(st["saved"], k, getattr(st["saved"], k) + saved[k])
         for p in one.get("problems") or []:
-            have = st["problems"].get(p.reason)
+            have = st["problems"].get(p["reason"])
+            examples = list(p.get("examples") or [])
             if have is None:
-                st["problems"][p.reason] = p.model_copy()
+                st["problems"][p["reason"]] = StepProblemResponse(
+                    reason=p["reason"], count=p["count"], examples=examples
+                )
             else:
-                have.count += p.count
+                have.count += p["count"]
                 have.examples = (
-                    have.examples + [e for e in p.examples if e not in have.examples]
+                    have.examples + [e for e in examples if e not in have.examples]
                 )[:3]
-        if (
-            isinstance(outputs, dict)
-            and saved is None
-            and any(_items(outputs.get(k)) for k in _WROTE)
-        ):
+        if one.get("wrote"):
             # A step that wrote records (Save to record): what it saved.
             wrote = st.setdefault("wrote", [0, 0, 0])
-            for i, k in enumerate(_WROTE):
-                wrote[i] += _items(outputs.get(k))
-        if (
-            isinstance(outputs, dict)
-            and status != "skipped"
-            and not not_saved.is_saving(outputs)
-        ):
-            for k, v in outputs.items():
-                if k in _NOT_GIVEN or k.startswith("records_"):
-                    continue
-                n = _items(v)
-                if n:
-                    g = st["gave"].setdefault(k, [0, 0])
-                    g[0] += weight
-                    g[1] += n
+            for i, n in enumerate(one["wrote"]):
+                wrote[i] += n
+        for k, n in (one.get("gave") or {}).items():
+            g = st["gave"].setdefault(k, [0, 0])
+            g[0] += weight
+            g[1] += n
     for v in out.values():
         if v["saved"] is None and "wrote" in v:
             created, changed, _ = v["wrote"]

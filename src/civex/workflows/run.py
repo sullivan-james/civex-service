@@ -11,6 +11,7 @@ through that project.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import shutil
 import uuid
@@ -23,6 +24,7 @@ from civex.domain.exceptions import JobCancelled, NotFoundError
 from civex.workflows.builtins import BUILTINS
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows.definition import WorkflowDef
+from civex.workflows.hosted_runs import host_keeps_step_flow
 from civex.workflows.logs import capture_output, concise
 
 if TYPE_CHECKING:
@@ -109,10 +111,13 @@ def process_job(
     find_workflow: Callable[[str], WorkflowDef | None],
     *,
     place: str = "device",
+    ran: Callable[[list[dict] | None], None] | None = None,
 ) -> bool:
     """Run one claimed job to the end and record how it went (completed,
     failed or cancelled), committing. False when that record could not be
-    written (the caller stops draining: the job is retried next time)."""
+    written (the caller stops draining: the job is retried next time).
+    `ran` is told what each step took in and gave, as the run made it (not
+    as kept: a host that keeps it itself keeps none in the run)."""
     from civex.workflows import executor
 
     wf_ctx: WorkflowContext | None = None
@@ -155,6 +160,12 @@ def process_job(
     # run's failure, and must not end the drain with a traceback (CIVEX-296).
     try:
         text = concise(buf.getvalue()) or ""
+        if ran is not None:
+            ran(
+                step_executions
+                if failure is None
+                else getattr(failure, "step_executions", None)
+            )
         if isinstance(failure, JobCancelled):
             ctx.job_svc.mark_cancelled(
                 job.id,
@@ -211,13 +222,16 @@ def run_pending(
     runs nothing. `max_jobs` bounds one call so a host can interleave
     projects. With `job_ids`, only those runs are claimed, whatever else is
     waiting (a host runs exactly what it queued, with this project's
-    `step_runner`); a name filter can't take another run's job.
+    `step_runner`); a name filter can't take another run's job. Where the host
+    keeps each step's flow itself (`Project.keeps_step_flow`), the runs keep
+    none and each returned run carries its steps as they ran.
     """
     from civex.context import build_context
 
     wanted = None if job_ids is None else [uuid.UUID(str(j)) for j in job_ids]
 
     ctx = build_context(project)
+    keeps_flow = host_keeps_step_flow(project)
     names: list[str] | None = None  # None: the project's own folder decides
     done: list[WorkflowJobDTO] = []
     try:
@@ -239,10 +253,14 @@ def run_pending(
             if job is None:
                 break
             ctx.commit()  # the claim: other drainers must see it as running
-            if not process_job(ctx, job, find, place=place):
+            steps: list[list[dict] | None] = []
+            if not process_job(ctx, job, find, place=place, ran=steps.append):
                 break
-            finished = ctx.job_svc.get_job(job.id)
-            done.append(finished or job)
+            finished = ctx.job_svc.get_job(job.id) or job
+            if keeps_flow and steps:
+                # Kept by the host, not in the run: it has them from here.
+                finished = dataclasses.replace(finished, step_executions=steps[0])
+            done.append(finished)
     finally:
         ctx.close()
     return done

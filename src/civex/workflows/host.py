@@ -24,7 +24,11 @@ One module, so a host never reaches into civex's internals:
   `HostTrialRecord`.
 - `step_flow(step_executions, mask=)`: what each step of a finished civex run
   took in and gave on its record, cut small (files by name, size and type), for
-  a host that keeps it a while and answers `KeepsStepFlow` from it.
+  a host that keeps it a while and answers `KeepsStepFlow` from it. `mask`
+  sees every text, key and number (as its JSON text) before it is cut. Such a
+  host sets `Project.keeps_step_flow` where it runs workflows: civex's runs
+  then keep no step inputs or outputs (only how many, for the page's step
+  cards), and the runs `run_pending`/`run_job` return carry them as they ran.
 - `HostStep.built` (`HostEnvironment`): how a step's environment was made
   (image, setup commands, packages, cache, resources, runner), when the host
   can say; the page shows it in order.

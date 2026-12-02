@@ -23,6 +23,7 @@ from civex.repositories.local._dates import utc
 from civex.repositories.local._jobs import bulk_delete_jobs
 from civex.repositories.local._bucketing import day_bucket, rebucket
 from civex.repositories.protocols import JobStatusRow, StepFailureRow
+from civex.workflows import step_counts
 
 # schema_name isn't a column (CIVEX-171) -- every query needs the record's
 # schema loaded so _to_dto can resolve it via the join.
@@ -149,8 +150,12 @@ def _now() -> datetime:
 
 
 class LocalWorkflowJobRepository:
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, *, keep_flow: bool = True) -> None:
         self._s = session
+        # False where the host keeps what each step took in and gave itself
+        # (`KeepsStepFlow`): a step's row then keeps only its counts
+        # (`step_counts.stored`), never its inputs or outputs.
+        self._keep_flow = keep_flow
 
     def savepoint(self) -> Any:
         """A SQL SAVEPOINT as a context manager: what is done inside it is
@@ -276,7 +281,7 @@ class LocalWorkflowJobRepository:
         row.finished_at = row.finished_at or _now()
         row.log = log
         row.affected_records = affected_records or None
-        _replace_step_executions(self._s, row.id, step_executions)
+        _replace_step_executions(self._s, row.id, step_executions, self._keep_flow)
         _replace_affected_schemas(self._s, row.id, affected_records)
         _replace_affected_records(self._s, row.id, affected_records)
 
@@ -297,7 +302,7 @@ class LocalWorkflowJobRepository:
             row.finished_at = _now()
             row.log = log
             row.affected_records = affected_records or None
-            _replace_step_executions(self._s, job_id, step_executions)
+            _replace_step_executions(self._s, job_id, step_executions, self._keep_flow)
             row.warning_count = _replace_warnings(self._s, job_id, step_executions)
             _replace_affected_schemas(self._s, job_id, affected_records)
             _replace_affected_records(self._s, job_id, affected_records)
@@ -328,7 +333,7 @@ class LocalWorkflowJobRepository:
             # step that failed -- same partial-progress contract as
             # step_executions, so the audit trail doesn't hide real writes.
             row.affected_records = affected_records or None
-            _replace_step_executions(self._s, job_id, step_executions)
+            _replace_step_executions(self._s, job_id, step_executions, self._keep_flow)
             row.warning_count = _replace_warnings(self._s, job_id, step_executions)
             _replace_affected_schemas(self._s, job_id, affected_records)
             _replace_affected_records(self._s, job_id, affected_records)
@@ -910,17 +915,23 @@ def _replace_affected_records(
 
 
 def _replace_step_executions(
-    session: Session, job_id: uuid.UUID, step_executions: list[dict] | None
+    session: Session,
+    job_id: uuid.UUID,
+    step_executions: list[dict] | None,
+    keep_flow: bool = True,
 ) -> None:
     """Overwrites this job's step_executions rows -- mirrors the old
     `row.step_executions = step_executions` assignment now that the per-step
     records live in their own table (CIVEX-170). `mark_completed`/`mark_failed`
     are each only ever called once per job, but delete-then-insert keeps this
-    safe to call again."""
+    safe to call again. Without `keep_flow` a step keeps no inputs and only
+    its counts as outputs (`step_counts.stored`)."""
     session.query(StepExecution).filter_by(job_id=job_id).delete()
     if not step_executions:
         return
     for position, step in enumerate(step_executions):
+        if not keep_flow:
+            step = step_counts.stored(step)
         session.add(
             StepExecution(
                 job_id=job_id,

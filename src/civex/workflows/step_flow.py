@@ -4,7 +4,8 @@ host to keep a while and show on the run's page (`KeepsStepFlow`).
 Values are cut short, files become their name, size and type (never bytes),
 and a step whose preview is still too big keeps only the names of what it got
 and gave. `mask` (the host's own, say its secrets' masking) is applied to every
-text before it is cut, so a cut never splits what it would have hidden.
+text, key and number (as its JSON text) before it is cut, so a cut never splits
+what it would have hidden.
 """
 
 from __future__ import annotations
@@ -47,7 +48,16 @@ def _clip(
         if len(text) > FLOW_VALUE_CHARS:
             return text[:FLOW_VALUE_CHARS], True
         return text, False
-    if isinstance(value, (int, float, bool)) or value is None:
+    if isinstance(value, bool) or value is None:
+        return value, False
+    if isinstance(value, (int, float)):
+        # A secret that is all digits, given as a number (`{"pin": 12345678}`),
+        # is masked as its text is: then it is shown as that masked text.
+        if mask:
+            text = json.dumps(value)
+            shown = mask(text)
+            if shown != text:
+                return shown[:FLOW_VALUE_CHARS], False
         return value, False
     if depth >= _DEPTH:
         return "…", True

@@ -10,6 +10,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- Where a host keeps what each step of a run took in and gave itself
+  (`Project.keeps_step_flow`, or a `hosted_runs` with `step_flow`), civex no
+  longer stores step inputs and outputs in its run records: only each step's
+  status, timing, error and counts (for the step cards). The host still gets
+  the steps as they ran on the runs `run_pending` returns. Runs recorded
+  before this keep what they stored. On a device nothing changes.
+- A step's flow masks a secret that is a number too (`step_flow`), as it is
+  in the text of logs.
+
 - A run on a host's runner has a page you can read top to bottom: what it
   came to in one sentence ("Saved 25 records (3 new)"), tiles for created,
   updated, unchanged, not saved and failed, then each step as a card that
