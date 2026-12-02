@@ -572,3 +572,90 @@ def test_a_step_is_not_shown_to_a_caller_limited_to_some_collections(
     # Runs read the whole project, so a caller limited to some collections is
     # refused the page outright; `readable_given` is the second line.
     assert c.get("/api/runs/r1/steps/s").status_code == 403
+
+
+class LiveHost(JobsHost):
+    """A host whose run is going: its own step done, Apply not reached."""
+
+    def _run(self) -> HostRun:
+        return dataclasses.replace(
+            super()._run(),
+            status="running",
+            stage="running",
+            stage_since=datetime(2026, 1, 1, tzinfo=UTC),
+            total=4,
+        )
+
+    def get_run(self, run_id: str) -> HostRunDetail | None:
+        if run_id != "r1":
+            return None
+        from civex.workflows.hosted_runs import HostChainLink
+
+        return HostRunDetail(
+            self._run(),
+            [],
+            steps=[
+                HostStep(
+                    id="s", status="pending", duration_seconds=0.0, name="Retitle"
+                ),
+                HostStep(id="later", status="pending", duration_seconds=0.0),
+            ],
+            may_see_details=True,
+            after=HostChainLink("fetch", "r0", "completed"),
+            then=[HostChainLink("report")],
+        )
+
+
+def test_a_going_host_run_lists_every_step_in_order_with_its_chain(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    c = _hosted(project_dir, LiveHost([_job(ids[0])]))
+    run = c.get("/api/runs/r1").json()
+    # Done on 1 record of 4: running for the run; the next still waiting.
+    assert [(s["step_id"], s["status"]) for s in run["steps"]] == [
+        ("s", "running"),
+        ("later", "pending"),
+    ]
+    assert run["steps"][0]["name"] == "Retitle"
+    assert run["stage"] == "running" and run["stage_since"].startswith("2026-01-01")
+    assert run["after"] == {"workflow": "fetch", "run_id": "r0", "status": "completed"}
+    assert run["then"] == [{"workflow": "report", "run_id": None, "status": "pending"}]
+
+
+def test_an_ended_host_run_shows_steps_it_never_reached_as_skipped(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+
+    class Ended(LiveHost):
+        def _run(self) -> HostRun:
+            return dataclasses.replace(super()._run(), status="failed", stage=None)
+
+    run = Ended([_job(ids[0], "failed", "boom")])
+    body = _hosted(project_dir, run).get("/api/runs/r1").json()
+    assert [(s["step_id"], s["status"]) for s in body["steps"]] == [
+        ("s", "failed"),
+        ("later", "skipped"),
+    ]
+
+
+def test_a_local_run_lists_its_workflows_steps_before_they_run(
+    client: TestClient,
+) -> None:
+    rid = _world(client)[0]
+    two = WF + "  - id: t\n    name: Tidy\n    run:\n      command: echo ok\n"
+    assert client.put("/api/workflows/w", json={"content": two}).status_code == 200
+    ctx = build_context(Project.local(load_config()))
+    try:
+        job = ctx.job_svc.enqueue_manual("w", ctx.record_svc.get(rid))
+        ctx.commit()
+        job_id = str(job.id)
+    finally:
+        ctx.close()
+    run = client.get(f"/api/runs/{job_id}").json()
+    assert [(s["step_id"], s["status"]) for s in run["steps"]] == [
+        ("s", "pending"),
+        ("t", "pending"),
+    ]
+    assert run["steps"][1]["name"] == "Tidy" and run["stage"] == "queued"

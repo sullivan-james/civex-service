@@ -24,6 +24,8 @@ class StepProgress:
     total: float | None = None
     message: str = ""
     updated: float = 0.0
+    # When the step began (epoch seconds).
+    started: float = 0.0
 
 
 class RunProgress:
@@ -33,8 +35,9 @@ class RunProgress:
 
     def step_started(self, job_id: str, workflow: str, step: str, plugin: str) -> None:
         with self._lock:
+            now = time.time()
             self._runs[job_id] = StepProgress(
-                job_id, workflow, step, plugin, updated=time.time()
+                job_id, workflow, step, plugin, updated=now, started=now
             )
 
     def report(
