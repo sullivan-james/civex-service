@@ -425,6 +425,20 @@ export function WorkflowBuilder({
       onChange={set}
     />
   )
+  const gaps = permissionGaps(sample.last?.result)
+  /** Every gap the last test found, allowed at once; then Permissions. */
+  function allowAll() {
+    let next = draft
+    for (const g of gaps)
+      next = allowRule(
+        next,
+        { kind: g.kind, collection: g.collection },
+        g.fields,
+        g.ops,
+      )
+    onChange(next)
+    if (base) navigate(`${base}/start`)
+  }
   const permissions = (
     <PermissionsSection
       permissions={draft.permissions}
@@ -432,7 +446,7 @@ export function WorkflowBuilder({
       collections={collections}
       builtinsOnly={!hasCommands}
       onComputers={places.includes('computers')}
-      gaps={permissionGaps(sample.last?.result)}
+      gaps={gaps}
       onAllow={(g) =>
         onChange(
           allowRule(
@@ -568,6 +582,7 @@ export function WorkflowBuilder({
           scripts={scripts ?? {}}
           plugins={plugins}
           label={label}
+          onAllow={readOnly || gaps.length === 0 ? undefined : allowAll}
         />
         {openStep && at !== null && (
           <div className="space-y-2 border-t border-border pt-3">

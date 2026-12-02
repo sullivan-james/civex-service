@@ -247,6 +247,17 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
               </>
             )}
           </span>
+          {run.workflow_version != null &&
+            (wf && workflowsOpen ? (
+              <Link
+                to={`/workflows/${encodeURIComponent(wf.stem)}?tab=history&version=${run.workflow_version}`}
+                className="text-accent hover:underline"
+              >
+                Version {run.workflow_version}
+              </Link>
+            ) : (
+              <span>Version {run.workflow_version}</span>
+            ))}
           {run.record_id && <RecordLink id={run.record_id} />}
           {when && <span>{formatTimestamp(when, { seconds: false })}</span>}
           {live ? (

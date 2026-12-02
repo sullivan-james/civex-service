@@ -4,6 +4,7 @@ import { Outcome } from '../Outcome'
 import { notAllowedTail, wouldDo } from '../../../utils/stepGave'
 import { saveOf } from '../../../api/saveStage'
 import type { StepInfo } from '../../../api/steps'
+import { Button } from '../../ui'
 
 /** The Test side of the Steps tab: plainly apart from Build, so nobody takes
  * choosing a record to test on for changing it. */
@@ -31,7 +32,11 @@ export function TestOutcome({
   scripts,
   plugins,
   label,
+  onAllow,
 }: {
+  /** Allows what the test changed that Permissions doesn't (the button
+   * shows only when something wasn't allowed). */
+  onAllow?: () => void
   content: string
   scripts: Record<string, string>
   plugins: StepInfo[]
@@ -41,12 +46,18 @@ export function TestOutcome({
   const { last } = useSample()
   if (!last || last.step !== null) return null
   const stale = last.key !== runKey(content, scripts)
+  const refused = saveOf(last.result)?.not_allowed ?? 0
   return (
     <div className={`space-y-2 ${stale ? 'opacity-60' : ''}`}>
       {stale && (
         <p className="text-xs text-fg-muted">
           Out of date: from before the last change.
         </p>
+      )}
+      {onAllow && refused > 0 && !stale && (
+        <Button size="sm" onClick={onAllow}>
+          Allow these
+        </Button>
       )}
       <Outcome
         result={last.result}

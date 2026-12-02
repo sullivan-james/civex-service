@@ -256,6 +256,11 @@ describe('RunPage', () => {
     )
   })
 
+  it('says which version of its workflow it ran', async () => {
+    page(answer({ workflow_version: 3 }), true)
+    expect(await screen.findByText('Version 3')).toBeInTheDocument()
+  })
+
   it('says what a run here changed, per kind', async () => {
     page(answer())
     const impact = await screen.findByLabelText('What it changed')

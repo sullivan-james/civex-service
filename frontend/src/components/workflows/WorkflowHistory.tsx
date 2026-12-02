@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   workflowsApi,
@@ -25,7 +26,12 @@ export function WorkflowHistory({ stem }: { stem: string }) {
     queryKey: ['workflows', stem, 'history'],
     queryFn: () => workflowsApi.history(stem),
   })
-  const [open, setOpen] = useState<number | null>(null)
+  const [params] = useSearchParams()
+  // A run's page links here with the version it ran.
+  const asked = Number(params.get('version'))
+  const [open, setOpen] = useState<number | null>(
+    Number.isInteger(asked) && asked > 0 ? asked : null,
+  )
   const use = useMutation({
     mutationFn: (v: number) => workflowsApi.use(stem, v),
     onSuccess: () => {
