@@ -48,8 +48,12 @@ const record = (data: Record<string, unknown>) => ({
   ancestors: [],
 })
 
-/** The book page; `patch` answers each save (in order). */
-function renderPage(patch: Response[]) {
+/** The book page; `patch` answers each save (in order). Once a save has been
+ * sent the record reads as `after` (what someone else left there). */
+function renderPage(
+  patch: Response[],
+  after: Record<string, unknown> = { title: 'Dune', status: 'on shelf' },
+) {
   const saves: Record<string, unknown>[] = []
   vi.stubGlobal(
     'fetch',
@@ -60,7 +64,9 @@ function renderPage(patch: Response[]) {
         return patch.shift() ?? json(record({}))
       }
       if (path === '/api/records/b1')
-        return json(record({ title: 'Dune', status: 'on shelf' }))
+        return json(
+          record(saves.length ? after : { title: 'Dune', status: 'on shelf' }),
+        )
       if (path === '/api/collections/c1')
         return json({
           id: 'c1',
@@ -141,18 +147,44 @@ describe('editing a field on a record page', () => {
     })
   })
 
-  it('keeps theirs without saving again', async () => {
-    const saves = renderPage([
-      json(
-        { detail: 'x', code: 'conflict_moved', current: { status: 'on loan' } },
-        409,
-      ),
-    ])
+  it('keeps theirs without saving again, and shows theirs', async () => {
+    const saves = renderPage(
+      [
+        json(
+          {
+            detail: 'x',
+            code: 'conflict_moved',
+            current: { status: 'on loan' },
+          },
+          409,
+        ),
+      ],
+      { title: 'Dune', status: 'on loan' },
+    )
     await edit('on shelf', 'lost')
     await userEvent.click(
       await screen.findByRole('button', { name: 'Keep theirs' }),
     )
     expect(screen.queryByRole('alert')).toBeNull()
+    expect(await screen.findByText('on loan')).toBeTruthy()
+    expect(screen.queryByText('lost')).toBeNull()
     expect(saves).toHaveLength(1)
+  })
+
+  it('says it was not saved when a clash does not name the field', async () => {
+    renderPage([
+      json(
+        {
+          detail: 'Changed by someone else since this edit began: title',
+          code: 'conflict_moved',
+          current: { title: 'Children of Dune' },
+        },
+        409,
+      ),
+    ])
+    await edit('on shelf', 'lost')
+    expect(
+      await screen.findByText(/Changed by someone else since this edit began/),
+    ).toBeTruthy()
   })
 })

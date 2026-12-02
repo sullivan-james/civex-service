@@ -202,7 +202,7 @@ export default function RecordDetailPage() {
   // A failed save is shown under the field it was for.
   // (A clash is shown as one, not as an error.)
   const saveErrors = fieldSaveErrors(
-    editClash(updateRecord.error) ? null : updateRecord.error,
+    clash ? null : updateRecord.error,
     (schema?.fields ?? []).map((f) => f.name),
     savingField,
   )
