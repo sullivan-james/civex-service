@@ -162,13 +162,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   progress until another row is picked, and opens a finished run on its
   failed step. Queued and waiting for a runner show in the header. A chain
   (the run that started this one, those it starts) shows on the Summary.
-  "Preparing" is now "Setting up". A host's run detail lists every defined
+  A host's run detail lists every defined
   step with its name and start time (`HostStep.name`, `started_at`) and when
   the stage began (`HostRun.stage_since`); civex's own runs do the same.
 - A run that finished with changes the workflow may not make says so in
   its header, on the runs list ("Saved 12 · 479 not allowed") and on Save
-  changes, which lists them by kind and field with the reason and a link to
-  allow them. A step's pane says what it *proposed*, never what it saved.
+  changes, which lists the save stage by kind and field (saved, not allowed
+  with the reason, unchanged) and links to the workflow's Permissions.
 - Changing a record now keeps its required fields filled and its unique
   fields unique, as adding one does: an edit, a bulk edit, a workflow's save,
   a spreadsheet import into existing records and the assistant's update are

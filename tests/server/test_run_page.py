@@ -644,7 +644,7 @@ def test_a_local_run_lists_its_workflows_steps_before_they_run(
     client: TestClient,
 ) -> None:
     rid = _world(client)[0]
-    two = WF + "  - id: t\n    name: Tidy\n    run:\n      command: echo ok\n"
+    two = WF + "  - id: t\n    name: Tidy\n    run: echo ok\n"
     assert client.put("/api/workflows/w", json={"content": two}).status_code == 200
     ctx = build_context(Project.local(load_config()))
     try:

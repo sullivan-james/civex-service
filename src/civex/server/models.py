@@ -2728,7 +2728,7 @@ class WorkflowJobResponse(BaseModel):
 
     not_allowed_count: int = Field(
         default=0,
-        description="Changes the workflow's `may_change` did not let it save.",
+        description="Changes the workflow's `permissions` did not let it save.",
     )
 
     @classmethod
