@@ -2559,6 +2559,26 @@ class RecordService:
                 raise
             except ValidationError as e:
                 raise FieldValueError(str(e), f"data.{field.id}") from e
+        for _, fid, label in self._required_left_empty(named, before, shape, cache):
+            found.append(_unfit(fid, f"'{label}' is required and has no value"))
+        return found
+
+    @staticmethod
+    def _required_left_empty(
+        named: dict[str, Any],
+        before: dict[str, Any] | None,
+        shape: ResolvedSchema,
+        cache: IncomingCache | None = None,
+    ) -> list[tuple[str, str, str]]:
+        """The required fields (name, id, label) that `named` (a record's whole
+        data, by field name) leaves empty or without a value, judged against
+        `before` (what the record holds now, or None for a new record): the
+        one required-field rule, behind `add`, every update and a record that
+        arrives by sync. Only the record's own fields count: an inherited
+        field's value is on the record above. A field `before` already left
+        empty is not counted, so a record saved before its field became
+        required can still be edited; only a change that empties it is."""
+        schema_id = shape.schema.id
         required = cache.required.get(schema_id) if cache else None
         if required is None:
             # (a child record holds its own fields: the rest live on its parent)
@@ -2569,12 +2589,28 @@ class RecordService:
             ]
             if cache is not None:
                 cache.required[schema_id] = required
-        for name, fid, label in required:
-            if _is_blank_value(named.get(name)) and (
-                before is None or not _is_blank_value(before.get(name))
-            ):
-                found.append(_unfit(fid, f"'{label}' is required and has no value"))
-        return found
+        return [
+            (name, fid, label)
+            for name, fid, label in required
+            if _is_blank_value(named.get(name))
+            and (before is None or not _is_blank_value(before.get(name)))
+        ]
+
+    def _require_filled(
+        self,
+        named: dict[str, Any],
+        before: dict[str, Any] | None,
+        shape: ResolvedSchema | None,
+    ) -> None:
+        """Refuse a save that leaves a required field empty
+        (`_required_left_empty`): the same error for a create and an update."""
+        if shape is None:
+            return
+        missing = self._required_left_empty(named, before, shape)
+        if missing:
+            raise ValidationError(
+                f"Missing required fields: {', '.join(n for n, _, _ in missing)}"
+            )
 
     def _validate_data(
         self, data: dict[str, Any], shape: ResolvedSchema | None
@@ -2592,15 +2628,6 @@ class RecordService:
                 raise
             except ValidationError as e:
                 raise FieldValueError(str(e), f"data.{field.id}") from e
-
-    def validate(self, data: dict[str, Any], fields: list[ResolvedField]) -> None:
-        missing = [
-            rf.field.name
-            for rf in fields
-            if rf.field.required and rf.field.name not in data
-        ]
-        if missing:
-            raise ValidationError(f"Missing required fields: {', '.join(missing)}")
 
     def get_resolved_fields(self, schema_name: str) -> list[ResolvedField]:
         """
@@ -2665,13 +2692,7 @@ class RecordService:
                 raise NotFoundError(f"Parent record '{parent_record_id}' not found")
             self._check_parent(parent_record, dataset, schema)
             resolved_parent_id = parent_record.id
-            own_fields = [
-                ResolvedField(field=f, source_schema_name=schema.name)
-                for f in schema.fields
-            ]
-            self.validate(data, own_fields)
-        else:
-            self.validate(data, shape.fields)
+        self._require_filled(data, None, shape)
 
         self._validate_data(data, shape)
         self._check_file_rights(dataset.id, {}, data)
@@ -2839,13 +2860,17 @@ class RecordService:
         data: dict[str, Any],
         shape: ResolvedSchema | None,
         dataset: DatasetDTO | None,
+        check_required: bool = True,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """What `raw` would store if saved with `data` (its whole data, by
         field name), checked as every save is: values read from file names,
-        defaults, datetimes normalised, restrictions, references and unique
-        keys. The record's data as it was (by name) and the data to store (by
-        field id); raises `ValidationError` and writes nothing. The one set of
-        checks behind `update` and a bulk edit's plan."""
+        defaults, datetimes normalised, required fields (the rule `add` uses,
+        judged against what the record holds now), restrictions, references
+        and unique keys. The record's data as it was (by name) and the data to
+        store (by field id); raises `ValidationError` and writes nothing. The
+        one set of checks behind `update`, `patch` and a bulk edit.
+        `check_required=False` is for an undo, which puts back values the
+        record held: it may empty a required field again."""
         old_data = self._ids_to_names(raw.data, shape)
         # Fields read from a file's name first, then defaults, then validation.
         # The stored data says whether the file changed; the parent is only
@@ -2866,6 +2891,8 @@ class RecordService:
             dataset.timezone if dataset else None,
             unchanged=old_data,
         )
+        if check_required:
+            self._require_filled(data, old_data, shape)
         # Only what this save changes is checked (`_changed_values`): a value
         # the record already holds may break a rule tightened since, and must
         # not stop an edit to another field (the data check finds it).
@@ -2899,13 +2926,16 @@ class RecordService:
         dataset: DatasetDTO | None,
         _job_depth: int = 0,
         _cause: dict[str, Any] | None = None,
+        check_required: bool = True,
     ) -> tuple[RecordDTO, int]:
         """Save `raw` with `data` (checked first, `_checked_update`), log it and
         fire its triggers: the record as saved, by name and without reference
         labels, and how many workflow runs were queued. Permission is the
         caller's to ask."""
         shape = shapes(raw.schema_id)
-        old_data, id_data = self._checked_update(raw, data, shape, dataset)
+        old_data, id_data = self._checked_update(
+            raw, data, shape, dataset, check_required=check_required
+        )
         dto = self._records.update(id=raw.id, data=id_data)
         named = self._with_names(dto, shapes)
         # What was stored, by field name, with nothing the server adds on a read
@@ -4537,8 +4567,13 @@ class RecordService:
                         "values were taken meanwhile.",
                     )
             if changes.update and not dry_run:
+                # An undo puts back values the record held: a required field
+                # it empties again was empty then (unique keys still refuse).
                 chunk = self._update_chunk(
-                    changes.update, unset=True, cause=changes.cause
+                    changes.update,
+                    unset=True,
+                    cause=changes.cause,
+                    check_required=False,
                 )
                 out.updated, out.runs = chunk.changing, chunk.runs
                 for record_id in chunk.gone:
@@ -5053,8 +5088,9 @@ class RecordService:
         kinds: dict[
             Any, tuple[ResolvedSchema | None, str | None, dict[str, Any], bool]
         ] = {}
-        # (kind, collection, the fields that change) -> why it is refused (or
-        # None) and the workflows it starts, from one record checked in full.
+        # (kind, collection, the fields that change, those of them empty now)
+        # -> why it is refused (or None) and the workflows it starts, from one
+        # record checked in full.
         cases: dict[tuple[Any, ...], tuple[str | None, list[str]]] = {}
         slow: list[Any] = []
 
@@ -5094,7 +5130,14 @@ class RecordService:
             if not plain:
                 slow.append(record_id)
                 continue
-            case = (schema_id, dataset_id, differing)
+            # (which of them are empty now: emptying a required field is
+            # refused only where it held a value, `_required_left_empty`)
+            empty = frozenset(
+                name
+                for name in differing
+                if _is_blank_value(held.get(str(shape.by_name[name].id)))
+            )
+            case = (schema_id, dataset_id, differing, empty)
             if case not in cases:
                 cases[case] = self._edit_case(
                     _as_uuid(record_id), shape, wanted, shapes, paused
@@ -5526,6 +5569,7 @@ class RecordService:
         shapes: SchemaResolver,
         dataset: DatasetDTO | None,
         together: list[tuple[RecordDTO, dict[str, Any], dict[str, Any]]],
+        check_required: bool = True,
     ) -> int:
         """Check `raw` saved as `merged` (its whole data, by name, with only
         `names` changed). A plain change is added to `together`, for
@@ -5534,11 +5578,15 @@ class RecordService:
         workflow runs were queued by a save made now. Raises
         `ValidationError`, writing nothing."""
         if self._edit_is_plain(shape, names):
-            before, id_data = self._checked_update(raw, merged, shape, dataset)
+            before, id_data = self._checked_update(
+                raw, merged, shape, dataset, check_required=check_required
+            )
             if self._stays_plain(shape, raw.data, id_data):
                 together.append((raw, id_data, before))
                 return 0
-        return self._write_update(raw, merged, shapes, dataset)[1]
+        return self._write_update(
+            raw, merged, shapes, dataset, check_required=check_required
+        )[1]
 
     def _update_chunk(
         self,
@@ -5551,6 +5599,7 @@ class RecordService:
         starts: dict[tuple[str, frozenset[str]], bool] | None = None,
         paused: bool | None = None,
         cause: dict[str, Any] | None = None,
+        check_required: bool = True,
     ) -> _UpdateChunk:
         """Set these fields (by name; None clears one) on each of these records:
         the one chunk of field changes, whatever asked for it (a bulk edit, the
@@ -5611,6 +5660,7 @@ class RecordService:
                     shapes,
                     datasets[raw.dataset_id],
                     together,
+                    check_required=check_required,
                 )
             except ValidationError as e:
                 out.failed[rid] = str(e)

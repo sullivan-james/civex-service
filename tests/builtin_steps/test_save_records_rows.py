@@ -347,3 +347,20 @@ def test_a_text_cell_that_is_not_a_number_skips_the_row_and_warns(ctx, place):
     assert warning["message"].startswith("5 rows not saved: Row 1: ")
     assert warning["message"].endswith("…")  # the first reasons, not all
     assert "is not a whole number" in warning["message"]
+
+
+def test_an_update_from_a_row_is_held_to_unique_keys(ctx, place):
+    """A row that would give the record it matches another record's unique
+    values is skipped and named; the record is left as it was."""
+    wf_ctx, parent = place
+    ctx.schema_svc.set_unique_keys("selection", [["label"]])
+    ctx.commit()
+    _run(wf_ctx, [{"number": 1, "label": "x"}, {"number": 2, "label": "y"}])
+    ctx.commit()
+
+    result = _run(wf_ctx, [{"number": 2, "label": "x"}], match_on=["number"])
+    ctx.commit()
+    assert result.outputs["updated"] == 0 and result.outputs["skipped"] == 1
+    assert "must be unique" in result.outputs["skipped_rows"][0]
+    labels = {r.data["number"]: r.data["label"] for r in _selections(ctx, parent)}
+    assert labels == {1: "x", 2: "y"}
