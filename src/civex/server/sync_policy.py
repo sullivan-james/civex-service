@@ -73,6 +73,8 @@ UNLIMITED = frozenset(
         "library_item",
         "publish",
         "unpublish",
+        "reviews",
+        "decide_review",
     }
 )
 # The one route that takes a gzip request body.

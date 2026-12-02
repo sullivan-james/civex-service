@@ -14,6 +14,7 @@ import {
 import { ArrowRight } from '../components/ui/icons'
 import { HomeShortcuts } from '../components/home/HomeShortcuts'
 import { DesktopShortcut } from '../components/settings/DesktopShortcut'
+import { ServerReviews } from '../components/reviews/ServerReviews'
 import { formatTimestamp } from '../utils/dates'
 
 const ONBOARDING_STEPS = [
@@ -83,6 +84,7 @@ export default function HomePage() {
     <Page title={isPending ? undefined : started ? 'Home' : 'Get started'}>
       <HomeShortcuts />
       <DesktopShortcut prompt />
+      <ServerReviews />
 
       {started && (
         <ul className="divide-y divide-border-muted rounded-md border border-border">

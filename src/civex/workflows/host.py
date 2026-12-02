@@ -332,6 +332,11 @@ class TriggerMatch:
     event: str  # record_created | record_updated
     record_ids: list[str] = field(default_factory=list)
     truncated: bool = False
+    # Who made the entries that matched, as (actor, device_id) pairs: the
+    # device the authority stamped (never what a device claims), else the
+    # actor the server itself wrote as. A host decides from these whom a run
+    # is caused by (who may run it, whether it waits for approval).
+    causes: set[tuple[str | None, str | None]] = field(default_factory=set)
     _seen: set[str] = field(default_factory=set, repr=False)
 
 
@@ -457,6 +462,8 @@ def _match_entry(
                 if trig.fields and not (set(trig.fields) & fields):
                     continue
             m = out.setdefault((wf.name, event), TriggerMatch(wf.name, event))
+            device = getattr(e, "device_id", None)
+            m.causes.add((None if device else e.actor, device or None))
             rid = str(e.entity_id)
             if rid in m._seen:
                 continue

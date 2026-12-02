@@ -78,6 +78,8 @@ def test_match_triggers_reads_the_feed_range_in_bulk(project) -> None:
     assert created.workflow == "tag"
     assert sorted(created.record_ids) == sorted(str(r.id) for r in recs)
     assert not scan.more and scan.through > 0
+    # Who made the entries: written on this server, so its actor, no device.
+    assert created.causes and all(d is None for _, d in created.causes)
     # Nothing after the end; a device workflow isn't matched for "server".
     assert match_triggers(proj, defs, after=scan.through).matches == []
     dev, _ = list_definitions(
