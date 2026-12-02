@@ -89,6 +89,7 @@ from civex.domain.sync import (
     snapshot_for,
 )
 from civex.server.deps import current_project, get_ctx
+from civex.server.models import WorkflowRunResponse
 from civex.server.sync_policy import (
     SyncRoute,
     deadlines,
@@ -1174,6 +1175,49 @@ def _library_call(call):
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
+
+
+# -- reviews: what waits for the person behind this device -----------------
+
+
+def _reviews_host(call: Peer):
+    """The host's reviews (`workflows.hosted_runs.ListsReviews`), or None."""
+    from civex.domain.features import HOSTED_RUNS
+    from civex.workflows.hosted_runs import ListsReviews
+
+    hosted = call.ctx.project.hosted_runs
+    if HOSTED_RUNS in call.ctx.project.features and isinstance(hosted, ListsReviews):
+        return hosted
+    return None
+
+
+class ReviewsResponse(BaseModel):
+    items: list[WorkflowRunResponse] = Field(default_factory=list)
+
+
+@router.get("/reviews", response_model=ReviewsResponse)
+def reviews(call: Peer = Depends(peer)):
+    """The runs waiting for the person this device belongs to: to be approved
+    before they run, or to have their changes saved. Empty where the server
+    keeps none."""
+    hosted = _reviews_host(call)
+    if hosted is None:
+        return ReviewsResponse()
+    return ReviewsResponse(
+        items=[WorkflowRunResponse.from_host(r) for r in _library_call(hosted.reviews)]
+    )
+
+
+@router.post("/reviews/{run_id}/{decision}", response_model=WorkflowRunResponse)
+def decide_review(run_id: str, decision: str, call: Peer = Depends(peer)):
+    """Approve or reject one of `GET /reviews`."""
+    if decision not in ("approve", "reject"):
+        raise HTTPException(404, detail="Not found")
+    hosted = _reviews_host(call)
+    if hosted is None:
+        raise HTTPException(404, detail="Nothing waits for review here.")
+    act = hosted.approve if decision == "approve" else hosted.reject
+    return WorkflowRunResponse.from_host(_library_call(lambda: act(run_id)))
 
 
 @router.get("/library", response_model=LibraryListResponse)

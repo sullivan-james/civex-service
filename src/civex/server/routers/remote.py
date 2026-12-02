@@ -19,6 +19,7 @@ from civex.domain.sync import INVITE_HOURS, SyncError
 from civex.domain.features import REMOTE_DIAL
 from civex.domain.permissions import MANAGE_DEVICES
 from civex.server.deps import allows, get_ctx, requires
+from civex.server.models import WorkflowRunResponse
 from civex.services.sync_jobs import sync_jobs
 
 router = APIRouter(prefix="/remote", tags=["sync"])
@@ -634,6 +635,62 @@ def send_files_now(ctx: AppContext = Depends(get_ctx)):
         raise HTTPException(400, detail="This project is not following an authority")
     sync_jobs.send_now()
     return {"requested": True}
+
+
+# -- reviews waiting on the server for the person this computer belongs to ---
+
+
+def _server_reviews(ctx: AppContext, act):  # noqa: ANN001
+    """Ask the server this project follows. Not following one, or not
+    reachable: None (the page shows nothing)."""
+    if not ctx.sync_svc.configured:
+        return None
+    try:
+        transport = ctx.sync_svc.transport()
+    except SyncError:
+        return None
+    try:
+        return act(transport)
+    except SyncError as e:
+        if e.status in (403, 404, 409, 422):
+            raise HTTPException(e.status, detail=str(e)) from e
+        return None
+    finally:
+        close = getattr(transport, "close", None)
+        if close is not None:
+            close()
+
+
+@router.get(
+    "/reviews",
+    response_model=list[WorkflowRunResponse],
+    dependencies=[requires(REMOTE_DIAL)],
+)
+def server_reviews(ctx: AppContext = Depends(get_ctx)):
+    """Runs on the server waiting for you: to be approved before they run, or
+    to have their changes saved. Empty when offline or not connected."""
+    try:
+        got = _server_reviews(ctx, lambda t: t.reviews())
+    except HTTPException:  # not signed in there, say: nothing to show
+        got = None
+    return [WorkflowRunResponse.model_validate(r) for r in got or []]
+
+
+@router.post(
+    "/reviews/{run_id}/{decision}",
+    response_model=WorkflowRunResponse,
+    dependencies=[requires(REMOTE_DIAL)],
+)
+def decide_server_review(
+    run_id: str, decision: str, ctx: AppContext = Depends(get_ctx)
+):
+    """Approve or reject one of them on the server."""
+    if decision not in ("approve", "reject"):
+        raise HTTPException(404, detail="Not found")
+    got = _server_reviews(ctx, lambda t: t.decide_review(run_id, decision == "approve"))
+    if got is None:
+        raise HTTPException(503, detail="The server can't be reached.")
+    return WorkflowRunResponse.model_validate(got)
 
 
 def _missing_response(report) -> MissingFilesResponse:  # noqa: ANN001

@@ -26,6 +26,7 @@ import RunArtifacts from '../components/jobs/RunArtifacts'
 import RunWarnings from '../components/jobs/RunWarnings'
 import RunStats from '../components/jobs/RunStats'
 import { ReviewBar } from '../components/jobs/RunSaving'
+import { ApprovalBar } from '../components/jobs/ApprovalBar'
 import { RecordLink } from '../components/records/RecordLink'
 import { useCancelJob, useRerunJob, useWorkflows } from '../hooks/useWorkflows'
 import { useRecord } from '../hooks/useRecords'
@@ -266,6 +267,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
           {verdictText(run, tally)}
         </p>
         {f != null && live && <ProgressBar fraction={f} label="Progress" />}
+        <ApprovalBar run={run} />
         <ReviewBar run={run} />
         {refused > 0 && !live && (
           <p

@@ -63,6 +63,21 @@ class RunRequest:
 
 
 @dataclass(frozen=True)
+class HostApproval:
+    """What a run waiting for approval would get, for whoever approves it."""
+
+    # Who caused it (started it, or made the edits that triggered it), as the
+    # host names them.
+    caused_by: list[str] = field(default_factory=list)
+    # The secrets it would be given, by name.
+    secrets: list[str] = field(default_factory=list)
+    # Its internet access (`full`, a list of hosts, ...); None: none.
+    network: str | None = None
+    # When it lapses unapproved.
+    until: datetime | None = None
+
+
+@dataclass(frozen=True)
 class HostRun:
     """A run the host made, as civex shows it."""
 
@@ -112,6 +127,9 @@ class HostRun:
     # until when (`may_change.REVIEW_DAYS`); None otherwise.
     held_count: int | None = None
     held_until: datetime | None = None
+    # A run waiting for approval to run (status `approval`): nothing of it
+    # has run yet. None otherwise.
+    approval: HostApproval | None = None
     # Seconds it spent saving what its steps proposed (the run's last phase);
     # None: not known.
     saving_seconds: float | None = None
@@ -130,6 +148,12 @@ class HostRun:
     # the time in the current stage from it. None: not known.
     stage_since: datetime | None = None
 
+
+# Statuses a host may give a run beside civex's own: `approval` (waiting for
+# someone to approve it before anything runs) and `not_started` (a trigger
+# the host did not act on; `error` says why).
+STATUS_APPROVAL = "approval"
+STATUS_NOT_STARTED = "not_started"
 
 STAGE_QUEUED = "queued"
 STAGE_WAITING = "waiting_for_runner"
@@ -560,6 +584,16 @@ class ReviewsRuns(Protocol):
     def reject(self, run_id: str) -> HostRun:
         """Drop what the run holds. Raise as `approve` does."""
         ...
+
+
+@runtime_checkable
+class ListsReviews(Protocol):
+    """What a host adds to `ReviewsRuns` so a linked computer can review too:
+    the runs of this project waiting for the person asking (runs waiting for
+    approval to run, and runs holding changes for review) that they may
+    approve. `approve`/`reject` decide them."""
+
+    def reviews(self) -> list[HostRun]: ...
 
 
 @runtime_checkable
