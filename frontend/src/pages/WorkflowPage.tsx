@@ -33,6 +33,10 @@ import { Slot } from '../components/host/Slot'
 import { useFeatures } from '../hooks/useFeatures'
 import { workflowsInLibrary } from '../utils/features'
 import { WorkflowHistory } from '../components/workflows/WorkflowHistory'
+import {
+  useWorkflowRules,
+  WorkflowRules,
+} from '../components/workflows/WorkflowRules'
 
 /** One workflow: what it does, and how it stands with the library (its
  * versions, publishing, installing). A workflow only in the library has a page
@@ -48,6 +52,7 @@ export default function WorkflowPage() {
   const { data: schemas = [] } = useSchemas()
   const deleteWf = useDeleteWorkflow()
   const setEnabled = useSetWorkflowEnabled()
+  const rules = useWorkflowRules(stem)
   const [installing, setInstalling] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -193,8 +198,9 @@ export default function WorkflowPage() {
             </div>
           ),
           history: inLibrary && <WorkflowHistory stem={stem} />,
-          settings: (!starts || !inLibrary) && (
+          settings: (!starts || !inLibrary || rules) && (
             <div className="flex max-w-xl flex-col gap-6">
+              {rules && <WorkflowRules stem={stem} rules={rules} />}
               {!starts && (
                 <p className="text-sm text-fg-muted">
                   It starts only when you start it. Choose what else starts it

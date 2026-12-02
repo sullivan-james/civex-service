@@ -211,7 +211,29 @@ export interface WorkflowVersion {
   files: WorkflowVersionFile[]
 }
 
+export interface WorkflowRule {
+  key: string
+  label: string
+  /** What choosing nothing means. */
+  help: string
+  chosen: string[]
+}
+
+export interface WorkflowRules {
+  rules: WorkflowRule[]
+  choices: { id: string; name: string; count: number | null }[]
+  manage_url: string | null
+  can_edit: boolean
+}
+
 export const workflowsApi = {
+  /** The host's rules for it (who may run it, whose runs wait for approval). */
+  rules: (stem: string) =>
+    api.get<WorkflowRules>(`/workflows/${encodeURIComponent(stem)}/rules`),
+  setRules: (stem: string, chosen: Record<string, string[]>) =>
+    api.put<WorkflowRules>(`/workflows/${encodeURIComponent(stem)}/rules`, {
+      chosen,
+    }),
   /** Its versions and every change of which one runs. */
   history: (stem: string) =>
     api.get<WorkflowHistory>(`/workflows/${encodeURIComponent(stem)}/history`),
