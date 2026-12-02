@@ -583,6 +583,7 @@ function Environment({ st }: { st: RunStepDetail }) {
       <StepBuilt
         built={st.built}
         facts={envOf(st)}
+        seconds={st.duration_seconds}
         onSetupLog={setup.length > 0 ? setFocus : undefined}
       />
       {setup.length > 0 && (

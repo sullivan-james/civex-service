@@ -308,9 +308,11 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
           {f != null && live && <ProgressBar fraction={f} label="Progress" />}
           <ReviewBar run={run} />
           {!live && <Tiles tally={tally} />}
-          {!live && (
-            <RunStats stats={runStats(run)} runnerClass={run.runner_class} />
-          )}
+          <RunStats
+            stats={runStats(run)}
+            runnerClass={run.runner_class}
+            live={live}
+          />
           {run.error && run.status !== 'failed' && (
             <p className="whitespace-pre-wrap break-words text-sm text-danger">
               {run.error}

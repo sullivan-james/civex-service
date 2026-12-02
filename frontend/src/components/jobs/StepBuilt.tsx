@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import type { StepBuilt as Built } from '../../api/workflows'
 import { Button } from '../ui'
 import { formatTimestamp } from '../../utils/dates'
-import { secs } from '../../utils/stepBuilt'
+import { cpuTimeText, resourcesText, secs } from '../../utils/stepBuilt'
 
 /** Packages shown before "+N more". */
 const SHOWN_PACKAGES = 12
@@ -26,8 +26,11 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 export default function StepBuilt({
   built,
   facts,
+  seconds,
   onSetupLog,
 }: {
+  /** How long the step ran, for its average CPU. */
+  seconds?: number | null
   built?: Built | null
   facts?: Record<string, string>
   /** Show the part of the step's log a setup command printed. */
@@ -52,11 +55,7 @@ export default function StepBuilt({
     ? b.packages
     : b.packages.slice(0, SHOWN_PACKAGES)
   const hidden = b.packages.length - packages.length
-  const resources = [
-    b.cpu != null && `${b.cpu} CPU`,
-    b.memory_mb != null && `${b.memory_mb.toLocaleString()} MB memory`,
-    b.scratch_mb != null && `${b.scratch_mb.toLocaleString()} MB scratch`,
-  ].filter(Boolean)
+  const resources = resourcesText(b)
   // What it used, said only when the host measured something; a part it did
   // not measure is "not measured", never 0.
   const of = (limit: number | null | undefined) =>
@@ -67,15 +66,15 @@ export default function StepBuilt({
     b.peak_memory_mb != null || b.cpu_seconds != null || scratch != null
   const used = measured
     ? [
-        `Memory ${
+        `Peak memory ${
           b.peak_memory_mb != null
             ? `${mb(b.peak_memory_mb)} MB${of(b.memory_mb)}`
             : 'not measured'
         }`,
-        `CPU ${
-          b.cpu_seconds != null ? secs(b.cpu_seconds) || '0s' : 'not measured'
-        }`,
-        `Scratch ${
+        b.cpu_seconds != null
+          ? cpuTimeText(b.cpu_seconds, seconds, b.cpu)
+          : 'CPU time not measured',
+        `Peak scratch ${
           scratch != null
             ? `${mb(scratch)} MB${of(b.scratch_mb)}`
             : 'not measured'
@@ -186,9 +185,7 @@ export default function StepBuilt({
             )}
           </Row>
         )}
-        {resources.length > 0 && (
-          <Row label="Resources">{resources.join(' · ')}</Row>
-        )}
+        {resources && <Row label="Resources">{resources}</Row>}
         {used.length > 0 && <Row label="Used">{used.join(' · ')}</Row>}
         {(b.runner || b.sandbox) && (
           <Row label="Ran on">

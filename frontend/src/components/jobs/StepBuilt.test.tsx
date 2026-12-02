@@ -40,7 +40,7 @@ describe('StepBuilt', () => {
     expect(screen.getByText('exit 1')).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Memory 120 MB of 512 · CPU not measured · Scratch 340 MB of 2,048',
+        'Peak memory 120 MB of 512 · CPU time not measured · Peak scratch 340 MB of 2,048',
       ),
     ).toBeInTheDocument()
     expect(screen.getByText(/new sandbox/)).toBeInTheDocument()
@@ -70,5 +70,22 @@ describe('StepBuilt', () => {
     expect(preparedText({ setup: [], packages: [], packages_more: 0 })).toBe('')
     const { container } = render(<StepBuilt facts={{}} />)
     expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe('resource and CPU wording', () => {
+  it('says what a step may use and what CPU time comes to', async () => {
+    const { resourcesText, cpuTimeText, cpuAverageText } =
+      await import('../../utils/stepBuilt')
+    expect(resourcesText({ cpu: 1, memory_mb: 512, scratch_mb: 2048 })).toBe(
+      'Up to 1 CPU core · 512 MB memory · 2,048 MB scratch',
+    )
+    expect(resourcesText({ cpu: 2 })).toBe('Up to 2 CPU cores')
+    expect(resourcesText({})).toBe('')
+    expect(cpuTimeText(1.84, 3.1, 1)).toBe(
+      'CPU time 1.8 s, about 0.59 of 1 core',
+    )
+    expect(cpuTimeText(1.84)).toBe('CPU time 1.8 s')
+    expect(cpuAverageText(0.59, 1)).toBe('0.59 of 1 core on average')
   })
 })
