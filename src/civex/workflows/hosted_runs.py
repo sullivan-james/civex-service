@@ -108,6 +108,9 @@ class HostRun:
     # until when (`may_change.REVIEW_DAYS`); None otherwise.
     held_count: int | None = None
     held_until: datetime | None = None
+    # Seconds it spent saving what its steps proposed (the run's last phase);
+    # None: not known.
+    saving_seconds: float | None = None
     # Who started it, as the host names them; None for a run that started by
     # itself, or when the host does not say.
     started_by: str | None = None
