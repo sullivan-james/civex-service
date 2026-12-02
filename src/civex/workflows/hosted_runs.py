@@ -23,6 +23,7 @@ __all__ = [
     "HostEnvironment",
     "HostSetupCommand",
     "KeepsStepFlow",
+    "host_keeps_step_flow",
     "HostFailedRecord",
     "HostRun",
     "HostWarning",
@@ -342,6 +343,15 @@ class KeepsStepFlow(Protocol):
         """One step on one record (None: a failed one, else the first), as
         `step_flow` gave it; None when it is not kept (any more)."""
         ...
+
+
+def host_keeps_step_flow(project: Any) -> bool:
+    """Whether the project's host keeps what each step took in and gave itself
+    (`Project.keeps_step_flow`, or a `hosted_runs` that is a `KeepsStepFlow`):
+    then civex keeps none of it in its runs."""
+    return bool(getattr(project, "keeps_step_flow", False)) or isinstance(
+        getattr(project, "hosted_runs", None), KeepsStepFlow
+    )
 
 
 @runtime_checkable

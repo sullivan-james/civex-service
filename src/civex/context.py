@@ -553,6 +553,7 @@ def build_context(
     from civex.repositories.local.dataset_repo import LocalDatasetRepository
     from civex.repositories.local.file_ref_repo import LocalFileReferenceRepository
     from civex.repositories.local.job_repo import LocalWorkflowJobRepository
+    from civex.workflows.hosted_runs import host_keeps_step_flow
     from civex.repositories.local.record_repo import LocalRecordRepository
     from civex.repositories.local.schema_repo import LocalSchemaRepository
     from civex.repositories.local.export_definition_repo import (
@@ -628,7 +629,9 @@ def build_context(
     record_repo = LocalRecordRepository(
         session, is_postgres=session_engine.dialect.name == "postgresql"
     )
-    job_repo = LocalWorkflowJobRepository(session)
+    job_repo = LocalWorkflowJobRepository(
+        session, keep_flow=not host_keeps_step_flow(project)
+    )
     device_id = project.device_id
     if device_id is None and config.sync.remote:
         # Syncing: every entry written here carries which device made it.

@@ -159,6 +159,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   a server, Server address, "Not on the server yet" for a file still on its way
   from another computer, and "Releases are published on a server" (also the
   sync refusal for a release).
+- Where a host keeps what each step of a run took in and gave itself
+  (`Project.keeps_step_flow`, or a `hosted_runs` with `step_flow`), civex no
+  longer stores step inputs and outputs in its run records: only each step's
+  status, timing, error and counts (for the step cards). The host still gets
+  the steps as they ran on the runs `run_pending` returns. Runs recorded
+  before this keep what they stored. On a device nothing changes.
+- A step's flow masks a secret that is a number too (`step_flow`), as it is
+  in the text of logs.
 
 ### Fixed
 
