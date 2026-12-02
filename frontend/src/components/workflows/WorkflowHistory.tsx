@@ -32,6 +32,8 @@ export function WorkflowHistory({ stem }: { stem: string }) {
   const [open, setOpen] = useState<number | null>(
     Number.isInteger(asked) && asked > 0 ? asked : null,
   )
+  // Beside the one before it, or (asked) beside the running version.
+  const [withRunning, setWithRunning] = useState(false)
   const use = useMutation({
     mutationFn: (v: number) => workflowsApi.use(stem, v),
     onSuccess: () => {
@@ -57,7 +59,10 @@ export function WorkflowHistory({ stem }: { stem: string }) {
                   size="sm"
                   variant="link"
                   aria-expanded={open === v.version}
-                  onClick={() => setOpen(open === v.version ? null : v.version)}
+                  onClick={() => {
+                    setOpen(open === v.version ? null : v.version)
+                    setWithRunning(false)
+                  }}
                 >
                   Version {v.version}
                 </Button>
@@ -91,11 +96,30 @@ export function WorkflowHistory({ stem }: { stem: string }) {
         )}
       </Card>
       {open !== null && (
-        <VersionDiff
-          stem={stem}
-          version={open}
-          before={versions.find((v) => v.version < open)?.version ?? null}
-        />
+        <div className="flex flex-col gap-2">
+          {data.running !== null && open !== data.running && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="self-start"
+              aria-pressed={withRunning}
+              onClick={() => setWithRunning(!withRunning)}
+            >
+              {withRunning
+                ? 'Compare with the one before'
+                : 'Compare with running'}
+            </Button>
+          )}
+          <VersionDiff
+            stem={stem}
+            version={open}
+            before={
+              withRunning && data.running !== null && open !== data.running
+                ? data.running
+                : (versions.find((v) => v.version < open)?.version ?? null)
+            }
+          />
+        </div>
       )}
       <Card title="Changes">
         {data.changes.length === 0 ? (

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
+import { DEFAULT_ENVIRONMENT } from '../../../utils/workflowEnvironments'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -19,7 +20,7 @@ vi.mock('../../../api/records', async (original) => ({
 }))
 
 describe('Add a step', () => {
-  it('hands the new step on so the editor opens it, without choosing an environment for the workflow', async () => {
+  it('hands the new step on so the editor opens it, and a first commands step runs on the hub in the default environment', async () => {
     window.matchMedia ??= ((q: string) => ({
       matches: false,
       media: q,
@@ -55,6 +56,10 @@ describe('Add a step', () => {
     expect(onAdded).toHaveBeenCalledWith('run', 0)
     const next = onChange.mock.calls[0][0]
     expect(next.steps[0].id).toBe('run')
+    expect(next.setup.hub).toEqual({
+      image: DEFAULT_ENVIRONMENT,
+      commands: [],
+    })
   })
 })
 

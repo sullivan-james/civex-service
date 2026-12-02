@@ -34,6 +34,7 @@ import { SampleBar, useSample } from '../Sample'
 import { useWorkflowFiles } from '../WorkflowFiles'
 import { failedPlace } from '../../../utils/editorLanguages'
 import { RunThisStep, failedLine } from '../editor/RunThisStep'
+import { DEFAULT_ENVIRONMENT } from '../../../utils/workflowEnvironments'
 import { LiveLog, TestOutcome, TestPane } from './TestPane'
 import { useNavigate } from 'react-router'
 import { StartCard } from './StartCard'
@@ -308,7 +309,22 @@ export function WorkflowBuilder({
     steps.splice(at, 0, step)
     steps[at] = autoWire(step, at, steps, draft.inputs, plugins)
     setChooserAt(null)
-    setSteps(steps)
+    // The first commands step of a workflow with no setup runs on the hub,
+    // in the default environment, until someone chooses otherwise.
+    const firstCode = pick.kind === 'code' && !draft.steps.some((s) => s.run)
+    if (
+      firstCode &&
+      !draft.setup.hub &&
+      draft.setup.computer.commands.length === 0
+    )
+      set({
+        steps,
+        setup: {
+          ...draft.setup,
+          hub: { image: DEFAULT_ENVIRONMENT, commands: [] },
+        },
+      })
+    else setSteps(steps)
     onAdded?.(step.id, at)
   }
 
