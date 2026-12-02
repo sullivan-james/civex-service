@@ -252,6 +252,31 @@ def test_rejecting_saves_nothing(ctx, library) -> None:
     assert _book(ctx, library)["status"] == "new"
 
 
+def test_approving_starts_what_follows_and_rejecting_does_not(ctx, library) -> None:
+    _write(ctx, REVIEWED)
+    _write(
+        ctx,
+        "name: after\nrecord_schema: book\ntriggers:\n"
+        "  workflow_finished: {workflow: shelve}\n"
+        "steps:\n  - id: s\n    plugin: civex.set_fields@1\n"
+        "    config: {fields: {shelf: C3}}\n",
+    )
+
+    def followers() -> list:
+        ctx.rollback()
+        return [j for j in ctx.job_svc.list_jobs() if j.workflow_name == "after"]
+
+    held = _run(ctx, "shelve", library)
+    assert held.status == "review" and followers() == []
+    review.reject(ctx, held.id)
+    assert followers() == []
+
+    held = _run(ctx, "shelve", library)
+    review.approve(ctx, held.id, ctx.job_svc.find_workflow)
+    [after] = followers()
+    assert after.record_id == library.id and after.trigger == "workflow_finished"
+
+
 def test_held_changes_lapse(ctx, library) -> None:
     _write(ctx, REVIEWED)
     job = _run(ctx, "shelve", library)
