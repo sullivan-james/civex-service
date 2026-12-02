@@ -714,7 +714,14 @@ class WorkflowJobRepository(Protocol):
         ...
 
     def run_rows(self, job_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
-        """These runs, light: job_id, record_id, status, seconds."""
+        """These runs, light: job_id, record_id, record_ids (a batch's, else
+        None), status, seconds."""
+        ...
+
+    def run_notes(
+        self, job_ids: list[uuid.UUID], record_ids: list[str]
+    ) -> dict[tuple[uuid.UUID, str], str]:
+        """The last note each of these runs left on each of these records."""
         ...
 
     def run_logs(
@@ -725,7 +732,7 @@ class WorkflowJobRepository(Protocol):
 
     def step_outputs(
         self, job_ids: list[uuid.UUID]
-    ) -> list[tuple[str, str, dict[str, Any] | None, Any]]:
+    ) -> list[tuple[str, str, dict[str, Any] | None, Any, uuid.UUID]]:
         """Each step of these runs (at most a chunk): id, status, inputs, outputs."""
         ...
 

@@ -5,6 +5,7 @@ changed, one step's inputs and outputs, and undo, the same here and on a host
 from __future__ import annotations
 
 import dataclasses
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -315,7 +316,9 @@ def test_a_host_run_lists_its_records_with_names_status_and_changes(
     assert ch["fields"][0]["after"].startswith("new ")
     one = c.get("/api/runs/r1/records", params={"limit": 1, "offset": 1}).json()
     assert [r["record_id"] for r in one["rows"]] == [ids[1]] and one["total"] == 2
-    assert c.get("/api/runs/r1/records", params={"status": "failed"}).json()["total"] == 0
+    assert (
+        c.get("/api/runs/r1/records", params={"status": "failed"}).json()["total"] == 0
+    )
     assert c.get("/api/runs/r1/records", params={"limit": 101}).status_code == 422
 
 
@@ -411,3 +414,121 @@ def test_the_kept_flow_is_refused_like_the_rest_when_details_are_hidden(
     c = _hosted(project_dir, host)
     assert c.get("/api/runs/r1/steps/s").status_code == 403
     assert host.asked == []
+
+
+def _batch_job(rids: list[str], failed: str | None = None) -> str:
+    """One finished civex run of `w` on all of `rids` (a batch) that retitled
+    each and left a note on the first."""
+    ctx = build_local_context(load_config())
+    try:
+        job = ctx.job_svc._repo.enqueue(
+            "w",
+            uuid.UUID(rids[0]),
+            "manual",
+            trigger_detail={"record_ids": rids},
+        )
+        ctx.commit()
+        ctx.job_svc.mark_completed(
+            job.id,
+            log="  [s] scored 3 records\n  [s] ✓ 0.690s\n  [apply] Saved from s: "
+            "changed 3 records (title)\n  [apply] ✓ 0.100s",
+            step_executions=[
+                {
+                    "step_id": "s",
+                    "plugin": "run",
+                    "status": "success",
+                    "inputs": {},
+                    "outputs": {
+                        "title": "new",
+                        "warnings": [
+                            {"message": "louder than most", "record": rids[0]}
+                        ],
+                    },
+                    "duration_seconds": 12.0,
+                    "error": None,
+                }
+            ],
+        )
+        with ctx.history_svc.batch("workflow", "w", str(job.id)):
+            for rid in rids:
+                ctx.record_svc.update(rid, {"title": f"new {rid[:4]}"})
+        ctx.commit()
+        return str(job.id)
+    finally:
+        ctx.close()
+
+
+class BatchHost(JobsHost):
+    """A run made as one civex run of many records, `failed` among them."""
+
+    def __init__(self, jobs: list[str], failed: str | None = None):
+        super().__init__(jobs)
+        self.failed = failed
+
+    def get_run(self, run_id: str) -> HostRunDetail | None:
+        from civex.workflows.hosted_runs import HostFailedRecord
+
+        found = super().get_run(run_id)
+        if found is None:
+            return None
+        return dataclasses.replace(
+            found,
+            steps=[
+                HostStep(id="s", status="completed", duration_seconds=12.0),
+                HostStep(id="apply", status="completed", duration_seconds=0.1),
+            ],
+            failed_records=(
+                [HostFailedRecord(record_id=self.failed, error="too quiet")]
+                if self.failed
+                else []
+            ),
+            log=[
+                "[]   [apply] Saved from s: changed 3 records (title)",
+                "[]   [apply] ✓ 0.100s",
+                "[s] fetched",
+                "[]   [s] ✓ 0.690s",
+            ],
+        )
+
+
+def test_a_batch_run_shows_a_row_per_record_with_its_own_changes(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    ids.append(
+        client.post(
+            "/api/collections/study/records",
+            json={"schema_name": "doc", "data": {"title": "t2"}},
+        ).json()["id"]
+    )
+    c = _hosted(project_dir, BatchHost([_batch_job(ids)], failed=ids[2]))
+    page = c.get("/api/runs/r1/records").json()
+    assert page["total"] == 3
+    assert page["statuses"] == {"completed": 2, "failed": 1}
+    rows = {r["record_id"]: r for r in page["rows"]}
+    assert set(rows) == set(ids)
+    for rid, row in rows.items():
+        assert row["seconds"] is None and row["batch"] == 3
+        (ch,) = row["changes"]  # its own change, never the others'
+        assert ch["record_id"] == rid and ch["fields"][0]["after"] == f"new {rid[:4]}"
+        assert row["more_changes"] == 0
+        assert "✓" not in (row["summary"] or "")
+    assert rows[ids[0]]["summary"] == "louder than most"
+    assert rows[ids[1]]["summary"] is None
+    assert rows[ids[2]]["status"] == "failed" and rows[ids[2]]["error"] == "too quiet"
+    assert (
+        c.get("/api/runs/r1/records", params={"status": "failed"}).json()["total"] == 1
+    )
+
+    run = c.get("/api/runs/r1").json()
+    s, apply = run["steps"]
+    assert s["records"] == {"success": 3}  # records, not civex runs
+    # Save to record's own lines: what it saved.
+    assert apply["log"] == ["Saved from s: changed 3 records (title)"]
+    # The whole log keeps every step's lines, in step order.
+    assert run["log"].splitlines() == [
+        "[s] fetched",
+        "[s] ✓ 0.690s",
+        "[apply] Saved from s: changed 3 records (title)",
+        "[apply] ✓ 0.100s",
+    ]

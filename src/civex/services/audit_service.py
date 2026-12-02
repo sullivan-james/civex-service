@@ -392,21 +392,50 @@ class AuditService:
         out: dict[str, dict[str, Any]] = {}
         shown = self._with_changes([e for _, e in entries])
         for (ref, _), e in zip(entries, shown):
-            now = e.now or {}
             row = out.setdefault(ref, {"records": [], "more": more.get(ref, 0)})
-            row["records"].append(
-                {
-                    "record_id": str(e.entity_id),
-                    "action": _RUN_ACTIONS.get(e.action, e.action),
-                    "name": now.get("name"),
-                    "kind": now.get("schema_name"),
-                    "fields": e.changes[:8],
-                    "field_names": [
-                        c.get("label") or c["field"] for c in e.changes[:100]
-                    ],
-                    "field_count": len(e.changes),
-                }
+            brief = _record_brief(e)
+            if brief is not None:
+                row["records"].append(brief)
+        return out
+
+    def changes_of_records(
+        self, run_ids: list[str], record_ids: list[str], per_record: int = 3
+    ) -> dict[tuple[str, str], dict[str, Any]]:
+        """What these workflow runs (a host's batch runs, each of many
+        records) changed on each of these records (a page of them): by (run
+        id, record id), its first `per_record` changes and how many more.
+        Bounded: one read per run that wrote."""
+        wanted: list[uuid.UUID] = []
+        for r in record_ids:
+            try:
+                wanted.append(uuid.UUID(str(r)))
+            except ValueError:
+                continue
+        if not wanted:
+            return {}
+        entries: list[tuple[str, AuditLogDTO]] = []
+        for b in self.batches_of_runs(run_ids):
+            if not b.ref:
+                continue
+            page = self._audit.list_audit(
+                limit=len(wanted) * (per_record + 1),
+                sort="timestamp:asc",
+                entity_type="record",
+                entity_ids=wanted,
+                batch_ids=[b.id],
             )
+            entries += [(b.ref, e) for e in page]
+        out: dict[tuple[str, str], dict[str, Any]] = {}
+        shown = self._with_changes([e for _, e in entries])
+        for (ref, _), e in zip(entries, shown):
+            row = out.setdefault((ref, str(e.entity_id)), {"records": [], "more": 0})
+            brief = _record_brief(e)
+            if brief is None:
+                continue
+            if len(row["records"]) < per_record:
+                row["records"].append(brief)
+            else:
+                row["more"] += 1
         return out
 
     def scope_of(self, kind: str, ref: str) -> dict[str, Any]:
@@ -1419,3 +1448,21 @@ def _by_field_name(
 
 def _blank(value: Any) -> bool:
     return value is None or value == "" or value == [] or value == {}
+
+
+def _record_brief(e: AuditLogDTO) -> dict[str, Any] | None:
+    """One record change of a run, for its records table; None for a change
+    that set no field (nothing to say)."""
+    action = _RUN_ACTIONS.get(e.action, e.action)
+    if action == "changed" and not e.changes:
+        return None
+    now = e.now or {}
+    return {
+        "record_id": str(e.entity_id),
+        "action": action,
+        "name": now.get("name"),
+        "kind": now.get("schema_name"),
+        "fields": e.changes[:8],
+        "field_names": [c.get("label") or c["field"] for c in e.changes[:100]],
+        "field_count": len(e.changes),
+    }

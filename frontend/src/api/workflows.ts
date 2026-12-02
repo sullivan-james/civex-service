@@ -853,7 +853,10 @@ export interface RunRecordRow {
   name: string | null
   kind: string | null
   status: string
+  /** None in a batch: only the batch's time is known. */
   seconds: number | null
+  /** Run together with others: how many records its run held. */
+  batch?: number | null
   error: string | null
   summary: string | null
   changes: {

@@ -40,11 +40,15 @@ const show = (v: unknown): string => {
  * that opens to the fields' names. */
 function Changes({ row }: { row: RunRecordRow }) {
   const [open, setOpen] = useState(false)
-  if (row.changes.length === 0)
+  // A change that names no field says nothing ("X changed:"): left out.
+  const changes = row.changes.filter(
+    (c) => c.action !== 'changed' || c.field_count > 0 || c.fields.length > 0,
+  )
+  if (changes.length === 0 && row.more_changes === 0)
     return <span className="text-fg-muted">No change</span>
   return (
     <ul className="flex flex-col gap-0.5">
-      {row.changes.map((c) => {
+      {changes.map((c) => {
         const own = c.record_id === row.record_id
         const prefix = own ? '' : `${c.name ?? 'A record'} ${c.action}: `
         if (c.action !== 'changed' || c.field_count <= SHOWN_FIELDS)
@@ -131,6 +135,18 @@ export default function RunRecords({
   const statuses = Object.entries(data.statuses ?? {})
   const total = statuses.reduce((a, [, n]) => a + n, 0)
   const rows = data.rows ?? []
+  const timeColumn: DataTableColumn<RunRecordRow> = {
+    key: 'time',
+    header: 'Time',
+    align: 'right',
+    render: (r) => (
+      <span className="text-fg-muted">
+        {r.seconds != null ? formatElapsed(r.seconds * 1000) : ''}
+      </span>
+    ),
+  }
+  // A batch's records have no time of their own: no empty column for them.
+  const timed = rows.some((r) => r.seconds != null)
   const columns: DataTableColumn<RunRecordRow>[] = [
     {
       key: 'record',
@@ -160,16 +176,7 @@ export default function RunRecords({
         </Badge>
       ),
     },
-    {
-      key: 'time',
-      header: 'Time',
-      align: 'right',
-      render: (r) => (
-        <span className="text-fg-muted">
-          {r.seconds != null ? formatElapsed(r.seconds * 1000) : ''}
-        </span>
-      ),
-    },
+    ...(timed ? [timeColumn] : []),
     {
       key: 'changes',
       header: 'Changes',
@@ -237,7 +244,7 @@ export default function RunRecords({
         <DataTable
           columns={columns}
           rows={rows}
-          getRowId={(r) => r.job_id}
+          getRowId={(r) => `${r.job_id}:${r.record_id ?? ''}`}
           layout="auto"
           dense
           onRowClick={

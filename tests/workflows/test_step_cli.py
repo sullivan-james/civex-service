@@ -1156,3 +1156,28 @@ def test_an_apply_step_writes_what_is_pending(world) -> None:
     )
     assert out[-1]["outputs"]["records_set"] == 1
     assert _data(ctx, recs[0])["note"] == "kept"
+
+
+def test_apply_logs_what_it_saved(world) -> None:
+    from civex.workflows.logs import capture_output
+
+    go, recs, ctx = world
+    with capture_output() as buf:
+        out, _ = go(
+            [
+                {
+                    "id": "a",
+                    "run": {
+                        "command": 'civex records set "$CIVEX_RECORD_ID" note=hi\n'
+                    },
+                }
+            ]
+        )
+    assert out[-1]["status"] == "success"
+    lines = [line.strip() for line in buf.getvalue().splitlines()]
+    apply = out[-1]["step_id"]
+    said = f"[{apply}] Saved from a: changed 1 record (note)"
+    assert said in lines
+    assert lines.index(said) < lines.index(
+        next(x for x in lines if x.startswith(f"[{apply}] ✓"))
+    )

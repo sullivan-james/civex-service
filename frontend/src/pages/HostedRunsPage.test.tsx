@@ -39,6 +39,30 @@ const noChanges = {
 }
 const isChanges = (input: RequestInfo | URL) =>
   String(input).includes('/changes')
+/** A finished run's records: the one that failed, and why. */
+const failedRecords = {
+  rows: [
+    {
+      job_id: 'j',
+      record_id: 'abcdef123456',
+      name: 'Selection 3',
+      kind: null,
+      status: 'failed',
+      seconds: null,
+      batch: 3,
+      error: 'bad wav',
+      summary: null,
+      changes: [],
+      more_changes: 0,
+    },
+  ],
+  total: 1,
+  statuses: { failed: 1 },
+  offset: 0,
+  limit: 50,
+}
+const isRecords = (input: RequestInfo | URL) =>
+  String(input).includes('/records')
 const wrap = (ui: React.ReactNode, path = '/') => (
   <QueryClientProvider
     client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -223,13 +247,19 @@ describe('RunPage with what the host offers', () => {
   it('shows counts, steps and failed records, and no View run hop', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => json(finished)),
+      vi.fn(async (input: RequestInfo | URL) =>
+        isRecords(input)
+          ? json(failedRecords)
+          : isChanges(input)
+            ? json(noChanges)
+            : json(finished),
+      ),
     )
     page()
-    expect(await screen.findByText('3 records, 1 changed')).toBeInTheDocument()
-    expect(screen.getByText('Fit')).toBeInTheDocument()
-    expect(screen.getByText('bad wav')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'abcdef12' })).toHaveAttribute(
+    expect(await screen.findByText('Failed on 1 record')).toBeInTheDocument()
+    expect(screen.getAllByText('Fit').length).toBeGreaterThan(0)
+    expect(await screen.findByText('bad wav')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Selection 3' })).toHaveAttribute(
       'href',
       '/records/abcdef123456',
     )
@@ -242,15 +272,17 @@ describe('RunPage with what the host offers', () => {
       async (input: RequestInfo | URL, _init?: RequestInit) =>
         String(input).endsWith('/rerun')
           ? json({ ...finished, id: 'b', status: 'pending' })
-          : isChanges(input)
-            ? json(noChanges)
-            : json(finished),
+          : isRecords(input)
+            ? json(failedRecords)
+            : isChanges(input)
+              ? json(noChanges)
+              : json(finished),
     )
     vi.stubGlobal('fetch', fetchMock)
     page()
     await userEvent.click(await screen.findByLabelText('Run fresh'))
     await userEvent.click(
-      screen.getByRole('button', { name: 'Run again on failed' }),
+      await screen.findByRole('button', { name: 'Run again on failed' }),
     )
     const call = fetchMock.mock.calls.find((c) =>
       String(c[0]).endsWith('/runs/a/rerun'),
@@ -356,7 +388,10 @@ describe('warnings on a host run', () => {
         '/runs/w1',
       ),
     )
-    const section = await screen.findByLabelText('Warnings')
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Warnings (2)' }),
+    )
+    const section = screen.getByLabelText('Warnings')
     expect(within(section).getByText(/odd rate/)).toBeInTheDocument()
     expect(within(section).getByText(/no name/)).toBeInTheDocument()
     expect(within(section).getByText('This run')).toBeInTheDocument()

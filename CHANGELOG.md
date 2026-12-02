@@ -32,6 +32,16 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   `HostRunDetail.flow_hours`/`flow_kept`, the `KeepsStepFlow` hook and
   `civex.workflows.host.step_flow` (a step's inputs and outputs cut to a
   bounded preview, with the host's own masking); `GET /runs/{id}/records`.
+- A run of a batch workflow lists one row per record on its page, each with
+  its own changes (old → new, or "No change") and what the step said about
+  it; a record has no time of its own when only the batch's is known, and the
+  step cards count records, not batches. The Save to record step logs what it
+  saved (counts and field names, never values); the full log holds every
+  step's lines, a host's runner lines included, in step order. A band under
+  the totals shows runner minutes, time per phase (waiting, preparing,
+  running, saving), records a minute, the slowest step and peak memory and
+  CPU against what the step was given. `GET /runs/{id}/records` rows carry
+  `batch` (the batch's size).
 - A workflow run's page explains what each step did, drawn like the
   workflow's builder: what it got and from where ("8 files from the upload",
   "from step 1 (Files)"), what it saved (created, updated, unchanged, with
