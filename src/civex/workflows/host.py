@@ -270,7 +270,6 @@ def _summary(
                 "uses": r.uses,
                 "image": r.image,
                 "continue_on_error": r.continue_on_error,
-                "shell": r.shell,
                 "env": r.env,
                 "working_directory": r.working_directory,
                 "setup": r.setup,

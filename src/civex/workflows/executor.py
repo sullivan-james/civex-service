@@ -40,17 +40,8 @@ log = logging.getLogger(__name__)
 
 
 def run_as_given(wf: Any, spec: Any, ctx: Any) -> Any:
-    """The step's `run:` as it is run (`effective_run`), with the workflow
-    folder's `requirements.txt` installed in its setup (`with_requirements`)."""
-    from civex.domain.library import workflow_folder
-    from civex.workflows.definition import REQUIREMENTS, with_requirements
-
-    spec = effective_run(wf, spec)
-    files = getattr(ctx, "workspace_files", None)
-    name = getattr(ctx, "workflow_folder", None)
-    if spec.image is None or spec.command is None or files is None or not name:
-        return spec
-    return with_requirements(spec, files().get(workflow_folder(name) + REQUIREMENTS))
+    """The step's `run:` as it is run (`effective_run`)."""
+    return effective_run(wf, spec)
 
 
 def _build_dependency_graph(

@@ -25,7 +25,6 @@ from civex.workflows.contract_validation import (
     validate_workflow_contracts,
 )
 from civex.workflows.definition import (
-    write_step_image,
     WorkflowDef,
     load_workflow,
     parse_workflow,
@@ -394,7 +393,6 @@ class WorkflowService:
             and step.run.command is not None
             and not step.run.image
             and not wf.image
-            and not step.run.default_image()
         ]
 
     def step_folder_files(self, stem: str) -> dict[str, str]:
@@ -455,25 +453,13 @@ class WorkflowService:
         """`content` with each image a person typed turned into the pinned
         reference the host runs (`Project.image_resolver`); a host that doesn't
         require pins, or has no resolver, gets it back as it was. An image that
-        can't be found is a ValidationError, here, never at run time.
-
-        A `file:` step that runs in its language's default image
-        (`workflows.languages`) gets that image written in, so the version
-        saved keeps the digest it was saved with when civex's defaults move on."""
+        can't be found is a ValidationError, here, never at run time."""
         if not self._require_step_image:
             return content
         try:
             wf = parse_workflow(content)
         except Exception:  # noqa: BLE001 - validate says what is wrong with it
             return content
-        if not wf.image:
-            for step in wf.steps:
-                default = step.run.default_image() if step.run else None
-                if default and step.run and not step.run.image:
-                    try:
-                        content = write_step_image(content, step.id, default)
-                    except ValueError as e:
-                        raise ValidationError(str(e)) from e
         if self._image_resolver is None:
             return content
         images = {wf.image} | {s.run.image for s in wf.steps if s.run}

@@ -176,7 +176,6 @@ def check_children(v: Any) -> Any:
 _PLACEHOLDER = re.compile(r"\{context\.([A-Za-z_][\w-]*)\}")
 _PATH = re.compile(r"^[A-Za-z_][\w-]*\.[A-Za-z_][\w-]*$")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_SHELL = re.compile(r"^[A-Za-z0-9_./+-]+( [A-Za-z0-9_./=+-]+){0,4}$")
 _WORKDIR = re.compile(r"^[A-Za-z0-9_.@+-][A-Za-z0-9_./@+-]*$")
 #: Most characters one shell step's commands may hold.
 MAX_COMMAND_CHARS = 64 * 1024
@@ -222,6 +221,12 @@ def check_env(env: dict[str, Any]) -> dict[str, str]:
 
 #: Said to whoever writes a plugin, a `script:` step, a `cmd:` step or an image
 #: with no commands: custom code is `run:` commands only.
+#: Said when `run:` holds more than one line: code lives in files.
+MULTI_LINE_RUN_MESSAGE = (
+    "`run` is one command line. Put the commands in a file in the workflow's "
+    "folder and run it, e.g. `Rscript analysis.R`"
+)
+
 REFUSED_PLUGIN_MESSAGE = (
     "custom plugins were removed; write this as a `run:` step "
     "(docs/guides/steps.md#from-a-plugin)"
@@ -236,19 +241,13 @@ class StepRun(BaseModel):
     (`workflows.step_cli`)."""
 
     image: str | None = None
-    # Shell commands (`run: |` on the step): written to a file and run with
-    # `bash -e` (or `shell`, one more program and its options, the file's path
-    # added last) in the workspace, the workflow's own files, as the working
-    # directory (or `working-directory` inside it). stdout and stderr go to the
-    # log; the step passes when the commands exit 0. `env` adds to the
-    # environment (the workflow's `env` first, the step's over it).
+    # One command line (`run: Rscript analysis.R`; pipes and `&&` are fine),
+    # run with `bash -e` in the workspace, the workflow's own files, as the
+    # working directory (or `working-directory` inside it). Code lives in files
+    # of the workflow's folder, never in the workflow itself. stdout and stderr
+    # go to the log; the step passes when the command exits 0. `env` adds to
+    # the environment (the workflow's `env` first, the step's over it).
     command: str | None = None
-    # `file: clean.py`: the step's code is that file of the workflow's folder,
-    # run by what its extension says (`workflows.languages`: `python
-    # clean.py`), in that language's image when neither the step nor the
-    # workflow names one. `command` is then the line that runs it.
-    file: str | None = None
-    shell: str | None = None
     working_directory: str | None = Field(default=None, alias="working-directory")
     env: dict[str, str] = {}
     # `continue-on-error: true` (commands only): the step failing does not stop
@@ -301,20 +300,6 @@ class StepRun(BaseModel):
     def _refuse_removed_kinds(cls, data: Any) -> Any:
         if isinstance(data, dict) and ("script" in data or "cmd" in data):
             raise ValueError(REFUSED_PLUGIN_MESSAGE)
-        if isinstance(data, dict) and data.get("file") is not None:
-            from civex.workflows.languages import command_for, file_problem
-
-            problem = file_problem(data["file"])
-            if problem:
-                raise ValueError(problem)
-            if data.get("working-directory", data.get("working_directory")):
-                raise ValueError(
-                    "a step with `file:` runs in the workflow's folder: give the "
-                    "file's path there, not a `working-directory`"
-                )
-            # The line that runs it; one given already is this same line (a
-            # spec handed on, `model_dump()` then validated again).
-            data = {**data, "command": command_for(data["file"])}
         return data
 
     @field_validator("children", mode="before")
@@ -329,6 +314,8 @@ class StepRun(BaseModel):
             return v
         if not v.strip():
             raise ValueError("`run` has no commands in it")
+        if "\n" in v.strip() or "\r" in v.strip():
+            raise ValueError(MULTI_LINE_RUN_MESSAGE)
         if "\0" in v or len(v) > MAX_COMMAND_CHARS:
             raise ValueError(
                 f"`run` holds a NUL or is over {MAX_COMMAND_CHARS // 1024} KB of text"
@@ -350,16 +337,6 @@ class StepRun(BaseModel):
                 raise ValueError(f"'{name}' is a name civex keeps for itself")
         if len(set(v)) != len(v):
             raise ValueError("`outputs` lists each name once")
-        return v
-
-    @field_validator("shell")
-    @classmethod
-    def _shell(cls, v: str | None) -> str | None:
-        if v is not None and not _SHELL.match(v):
-            raise ValueError(
-                f"shell '{v}' should be a program and a few options "
-                "(`bash`, `sh`, `python`, `bash --noprofile`)"
-            )
         return v
 
     @field_validator("working_directory")
@@ -431,22 +408,9 @@ class StepRun(BaseModel):
                 raise ValueError(
                     "`group_by` must be `context.<name>` of a `context` entry"
                 )
-        if (
-            self.setup
-            and self.image is None
-            and self.uses is None
-            and self.default_image() is None
-        ):
+        if self.setup and self.image is None and self.uses is None:
             raise ValueError("`setup` goes with `image`")
         return self
-
-    def default_image(self) -> str | None:
-        """The image a `file:` step's language runs in by default, or None."""
-        if self.file is None:
-            return None
-        from civex.workflows.languages import language_of
-
-        return language_of(self.file).image
 
     def setup_hash(self) -> str | None:
         """What names the image built by `setup`: a hash of the base image and
@@ -497,24 +461,14 @@ class StepDef(BaseModel):
     @classmethod
     def _shell_form(cls, data: Any) -> Any:
         """`run: |` with the commands as text: the step's other keys that belong
-        to the program (`image`, `shell`, `env`, `working-directory`, `setup`,
+        to the program (`image`, `env`, `working-directory`, `setup`,
         `cache`, ...) are the `run:` block's, written beside it as in
         GitHub's workflow files. `run:` as a mapping stays as it was."""
         if not isinstance(data, dict):
             return data
         if "uses" in data and "run" in data and not isinstance(data["run"], str):
             raise ValueError("a step can't have both `uses:` and `run:`")
-        if "file" in data and ("run" in data or "uses" in data):
-            other = "run" if "run" in data else "uses"
-            raise ValueError(
-                f"step '{data.get('id')}': a step has its code in `file:` or "
-                f"`{other}:`, not both"
-            )
-        if (
-            not isinstance(data.get("run"), str)
-            and "uses" not in data
-            and "file" not in data
-        ):
+        if not isinstance(data.get("run"), str) and "uses" not in data:
             return data
         own = {
             "id",
@@ -808,34 +762,13 @@ def effective_run(wf: WorkflowDef, spec: StepRun) -> StepRun:
     """The step's `run:` as it is run: the workflow's `image` for a step that names none, and the workflow's `env` under the step's own.
     The one place a host and the executor read these from."""
     update: dict[str, Any] = {}
-    if spec.image is None and (wf.image or spec.default_image()):
-        update["image"] = wf.image or spec.default_image()
+    if spec.image is None and wf.image:
+        update["image"] = wf.image
     if wf.env:
         update["env"] = {**wf.env, **spec.env}
     if wf.children and not spec.children:
         update["children"] = wf.children
     return spec.model_copy(update=update) if update else spec
-
-
-#: A file of the workflow's own folder that is installed with pip, after the
-#: step's `setup`, for every step that runs in an image.
-REQUIREMENTS = "requirements.txt"
-_REQUIREMENTS_END = "CIVEX_REQUIREMENTS"
-
-
-def with_requirements(spec: StepRun, text: str | None) -> StepRun:
-    """`spec` with the workflow folder's `requirements.txt` (`text`; None when
-    there is none) installed after its own `setup`: part of the setup, so it
-    is built once, kept, and built again when the file changes. Only for a
-    step that runs its own commands in an image."""
-    if text is None or spec.image is None or spec.command is None:
-        return spec
-    body = text if text.endswith("\n") else text + "\n"
-    install = (
-        f"cat > /tmp/{REQUIREMENTS} <<'{_REQUIREMENTS_END}'\n{body}{_REQUIREMENTS_END}\n"
-        f"pip install --no-cache-dir -r /tmp/{REQUIREMENTS}"
-    )
-    return spec.model_copy(update={"setup": [*spec.setup, install]})
 
 
 def run_inputs(wf: WorkflowDef) -> dict[str, WorkflowInput]:
@@ -922,34 +855,6 @@ def set_enabled_text(content: str, enabled: bool) -> str:
     at = next((i for i, line in enumerate(lines) if re.match(r"^name\s*:", line)), 0)
     lines.insert(at, f"enabled: {value}\n")
     return "".join(lines)
-
-
-def write_step_image(content: str, step_id: str, image: str) -> str:
-    """`content` with `image: <image>` added to the step `step_id`, every other
-    line as it was: just under its `id:` line, at that key's indent. Raises
-    ValueError when the step can't be found that way (a step written in flow
-    style, `{id: a, file: x.py}`)."""
-    lines = content.splitlines(keepends=True)
-    key = re.compile(rf"^(\s*)(-\s+)?id\s*:\s*(['\"]?){re.escape(step_id)}\3\s*(#.*)?$")
-    for i, line in enumerate(lines):
-        m = key.match(line.rstrip("\r\n"))
-        if m:
-            indent = " " * (len(m.group(1)) + len(m.group(2) or ""))
-            end = "" if line.endswith("\n") else "\n"
-            lines[i] = line + end
-            lines.insert(i + 1, f"{indent}image: {image}\n")
-            changed = "".join(lines)
-            try:
-                step = next(s for s in parse_workflow(changed).steps if s.id == step_id)
-            except Exception:  # noqa: BLE001 - told below
-                break
-            if step.run is not None and step.run.image == image:
-                return changed
-            break
-    raise ValueError(
-        f"step '{step_id}': couldn't write its image into the workflow; add "
-        f"`image: {image}` to the step"
-    )
 
 
 def parse_workflow(text: str) -> WorkflowDef:

@@ -399,7 +399,7 @@ class LocalStepRunner:
             sock_dir = scratch / "k"
             sock_dir.mkdir(mode=0o700, exist_ok=True)
             sock_path = str(sock_dir / "s")
-        words = shell_words(spec.shell)
+        words = shell_words()
         (run_dir / "step").write_text(
             with_line_trap(spec.command, words), encoding="utf-8"
         )
@@ -550,7 +550,7 @@ class LocalStepRunner:
                 tag = f"civex-step:{digest[:24]}" if digest else spec.image
                 facts = step_environment.image_facts(self._docker(), tag)
                 return {**facts, "image": spec.image}
-            return step_environment.machine_facts(spec.shell)
+            return step_environment.machine_facts()
         except Exception:  # noqa: BLE001 - facts never fail a step
             return {}
 
@@ -794,16 +794,9 @@ def take_failing_line(text: str) -> tuple[str, int | None]:
     )
 
 
-def shell_words(shell: str | None) -> list[str]:
-    """The program and options a shell step runs its file with: `bash -e` by
-    default; `shell: bash` and `shell: sh` are those with `-e` too (stop at the
-    first failing command); any other `shell:` is run as it is written."""
-    import shlex
-
-    words = shlex.split(shell) if shell else ["bash"]
-    if words in (["bash"], ["sh"]):
-        words.append("-e")
-    return words
+def shell_words() -> list[str]:
+    """The program and options a step's command line is run with: `bash -e`."""
+    return ["bash", "-e"]
 
 
 def _shell_answer(log_text: str) -> dict[str, Any]:
