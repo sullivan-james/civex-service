@@ -19,7 +19,7 @@ triggers:
   record_updated:
     schema: selection
     fields: [contour_file]
-may_change: [{kind: selection, fields: [duration], can: [update]}]
+permissions: {data: [{kind: selection, fields: [duration], can: [update]}]}
 steps:
   - id: save
     plugin: civex.set_fields@1
@@ -34,7 +34,7 @@ triggers:
   record_updated:
     schema: selection
     fields: [duration]
-may_change: [{kind: selection, fields: [seed], can: [update]}]
+permissions: {data: [{kind: selection, fields: [seed], can: [update]}]}
 steps:
   - id: save
     plugin: civex.set_fields@1

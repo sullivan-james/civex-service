@@ -8,18 +8,14 @@ import pytest
 
 from civex.domain.exceptions import ValidationError
 from civex.workflows import terminal
-from civex.workflows.definition import parse_workflow
-from civex.workflows.trial import try_workflow
 
 YAML = """
 name: w
 record_schema: doc
 steps:
   - id: a
-    outputs: [n]
     run: printf 42 > "$CIVEX_OUT/n"
   - id: b
-    inputs: {n: a.n}
     run: echo not run
 """
 
@@ -45,23 +41,6 @@ def _shell(opened, line: str) -> str:
         timeout=60,
     )
     return done.stdout
-
-
-def test_the_shell_has_what_the_step_gets_from_the_last_try(world) -> None:
-    ctx, rec = world
-    assert try_workflow(ctx, parse_workflow(YAML), str(rec.id)).ok
-    opened = terminal.prepare(ctx, YAML, "b", None, {})
-    try:
-        out = _shell(opened, 'echo "in=$CIVEX_IN_N file=$(cat "$CIVEX_IN/n")"')
-    finally:
-        opened.cleanup()
-    assert "in=42 file=42" in out
-
-
-def test_without_a_try_a_step_that_gets_something_says_so(world) -> None:
-    ctx, _ = world
-    with pytest.raises(ValidationError, match="Try it first"):
-        terminal.prepare(ctx, YAML.replace("name: w", "name: fresh"), "b", None, {})
 
 
 def test_only_a_commands_step_has_a_terminal(world) -> None:

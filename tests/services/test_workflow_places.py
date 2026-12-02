@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from civex.domain.exceptions import ValidationError
 
 _STEPS = "steps:\n  - {id: a, plugin: civex.set_fields@1, config: {fields: {}}}\n"
 
@@ -28,20 +27,6 @@ def records(ctx, make_schema, make_collection):
 
 def _jobs(ctx):
     return ctx.job_svc.list_jobs()
-
-
-def test_a_server_workflow_is_left_alone_on_a_device(ctx, records) -> None:
-    _write(ctx, "dev", "")
-    _write(ctx, "srv", "runs_on: server")
-    names = [w.name for w in ctx.job_svc.triggered_by("doc", "record_created")]
-    assert names == ["dev"]
-    names = [
-        w.name
-        for w in ctx.job_svc.triggered_by("doc", "record_created", place="server")
-    ]
-    assert names == ["srv"]
-    with pytest.raises(ValidationError, match="runs on a server"):
-        ctx.job_svc.enqueue_manual("srv", records[0])
 
 
 def test_batch_makes_one_run_for_all_records_others_one_each(ctx, records) -> None:

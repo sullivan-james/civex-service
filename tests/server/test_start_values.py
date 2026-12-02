@@ -11,7 +11,7 @@ name: label
 record_schema: doc
 inputs:
   word: {type: value, label: Word, default: plain}
-may_change: [{kind: doc, fields: [title], can: [update]}]
+permissions: {data: [{kind: doc, fields: [title], can: [update]}]}
 steps:
   - id: save
     plugin: civex.set_fields@1

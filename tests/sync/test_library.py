@@ -237,10 +237,7 @@ triggers:
   record_created: {schema: encounter}
 steps:
   - id: s
-    run:
-      command: "true"
-      context: {site: encounter.site}
-      lookup: {m: {from: classifiers, where: {site: "{context.site}"}, file: f}}
+    run: "true"
 """
 
 
@@ -259,20 +256,6 @@ def test_an_installed_workflow_is_off_and_still_compares_as_the_same(authority, 
     phone.workflow_svc.set_enabled("tidy-sites", True)
     [listed] = phone.library_svc.browse()
     assert listed.here == SAME
-
-
-def test_installing_checks_the_lookups_even_when_forced(authority, pair):
-    laptop, phone = pair
-    _allow(authority, "laptop", mode="all")
-    laptop.dataset_svc.create("classifiers")
-    laptop.commit()
-    laptop.workflow_svc.save("looks-up", _LOOKS_UP)
-    laptop.library_svc.publish(WORKFLOW, "looks-up")
-    assert not any(d.name == "classifiers" for d in phone.dataset_svc.list_all())
-
-    with pytest.raises(ValidationError, match="no collection"):
-        phone.library_svc.install(WORKFLOW, "looks-up", force=True)
-    assert _project_files(phone, "workflows") == []
 
 
 def test_a_workflow_kept_with_its_enabled_line_is_the_same_once_installed(

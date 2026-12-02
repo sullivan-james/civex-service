@@ -306,13 +306,23 @@ civex sync library remove workflow tidy -v 1
   database and written into `_civex/` only when someone installs it, after
   showing every file, its version and hash.
 - **The authority checks without running:** safe names, 256 KB at most, valid
-  YAML with no aliases. A workflow with custom code (a plugin, a `script:` or
-  `cmd:` step) is never installed.
+  YAML with no aliases. A workflow with a custom plugin, a `script:` or
+  `cmd:` step, or any setting the workflow format dropped (`runs_on`, `uses:`,
+  step images and the like), is never installed. A command step is one `run:`
+  line that runs a script file of the workflow's folder, which is published
+  with it.
 - **Versions:** each changed publish is the next version, and all are kept. A
   workflow pins the versions of its own folder's files it was published with.
-- **Who may publish:** the authority's own computer always may. A device may
+- **Who can publish:** the authority's own computer always can. A device can
   once allowed (`civex sync device allow-publish laptop`), within
   `civex sync authority library off|workflows|all` (default `workflows`).
+- **On a host, a publish waits.** A workflow published from a computer adds a
+  version that doesn't run yet: the workflow shows **Version N available** and
+  **Update**, and the version that was running stays until someone uses the new
+  one. A workflow that is new to the host arrives off. The workflow's **History**
+  tab compares versions and has **Use this version**.
+- Schedules run on a host only: a computer that installs a workflow with one
+  doesn't start it.
 - Changes that arrive by sync never start a workflow.
 
 In the app, the **Workflows** page lists the library beside your own workflows

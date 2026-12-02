@@ -39,7 +39,13 @@ GOLDEN = Path(__file__).parent / "golden"
 
 def _anything(wf: WorkflowDef) -> WorkflowDef:
     """`wf`, allowed to change anything in the collection these tests use."""
-    return wf.model_copy(update={"may_change": parse_rules(anything_in("study"))})
+    return wf.model_copy(
+        update={
+            "permissions": wf.permissions.model_copy(
+                update={"data": parse_rules(anything_in("study"))}
+            )
+        }
+    )
 
 
 def _upgraded(text: str) -> dict:
@@ -693,7 +699,7 @@ steps:
 """
         )
     )
-    assert _contract_errors(wf.model_dump(by_alias=True)) == []
+    assert _contract_errors(wf.model_dump(by_alias=True, exclude_none=True)) == []
     executor.run(_anything(wf), wf_ctx, BUILTINS)
     ctx.commit()
     data = ctx.record_svc.get(str(record.id)).data
@@ -727,7 +733,9 @@ steps:
 
 def load_golden_v0(name: str) -> dict:
     """A golden version-0 workflow, upgraded in memory the way a load does."""
-    return parse_workflow((GOLDEN / "v0" / name).read_text()).model_dump(by_alias=True)
+    return parse_workflow((GOLDEN / "v0" / name).read_text()).model_dump(
+        by_alias=True, exclude_none=True
+    )
 
 
 # -- reading a folder ----------------------------------------------------------------

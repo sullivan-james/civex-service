@@ -1,5 +1,5 @@
-"""`may_change`: what a workflow may change, checked as a run saves; and
-`review: true`, a run's changes held until someone approves them."""
+"""`permissions.data`: what a workflow may change, checked as a run saves; and
+`permissions.review`, a run's changes held until someone approves them."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from civex.workflows.trial import try_workflow
 
 SHELVE = """
 name: shelve
-may_change: [{kind: book, fields: [status], can: [update]}]
+permissions: {data: [{kind: book, fields: [status], can: [update]}]}
 steps:
   - id: mark
     plugin: civex.set_fields@1
@@ -79,8 +79,8 @@ def test_an_entry_names_a_collection_or_a_kind_and_something_it_may_do() -> None
 
 def test_a_new_workflow_may_change_nothing() -> None:
     wf = parse_workflow("name: w\nsteps: [{id: a, run: ls}]\n")
-    assert wf.may_change is None and wf.review is False
-    gate = ChangeGate(wf.may_change)
+    assert wf.permissions.data is None and wf.permissions.review is False
+    gate = ChangeGate(wf.permissions.data)
     gate.by_proposal = True  # what a code step proposed
     assert not gate.check(None, "library", "book", "update", "status")
     declared = ChangeGate([])  # declared empty: not even a built-in step
@@ -174,12 +174,12 @@ def test_a_run_saves_what_is_allowed_and_lists_the_rest(ctx, library) -> None:
 
 
 def test_a_workflow_of_built_in_steps_alone_needs_no_declaration(ctx, library) -> None:
-    """A workflow made before `may_change` existed, of built-in steps only, keeps
+    """A workflow made before `permissions` existed, of built-in steps only, keeps
     working: what its steps are set to save is saved."""
     _write(
         ctx,
         SHELVE.replace(
-            "may_change: [{kind: book, fields: [status], can: [update]}]\n", ""
+            "permissions: {data: [{kind: book, fields: [status], can: [update]}]}\n", ""
         ),
     )
     job = _run(ctx, "shelve", library)
@@ -192,8 +192,8 @@ def test_a_run_that_may_change_nothing_saves_nothing(ctx, library) -> None:
     _write(
         ctx,
         SHELVE.replace(
-            "may_change: [{kind: book, fields: [status], can: [update]}]\n",
-            "may_change: []\n",
+            "permissions: {data: [{kind: book, fields: [status], can: [update]}]}\n",
+            "permissions: {data: []}\n",
         ),
     )
     job = _run(ctx, "shelve", library)
@@ -204,7 +204,7 @@ def test_a_run_that_may_change_nothing_saves_nothing(ctx, library) -> None:
 
 # -- review before saving
 
-REVIEWED = SHELVE.replace("name: shelve\n", "name: shelve\nreview: true\n")
+REVIEWED = SHELVE.replace("permissions: {data:", "permissions: {review: true, data:")
 
 
 def test_a_reviewed_run_holds_its_changes_until_approved(ctx, library) -> None:

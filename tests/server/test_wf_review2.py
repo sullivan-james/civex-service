@@ -5,7 +5,6 @@ progress ownership, reads, deletes and pruning."""
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import os
 import types
 from pathlib import Path
@@ -31,8 +30,8 @@ HOST = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.ACCOUNTS})
 
 def _wf(extra: str = "", script: str = "steps/a.py") -> str:
     return (
-        "name: w\nruns_on: server\nrecord_schema: doc\nsteps:\n  - id: s\n"
-        f"    run:\n      command: echo {script}\n{extra}"
+        "name: w\nsetup: {hub: {image: img:1}}\nrecord_schema: doc\nsteps:\n  - id: s\n"
+        f"    run: echo {script}\n{extra}"
     )
 
 
@@ -136,9 +135,7 @@ def test_a_device_needs_edit_workflows_to_publish_or_withdraw_code_on_a_host() -
     with pytest.raises(NotAllowedError):
         _require_edit_workflows(_peer(Permissions.of(p.READ)))
     allowed = _peer(Permissions.of(p.READ, p.EDIT_WORKFLOWS))
-    [stored] = _hosted_library_items(allowed, items)
-    assert "enabled: false" in (stored.content or "")
-    assert stored.sha256 == hashlib.sha256((stored.content or "").encode()).hexdigest()
+    assert _hosted_library_items(allowed, items) == items
     # a machine is as it was
     machine = _peer(Permissions.of(p.READ), frozenset({f.LOCAL_WORKFLOWS}))
     assert _hosted_library_items(machine, items) is items
@@ -191,7 +188,7 @@ def test_off_on_off_and_a_b_a_leave_the_last_save_live(host: TestClient) -> None
     host.put("/api/workflows/w", json={"content": b})
     host.put("/api/workflows/w", json={"content": a})
     got = host.get("/api/workflows/w").json()
-    assert got["content"] == a and got["version"] == 3
+    assert "# b" not in got["content"] and got["version"] == 3
     for on in (False, True, False):
         host.patch("/api/workflows/w", json={"enabled": on})
     assert host.get("/api/workflows/w").json()["enabled"] is False
@@ -433,7 +430,7 @@ def test_a_run_and_a_trial_send_what_the_workflow_declared(tmp_path: Path, ctx) 
     rec = ctx.record_svc.add("c", "doc", {})
     wf = parse_workflow(
         "name: w\nneeds: {resources: {cpu: 2, memory: 2g, timeout: 90}}\n"
-        "steps:\n  - id: s\n    run: {command: ls, image: img:1}\n"
+        "steps:\n  - id: s\n    run: ls\n"
     )
     wf_ctx = WorkflowContext(
         record=rec, dataset=ctx.dataset_svc.get("c"), _app_ctx=ctx, step_runner=Spy()

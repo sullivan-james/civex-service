@@ -1,4 +1,4 @@
-"""`runs_on`, `schedule`, `batch` and `needs` in the workflow format."""
+"""`schedule`, `batch` and `needs` in the workflow format."""
 
 from __future__ import annotations
 
@@ -18,8 +18,8 @@ def _wf(**extra) -> WorkflowDef:
 
 def test_defaults_are_todays_behaviour() -> None:
     wf = _wf()
-    assert wf.runs_on == "device" and wf.batch is False
-    assert wf.needs.network == "none" and wf.needs.secrets == []
+    assert wf.batch is False
+    assert wf.permissions.network == "none" and wf.permissions.secrets == []
     assert wf.needs.capabilities is None
 
 
@@ -27,20 +27,21 @@ def test_yaml_round_trip_of_all_keys() -> None:
     wf = parse_workflow(
         """
 name: nightly
-runs_on: server
+setup: {hub: {image: img:1}}
 batch: true
 needs:
   capabilities: [read]
-  network: [api.example.org]
-  secrets: [TOKEN]
   resources: {cpu: 1, memory: 512m, timeout: 60}
+permissions:
+  network: full
+  secrets: [TOKEN]
 triggers:
   schedule: {cron: "0 2 * * *"}
   record_created: {schema: sample}
 steps: []
 """
     )
-    assert wf.needs.resources.timeout == 60 and wf.needs.network == ["api.example.org"]
+    assert wf.needs.resources.timeout == 60 and wf.permissions.secrets == ["TOKEN"]
     assert trigger_summaries(wf)[0] == "schedule 0 2 * * *"
 
 
@@ -48,13 +49,18 @@ steps: []
     "extra",
     [
         {"runs_on": "cloud"},
-        {"triggers": {"schedule": {"cron": "0 2 * * *"}}},  # device
-        {"runs_on": "server", "triggers": {"schedule": {"cron": "61 * * * *"}}},
-        {"runs_on": "server", "triggers": {"schedule": {"cron": "* * *"}}},
+        {
+            "setup": {"hub": {"image": "img:1"}},
+            "triggers": {"schedule": {"cron": "61 * * * *"}},
+        },
+        {
+            "setup": {"hub": {"image": "img:1"}},
+            "triggers": {"schedule": {"cron": "* * *"}},
+        },
         {"batch": True},
-        {"needs": {"secrets": ["X"]}},  # device
+        {"needs": {"secrets": ["X"]}},  # moved to permissions
         {"needs": {"resources": {"memory": "lots"}}},
-        {"needs": {"network": "all"}},
+        {"permissions": {"network": "all"}},
     ],
 )
 def test_refused(extra) -> None:

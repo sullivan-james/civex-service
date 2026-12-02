@@ -8,7 +8,9 @@ from civex.domain.exceptions import ValidationError
 from civex.services.workflow_service import WorkflowService
 
 PINNED = "python:3.12-slim@sha256:" + "a" * 64
-YAML = "name: w\nimage: {image}\nsteps:\n  - id: s\n    run: echo hi\n"
+YAML = (
+    "name: w\nsetup: {{hub: {{image: {image}}}}}\nsteps:\n  - id: s\n    run: echo hi\n"
+)
 
 
 def _svc(tmp_path, resolver):

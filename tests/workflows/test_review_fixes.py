@@ -16,7 +16,7 @@ from civex.domain.exceptions import (
 )
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows import executor
-from civex.workflows.definition import StepRun, WorkflowDef, parse_workflow
+from civex.workflows.definition import HubSetup, StepRun, WorkflowDef, parse_workflow
 from civex.workflows.step_contract import (
     StepChanges,
     apply_changes,
@@ -61,13 +61,13 @@ def _untar(data: bytes) -> dict[str, str]:
 def test_image_is_a_reference_not_an_option(tmp_path) -> None:
     for bad in ("--privileged", "a b", "-v", "img\nFROM x", ""):
         with pytest.raises(ValueError):
-            StepRun(command="true", image=bad)
+            HubSetup(image=bad)
     # A setup is a script, never Dockerfile lines: a newline in it can't add one.
     from civex.workflows.step_runner import setup_context
 
     built = _untar(setup_context("ok", ["a\nRUN b"]))
     assert built["Dockerfile"].count("\n") == 3 and "RUN b" in built["civex-setup.sh"]
-    StepRun(command="true", image="ghcr.io/x/y:1.2@sha256:abc")
+    HubSetup(image="ghcr.io/x/y:1.2@sha256:abc")
 
 
 def test_docker_gets_double_dash_before_the_image(ctx, setup, tmp_path) -> None:
@@ -122,7 +122,7 @@ def test_a_server_run_without_a_runner_refuses_program_steps(ctx, setup) -> None
     wf = WorkflowDef.model_validate(
         {
             "name": "w",
-            "runs_on": "server",
+            "setup": {"hub": {"image": "img:1"}},
             "steps": [{"id": "s", "run": "true"}],
         }
     )
@@ -132,22 +132,6 @@ def test_a_server_run_without_a_runner_refuses_program_steps(ctx, setup) -> None
 
 
 # 5
-def test_each_drain_takes_only_its_own_place(ctx, setup) -> None:
-    ds, recs = setup
-    d = ctx.config.civex_dir / "workflows"
-    d.mkdir(parents=True, exist_ok=True)
-    for name, place in (("dev", "device"), ("srv", "server")):
-        (d / f"{name}.yaml").write_text(f"name: {name}\nruns_on: {place}\nsteps: []\n")
-    dev = parse_workflow("name: dev\nsteps: []\n")
-    srv = parse_workflow("name: srv\nruns_on: server\nsteps: []\n")
-    ctx.job_svc.enqueue_run(srv, recs[:1], place="server")
-    ctx.job_svc.enqueue_run(dev, recs[:1])
-    ctx.commit()
-    first = ctx.job_svc.claim_pending()  # the device drain
-    assert first is not None and first.workflow_name == "dev"
-    assert ctx.job_svc.claim_pending() is None  # the server job is left
-    taken = ctx.job_svc.claim_pending("server", ["srv"])
-    assert taken is not None and taken.workflow_name == "srv"
 
 
 # 6
@@ -206,20 +190,6 @@ def test_a_deleted_record_is_skipped_and_ids_are_capped(
 
 
 # 11
-def test_trying_a_server_workflow_runs_builtins_but_not_programs(ctx, setup) -> None:
-    from civex.workflows.trial import try_workflow
-
-    ds, recs = setup
-    prog = parse_workflow(
-        "name: p\nruns_on: server\nsteps:\n  - id: s\n    run: echo ok\n"
-    )
-    result = try_workflow(ctx, prog, str(recs[0].id))
-    assert not result.ok and "no step runner" in (result.error or {}).get("message", "")
-    builtin = parse_workflow(
-        "name: b\nruns_on: server\nsteps:\n  - id: s\n    plugin: civex.set_fields@1\n"
-        "    config: {fields: {title: z}}\n"
-    )
-    assert try_workflow(ctx, builtin, str(recs[0].id)).ok
 
 
 # 12

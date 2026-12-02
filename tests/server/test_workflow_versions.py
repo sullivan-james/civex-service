@@ -89,7 +89,9 @@ def test_a_device_publish_waits_and_a_new_workflow_arrives_off(
     detail = host.get("/api/workflows/tidy").json()
     assert detail["version"] == 2 and detail.get("newest_version") is None
     assert detail["enabled"] is False  # using a version does not switch it on
-    kinds = [c["kind"] for c in host.get("/api/workflows/tidy/history").json()["changes"]]
+    kinds = [
+        c["kind"] for c in host.get("/api/workflows/tidy/history").json()["changes"]
+    ]
     assert "version" in kinds
 
 

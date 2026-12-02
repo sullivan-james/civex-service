@@ -15,7 +15,7 @@ from civex.workflows.host import list_definitions
 from civex.workflows.jobs import segments
 from civex.workflows.step_runner import LocalStepRunner
 
-from workflows.may import anything_in
+from workflows.may import anything_in, one_line_runs
 
 IMAGE = "python:3.12-slim@sha256:" + "b" * 64
 
@@ -86,7 +86,16 @@ def run_wf(ctx, make_schema, make_collection):
     def go(definition: dict[str, Any], runner: Any = None) -> list[dict[str, Any]]:
         (ctx.config.civex_dir / "steps" / "w").mkdir(parents=True, exist_ok=True)
         wf = WorkflowDef.model_validate(
-            {"name": "w", "may_change": anything_in("study"), **definition}
+            {
+                "name": "w",
+                "permissions": {"data": anything_in("study")},
+                **definition,
+                **(
+                    {"steps": one_line_runs(definition["steps"])}
+                    if "steps" in definition
+                    else {}
+                ),
+            }
         )
         wf_ctx = WorkflowContext(
             record=rec,

@@ -12,14 +12,14 @@ from civex.workflows import host
 
 _WF = """
 name: w
-runs_on: server
+setup: {hub: {image: img:1}}
 record_schema: doc
 steps:
   - id: save
     plugin: civex.set_fields@1
     config: {fields: {title: changed}}
   - id: go
-    run: {command: 'true', image: img:1}
+    run: 'true'
 """
 
 
@@ -110,11 +110,10 @@ def test_stopping_leaves_out_the_records_not_yet_tried(ctx) -> None:
 
 _SHELL = """
 name: w
-runs_on: server
+setup: {hub: {image: img:1}}
 record_schema: doc
 steps:
   - id: go
-    image: img:1
     run: python go.py
 """
 

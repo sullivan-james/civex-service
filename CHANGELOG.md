@@ -10,13 +10,33 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Upgrading
 
-- A workflow saves only what it declares under `may_change` (collections or
+- **Workflow format.** A command step is a name, one `run:` line (run with
+  `bash -e`; a multi-line `run:` is refused, put the commands in a file of the
+  workflow's folder) and its `files:`. Setup sits beside the steps per place:
+  `setup: {hub: {image, commands}, computer: {commands}}`; resources stay in
+  `needs.resources`. One `permissions:` block holds `data` (what used to be
+  `may_change`), `review`, `network` (`none` | `setup` | `full`), `secrets`
+  and `computer` (`own_folder` | `everything`). Removed, and refused: `runs_on`
+  (a workflow runs wherever it can, `places`: a host one with no commands or a
+  hub setup, a computer any), `may_change`, `needs.network`, `needs.secrets`,
+  step images, `env`, working directories, `cache:`, `continue_on_error`,
+  outputs, params, context, lookups, `group_by`, children, `for_each`, `uses:`
+  step folders, `shell:` and `file:` steps, and requirements auto-install.
+  Built-in steps are unchanged, and a workflow of built-in steps only loads
+  and runs as before. Rewrite other workflows in the editor or by hand.
+- A workflow saves only what its `permissions.data` allows (collections or
   kinds, their fields, and `add`, `update`, `delete`, `add_files`,
   `remove_files`). Without it, built-in steps still save what they are set
-  to, but code steps' changes are not saved: add the list (the editor's *Use
-  what the test changed* fills it from a test). The Save
-  to record step (`civex.apply@1`) is gone; a run saves when it ends, and a
-  workflow that still lists the step keeps working.
+  to, but code steps' changes are not saved. A test is held to the same rules,
+  so it shows what a run would save. The Save to record step
+  (`civex.apply@1`) is gone; a run saves when it ends.
+- On a host, the version of a workflow that runs is chosen: a device's
+  publish adds a version that waits until someone uses it (`POST
+  /workflows/{name}/use`), a workflow new to the host arrives off, and a save
+  in the host's editor becomes the running version. A host's
+  `list_definitions` hands over the running version and its number, and
+  `HostRun.version` carries it back. New tables `workflow_running` and
+  `workflow_changes`.
 - `POST /records/delete-preview` no longer returns `confirm`. Every record
   delete goes to Recently Deleted, so a plain confirmation is always enough; a
   host or client that read `confirm` should just ask for one.
@@ -36,6 +56,30 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **A step proposes, the save shows.** A step's log says "Proposed: …"; the
+  save after the steps is its own stage ("Save changes", in a test "Would
+  save") listing per kind and field what was saved, what the workflow's
+  permissions did not allow (with the reason) and what was already so. Runs,
+  their changes, tests and a host's trial records carry it as `save`. A test's
+  summary agrees ("Would change nothing · 56 changes not allowed"), and Allow
+  these fills Permissions → Data.
+- **Workflow editor.** Three panels, Triggers, Environment and Permissions,
+  under a one-line summary. Environment: an image, setup commands (add, drag,
+  remove, a mark per line once set up), Edit as text, Set up now with its
+  output, and the resources (up to the plan). Permissions: data rules,
+  Internet (None / Installing only / Full), secrets and what a step sees on
+  this computer. New script makes a starter R, Python or shell file in the
+  workflow's folder and fills in Run; a test uses the unsaved text. "What your
+  script gets" lists its environment variables with their values after a
+  test.
+- **Workflow history.** `GET /workflows/{name}/history` lists versions (who,
+  when, runs on each) and on/off changes; `GET
+  /workflows/{name}/versions/{n}` gives a version's text and files. The
+  History tab compares versions (side by side, stacked on a narrow screen),
+  and "Use this version" makes one the running version. A run's page links
+  to the version it ran.
+- A host's setup commands each report whether they were reused from an
+  earlier setup (`reused`).
 - A run's page shows what each step got and gave: the records it was handed
   (with their fields, or by name for a batch), the files staged for it, what
   it took from earlier steps, and the values it proposed, whole while the step

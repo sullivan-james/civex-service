@@ -21,18 +21,16 @@ from civex.workflows.host import (
 
 _WF = """
 name: tag
-runs_on: server
+setup: {hub: {image: img:1}}
 batch: true
-needs: {secrets: [T], capabilities: [read]}
+needs: {capabilities: [read]}
+permissions: {secrets: [T]}
 triggers:
   record_created: {schema: doc}
   schedule: {cron: "0 2 * * *", schema: doc, limit: 10}
 steps:
   - id: s
-    run:
-      command: ls
-      image: img:1
-      setup: [pip install x]
+    run: ls
 """
 
 
@@ -42,9 +40,8 @@ def test_definitions_have_summary_and_a_stable_hash() -> None:
     )
     assert set(problems) == {"bad"}
     tag = next(d for d in defs if d.name == "tag")
-    assert tag.runs_on == "server" and tag.schedule == "0 2 * * *" and tag.batch
-    assert tag.needs["secrets"] == ["T"] and tag.steps[0]["image"] == "img:1"
-    assert tag.steps[0]["setup"] == ["pip install x"]
+    assert tag.places == ["hub", "computers"] and tag.schedule == "0 2 * * *"
+    assert tag.batch and tag.permissions["secrets"] == ["T"]
     again, _ = list_definitions({"tag": _WF})
     assert again[0].sha256 == tag.sha256
     changed, _ = list_definitions({"tag": _WF + "# x\n"})
@@ -82,9 +79,9 @@ def test_match_triggers_reads_the_feed_range_in_bulk(project) -> None:
     assert match_triggers(proj, defs, after=scan.through).matches == []
     dev, _ = list_definitions(
         {
-            "d": _WF.replace("runs_on: server", "runs_on: device")
+            "d": _WF.replace("setup: {hub: {image: img:1}}\n", "")
             .replace('  schedule: {cron: "0 2 * * *", schema: doc, limit: 10}\n', "")
-            .replace("needs: {secrets: [T], capabilities: [read]}\n", "")
+            .replace("permissions: {secrets: [T]}\n", "")
         }
     )
     assert match_triggers(proj, dev, after=0).matches == []
@@ -134,7 +131,7 @@ def test_scheduled_runs_select_records_or_none(project) -> None:
     jobs = ctx.job_svc.enqueue_scheduled(wf)
     assert len(jobs) == 1 and jobs[0].batch_size == 3 and jobs[0].trigger == "schedule"
     bare = parse_workflow(
-        "name: n\nruns_on: server\ntriggers:\n  schedule: {cron: '* * * * *'}\n"
+        "name: n\nsetup: {hub: {image: img:1}}\ntriggers:\n  schedule: {cron: '* * * * *'}\n"
         "steps:\n  - id: s\n    plugin: civex.files@1\n    config: {source: run}\n"
     )
     (job,) = ctx.job_svc.enqueue_scheduled(bare)
@@ -149,7 +146,7 @@ def test_a_recordless_run_executes(project) -> None:
     from civex.workflows.definition import parse_workflow
 
     wf = parse_workflow(
-        "name: n\nruns_on: server\ntriggers:\n  schedule: {cron: '* * * * *'}\n"
+        "name: n\nsetup: {hub: {image: img:1}}\ntriggers:\n  schedule: {cron: '* * * * *'}\n"
         "steps:\n  - id: s\n    plugin: civex.files@1\n    config: {source: folder, folder: '.'}\n"
     )
     ctx.job_svc.enqueue_scheduled(wf)
@@ -174,8 +171,8 @@ def test_an_edit_to_a_named_field_matches_record_updated(
     )
     defs, _ = list_definitions(
         {
-            "t": "name: t\nruns_on: server\ntriggers:\n  record_updated: {schema: note, fields: [title]}\n"
-            "steps:\n  - id: s\n    run: {command: ls, image: img:1}\n"
+            "t": "name: t\nsetup: {hub: {image: img:1}}\ntriggers:\n  record_updated: {schema: note, fields: [title]}\n"
+            "steps:\n  - id: s\n    run: ls\n"
         }
     )
     rec = ctx.record_svc.add("n", "note", {"title": "a", "body": "x"})
@@ -208,8 +205,8 @@ def test_undoing_a_run_does_not_start_its_workflow_again(
         permissions=Permissions.of(p.READ, p.WRITE_RECORDS),
     )
     wf = (
-        "name: {}\nruns_on: server\ntriggers:\n  record_updated: {{schema: note, "
-        "fields: [title]}}\nsteps:\n  - id: s\n    run: {{command: ls, image: img:1}}\n"
+        "name: {}\nsetup: {{hub: {{image: img:1}}}}\ntriggers:\n  record_updated: {{schema: note, "
+        "fields: [title]}}\nsteps:\n  - id: s\n    run: ls\n"
     )
     defs, _ = list_definitions({"t": wf.format("t"), "other": wf.format("other")})
     rec = ctx.record_svc.add("n", "note", {"title": "a"})

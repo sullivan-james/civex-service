@@ -178,6 +178,8 @@ class StepDef(BaseModel):
             return data
         if "uses" in data:
             raise ValueError(f"step '{data.get('id')}': {removed_key_message('uses')}")
+        if "run" in data and data["run"] is None:
+            data = {k: v for k, v in data.items() if k != "run"}
         if "run" in data and not isinstance(data["run"], str):
             raise ValueError(f"step '{data.get('id')}': `run` is one command line")
         if "run" not in data:

@@ -82,7 +82,7 @@ def test_resources_stay_in_needs() -> None:
     wf = _wf("""
 name: fit
 needs:
-  resources: {cpu: 1, memory: 512MB}
+  resources: {cpu: 1, memory: 512m}
 steps:
   - id: fit
     plugin: civex.set_fields@1

@@ -6,11 +6,11 @@ while it fits, and the page can narrow a step to one record."""
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
+from workflows.may import on_this_machine, python_line
 from civex.config import FileConfigStore, load_config_at
 from civex.context import build_context, build_local_context
 from civex.domain import features, permissions as p
@@ -45,19 +45,18 @@ def _wf() -> WorkflowDef:
     return WorkflowDef.model_validate(
         {
             "name": "shelve",
-            "runs_on": "server",
+            "setup": {"hub": {"image": "img:1"}},
             "triggers": {"record_created": {"schema": "book"}},
             "batch": True,
             "steps": [
                 {
                     "id": "mark",
-                    "run": {
-                        "command": f"{sys.executable} - <<'PY'\n{_CODE}PY\n",
-                        "outputs": ["shelves"],
-                    },
+                    "run": python_line(_CODE),
                 },
             ],
-            "may_change": [{"kind": "book", "fields": ["shelf"], "can": ["update"]}],
+            "permissions": {
+                "data": [{"kind": "book", "fields": ["shelf"], "can": ["update"]}]
+            },
         }
     )
 
@@ -90,7 +89,7 @@ def library(tmp_path: Path):
         actor="bot",
         permissions=Permissions.of(p.READ, p.WRITE_RECORDS),
         features=frozenset({features.WORKFLOW_RUNS}),
-        step_runner=LocalStepRunner(root / "_civex"),
+        step_runner=on_this_machine(LocalStepRunner(root / "_civex")),
     )
     yield books, project
     owner.close()
