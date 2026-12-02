@@ -234,3 +234,22 @@ def test_the_patch_route_answers_as_create_does(ctx, trials, client):
         f"/api/records/{b.id}", json={"data": {"code": "A"}, "merge": True}
     )
     assert clash.status_code == 422 and "must be unique" in clash.json()["detail"]
+
+
+def test_a_record_brought_in_with_its_id_keeps_an_empty_required_field(ctx, trials):
+    """A record from a bundle or a copied project (`record_id` given) is the
+    state it held there: an empty required field doesn't keep it out, but a
+    unique clash still does."""
+    import uuid
+
+    _add(ctx, code="A")
+    kept = ctx.record_svc.add(
+        "study", "trial", {"code": "K", "site": None}, record_id=uuid.uuid4()
+    )
+    _make_site_required(ctx)
+    came = ctx.record_svc.add(
+        "study", "trial", {"code": "B", "site": None}, record_id=uuid.uuid4()
+    )
+    assert came.data["site"] is None and kept.data["code"] == "K"
+    with pytest.raises(DuplicateRecordError):
+        ctx.record_svc.add("study", "trial", {"code": "A"}, record_id=uuid.uuid4())

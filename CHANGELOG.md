@@ -14,9 +14,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   refused with the same message as a new record ("Missing required fields:
   code"). Only a change that empties a required field is refused, so a record
   made before its field became required can still be edited. Adding a record
-  now also refuses a required field sent empty, not only one left out. Undo
-  may put back an empty required field, as the record held it, but still
-  refuses a unique clash; a change arriving from another device at a server
+  now also refuses a required field sent empty, not only one left out. Undo,
+  and a record brought in from a bundle or a copied project, may keep an
+  empty required field, as the record held it, but still refuse a unique
+  clash; a change arriving from another device at a server
   is flagged or refused as before.
 
 ## v2.4.1 — large releases list their files again (2026-12-01)

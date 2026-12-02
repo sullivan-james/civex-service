@@ -2692,7 +2692,11 @@ class RecordService:
                 raise NotFoundError(f"Parent record '{parent_record_id}' not found")
             self._check_parent(parent_record, dataset, schema)
             resolved_parent_id = parent_record.id
-        self._require_filled(data, None, shape)
+        if record_id is None:
+            # A record brought in (`record_id`) is what it was where it was
+            # held, as an undo puts back: a required field it left empty there
+            # isn't a reason to lose it (unique keys still refuse).
+            self._require_filled(data, None, shape)
 
         self._validate_data(data, shape)
         self._check_file_rights(dataset.id, {}, data)
