@@ -72,6 +72,16 @@ function Progress({ run, now }: { run: RunRow; now: number }) {
 
 /** The status, with "completed with N warnings" as its own badge. */
 export function RunBadge({ run }: { run: RunRow }) {
+  const refused = run.not_allowed_count ?? 0
+  if (run.status === 'completed' && refused > 0)
+    return (
+      <Badge variant="attention">
+        {run.counts?.changed != null
+          ? `Saved ${run.counts.changed.toLocaleString()} · `
+          : ''}
+        {refused.toLocaleString()} not allowed
+      </Badge>
+    )
   if (run.status === 'completed' && (run.warning_count ?? 0) > 0)
     return <JobStatusBadge status="completed" warnings={run.warning_count} />
   return (

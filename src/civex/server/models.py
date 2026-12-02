@@ -2726,6 +2726,11 @@ class WorkflowJobResponse(BaseModel):
         ),
     )
 
+    not_allowed_count: int = Field(
+        default=0,
+        description="Changes the workflow's `may_change` did not let it save.",
+    )
+
     @classmethod
     def from_dto(cls, dto: WorkflowJobDTO) -> WorkflowJobResponse:
         return cls(
@@ -2748,6 +2753,7 @@ class WorkflowJobResponse(BaseModel):
             outcome=dto.outcome,
             warning_count=dto.warning_count,
             warnings=[RunNoteResponse(**w) for w in dto.warnings],
+            not_allowed_count=int((dto.saving or {}).get("not_allowed_count") or 0),
         )
 
 
