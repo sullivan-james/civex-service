@@ -67,6 +67,7 @@ describe('a trial’s steps', () => {
           plugin: 'civex.step',
           status: 'success',
           inputs: {
+            prefix: 'B-',
             'civex:given': {
               count: 1,
               records: [{ id: 'b1', name: 'Book 01', fields: { title: 'A' } }],
@@ -121,6 +122,8 @@ describe('a trial’s steps', () => {
     expect(within(mark).getByText('Book 01')).toBeInTheDocument()
     expect(within(mark).getByText('shelf: B-01')).toBeInTheDocument()
     expect(within(mark).queryByText('sandbox reused')).toBeNull()
+    // A value it took is said once, under Got.
+    expect(within(mark).getAllByText(/B-$/)).toHaveLength(1)
     vi.unstubAllGlobals()
   })
 })

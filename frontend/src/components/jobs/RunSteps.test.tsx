@@ -163,4 +163,29 @@ describe('RunSteps', () => {
       'Passed shelves: 2 · Updates shelf on 2 books to Covers',
     )
   })
+
+  it('shows a local run’s environment under Setting up', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json([])),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <RunSteps
+            steps={[
+              step('mark', {
+                plugin: 'civex.step',
+                environment: { where: 'this machine', python: '3.12' },
+              }),
+            ]}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const setup = screen.getByRole('region', { name: 'Setting up' })
+    await userEvent.click(within(setup).getByText('Environment'))
+    expect(within(setup).getByText('this machine')).toBeInTheDocument()
+    expect(within(setup).getByText('3.12')).toBeInTheDocument()
+  })
 })

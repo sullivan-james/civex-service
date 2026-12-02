@@ -558,43 +558,8 @@ def test_a_step_is_not_shown_to_a_caller_limited_to_some_collections(
     from civex.domain.permissions import Permissions
 
     ids = _world(client)
-    client.post("/api/collections", json={"name": "closed", "description": None})
     cols = {c["name"]: c["id"] for c in client.get("/api/collections").json()}
-    row = {"op": "update", "values": {"title": {"old": "a", "new": "b"}}}
-    host = KeepingHost(
-        [_job(ids[0])],
-        {
-            "job_id": "j",
-            "record_id": None,
-            "plugin": "run",
-            "status": "completed",
-            "inputs": {
-                "civex:given": {
-                    "count": 2,
-                    "records": [
-                        {"id": "a", "collection": cols["study"], "fields": {}},
-                        {"id": "b", "collection": cols["closed"], "fields": {}},
-                    ],
-                }
-            },
-            "outputs": {
-                "updates": {
-                    "records": 2,
-                    "kinds": [
-                        {
-                            "kind": "doc",
-                            "updated": 2,
-                            "rows": [
-                                {**row, "record": "a", "collection": cols["study"]},
-                                {**row, "record": "b", "collection": cols["closed"]},
-                            ],
-                        }
-                    ],
-                }
-            },
-            "clipped": None,
-        },
-    )
+    host = KeepingHost([_job(ids[0])], {})
     app = create_app(features=HOSTED)
     app.state.project_resolver = lambda request: dataclasses.replace(
         Project.local(load_config_at(project_dir)),

@@ -188,7 +188,24 @@ def test_records_from_collections_the_caller_cannot_read_are_left_out() -> None:
             {"id": "b", "collection": "closed", "fields": {"title": "B"}},
         ],
     }
-    step = {"step_id": "s", "inputs": {GIVEN_KEY: given}}
+    row = {"op": "update", "values": {"title": {"old": "A", "new": "B"}}}
+    updates = {
+        "records": 2,
+        "kinds": [
+            {
+                "kind": "book",
+                "updated": 2,
+                "rows": [
+                    {**row, "record": "a", "collection": "open"},
+                    {**row, "record": "b", "collection": "closed"},
+                ],
+            }
+        ],
+    }
+    step = {"step_id": "s", "inputs": {GIVEN_KEY: given}, "outputs": {"updates": updates}}
     kept = readable_given(step, lambda c: c == "open")
     shown = kept["inputs"][GIVEN_KEY]
     assert [r["id"] for r in shown["records"]] == ["a"] and shown["count"] == 2
+    (kind,) = kept["outputs"]["updates"]["kinds"]
+    assert [r["record"] for r in kind["rows"]] == ["a"] and kind["updated"] == 2
+    assert readable_given(step, lambda c: True) is step
