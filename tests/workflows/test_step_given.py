@@ -56,8 +56,8 @@ def _wf() -> WorkflowDef:
                         "outputs": ["shelves"],
                     },
                 },
-                {"id": "apply", "plugin": "civex.apply@1"},
             ],
+            "may_change": [{"kind": "book", "fields": ["shelf"], "can": ["update"]}],
         }
     )
 
@@ -111,11 +111,13 @@ def test_a_batch_run_keeps_what_each_step_got_and_gave(library) -> None:
     assert given["count"] == BOOKS
     assert given["records"][0]["fields"]["author"] == "Author 0"
     assert given["files"] == [] and given["staged"] == 0
-    saved = steps["apply"]["inputs"][GIVEN_KEY]
-    assert saved["count"] == BOOKS
-    assert saved["changes"] == [
-        {"step": "mark", "set": BOOKS, "created": 0, "deleted": 0, "fields": ["shelf"]}
-    ]
+    assert set(steps) == {"mark"}  # saving is the run's last phase, not a step
+    ctx = build_context(project)
+    try:
+        shelves = [ctx.record_svc.get(str(b.id)).data.get("shelf") for b in books]
+    finally:
+        ctx.close()
+    assert all(str(s).startswith("B-") for s in shelves)
 
     # Kept for the page: every book and every proposed value, nothing cut.
     kept = {s["step_id"]: s for s in step_flow(run.step_executions)}
@@ -141,7 +143,6 @@ def test_a_batch_run_keeps_what_each_step_got_and_gave(library) -> None:
         ctx.close()
     got = {g.name: g.count for g in cards["mark"]["got"]}
     assert got["records"] == BOOKS
-    assert {g.name: g.count for g in cards["apply"]["got"]}["records"] == BOOKS
 
 
 def test_a_step_over_its_budget_is_cut_and_says_so() -> None:
@@ -202,7 +203,11 @@ def test_records_from_collections_the_caller_cannot_read_are_left_out() -> None:
             }
         ],
     }
-    step = {"step_id": "s", "inputs": {GIVEN_KEY: given}, "outputs": {"updates": updates}}
+    step = {
+        "step_id": "s",
+        "inputs": {GIVEN_KEY: given},
+        "outputs": {"updates": updates},
+    }
     kept = readable_given(step, lambda c: c == "open")
     shown = kept["inputs"][GIVEN_KEY]
     assert [r["id"] for r in shown["records"]] == ["a"] and shown["count"] == 2

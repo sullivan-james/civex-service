@@ -704,8 +704,9 @@ class WorkflowDef(BaseModel):
         None  # schema the anchor record must have; enforced on manual runs
     )
     inputs: dict[str, WorkflowInput] | None = None
-    # What its runs may change (`workflows.may_change`): nothing when empty.
-    may_change: list[ChangeRule] = []
+    # What its runs may change (`workflows.may_change`): nothing when empty;
+    # None (left out): built-in steps save what their settings name, code nothing.
+    may_change: list[ChangeRule] | None = None
     # Hold what a run would save until someone approves it (`may_change.REVIEW_DAYS`).
     review: bool = False
     steps: list[StepDef]

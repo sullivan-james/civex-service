@@ -12,8 +12,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 - A workflow saves only what it declares under `may_change` (collections or
   kinds, their fields, and `add`, `update`, `delete`, `add_files`,
-  `remove_files`). A workflow without it now changes nothing: add the list
-  (the editor's *Use what the test changed* fills it from a test). The Save
+  `remove_files`). Without it, built-in steps still save what they are set
+  to, but code steps' changes are not saved: add the list (the editor's *Use
+  what the test changed* fills it from a test). The Save
   to record step (`civex.apply@1`) is gone; a run saves when it ends, and a
   workflow that still lists the step keeps working.
 - `POST /records/delete-preview` no longer returns `confirm`. Every record

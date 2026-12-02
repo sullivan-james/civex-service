@@ -46,6 +46,7 @@ from civex.server.models import run_stories
 from civex.workflows.step_counts import COUNTS_KEY
 from civex.workflows.logs import in_step_order, is_step_mark, step_lines
 from civex.workflows.step_flow import narrow_to_record, readable_given, step_flow
+from civex.workflows.trial import clip_value
 
 # The records a run's step cards are read from (what each got, saved and gave).
 MAX_STORY_RECORDS = 500

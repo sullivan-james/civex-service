@@ -11,7 +11,9 @@ kinds of record, which of their fields (or all), and what it may do there:
         can: [add]
 
 `fields` limits what an update or a file change may touch; a record it may
-`add` is added whole. Left out (or empty), it may change nothing. `ChangeGate` holds a run to it: the
+`add` is added whole. Empty, it may change nothing. Left out, its built-in
+steps save what their own settings name (so a workflow made only of built-ins
+works without one) and code steps' proposals save nothing. `ChangeGate` holds a run to it: the
 run's `WorkflowContext` asks it before every write, whichever step makes it
 (a code step's proposal saved when the run ends, or a built-in). A change it
 refuses is not saved and is noted (`refused`) with a plain reason; the rest of
@@ -86,9 +88,14 @@ def _where(kind: str | None, collection: str | None) -> str:
 class ChangeGate:
     """Holds a run to its workflow's `may_change` (see the module doc)."""
 
-    def __init__(self, rules: list[ChangeRule], observe: bool = False) -> None:
-        self.rules = list(rules)
+    def __init__(self, rules: list[ChangeRule] | None, observe: bool = False) -> None:
+        # None: the workflow declares nothing, so its built-in steps' own
+        # changes pass and code steps' proposals are held to no rule at all.
+        self.declared = rules is not None
+        self.rules = list(rules or [])
         self.observe = observe
+        # True while a code step's proposal is being saved (`step_contract`).
+        self.by_proposal = False
         self.refused: list[dict[str, Any]] = []
         self.refused_count = 0
         # What was let through, in order, to save again later (review):
@@ -171,6 +178,8 @@ class ChangeGate:
         """Whether this one change may be saved; a refusal is noted. In a trial
         (`observe`) always yes, the refusal noted all the same."""
         self._want(collection, kind, op, field)
+        if not self.declared and not self.by_proposal:
+            return True  # a built-in step, in a workflow that declares nothing
         if self.allows(collection, kind, op, field):
             return True
         self._note(record, collection, kind, op, field, label, step)

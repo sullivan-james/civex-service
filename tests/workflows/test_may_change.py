@@ -79,10 +79,20 @@ def test_an_entry_names_a_collection_or_a_kind_and_something_it_may_do() -> None
 
 def test_a_new_workflow_may_change_nothing() -> None:
     wf = parse_workflow("name: w\nsteps: [{id: a, run: ls}]\n")
-    assert wf.may_change == [] and wf.review is False
-    assert not ChangeGate(wf.may_change).check(
-        None, "library", "book", "update", "status"
-    )
+    assert wf.may_change is None and wf.review is False
+    gate = ChangeGate(wf.may_change)
+    gate.by_proposal = True  # what a code step proposed
+    assert not gate.check(None, "library", "book", "update", "status")
+    declared = ChangeGate([])  # declared empty: not even a built-in step
+    assert not declared.check(None, "library", "book", "update", "status")
+
+
+def test_without_a_declaration_only_built_in_steps_save() -> None:
+    gate = ChangeGate(None)
+    assert gate.check(None, "library", "book", "update", "status")  # a built-in
+    gate.by_proposal = True
+    assert not gate.check(None, "library", "book", "update", "status")
+    assert gate.refused_count == 1
 
 
 def test_the_gate_holds_to_kind_collection_field_and_operation() -> None:
@@ -163,11 +173,27 @@ def test_a_run_saves_what_is_allowed_and_lists_the_rest(ctx, library) -> None:
     assert out.not_allowed_count == 1 and out.not_allowed[0].field == "shelf"
 
 
-def test_a_run_that_may_change_nothing_saves_nothing(ctx, library) -> None:
+def test_a_workflow_of_built_in_steps_alone_needs_no_declaration(ctx, library) -> None:
+    """A workflow made before `may_change` existed, of built-in steps only, keeps
+    working: what its steps are set to save is saved."""
     _write(
         ctx,
         SHELVE.replace(
             "may_change: [{kind: book, fields: [status], can: [update]}]\n", ""
+        ),
+    )
+    job = _run(ctx, "shelve", library)
+    assert job.status == "completed", job.error
+    assert _book(ctx, library) == {"title": "Dune", "status": "shelved", "shelf": "B2"}
+    assert not (job.saving or {}).get("not_allowed_count")
+
+
+def test_a_run_that_may_change_nothing_saves_nothing(ctx, library) -> None:
+    _write(
+        ctx,
+        SHELVE.replace(
+            "may_change: [{kind: book, fields: [status], can: [update]}]\n",
+            "may_change: []\n",
         ),
     )
     job = _run(ctx, "shelve", library)

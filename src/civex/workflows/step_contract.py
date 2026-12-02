@@ -1528,6 +1528,9 @@ def _apply_proposal(ctx: Any, proposal: Proposal) -> None:
     from civex.workflows.may_change import NotInMayChange
 
     ctx.saving_step = proposal.step or None
+    gate = getattr(ctx, "gate", None)
+    if gate is not None:
+        gate.by_proposal = True
     try:
         may_delete = getattr(ctx, "may_delete", lambda rid: True)
         going = {rid for rid in proposal.delete if may_delete(rid)}
@@ -1571,6 +1574,8 @@ def _apply_proposal(ctx: Any, proposal: Proposal) -> None:
                 pass
     finally:
         ctx.saving_step = None
+        if gate is not None:
+            gate.by_proposal = False
 
 
 def hold_changes(

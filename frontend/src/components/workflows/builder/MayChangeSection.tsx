@@ -51,7 +51,9 @@ export function MayChangeSection({
       >
         <h3 className="text-sm font-semibold">This workflow may change…</h3>
         {rules.length === 0 && (
-          <p className="text-sm text-fg-muted">Nothing yet.</p>
+          <p className="text-sm text-fg-muted">
+            Nothing yet. Built-in steps save what they are set to.
+          </p>
         )}
         {rules.map((rule, i) => (
           <RuleRow

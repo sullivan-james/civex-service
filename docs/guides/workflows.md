@@ -301,8 +301,9 @@ or a code step given child records, civex saves what came before so they see
 it. A workflow that still lists `civex.apply@1` keeps working; the step is
 ignored.
 
-A run saves only what the workflow declares under `may_change`. A new
-workflow declares nothing, so it may change nothing:
+A run saves only what the workflow declares under `may_change`. Without
+one, built-in steps (such as *Set fields*) save what they are set to and code
+steps save nothing; an empty list saves nothing at all:
 
 ```yaml
 may_change:
