@@ -1,6 +1,6 @@
 import { type WorkflowJob } from '../../api/workflows'
 import { Badge } from '../ui'
-import { Check, XCircle, RefreshCw, Clock } from '../ui/icons'
+import { AlertTriangle, Check, XCircle, RefreshCw, Clock } from '../ui/icons'
 import { runStatusLabel } from '../../utils/glossary'
 import { runProblems } from '../../utils/runNarrative'
 
@@ -8,15 +8,25 @@ export default function JobStatusBadge({
   status,
   problems = 0,
   warnings = 0,
+  notAllowed = 0,
 }: {
   status: WorkflowJob['status']
   /** Things a completed run still got wrong (see `runProblems`). */
   problems?: number
   /** Warnings the run's steps left (`civex warn`). */
   warnings?: number
+  /** Changes the workflow may not make, left out. */
+  notAllowed?: number
 }) {
   switch (status) {
     case 'completed':
+      if (notAllowed > 0)
+        return (
+          <Badge variant="attention" className="gap-1">
+            <AlertTriangle size={12} /> {notAllowed.toLocaleString()} not
+            allowed
+          </Badge>
+        )
       // Rows or files left unsaved, or nothing saved at all, leave warnings:
       // the run finished, but not as asked.
       if (problems > 0 || warnings > 0) {

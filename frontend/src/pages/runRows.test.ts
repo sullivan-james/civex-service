@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest'
+import type { RunRow } from '../api/workflows'
+import { autoPick, notStarted, runRows, SETUP, SUMMARY } from './runRows'
+
+const run = (over: Partial<RunRow> = {}): RunRow => ({
+  id: 'r1',
+  workflow: 'Tidy names',
+  status: 'running',
+  trigger: 'manual',
+  batch_size: 40,
+  created_at: '2026-12-02T10:00:00Z',
+  started_at: '2026-12-02T10:00:05Z',
+  finished_at: null,
+  duration_seconds: null,
+  error: null,
+  log: null,
+  url: null,
+  ...over,
+})
+
+const last = <T>(xs: T[]) => xs[xs.length - 1]
+
+const step = (
+  step_id: string,
+  status: string,
+  over: Record<string, unknown> = {},
+) => ({ step_id, status, duration_seconds: 0, ...over })
+
+describe('runRows', () => {
+  it('lists every step from the start, the one going counted on the records', () => {
+    const rows = runRows(
+      run({
+        stage: 'running',
+        total: 40,
+        steps: [
+          step('read', 'completed', {
+            plugin: 'civex.step',
+            duration_seconds: 4,
+            built: { setup: [], packages: [], packages_more: 0 },
+            prepared_seconds: 12,
+          }),
+          step('clean', 'running', {
+            name: 'Clean names',
+            plugin: 'civex.step',
+            started_at: '2026-12-02T10:01:00Z',
+            records: { success: 12 },
+          }),
+          step('check', 'pending', { plugin: 'civex.step' }),
+        ],
+      }),
+    )
+    expect(rows.map((r) => [r.label, r.state])).toEqual([
+      ['Summary', 'plain'],
+      ['Set up environment', 'done'],
+      ['Read', 'done'],
+      ['Clean names', 'running'],
+      ['Check', 'waiting'],
+      ['Save changes', 'waiting'],
+    ])
+    expect(rows[1].seconds).toBe(12)
+    expect(rows[3].detail).toBe('12 of 40 records')
+    expect(rows[3].since).toBe('2026-12-02T10:01:00Z')
+    expect(autoPick(rows, false)).toBe('step:clean')
+  })
+
+  it('before a runner: no rows going, Summary grey and picked', () => {
+    const r = run({
+      status: 'pending',
+      stage: 'waiting_for_runner',
+      steps: [step('clean', 'pending', { plugin: 'civex.step' })],
+    })
+    const rows = runRows(r)
+    expect(notStarted(r)).toBe(true)
+    expect(rows.map((x) => x.state)).toEqual([
+      'waiting',
+      'waiting',
+      'waiting',
+      'waiting',
+    ])
+    expect(autoPick(rows, false)).toBe(SUMMARY)
+  })
+
+  it('setting up is the row going', () => {
+    const rows = runRows(
+      run({
+        stage: 'preparing',
+        stage_since: '2026-12-02T10:00:10Z',
+        steps: [step('clean', 'pending', { plugin: 'civex.step' })],
+      }),
+    )
+    const setup = rows.find((x) => x.id === SETUP)!
+    expect(setup.label).toBe('Setting up environment')
+    expect(setup.state).toBe('running')
+    expect(setup.since).toBe('2026-12-02T10:00:10Z')
+    expect(autoPick(rows, false)).toBe(SETUP)
+  })
+
+  it('no environment row for built-in steps only', () => {
+    const rows = runRows(run({ steps: [step('fill', 'running')] }))
+    expect(rows.some((x) => x.id === SETUP)).toBe(false)
+  })
+
+  it('between two steps keeps the row it followed', () => {
+    const rows = runRows(
+      run({ steps: [step('a', 'completed'), step('b', 'pending')] }),
+    )
+    expect(autoPick(rows, false, 'step:a')).toBe('step:a')
+  })
+
+  it('saving once every step is done', () => {
+    const rows = runRows(
+      run({ steps: [step('a', 'completed'), step('b', 'completed')] }),
+    )
+    expect(last(rows).state).toBe('running')
+  })
+
+  it('ended: picks the failed row, else the Summary', () => {
+    const failed = runRows(
+      run({
+        status: 'failed',
+        steps: [
+          step('a', 'completed'),
+          step('b', 'failed'),
+          step('c', 'skipped'),
+        ],
+      }),
+    )
+    expect(last(failed).state).toBe('skipped')
+    expect(autoPick(failed, true)).toBe('step:b')
+    const done = runRows(
+      run({ status: 'completed', steps: [step('a', 'completed')] }),
+    )
+    expect(last(done).state).toBe('done')
+    expect(autoPick(done, true)).toBe(SUMMARY)
+  })
+
+  it('changes not allowed leave Save changes and the Summary amber', () => {
+    const rows = runRows(
+      run({
+        status: 'completed',
+        not_allowed_count: 479,
+        steps: [step('a', 'completed')],
+      }),
+    )
+    expect(rows[0].state).toBe('warning')
+    expect(last(rows).state).toBe('warning')
+  })
+
+  it('a run held for review ends on Waiting for review', () => {
+    const rows = runRows(
+      run({ status: 'review', steps: [step('a', 'completed')] }),
+    )
+    expect(last(rows).label).toBe('Waiting for review')
+    expect(last(rows).state).toBe('warning')
+  })
+
+  it('the saving step is the Save changes row, not a step', () => {
+    const rows = runRows(
+      run({
+        status: 'completed',
+        steps: [
+          step('a', 'completed'),
+          step('apply', 'completed', {
+            plugin: 'civex.apply@1',
+            duration_seconds: 2,
+          }),
+        ],
+      }),
+    )
+    expect(rows.map((r) => r.label)).toEqual(['Summary', 'A', 'Save changes'])
+    expect(last(rows).step?.step_id).toBe('apply')
+  })
+})
