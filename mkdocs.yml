@@ -121,7 +121,6 @@ nav:
           - Value from the file name: reference/plugins/value_from_filename.md
           - Save as records: reference/plugins/save_records.md
           - Set fields on this record: reference/plugins/set_fields.md
-          - Save to record: reference/plugins/apply.md
   - Command line:
       - Overview: reference/cli/index.md
       - Top-level commands: reference/cli/top-level.md
