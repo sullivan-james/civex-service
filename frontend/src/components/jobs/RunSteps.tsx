@@ -880,6 +880,8 @@ export default function RunSteps({
     const onServer =
       !hasEnv(st) && anyEnv && !!pluginId && pluginId !== PROGRAM_STEP
     const ready = hasEnv(st) ? readyText(st) : ''
+    // A step still going shows its log; what it got and gave once it ends.
+    const quiet = !!only && (st.status === 'running' || st.status === 'pending')
     const runGot =
       got.length > 0 ? (
         <ul className="flex flex-col gap-0.5">
@@ -936,7 +938,9 @@ export default function RunSteps({
             </button>
           </h4>
         )}
-        {only && line && <p className="text-xs text-fg-muted">{line}</p>}
+        {only && line && st.status !== 'running' && (
+          <p className="text-xs text-fg-muted">{line}</p>
+        )}
         {notices[st.step_id] && (
           <p
             role="note"
@@ -988,67 +992,71 @@ export default function RunSteps({
                 {ready}
               </p>
             )}
-            <div className="flex min-w-0 flex-col gap-1">
-              <Label>{perRecord ? 'Got on this record' : 'Got'}</Label>
-              {source ? (
-                <FlowGot
-                  source={source}
-                  stepId={st.step_id}
-                  stepIndex={at}
-                  fallback={runGot}
-                />
-              ) : (
-                runGot
-              )}
-              {gotExtra?.(st.step_id)}
-            </div>
-            <div className="flex min-w-0 flex-col gap-1">
-              <Label>{perRecord ? 'Gave on this record' : 'Gave'}</Label>
-              {st.saved && (
-                <p
-                  aria-label={apply ? 'Saved' : 'Proposed'}
-                  className="font-medium"
-                >
-                  {savedText(st.saved, apply)}
-                </p>
-              )}
-              {apply && fields.length > 0 && (
-                <p className="flex flex-wrap items-baseline gap-x-1 text-fg-muted">
-                  <span>{plural(fields.length, 'field')}:</span>
-                  <More
-                    items={fields}
-                    render={(f, k) => (
-                      <span key={f}>
-                        {f}
-                        {k < fields.length - 1 ? ',' : ''}
-                      </span>
-                    )}
-                  />
-                </p>
-              )}
-              {source ? (
-                <FlowGave
-                  source={source}
-                  stepId={st.step_id}
-                  fallback={runGave}
-                />
-              ) : (
-                runGave
-              )}
-              {records.length > 0 && (
-                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                  <More
-                    items={records}
-                    render={(r) => <RecordLink key={r.id} id={r.id} />}
-                  />
-                </p>
-              )}
-              {st.stories_partial && (
-                <p className="text-xs text-fg-muted">
-                  Counted from the first records.
-                </p>
-              )}
-            </div>
+            {!quiet && (
+              <>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <Label>{perRecord ? 'Got on this record' : 'Got'}</Label>
+                  {source ? (
+                    <FlowGot
+                      source={source}
+                      stepId={st.step_id}
+                      stepIndex={at}
+                      fallback={runGot}
+                    />
+                  ) : (
+                    runGot
+                  )}
+                  {gotExtra?.(st.step_id)}
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <Label>{perRecord ? 'Gave on this record' : 'Gave'}</Label>
+                  {st.saved && (
+                    <p
+                      aria-label={apply ? 'Saved' : 'Proposed'}
+                      className="font-medium"
+                    >
+                      {savedText(st.saved, apply)}
+                    </p>
+                  )}
+                  {apply && fields.length > 0 && (
+                    <p className="flex flex-wrap items-baseline gap-x-1 text-fg-muted">
+                      <span>{plural(fields.length, 'field')}:</span>
+                      <More
+                        items={fields}
+                        render={(f, k) => (
+                          <span key={f}>
+                            {f}
+                            {k < fields.length - 1 ? ',' : ''}
+                          </span>
+                        )}
+                      />
+                    </p>
+                  )}
+                  {source ? (
+                    <FlowGave
+                      source={source}
+                      stepId={st.step_id}
+                      fallback={runGave}
+                    />
+                  ) : (
+                    runGave
+                  )}
+                  {records.length > 0 && (
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                      <More
+                        items={records}
+                        render={(r) => <RecordLink key={r.id} id={r.id} />}
+                      />
+                    </p>
+                  )}
+                  {st.stories_partial && (
+                    <p className="text-xs text-fg-muted">
+                      Counted from the first records.
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
             {((st.error && !perRecord) || problems.length > 0) && (
               <div
                 aria-label="Problems"
