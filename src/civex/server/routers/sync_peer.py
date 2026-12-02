@@ -1223,30 +1223,23 @@ def _require_edit_workflows(call: Peer) -> None:
 def _hosted_library_items(
     call: Peer, items: list[LibraryItemDTO]
 ) -> list[LibraryItemDTO]:
-    """On such a host: refuse workflows and scripts without `EDIT_WORKFLOWS`,
-    and store a published workflow switched off, for a person there to turn on."""
-    from civex.domain.features import workflows_in_library
-    from civex.workflows.definition import set_enabled_text
+    """On such a host: refuse workflows and scripts without `EDIT_WORKFLOWS`."""
+    if any(i.kind in _CODE_KINDS for i in items):
+        _require_edit_workflows(call)
+    return items
 
-    if not any(i.kind in _CODE_KINDS for i in items):
-        return items
-    _require_edit_workflows(call)
+
+def _adopt_workflows(call: Peer, items: list[LibraryItemDTO]) -> None:
+    """On a host that keeps workflows in its library, what a device publishes
+    is a new version that waits for a person there to use it; a workflow new
+    to the host arrives installed and off."""
+    from civex.domain.features import workflows_in_library
+
     if not workflows_in_library(call.ctx.project.features):
-        return items
-    out = []
+        return
     for i in items:
-        if i.kind == WORKFLOW and isinstance(i.content, str):
-            try:
-                off = LibraryItemDTO.of(
-                    WORKFLOW, i.name, set_enabled_text(i.content, False)
-                )
-            except Exception:
-                out.append(i)  # the library says why it can't be read
-                continue
-            out.append(off)
-        else:
-            out.append(i)
-    return out
+        if i.kind == WORKFLOW:
+            call.ctx.library_svc.adopt(i.name, call.who.name if call.who else None)
 
 
 @router.post("/library", response_model=LibraryPublishResponse)
@@ -1271,6 +1264,7 @@ def publish(body: LibraryPublishRequest, call: Peer = Depends(peer)):
     result = _library_call(
         lambda: call.ctx.library_svc.accept(call.who, items, by_person=hosted)
     )
+    _adopt_workflows(call, items)
     return LibraryPublishResponse(**result.to_dict())
 
 

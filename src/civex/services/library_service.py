@@ -164,6 +164,7 @@ class LibraryService:
         items: list[LibraryItemDTO],
         latest: bool = False,
         by_person: bool = False,
+        base_pins: dict[str, int] | None = None,
     ) -> PublishResult:
         """Take a publish: every item, or none of them. `who` is the device
         that sent it, or None for this computer (the authority's own person,
@@ -171,7 +172,10 @@ class LibraryService:
         equal to an older version is still the newest save, and the oldest
         versions of what is saved are dropped so editing never fills the
         library (`KEEP_EDITED`). `by_person`: a host has already checked the
-        person the device acts for, so the device's own allowance is not asked."""
+        person the device acts for, so the device's own allowance is not asked.
+        `base_pins`: a save in a host's editor, made from the version that
+        runs: its workflow keeps those files, with the ones saved here (else
+        a workflow keeps the newest file of each path in its folder)."""
         if who is not None:
             self._may_publish(who, items, by_person)
         if not items:
@@ -193,7 +197,9 @@ class LibraryService:
                     i.kind,
                     i.name,
                     KEEP_EDITED - 1,
-                    self._repo.pinned_scripts(i.name) if i.kind == SCRIPT else set(),
+                    self._repo.pinned_scripts(i.name)
+                    if i.kind == SCRIPT
+                    else self._running_versions(i.name),
                 )
         if self._repo.count() + len(read) > MAX_VERSIONS:
             raise ValidationError(f"The library is full ({MAX_VERSIONS} versions)")
@@ -210,6 +216,13 @@ class LibraryService:
         for wf in workflows:
             wf.published_by = by
             wf.pins = {}
+            if base_pins is not None:
+                wf.pins = dict(base_pins)
+                for path, saved_v in script_versions.items():
+                    if path.startswith(workflow_folder(wf.name)):
+                        wf.pins[f"script:{path}"] = saved_v
+                stored.append(self._repo.add(wf, latest)[0])
+                continue
             # The versions of its own folder's files (its workspace) it was
             # published with, so what runs is what was saved together with it
             # (`script:<path>`).
@@ -233,14 +246,171 @@ class LibraryService:
         by_person: bool = False,
     ) -> None:
         """Take one version, or every version, out of the library.
-        `by_person` as for `accept`."""
+        `by_person` as for `accept`. The version of a workflow that runs (or a
+        file it was saved with) stays: use another version first."""
         if who is not None and not by_person and not self._device_may_publish(who):
             raise NotAllowedError(
                 "This device may not change the library: the server's admin can "
                 "allow it (civex sync device allow-publish)"
             )
         self.item(kind, name, version)
+        if version is not None and kind == WORKFLOW:
+            if version in self._running_versions(name):
+                raise ValidationError(
+                    f"Version {version} of '{name}' is the one that runs. Use "
+                    "another version first."
+                )
+        if version is not None and kind == SCRIPT:
+            for wf, r in self._repo.all_running().items():
+                got = self._repo.get(WORKFLOW, wf, r["version"])
+                if got and (got.pins or {}).get(f"script:{name}") == version:
+                    raise ValidationError(
+                        f"Version {version} of '{name}' is used by the version "
+                        f"of '{wf}' that runs. Use another version first."
+                    )
         self._repo.remove(kind, name, version)
+        if version is None and kind == WORKFLOW:
+            self._repo.forget_running(name)
+
+    # ==================================================================
+    # Which version runs (a host that keeps workflows in its library)
+    # ==================================================================
+
+    def author(self) -> str | None:
+        """Who is saving here: the person signed in, as the library names them."""
+        return self._author()
+
+    def _running_versions(self, name: str) -> set[int]:
+        r = self._repo.running(name)
+        return {r["version"]} if r else set()
+
+    def running(self, name: str) -> dict[str, Any] | None:
+        """`{version, enabled, changed_by, changed_at}` of `name`, or None."""
+        return self._repo.running(name)
+
+    def running_item(self, name: str) -> LibraryItemDTO | None:
+        """The version of workflow `name` that runs, with its text (the newest
+        when none was chosen: a library a host never ran)."""
+        r = self._repo.running(name)
+        if r is not None:
+            found = self._repo.get(WORKFLOW, name, r["version"])
+            if found is not None:
+                return found
+        return self._repo.get(WORKFLOW, name)
+
+    def running_text(self, name: str) -> tuple[str, int] | None:
+        """`(text, version)` of the version of `name` that runs, its
+        `enabled:` line saying whether it is on here."""
+        found = self.running_item(name)
+        if found is None:
+            return None
+        r = self._repo.running(name)
+        text = found.content or ""
+        if r is not None:
+            from civex.workflows.definition import set_enabled_text
+
+            try:
+                text = set_enabled_text(text, r["enabled"])
+            except Exception:  # noqa: BLE001 - the text says why when read
+                pass
+        return text, found.version
+
+    def running_pins(self, name: str) -> dict[str, int]:
+        found = self.running_item(name)
+        return dict(found.pins or {}) if found else {}
+
+    def use_version(
+        self,
+        name: str,
+        version: int,
+        by: str | None,
+        enabled: bool | None = None,
+    ) -> None:
+        """Make `version` of workflow `name` the one that runs (and, given
+        `enabled`, switch it on or off), each change kept in its History."""
+        self.item(WORKFLOW, name, version)
+        r = self._repo.running(name)
+        was = r["version"] if r else None
+        on = r["enabled"] if r else False
+        if enabled is not None:
+            new_on = enabled
+        else:
+            new_on = on
+        if was == version and new_on == on and r is not None:
+            return
+        self._repo.set_running(name, version, new_on, by)
+        if was != version:
+            self._repo.add_change(name, "version", was, version, by)
+        if r is not None and new_on != on:
+            self._repo.add_change(name, "on" if new_on else "off", None, None, by)
+
+    def set_on(self, name: str, enabled: bool, by: str | None) -> None:
+        """Switch the version that runs on or off."""
+        found = self.running_item(name)
+        if found is None:
+            raise NotFoundError(f"Workflow '{name}' not found")
+        r = self._repo.running(name)
+        if r is None:
+            self._repo.set_running(name, found.version, enabled, by)
+            self._repo.add_change(name, "on" if enabled else "off", None, None, by)
+            return
+        if r["enabled"] == enabled:
+            return
+        self._repo.set_running(name, r["version"], enabled, by)
+        self._repo.add_change(name, "on" if enabled else "off", None, None, by)
+
+    def adopt(self, name: str, by: str | None) -> None:
+        """A workflow new to this host (a device published it): it is
+        installed, off, on the version just stored. One it has already is
+        left as it runs: the new version waits for a person to use it."""
+        if self._repo.running(name) is not None:
+            return
+        found = self._repo.get(WORKFLOW, name)
+        if found is None:
+            return
+        self._repo.set_running(name, found.version, False, by)
+        self._repo.add_change(name, "version", None, found.version, by)
+
+    def history(self, name: str) -> dict[str, Any]:
+        """A workflow's History: `versions` (`{version, by, at}`, newest
+        first), `changes` (what runs, changed), `running` and `newest`."""
+        newest = self.item(WORKFLOW, name)
+        r = self._repo.running(name)
+        return {
+            "versions": [
+                {
+                    "version": h["version"],
+                    "by": h.get("published_by"),
+                    "at": h.get("published_at"),
+                }
+                for h in newest.history
+            ],
+            "changes": self._repo.changes(name),
+            "running": r["version"] if r else newest.version,
+            "enabled": r["enabled"] if r else None,
+            "newest": newest.version,
+        }
+
+    def version_files(
+        self, name: str, version: int
+    ) -> tuple[str, list[LibraryItemDTO]]:
+        """`(text, files)` of one version of workflow `name`: its text as
+        saved and the files of its folder it was saved with."""
+        wf = self.item(WORKFLOW, name, version)
+        prefix = workflow_folder(name)
+        files = []
+        for key, v in sorted((wf.pins or {}).items()):
+            path = key.removeprefix("script:")
+            if key.startswith("script:") and path.startswith(prefix):
+                got = self._repo.get(SCRIPT, path, v)
+                if got is not None:
+                    files.append(got)
+        return wf.content or "", files
+
+    def changes(self, name: str) -> list[dict[str, Any]]:
+        """What runs, changed: `{kind, from_version, to_version, by, at}`,
+        newest first."""
+        return self._repo.changes(name)
 
     def _may_publish(
         self, who: Principal, items: list[LibraryItemDTO], by_person: bool = False
@@ -371,12 +541,12 @@ class LibraryService:
 
     def workflow_binaries(self, workflow: str) -> dict[str, dict[str, Any]]:
         """`{path under _civex: {size, sha256, version}}` of the workflow's files that
-        are not text, the newest of each: what a host's runner fetches by hash."""
-        prefix = workflow_folder(workflow)
+        are not text, as the version that runs was saved with them: what a
+        host's runner fetches by hash."""
         return {
             i.name: {"size": i.size, "sha256": i.sha256, "version": i.version}
-            for i in self._repo.latest()
-            if i.kind == SCRIPT and i.binary and i.name.startswith(prefix)
+            for i in self._pinned_files(workflow)
+            if i.binary
         }
 
     def open_file(self, path: str) -> tuple[LibraryItemDTO, Any]:
@@ -518,11 +688,10 @@ class LibraryService:
         """`(text, version)` of the script published to this project's own
         library at `path`, or None: what a host with no project folder runs a
         workspace file from. With `workflow`, the version that workflow's
-        newest version was saved with (its pin), else the newest script."""
+        version that runs was saved with (its pin), else the newest script."""
         pinned = None
         if workflow:
-            wf = self._repo.get(WORKFLOW, workflow)
-            pinned = (wf.pins or {}).get(f"script:{path}") if wf else None
+            pinned = self.running_pins(workflow).get(f"script:{path}")
         found = (self._repo.get(SCRIPT, path, pinned) if pinned else None) or (
             self._repo.get(SCRIPT, path)
         )
@@ -548,17 +717,43 @@ class LibraryService:
             if i.kind == SCRIPT and i.name.startswith(prefix)
         )
 
-    def workflow_files(self, workflow: str) -> dict[str, str]:
-        """`{path under _civex: text}` of the workflow's own files, the newest
-        save of each (what its editor shows): what a host with no project folder
-        checks out for its steps. (A save of one file does not make a new
-        version of the workflow, so a pin could only hold an older file.)"""
-        found: dict[str, str] = {}
-        for path in self.workflow_file_names(workflow):
-            got = self._repo.get(SCRIPT, path)
+    def _pinned_files(self, workflow: str) -> list[LibraryItemDTO]:
+        """The files of its own folder the version of `workflow` that runs was
+        saved with, each at its pinned version."""
+        prefix = workflow_folder(workflow)
+        if self.running_item(workflow) is None:
+            # No workflow saved yet (a script written first): its folder as it is.
+            return sorted(
+                (
+                    i
+                    for i in self._repo.latest()
+                    if i.kind == SCRIPT and i.name.startswith(prefix)
+                ),
+                key=lambda i: i.name,
+            )
+        out = []
+        for key, version in sorted(self.running_pins(workflow).items()):
+            path = key.removeprefix("script:")
+            if not key.startswith("script:") or not path.startswith(prefix):
+                continue
+            got = self._repo.get(SCRIPT, path, version)
             if got is not None:
-                found[path] = got.content or ""
-        return found
+                out.append(got)
+        return out
+
+    def running_file_names(self, workflow: str) -> list[str]:
+        """The text files of the version of `workflow` that runs."""
+        return [i.name for i in self._pinned_files(workflow) if not i.binary]
+
+    def workflow_files(self, workflow: str) -> dict[str, str]:
+        """`{path under _civex: text}` of the workflow's own files as the
+        version that runs was saved with them (what its editor shows): what a
+        host with no project folder checks out for its steps."""
+        return {
+            i.name: i.content or ""
+            for i in self._pinned_files(workflow)
+            if not i.binary
+        }
 
     def unpublish(
         self, kind: str, name: str, version: int | None = None, force: bool = False

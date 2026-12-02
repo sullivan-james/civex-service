@@ -33,6 +33,7 @@ from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
 from civex.domain.features import HOSTED_RUNS, LOCAL_WORKFLOWS
+from civex.domain.library import WORKFLOW
 from civex.server.deps import (
     current_project,
     edits_workflows,
@@ -53,8 +54,14 @@ from civex.server.models import (
     TrialLiveResponse,
     RunManyResponse,
     SkippedJob,
+    WorkflowChangeRow,
     WorkflowDetailResponse,
+    WorkflowHistoryResponse,
     WorkflowInputResponse,
+    WorkflowUseRequest,
+    WorkflowVersionFile,
+    WorkflowVersionResponse,
+    WorkflowVersionRow,
     WorkflowJobResponse,
     WorkflowBinaryFile,
     WorkflowFileSaved,
@@ -78,6 +85,7 @@ from civex.server.models import (
     WorkflowTriggerResponse,
 )
 from civex.workflows.hosted_runs import (
+    CountsRunsByVersion,
     HostedRuns,
     HostTrial,
     HostTrialRecord,
@@ -167,9 +175,11 @@ def _detail(
     wf: WorkflowDef,
     content: str,
     version: int | None = None,
+    newest: int | None = None,
 ):
     return WorkflowDetailResponse(
         version=version,
+        newest_version=newest if newest is not None and newest != version else None,
         name=wf.name,
         description=wf.description,
         steps=len(wf.steps),
@@ -571,7 +581,118 @@ def get_workflow(stem: str, ctx: AppContext = Depends(get_ctx)):
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
-    return _detail(path.stem, path.name, wf, content, ctx.workflow_svc.version_of(stem))
+    return _detail(
+        path.stem,
+        path.name,
+        wf,
+        content,
+        ctx.workflow_svc.version_of(stem),
+        _newest(ctx, stem),
+    )
+
+
+def _newest(ctx: AppContext, stem: str) -> int | None:
+    """On a host that keeps workflows in its library: the newest version."""
+    if not features.workflows_in_library(ctx.project.features):
+        return None
+    try:
+        return ctx.library_svc.item(WORKFLOW, stem).version
+    except NotFoundError:
+        return None
+
+
+def _in_library(ctx: AppContext) -> None:
+    if not features.workflows_in_library(ctx.project.features):
+        raise HTTPException(404, detail="Versions are kept only on a host.")
+
+
+@router.get(
+    "/{stem}/history",
+    response_model=WorkflowHistoryResponse,
+    dependencies=[reads_whole_project()],
+)
+def workflow_history(stem: str, ctx: AppContext = Depends(get_ctx)):
+    """Every saved version (who, when, how many runs used it) and every change
+    of which version runs, or of on/off."""
+    _in_library(ctx)
+    try:
+        h = ctx.library_svc.history(stem)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    hosted = ctx.project.hosted_runs
+    counts: dict[int, int] | None = None
+    if isinstance(hosted, CountsRunsByVersion):
+        counts = hosted.runs_by_version(stem)
+    return WorkflowHistoryResponse(
+        running=h["running"],
+        newest=h["newest"],
+        enabled=h["enabled"],
+        versions=[
+            WorkflowVersionRow(
+                **v, runs=None if counts is None else counts.get(v["version"], 0)
+            )
+            for v in h["versions"]
+        ],
+        changes=[WorkflowChangeRow(**c) for c in h["changes"]],
+    )
+
+
+@router.get(
+    "/{stem}/versions/{version}",
+    response_model=WorkflowVersionResponse,
+    dependencies=[reads_whole_project()],
+)
+def workflow_version(stem: str, version: int, ctx: AppContext = Depends(get_ctx)):
+    """One saved version: its text and the files it was saved with."""
+    _in_library(ctx)
+    try:
+        content, files = ctx.library_svc.version_files(stem, version)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    prefix = f"steps/{stem}/"
+    return WorkflowVersionResponse(
+        version=version,
+        content=content,
+        files=[
+            WorkflowVersionFile(
+                path=f.name.removeprefix(prefix),
+                version=f.version,
+                text=None if f.binary else f.content,
+                sha256=f.sha256,
+                size=f.size,
+            )
+            for f in files
+        ],
+    )
+
+
+@router.post(
+    "/{stem}/use",
+    response_model=WorkflowDetailResponse,
+    dependencies=[edits_workflows()],
+)
+def use_workflow_version(
+    stem: str, body: WorkflowUseRequest, ctx: AppContext = Depends(get_ctx)
+):
+    """Make a saved version the one that runs (on or off stays as it is)."""
+    _in_library(ctx)
+    try:
+        with _saving(ctx):
+            ctx.workflow_svc.use_version(stem, body.version)  # type: ignore[attr-defined]
+            ctx.commit()
+        path, wf, content = ctx.workflow_svc.get(stem)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+    return _detail(
+        stem,
+        path.name,
+        wf,
+        content,
+        ctx.workflow_svc.version_of(stem),
+        _newest(ctx, stem),
+    )
 
 
 @router.put(

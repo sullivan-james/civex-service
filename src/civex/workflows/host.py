@@ -311,8 +311,10 @@ def list_definitions(
         try:
             for it in ctx.library_svc.listing():
                 if it.kind == WORKFLOW:
-                    full = ctx.library_svc.item(WORKFLOW, it.name)
-                    items.append((it.name, full.content or "", full.version))
+                    # The version that runs, on or off as chosen here.
+                    got = ctx.library_svc.running_text(it.name)
+                    if got is not None:
+                        items.append((it.name, got[0], got[1]))
         finally:
             ctx.close()
     found: list[Definition] = []

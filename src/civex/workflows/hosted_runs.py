@@ -98,6 +98,8 @@ class HostRun:
     stage: str | None = None
     # Whether the person asking started this run; None: the host does not say.
     mine: bool | None = None
+    # The version of the workflow it ran (its History); None: not known.
+    version: int | None = None
     # How many records it did not get done so far; None: not tracked.
     failed: int | None = None
     # For a run made in chunks: how many are done, and how many there are.
@@ -336,6 +338,16 @@ class HostedRuns(Protocol):
         is the host's own id for the run, or the id of a civex run (job) the
         host made for it: that is how a record's "runs that changed this
         record" reach the host's page."""
+        ...
+
+
+@runtime_checkable
+class CountsRunsByVersion(Protocol):
+    """What a host adds to `HostedRuns` so a workflow's History can say how
+    many runs used each version."""
+
+    def runs_by_version(self, workflow: str) -> dict[int, int]:
+        """`{version: runs}` of `workflow`'s runs that recorded a version."""
         ...
 
 

@@ -2177,6 +2177,52 @@ class WorkflowDetailResponse(BaseModel):
     version: int | None = Field(
         None, description="On a host: the library version this is."
     )
+    newest_version: int | None = Field(
+        None,
+        description="On a host: the newest saved version, when it is not the "
+        "one that runs (a device published it): offered as an update.",
+    )
+
+
+class WorkflowVersionRow(BaseModel):
+    version: int
+    by: str | None = None
+    at: str | None = None
+    runs: int | None = Field(None, description="Runs that used it; null: unknown.")
+
+
+class WorkflowChangeRow(BaseModel):
+    kind: str = Field(description="version (another version runs), on or off")
+    from_version: int | None = None
+    to_version: int | None = None
+    by: str | None = None
+    at: str | None = None
+
+
+class WorkflowHistoryResponse(BaseModel):
+    running: int = Field(description="The version that runs.")
+    newest: int
+    enabled: bool | None = None
+    versions: list[WorkflowVersionRow]
+    changes: list[WorkflowChangeRow]
+
+
+class WorkflowVersionFile(BaseModel):
+    path: str = Field(description="Under the workflow's folder.")
+    version: int
+    text: str | None = Field(None, description="Null for a file that is not text.")
+    sha256: str
+    size: int
+
+
+class WorkflowVersionResponse(BaseModel):
+    version: int
+    content: str
+    files: list[WorkflowVersionFile]
+
+
+class WorkflowUseRequest(BaseModel):
+    version: int
 
 
 class WorkflowSaveRequest(BaseModel):
