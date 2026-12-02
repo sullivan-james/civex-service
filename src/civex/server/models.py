@@ -3123,6 +3123,10 @@ class WorkflowRunResponse(BaseModel):
     runner_class: str | None = Field(
         default=None, description="The kind of runner it ran on, when the host says."
     )
+    workflow_version: int | None = Field(
+        default=None,
+        description="The version of the workflow it ran (its History), when known.",
+    )
     can_undo: bool = Field(
         default=False,
         description="Whether `POST /runs/{id}/undo` may be asked (each change is "
@@ -3266,6 +3270,7 @@ class WorkflowRunResponse(BaseModel):
             started_by=run.started_by,
             minutes=run.minutes or None,
             runner_class=run.runner_class,
+            workflow_version=run.version,
             can_undo=detail.can_undo if detail is not None else False,
             may_see_details=detail.may_see_details if detail is not None else False,
             rerun_of=run.rerun_of,
