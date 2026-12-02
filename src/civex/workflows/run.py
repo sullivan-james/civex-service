@@ -25,7 +25,7 @@ from civex.domain.exceptions import JobCancelled, NotFoundError
 from civex.workflows.builtins import BUILTINS
 from civex.workflows.may_change import REVIEW_FOR, ChangeGate
 from civex.workflows.workflow_context import WorkflowContext
-from civex.workflows.definition import WorkflowDef
+from civex.workflows.definition import WorkflowDef, can_run_in
 from civex.workflows.hosted_runs import host_keeps_step_flow
 from civex.workflows.logs import capture_output, concise
 
@@ -178,10 +178,10 @@ def process_job(
             wf_def = find_workflow(job.workflow_name)
             if wf_def is None:
                 raise ValueError(f"Workflow '{job.workflow_name}' not found")
-            if wf_def.runs_on != place:
-                raise ValueError(
-                    f"'{wf_def.name}' runs on a {wf_def.runs_on}, not here."
-                )
+            if not can_run_in(wf_def, place):
+                from civex.services.workflow_job_service import _not_here
+
+                raise ValueError(_not_here(wf_def, place))
             wf_ctx = prepare_context(ctx, job)
             wf_ctx.place = place
             bring_files_here(ctx, wf_def, wf_ctx)
@@ -302,7 +302,7 @@ def run_pending(
         else:
             known = {**workflows, **{wf.name: wf for wf in workflows.values()}}
             # Only runs of the workflows this host was given, that run here.
-            names = [wf.name for wf in known.values() if wf.runs_on == place]
+            names = [wf.name for wf in known.values() if can_run_in(wf, place)]
 
             def find(name: str) -> WorkflowDef | None:
                 return known.get(name)

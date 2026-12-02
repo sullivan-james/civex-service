@@ -97,7 +97,7 @@ def sources_for(
     steps = wf.steps
     used: dict[str, int] = {}
     for s in steps:
-        for ref in [*s.inputs.values(), *([s.for_each] if s.for_each else [])]:
+        for ref in s.inputs.values():
             used[ref] = used.get(ref, 0) + 1
 
     def entry(
@@ -164,9 +164,7 @@ def sources_for(
         if j == step_index:
             continue
         outs: list[tuple[str, str | None]] = []
-        if s.run is not None:
-            outs = [(n, None) for n in s.run.outputs]
-        else:
+        if s.run is None:
             reg = plugins.get(s.plugin)
             outs = [
                 (o.name, _IO_KIND.get(o.type, "value"))
@@ -201,30 +199,4 @@ def sources_for(
             }
         )
 
-    me = steps[step_index] if 0 <= step_index < len(steps) else None
-    if me is not None and me.for_each:
-        loop_src, _, loop_name = me.for_each.partition(".")
-        table = kept.get(loop_src, {}).get(loop_name)
-        found_cols: dict[str, Any] = (
-            sample_columns(table) if table is not None else None
-        ) or {}
-        groups.append(
-            {
-                "origin": "loop",
-                "label": f"The current row of {loop_name}",
-                "entries": [
-                    {
-                        "ref": f"__item__.{c['heading']}",
-                        "name": c["heading"],
-                        "kind": "value",
-                        "preview": ", ".join(c["values"]),
-                        "sees": f"$CIVEX_ITEM_{c['heading'].upper()}",
-                        "used_by": 0,
-                        "available": True,
-                        "reason": None,
-                    }
-                    for c in found_cols.get("columns", [])
-                ],
-            }
-        )
     return groups

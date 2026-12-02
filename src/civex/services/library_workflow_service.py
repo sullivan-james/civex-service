@@ -40,11 +40,6 @@ class LibraryWorkflowService(WorkflowService):
     #: The project's library, set once the context has built it.
     library: LibraryService
 
-    def step_folder_files(self, stem: str) -> dict[str, str]:
-        from civex.workflows.step_folders import relative_files
-
-        return relative_files(stem, self.library.workflow_files(stem))
-
     @staticmethod
     def _named(stem: str) -> Path:
         return Path(f"{stem}.yaml")

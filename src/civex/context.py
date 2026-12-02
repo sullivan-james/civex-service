@@ -409,44 +409,6 @@ def local_context() -> AppContext:
     return build_local_context(load_config())
 
 
-def _lookup_checker(dataset_svc: Any, may: Permissions) -> Callable[[str], str | None]:
-    """Why a workflow can't look files up in a collection: it is missing, or the
-    person saving the workflow may not read it (a run uses their permissions)."""
-    from civex.domain import permissions as perms
-    from civex.domain.exceptions import NotFoundError
-
-    def check(name: str) -> str | None:
-        try:
-            dataset = dataset_svc.get(name)
-        except NotFoundError:
-            return f"there is no collection '{name}' (or you can't read it)"
-        if not may.can(perms.READ, dataset.id):
-            return f"there is no collection '{name}' (or you can't read it)"
-        return None
-
-    return check
-
-
-def _children_checker(
-    schema_svc: Any,
-) -> Callable[[str, str], str | None]:
-    """Why a workflow can't stage `child` records under `parent` ones: there is
-    no such schema, or it isn't directly beneath `parent`."""
-    from civex.domain.exceptions import NotFoundError
-
-    def check(parent: str, child: str) -> str | None:
-        try:
-            kind = schema_svc.get(child)
-            above = schema_svc.get(parent)
-        except NotFoundError as e:
-            return str(e)
-        if kind.parent_id != above.id:
-            return f"'{child}' records aren't children of '{parent}' records"
-        return None
-
-    return check
-
-
 def context_factory(project: Project) -> ContextFactory:
     """A factory opening fresh contexts on `project`, for work that outlives
     the request that asked for it (a run drained in the background)."""
@@ -766,11 +728,8 @@ def build_context(
     workflow_svc = workflow_cls(
         config.civex_dir,
         active_job_counter=job_svc.count_active_for_workflow,
-        lookup_checker=_lookup_checker(dataset_svc, may),
-        children_checker=_children_checker(schema_svc),
         require_step_image=project.require_step_image,
         image_resolver=project.image_resolver,
-        step_source=project.step_source,
     )
     policy_svc = PolicyService(config.civex_dir)
     view_svc = ViewService(

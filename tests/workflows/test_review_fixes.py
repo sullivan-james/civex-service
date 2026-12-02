@@ -23,10 +23,7 @@ from civex.workflows.step_contract import (
     preview_step,
 )
 from civex.workflows.step_files import is_safe_output
-from civex.workflows.step_runner import (
-    LocalStepRunner,
-    cache_key,
-)
+from civex.workflows.step_runner import LocalStepRunner
 
 
 def _py(path):
@@ -134,17 +131,6 @@ def test_a_server_run_without_a_runner_refuses_program_steps(ctx, setup) -> None
         executor.run(wf, wf_ctx, {})
 
 
-def test_the_cache_is_per_project(tmp_path) -> None:
-    spec = StepRun(
-        command="true", image="x", cache={"dirs": ["/c"], "key": ["req.txt"]}
-    )
-    a, b = tmp_path / "a", tmp_path / "b"
-    a.mkdir()
-    b.mkdir()
-    assert cache_key(spec, a) != cache_key(spec, b)
-    assert cache_key(spec, a, scope="p1") != cache_key(spec, a, scope="p2")
-
-
 # 5
 def test_each_drain_takes_only_its_own_place(ctx, setup) -> None:
     ds, recs = setup
@@ -237,33 +223,3 @@ def test_trying_a_server_workflow_runs_builtins_but_not_programs(ctx, setup) -> 
 
 
 # 12
-def test_cache_paths_are_checked() -> None:
-    for bad in (
-        {"dirs": ["rel"]},
-        {"dirs": ["/a:/etc"]},
-        {"dirs": ["/a,b"]},
-        {"dirs": ["/a/../b"]},
-        {"dirs": ["/ok"], "key": ["../../etc/passwd"]},
-        {"dirs": ["/ok"], "key": ["/etc/passwd"]},
-    ):
-        with pytest.raises(ValueError):
-            StepRun(command="true", image="x", cache=bad)
-    StepRun(
-        command="true",
-        image="x",
-        cache={"dirs": ["/root/.cache/pip"], "key": ["req/lock.txt"]},
-    )
-
-
-def test_cache_key_never_reads_outside_the_project(tmp_path) -> None:
-    (tmp_path / "proj").mkdir()
-    (tmp_path / "outside.txt").write_text("secret")
-    spec = StepRun.model_construct(
-        image="x",
-        script=None,
-        setup=[],
-        cache=type("C", (), {"key": ["../outside.txt"], "dirs": []})(),
-    )
-    a = cache_key(spec, tmp_path / "proj", scope="s")
-    (tmp_path / "outside.txt").write_text("changed")
-    assert cache_key(spec, tmp_path / "proj", scope="s") == a

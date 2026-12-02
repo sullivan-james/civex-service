@@ -57,18 +57,6 @@ export function checkDraft(
   return out
 }
 
-/** When it follows a workflow that runs somewhere else: the other one's end
- * doesn't start it there. */
-export function afterPlaceProblem(
-  draft: WorkflowDraft,
-  other: 'device' | 'server' | null,
-): string | null {
-  if (!draft.after || other === null || other === draft.runsOn) return null
-  return other === 'server'
-    ? 'That one runs on a host and this one on this computer: it won’t start this one.'
-    : 'That one runs on this computer and this one on a host: it won’t start this one.'
-}
-
 /** The field a server message is about, from the words it names. */
 function fieldOf(
   message: string,

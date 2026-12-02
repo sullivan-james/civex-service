@@ -87,6 +87,7 @@ from typing import TYPE_CHECKING, Any
 from civex.workflows.definition import (
     MAX_RUN_RECORDS,
     WorkflowDef,
+    can_run_in,
     effective_run,
     parse_workflow,
 )
@@ -230,10 +231,12 @@ class Definition:
     batch: bool = False
     needs: dict[str, Any] = field(default_factory=dict)
     steps: list[dict[str, Any]] = field(default_factory=list)
-    image: str | None = (
-        None  # the workflow's `image` (steps without their own run in it)
-    )
-    cache: dict[str, Any] | None = None  # the workflow's `cache`: {paths, key}
+    image: str | None = None  # the hub setup's image
+    #: Per place, what is prepared before the steps run:
+    #: `{"hub": {"image", "commands"} | None, "computer": {"commands"} | None}`.
+    setup: dict[str, Any] = field(default_factory=dict)
+    #: Where this version can run: "hub" and/or "computers".
+    places: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -246,7 +249,8 @@ class Definition:
             "needs": self.needs,
             "steps": self.steps,
             "image": self.image,
-            "cache": self.cache,
+            "setup": self.setup,
+            "places": self.places,
         }
 
 
@@ -267,16 +271,10 @@ def _summary(
             {
                 "id": s.id,
                 "kind": "shell",
-                "uses": r.uses,
                 "image": r.image,
-                "continue_on_error": r.continue_on_error,
-                "env": r.env,
-                "working_directory": r.working_directory,
                 "setup": r.setup,
                 "setup_hash": r.setup_hash(),
-                "group_by": r.group_by,
                 "files": r.files,
-                "lookups": sorted(r.lookup),
             }
         )
     return Definition(
@@ -289,8 +287,9 @@ def _summary(
         batch=wf.batch,
         needs=wf.needs.model_dump(),
         steps=steps,
-        image=wf.image,
-        cache=wf.cache.model_dump() if wf.cache else None,
+        image=wf.hub_setup.image if wf.hub_setup else None,
+        setup=(wf.setup.model_dump(exclude_none=True) if wf.setup else {}),
+        places=wf.places,
     )
 
 
@@ -343,6 +342,18 @@ class TriggerScan:
     more: bool  # the range wasn't finished (`max_entries` reached)
 
 
+def _handled_by(entry: Any) -> set[str]:
+    """The workflows that already ran on this change where it was made. A run
+    on a computer marks the changes it ran on with its (workflow, version)
+    pairs; the host runs every switched-on workflow not in that list, so a
+    chain still continues here (A ran there and wrote; B, off there, runs
+    here). Read from the entry's batch as `handled`; until the sync carries
+    it, nothing is marked."""
+    batch = getattr(entry, "batch", None)
+    pairs = getattr(batch, "handled", None) or ()
+    return {str(p[0] if isinstance(p, (list, tuple)) else p) for p in pairs}
+
+
 def match_triggers(
     project: Project,
     definitions: Iterable[Definition],
@@ -365,7 +376,7 @@ def match_triggers(
     from civex.services.audit_service import undo_ref
 
     ignored = set(ignore_actors)
-    wfs = [d.workflow for d in definitions if d.workflow.runs_on == place]
+    wfs = [d.workflow for d in definitions if can_run_in(d.workflow, place)]
     wfs = [w for w in wfs if w.enabled and w.triggers]
     matches: dict[tuple[str, str], TriggerMatch] = {}
     ctx = build_context(project, read_only=True)
@@ -394,13 +405,17 @@ def match_triggers(
                         if e.batch is not None and e.batch.kind == "undo"
                         else None
                     )
+                    done = _handled_by(e)
                     _match_entry(
                         e,
                         names,
                         field_names,
-                        [w for w in wfs if undo_ref(w.name) != undone]
-                        if undone
-                        else wfs,
+                        [
+                            w
+                            for w in wfs
+                            if w.name not in done
+                            and (not undone or undo_ref(w.name) != undone)
+                        ],
                         matches,
                     )
             if not page.entries and page.through and page.through > last:

@@ -8,13 +8,12 @@ import {
   type Repeat,
 } from '../../../utils/cron'
 import {
-  readDraft,
   type DraftAfter,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
-import { afterPlaceProblem, type Problems } from '../../../utils/workflowChecks'
+import { type Problems } from '../../../utils/workflowChecks'
 import type { Schema } from '../../../api/schemas'
-import { useWorkflow, useWorkflows } from '../../../hooks/useWorkflows'
+import { useWorkflows } from '../../../hooks/useWorkflows'
 import { RunsForSection } from './RunsForSection'
 
 const two = (n: number) => String(n).padStart(2, '0')
@@ -154,12 +153,6 @@ function AfterChoice({
   const all = useWorkflows()
   const others = (all.data ?? []).filter((w) => w.name !== draft.name)
   const chosen = others.find((w) => w.name === after.workflow)
-  const detail = useWorkflow(chosen?.stem ?? '')
-  const read = detail.data ? readDraft(detail.data.content) : null
-  const elsewhere = afterPlaceProblem(
-    draft,
-    read?.ok ? read.draft.runsOn : null,
-  )
   return (
     <div className="basis-full space-y-2">
       <Select
@@ -199,9 +192,7 @@ function AfterChoice({
           </label>
         ))}
       </div>
-      {(problem || elsewhere) && (
-        <p className="text-xs text-danger">{problem || elsewhere}</p>
-      )}
+      {problem && <p className="text-xs text-danger">{problem}</p>}
     </div>
   )
 }

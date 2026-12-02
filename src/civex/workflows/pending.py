@@ -111,13 +111,11 @@ def said_of(proposals: list[Proposal]) -> list[str]:
     return out
 
 
-def implicit_apply_steps(steps: list[StepDef], children: bool = False) -> list[StepDef]:
+def implicit_apply_steps(steps: list[StepDef]) -> list[StepDef]:
     """`steps` of a workflow written before Apply steps, with Apply where its
     code steps' changes used to be written: before a built-in that follows
-    code, before a code step that is handed child records (read from the
-    project) after code, and at the end when code is last. A workflow that
-    has an Apply step is left as written. `children`: the workflow gives
-    child records to every code step that names none (`children:` at the top)."""
+    code, and at the end when code is last. A workflow that has an Apply step
+    is left as written."""
     if any(s.plugin == APPLY_STEP for s in steps):
         return steps
     ids = {s.id for s in steps}
@@ -137,8 +135,7 @@ def implicit_apply_steps(steps: list[StepDef], children: bool = False) -> list[S
 
     for step in steps:
         code = step.run is not None
-        given = code and bool(step.run.children or children)  # type: ignore[union-attr]
-        if dirty and (not code or given):
+        if dirty and not code:
             out.append(apply())
             dirty = False
         out.append(step)
@@ -149,5 +146,5 @@ def implicit_apply_steps(steps: list[StepDef], children: bool = False) -> list[S
 
 
 def with_implicit_apply(wf: WorkflowDef) -> WorkflowDef:
-    steps = implicit_apply_steps(list(wf.steps), bool(wf.children))
+    steps = implicit_apply_steps(list(wf.steps))
     return wf if len(steps) == len(wf.steps) else wf.model_copy(update={"steps": steps})

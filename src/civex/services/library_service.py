@@ -800,7 +800,6 @@ class LibraryService:
                 # itself until the person here turns it on. The lookups it makes
                 # are checked against what they may read, force or not.
                 content = set_enabled_text(content, False)
-                self._check_lookups(item.name, content)
                 old = self._workflows.find_path(item.name)
                 if force:
                     self._write_workflow(item.name, content)
@@ -876,17 +875,6 @@ class LibraryService:
             except OSError:
                 pass
             raise
-
-    def _check_lookups(self, name: str, content: str) -> None:
-        try:
-            wf = parse_workflow_text(content)
-        except Exception:
-            return  # not a workflow this civex reads: the other checks say so
-        errors = self._workflows.lookup_errors(wf) + self._workflows.children_errors(wf)
-        if errors:
-            raise ValidationError(
-                f"'{name}' can't be installed: " + "; ".join(e.message for e in errors)
-            )
 
     def _write_workflow(self, name: str, content: str) -> None:
         """Installed anyway: written as published, though it doesn't check out

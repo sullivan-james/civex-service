@@ -9,19 +9,12 @@ A step is told where things are by environment variables:
 
 - ``CIVEX_RECORDS``: path of ``records.jsonl``, one record per line
   (``{"id", "schema", "fields"}``) as they were when the job began.
-- ``CIVEX_CHILDREN`` (only for a step with `children:`): path of the child
-  records the same way, one per line (``{"id", "schema", "parent", "fields"}``);
-  ``CIVEX_CHILD_COUNT``. Their files are under ``CIVEX_INPUT_DIR`` like a
-  record's, for the file fields `children:` lists. ``civex records list
-  --children`` lists them; ``records get/set`` and ``file get/put`` take a
-  child's id like a record's.
 - ``CIVEX_RECORD_ID`` (set when the step has exactly one record) and
   ``CIVEX_RECORD_COUNT``.
 - ``CIVEX_INPUT_DIR``: the staged files, ``<id>/<field>/<filename>``.
-- ``CIVEX_PARAMS``: the step's `params` as JSON.
 - ``CIVEX_OUT``: a folder of this step's own. What the step leaves there is
   its answer. ``CIVEX_PRIOR_OUT``: the folders of the job's earlier steps
-  (``:``-separated, oldest first), whose changes the commands below show.
+  (separated by the path separator: ``:``, ``;`` on Windows; oldest first), whose changes the commands below show.
 
 - ``CIVEX_SCHEMAS``: the project's schemas with their fields, as one JSON list
   (``civex schemas``, ``civex schemas get NAME``); ``CIVEX_COLLECTIONS``: the
@@ -105,7 +98,6 @@ trailer's ``next`` until it has ``--limit`` records (default 1000).
 from __future__ import annotations
 
 import argparse
-import itertools
 import json
 import os
 import re
@@ -120,7 +112,6 @@ CHANGES = "changes.json"
 SET_FILE = "set.json"
 FILES_DIR = "files"
 RECORDS_FILE = "_records.jsonl"  # where a host stages CIVEX_RECORDS, under in/
-CHILDREN_FILE = "_children.jsonl"  # where a host stages CIVEX_CHILDREN, under in/
 SCHEMAS_FILE = "_schemas.json"  # where a host stages CIVEX_SCHEMAS, under in/
 COLLECTIONS_FILE = "_collections.json"  # where a host stages CIVEX_COLLECTIONS
 ARTIFACTS_IN = "_artifacts"  # where a host stages earlier artifacts, under in/
@@ -477,7 +468,9 @@ def _out() -> Path:
 
 def _dirs() -> list[Path]:
     """The folders whose changes show: earlier steps' (oldest first), then this one's."""
-    prior = [Path(p) for p in os.environ.get("CIVEX_PRIOR_OUT", "").split(":") if p]
+    prior = [
+        Path(p) for p in os.environ.get("CIVEX_PRIOR_OUT", "").split(os.pathsep) if p
+    ]
     return [*prior, Path(_env("CIVEX_OUT"))]
 
 
@@ -506,30 +499,14 @@ def _records() -> Iterator[dict[str, Any]]:
                 yield json.loads(raw)
 
 
-def _children() -> Iterator[dict[str, Any]]:
-    """The child records staged for the step (`children:`), as they were when
-    the job began (none when the step has no `children:`)."""
-    given = os.environ.get("CIVEX_CHILDREN")
-    if not given or not Path(given).is_file():
-        return
-    with Path(given).open("rb") as f:
-        for raw in f:
-            if raw.strip():
-                yield json.loads(raw)
-
-
-def _seen(
-    pending: dict[str, Any], children: bool | None = False
-) -> Iterator[dict[str, Any]]:
-    """The records as the job began with earlier changes laid over them
-    (`children`: True the child records only, None both)."""
+def _seen(pending: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """The records as the job began with earlier changes laid over them."""
     sets = pending["set"]
     gone = set(pending["delete"])
     attached: dict[str, dict[str, str]] = {}
     for (rid, field), path in pending["_files"].items():
         attached.setdefault(rid, {})[field] = path
-    both = [] if children is True else _records()
-    for rec in itertools.chain(both, _children() if children is not False else ()):
+    for rec in _records():
         if rec["id"] in gone:
             continue
         fields = {**rec["fields"], **sets.get(rec["id"], {})}
@@ -539,7 +516,7 @@ def _seen(
 
 
 def _known(rid: str) -> None:
-    if not any(r["id"] == rid for r in itertools.chain(_records(), _children())):
+    if not any(r["id"] == rid for r in _records()):
         raise _Fail(f"no record {rid} in this step's records")
 
 
@@ -581,16 +558,12 @@ def _pairs(items: list[str]) -> dict[str, Any]:
 
 def _cmd_records(a: argparse.Namespace) -> None:
     if a.action == "list":
-        # Children are listed when asked for (`--children`, or `--schema` naming
-        # their kind); otherwise only the records the run is about.
-        for rec in _seen(_pending(), True if a.children else None):
+        for rec in _seen(_pending()):
             if a.schema and rec["schema"] != a.schema:
-                continue
-            if not (a.children or a.schema) and "parent" in rec:
                 continue
             print(rec["id"] if a.ids else json.dumps(rec, default=str))
     elif a.action == "get":
-        for rec in _seen(_pending(), None):
+        for rec in _seen(_pending()):
             if rec["id"] == a.id:
                 if a.field:
                     value = rec["fields"].get(a.field)
@@ -895,11 +868,6 @@ def parser() -> argparse.ArgumentParser:
     rs = rec.add_subparsers(dest="action", required=True)
     ls = rs.add_parser("list", help="the records, one JSON line each")
     ls.add_argument("--schema")
-    ls.add_argument(
-        "--children",
-        action="store_true",
-        help="only the child records the step asked for (`children:`)",
-    )
     ls.add_argument("--ids", action="store_true", help="only the ids")
     gt = rs.add_parser("get", help="one record as JSON")
     gt.add_argument("id")

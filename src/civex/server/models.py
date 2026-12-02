@@ -2241,27 +2241,6 @@ class WorkflowEnabledRequest(BaseModel):
     )
 
 
-class StepOptionResponse(BaseModel):
-    name: str
-    type: str = Field(description="string, number, integer, boolean or choice")
-    label: str
-    description: str | None = None
-    default: Any = None
-    required: bool
-    choices: list[Any] = []
-
-
-class StepFolderResponse(BaseModel):
-    path: str = Field(description="The folder, relative to the workflow's files.")
-    name: str | None = None
-    description: str | None = None
-    image: str | None = None
-    options: list[StepOptionResponse] = []
-    error: str | None = Field(
-        default=None, description="Why its step.yaml can't be used, when it can't."
-    )
-
-
 class WorkflowBinaryFile(BaseModel):
     path: str = Field(description="Under _civex.")
     size: int

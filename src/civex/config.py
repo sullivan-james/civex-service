@@ -52,9 +52,6 @@ class TelemetryConfig:
 class WorkflowsConfig:
     # Wall-clock budget for one `run:` step, overridable per step with `timeout`.
     step_timeout: float = 60.0
-    # How many items of a `for_each` step run side by side (the steps'
-    # processes only: the session is never shared); 1 = one at a time.
-    item_parallel: int = field(default_factory=lambda: min(4, os.cpu_count() or 1))
     # Files in a workflow's folder that are not editable text (a JAR, a model), in
     # megabytes: the largest one, and all of a workflow's together.
     max_file_mb: int = 100
@@ -581,13 +578,6 @@ def parse_config(data: dict, root: Path) -> Config:
     workflows_data = data.get("workflows", {})
     workflows_cfg = WorkflowsConfig(
         step_timeout=float(workflows_data.get("step_timeout", 60.0)),
-        item_parallel=max(
-            1,
-            min(
-                16,
-                int(workflows_data.get("item_parallel", min(4, os.cpu_count() or 1))),
-            ),
-        ),
         max_file_mb=max(1, int(workflows_data.get("max_file_mb", 100))),
         max_files_mb=max(1, int(workflows_data.get("max_files_mb", 500))),
     )

@@ -17,6 +17,7 @@ from civex.repositories.protocols import WorkflowJobRepository
 from civex.workflows.definition import (
     MAX_RUN_RECORDS,
     WorkflowDef,
+    can_run_in,
     load_workflow,
     record_kind,
 )
@@ -42,6 +43,12 @@ _PASSING_CHUNK = 500
 
 #: The trigger of a run another workflow's finishing started.
 WORKFLOW_FINISHED = "workflow_finished"
+
+
+def _not_here(wf: WorkflowDef, place: str) -> str:
+    if place == "server":
+        return f"'{wf.name}' has commands and no hub setup: it can't run here."
+    return f"'{wf.name}' runs on a {wf.runs_on}, not here."
 
 
 def _job_records(job: WorkflowJobDTO) -> list[uuid.UUID]:
@@ -409,7 +416,7 @@ class WorkflowJobService:
         Pausing and the chain depth are the caller's to ask."""
         matched: list[WorkflowDef] = []
         for wf in self._load_workflows():
-            if wf.triggers is None or not wf.enabled or wf.runs_on != place:
+            if wf.triggers is None or not wf.enabled or not can_run_in(wf, place):
                 continue
             trigger_def = getattr(wf.triggers, event, None)
             if trigger_def is None or trigger_def.schema_name != schema_name:
@@ -497,8 +504,8 @@ class WorkflowJobService:
             raise ValidationError(PAUSED_MESSAGE)
         if not records:
             raise ValidationError("A run needs at least one record.")
-        if wf.runs_on != place:
-            raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
+        if not can_run_in(wf, place):
+            raise ValidationError(_not_here(wf, place))
         if depth >= MAX_JOB_DEPTH:
             raise ValidationError("Too many runs started by runs in a chain.")
         if len(records) > MAX_RUN_RECORDS:
@@ -533,8 +540,8 @@ class WorkflowJobService:
             raise ValidationError(f"'{wf.name}' has no schedule.")
         if self.is_paused() or not wf.enabled:
             return []
-        if wf.runs_on != place:
-            raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
+        if not can_run_in(wf, place):
+            raise ValidationError(_not_here(wf, place))
         if schedule.schema_name is None:
             return [self._repo.enqueue(wf.name, None, "schedule")]
         if self._records is None:
@@ -577,7 +584,7 @@ class WorkflowJobService:
         # The project's own workflows: never take a run of one that runs
         # somewhere else (a server drain doesn't take device runs, nor the
         # reverse).
-        elsewhere = [w.name for w in self._load_workflows() if w.runs_on != place]
+        elsewhere = [w.name for w in self._load_workflows() if not can_run_in(w, place)]
         return self._repo.claim_pending(skip=elsewhere, job_ids=job_ids)
 
     def mark_cancelled(
