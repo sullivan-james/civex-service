@@ -75,9 +75,56 @@ export function ChangesTables({
   kinds: KindChanges[]
   /** Link each record's name to its page. */
   linkRecords?: boolean
-  /** Show long values whole, wrapped, rather than cut to the cell. */
+  /** A row per record, stacked, its values whole: for a narrow place. */
   wrap?: boolean
 }) {
+  const name = (r: KindChanges['rows'][number]) =>
+    linkRecords && r.record && r.op !== 'delete' ? (
+      <Link to={`/records/${r.record}`} className="text-accent hover:underline">
+        {r.name || r.record.slice(0, 8)}
+      </Link>
+    ) : (
+      r.name || (r.record ? r.record.slice(0, 8) : '')
+    )
+  if (wrap)
+    return (
+      <div className="flex flex-col gap-3">
+        {kinds
+          .filter((k) => k.rows.length > 0)
+          .map((k) => (
+            <ul
+              key={k.kind ?? ''}
+              aria-label={`Changes to ${k.kind ?? 'records'}`}
+              className="flex flex-col gap-1.5 text-xs"
+            >
+              {k.rows.map((r, i) => (
+                <li
+                  key={`${r.record ?? 'new'}-${r.op}-${i}`}
+                  className="flex flex-col gap-0.5 border-b border-border-muted pb-1.5"
+                >
+                  <span>
+                    {name(r)}{' '}
+                    <span className="text-fg-muted">
+                      {OP[r.op] ?? r.op} {k.kind ?? ''}
+                    </span>
+                  </span>
+                  {Object.entries(r.values).map(([f, c]) => (
+                    <span
+                      key={f}
+                      className="whitespace-pre-wrap [overflow-wrap:anywhere]"
+                    >
+                      <span className="text-fg-muted">{f}: </span>
+                      {r.op === 'update'
+                        ? `${show(c.old)} → ${show(c.new)}`
+                        : show(c.new)}
+                    </span>
+                  ))}
+                </li>
+              ))}
+            </ul>
+          ))}
+      </div>
+    )
   return (
     <div className="flex flex-col gap-3">
       {kinds
@@ -112,16 +159,7 @@ export function ChangesTables({
                       className="border-b border-border-muted"
                     >
                       <td className="px-2 py-1 whitespace-nowrap">
-                        {linkRecords && r.record && r.op !== 'delete' ? (
-                          <Link
-                            to={`/records/${r.record}`}
-                            className="text-accent hover:underline"
-                          >
-                            {r.name || r.record.slice(0, 8)}
-                          </Link>
-                        ) : (
-                          r.name || (r.record ? r.record.slice(0, 8) : '')
-                        )}{' '}
+                        {name(r)}{' '}
                         <span className="text-fg-muted">
                           {OP[r.op] ?? r.op}
                         </span>
@@ -129,14 +167,7 @@ export function ChangesTables({
                       {fields.map((f) => {
                         const c = r.values[f]
                         return (
-                          <td
-                            key={f}
-                            className={`px-2 py-1 ${
-                              wrap
-                                ? 'min-w-24 whitespace-pre-wrap [overflow-wrap:anywhere]'
-                                : 'max-w-48 truncate'
-                            }`}
-                          >
+                          <td key={f} className="max-w-48 truncate px-2 py-1">
                             {!c
                               ? ''
                               : r.op === 'update'

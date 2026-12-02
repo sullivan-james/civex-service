@@ -92,12 +92,13 @@ def test_the_engines_own_step_lines_are_told_apart() -> None:
     assert not is_step_mark("Selection 2 is louder")
 
 
-def test_a_trial_step_keeps_runner_notes_only_when_it_failed() -> None:
+def test_a_trial_step_keeps_runner_notes_apart_from_its_log() -> None:
     ok, bad = clamp_steps(
         [
             {"status": "success", "outputs": {"log": ["x", "x"], "notes": ["warm"]}},
             {"status": "failed", "outputs": {"log": [], "notes": ["warm"]}},
         ]
     )
-    assert ok["outputs"] == {"log": ["x ×2"]}
+    # Notes are shown under Setting up, not in the step's own log.
+    assert ok["outputs"] == {"log": ["x ×2"], "notes": ["warm"]}
     assert bad["outputs"]["notes"] == ["warm"]

@@ -236,6 +236,7 @@ class FullHost(FakeHost):
                     "completed",
                     2.5,
                     log=["epoch 1", "epoch 2"],
+                    setup_log=["Collecting numpy"],
                     notes=["cache restored"],
                     environment={"where": "image", "digest": "py@sha256:ab"},
                 ),
@@ -265,8 +266,9 @@ def test_a_run_carries_counts_steps_failed_records_and_what_may_be_done(
     assert [s["step_id"] for s in got["steps"]] == ["fit", "plot"]
     assert got["steps"][0]["status"] == "completed" and got["steps_run"] == 1
     assert got["steps"][0]["log"] == ["epoch 1", "epoch 2"]
-    # What the runner did on the way is said only for a step that failed.
-    assert got["steps"][0]["notes"] == []
+    # What the runner did and the setup printed, for the setup.
+    assert got["steps"][0]["notes"] == ["cache restored"]
+    assert got["steps"][0]["setup_log"] == ["Collecting numpy"]
     assert got["steps"][0]["environment"] == {
         "where": "image",
         "digest": "py@sha256:ab",

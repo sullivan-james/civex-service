@@ -18,3 +18,29 @@ export function preparedText(b: StepBuilt): string {
     .map(([k, s]) => `${k} ${secs(s)}`)
     .join(' · ')}`
 }
+
+/** Time on runners from its minutes: "0.9 s" under a minute, else
+ * "2.5 min". */
+export function runnerTime(minutes: number): string {
+  if (minutes < 1) {
+    const s = minutes * 60
+    return `${s < 10 ? s.toFixed(1) : Math.round(s)} s`
+  }
+  return `${minutes < 10 ? minutes.toFixed(1) : Math.round(minutes)} min`
+}
+
+/** "waited 40s for a runner · prepared in 12s", or '' when neither took a
+ * second. */
+export function beforeText(st: {
+  waited_seconds?: number | null
+  prepared_seconds?: number | null
+}) {
+  const parts = []
+  if ((st.waited_seconds ?? 0) >= 1)
+    parts.push(
+      `waited ${formatElapsed(st.waited_seconds! * 1000)} for a runner`,
+    )
+  if ((st.prepared_seconds ?? 0) >= 1)
+    parts.push(`prepared in ${formatElapsed(st.prepared_seconds! * 1000)}`)
+  return parts.join(' · ')
+}

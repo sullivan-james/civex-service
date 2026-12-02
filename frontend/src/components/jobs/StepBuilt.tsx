@@ -57,11 +57,31 @@ export default function StepBuilt({
     b.memory_mb != null && `${b.memory_mb.toLocaleString()} MB memory`,
     b.scratch_mb != null && `${b.scratch_mb.toLocaleString()} MB scratch`,
   ].filter(Boolean)
-  const used = [
-    b.peak_memory_mb != null &&
-      `peak ${Math.round(b.peak_memory_mb).toLocaleString()} MB`,
-    b.cpu_seconds != null && `${secs(b.cpu_seconds) || '0s'} CPU time`,
-  ].filter(Boolean)
+  // What it used, said only when the host measured something; a part it did
+  // not measure is "not measured", never 0.
+  const of = (limit: number | null | undefined) =>
+    limit != null ? ` of ${limit.toLocaleString()}` : ''
+  const mb = (n: number) => Math.round(n).toLocaleString()
+  const scratch = b.scratch_peak_mb ?? b.scratch_used_mb
+  const measured =
+    b.peak_memory_mb != null || b.cpu_seconds != null || scratch != null
+  const used = measured
+    ? [
+        `Memory ${
+          b.peak_memory_mb != null
+            ? `${mb(b.peak_memory_mb)} MB${of(b.memory_mb)}`
+            : 'not measured'
+        }`,
+        `CPU ${
+          b.cpu_seconds != null ? secs(b.cpu_seconds) || '0s' : 'not measured'
+        }`,
+        `Scratch ${
+          scratch != null
+            ? `${mb(scratch)} MB${of(b.scratch_mb)}`
+            : 'not measured'
+        }`,
+      ]
+    : []
   const cache =
     b.cache_restored == null && b.cache_saved == null
       ? null
@@ -166,17 +186,10 @@ export default function StepBuilt({
             )}
           </Row>
         )}
-        {(resources.length > 0 || used.length > 0) && (
-          <Row label="Resources">
-            {resources.join(' · ')}
-            {used.length > 0 && (
-              <span className="text-fg-muted">
-                {resources.length > 0 ? ' · used ' : 'used '}
-                {used.join(', ')}
-              </span>
-            )}
-          </Row>
+        {resources.length > 0 && (
+          <Row label="Resources">{resources.join(' · ')}</Row>
         )}
+        {used.length > 0 && <Row label="Used">{used.join(' · ')}</Row>}
         {(b.runner || b.sandbox) && (
           <Row label="Ran on">
             {[b.runner, b.sandbox].filter(Boolean).join(' · ')}

@@ -1317,7 +1317,17 @@ def summarize_updates(
 #: Rows kept per kind for the table of changes (the editor's, a run's page).
 KIND_ROWS = 200
 #: Characters kept of a value in it.
-CHANGE_CHARS = 500
+CHANGE_CHARS = 2_000
+
+
+def _id_or_none(v: Any) -> str | None:
+    return None if v is None or v == "" else str(v)
+
+
+def _collection_of(rec: Any) -> str | None:
+    """The collection a record is in, for leaving its row out for a caller who
+    may not read there."""
+    return _id_or_none(getattr(rec, "dataset_id", None))
 
 
 def _changes_by_kind(
@@ -1356,7 +1366,16 @@ def _changes_by_kind(
         vals = {
             f: {"old": None, "new": clip(v)} for f, v in (c.get("fields") or {}).items()
         }
-        row(g, {"record": None, "name": None, "op": "create", "values": vals})
+        row(
+            g,
+            {
+                "record": None,
+                "name": None,
+                "op": "create",
+                "collection": _id_or_none(c.get("collection")),
+                "values": vals,
+            },
+        )
     for rid, patch in changes.set.items():
         rec = by_id.get(rid)
         g = of(getattr(rec, "schema_name", None))
@@ -1371,7 +1390,16 @@ def _changes_by_kind(
             for f, v in patch.items()
         }
         name = getattr(rec, "natural_name", None)
-        row(g, {"record": rid, "name": name, "op": "update", "values": vals})
+        row(
+            g,
+            {
+                "record": rid,
+                "name": name,
+                "op": "update",
+                "collection": _collection_of(rec),
+                "values": vals,
+            },
+        )
     for f in changes.files:
         rid = str(f.get("record"))
         rec = by_id.get(rid)
@@ -1384,7 +1412,13 @@ def _changes_by_kind(
         if mine is None and rec is not None:
             row(
                 g,
-                {"record": rid, "name": rec.natural_name, "op": "update", "values": {}},
+                {
+                    "record": rid,
+                    "name": rec.natural_name,
+                    "op": "update",
+                    "collection": _collection_of(rec),
+                    "values": {},
+                },
             )
             mine = (
                 g["rows"][-1] if g["rows"] and g["rows"][-1]["record"] == rid else None
@@ -1401,7 +1435,16 @@ def _changes_by_kind(
         g = of(getattr(rec, "schema_name", None))
         g["deleted"] += 1
         name = getattr(rec, "natural_name", None)
-        row(g, {"record": rid, "name": name, "op": "delete", "values": {}})
+        row(
+            g,
+            {
+                "record": rid,
+                "name": name,
+                "op": "delete",
+                "collection": _collection_of(rec),
+                "values": {},
+            },
+        )
     return list(kinds.values())
 
 

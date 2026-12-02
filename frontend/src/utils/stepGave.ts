@@ -5,6 +5,7 @@ const MACHINERY = new Set([
   'undeclared',
   'notes',
   'log',
+  'setup_log',
   'warnings',
   'resolved',
   'environment',

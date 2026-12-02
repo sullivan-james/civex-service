@@ -57,21 +57,37 @@ def _str_or_none(v: Any) -> str | None:
 
 
 def readable_given(step: dict[str, Any], can_read: Any) -> dict[str, Any]:
-    """`step` without the records it was given that the caller may not read
-    (`can_read(collection_id)`); `count` still says how many it got."""
+    """`step` without the records it was given or would change that the caller
+    may not read (`can_read(collection_id)`; `can_read(None)`: anywhere, then
+    nothing is left out). The counts still say how many there were."""
+    if can_read(None):
+        return step
+
+    def ok(r: Any) -> bool:
+        c = r.get("collection") if isinstance(r, dict) else None
+        return bool(c) and bool(can_read(c))
+
+    out = dict(step)
     inputs = step.get("inputs")
     given = inputs.get(GIVEN_KEY) if isinstance(inputs, dict) else None
-    if not isinstance(given, dict) or not isinstance(given.get("records"), list):
-        return step
-    kept = [
-        r
-        for r in given["records"]
-        if isinstance(r, dict) and r.get("collection") and can_read(r["collection"])
-    ]
-    if len(kept) == len(given["records"]):
-        return step
-    assert isinstance(inputs, dict)
-    return {**step, "inputs": {**inputs, GIVEN_KEY: {**given, "records": kept}}}
+    if isinstance(given, dict) and isinstance(given.get("records"), list):
+        assert isinstance(inputs, dict)
+        kept = [r for r in given["records"] if ok(r)]
+        out["inputs"] = {**inputs, GIVEN_KEY: {**given, "records": kept}}
+    outputs = step.get("outputs")
+    updates = outputs.get("updates") if isinstance(outputs, dict) else None
+    if isinstance(updates, dict) and isinstance(updates.get("kinds"), list):
+        assert isinstance(outputs, dict)
+        kinds = [
+            {**k, "rows": [r for r in k.get("rows") or [] if ok(r)]}
+            if isinstance(k, dict)
+            else k
+            for k in updates["kinds"]
+        ]
+        shown = {**updates, "kinds": kinds}
+        shown.pop("preview", None)
+        out["outputs"] = {**outputs, "updates": shown}
+    return out
 
 
 def given_of(

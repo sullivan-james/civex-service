@@ -35,7 +35,9 @@ const steps = [
   step('mark', {
     plugin: 'civex.step',
     built: built('python:3.12'),
-    log: ['Setup: pip install shelfmark', 'marked 2 books'],
+    setup_log: ['Collecting shelfmark'],
+    notes: ['cache restored'],
+    log: ['marked 2 books'],
   }),
   step('covers', { plugin: 'civex.step', built: built('covers:1') }),
   step('apply', { plugin: 'civex.apply@1' }),
@@ -111,32 +113,54 @@ function show() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('RunSteps', () => {
-  it('says the environment once, and a step in another image on its card', () => {
+  it('sets up once, before the steps, then runs and saves', () => {
     show()
+    const stages = screen.getAllByRole('heading', { level: 3 })
+    expect(stages.map((h) => h.textContent)).toEqual([
+      'Setting up',
+      'Running',
+      'Saving',
+    ])
     expect(screen.getAllByText('Environment')).toHaveLength(1)
-    const covers = screen.getByRole('region', { name: 'Step 2' })
-    expect(within(covers).getByText('covers:1')).toBeInTheDocument()
-    const save = screen.getByRole('region', { name: 'Step 3' })
-    expect(within(save).getByText('Runs on the server.')).toBeInTheDocument()
+    // Save to record is the last stage, not a numbered step.
+    expect(screen.queryByRole('region', { name: 'Step 3' })).toBeNull()
+    expect(
+      screen.getByRole('region', { name: 'Save to record' }),
+    ).toBeInTheDocument()
   })
 
-  it('shows what a step got and passed on to the next', async () => {
+  it('keeps setup and runner notes out of a step’s own log', async () => {
     show()
-    expect(
-      await screen.findByLabelText('Passed on', {}, { timeout: 3000 }),
-    ).toHaveTextContent('shelves: 2 · Updates shelf on 2 books')
     const mark = screen.getByRole('region', { name: 'Step 1' })
-    await userEvent.click(within(mark).getByText('What it got and gave'))
+    await userEvent.click(within(mark).getByRole('button', { name: /Mark/ }))
+    await userEvent.click(within(mark).getByText('Log'))
+    expect(within(mark).getByText('marked 2 books')).toBeInTheDocument()
+    expect(within(mark).queryByText('Collecting shelfmark')).toBeNull()
+    expect(within(mark).queryByText('cache restored')).toBeNull()
+
+    const setup = screen.getByRole('region', { name: 'Setting up' })
+    await userEvent.click(within(setup).getByText('Environment'))
+    expect(within(setup).getByText('cache restored')).toBeInTheDocument()
+    expect(within(setup).getAllByText(/exit 0/)).toHaveLength(2)
+    expect(
+      within(setup).getByRole('region', {
+        name: 'Step 2 (Covers) environment',
+      }),
+    ).toHaveTextContent('covers:1')
+    await userEvent.click(
+      within(setup).getAllByRole('button', { name: 'Log' })[0],
+    )
+    expect(within(setup).getByText('Collecting shelfmark')).toBeInTheDocument()
+  })
+
+  it('opens a step to what it got and gave, and says what it passed on', async () => {
+    show()
+    const mark = screen.getByRole('region', { name: 'Step 1' })
+    await userEvent.click(within(mark).getByRole('button', { name: /Mark/ }))
     expect(await within(mark).findByText('2 records:')).toBeInTheDocument()
     expect(within(mark).getByText(/B-01/)).toBeInTheDocument()
-  })
-
-  it('opens a setup command in the log', async () => {
-    show()
-    await userEvent.click(screen.getByText('Environment'))
-    const shared = screen.getByLabelText('Environment', { selector: 'ol' })
-    expect(within(shared).getByText(/exit 0/)).toBeInTheDocument()
-    await userEvent.click(within(shared).getByRole('button', { name: 'Log' }))
-    expect(screen.getByText('Setup: pip install shelfmark')).toBeInTheDocument()
+    expect(screen.getAllByLabelText('Passed on')[0]).toHaveTextContent(
+      'Passed shelves: 2 · Updates shelf on 2 books to Covers',
+    )
   })
 })

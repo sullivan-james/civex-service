@@ -19,6 +19,7 @@ import { useCollection } from '../hooks/useCollections'
 import { recordTrail } from '../utils/recordTrail'
 import { GLOSSARY } from '../utils/glossary'
 import { formatTimestamp } from '../utils/dates'
+import { runnerTime } from '../utils/stepBuilt'
 import { RunBadge } from './HostedRunsPage'
 import {
   elapsedMs,
@@ -56,8 +57,9 @@ function keptText(
 
 function costText(run: RunRow): string {
   if (!run.minutes) return ''
-  const m = run.minutes < 10 ? run.minutes.toFixed(1) : Math.round(run.minutes)
-  return `${m} runner minutes${run.runner_class ? ` (${run.runner_class})` : ''}`
+  return `${runnerTime(run.minutes)} on runners${
+    run.runner_class ? ` (${run.runner_class})` : ''
+  }`
 }
 
 const TILES: [keyof RunTally, string, boolean][] = [

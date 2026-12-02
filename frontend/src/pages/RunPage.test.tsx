@@ -169,13 +169,17 @@ function answer(extra: Record<string, unknown> = {}) {
   })
 }
 
+/** Open a step's block by its line. */
+const openStep = (step: HTMLElement) =>
+  userEvent.click(within(step).getAllByRole('button')[0])
+
 describe('RunPage', () => {
   it('says what it came to, who started it, what it cost, and each record', async () => {
     page(answer(), true)
     expect(await screen.findByText('Saved 2 records')).toBeInTheDocument()
     expect(screen.getByText('Started by ann')).toBeInTheDocument()
-    expect(screen.getByText('2.5 runner minutes (small)')).toBeInTheDocument()
-    expect(screen.getByText(/119 records · 2 failed/)).toBeInTheDocument()
+    expect(screen.getByText('2.5 min on runners (small)')).toBeInTheDocument()
+    expect(screen.getByText(/119 records in · 2 failed/)).toBeInTheDocument()
     const tiles = screen.getByLabelText('Outcome')
     expect(within(tiles).getByText('Updated').nextSibling).toHaveTextContent(
       '2',
@@ -369,10 +373,12 @@ describe('RunPage', () => {
     it('shows each step as a card: what it got, from where, and what it saved', async () => {
       page(answer(ocean))
       const first = await screen.findByLabelText('Step 1')
+      await openStep(first)
       expect(
         within(first).getByText('8 files from the upload'),
       ).toBeInTheDocument()
       const second = screen.getByLabelText('Step 2')
+      await openStep(second)
       expect(
         within(second).getByText(/8 files from step 1/),
       ).toBeInTheDocument()
@@ -387,6 +393,8 @@ describe('RunPage', () => {
     it('groups why files were not saved, and keeps the raw log folded', async () => {
       page(answer(ocean))
       const third = await screen.findByLabelText('Step 3')
+      expect(third).toHaveTextContent('2 not saved · 6 files not for this step')
+      await openStep(third)
       expect(within(third).getByLabelText('Saved')).toHaveTextContent(
         '2 not saved · 6 files not for this step',
       )
@@ -412,7 +420,8 @@ describe('RunPage', () => {
 
     it('hides what a step saved and why when details may not be seen', async () => {
       page(answer({ ...ocean, may_see_details: false }), true)
-      await screen.findByLabelText('Step 3')
+      await openStep(await screen.findByLabelText('Step 3'))
+      await openStep(screen.getByLabelText('Step 2'))
       expect(screen.queryByLabelText('Not saved')).toBeNull()
       expect(screen.queryByRole('link', { name: /rec-9/ })).toBeNull()
     })
@@ -483,6 +492,7 @@ describe('RunPage', () => {
         }),
       )
       const second = await screen.findByLabelText('Step 2')
+      await openStep(second)
       await within(second).findByText(/^Saves/)
       expect(
         within(second).getByText(/8 files from step 1/),

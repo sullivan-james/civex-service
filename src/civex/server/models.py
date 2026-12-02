@@ -20,6 +20,7 @@ from civex.workflows.logs import collapse, in_step_order
 from civex.workflows.step_environment import bounded as bounded_environment
 from civex.workflows.hosted_runs import (
     STAGES,
+    MAX_SETUP_LOG_LINES,
     MAX_STEP_LOG_LINES,
     MAX_WARNINGS,
     MAX_FACT_CHARS,
@@ -2748,6 +2749,11 @@ class WorkflowRunStepResponse(BaseModel):
     log: list[str] = Field(
         default_factory=list, description="What the step printed, a line each."
     )
+    setup_log: list[str] = Field(
+        default_factory=list,
+        description="A host's runs: what the step's setup commands printed, a "
+        "line each, apart from `log`.",
+    )
     notes: list[str] = Field(
         default_factory=list,
         description="What the host did for the step (cache restored, ...), a host's runs only.",
@@ -2851,6 +2857,12 @@ class StepBuiltResponse(BaseModel):
     scratch_mb: int | None = None
     peak_memory_mb: float | None = None
     cpu_seconds: float | None = None
+    scratch_used_mb: float | None = Field(
+        default=None, description="Scratch space held at the end (null: not measured)."
+    )
+    scratch_peak_mb: float | None = Field(
+        default=None, description="Scratch space held at most (null: not measured)."
+    )
     runner: str | None = None
     sandbox: str | None = None
     sandbox_reused: bool | None = None
@@ -2887,6 +2899,8 @@ class StepBuiltResponse(BaseModel):
             scratch_mb=e.scratch_mb,
             peak_memory_mb=e.peak_memory_mb,
             cpu_seconds=e.cpu_seconds,
+            scratch_used_mb=e.scratch_used_mb,
+            scratch_peak_mb=e.scratch_peak_mb,
             runner=cut(e.runner),
             sandbox=cut(e.sandbox),
             sandbox_reused=e.sandbox_reused,
@@ -3118,9 +3132,10 @@ class WorkflowRunResponse(BaseModel):
                     waited_seconds=x.waited_seconds,
                     prepared_seconds=x.prepared_seconds,
                     log=collapse(x.log)[-MAX_STEP_LOG_LINES:],
+                    setup_log=[str(v) for v in x.setup_log[-MAX_SETUP_LOG_LINES:]],
                     # What the runner did on the way (a reused sandbox, a
-                    # restored cache) is said only for a step that failed.
-                    notes=x.notes[-MAX_STEP_LOG_LINES:] if x.status == "failed" else [],
+                    # restored cache), shown with the setup.
+                    notes=x.notes[-MAX_STEP_LOG_LINES:],
                     environment=bounded_environment(x.environment),
                     built=StepBuiltResponse.from_host(x.built)
                     if x.built is not None

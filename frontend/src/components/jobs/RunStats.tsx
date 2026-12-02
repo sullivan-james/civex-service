@@ -1,6 +1,7 @@
 import { CHART_PALETTE } from '../analytics/chartTheme'
 import { formatElapsed } from '../../pages/hostedRuns'
 import { stepName } from '../../utils/workflowFlow'
+import { runnerTime } from '../../utils/stepBuilt'
 import type { RunPhases, RunStats as Stats } from '../../pages/runSummary'
 
 const PHASES: [keyof RunPhases, string][] = [
@@ -116,9 +117,9 @@ export default function RunStats({
       className="flex flex-wrap gap-x-6 gap-y-3 rounded-md border border-border px-3 py-2"
     >
       {minutes != null && minutes > 0 && (
-        <Cell label="Runner minutes">
+        <Cell label="Runner time">
           <span>
-            {minutes < 10 ? minutes.toFixed(1) : Math.round(minutes)}
+            {runnerTime(minutes)}
             {runnerClass && (
               <span className="text-fg-muted"> · {runnerClass}</span>
             )}

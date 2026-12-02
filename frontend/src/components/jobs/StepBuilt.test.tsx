@@ -20,6 +20,8 @@ const built = {
   cpu: 0.5,
   memory_mb: 512,
   peak_memory_mb: 120.4,
+  scratch_mb: 2048,
+  scratch_peak_mb: 340,
   runner: 'hetzner-1',
   sandbox: 'gVisor',
   sandbox_reused: false,
@@ -36,7 +38,11 @@ describe('StepBuilt', () => {
     expect(screen.getByText('python:3.12-slim')).toBeInTheDocument()
     expect(screen.getByText(/pulled in/)).toBeInTheDocument()
     expect(screen.getByText('exit 1')).toBeInTheDocument()
-    expect(screen.getByText(/peak 120 MB/)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Memory 120 MB of 512 · CPU not measured · Scratch 340 MB of 2,048',
+      ),
+    ).toBeInTheDocument()
     expect(screen.getByText(/new sandbox/)).toBeInTheDocument()
     expect(screen.queryByText(/pkg14/)).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: '+8 more' }))

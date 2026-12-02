@@ -35,9 +35,17 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   fits its budget ("Trimmed to fit" only when it does not). Between steps, a
   line says what one step passed to the next. The step keeps what it got under
   `inputs["civex:given"]`; a host's `run:` steps no longer keep empty inputs.
-- The run page says the environment once, above the steps; a step in another
-  image says so on its card, and a step that runs on the server says that. A
-  setup command shows its time, exit code and a link to its part of the log.
+- The run page is in stages: Setting up (the environment once, each setup
+  command with its time, exit code and output, and the runner's notes),
+  Running (one line per step, opened for what it got and gave and its own
+  log, with what it passed on between steps) and Saving. A step in another
+  image says so, a step that runs on the server says that. The workflow
+  builder's Try shows a trial's steps the same way.
+- A host may report a step's setup output apart from its log
+  (`HostStep.setup_log`) and the scratch space it used
+  (`HostEnvironment.scratch_used_mb`, `scratch_peak_mb`); the page shows
+  memory, CPU and scratch used against their limits, "not measured" when a
+  host did not say. Runner time under a minute is given in seconds.
 - The run page says until when a host keeps step details, and that they were
   removed once they are. The link to the workflow shows only where its page
   opens.

@@ -445,12 +445,10 @@ def run_step(
 
 
 def _can_read(ctx: AppContext) -> Any:
-    """Whether the caller may read a collection: a step's given records are
-    shown only from those."""
-    from civex.domain.permissions import READ
-
-    perms = ctx.project.permissions
-    return lambda collection: perms.can(READ, collection)
+    """Whether the caller may read a collection (None: every one): a step's
+    records are shown only from those."""
+    scope = ctx.project.permissions.read_scope()
+    return lambda c: scope.unrestricted if c is None else scope.sees(c)
 
 
 def _kept_step(

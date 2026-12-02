@@ -543,23 +543,70 @@ def _plain(value: Any) -> Any:
 
 
 def clamp_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A host's steps with each one's printed lines and notes held to
-    `MAX_LOG_LINES` and `MAX_NOTES` (the last lines, which are the ones that
-    say why it stopped)."""
+    """A host's steps with each one's printed lines, setup output and notes
+    held to `MAX_LOG_LINES` and `MAX_NOTES` (the last lines, which are the
+    ones that say why it stopped). Besides what a local trial says, a host may
+    give each step what a run's step carries: `built` (how its environment was
+    made, the fields of `hosted_runs.HostEnvironment`), `setup_log` (what its
+    setup commands printed), `waited_seconds` and `prepared_seconds`."""
     out: list[dict[str, Any]] = []
     for st in steps:
         o = st.get("outputs")
         if isinstance(o, dict):
             o = dict(o)
-            if isinstance(o.get("log"), list):
-                lines = collapse([str(x) for x in o["log"]])
-                o["log"] = [x[:MAX_VALUE_CHARS] for x in lines[-MAX_LOG_LINES:]]
-            # What the runner did on the way (a reused sandbox, a restored
-            # cache) matters only when the step failed.
-            if st.get("status") != "failed":
-                o.pop("notes", None)
+            for key in ("log", "setup_log"):
+                if isinstance(o.get(key), list):
+                    lines = collapse([str(x) for x in o[key]])
+                    o[key] = [x[:MAX_VALUE_CHARS] for x in lines[-MAX_LOG_LINES:]]
+            if isinstance(o.get("notes"), list):
+                o["notes"] = [str(x)[:MAX_VALUE_CHARS] for x in o["notes"][-MAX_NOTES:]]
             if isinstance(o.get("warnings"), list):
                 o["warnings"] = o["warnings"][:MAX_NOTES]
             st = {**st, "outputs": o}
+        built = st.get("built")
+        if built is not None:
+            st = {**st, "built": _clamp_built(built)}
+        for key in ("waited_seconds", "prepared_seconds"):
+            v = st.get(key)
+            if v is not None and not (
+                isinstance(v, (int, float)) and not isinstance(v, bool)
+            ):
+                st = {k: x for k, x in st.items() if k != key}
         out.append(st)
     return out
+
+
+def _clamp_built(built: Any) -> dict[str, Any] | None:
+    """A host's `built` held to `HostEnvironment`'s bounds (None: not a dict)."""
+    from civex.workflows.hosted_runs import (
+        MAX_FACT_CHARS,
+        MAX_PACKAGES,
+        MAX_SETUP_COMMANDS,
+    )
+
+    if not isinstance(built, dict):
+        return None
+    b: dict[str, Any] = {}
+    for k, v in list(built.items())[:40]:
+        if isinstance(v, str):
+            b[str(k)] = v[:MAX_FACT_CHARS]
+        elif v is None or isinstance(v, (bool, int, float)):
+            b[str(k)] = v
+    setup = built.get("setup")
+    if isinstance(setup, list):
+        b["setup"] = [
+            {
+                "command": str(c.get("command") or "")[:MAX_FACT_CHARS],
+                "seconds": c.get("seconds"),
+                "exit_code": c.get("exit_code"),
+            }
+            for c in setup[:MAX_SETUP_COMMANDS]
+            if isinstance(c, dict)
+        ]
+    packages = built.get("packages")
+    if isinstance(packages, list):
+        b["packages"] = [str(x)[:MAX_FACT_CHARS] for x in packages[:MAX_PACKAGES]]
+        b["packages_more"] = int(built.get("packages_more") or 0) + max(
+            0, len(packages) - MAX_PACKAGES
+        )
+    return b

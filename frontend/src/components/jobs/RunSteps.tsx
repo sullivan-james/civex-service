@@ -20,12 +20,11 @@ import {
 } from '../../utils/workflowModel'
 import { stepName } from '../../utils/workflowFlow'
 import { settingsOf } from '../../utils/pluginSettings'
-import { displayLabel } from '../../utils/naming'
 import { GLOSSARY, stepStatusLabel } from '../../utils/glossary'
 import { gaveLine, gaveOf } from '../../utils/stepGave'
 import { formatElapsed } from '../../pages/hostedRuns'
 import { StepSays } from '../workflows/builder/StepSays'
-import { StepGave, GavePreview } from '../workflows/builder/StepGave'
+import { GavePreview } from '../workflows/builder/StepGave'
 import { RecordLink } from '../records/RecordLink'
 import StepBuilt from './StepBuilt'
 import {
@@ -34,8 +33,7 @@ import {
   type KindChanges,
 } from '../workflows/ChangesSummary'
 import { formatBytes } from '../../utils/format'
-import { preparedText } from '../../utils/stepBuilt'
-import { beforeText, recordsText } from './RunStepLog'
+import { beforeText, preparedText } from '../../utils/stepBuilt'
 
 const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
   completed: 'success',
@@ -176,12 +174,6 @@ function Values({ values }: { values: Record<string, unknown> }) {
   )
 }
 
-const ArrowCol = () => (
-  <span aria-hidden className="text-fg-subtle">
-    →
-  </span>
-)
-
 const Label = ({ children }: { children: ReactNode }) => (
   <h4 className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-muted">
     {children}
@@ -216,8 +208,14 @@ interface Given {
 type Flow = Awaited<ReturnType<typeof runsApi.step>>
 
 /** One step as the host kept it: on `record`, else on all it got. */
-function useStepFlow(runId: string, stepId: string, record?: string | null) {
+function useStepFlow(
+  runId: string,
+  stepId: string,
+  record?: string | null,
+  enabled = true,
+) {
   return useQuery({
+    enabled,
     queryKey: ['run-step', runId, stepId, record ?? ''],
     queryFn: () => runsApi.step(runId, stepId, record ?? undefined),
     staleTime: 60_000,
@@ -254,11 +252,9 @@ const filesOf = (v: unknown): string[] =>
  * record the changes it saved. */
 function GotList({
   given,
-  inputs,
   stepIndex,
 }: {
   given: Given
-  inputs: Record<string, unknown>
   stepIndex: (id: string) => number
 }) {
   const records = given.records ?? []
@@ -321,99 +317,160 @@ function GotList({
           </span>
         </p>
       ))}
+    </div>
+  )
+}
+/** Where what each step took in and gave comes from: kept by the host for a
+ * run (read when a step is opened), or handed over whole (a trial). */
+export type FlowSource =
+  | { kind: 'run'; runId: string; record?: string | null }
+  | { kind: 'inline'; of: (stepId: string) => Flow | null }
+
+function useFlow(source: FlowSource | null, stepId: string, fetch: boolean) {
+  const run = source?.kind === 'run' ? source : null
+  const q = useStepFlow(run?.runId ?? '', stepId, run?.record, !!run && fetch)
+  if (source?.kind === 'inline')
+    return {
+      data: source.of(stepId) ?? undefined,
+      isLoading: false,
+      error: null,
+    }
+  if (!run) return { data: undefined, isLoading: false, error: null }
+  return { data: q.data, isLoading: q.isLoading, error: q.error }
+}
+
+/** The outputs a step gave that are not said elsewhere: shown under Raw. */
+const rawOutputs = (data: Flow) => {
+  const shown = new Set([
+    'updates',
+    'files',
+    'log',
+    'setup_log',
+    'notes',
+    ...gaveOfFlow(data).map((g) => g.name),
+  ])
+  return Object.fromEntries(
+    Object.entries(data.outputs ?? {}).filter(
+      ([k]) => !shown.has(k) && !k.startsWith('records_'),
+    ),
+  )
+}
+
+/** What a step got, as kept: its records with their fields, its files and
+ * what it took from earlier steps. `fallback` when nothing is kept. */
+function FlowGot({
+  source,
+  stepId,
+  stepIndex,
+  fallback,
+}: {
+  source: FlowSource
+  stepId: string
+  stepIndex: (id: string) => number
+  fallback: ReactNode
+}) {
+  const { data, isLoading } = useFlow(source, stepId, true)
+  if (isLoading) return <Spinner />
+  const { [GIVEN]: given, ...inputs } = (data?.inputs ?? {}) as Record<
+    string,
+    unknown
+  >
+  if (!given && Object.keys(inputs).length === 0) return <>{fallback}</>
+  return (
+    <div className="flex flex-col gap-2">
+      {!!given && <GotList given={given as Given} stepIndex={stepIndex} />}
       {Object.keys(inputs).length > 0 && <Values values={inputs} />}
     </div>
   )
 }
 
-/** What one step took in and gave, as the host kept it: on one record when
- * `record` is given, else on everything it got. */
-function RecordFlow({
-  runId,
+/** What a step gave, as kept: each result whole (a table's first rows, files
+ * by name and size) and the changes it proposed, record by record. */
+function FlowGave({
+  source,
   stepId,
-  record,
-  stepIndex,
+  fallback,
 }: {
-  runId: string
+  source: FlowSource
   stepId: string
-  record?: string | null
-  stepIndex: (id: string) => number
+  fallback: ReactNode
 }) {
-  const { data, error, isLoading } = useStepFlow(runId, stepId, record)
-  if (isLoading)
-    return (
-      <div className="col-span-3">
-        <Spinner />
-      </div>
+  const { data, isLoading, error } = useFlow(source, stepId, true)
+  if (isLoading) return <Spinner />
+  if (!data)
+    return error instanceof ApiError && error.status === 410 ? (
+      <p className="text-fg-muted">{error.message}</p>
+    ) : (
+      <>{fallback}</>
     )
-  if (error || !data)
-    return (
-      <p className="col-span-3 text-fg-muted">
-        {error instanceof ApiError && error.status === 410
-          ? error.message
-          : record
-            ? 'Nothing kept for this record.'
-            : 'Nothing kept for this step.'}
-      </p>
-    )
-  const { [GIVEN]: given, ...inputs } = (data.inputs ?? {}) as Record<
-    string,
-    unknown
-  >
   const gave = gaveOfFlow(data)
   const kinds = kindsOf(data.outputs)
-  const shown = new Set(['updates', 'files', ...gave.map((g) => g.name)])
-  const rest = Object.fromEntries(
-    Object.entries(data.outputs ?? {}).filter(
-      ([k]) => !shown.has(k) && !k.startsWith('records_'),
-    ),
-  )
   const sentence = changesSentence(kinds)
   return (
-    <>
-      <div className="min-w-0">
-        {given ? (
-          <GotList
-            given={given as Given}
-            inputs={inputs}
-            stepIndex={stepIndex}
-          />
-        ) : (
-          <Values values={inputs} />
-        )}
-      </div>
-      <ArrowCol />
-      <div className="flex min-w-0 flex-col gap-2">
-        {gave.map((g) => (
+    <div className="flex min-w-0 flex-col gap-2">
+      {gave.map((g) => {
+        const files = g.kind === 'files' ? filesOf(data.outputs?.[g.name]) : []
+        return (
           <div key={g.name} className="flex flex-col gap-1">
             <p className="[overflow-wrap:anywhere]">
-              {g.kind === 'value' ? `${g.name}: ${g.text}` : gaveLine(g)}
+              {g.kind === 'value'
+                ? `${g.name}: ${g.text}`
+                : files.length > 0
+                  ? `${g.name}: ${files.join(', ')}`
+                  : gaveLine(g)}
             </p>
-            <GavePreview gave={g} />
+            {g.kind === 'table' && <GavePreview gave={g} />}
           </div>
-        ))}
-        {sentence && <p>{sentence}</p>}
-        {kinds.length > 0 && <ChangesTables kinds={kinds} linkRecords wrap />}
-        {gave.length === 0 && kinds.length === 0 && <Values values={rest} />}
-        {data.error && (
-          <p className="whitespace-pre-wrap break-words text-danger">
-            {data.error}
-          </p>
-        )}
-        {data.names_only ? (
-          <p className="text-fg-muted">Too big to keep: names only.</p>
-        ) : (
-          data.clipped && <p className="text-fg-muted">Trimmed to fit.</p>
-        )}
-      </div>
-    </>
+        )
+      })}
+      {sentence && <p>{sentence}</p>}
+      {kinds.length > 0 && <ChangesTables kinds={kinds} linkRecords wrap />}
+      {gave.length === 0 && kinds.length === 0 && !data.error && fallback}
+      {data.error && (
+        <p className="whitespace-pre-wrap break-words text-danger">
+          {data.error}
+        </p>
+      )}
+      {data.names_only ? (
+        <p className="text-fg-muted">Too big to keep: names only.</p>
+      ) : (
+        data.clipped && <p className="text-fg-muted">Trimmed to fit.</p>
+      )}
+    </div>
   )
 }
 
-/** The arrow to the next step, with what this step passed on: its results
- * (files by name and size) and the changes it proposed. */
-function Handoff({ runId, stepId }: { runId: string; stepId: string }) {
-  const { data } = useStepFlow(runId, stepId)
+/** What else a step's program left in its outputs, by key: folded under
+ * Raw. */
+function FlowRaw({ source, stepId }: { source: FlowSource; stepId: string }) {
+  const { data } = useFlow(source, stepId, true)
+  const outputs = data ? rawOutputs(data) : {}
+  if (Object.keys(outputs).length === 0) return null
+  return (
+    <Disclosure summary="Raw">
+      <div className="px-3 py-2 text-xs">
+        <Values values={outputs} />
+      </div>
+    </Disclosure>
+  )
+}
+
+/** The line between two steps: what the first passed to the next (its
+ * results, files by name and size, the changes it proposed). From what the
+ * run counted until the step's own record is read. */
+function Handoff({
+  source,
+  st,
+  to,
+  fetch,
+}: {
+  source: FlowSource | null
+  st: RunStepDetail
+  /** The next step's name. */
+  to: string
+  fetch: boolean
+}) {
+  const { data } = useFlow(source, st.step_id, fetch)
   const parts: string[] = []
   if (data) {
     for (const g of gaveOfFlow(data)) {
@@ -426,10 +483,20 @@ function Handoff({ runId, stepId }: { runId: string; stepId: string }) {
           : gaveLine(g),
       )
     }
-    const sentence = changesSentence(kindsOf(data.outputs))
-    if (sentence) parts.push(sentence)
+  } else if (st.gave?.some((g) => g.items > 0)) {
+    for (const g of st.gave)
+      if (g.items > 0)
+        parts.push(
+          `${g.name} (${g.items.toLocaleString()}${
+            g.records > 1 ? ` from ${plural(g.records, 'record')}` : ''
+          })`,
+        )
+  } else if (st.outputs) {
+    for (const g of gaveOf({ outputs: st.outputs } as StepExecution))
+      parts.push(gaveLine(g))
   }
-  if (parts.length === 0) return <Connector />
+  const sentence = changesSentence(kindsOf(data?.outputs ?? st.outputs ?? null))
+  if (parts.length === 0 && !sentence) return <Connector />
   return (
     <div
       aria-label="Passed on"
@@ -437,14 +504,17 @@ function Handoff({ runId, stepId }: { runId: string; stepId: string }) {
     >
       <ArrowDown size={16} className="shrink-0 text-fg-subtle" />
       <span className="min-w-0 [overflow-wrap:anywhere]">
-        {parts.join(' · ')}
+        {[parts.length > 0 && `Passed ${parts.join(', ')}`, sentence]
+          .filter(Boolean)
+          .join(' · ')}{' '}
+        to {to}
       </span>
     </div>
   )
 }
 
-/** A step's log; `focus` (a setup command) scrolls to and marks the line
- * where it starts. */
+/** A log; `focus` (a setup command) scrolls to and marks the line where it
+ * starts. */
 function LogLines({ lines, focus }: { lines: string[]; focus: string | null }) {
   let at = -1
   if (focus) {
@@ -452,7 +522,7 @@ function LogLines({ lines, focus }: { lines: string[]; focus: string | null }) {
     if (at < 0) at = lines.findIndex((l) => /^\s*(\[step\]\s*)?Setup/i.test(l))
   }
   return (
-    <pre className="max-h-80 overflow-auto rounded bg-canvas-inset p-2 font-mono">
+    <pre className="max-h-80 overflow-auto rounded bg-canvas-inset p-2 font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">
       {lines.map((l, k) => (
         <div
           key={k}
@@ -478,11 +548,136 @@ function Connector() {
   )
 }
 
-/** Each step of a run as a card, all laid out the same: number, name, status
- * and time; what it got on the left and what it gave on the right (for the
- * picked record while the host keeps it, else across the run); one problems
- * box only when it had problems; then Environment and Log, folded. Cards
- * stand in a column joined by arrows. */
+/** One stage of a run: Setting up, Running, Saving. */
+function Stage({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="flex flex-col gap-2">
+      <h3 className="text-xs font-medium uppercase tracking-wide text-fg-muted">
+        {title}
+      </h3>
+      {children}
+    </section>
+  )
+}
+
+const envOf = (st: RunStepDetail) => st.environment ?? {}
+const imageOf = (st: RunStepDetail) =>
+  st.built?.image ?? envOf(st).image ?? null
+const hasEnv = (st: RunStepDetail) =>
+  !!st.built || Object.keys(envOf(st)).length > 0
+
+/** How a step got ready: "Waited 3s for a runner · prepared in 41s: …". */
+function readyText(st: RunStepDetail) {
+  const breakdown = st.built ? preparedText(st.built) : ''
+  const before = beforeText(
+    breakdown ? { waited_seconds: st.waited_seconds } : st,
+  )
+  return [before, breakdown && breakdown[0].toLowerCase() + breakdown.slice(1)]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/** One environment: how it was made, and what its setup commands printed. */
+function Environment({ st }: { st: RunStepDetail }) {
+  const [focus, setFocus] = useState<string | null>(null)
+  const setup = st.setup_log ?? []
+  return (
+    <div className="flex flex-col gap-2">
+      <StepBuilt
+        built={st.built}
+        facts={envOf(st)}
+        onSetupLog={setup.length > 0 ? setFocus : undefined}
+      />
+      {setup.length > 0 && (
+        <Disclosure
+          summary="Setup output"
+          open={focus !== null}
+          onOpenChange={(o) => setFocus(o ? '' : null)}
+        >
+          <div className="px-3 py-2">
+            <LogLines lines={setup} focus={focus || null} />
+          </div>
+        </Disclosure>
+      )}
+    </div>
+  )
+}
+
+/** Before any step: the environment the run's program steps ran in (the
+ * image, the sandbox, the cache, each setup command with its time, exit code
+ * and output), a step in an image of its own, and what the runner did on the
+ * way (cache restored, sandbox reused). Shown once. */
+function SettingUp({
+  steps,
+  label,
+}: {
+  steps: RunStepDetail[]
+  /** "Step 2 (Covers)". */
+  label: (st: RunStepDetail) => string
+}) {
+  const inEnv = steps.filter(hasEnv)
+  const shared = inEnv[0]
+  const notes = steps.flatMap((st) => (st.notes ?? []).map((n) => ({ st, n })))
+  if (!shared && notes.length === 0) return null
+  const image = shared ? imageOf(shared) : null
+  const others = inEnv.filter(
+    (st) => st !== shared && imageOf(st) !== image && !!imageOf(st),
+  )
+  const several = new Set(notes.map((x) => x.st)).size > 1
+  return (
+    <Stage title="Setting up">
+      <Disclosure
+        summary={
+          <span className="flex flex-wrap gap-x-3">
+            <span>{GLOSSARY.environment}</span>
+            {image && (
+              <span className="font-mono text-xs text-fg-muted">{image}</span>
+            )}
+            {shared && (
+              <span className="text-xs text-fg-muted">{readyText(shared)}</span>
+            )}
+          </span>
+        }
+      >
+        <div className="flex flex-col gap-3 px-3 py-2 text-xs">
+          {shared && <Environment st={shared} />}
+          {others.map((st) => (
+            <section
+              key={st.step_id}
+              aria-label={`${label(st)} environment`}
+              className="flex flex-col gap-1 border-t border-border-muted pt-2"
+            >
+              <p className="font-medium">
+                {label(st)}: <span className="font-mono">{imageOf(st)}</span>
+              </p>
+              <Environment st={st} />
+            </section>
+          ))}
+          {notes.length > 0 && (
+            <ul
+              aria-label="Runner notes"
+              className="flex flex-col gap-0.5 border-t border-border-muted pt-2 text-fg-muted"
+            >
+              {notes.map(({ st, n }, k) => (
+                <li key={k}>
+                  {several && `${label(st)}: `}
+                  {n}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Disclosure>
+    </Stage>
+  )
+}
+
+/** A run's steps in three stages: Setting up (once, before any step), Running
+ * (each step its own block, one line until opened: name, status, time and
+ * what went in and out; opened: what it got above what it gave, its problems
+ * and its own log; between two steps a line says what passed from one to the
+ * next), and Saving (Save to record). The same for a run and for a trial
+ * (`flowOf`). */
 export default function RunSteps({
   steps,
   stem,
@@ -491,6 +686,9 @@ export default function RunSteps({
   record,
   flowKept = true,
   fields = [],
+  flowOf,
+  notices = {},
+  gotExtra,
 }: {
   steps: RunStepDetail[]
   /** The workflow, when it is still in the library. */
@@ -504,13 +702,15 @@ export default function RunSteps({
   flowKept?: boolean
   /** The fields the run set, named under Save to record. */
   fields?: string[]
+  /** What each step took in and gave, when it is at hand (a trial). */
+  flowOf?: (stepId: string) => Flow | null
+  /** A line to say on a step (a warning about it), by step id. */
+  notices?: Record<string, ReactNode>
+  /** More to show under what a step got. */
+  gotExtra?: (stepId: string) => ReactNode
 }) {
   const { data: detail } = useWorkflow(stem ?? '')
-  const [logOpen, setLogOpen] = useState<Record<string, boolean>>({})
-  const [logFocus, setLogFocus] = useState<{
-    step: string
-    command: string
-  } | null>(null)
+  const [open, setOpen] = useState<Record<string, boolean>>({})
   const list = <T,>(x: T[] | undefined): T[] => (Array.isArray(x) ? x : [])
   const plugins = list(useSteps().data)
   const schemas = list(useSchemas().data)
@@ -525,13 +725,39 @@ export default function RunSteps({
         (s.config.source ?? 'run') === 'run',
     ) || steps.some((s) => s.got?.some((g) => g.name === CHOSEN))
   const start = takesFiles ? 'the upload' : 'the record'
-  const at = (id: string) => steps.findIndex((s) => s.step_id === id)
-  const kindOf = (step: DraftStep | undefined) => {
-    const name = step?.config?.schema
-    if (typeof name !== 'string' || !name) return undefined
-    const s = schemas.find((x) => x.name === name)
-    return s ? displayLabel(s.name, s.label) : name
+  const ownOf = (st: RunStepDetail) => {
+    const index = draft?.steps.findIndex((s) => s.id === st.step_id) ?? -1
+    return { index, own: index >= 0 ? draft!.steps[index] : undefined }
   }
+  const pluginOf = (st: RunStepDetail) => st.plugin ?? ownOf(st).own?.plugin
+  const running = steps.filter((st) => pluginOf(st) !== APPLY_STEP)
+  const saving = steps.filter((st) => pluginOf(st) === APPLY_STEP)
+  // "From step N" counts the steps shown under Running.
+  const at = (id: string) => running.findIndex((s) => s.step_id === id)
+  const nameOf = (st: RunStepDetail) => {
+    const named = (ownOf(st).own as { name?: string } | undefined)?.name
+    return (
+      named ||
+      (pluginOf(st) === APPLY_STEP
+        ? GLOSSARY.saveToRecord
+        : stepName(st.step_id))
+    )
+  }
+  const label = (st: RunStepDetail) => {
+    const i = at(st.step_id)
+    return i >= 0 ? `Step ${i + 1} (${nameOf(st)})` : nameOf(st)
+  }
+  const source: FlowSource | null = flowOf
+    ? { kind: 'inline', of: flowOf }
+    : runId && details && flowKept
+      ? { kind: 'run', runId, record }
+      : null
+  const perRecord = !!record && source?.kind === 'run'
+  const sharedImage = (() => {
+    const first = steps.find(hasEnv)
+    return first ? imageOf(first) : null
+  })()
+  const anyEnv = steps.some(hasEnv)
 
   /** ["8 files from the upload", "8 rows from step 1 (Files)"]. */
   const gotLines = (st: RunStepDetail, own: DraftStep | undefined) =>
@@ -555,359 +781,291 @@ export default function RunSteps({
       return i >= 0 ? `${what} from step ${i + 1} (${stepName(fromId!)})` : what
     })
 
-  if (steps.length === 0) return null
-  // A workflow runs its program steps in one environment: said once, above
-  // the steps, from the first step that ran in it. A step in another image
-  // says so on its card.
-  const envOf = (st: RunStepDetail) => st.environment ?? {}
-  const imageOf = (st: RunStepDetail) =>
-    st.built?.image ?? envOf(st).image ?? null
-  const inEnv = steps.filter(
-    (st) => !!st.built || Object.keys(envOf(st)).length > 0,
-  )
-  const shared = inEnv[0]
-  const sharedImage = shared ? imageOf(shared) : null
-  const openLog = (stepId: string, command: string) => {
-    setLogOpen((o) => ({ ...o, [stepId]: true }))
-    setLogFocus({ step: stepId, command })
+  /** "50 records in · 38 changed": the step's line before it is opened. */
+  const phrase = (st: RunStepDetail, apply: boolean) => {
+    const r = st.records ?? {}
+    const total = Object.values(r).reduce((a, b) => a + b, 0)
+    const parts = [
+      total > 1 && `${total.toLocaleString()} records in`,
+      r.failed && `${r.failed.toLocaleString()} failed`,
+      st.saved && savedText(st.saved, apply),
+      ...(st.gave ?? [])
+        .filter((g) => g.items > 0)
+        .slice(0, 2)
+        .map((g) => `${g.name} (${g.items.toLocaleString()})`),
+    ]
+    return parts.filter(Boolean).join(' · ')
   }
-  const flows = !!runId && details && flowKept
-  return (
-    <div className="flex flex-col gap-3">
-      {shared && (
-        <Disclosure
-          summary={
-            <span className="flex flex-wrap gap-x-3">
-              <span>{GLOSSARY.environment}</span>
-              {sharedImage && (
-                <span className="font-mono text-xs text-fg-muted">
-                  {sharedImage}
-                </span>
-              )}
-            </span>
-          }
+
+  if (steps.length === 0) return null
+
+  const block = (st: RunStepDetail, number: number | null) => {
+    const { index, own } = ownOf(st)
+    const pluginId = pluginOf(st)
+    const apply = pluginId === APPLY_STEP
+    const plugin = plugins.find((p) => p.id === pluginId)
+    const name = nameOf(st)
+    const region = number != null ? `Step ${number}` : name
+    const badge = (
+      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-canvas-subtle text-xs font-medium">
+        {number ?? '✓'}
+      </span>
+    )
+    if (st.status === 'skipped')
+      return (
+        <section
+          aria-label={region}
+          className="flex items-center gap-3 rounded-md border border-dashed border-border px-4 py-2 text-sm text-fg-muted"
         >
-          <div className="px-3 py-2 text-xs">
-            <StepBuilt
-              built={shared.built}
-              facts={envOf(shared)}
-              onSetupLog={(c) => openLog(shared.step_id, c)}
-            />
-          </div>
-        </Disclosure>
-      )}
-      <ol aria-label="Steps" className="flex flex-col">
-        {steps.map((st, i) => {
-          const index = draft?.steps.findIndex((s) => s.id === st.step_id) ?? -1
-          const own = index >= 0 ? draft!.steps[index] : undefined
-          const pluginId = st.plugin ?? own?.plugin
-          const apply = pluginId === APPLY_STEP
-          const plugin = plugins.find((p) => p.id === pluginId)
-          const named = (own as { name?: string } | undefined)?.name
-          const name =
-            named || (apply ? GLOSSARY.saveToRecord : stepName(st.step_id))
-          const last = i === steps.length - 1
-          if (st.status === 'skipped')
-            return (
-              <li key={st.step_id} className="flex flex-col">
-                <section
-                  aria-label={`Step ${i + 1}`}
-                  className="flex items-center gap-3 rounded-md border border-dashed border-border px-4 py-2 text-sm text-fg-muted"
-                >
-                  <span className="flex size-6 items-center justify-center rounded-full border border-border text-xs">
-                    {i + 1}
-                  </span>
-                  <span>{name}</span>
-                  <span className="ml-auto">{stepStatusLabel(st.status)}</span>
-                </section>
-                {!last && <Connector />}
-              </li>
-            )
-          const log = st.log ?? []
-          const notes = st.notes ?? []
-          const got = gotLines(st, own)
-          const problems = details ? (st.problems ?? []) : []
-          const records = details ? savedRecords(st.outputs) : []
-          const exec: StepExecution | null =
-            details && st.outputs
-              ? ({
-                  step_id: st.step_id,
-                  plugin: pluginId ?? '',
-                  status:
-                    st.status === 'success' || st.status === 'completed'
-                      ? 'success'
-                      : 'failed',
-                  inputs: {},
-                  outputs: st.outputs,
-                  duration_seconds: st.duration_seconds,
-                } as StepExecution)
-              : null
-          const gaveHere = exec ? gaveOf(exec) : []
-          const gaveRun = (st.gave ?? []).filter((g) => g.items > 0)
-          const perRecord = !!record && !!runId && details && flowKept
-          const hasGave =
-            !!st.saved ||
-            records.length > 0 ||
-            gaveHere.length > 0 ||
-            gaveRun.length > 0
-          const hasBody = perRecord || got.length > 0 || hasGave
-          const env = envOf(st)
-          const hasEnv = !!st.built || Object.keys(env).length > 0
-          const image = imageOf(st)
-          const ownImage = hasEnv && !!image && image !== sharedImage
-          const onServer =
-            !hasEnv &&
-            inEnv.length > 0 &&
-            !!pluginId &&
-            pluginId !== PROGRAM_STEP
-          const breakdown = st.built ? preparedText(st.built) : ''
-          // With the breakdown, it alone says how long getting ready took.
-          const before = beforeText(
-            breakdown ? { waited_seconds: st.waited_seconds } : st,
-          )
-          const prepared =
-            breakdown && breakdown[0].toLowerCase() + breakdown.slice(1)
-          const meta = [
-            recordsText(st.records),
-            st.duration_seconds > 0
-              ? formatElapsed(st.duration_seconds * 1000)
-              : '',
-          ].filter(Boolean)
-          return (
-            <li key={st.step_id} className="flex flex-col">
-              <section
-                aria-label={`Step ${i + 1}`}
-                className="flex flex-col gap-3 rounded-md border border-border bg-canvas px-4 py-3 text-sm"
-              >
-                <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-canvas-subtle text-xs font-medium">
-                    {i + 1}
-                  </span>
-                  <h3 className="font-medium">{name}</h3>
-                  {plugin && plugin.name !== name && (
-                    <span className="text-xs text-fg-muted">{plugin.name}</span>
-                  )}
-                  <Badge variant={VARIANT[st.status] ?? 'default'}>
-                    {stepStatusLabel(st.status)}
-                  </Badge>
-                  {meta.length > 0 && (
-                    <span className="ml-auto text-xs text-fg-muted">
-                      {meta.join(' · ')}
-                    </span>
-                  )}
-                </header>
-                {own && (
-                  <div className="text-xs text-fg-muted">
-                    <StepSays
-                      step={own}
-                      index={index}
-                      steps={draft!.steps}
-                      inputs={draft!.inputs}
-                      plugins={plugins}
-                      ctx={{
-                        schema: draft!.schema,
-                        config: own.config,
-                        settings: settingsOf(plugin),
-                        schemas,
-                        collections,
-                        takesFiles,
-                      }}
-                    />
-                  </div>
-                )}
-                {hasBody && (
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-x-4">
-                    <Label>Got</Label>
-                    <span />
-                    <Label>{perRecord ? 'Gave on this record' : 'Gave'}</Label>
-                    {perRecord ? (
-                      <RecordFlow
-                        runId={runId!}
-                        stepId={st.step_id}
-                        record={record!}
-                        stepIndex={at}
-                      />
-                    ) : (
-                      <>
-                        <ul className="flex flex-col gap-0.5">
-                          {got.length > 0 ? (
-                            got.map((g) => <li key={g}>{g}</li>)
-                          ) : (
-                            <li className="text-fg-muted">—</li>
-                          )}
-                        </ul>
-                        <ArrowCol />
-                        <div className="flex flex-col gap-1">
-                          {st.saved && (
-                            <p aria-label="Saved" className="font-medium">
-                              {savedText(st.saved, apply)}
-                            </p>
-                          )}
-                          {apply && fields.length > 0 && (
-                            <p className="flex flex-wrap items-baseline gap-x-1 text-fg-muted">
-                              <span>{plural(fields.length, 'field')}:</span>
-                              <More
-                                items={fields}
-                                render={(f, k) => (
-                                  <span key={f}>
-                                    {f}
-                                    {k < fields.length - 1 ? ',' : ''}
-                                  </span>
-                                )}
-                              />
-                            </p>
-                          )}
-                          {gaveRun.map((g) => (
-                            <p key={g.name}>
-                              {g.name}
-                              <span className="text-fg-muted">
-                                {' '}
-                                · {g.items.toLocaleString()} from{' '}
-                                {plural(g.records, 'record')}
-                              </span>
-                            </p>
-                          ))}
-                          {gaveRun.length === 0 &&
-                            gaveHere.map((g) => (
-                              <p key={g.name}>{gaveLine(g)}</p>
-                            ))}
-                          {records.length > 0 && (
-                            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                              <More
-                                items={records}
-                                render={(r) => (
-                                  <RecordLink key={r.id} id={r.id} />
-                                )}
-                              />
-                            </p>
-                          )}
-                          {!hasGave && <p className="text-fg-muted">—</p>}
-                          {st.stories_partial && (
-                            <p className="text-xs text-fg-muted">
-                              Counted from the first records.
-                            </p>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
-                {/* On a picked record its own error shows with what it gave. */}
-                {((st.error && !perRecord) || problems.length > 0) && (
-                  <div
-                    aria-label="Problems"
-                    className="flex flex-col gap-1 rounded-md border border-attention-muted bg-attention-subtle px-3 py-2"
-                  >
-                    {st.error && !perRecord && (
-                      <p className="whitespace-pre-wrap break-words text-danger">
-                        {st.error}
-                      </p>
-                    )}
-                    {problems.length > 0 && (
-                      <ul
-                        aria-label="Not saved"
-                        className="flex flex-col gap-1"
-                      >
-                        {problems.map((p) => (
-                          <ProblemLine
-                            key={p.reason}
-                            problem={p}
-                            unit={st.saved?.unit ?? 'row'}
-                          />
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
-                {flows && !perRecord && (
-                  <Disclosure summary="What it got and gave">
-                    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-x-4 px-3 py-2">
-                      <RecordFlow
-                        runId={runId!}
-                        stepId={st.step_id}
-                        stepIndex={at}
-                      />
-                    </div>
-                  </Disclosure>
-                )}
-                {ownImage ? (
-                  <Disclosure
-                    summary={
-                      <span className="flex flex-wrap gap-x-3">
-                        <span>
-                          This step: <span className="font-mono">{image}</span>
-                        </span>
-                        <span className="text-xs text-fg-muted">
-                          {[before, prepared].filter(Boolean).join(' · ')}
-                        </span>
-                      </span>
-                    }
-                  >
-                    <div className="px-3 py-2 text-xs">
-                      <StepBuilt
-                        built={st.built}
-                        facts={env}
-                        onSetupLog={(c) => openLog(st.step_id, c)}
-                      />
-                    </div>
-                  </Disclosure>
-                ) : (
-                  (before || prepared) && (
-                    <p className="text-xs text-fg-muted">
-                      {[before, prepared].filter(Boolean).join(' · ')}
-                    </p>
-                  )
-                )}
-                {onServer && (
-                  <p className="text-xs text-fg-muted">Runs on the server.</p>
-                )}
-                {(log.length > 0 || notes.length > 0) && (
-                  <Disclosure
-                    summary="Log"
-                    open={!!logOpen[st.step_id]}
-                    onOpenChange={(o) =>
-                      setLogOpen((all) => ({ ...all, [st.step_id]: o }))
-                    }
-                  >
-                    <div className="flex flex-col gap-2 px-3 py-2 text-xs">
-                      {notes.length > 0 && (
-                        <ul className="text-fg-muted">
-                          {notes.map((n, k) => (
-                            <li key={k}>{n}</li>
-                          ))}
-                        </ul>
-                      )}
-                      {log.length > 0 && (
-                        <LogLines
-                          lines={log}
-                          focus={
-                            logFocus?.step === st.step_id
-                              ? logFocus.command
-                              : null
-                          }
-                        />
-                      )}
-                    </div>
-                  </Disclosure>
-                )}
-              </section>
-              {!last &&
-                (flows && !perRecord ? (
-                  <Handoff runId={runId!} stepId={st.step_id} />
-                ) : exec && gaveHere.length > 0 && !perRecord ? (
-                  <StepGave
-                    ran={{ exec, key: '', at: 0 }}
-                    stale={false}
-                    saves={st.saved ? (kindOf(own) ?? 'record') : undefined}
-                    done
+          {badge}
+          <span>{name}</span>
+          <span className="ml-auto">{stepStatusLabel(st.status)}</span>
+        </section>
+      )
+    const isOpen = open[st.step_id] ?? (st.status === 'failed' || perRecord)
+    const line = phrase(st, apply)
+    const time =
+      st.duration_seconds > 0 ? formatElapsed(st.duration_seconds * 1000) : ''
+    const log = st.log ?? []
+    const got = gotLines(st, own)
+    const problems = details ? (st.problems ?? []) : []
+    const records = details ? savedRecords(st.outputs) : []
+    const gaveHere =
+      details && st.outputs
+        ? gaveOf({ outputs: st.outputs } as StepExecution)
+        : []
+    const gaveRun = (st.gave ?? []).filter((g) => g.items > 0)
+    const image = imageOf(st)
+    const ownImage = hasEnv(st) && !!image && image !== sharedImage
+    const onServer =
+      !hasEnv(st) && anyEnv && !!pluginId && pluginId !== PROGRAM_STEP
+    const ready = hasEnv(st) ? readyText(st) : ''
+    const runGot =
+      got.length > 0 ? (
+        <ul className="flex flex-col gap-0.5">
+          {got.map((g) => (
+            <li key={g}>{g}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-fg-muted">—</p>
+      )
+    const runGave =
+      gaveRun.length > 0 ? (
+        gaveRun.map((g) => (
+          <p key={g.name}>
+            {g.name}
+            <span className="text-fg-muted">
+              {' '}
+              · {g.items.toLocaleString()} from {plural(g.records, 'record')}
+            </span>
+          </p>
+        ))
+      ) : gaveHere.length > 0 ? (
+        gaveHere.map((g) => <p key={g.name}>{gaveLine(g)}</p>)
+      ) : !st.saved && records.length === 0 ? (
+        <p className="text-fg-muted">—</p>
+      ) : null
+    return (
+      <section
+        aria-label={region}
+        className="flex flex-col rounded-md border border-border bg-canvas text-sm"
+      >
+        <h4>
+          {/* eslint-disable-next-line no-restricted-syntax -- a step's whole line opens it */}
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            onClick={() => setOpen((o) => ({ ...o, [st.step_id]: !isOpen }))}
+            className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left"
+          >
+            {badge}
+            <span className="font-medium">{name}</span>
+            <Badge variant={VARIANT[st.status] ?? 'default'}>
+              {stepStatusLabel(st.status)}
+            </Badge>
+            {line && <span className="text-xs text-fg-muted">{line}</span>}
+            {time && (
+              <span className="ml-auto text-xs text-fg-muted">{time}</span>
+            )}
+          </button>
+        </h4>
+        {notices[st.step_id] && (
+          <p
+            role="note"
+            className="mx-4 mb-2 rounded border border-attention-muted bg-attention-subtle px-2 py-1 text-xs"
+          >
+            {notices[st.step_id]}
+          </p>
+        )}
+        {isOpen && (
+          <div className="flex flex-col gap-3 border-t border-border-muted px-4 py-3">
+            {(own || (plugin && plugin.name !== name)) && (
+              <div className="text-xs text-fg-muted">
+                {own ? (
+                  <StepSays
+                    step={own}
+                    index={index}
+                    steps={draft!.steps}
+                    inputs={draft!.inputs}
+                    plugins={plugins}
+                    ctx={{
+                      schema: draft!.schema,
+                      config: own.config,
+                      settings: settingsOf(plugin),
+                      schemas,
+                      collections,
+                      takesFiles,
+                    }}
                   />
                 ) : (
-                  <Connector />
-                ))}
-            </li>
-          )
-        })}
-      </ol>
+                  plugin?.name
+                )}
+              </div>
+            )}
+            {(ownImage || onServer || ready) && (
+              <p className="text-xs text-fg-muted">
+                {ownImage && (
+                  <>
+                    This step: <span className="font-mono">{image}</span>
+                    {ready && ' · '}
+                  </>
+                )}
+                {onServer && 'Runs on the server.'}
+                {ready}
+              </p>
+            )}
+            <div className="flex min-w-0 flex-col gap-1">
+              <Label>{perRecord ? 'Got on this record' : 'Got'}</Label>
+              {source ? (
+                <FlowGot
+                  source={source}
+                  stepId={st.step_id}
+                  stepIndex={at}
+                  fallback={runGot}
+                />
+              ) : (
+                runGot
+              )}
+              {gotExtra?.(st.step_id)}
+            </div>
+            <div className="flex min-w-0 flex-col gap-1">
+              <Label>{perRecord ? 'Gave on this record' : 'Gave'}</Label>
+              {st.saved && (
+                <p aria-label="Saved" className="font-medium">
+                  {savedText(st.saved, apply)}
+                </p>
+              )}
+              {apply && fields.length > 0 && (
+                <p className="flex flex-wrap items-baseline gap-x-1 text-fg-muted">
+                  <span>{plural(fields.length, 'field')}:</span>
+                  <More
+                    items={fields}
+                    render={(f, k) => (
+                      <span key={f}>
+                        {f}
+                        {k < fields.length - 1 ? ',' : ''}
+                      </span>
+                    )}
+                  />
+                </p>
+              )}
+              {source ? (
+                <FlowGave
+                  source={source}
+                  stepId={st.step_id}
+                  fallback={runGave}
+                />
+              ) : (
+                runGave
+              )}
+              {records.length > 0 && (
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  <More
+                    items={records}
+                    render={(r) => <RecordLink key={r.id} id={r.id} />}
+                  />
+                </p>
+              )}
+              {st.stories_partial && (
+                <p className="text-xs text-fg-muted">
+                  Counted from the first records.
+                </p>
+              )}
+            </div>
+            {((st.error && !perRecord) || problems.length > 0) && (
+              <div
+                aria-label="Problems"
+                className="flex flex-col gap-1 rounded-md border border-attention-muted bg-attention-subtle px-3 py-2"
+              >
+                {st.error && !perRecord && (
+                  <p className="whitespace-pre-wrap break-words text-danger">
+                    {st.error}
+                  </p>
+                )}
+                {problems.length > 0 && (
+                  <ul aria-label="Not saved" className="flex flex-col gap-1">
+                    {problems.map((p) => (
+                      <ProblemLine
+                        key={p.reason}
+                        problem={p}
+                        unit={st.saved?.unit ?? 'row'}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            {log.length > 0 && (
+              <Disclosure summary="Log" defaultOpen={st.status === 'failed'}>
+                <div className="px-3 py-2 text-xs">
+                  <LogLines lines={log} focus={null} />
+                </div>
+              </Disclosure>
+            )}
+            {source && <FlowRaw source={source} stepId={st.step_id} />}
+          </div>
+        )}
+      </section>
+    )
+  }
+
+  // A step's record is read for the line under it once it is opened, or at
+  // once when it is small (one record).
+  const small = (st: RunStepDetail) =>
+    Object.values(st.records ?? {}).reduce((a, b) => a + b, 0) <= 1
+  return (
+    <div className="flex flex-col gap-4">
+      <SettingUp steps={steps} label={label} />
+      {running.length > 0 && (
+        <Stage title="Running">
+          <ol aria-label="Steps" className="flex flex-col">
+            {running.map((st, i) => {
+              const next = running[i + 1] ?? saving[0]
+              return (
+                <li key={st.step_id} className="flex flex-col">
+                  {block(st, i + 1)}
+                  {next && (
+                    <Handoff
+                      source={source}
+                      st={st}
+                      to={running[i + 1] ? nameOf(next) : 'Saving'}
+                      fetch={!!open[st.step_id] || small(st)}
+                    />
+                  )}
+                </li>
+              )
+            })}
+          </ol>
+        </Stage>
+      )}
+      {saving.length > 0 && (
+        <Stage title="Saving">
+          {saving.map((st) => (
+            <div key={st.step_id}>{block(st, null)}</div>
+          ))}
+        </Stage>
+      )}
     </div>
   )
 }

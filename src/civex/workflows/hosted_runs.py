@@ -47,6 +47,7 @@ MAX_FAILED_RECORDS = 100
 MAX_WARNINGS = 100
 # Most lines of one step's log (and of its host notes) a run page shows.
 MAX_STEP_LOG_LINES = 2000
+MAX_SETUP_LOG_LINES = 200
 
 
 @dataclass(frozen=True)
@@ -139,6 +140,10 @@ class HostStep:
     # What the step itself printed, one line each (at most `MAX_STEP_LOG_LINES`,
     # the last ones when there were more).
     log: list[str] = field(default_factory=list)
+    # What its setup commands printed (`built.setup`), one line each (at most
+    # `MAX_SETUP_LOG_LINES`, the last ones), apart from `log`: a page shows
+    # them with the environment, before the steps.
+    setup_log: list[str] = field(default_factory=list)
     # What the host did for this step, in its own words ("cache restored",
     # "warm sandbox reused", "installed requirements"), apart from `log`.
     notes: list[str] = field(default_factory=list)
@@ -206,6 +211,10 @@ class HostEnvironment:
     scratch_mb: int | None = None
     peak_memory_mb: float | None = None
     cpu_seconds: float | None = None
+    # Of its scratch space (`scratch_mb`), how much it held at the end and at
+    # most. None: not measured.
+    scratch_used_mb: float | None = None
+    scratch_peak_mb: float | None = None
     # Where it ran: the runner's name, the sandbox ("gVisor"), whether a
     # sandbox kept from an earlier step was reused, and the time to start it.
     runner: str | None = None

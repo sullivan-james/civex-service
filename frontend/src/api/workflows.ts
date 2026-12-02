@@ -767,6 +767,8 @@ export interface RunRow {
         log?: string[]
         /** What the host did for it (cache restored, ...). */
         notes?: string[]
+        /** What its setup commands printed, apart from its own lines. */
+        setup_log?: string[]
         /** What it ran in (image and digest, or this machine's tools). */
         environment?: Record<string, string>
         /** The kind of step. */
@@ -840,6 +842,9 @@ export interface StepBuilt {
   scratch_mb?: number | null
   peak_memory_mb?: number | null
   cpu_seconds?: number | null
+  /** Scratch space in use at the end and at most (null: not measured). */
+  scratch_used_mb?: number | null
+  scratch_peak_mb?: number | null
   runner?: string | null
   sandbox?: string | null
   sandbox_reused?: boolean | null
