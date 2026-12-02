@@ -26,9 +26,12 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 export default function StepBuilt({
   built,
   facts,
+  onSetupLog,
 }: {
   built?: Built | null
   facts?: Record<string, string>
+  /** Show the part of the step's log a setup command printed. */
+  onSetupLog?: (command: string) => void
 }) {
   const [allPackages, setAllPackages] = useState(false)
   if (!built) {
@@ -110,10 +113,24 @@ export default function StepBuilt({
                     </span>
                     <span className="shrink-0 text-fg-muted">
                       {secs(c.seconds)}
-                      {c.exit_code != null && c.exit_code !== 0 && (
-                        <span className="text-danger"> exit {c.exit_code}</span>
+                      {c.exit_code != null && (
+                        <span
+                          className={c.exit_code === 0 ? '' : 'text-danger'}
+                        >
+                          {' '}
+                          exit {c.exit_code}
+                        </span>
                       )}
                     </span>
+                    {onSetupLog && (
+                      <Button
+                        variant="link"
+                        size="sm"
+                        onClick={() => onSetupLog(c.command)}
+                      >
+                        Log
+                      </Button>
+                    )}
                   </li>
                 ))}
               </ol>

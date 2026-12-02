@@ -14,7 +14,6 @@ from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
 from civex.workflows import not_saved, step_counts
-from civex.workflows.step_counts import count_of
 from civex.workflows.failure_place import failed_at
 from civex.workflows.trial import clip_value
 from civex.workflows.logs import collapse, in_step_order
@@ -2635,8 +2634,8 @@ def _step_story(step: dict[str, Any]) -> dict[str, Any]:
     story: dict[str, Any] = {
         "depends_on": list(step.get("depends_on") or []),
         "got": [
-            StepGotResponse(name=k, count=count_of(v))
-            for k, v in (step.get("inputs") or {}).items()
+            StepGotResponse(name=k, count=c)
+            for k, c in step_counts.got_of(step.get("inputs")).items()
         ],
         "outputs": clip_value(outputs)[0] if outputs else None,
     }

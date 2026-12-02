@@ -13,6 +13,8 @@ import RunStats from '../components/jobs/RunStats'
 import { RecordLink } from '../components/records/RecordLink'
 import { useCancelJob, useRerunJob, useWorkflows } from '../hooks/useWorkflows'
 import { useRecord } from '../hooks/useRecords'
+import { useFeatures } from '../hooks/useFeatures'
+import { featureOn } from '../utils/features'
 import { useCollection } from '../hooks/useCollections'
 import { recordTrail } from '../utils/recordTrail'
 import { GLOSSARY } from '../utils/glossary'
@@ -36,6 +38,22 @@ import {
 const POLL_MS = 2000
 
 /** "2.5 runner minutes (small)": what a host's run cost, when it says. */
+/** How long the host keeps what each step got and gave: "Step details kept
+ * until 16:29 (6 hours after the run)", or that they were removed. */
+function keptText(
+  hours: number,
+  kept: boolean,
+  finishedAt: string | null,
+): string {
+  const after = `${hours.toLocaleString()} hour${hours === 1 ? '' : 's'} after the run`
+  if (!kept) return `Step details were removed ${after}.`
+  if (!finishedAt) return `Step details are kept until ${after}.`
+  const until = new Date(new Date(finishedAt).getTime() + hours * 3_600_000)
+  return `Step details kept until ${formatTimestamp(until.toISOString(), {
+    seconds: false,
+  })} (${after}).`
+}
+
 function costText(run: RunRow): string {
   if (!run.minutes) return ''
   const m = run.minutes < 10 ? run.minutes.toFixed(1) : Math.round(run.minutes)
@@ -111,6 +129,9 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
   const details = !!run && run.may_see_details !== false
   const now = useNow(live)
   const { data: workflows } = useWorkflows()
+  // The workflow's page opens only where workflows are offered (on a host,
+  // while the project's library is).
+  const workflowsOpen = featureOn(useFeatures(), 'workflows')
   const { data: localArtifacts } = useQuery({
     queryKey: ['job-artifacts', id],
     queryFn: () => jobsApi.artifacts(id),
@@ -182,7 +203,6 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
   const tally = runTally(run, changes)
   const fields = [...new Set((changes?.fields ?? []).map((x) => x.label))]
   const kept = run.flow_kept !== false
-  const expired = run.flow_hours != null && !kept
   const when = run.started_at ?? run.created_at
   const failedAgain =
     hosted &&
@@ -194,7 +214,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
     <Page
       breadcrumbs={[...crumbs, { label: `Run ${run.id.slice(0, 8)}` }]}
       title={
-        wf ? (
+        wf && workflowsOpen ? (
           <Link
             to={`/workflows/${encodeURIComponent(wf.stem)}`}
             className="hover:underline"
@@ -329,9 +349,9 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
                 Pick a record below to see what each step got and gave on it.
               </span>
             )}
-            {expired && (
+            {run.flow_hours != null && (
               <span className="text-xs text-fg-muted">
-                Step details are kept for {run.flow_hours} hours.
+                {keptText(run.flow_hours, kept, run.finished_at)}
               </span>
             )}
           </div>

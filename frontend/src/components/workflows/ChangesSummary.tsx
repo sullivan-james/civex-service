@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { Button } from '../ui'
 import type { KindChanges } from '../../api/workflows'
+import { formatBytes } from '../../utils/format'
 
 export type { KindChanges }
 
@@ -13,12 +14,17 @@ const listed = (fields: string[]) =>
     ? fields.join(', ')
     : `${fields.slice(0, 3).join(', ')} and ${fields.length - 3} more`
 
-const show = (v: unknown) =>
-  v === null || v === undefined || v === ''
-    ? '—'
-    : typeof v === 'object'
-      ? JSON.stringify(v)
-      : String(v)
+/** A value in a cell: a file by its name (and size). */
+const show = (v: unknown): string => {
+  if (v === null || v === undefined || v === '') return '—'
+  if (typeof v !== 'object') return String(v)
+  const f = v as { file?: unknown; size?: unknown }
+  if (typeof f.file === 'string')
+    return typeof f.size === 'number'
+      ? `${f.file} (${formatBytes(f.size)})`
+      : f.file
+  return JSON.stringify(v)
+}
 
 /** "Creates 14 Selection records · Updates Status on 1 Recording · Attaches 2
  * files · Deletes 1 Recording"; '' when nothing changes. `past` says it of a

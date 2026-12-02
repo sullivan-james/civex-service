@@ -1270,12 +1270,16 @@ def summarize_updates(
 ) -> dict[str, Any] | None:
     """What `changes` do to records, as the editor lists it: how many are updated
     and which fields, how many are made, deleted or given files, and the first
-    few changes as `{record, name, field, old, new}`; None when it does none."""
+    few changes as `{record, name, field, old, new}`; None when it does none.
+    A file is shown as `{file, size}`, any other value as text of at most
+    `CHANGE_CHARS`."""
     by_id = {str(r.id): r for r in records}
 
     def clip(v: Any) -> Any:
+        if isinstance(v, dict) and "sha256" in v and "filename" in v:
+            return {"file": str(v["filename"]), "size": v.get("size")}
         text = v if isinstance(v, str) else json.dumps(v, default=str)
-        return text if len(text) <= 60 else text[:60] + "…"
+        return text if len(text) <= CHANGE_CHARS else text[:CHANGE_CHARS] + "…"
 
     fields: list[str] = []
     preview: list[dict[str, Any]] = []
@@ -1310,8 +1314,10 @@ def summarize_updates(
     )
 
 
-#: Rows kept per kind for the editor's table of changes.
-KIND_ROWS = 50
+#: Rows kept per kind for the table of changes (the editor's, a run's page).
+KIND_ROWS = 200
+#: Characters kept of a value in it.
+CHANGE_CHARS = 500
 
 
 def _changes_by_kind(
@@ -1367,8 +1373,29 @@ def _changes_by_kind(
         name = getattr(rec, "natural_name", None)
         row(g, {"record": rid, "name": name, "op": "update", "values": vals})
     for f in changes.files:
-        rec = by_id.get(str(f.get("record")))
-        of(getattr(rec, "schema_name", None))["files"] += 1
+        rid = str(f.get("record"))
+        rec = by_id.get(rid)
+        g = of(getattr(rec, "schema_name", None))
+        g["files"] += 1
+        # The file it attaches, by name, on that record's row.
+        field = str(f.get("field") or "")
+        new = {"file": Path(str(f.get("path") or "")).name}
+        mine = next((r for r in g["rows"] if r["record"] == rid), None)
+        if mine is None and rec is not None:
+            row(
+                g,
+                {"record": rid, "name": rec.natural_name, "op": "update", "values": {}},
+            )
+            mine = (
+                g["rows"][-1] if g["rows"] and g["rows"][-1]["record"] == rid else None
+            )
+        if mine is not None and field:
+            mine["values"][field] = {
+                "old": clip(rec.data.get(field)) if rec is not None else None,
+                "new": new,
+            }
+            if field not in g["fields"] and len(g["fields"]) < 20:
+                g["fields"].append(field)
     for rid in changes.delete:
         rec = by_id.get(rid)
         g = of(getattr(rec, "schema_name", None))

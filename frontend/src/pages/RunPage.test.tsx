@@ -211,7 +211,7 @@ describe('RunPage', () => {
       await within(step).findByText('Gave on this record'),
     ).toBeInTheDocument()
     expect(
-      within(step).getByText('a.csv · 1,200 B · text/csv'),
+      within(step).getByText('a.csv · 1.2KB · text/csv'),
     ).toBeInTheDocument()
     expect(within(step).getByText(/slope/)).toBeInTheDocument()
   })
@@ -219,7 +219,25 @@ describe('RunPage', () => {
   it('says how long step details are kept once they are gone', async () => {
     page(answer({ flow_hours: 6, flow_kept: false }), true)
     expect(
-      await screen.findByText('Step details are kept for 6 hours.'),
+      await screen.findByText(
+        'Step details were removed 6 hours after the run.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('says until when step details are kept', async () => {
+    page(
+      answer({
+        flow_hours: 6,
+        flow_kept: true,
+        finished_at: '2026-01-02T10:29:00Z',
+      }),
+      true,
+    )
+    expect(
+      await screen.findByText(
+        /^Step details kept until .*\(6 hours after the run\)\.$/,
+      ),
     ).toBeInTheDocument()
   })
 

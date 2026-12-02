@@ -13,6 +13,14 @@ from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows.builtins import BUILTINS
 from civex.workflows import executor
 from civex.workflows.definition import WorkflowDef
+from civex.workflows.step_flow import GIVEN_KEY
+
+
+def _given(record) -> dict:
+    """What the run hands a step of a one-record run: that record."""
+    fields = {"name": "alice"}
+    one = {"id": str(record.id), "name": "alice", "schema": "doc", "fields": fields}
+    return {GIVEN_KEY: {"count": 1, "records": [one]}}
 
 
 def test_run_returns_a_success_record_per_step(
@@ -40,7 +48,7 @@ steps:
             "step_id": "read",
             "plugin": "civex.value_from_filename@1",
             "status": "success",
-            "inputs": {},
+            "inputs": _given(record),
             "outputs": {"value": "alice", "filename": "alice", "extracted": "alice"},
             "duration_seconds": step_executions[0]["duration_seconds"],
             "error": None,
@@ -178,7 +186,7 @@ steps:
             "step_id": "read",
             "plugin": "civex.value_from_filename@1",
             "status": "success",
-            "inputs": {},
+            "inputs": _given(record),
             "outputs": {"value": "alice", "filename": "alice", "extracted": "alice"},
             "duration_seconds": finished.step_executions[0]["duration_seconds"],
             "error": None,

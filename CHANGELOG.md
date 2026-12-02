@@ -29,6 +29,19 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- A run's page shows what each step got and gave: the records it was handed
+  (with their fields, or by name for a batch), the files staged for it, what
+  it took from earlier steps, and the values it proposed, whole while the step
+  fits its budget ("Trimmed to fit" only when it does not). Between steps, a
+  line says what one step passed to the next. The step keeps what it got under
+  `inputs["civex:given"]`; a host's `run:` steps no longer keep empty inputs.
+- The run page says the environment once, above the steps; a step in another
+  image says so on its card, and a step that runs on the server says that. A
+  setup command shows its time, exit code and a link to its part of the log.
+- The run page says until when a host keeps step details, and that they were
+  removed once they are. The link to the workflow shows only where its page
+  opens.
+
 - `civex clone` and `civex sync connect` without an invite open your browser at
   the server's sign-in page to approve this computer, and print the link and
   code as well, for another device such as a phone. `--no-browser` only prints;

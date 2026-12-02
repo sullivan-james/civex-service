@@ -38,7 +38,7 @@ from civex.workflows.hosted_runs import (
 from civex.server.models import run_stories
 from civex.workflows.step_counts import COUNTS_KEY
 from civex.workflows.logs import in_step_order, is_step_mark, step_lines
-from civex.workflows.trial import clip_value
+from civex.workflows.step_flow import narrow_to_record, step_flow
 
 # The records a run's step cards are read from (what each got, saved and gave).
 MAX_STORY_RECORDS = 500
@@ -422,19 +422,21 @@ def run_step(
     if isinstance(step.get("outputs"), dict) and COUNTS_KEY in step["outputs"]:
         # Only counts kept: the host kept what it took in and gave.
         raise HTTPException(410, detail="Step details are not kept here.")
-    inputs, cut_in = clip_value(step.get("inputs") or {})
-    outputs, cut_out = clip_value(step.get("outputs"))
+    (kept,) = step_flow([step])
+    if record:
+        kept = narrow_to_record(kept, record)
     return RunStepDetailResponse(
         job_id=str(job.id),
         record_id=str(job.record_id) if job.record_id else None,
         step_id=step_id,
-        plugin=step.get("plugin") or "",
-        status=step.get("status") or "",
-        duration_seconds=step.get("duration_seconds") or 0.0,
-        inputs=inputs,
-        outputs=outputs,
-        error=step.get("error"),
-        clipped=cut_in or cut_out,
+        plugin=kept["plugin"],
+        status=kept["status"],
+        duration_seconds=kept["duration_seconds"],
+        inputs=kept["inputs"] or {},
+        outputs=kept["outputs"],
+        error=kept["error"],
+        clipped=bool(kept["clipped"]),
+        names_only=kept["clipped"] == "names",
     )
 
 
@@ -444,6 +446,8 @@ def _kept_step(
     kept = hosted.step_flow(run_id, step_id, record)
     if kept is None:
         raise HTTPException(410, detail=f"Step details are kept for {hours:g} hours.")
+    if record:
+        kept = narrow_to_record(kept, record)
     return RunStepDetailResponse(
         job_id=str(kept.get("job_id") or ""),
         record_id=kept.get("record_id"),

@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from civex.workflows import not_saved
+from civex.workflows.step_flow import GIVEN_KEY
 
 __all__ = [
     "COUNTS_KEY",
@@ -20,6 +21,7 @@ __all__ = [
     "WROTE",
     "count_of",
     "counts_of",
+    "got_of",
     "items",
     "step_counts",
     "stored",
@@ -85,6 +87,24 @@ def items(value: Any) -> int:
     return 1 if value not in (None, "", {}) else 0
 
 
+def got_of(inputs: Any) -> dict[str, int | None]:
+    """What a step got, as counts: `records` and `files` the run handed it
+    (`GIVEN_KEY`), then each of its `inputs:` (None when not countable)."""
+    if not isinstance(inputs, dict):
+        return {}
+    got: dict[str, int | None] = {}
+    given = inputs.get(GIVEN_KEY)
+    if isinstance(given, dict):
+        if isinstance(given.get("count"), int):
+            got["records"] = given["count"]
+        if isinstance(given.get("staged"), int):
+            got["files"] = given["staged"]
+    for k, v in inputs.items():
+        if k != GIVEN_KEY:
+            got[str(k)] = count_of(v)
+    return got
+
+
 def step_counts(
     status: str, inputs: Any, outputs: Any, *, examples: bool = True
 ) -> dict[str, Any]:
@@ -93,11 +113,7 @@ def step_counts(
     `problems` (why it did not save some, `examples` only when asked), `wrote`
     (records created, set and deleted, for a step that wrote records) and
     `gave` (output name: how many items)."""
-    out: dict[str, Any] = {
-        "got": {str(k): count_of(v) for k, v in (inputs or {}).items()}
-        if isinstance(inputs, dict)
-        else {}
-    }
+    out: dict[str, Any] = {"got": got_of(inputs)}
     if not isinstance(outputs, dict):
         return out
     if not_saved.is_saving(outputs):

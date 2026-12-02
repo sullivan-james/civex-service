@@ -32,6 +32,7 @@ from civex.workflows import jobs as jobs_mod
 from civex.workflows.artifacts import ARTIFACTS_FOLDER
 from civex.workflows.pending import APPLY_STEP, with_implicit_apply
 from civex.workflows.progress import RUNS
+from civex.workflows.step_flow import GIVEN_KEY, given_of
 from civex.workflows import live
 
 log = logging.getLogger(__name__)
@@ -317,6 +318,33 @@ def run(
         if made is not None:
             shutil.rmtree(made, ignore_errors=True)
             ctx.run_dir = None
+
+
+def _given(step: StepDef, ctx: WorkflowContext) -> dict[str, Any]:
+    """What the run hands `step`, for its page (`step_flow.given_of`): Save to
+    record the changes earlier steps proposed (taken before it saves them), any
+    other step its records as it sees them; never a reason for a run to fail."""
+    try:
+        if step.plugin == APPLY_STEP:
+            return given_of(proposals=list(ctx.pending.proposals), refs=step.inputs)
+        records = ctx.pending.overlay(
+            ctx.batch or ([ctx.record] if ctx.record is not None else [])
+        )
+        return given_of(
+            records,
+            files=step.run.files if step.run is not None else None,
+            staged=step.run is not None,
+            refs=step.inputs,
+        )
+    except Exception:
+        log.debug("  [%s] what it was given is not kept", step.id, exc_info=True)
+        return {}
+
+
+def _with_given(inputs: dict[str, Any], given: dict[str, Any]) -> dict[str, Any]:
+    """A step's recorded inputs: its `inputs:` and what the run handed it."""
+    safe = _json_safe(inputs)
+    return {**safe, GIVEN_KEY: _json_safe(given)} if given else safe
 
 
 def _kept(step_executions: list[dict[str, Any]], execution: StepExecution) -> None:
@@ -793,6 +821,7 @@ def _run_segment(
         if left <= 0:
             raise _out_of_time(lead, budget, step_executions)
     inputs: dict[str, Any] = {}
+    taken: dict[str, dict[str, Any]] = {}
     try:
         records = ctx.pending.overlay(
             ctx.batch or ([ctx.record] if ctx.record is not None else [])
@@ -807,6 +836,7 @@ def _run_segment(
             if left is not None:
                 timeout = min(timeout, left)
             step_inputs = _resolve_inputs(step.inputs, step_outputs)
+            taken[step.id] = _with_given(step_inputs, _given(step, ctx))
             job_steps.append(
                 jobs_mod.JobStep(
                     id=step.id,
@@ -853,7 +883,7 @@ def _run_segment(
                 step_id=lead.id,
                 plugin=lead.plugin,
                 status="failed",
-                inputs=_json_safe(inputs),
+                inputs=taken.get(lead.id) or _json_safe(inputs),
                 outputs=None,
                 duration_seconds=time.perf_counter() - t0,
                 error=str(e),
@@ -904,7 +934,7 @@ def _run_segment(
                     step_id=step.id,
                     plugin=step.plugin,
                     status="failed",
-                    inputs={},
+                    inputs=taken.get(step.id, {}),
                     outputs=(
                         _json_safe(outputs)
                         if tolerated
@@ -943,7 +973,7 @@ def _run_segment(
                     step_id=step.id,
                     plugin=step.plugin,
                     status="failed",
-                    inputs={},
+                    inputs=taken.get(step.id, {}),
                     outputs=None,
                     duration_seconds=took,
                     error=undelivered,
@@ -980,7 +1010,7 @@ def _run_segment(
                 step_id=step.id,
                 plugin=step.plugin,
                 status="success",
-                inputs={},
+                inputs=taken.get(step.id, {}),
                 outputs=_json_safe(outputs),
                 duration_seconds=took,
                 depends_on=sorted(dependency_graph[step.id]),
@@ -1094,8 +1124,10 @@ def _run(
                 raise _out_of_time(step, budget, step_executions)
             timeout = min(timeout, left)
         inputs: dict[str, Any] = {}
+        given: dict[str, Any] = {}
         try:
             inputs = _resolve_inputs(step.inputs, step_outputs)
+            given = _given(step, ctx)
             if step.run is not None:
                 run_it = _run_for_each if step.for_each else _run_program_step
                 result = run_it(wf, step, ctx, inputs, timeout, step_outputs)
@@ -1108,7 +1140,7 @@ def _run(
                         step_id=step.id,
                         plugin=step.plugin,
                         status="success",
-                        inputs=_json_safe(inputs),
+                        inputs=_with_given(inputs, given),
                         outputs=_json_safe(result.outputs),
                         duration_seconds=time.perf_counter() - t,
                         depends_on=sorted(dependency_graph[step.id]),
@@ -1163,7 +1195,7 @@ def _run(
                         step_id=step.id,
                         plugin=step.plugin,
                         status="failed",
-                        inputs=_json_safe(inputs),
+                        inputs=_with_given(inputs, given),
                         outputs=_json_safe(step_outputs[step.id]),
                         duration_seconds=time.perf_counter() - t,
                         error=str(e),
@@ -1177,7 +1209,7 @@ def _run(
                     step_id=step.id,
                     plugin=step.plugin,
                     status="failed",
-                    inputs=_json_safe(inputs),
+                    inputs=_with_given(inputs, given),
                     outputs=(
                         {"warnings": e.warnings}  # type: ignore[attr-defined]
                         if getattr(e, "warnings", None)
@@ -1204,7 +1236,7 @@ def _run(
                 step_id=step.id,
                 plugin=step.plugin,
                 status="success",
-                inputs=_json_safe(inputs),
+                inputs=_with_given(inputs, given),
                 outputs=_json_safe(result.outputs),
                 duration_seconds=time.perf_counter() - t,
                 depends_on=sorted(dependency_graph[step.id]),
