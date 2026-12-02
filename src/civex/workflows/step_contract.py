@@ -47,6 +47,7 @@ a preview, only returns) what came back.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 from contextlib import nullcontext
@@ -1427,7 +1428,11 @@ def hold_changes(
     if pending is None:
         apply_changes(ctx, changes, out_dir, records)
     else:
-        pending.add(propose_changes(ctx, changes, out_dir, records, step))
+        said = pending.add(propose_changes(ctx, changes, out_dir, records, step))
+        if said:
+            logging.getLogger("civex.workflows.executor").info(
+                "  [%s] %s", step or "step", said
+            )
 
 
 def apply_changes(

@@ -15,6 +15,8 @@ import { useSchemas } from '../../hooks/useSchemas'
 import { useCollections } from '../../hooks/useCollections'
 import { readDraft, type DraftStep } from '../../utils/workflowModel'
 import { APPLY_PLUGIN as APPLY_STEP } from '../../pages/runSummary'
+import type { SaveStage } from '../../api/saveStage'
+import { SaveRows } from './SaveRows'
 import { stepName } from '../../utils/workflowFlow'
 import { settingsOf } from '../../utils/pluginSettings'
 import { GLOSSARY, stepStatusLabel } from '../../utils/glossary'
@@ -545,7 +547,7 @@ function Connector() {
   )
 }
 
-/** One stage of a run: Setting up, Running, Saving. */
+/** One stage of a run: Setting up, Running, Save changes. */
 function Stage({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="flex flex-col gap-2">
@@ -674,7 +676,8 @@ function SettingUp({
  * (each step its own block, one line until opened: name, status, time and
  * what went in and out; opened: what it got above what it gave, its problems
  * and its own log; between two steps a line says what passed from one to the
- * next), and Saving (Save to record). The same for a run and for a trial
+ * next), and Save changes (what was saved, per kind and field, and what was
+ * not allowed or already so; a trial: Would save). The same for a run and for a trial
  * (`flowOf`). */
 export default function RunSteps({
   steps,
@@ -687,6 +690,8 @@ export default function RunSteps({
   flowOf,
   notices = {},
   gotExtra,
+  save,
+  trial = false,
 }: {
   steps: RunStepDetail[]
   /** The workflow, when it is still in the library. */
@@ -706,6 +711,10 @@ export default function RunSteps({
   notices?: Record<string, ReactNode>
   /** More to show under what a step got. */
   gotExtra?: (stepId: string) => ReactNode
+  /** The save stage: per kind and field, saved, not allowed and unchanged. */
+  save?: SaveStage | null
+  /** A test: the save is what a run *would* save. */
+  trial?: boolean
 }) {
   const { data: detail } = useWorkflow(stem ?? '')
   const [open, setOpen] = useState<Record<string, boolean>>({})
@@ -796,6 +805,7 @@ export default function RunSteps({
   }
 
   if (steps.length === 0) return null
+  const saveTitle = trial ? 'Would save' : 'Save changes'
 
   const block = (st: RunStepDetail, number: number | null) => {
     const { index, own } = ownOf(st)
@@ -1047,7 +1057,7 @@ export default function RunSteps({
                     <Handoff
                       source={source}
                       st={st}
-                      to={running[i + 1] ? nameOf(next) : 'Saving'}
+                      to={running[i + 1] ? nameOf(next) : saveTitle}
                       fetch={!!open[st.step_id] || small(st)}
                     />
                   )}
@@ -1057,11 +1067,12 @@ export default function RunSteps({
           </ol>
         </Stage>
       )}
-      {saving.length > 0 && (
-        <Stage title="Saving">
+      {(saving.length > 0 || save) && (
+        <Stage title={saveTitle}>
           {saving.map((st) => (
             <div key={st.step_id}>{block(st, null)}</div>
           ))}
+          {save && <SaveRows stage={save} trial={trial} />}
         </Stage>
       )}
     </div>

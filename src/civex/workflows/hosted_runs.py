@@ -185,6 +185,8 @@ class HostSetupCommand:
     # None: not known (the setup ran as one script and only its whole time is
     # known, or it stopped before this command).
     exit_code: int | None = None
+    # The host kept this line's result from an earlier run (nothing ran now).
+    reused: bool = False
 
 
 @dataclass(frozen=True)
@@ -491,6 +493,8 @@ class HostTrialRecord:
     # and what the trial wanted to change.
     not_allowed: list[dict[str, Any]] = field(default_factory=list)
     wanted: list[dict[str, Any]] = field(default_factory=list)
+    # `TrialResult.save`: the save stage a run would have (`ChangeGate.save_stage`).
+    save: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

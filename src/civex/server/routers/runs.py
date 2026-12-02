@@ -21,6 +21,7 @@ from civex.server.models import (
     RunChangesResponse,
     RunHeldChangeResponse,
     RunNotAllowedResponse,
+    SaveStageResponse,
     RunRecordChangeBrief,
     RunRecordRowResponse,
     RunRecordsResponse,
@@ -284,7 +285,10 @@ def _add_saving(
     ctx: AppContext, out: RunChangesResponse, jobs: list[uuid.UUID]
 ) -> None:
     """What `may_change` refused, and what a run waiting for review holds."""
+    saves: list[dict[str, Any]] = []
     for status, saving in ctx.job_svc.savings_of(jobs):
+        if saving.get("save"):
+            saves.append(saving["save"])
         out.not_allowed_count += int(saving.get("not_allowed_count") or 0)
         for n in saving.get("not_allowed") or []:
             if len(out.not_allowed) < MAX_NOT_ALLOWED_SHOWN:
@@ -297,6 +301,7 @@ def _add_saving(
             if len(out.held) >= MAX_HELD_SHOWN:
                 break
             out.held.append(_held_change(ctx, op))
+    out.save = SaveStageResponse.merged(saves)
 
 
 def _held_change(ctx: AppContext, op: dict) -> RunHeldChangeResponse:

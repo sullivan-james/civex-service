@@ -25,13 +25,15 @@ APPLY_STEP = "civex.apply@1"
 class Pending:
     def __init__(self) -> None:
         self.proposals: list[Proposal] = []
-        # What the last `apply` saved, a line per step that proposed it: the
-        # Apply step's log (counts and field names, never values).
+        # What the last `apply` did (saved, not allowed and why, unchanged):
+        # the save stage's log, counts only.
         self.said: list[str] = []
 
-    def add(self, proposal: Proposal) -> None:
+    def add(self, proposal: Proposal) -> str | None:
+        """Keep `proposal`; what it proposes, for the step's log."""
         if proposal.set or proposal.create or proposal.delete:
             self.proposals.append(proposal)
+        return said_of(proposal)
 
     def __bool__(self) -> bool:
         return bool(self.proposals)
@@ -76,11 +78,24 @@ class Pending:
 
     def apply(self, ctx: Any) -> dict[str, int]:
         """Write everything pending, in the order the steps proposed it."""
+        from civex.workflows.may_change import said_of_save
+
         counts = self.counts()
         proposals, self.proposals = self.proposals, []
+        gate = getattr(ctx, "gate", None)
+        before = gate.tally() if gate is not None else {}
         for p in proposals:
             apply_proposal(ctx, p)
-        self.said = said_of(proposals) or ["Nothing to save"]
+        said = (
+            said_of_save(
+                before,
+                gate.tally(),
+                trial=getattr(ctx, "trial_scope", None) is not None,
+            )
+            if gate is not None
+            else []
+        )
+        self.said = said or ["Nothing to save"]
         return counts
 
 
@@ -88,27 +103,23 @@ def _records(n: int) -> str:
     return f"{n} record" if n == 1 else f"{n} records"
 
 
-def said_of(proposals: list[Proposal]) -> list[str]:
-    """A line per step that proposed changes: how many records it changed
-    (and which fields), made and deleted."""
-    out: list[str] = []
-    for p in proposals:
-        parts = []
-        if p.set:
-            fields = sorted({k for f in p.set.values() for k in f})
-            named = ", ".join(fields[:5]) + (
-                f" and {len(fields) - 5} more" if len(fields) > 5 else ""
-            )
-            parts.append(
-                f"changed {_records(len(p.set))}" + (f" ({named})" if named else "")
-            )
-        if p.create:
-            parts.append(f"made {_records(len(p.create))}")
-        if p.delete:
-            parts.append(f"deleted {_records(len(p.delete))}")
-        if parts:
-            out.append(f"Saved from {p.step or 'a step'}: " + "; ".join(parts))
-    return out
+def said_of(proposal: Proposal) -> str | None:
+    """What a step proposed, one line for its log (counts and field names,
+    never values): "Proposed: 56 fields on 1 record (dc_mean, …)"."""
+    parts = []
+    n = sum(len(f) for f in proposal.set.values())
+    if n:
+        names = sorted({k for f in proposal.set.values() for k in f})
+        named = ", ".join(names[:5]) + (", …" if len(names) > 5 else "")
+        parts.append(
+            f"{n} field{'' if n == 1 else 's'} on {_records(len(proposal.set))}"
+            + (f" ({named})" if named else "")
+        )
+    if proposal.create:
+        parts.append(f"{_records(len(proposal.create))} to add")
+    if proposal.delete:
+        parts.append(f"{_records(len(proposal.delete))} to delete")
+    return "Proposed: " + "; ".join(parts) if parts else None
 
 
 def implicit_apply_steps(steps: list[StepDef]) -> list[StepDef]:

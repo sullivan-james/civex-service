@@ -89,10 +89,11 @@ def concise(text: str | None) -> str | None:
 
 
 #: The engine's own line about a step: "[s] ✓ 0.690s", "[s] ✗ ...", "[s]
-#: skipped: ...", "✓ done (...)", what Apply saved. The log, not what a
+#: skipped: ...", "✓ done (...)", what a step proposed and what the save did. The log, not what a
 #: record's run said.
 _STEP_MARK = re.compile(
-    r"^(\[[^\]]*\] ?)?(✓|✗|skipped: its condition|Saved from |Nothing to save$)"
+    r"^(\[[^\]]*\] ?)?(✓|✗|skipped: its condition|Saved from |Nothing to save$"
+    r"|Proposed: |Saved \d|Would save \d|Not allowed: \d|Unchanged: \d)"
 )
 
 

@@ -148,12 +148,14 @@ from civex.workflows.step_cli import (
     valid_artifact_name,
 )
 from civex.workflows.step_find import serve_find, wanted as find_wanted
+from civex.workflows.step_runner import env_name
 from civex.workflows.step_sdk import sdk_files
 
 if TYPE_CHECKING:
     from civex.project import Project
 
 __all__ = [
+    "env_name",
     "ARTIFACT_FILES",
     "ARTIFACT_MANIFEST",
     "MAX_FAILED_RECORDS",
@@ -650,6 +652,7 @@ def try_for_host(
                     made_up=made_up is not None,
                     not_allowed=got["not_allowed"],
                     wanted=got["wanted"],
+                    save=got["save"],
                 )
             )
     finally:

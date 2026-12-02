@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { runKey, useSample } from '../Sample'
 import { Outcome } from '../Outcome'
-import { wouldDo } from '../../../utils/stepGave'
+import { notAllowedTail, wouldDo } from '../../../utils/stepGave'
+import { saveOf } from '../../../api/saveStage'
 import type { StepInfo } from '../../../api/steps'
 
 /** The Test side of the Steps tab: plainly apart from Build, so nobody takes
@@ -50,7 +51,7 @@ export function TestOutcome({
       <Outcome
         result={last.result}
         plugins={plugins}
-        summary={`${wouldDo(last.result.changes, label)}.`}
+        summary={`${wouldDo(last.result.changes, label)}${notAllowedTail(saveOf(last.result))}.`}
       />
     </div>
   )

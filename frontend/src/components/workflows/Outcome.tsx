@@ -25,6 +25,7 @@ import { explainFailure, stepProblems } from '../../utils/runNarrative'
 import { fileChanges, stepNotes, trialSteps } from '../../utils/trialFiles'
 import { TrialFiles } from './TrialFiles'
 import RunSteps from '../jobs/RunSteps'
+import { saveOf } from '../../api/saveStage'
 import RunWarnings from '../jobs/RunWarnings'
 
 function asField(f: { field: string; label: string; dtype: string | null }) {
@@ -297,6 +298,8 @@ export function Outcome({
         <RunSteps
           steps={trialSteps(result.steps)}
           flowOf={flowOf}
+          save={saveOf(result)}
+          trial
           gotExtra={(id) => {
             const st = result.steps.find((s) => s.step_id === id)
             return st ? <ResolvedInputs step={st} /> : null

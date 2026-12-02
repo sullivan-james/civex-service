@@ -289,11 +289,9 @@ def run(
     job_id = getattr(ctx, "job_id", None)
     ctx.capabilities = wf.needs.capabilities
     if getattr(ctx, "gate", False) is None:
-        # Every change the run saves is held to its `may_change`; a trial
-        # refuses none, only notes what would be refused.
-        ctx.gate = ChangeGate(
-            wf.permissions.data, observe=getattr(ctx, "trial_scope", None) is not None
-        )
+        # Every change the run saves is held to its `permissions.data`; a
+        # trial too, so what it shows is what a run would save.
+        ctx.gate = ChangeGate(wf.permissions.data)
     # One folder for the whole run: files plugins ask for and values too
     # large to send inline are kept here, so a later step can read what an
     # earlier one wrote; removed when the run ends, however it ends.

@@ -79,6 +79,7 @@ from civex.server.models import (
     WorkflowTrialRequest,
     RunNotAllowedResponse,
     WorkflowTrialResponse,
+    SaveStageResponse,
     WorkflowStepResponse,
     WorkflowTypesResponse,
     WorkflowTriggerResponse,
@@ -1194,6 +1195,7 @@ def _host_row(r: HostTrialRecord) -> TrialOnRecord:
                 RunNotAllowedResponse.model_validate(n) for n in r.not_allowed[:200]
             ],
             wanted=r.wanted,
+            save=SaveStageResponse.from_saved(r.save),
         ),
     )
 

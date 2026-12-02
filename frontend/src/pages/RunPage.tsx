@@ -11,6 +11,7 @@ import RunArtifacts from '../components/jobs/RunArtifacts'
 import RunWarnings from '../components/jobs/RunWarnings'
 import RunStats from '../components/jobs/RunStats'
 import { NotAllowed, ReviewBar } from '../components/jobs/RunSaving'
+import { saveOf } from '../api/saveStage'
 import { RecordLink } from '../components/records/RecordLink'
 import { useCancelJob, useRerunJob, useWorkflows } from '../hooks/useWorkflows'
 import { useRecord } from '../hooks/useRecords'
@@ -371,6 +372,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
               record={kept ? picked : null}
               flowKept={kept}
               fields={fields}
+              save={saveOf(changes)}
             />
           ) : (
             <p className="text-sm text-fg-muted">
@@ -414,7 +416,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
           !live &&
           details && <RunImpact runId={run.id} canUndo={!!run.can_undo} />
         )}
-        <NotAllowed run={run} />
+        {!saveOf(changes) && <NotAllowed run={run} />}
 
         <RunArtifacts
           runId={run.id}

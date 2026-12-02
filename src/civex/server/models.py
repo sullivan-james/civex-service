@@ -2527,6 +2527,72 @@ class RunNotAllowedResponse(BaseModel):
     step: str | None = None
 
 
+class SaveRowResponse(BaseModel):
+    """One row of a run's save stage: changes of one kind of record, one field
+    (or adding/deleting records), by what became of them."""
+
+    kind: str | None = None
+    collection: str | None = None
+    op: str = Field(description="add, update, delete, add_files or remove_files.")
+    field: str | None = Field(default=None, description="None for add and delete.")
+    saved: int = Field(default=0, description="Saved (a trial: would be saved).")
+    not_allowed: int = Field(
+        default=0, description="Left out: `permissions.data` does not allow them."
+    )
+    unchanged: int = Field(default=0, description="Already held that value.")
+    reason: str | None = Field(
+        default=None, description='Why not allowed, short: "Selection: can\'t edit".'
+    )
+
+
+class SaveStageResponse(BaseModel):
+    """A run's save, its own stage after the steps: the steps propose, this
+    saves what `permissions.data` allows, all at once."""
+
+    rows: list[SaveRowResponse] = Field(
+        default_factory=list,
+        description="Per kind and field, those with changes not allowed first "
+        "(at most 200).",
+    )
+    more_rows: int = Field(default=0, description="Rows beyond those in `rows`.")
+    saved: int = 0
+    not_allowed: int = 0
+    unchanged: int = 0
+
+    @classmethod
+    def from_saved(cls, save: dict[str, Any] | None) -> SaveStageResponse | None:
+        return cls.model_validate(save) if save else None
+
+    @classmethod
+    def merged(cls, saves: list[dict[str, Any]]) -> SaveStageResponse | None:
+        """Several civex runs' save stages (one run of many records) as one."""
+        if not saves:
+            return None
+        rows: dict[tuple, dict[str, Any]] = {}
+        more = 0
+        for save in saves:
+            more += int(save.get("more_rows") or 0)
+            for r in save.get("rows") or []:
+                key = (r.get("kind"), r.get("collection"), r.get("op"), r.get("field"))
+                row = rows.setdefault(
+                    key, {**r, "saved": 0, "not_allowed": 0, "unchanged": 0}
+                )
+                for n in ("saved", "not_allowed", "unchanged"):
+                    row[n] += int(r.get(n) or 0)
+                row["reason"] = row.get("reason") or r.get("reason")
+        ordered = sorted(
+            rows.values(),
+            key=lambda r: (not r["not_allowed"], str(r["kind"]), str(r["field"])),
+        )
+        return cls(
+            rows=[SaveRowResponse.model_validate(r) for r in ordered[:200]],
+            more_rows=more + max(0, len(ordered) - 200),
+            saved=sum(int(s.get("saved") or 0) for s in saves),
+            not_allowed=sum(int(s.get("not_allowed") or 0) for s in saves),
+            unchanged=sum(int(s.get("unchanged") or 0) for s in saves),
+        )
+
+
 class WorkflowTrialResponse(BaseModel):
     ok: bool = Field(description="False when a step failed; `error` says which.")
     steps: list[dict] = Field(
@@ -2552,13 +2618,17 @@ class WorkflowTrialResponse(BaseModel):
     )
     not_allowed: list[RunNotAllowedResponse] = Field(
         default_factory=list,
-        description="Changes the workflow's `permissions.data` would leave out of a "
-        "run (a trial shows them all the same).",
+        description="Changes the workflow's `permissions.data` leaves out of a "
+        "run (left out of `changes` too).",
     )
     wanted: list[dict[str, Any]] = Field(
         default_factory=list,
         description="`may_change` entries that would allow everything the "
         "trial changed ({collection, kind, fields, can}).",
+    )
+    save: SaveStageResponse | None = Field(
+        default=None,
+        description="The save a run would make after the steps, per kind and field.",
     )
     error: dict | None = Field(
         None, description="{kind, message, retryable, step} when a step failed."
@@ -2879,6 +2949,7 @@ class SetupCommandResponse(BaseModel):
     command: str
     seconds: float | None = None
     exit_code: int | None = None
+    reused: bool = False
 
 
 class StepBuiltResponse(BaseModel):
@@ -2935,6 +3006,7 @@ class StepBuiltResponse(BaseModel):
                     command=c.command[:MAX_FACT_CHARS],
                     seconds=c.seconds,
                     exit_code=c.exit_code,
+                    reused=c.reused,
                 )
                 for c in e.setup[:MAX_SETUP_COMMANDS]
             ],
@@ -3170,6 +3242,11 @@ class WorkflowRunResponse(BaseModel):
     saving_seconds: float | None = Field(
         default=None, description="How long saving its changes took, when known."
     )
+    save: SaveStageResponse | None = Field(
+        default=None,
+        description="Its save stage, per kind and field (a run on this device; a "
+        "host's runs: `/runs/{id}/changes`).",
+    )
 
     @classmethod
     def from_host(
@@ -3351,6 +3428,7 @@ def _saving_fields(saving: dict[str, Any] | None, status: str) -> dict[str, Any]
         "held_until": datetime.fromisoformat(until) if until else None,
         "can_review": held,
         "saving_seconds": saving.get("seconds"),
+        "save": SaveStageResponse.from_saved(saving.get("save")),
     }
 
 
@@ -3424,6 +3502,11 @@ class RunChangesResponse(BaseModel):
         description="A run waiting for review: the changes it holds (the first 50).",
     )
     held_count: int = Field(default=0, description="Changes held, in all.")
+    save: SaveStageResponse | None = Field(
+        default=None,
+        description="The run's save stage, per kind and field (runs since it was "
+        "kept).",
+    )
 
 
 class RunStepDetailResponse(BaseModel):

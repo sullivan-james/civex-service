@@ -117,6 +117,7 @@ def saving_of(wf_ctx: WorkflowContext, held: bool = False) -> dict:
     gate = wf_ctx.gate
     out: dict = {"seconds": round(wf_ctx.saving_seconds, 3), **gate.summary()}
     if held:
+        out.pop("save", None)  # nothing saved yet: what it holds is `held`
         out["held"] = gate.ops
         out["held_count"] = len(gate.ops)
         out["held_until"] = (datetime.now(timezone.utc) + REVIEW_FOR).isoformat()

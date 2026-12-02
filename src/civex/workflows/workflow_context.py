@@ -427,6 +427,12 @@ class WorkflowContext:
         anything.
         """
         current, data = self._app_ctx.record_svc.patched_data(record_id, fields)
+        if self.gate is not None and self.gate.by_proposal:
+            held = without_file_locations(current.data or {})
+            collection = self._collection_of(current)
+            for name, value in without_file_locations(fields).items():
+                if held.get(name) == value:
+                    self.gate.unchanged(collection, current.schema_name, name)
         if data is None:
             return current  # nothing to change: not touched, so not "affected"
         return self.update_record(record_id, data)
