@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from collections.abc import Iterable, Mapping
 from typing import Iterator
 
+from civex.db.live_notes import note_change
 from civex.db.models import (
     SyncOp,
     _STILL_WHOLE,
@@ -529,6 +530,7 @@ class LocalAuditRepository:
         passes the moment it stamps what it deletes with, so the entry and the
         stamp are one instant and every device that applies the entry stamps
         exactly the same."""
+        note_change(self._s, entity_type, entity_id, old_data, new_data)
         old_data, new_data, delta, form = stored_form(old_data, new_data)
         self._s.add(
             AuditLog(
@@ -579,6 +581,7 @@ class LocalAuditRepository:
         total = 0
         rows: list[dict[str, Any]] = []
         for entity_id, old_data, new_data in changes:
+            note_change(self._s, entity_type, entity_id, old_data, new_data)
             old_data, new_data, delta, form = stored_form(old_data, new_data)
             rows.append(
                 {
@@ -643,6 +646,7 @@ class LocalAuditRepository:
         total = 0
         lines: list[str] = []
         for entity_id, old_data, new_data in changes:
+            note_change(self._s, entity_type, entity_id, old_data, new_data)
             old_data, new_data, delta, form = stored_form(old_data, new_data)
             op_text = (
                 _copy_value("op_id", ops[entity_id])

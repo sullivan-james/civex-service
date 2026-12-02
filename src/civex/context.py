@@ -32,7 +32,7 @@ from civex.domain import features
 from civex.domain.exceptions import FeatureUnavailableError
 from civex.domain.permissions import Permissions
 from civex.domain.query import RecordQuery
-from civex.project import Project
+from civex.project import Project, live_channel
 from civex.store_copy import CopyResult as CopyResult
 from civex.store_copy import copy_objects as copy_objects
 
@@ -620,8 +620,10 @@ def build_context(
         except BaseException:
             session.close()
             raise
-    from civex.db import read_scope
+    from civex.db import live_notes, read_scope
 
+    # What is committed through this session is told to the pages showing it.
+    live_notes.attach(session, live_channel(project))
     # A collection this caller may not read is not there for any query below.
     read_scope.install(session, project.permissions.read_scope)
     schema_repo = LocalSchemaRepository(session)

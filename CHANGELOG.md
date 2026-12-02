@@ -49,6 +49,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 - The run page says until when a host keeps step details, and that they were
   removed once they are. The link to the workflow shows only where its page
   opens.
+- Pages update as things change: `GET /api/live` streams what each commit
+  changed (records and collections, with kinds and ids when few; runs and
+  trials; transfers), never the data, filtered to what the reader may see.
+  The app refreshes just the matching views and polls far less while the
+  stream is open (and as before without it). A host passes `Project.live`
+  (`civex.domain.live.LiveChannel`) to carry changes between its processes;
+  a channel with `publish_in` is told within the commit's transaction. A
+  plain `civex serve` uses an in-process channel.
 
 - `civex clone` and `civex sync connect` without an invite open your browser at
   the server's sign-in page to approve this computer, and print the link and

@@ -3,6 +3,7 @@ import type { FilterTreeWire } from '../utils/filterTree'
 import type { BatchRevert } from './audit'
 import { queryBody, type FileUpload, type RecordSelection } from './records'
 import { apiUrl, hostFetch } from '../utils/host'
+import { livePoll, onRunChanged } from '../hooks/useLiveUpdates'
 import { fileBatches, filesApi, type FileRef } from './files'
 
 export interface WorkflowInput {
@@ -350,7 +351,18 @@ export const workflowsApi = {
           sampled: started.sampled,
         }
       }
-      await new Promise((resolve) => setTimeout(resolve, pollMs))
+      // Asked again when the server says it changed, else every so often.
+      await new Promise<void>((resolve) => {
+        const stop = onRunChanged((changed) => {
+          if (changed === started.id) finish()
+        })
+        const timer = setTimeout(finish, livePoll(pollMs, 5_000))
+        function finish() {
+          clearTimeout(timer)
+          stop()
+          resolve()
+        }
+      })
     }
   },
 
