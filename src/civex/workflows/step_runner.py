@@ -353,6 +353,7 @@ class LocalStepRunner:
                             "status": "success",
                             "seconds": time.monotonic() - started,
                             "log": answer.get("log", []),
+                            "variables": answer.get("variables") or {},
                             "environment": self._environment(spec),
                         }
                     )
@@ -516,7 +517,17 @@ class LocalStepRunner:
             if line is not None:
                 e.args = (f"{message} (at line {line} of the commands)",)
             raise
-        return _shell_answer(take_failing_line(log)[0])
+        answer = _shell_answer(take_failing_line(log)[0])
+        # What the script was given (`$CIVEX_IN`, `$CIVEX_OUT`, ...), as it saw
+        # them, for "What your script gets" after a test. Never secrets.
+        answer["variables"] = self._io_env(
+            request,
+            work,
+            container=spec.image is not None and self._can_use_containers(),
+            out_name=out_name,
+            prior=prior,
+        )
+        return answer
 
     def terminal_plan(
         self, spec: Any, request: dict[str, Any], work: Path

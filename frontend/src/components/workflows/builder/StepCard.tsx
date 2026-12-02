@@ -104,6 +104,8 @@ interface Props {
   showMissing: boolean
   /** The line of the commands the last test failed on, and its setter. */
   failedLine?: number | null
+  /** What its script was given in the last test, by variable. */
+  given?: Record<string, string>
   onFailedLine?: (line: number | null) => void
   /** The YAML on screen and the scripts being edited. */
   content?: string
@@ -229,6 +231,7 @@ export function StepCard(props: Props) {
     scripts = {},
     onScripts = () => {},
     failedLine = null,
+    given,
     onFailedLine = () => {},
   } = props
   const plugin = plugins.find((p) => p.id === step.plugin)
@@ -360,6 +363,7 @@ export function StepCard(props: Props) {
             secrets={runCtx.secrets}
             problems={runCtx.problems}
             failedLine={failedLine}
+            given={given}
             insertRef={insertRef}
             io={io}
             scripts={scripts}

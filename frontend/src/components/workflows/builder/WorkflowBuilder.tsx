@@ -151,6 +151,8 @@ export function WorkflowBuilder({
   const sample = useSample()
   const { files: openFiles, setFailure } = useWorkflowFiles()
   // The line of a commands step the last test failed on, by step.
+  /** What each command step's script was given in the last test. */
+  const [given, setGiven] = useState<Record<string, Record<string, string>>>({})
   const [failed, setFailed] = useState<{ step: string; line: number } | null>(
     null,
   )
@@ -168,6 +170,17 @@ export function WorkflowBuilder({
       if (!result) return result
       const bad = result.steps.find((x) => x.status === 'failed')
       const line = failedLine(result)
+      setGiven((was) => ({
+        ...was,
+        ...Object.fromEntries(
+          result.steps
+            .filter((x) => x.outputs?.variables)
+            .map((x) => [
+              x.step_id,
+              x.outputs?.variables as Record<string, string>,
+            ]),
+        ),
+      }))
       setFailed(bad && line !== null ? { step: bad.step_id, line } : null)
       const logs = result.steps
         .flatMap((x) => (x.outputs?.log as string[] | undefined) ?? [])
@@ -487,6 +500,7 @@ export function WorkflowBuilder({
         errors={errors.get(step.id) ?? []}
         showMissing={showMissing}
         failedLine={failed?.step === step.id ? failed.line : null}
+        given={given[step.id]}
         onFailedLine={(line) =>
           setFailed(line === null ? null : { step: step.id, line })
         }

@@ -807,6 +807,11 @@ def _run_segment(
             ],
             "resolved": {},
             **({"environment": env_said} if env_said else {}),
+            **(
+                {"variables": (r or {})["variables"]}
+                if (r or {}).get("variables")
+                else {}
+            ),
         }
         step_outputs[step.id] = outputs
         log.info("  [%s] ✓ %.3fs", step.id, took)

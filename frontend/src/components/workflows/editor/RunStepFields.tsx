@@ -10,10 +10,10 @@ import { fileOfRunLine, languageOfFile } from '../../../utils/stepLanguage'
 /** What a step's command finds in its environment. */
 export const SCRIPT_GETS: { name: string; about: string }[] = [
   { name: 'CIVEX_RECORDS', about: 'the records, as JSON' },
-  { name: 'CIVEX_IN', about: 'folder of what earlier steps gave' },
+  { name: 'CIVEX_IN', about: 'folder of what it is given' },
   { name: 'CIVEX_OUT', about: 'folder for what it gives' },
   { name: 'CIVEX_ARTIFACTS', about: 'folder for files to keep with the run' },
-  { name: 'CIVEX_PRIOR_OUT', about: 'what the last run gave' },
+  { name: 'CIVEX_PRIOR_OUT', about: 'folders the steps before it left' },
 ]
 
 /** How to read the variable `name` in a script of `lang`. */
@@ -50,9 +50,12 @@ function CopyLine({ text }: { text: string }) {
 export function ScriptGets({
   lang,
   secrets,
+  given,
 }: {
   lang: string
   secrets: string[]
+  /** The values in the last test (never a secret's). */
+  given?: Record<string, string>
 }) {
   const rows = [
     ...SCRIPT_GETS,
@@ -69,6 +72,11 @@ export function ScriptGets({
             <span className="font-mono">{r.name}</span>
             <span className="text-fg-muted">{r.about}</span>
             <CopyLine text={readLine(lang, r.name)} />
+            {given?.[r.name] !== undefined && r.about !== 'secret' && (
+              <span className="w-full font-mono text-fg-muted">
+                Last test: {given[r.name]}
+              </span>
+            )}
           </li>
         ))}
       </ul>
@@ -84,6 +92,7 @@ export function RunStepFields({
   fileFields,
   problems,
   failedLine,
+  given,
   insertRef,
   io,
   secrets = [],
@@ -98,6 +107,8 @@ export function RunStepFields({
   problems: Problems
   /** The line of the script a run failed on. */
   failedLine?: number | null
+  /** What the script was given in the last test, by variable. */
+  given?: Record<string, string>
   insertRef?: MutableRefObject<((text: string) => void) | null>
   io?: StarterIo
   /** The workflow's secrets, by name. */
@@ -164,7 +175,7 @@ export function RunStepFields({
           )}
         </fieldset>
       )}
-      <ScriptGets lang={lang} secrets={secrets} />
+      <ScriptGets lang={lang} secrets={secrets} given={given} />
     </div>
   )
 }
