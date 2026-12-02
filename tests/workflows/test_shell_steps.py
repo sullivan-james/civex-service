@@ -392,4 +392,6 @@ steps:
         ("e", "Keep it"),
     ]
     assert wf.steps[0].run is not None and wf.steps[0].run.command == "echo hi"
-    assert parse_workflow("name: w\nsteps:\n  - {id: a, run: ls}\n").steps[0].name is None
+    assert (
+        parse_workflow("name: w\nsteps:\n  - {id: a, run: ls}\n").steps[0].name is None
+    )
