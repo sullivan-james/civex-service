@@ -2211,6 +2211,36 @@ class WorkflowHistoryResponse(BaseModel):
     changes: list[WorkflowChangeRow]
 
 
+class WorkflowRuleChoice(BaseModel):
+    id: str
+    name: str
+    count: int | None = Field(None, description="How many people it holds.")
+
+
+class WorkflowRule(BaseModel):
+    key: str
+    label: str
+    help: str = Field(description="What choosing nothing means.")
+    chosen: list[str]
+
+
+class WorkflowRulesResponse(BaseModel):
+    """The host's rules for a workflow (who may run it, whose runs wait for
+    approval), with what each can name."""
+
+    rules: list[WorkflowRule]
+    choices: list[WorkflowRuleChoice]
+    manage_url: str | None = None
+    can_edit: bool
+
+
+class WorkflowRulesRequest(BaseModel):
+    chosen: dict[str, list[str]] = Field(
+        description="Each rule's key and the ids chosen for it; a rule left out "
+        "stays as it is."
+    )
+
+
 class WorkflowVersionFile(BaseModel):
     path: str = Field(description="Under the workflow's folder.")
     version: int

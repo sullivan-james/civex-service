@@ -407,6 +407,54 @@ class CountsRunsByVersion(Protocol):
         ...
 
 
+@dataclass
+class HostRuleChoice:
+    """Something a rule can name: a group of people the host keeps."""
+
+    id: str
+    name: str
+    # How many people it holds, when the host says.
+    count: int | None = None
+
+
+@dataclass
+class HostRule:
+    """One of a workflow's rules on the host, such as who may run it: what it
+    is called, a line on what choosing nothing means, and what is chosen."""
+
+    key: str
+    label: str
+    help: str
+    chosen: list[str] = field(default_factory=list)
+
+
+@dataclass
+class HostWorkflowRules:
+    rules: list[HostRule]
+    choices: list[HostRuleChoice]
+    # Where the person manages the choices (the host's own page).
+    manage_url: str | None = None
+    can_edit: bool = False
+
+
+@runtime_checkable
+class SetsWorkflowRules(Protocol):
+    """What a host adds to `HostedRuns` so a workflow's Settings can show and
+    change the host's rules for it (who may run it, whose runs wait for
+    approval): civex draws them, the host decides what they mean."""
+
+    def workflow_rules(self, workflow: str) -> HostWorkflowRules:
+        """Raise `NotAllowedError` when the person may not see them."""
+        ...
+
+    def set_workflow_rules(
+        self, workflow: str, chosen: dict[str, list[str]]
+    ) -> HostWorkflowRules:
+        """Set each named rule to the chosen ids. Raise `NotAllowedError` or
+        `ValidationError` to refuse."""
+        ...
+
+
 @runtime_checkable
 class ListsRunJobs(Protocol):
     """What a host adds to `HostedRuns` so the run page can show a run's steps,

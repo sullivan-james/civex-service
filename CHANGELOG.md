@@ -89,6 +89,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   (`HostApproval`), the `ListsReviews` hook (`reviews()`), the sync routes
   `GET /sync/v1/reviews` and `POST /sync/v1/reviews/{id}/approve|reject`, and
   `TriggerMatch.causes` (who made the entries that started a run).
+- A workflow's Settings show a host's rules for it (who may run it, whose
+  runs wait for approval) and change them: the `SetsWorkflowRules` hook
+  (`workflow_rules`, `set_workflow_rules`) behind
+  `GET/PUT /api/workflows/{stem}/rules`.
 
 - A run's page shows what each step got and gave: the records it was handed
   (with their fields, or by name for a batch), the files staged for it, what

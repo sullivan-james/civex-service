@@ -43,6 +43,10 @@ from civex.server.deps import (
     requires_any,
 )
 from civex.server.models import (
+    WorkflowRule,
+    WorkflowRuleChoice,
+    WorkflowRulesRequest,
+    WorkflowRulesResponse,
     SourcesRequest,
     FileRefResponse,
     FilePreviewRequest,
@@ -91,6 +95,7 @@ from civex.workflows.hosted_runs import (
     HostTrialRecord,
     STAGES,
     RunRequest,
+    SetsWorkflowRules,
     StopsWorkflows,
     TriesWorkflows,
     TrialRequest,
@@ -584,6 +589,55 @@ def _newest(ctx: AppContext, stem: str) -> int | None:
 def _in_library(ctx: AppContext) -> None:
     if not features.workflows_in_library(ctx.project.features):
         raise HTTPException(404, detail="Versions are kept only on a host.")
+
+
+def _rules_host(stem: str, ctx: AppContext) -> tuple[SetsWorkflowRules, str]:
+    hosted = ctx.project.hosted_runs
+    if not isinstance(hosted, SetsWorkflowRules):
+        raise HTTPException(501, detail="Workflows have no rules here.")
+    try:
+        _, wf_def, _ = ctx.workflow_svc.get(stem)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    return hosted, wf_def.name
+
+
+def _rules_response(r: Any) -> WorkflowRulesResponse:
+    return WorkflowRulesResponse(
+        rules=[
+            WorkflowRule(key=x.key, label=x.label, help=x.help, chosen=list(x.chosen))
+            for x in r.rules
+        ],
+        choices=[
+            WorkflowRuleChoice(id=c.id, name=c.name, count=c.count) for c in r.choices
+        ],
+        manage_url=r.manage_url,
+        can_edit=r.can_edit,
+    )
+
+
+@router.get(
+    "/{stem}/rules",
+    response_model=WorkflowRulesResponse,
+    dependencies=[requires_any(HOSTED_RUNS)],
+)
+def workflow_rules(stem: str, ctx: AppContext = Depends(get_ctx)):
+    """The host's rules for this workflow (who may run it, whose runs wait for
+    approval). 501 where the host keeps none."""
+    hosted, name = _rules_host(stem, ctx)
+    return _rules_response(hosted.workflow_rules(name))
+
+
+@router.put(
+    "/{stem}/rules",
+    response_model=WorkflowRulesResponse,
+    dependencies=[requires_any(HOSTED_RUNS), edits_workflows()],
+)
+def set_workflow_rules(
+    stem: str, body: WorkflowRulesRequest, ctx: AppContext = Depends(get_ctx)
+):
+    hosted, name = _rules_host(stem, ctx)
+    return _rules_response(hosted.set_workflow_rules(name, body.chosen))
 
 
 @router.get(
