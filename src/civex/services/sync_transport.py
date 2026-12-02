@@ -793,6 +793,16 @@ class HttpSyncTransport:
     def library(self) -> list[dict[str, Any]]:
         return list(self._json("GET", "/library")["items"])
 
+    def reviews(self) -> list[dict[str, Any]]:
+        """The runs waiting for the person this device belongs to."""
+        return list(self._json("GET", "/reviews")["items"])
+
+    def decide_review(self, run_id: str, approve: bool) -> dict[str, Any]:
+        decision = "approve" if approve else "reject"
+        return self._json(
+            "POST", f"/reviews/{urllib.parse.quote(run_id)}/{decision}", {}
+        )
+
     def library_item(
         self, kind: str, name: str, version: int | None = None
     ) -> dict[str, Any]:

@@ -3088,6 +3088,13 @@ class RunFailedRecordResponse(BaseModel):
     error: str
 
 
+class RunApprovalResponse(BaseModel):
+    caused_by: list[str] = Field(default_factory=list)
+    secrets: list[str] = Field(default_factory=list)
+    network: str | None = None
+    until: datetime | None = None
+
+
 class WorkflowRunResponse(BaseModel):
     """One run of a workflow, as a host reads it (`GET /runs`): the stable,
     small form of a job. `log` and `steps` are only in the single-run read."""
@@ -3096,7 +3103,9 @@ class WorkflowRunResponse(BaseModel):
     workflow: str
     status: str = Field(
         description="pending, running, completed, failed, cancelled, or for a "
-        "workflow with `review: true` review (waiting), rejected or expired."
+        "workflow with `review: true` review (waiting), rejected or expired; on "
+        "a host also approval (waiting for approval to run) and not_started "
+        "(a trigger it did not act on, `error` says why)."
     )
     trigger: str
     record_id: str | None
@@ -3239,6 +3248,11 @@ class WorkflowRunResponse(BaseModel):
         default=False,
         description="Whether `POST /runs/{id}/approve` and `/reject` may be asked.",
     )
+    approval: RunApprovalResponse | None = Field(
+        default=None,
+        description="A run waiting for approval to run (status `approval`): who "
+        "caused it and what it would get.",
+    )
     saving_seconds: float | None = Field(
         default=None, description="How long saving its changes took, when known."
     )
@@ -3362,6 +3376,14 @@ class WorkflowRunResponse(BaseModel):
             held_count=run.held_count,
             held_until=run.held_until,
             can_review=detail.can_review if detail is not None else False,
+            approval=RunApprovalResponse(
+                caused_by=list(run.approval.caused_by),
+                secrets=list(run.approval.secrets),
+                network=run.approval.network,
+                until=run.approval.until,
+            )
+            if run.approval is not None
+            else None,
             saving_seconds=run.saving_seconds,
         )
 

@@ -798,6 +798,9 @@ export interface RunRow {
   held_count?: number | null
   held_until?: string | null
   can_review?: boolean
+  /** A run waiting for approval to run (`status` `approval`): who caused it
+   * and what it would get. Approve and reject are `can_review`'s. */
+  approval?: RunApproval | null
   /** How long saving what the steps changed took. */
   saving_seconds?: number | null
   /** What the host lets this page do with the run. */
@@ -1291,4 +1294,11 @@ export interface SourceGroup {
   id?: string
   name?: string
   entries: SourceEntry[]
+}
+
+export interface RunApproval {
+  caused_by: string[]
+  secrets: string[]
+  network: string | null
+  until: string | null
 }

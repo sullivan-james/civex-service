@@ -53,6 +53,10 @@ export function verdictText(run: RunRow, t: RunTally): string {
       return run.error ? `Failed: ${firstLine(run.error)}` : 'Failed'
     case 'review':
       return 'Waiting for review'
+    case 'approval':
+      return 'Waiting for approval to run'
+    case 'not_started':
+      return run.error ? `Not started: ${firstLine(run.error)}` : 'Not started'
     case 'rejected':
       return 'Rejected: nothing saved'
     case 'expired':
