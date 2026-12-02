@@ -27,19 +27,6 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   the kind not stored, or None when its field doesn't upload) instead of a
   set. A new `sync_meta.stores_files` column (migration `a4c7e2b9d6f3`).
 
-### Changed
-
-- Changing a record now keeps its required fields filled and its unique
-  fields unique, as adding one does: an edit, a bulk edit, a workflow's save,
-  a spreadsheet import into existing records and the assistant's update are
-  refused with the same message as a new record ("Missing required fields:
-  code"). Only a change that empties a required field is refused, so a record
-  made before its field became required can still be edited. Adding a record
-  now also refuses a required field sent empty, not only one left out. Undo
-  may put back an empty required field, as the record held it, but still
-  refuses a unique clash; a change arriving from another device at a server
-  is flagged or refused as before.
-
 ### Added
 
 - `civex clone` and `civex sync connect` without an invite open your browser at
@@ -79,6 +66,18 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   is removed. A host stores the setting through the project's config store.
 
 ### Changed
+
+- Changing a record now keeps its required fields filled and its unique
+  fields unique, as adding one does: an edit, a bulk edit, a workflow's save,
+  a spreadsheet import into existing records and the assistant's update are
+  refused with the same message as a new record ("Missing required fields:
+  code"). Only a change that empties a required field is refused, so a record
+  made before its field became required can still be edited. Adding a record
+  now also refuses a required field sent empty, not only one left out. Undo,
+  and a record brought in from a bundle or a copied project, may keep an
+  empty required field, as the record held it, but still refuse a unique
+  clash; a change arriving from another device at a server
+  is flagged or refused as before.
 
 - The sign-in and "not found" messages no longer tell you to ask an admin:
   they point to the server's sign-in page, or say to check the address.
