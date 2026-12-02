@@ -9,7 +9,7 @@ const runStep = (over: object = {}) => ({
   config: {},
   inputs: {},
   condition: '',
-  run: { command: 'ls', image: '', setup: [], files: [], outputs: [], ...over },
+  run: { command: 'ls', files: [], ...over },
 })
 
 describe('checkDraft', () => {
@@ -19,25 +19,29 @@ describe('checkDraft', () => {
       name: 'A',
       schema: 'rec',
       schedule: { cron: '* *', records: true, where: null, limit: null },
-      steps: [runStep({ command: ' ', setup: ['pip i x'], image: 'a b' })],
+      setup: {
+        hub: { image: 'a b', commands: [] },
+        computer: { commands: [] },
+      },
+      steps: [runStep({ command: ' ' })],
     }
     const p = checkDraft(d, [])
     expect(p.cron).toMatch(/five parts/)
-    expect(p.host).toMatch(/host/)
     expect(p['go/command']).toBeTruthy()
-    expect(p['go/image']).toBeTruthy()
-    expect(p['go/setup']).toBeUndefined()
+    expect(p.image).toBeTruthy()
   })
 
-  it('wants an environment for setup, and a known file field', () => {
+  it('wants one command line, a starting point for the hub, and a known file field', () => {
     const d = {
       ...emptyDraft(),
       name: 'A',
       schema: 'rec',
-      steps: [runStep({ setup: ['x'], files: ['nope'] })],
+      setup: { hub: { image: ' ', commands: [] }, computer: { commands: [] } },
+      steps: [runStep({ command: 'a\nb', files: ['nope'] })],
     }
     const p = checkDraft(d, ['audio'])
-    expect(p['go/setup']).toMatch(/environment/)
+    expect(p.image).toMatch(/starts from/)
+    expect(p['go/command']).toMatch(/One line/)
     expect(p['go/files']).toMatch(/nope/)
   })
 })
@@ -45,11 +49,11 @@ describe('checkDraft', () => {
 describe('placeIssues', () => {
   it('puts a message beside the field it names, the rest with the step', () => {
     const { fields, rest } = placeIssues([
-      { step: 'go', message: "Step 'go' `setup` goes with `image`" },
+      { step: 'go', message: '`run` is one command line' },
       { step: 'go', message: 'something else' },
       { step: null, message: 'cron minute: 70 is outside 0-59' },
     ])
-    expect(fields['go/setup']).toMatch(/goes with/)
+    expect(fields['go/command']).toMatch(/one command line/)
     expect(fields.cron).toMatch(/outside/)
     expect(rest.get('go')).toEqual(['something else'])
   })

@@ -699,7 +699,7 @@ steps:
 """
         )
     )
-    assert _contract_errors(wf.model_dump(by_alias=True, exclude_none=True)) == []
+    assert _contract_errors(wf.model_dump(by_alias=True)) == []
     executor.run(_anything(wf), wf_ctx, BUILTINS)
     ctx.commit()
     data = ctx.record_svc.get(str(record.id)).data
@@ -733,9 +733,7 @@ steps:
 
 def load_golden_v0(name: str) -> dict:
     """A golden version-0 workflow, upgraded in memory the way a load does."""
-    return parse_workflow((GOLDEN / "v0" / name).read_text()).model_dump(
-        by_alias=True, exclude_none=True
-    )
+    return parse_workflow((GOLDEN / "v0" / name).read_text()).model_dump(by_alias=True)
 
 
 # -- reading a folder ----------------------------------------------------------------

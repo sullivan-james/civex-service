@@ -299,7 +299,11 @@ class LocalStepRunner:
         scratch = Path(tempfile.mkdtemp(prefix="civex-step-"))
         try:
             ws, _ = self._workspace(request, scratch)
-            return self._shell_in(spec, request, work, timeout, scratch, ws)
+            answer = self._shell_in(spec, request, work, timeout, scratch, ws)
+            # The step's answer only: what it was given travels in a job's
+            # results (`JobRunner`), never as part of what the step said.
+            answer.pop("variables", None)
+            return answer
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
 

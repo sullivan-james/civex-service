@@ -154,3 +154,16 @@ steps:
   - id: fit
     run: python fit.py
 """)
+
+
+def test_a_dumped_workflow_validates_again() -> None:
+    """A save that edits the model dumps it and validates the dump: a built-in
+    step (`run: None`) and a `run:` step (its block) both come back the same."""
+    from civex.workflows.definition import parse_workflow
+
+    wf = parse_workflow(
+        "name: t\nsteps:\n"
+        "  - id: a\n    plugin: civex.set_fields@1\n    config: {fields: {x: 1}}\n"
+        "  - id: b\n    run: python x.py\n    files: [f]\n"
+    )
+    assert type(wf).model_validate(wf.model_dump(by_alias=True)) == wf

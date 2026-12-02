@@ -26,7 +26,7 @@ def test_a_try_shows_the_values_a_script_got(ctx) -> None:
         )
     )
     wf = parse_workflow(
-        "name: w\nrecord_schema: doc\nsteps:\n  - id: a\n    run: test -s \"$CIVEX_RECORDS\"\n"
+        'name: w\nrecord_schema: doc\nsteps:\n  - id: a\n    run: test -s "$CIVEX_RECORDS"\n'
     )
     result = try_workflow(here, wf, str(rec.id))
     assert result.ok

@@ -179,7 +179,17 @@ class StepDef(BaseModel):
         if "uses" in data:
             raise ValueError(f"step '{data.get('id')}': {removed_key_message('uses')}")
         if "run" in data and data["run"] is None:
+            # A dumped built-in step (`model_dump` writes `run: None`).
             data = {k: v for k, v in data.items() if k != "run"}
+        if (
+            isinstance(data.get("run"), dict)
+            and set(data["run"]) <= set(StepRun.model_fields)
+            and not data["run"].get("image")
+            and not data["run"].get("setup")
+        ):
+            # A dumped `run:` step: already the block this validator makes,
+            # so a dump validates again (a save that edits the model).
+            return data
         if "run" in data and not isinstance(data["run"], str):
             raise ValueError(f"step '{data.get('id')}': `run` is one command line")
         if "run" not in data:
