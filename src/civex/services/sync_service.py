@@ -69,6 +69,7 @@ from civex.domain.sync import (
     UNFIT_DATA,
     batch_by_budget,
     is_lock_contention,
+    ConnectCancelled,
     Joined,
     LoginStarted,
     DEFERRED,
@@ -415,6 +416,22 @@ def _closes_transports(fn: _F) -> _F:
                 self._close_transports()
 
     return wrapper  # type: ignore[return-value]
+
+
+def _stop_if(cancel: threading.Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise ConnectCancelled()
+
+
+def _stopping(told: ProgressFn | None, cancel: threading.Event) -> ProgressFn:
+    """`told`, stopping a copy at its next step once `cancel` is set."""
+
+    def progress(p: SyncProgress) -> None:
+        _stop_if(cancel)
+        if told is not None:
+            told(p)
+
+    return progress
 
 
 def _own_page(login: LoginStarted, url: str) -> LoginStarted:
@@ -990,6 +1007,7 @@ class SyncService:
         invite: str | None,
         login: LoginStarted | None = None,
         on_code: Callable[[LoginStarted], None] | None = None,
+        cancel: threading.Event | None = None,
     ) -> tuple[str, Hello, str]:
         url = url.strip().rstrip("/")
         self._refuse_following_while_serving()
@@ -1012,7 +1030,7 @@ class SyncService:
                 login = _own_page(probe.request_login(), url)
                 assert on_code is not None
                 on_code(login)
-            joined = self._await_approval(probe, login)
+            joined = self._await_approval(probe, login, cancel)
             user_state.save_authority(url, joined.authority_key)
         hello = probe.hello()
         self._check_protocol(hello)
@@ -1083,10 +1101,17 @@ class SyncService:
         joined = self._await_approval(probe, login)
         user_state.save_authority(url, joined.authority_key)
 
-    def _await_approval(self, probe: SyncTransport, login: LoginStarted) -> Joined:
+    def _await_approval(
+        self,
+        probe: SyncTransport,
+        login: LoginStarted,
+        cancel: threading.Event | None = None,
+    ) -> Joined:
         """Poll until a person approves the request, it is denied, or it
-        expires (the authority answers the last two with a refusal)."""
+        expires (the authority answers the last two with a refusal), or
+        `cancel` is set (`ConnectCancelled`)."""
         while True:
+            _stop_if(cancel)
             joined = probe.poll_login(login.device_code)
             if joined is not None:
                 return joined
@@ -1095,7 +1120,10 @@ class SyncService:
                     "Nobody approved this computer before the code expired. Ask again.",
                     retryable=False,
                 )
-            self._sleep(login.interval)
+            if cancel is None:
+                self._sleep(login.interval)
+            elif cancel.wait(login.interval):
+                raise ConnectCancelled()
 
     # How waiting is done; a test makes it instant.
     _sleep: Callable[[float], None] = staticmethod(time.sleep)
@@ -1108,6 +1136,7 @@ class SyncService:
         progress: ProgressFn | None = None,
         login: LoginStarted | None = None,
         on_code: Callable[[LoginStarted], None] | None = None,
+        cancel: threading.Event | None = None,
     ) -> str:
         """Point this project at an authority. What happens depends on who holds
         data: an empty project **joins** one that has some (it becomes a copy), an
@@ -1123,8 +1152,17 @@ class SyncService:
 
         Without an invite, a computer that never joined asks to: `on_code` is
         told the code a person must approve on the authority (and this waits
-        until they do), or `login` is a request already made, to wait on."""
-        mode, hello, url = self._plan_connect(url, invite, login, on_code)
+        until they do), or `login` is a request already made, to wait on.
+
+        Setting `cancel` stops it at the next step (`ConnectCancelled`): while
+        it waits for approval, before anything here changes, or between pages
+        of a copy. What a copy had taken stays, and the next connect resumes
+        it; the remote is left set, for the caller to clear."""
+        mode, hello, url = self._plan_connect(url, invite, login, on_code, cancel)
+        _stop_if(cancel)
+        if cancel is not None:
+            progress = _stopping(progress, cancel)
+
         meta = self._repo.meta()
 
         # The project takes the authority's id; the device keeps its identity.
@@ -1177,6 +1215,9 @@ class SyncService:
                     )
                     self._repo.mark_all_synced() if mode == "empty" else None
                     self._commit()
+            except ConnectCancelled:
+                self._commit_quietly()  # keep what was copied: not a failure
+                raise
             except Exception as raw:
                 # Say why it stopped (the next sync finishes a seed from where
                 # it got to), instead of leaving no trace.
@@ -1197,11 +1238,13 @@ class SyncService:
         except Exception:  # noqa: BLE001 - the original error is what matters
             self._repo.rollback()
 
-    def disconnect(self) -> None:
+    def disconnect(self, forget: bool = True) -> None:
+        """Stop following the authority. `forget=False` keeps this computer's
+        sign-in there (a cancelled connect: it may have just been approved)."""
         remote = self._config.sync.remote
         self._config.sync.remote = None
         self._config_store.save(self._config)
-        if remote:
+        if remote and forget:
             user_state.forget_authority(remote)
 
     def set_serving(self, on: bool) -> None:

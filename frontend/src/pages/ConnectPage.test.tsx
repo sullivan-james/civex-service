@@ -56,6 +56,10 @@ beforeEach(() => {
         else status = { ...idle, connecting: true }
         return json(answer, 202)
       }
+      if (url.pathname === '/api/remote/connect/cancel') {
+        status = { ...idle }
+        return json(status)
+      }
       if (url.pathname === '/api/remote/known') return json({ joined })
       if (url.pathname === '/api/remote') return json(status)
       if (url.pathname === '/api/collections') return json(collections)
@@ -165,7 +169,7 @@ describe('ConnectPage', () => {
     expect(await screen.findByText('ABCD-2345')).toBeInTheDocument()
     expect(open).not.toHaveBeenCalled()
     expect(
-      screen.queryByRole('link', { name: 'Approve in your browser' }),
+      screen.queryByRole('link', { name: 'Open the sign-in page' }),
     ).not.toBeInTheDocument()
   })
 
@@ -181,7 +185,7 @@ describe('ConnectPage', () => {
       await screen.findByRole('button', { name: /^Connect/ }),
     )
     expect(
-      await screen.findByRole('link', { name: 'Approve in your browser' }),
+      await screen.findByRole('link', { name: 'Open the sign-in page' }),
     ).toHaveAttribute(
       'href',
       'https://hub.example/ada/notes/device?code=ABCD-2345',
@@ -197,6 +201,28 @@ describe('ConnectPage', () => {
     expect(
       await screen.findByText('Home reached', {}, { timeout: 4000 }),
     ).toBeInTheDocument()
+  })
+
+  it('cancels while waiting, and goes back to the address', async () => {
+    answer = {
+      mode: 'approval',
+      code: 'WXYZ-6789',
+      expires_at: 2_000_000_000,
+      verify_url: null,
+    }
+    renderPage()
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Connect/ }),
+    )
+    expect(await screen.findByText('WXYZ-6789')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(calls.map((c) => c.path)).toContain('/api/remote/connect/cancel'),
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Connect to hub.example' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('WXYZ-6789')).toBeNull()
   })
 
   it('shows copying progress and waits for it', async () => {

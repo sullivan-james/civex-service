@@ -130,6 +130,14 @@ export function useConnectRemote() {
   })
 }
 
+export function useCancelConnect() {
+  const refresh = useRefreshing()
+  return useMutation({
+    mutationFn: remoteApi.cancelConnect,
+    onSuccess: refresh,
+  })
+}
+
 export function useDisconnectRemote() {
   const refresh = useRefreshing()
   return useMutation({ mutationFn: remoteApi.disconnect, onSuccess: refresh })

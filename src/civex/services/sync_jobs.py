@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 from civex.config import Config, load_config
 from civex.context import AppContext, build_local_context
-from civex.domain.sync import LoginStarted, SyncProgress, plain_failure
+from civex.domain.sync import LoginStarted, SyncError, SyncProgress, plain_failure
 from civex.services.sync_worker import SyncWorker
 
 log = logging.getLogger(__name__)
@@ -34,6 +34,9 @@ class SyncJobs:
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._connecting: threading.Thread | None = None
+        # Set to stop the connect running now; a new one gets its own, so a
+        # cancelled connect that is still ending knows it is not current.
+        self._cancel = threading.Event()
         self._begin()
 
     def _begin(self) -> None:
@@ -61,8 +64,10 @@ class SyncJobs:
         # What kind of failure, for the app to act on: `no_access` when the
         # authority refused this computer (or hides what it has from it).
         self.connect_error_kind: str | None = None
-        # The request to join a person must approve, while the connect waits.
+        # The request to join a person must approve, while the connect waits,
+        # and the address it is joining.
         self.awaiting: LoginStarted | None = None
+        self.connecting_to: str | None = None
         self.worker = SyncWorker(
             self._load_config,
             self._open_context,
@@ -82,6 +87,8 @@ class SyncJobs:
 
     @property
     def connecting(self) -> bool:
+        """A connect is running (a cancelled one too, until it has ended and
+        cleared the remote it set: till then the project is not connected)."""
         thread = self._connecting
         return thread is not None and thread.is_alive()
 
@@ -144,17 +151,31 @@ class SyncJobs:
         `login`, a request to join a person has yet to approve: it waits for
         that first (`GET /remote` shows the code meanwhile)."""
         with self._lock:
+            if self.connecting and not self._cancel.is_set():
+                return
+            ending = self._connecting
+        if ending is not None:
+            # A cancelled connect still ending: it clears the remote it set, so
+            # let it finish first.
+            ending.join(30.0)
+            if ending.is_alive():
+                raise SyncError(
+                    "The last connect is still stopping. Try again in a moment."
+                )
+        with self._lock:
             if self.connecting:
                 return
             run = self._run
+            cancel = self._cancel = threading.Event()
             self.connect_error = None
             self.connect_error_detail = None
             self.connect_error_kind = None
             self.copy_progress = None
             self.awaiting = login
+            self.connecting_to = url
             self._connecting = threading.Thread(
                 target=self._connect,
-                args=(url, login, run),
+                args=(url, login, run, cancel),
                 daemon=True,
                 name="sync-connect",
             )
@@ -165,35 +186,64 @@ class SyncJobs:
         url: str,
         login: LoginStarted | None = None,
         run: object | None = None,
+        cancel: threading.Event | None = None,
     ) -> None:
         # Which project's run this connect belongs to: what it says after a
         # switch is not shown, and it starts no other project's worker.
         run = self._run if run is None else run
+        cancel = threading.Event() if cancel is None else cancel
         ctx = self._open_context(self._load_config())
         try:
-            ctx.sync_svc.connect(
-                url, None, progress=lambda p: self._copied(run, p), login=login
-            )
-            ctx.commit()
-        except Exception as raw:  # noqa: BLE001 - said in the app, not lost
-            e = plain_failure(raw)
-            log.warning("connecting to %s failed: %s", url, e, exc_info=e is not raw)
-            if run is self._run:
-                self.connect_error = str(e) or type(raw).__name__
-                self.connect_error_detail = e.detail or None
-                self.connect_error_kind = (
-                    "no_access"
-                    if not e.retryable and e.status in (401, 403, 404)
-                    else None
+            try:
+                ctx.sync_svc.connect(
+                    url,
+                    None,
+                    progress=lambda p: self._copied(run, p),
+                    login=login,
+                    cancel=cancel,
                 )
-            return
+                ctx.commit()
+            except Exception as raw:  # noqa: BLE001 - said in the app, not lost
+                if not cancel.is_set():
+                    self._failed(run, url, raw)
+                    return
+            if cancel.is_set():
+                # Stopped: not a failure, and no remote left half set. What a
+                # copy had taken stays; connecting again resumes it.
+                log.info("connecting to %s was cancelled", url)
+                ctx.sync_svc.disconnect(forget=False)
+                ctx.commit()
+                return
         finally:
             ctx.close()
-            if run is self._run:
+            if run is self._run and cancel is self._cancel:
                 self.copy_progress = None
                 self.awaiting = None
         if run is self._run:  # not another project's worker
             self.sync_now()
+
+    def _failed(self, run: object, url: str, raw: Exception) -> None:
+        e = plain_failure(raw)
+        log.warning("connecting to %s failed: %s", url, e, exc_info=e is not raw)
+        if run is self._run:
+            self.connect_error = str(e) or type(raw).__name__
+            self.connect_error_detail = e.detail or None
+            self.connect_error_kind = (
+                "no_access" if not e.retryable and e.status in (401, 403, 404) else None
+            )
+
+    def cancel_connect(self, wait: float = 10.0) -> None:
+        """Stop the connect running now, if any: the wait for approval ends at
+        once, a copy at its next step. Waits up to `wait` seconds for it to end
+        (it clears the remote it set); nothing is shown as waiting meanwhile."""
+        with self._lock:
+            thread = self._connecting
+            if thread is None or not thread.is_alive():
+                return
+            self._cancel.set()
+            self.awaiting = None
+            self.copy_progress = None
+        thread.join(wait)
 
     def _copied(self, run: object, progress: SyncProgress) -> None:
         if run is self._run:

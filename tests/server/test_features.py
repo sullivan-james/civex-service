@@ -231,6 +231,7 @@ def test_a_host_without_remote_dial_cannot_connect_out_but_can_administer(
     "method, path, body",
     [
         ("get", "/api/remote", None),
+        ("post", "/api/remote/connect/cancel", None),
         ("patch", "/api/remote", {"paused": True}),
         ("get", "/api/remote/files", None),
         ("patch", "/api/remote/files/c", {"mode": "keep"}),

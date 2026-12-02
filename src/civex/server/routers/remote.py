@@ -154,6 +154,11 @@ class AwaitingApprovalResponse(BaseModel):
         description="Where a person approves the code, when the server has a page "
         "for that.",
     )
+    address: str | None = Field(
+        default=None,
+        description="The address being joined: an app opens `verify_url` only "
+        "when it is on this address's origin.",
+    )
 
 
 class OfflineDriveFiles(BaseModel):
@@ -510,6 +515,7 @@ def _status(ctx: AppContext) -> RemoteStatusResponse:
                 code=login.user_code,
                 expires_at=login.expires_at,
                 verify_url=login.verify_url,
+                address=sync_jobs.connecting_to,
             )
             if (login := sync_jobs.awaiting) and sync_jobs.connecting
             else None
@@ -580,10 +586,23 @@ def connect(body: RemoteConnectRequest, ctx: AppContext = Depends(get_ctx)):
                 verify_url=started.verify_url,
             )
         mode = ctx.sync_svc.check_connect(body.url, body.invite)
+        sync_jobs.start_connect(body.url)
     except SyncError as e:
         raise _refuse(e)
-    sync_jobs.start_connect(body.url)
     return RemoteConnectResponse(mode=mode)
+
+
+@router.post(
+    "/connect/cancel",
+    response_model=RemoteStatusResponse,
+    dependencies=[requires(REMOTE_DIAL)],
+)
+def cancel_connect(ctx: AppContext = Depends(get_ctx)):
+    """Stop a connect under way: waiting for approval ends at once, a copy at
+    its next step (what it had copied stays, and connecting again resumes it).
+    The remote it set is cleared. Nothing to stop is not an error."""
+    sync_jobs.cancel_connect()
+    return _status(ctx)
 
 
 @router.post(

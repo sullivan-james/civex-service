@@ -105,7 +105,7 @@ def test_a_copy_still_running_does_not_hold_up_or_touch_the_next_project(
         def __init__(self, name: str) -> None:
             self.name = name
 
-        def connect(self, url, invite, progress, login):
+        def connect(self, url, invite, progress, login, cancel=None):
             started.append(self.name)
             progress(SyncProgress("copying", 1, 10))
             if self.name == "first":
@@ -145,7 +145,7 @@ def test_history_is_never_shown_while_a_copy_runs(tmp_path: Path):
     release = threading.Event()
 
     class _Sync:
-        def connect(self, url, invite, progress, login):
+        def connect(self, url, invite, progress, login, cancel=None):
             release.wait(10)
 
     jobs = SyncJobs(
@@ -164,4 +164,79 @@ def test_history_is_never_shown_while_a_copy_runs(tmp_path: Path):
         release.set()
         jobs._connecting.join(5)
     assert jobs.progress == SyncProgress("history", 7800, 197488)
+    jobs.shutdown()
+
+
+def test_cancelling_a_connect_ends_the_wait_and_leaves_no_remote(tmp_path: Path):
+    """Cancel while waiting for approval: nothing shows as connecting, waiting
+    or failed, the remote it set is cleared (the sign-in kept), and no sync
+    starts; a new connect may begin at once."""
+    from civex.domain.sync import ConnectCancelled, LoginStarted
+
+    cleared: list[bool] = []
+
+    class _Sync:
+        def connect(self, url, invite, progress, login, cancel=None):
+            assert cancel is not None
+            cancel.wait(10)  # the poll loop, waiting for a person
+            raise ConnectCancelled()
+
+        def disconnect(self, forget=True):
+            cleared.append(forget)
+
+    jobs = SyncJobs(
+        lambda: None,
+        lambda config: SimpleNamespace(
+            sync_svc=_Sync(), commit=lambda: None, close=lambda: None
+        ),
+    )
+    synced: list[bool] = []
+    jobs.sync_now = lambda: synced.append(True)  # type: ignore[method-assign]
+    login = LoginStarted("ABCD-2345", "secret", expires_at=2_000_000_000, interval=1)
+    jobs.start_connect("https://example.org/o/r/data", login=login)
+    assert jobs.connecting and jobs.awaiting is login
+    assert jobs.connecting_to == "https://example.org/o/r/data"
+
+    jobs.cancel_connect()
+    assert not jobs.connecting and jobs.awaiting is None
+    assert jobs.connect_error is None and jobs.copy_progress is None
+    assert cleared == [False] and synced == []
+
+    jobs.start_connect("https://example.org/o/r/data", login=login)
+    assert jobs.connecting
+    jobs.cancel_connect()
+    assert cleared == [False, False]
+    jobs.cancel_connect()  # nothing to stop: harmless
+    jobs.shutdown()
+
+
+def test_a_cancelled_connect_shows_as_connecting_until_it_has_ended(tmp_path: Path):
+    """Until it has cleared the remote it set, the project is not connected:
+    the app must not read the gap as a connect that finished."""
+    from civex.domain.sync import ConnectCancelled, LoginStarted
+
+    ending = threading.Event()
+
+    class _Sync:
+        def connect(self, url, invite, progress, login, cancel=None):
+            cancel.wait(10)
+            ending.wait(10)  # a poll still on the wire
+            raise ConnectCancelled()
+
+        def disconnect(self, forget=True):
+            pass
+
+    jobs = SyncJobs(
+        lambda: None,
+        lambda config: SimpleNamespace(
+            sync_svc=_Sync(), commit=lambda: None, close=lambda: None
+        ),
+    )
+    login = LoginStarted("ABCD-2345", "secret", expires_at=2_000_000_000, interval=1)
+    jobs.start_connect("https://example.org/a", login=login)
+    jobs.cancel_connect(wait=0)
+    assert jobs.connecting and jobs.awaiting is None
+    ending.set()
+    _until(lambda: not jobs.connecting)
+    assert jobs.connect_error is None
     jobs.shutdown()

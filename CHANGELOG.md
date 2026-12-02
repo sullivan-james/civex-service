@@ -191,6 +191,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- Connecting to a host that has a sign-in page: Settings → Sync now opens
+  that page and offers it ("Open the sign-in page"), with the code to check
+  there, as the Connect page does, instead of only naming the code. Its status
+  says the address being joined (`awaiting_approval.address`).
+- A connect can be cancelled while it waits to be let in or starts
+  (`POST /remote/connect/cancel`, a Cancel button on Settings → Sync and the
+  Connect page). It leaves no remote set; what a copy had taken stays, and
+  connecting again resumes it.
 - Editing a field on a record no longer puts back another field someone else
   changed since the page opened. If they changed the same field, the save stops
   and shows both values, theirs and yours, to keep one. `PATCH /records/{id}`

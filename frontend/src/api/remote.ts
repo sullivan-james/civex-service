@@ -64,6 +64,8 @@ export interface RemoteStatus {
     expires_at: number
     /** Where a person approves it, when the server has a page for that. */
     verify_url?: string | null
+    /** The address being joined: a page is opened only on its origin. */
+    address?: string | null
   } | null
 }
 
@@ -458,6 +460,8 @@ export const remoteApi = {
     api.get<{ joined: boolean | null }>(
       `/remote/known?url=${encodeURIComponent(url)}`,
     ),
+  /** Stops a connect under way; the remote it set is cleared. */
+  cancelConnect: () => api.post<RemoteStatus>('/remote/connect/cancel', {}),
   disconnect: () => api.post<RemoteStatus>('/remote/disconnect', {}),
   syncNow: () => api.post<{ requested: boolean }>('/remote/sync', {}),
   /** Stop warning about every missing file (the records keep citing them). */

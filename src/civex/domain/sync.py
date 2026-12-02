@@ -973,6 +973,13 @@ class SyncError(RuntimeError):
         self.detail = detail
 
 
+class ConnectCancelled(SyncError):
+    """A person stopped a connect before it finished (`connect(cancel=...)`)."""
+
+    def __init__(self) -> None:
+        super().__init__("Connecting was cancelled", retryable=False)
+
+
 def is_lock_contention(error: BaseException) -> bool:
     """Whether a database error only says another process is using the database
     right now (SQLite's "database is locked"/"busy", PostgreSQL's lock and
