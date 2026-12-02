@@ -66,7 +66,12 @@ def test_counts_kept_in_place_of_the_flow_tell_the_same_story() -> None:
         ("save", "completed", {"rows": [1, 2]}, _saving(2, 1, ex="x")),
         ("save", "completed", {"rows": None}, _saving(1, 2, ex="y")),
         ("apply", "completed", {}, {"records_set": 1, "records_created": 1}),
-        ("code", "completed", {"t": {"encoding": "inline", "rows": 4}}, {"peaks": [1, 2]}),
+        (
+            "code",
+            "completed",
+            {"t": {"encoding": "inline", "rows": 4}},
+            {"peaks": [1, 2]},
+        ),
         ("code", "skipped", {}, {"peaks": [9]}),
         ("code", "failed", {"t": [1]}, None),
     ]
@@ -85,4 +90,7 @@ def test_counts_kept_in_place_of_the_flow_tell_the_same_story() -> None:
             (p.reason, p.count) for p in b["problems"]
         ]
     # Examples are names from the data: not kept.
-    assert raw["save"]["problems"][0].examples and not digest["save"]["problems"][0].examples
+    assert (
+        raw["save"]["problems"][0].examples
+        and not digest["save"]["problems"][0].examples
+    )
