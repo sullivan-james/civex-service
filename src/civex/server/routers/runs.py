@@ -7,6 +7,7 @@ makes (the full job, with every step's input and output, stays under `/jobs`).
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -38,7 +39,7 @@ from civex.workflows.hosted_runs import (
 from civex.server.models import run_stories
 from civex.workflows.step_counts import COUNTS_KEY
 from civex.workflows.logs import in_step_order, is_step_mark, step_lines
-from civex.workflows.step_flow import narrow_to_record, step_flow
+from civex.workflows.step_flow import narrow_to_record, readable_given, step_flow
 
 # The records a run's step cards are read from (what each got, saved and gave).
 MAX_STORY_RECORDS = 500
@@ -400,7 +401,9 @@ def run_step(
         and found.flow_hours is not None
         and isinstance(hosted, KeepsStepFlow)
     ):
-        return _kept_step(hosted, run_id, step_id, record, found.flow_hours)
+        return _kept_step(
+            hosted, run_id, step_id, record, found.flow_hours, _can_read(ctx)
+        )
     record_id = None
     if record:
         try:
@@ -425,6 +428,7 @@ def run_step(
     (kept,) = step_flow([step])
     if record:
         kept = narrow_to_record(kept, record)
+    kept = readable_given(kept, _can_read(ctx))
     return RunStepDetailResponse(
         job_id=str(job.id),
         record_id=str(job.record_id) if job.record_id else None,
@@ -440,14 +444,29 @@ def run_step(
     )
 
 
+def _can_read(ctx: AppContext) -> Any:
+    """Whether the caller may read a collection: a step's given records are
+    shown only from those."""
+    from civex.domain.permissions import READ
+
+    perms = ctx.project.permissions
+    return lambda collection: perms.can(READ, collection)
+
+
 def _kept_step(
-    hosted: KeepsStepFlow, run_id: str, step_id: str, record: str | None, hours: float
+    hosted: KeepsStepFlow,
+    run_id: str,
+    step_id: str,
+    record: str | None,
+    hours: float,
+    can_read: Any,
 ) -> RunStepDetailResponse:
     kept = hosted.step_flow(run_id, step_id, record)
     if kept is None:
         raise HTTPException(410, detail=f"Step details are kept for {hours:g} hours.")
     if record:
         kept = narrow_to_record(kept, record)
+    kept = readable_given(kept, can_read)
     return RunStepDetailResponse(
         job_id=str(kept.get("job_id") or ""),
         record_id=kept.get("record_id"),

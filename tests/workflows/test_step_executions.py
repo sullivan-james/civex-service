@@ -19,7 +19,13 @@ from civex.workflows.step_flow import GIVEN_KEY
 def _given(record) -> dict:
     """What the run hands a step of a one-record run: that record."""
     fields = {"name": "alice"}
-    one = {"id": str(record.id), "name": "alice", "schema": "doc", "fields": fields}
+    one = {
+        "id": str(record.id),
+        "name": "alice",
+        "schema": "doc",
+        "collection": str(record.dataset_id),
+        "fields": fields,
+    }
     return {GIVEN_KEY: {"count": 1, "records": [one]}}
 
 

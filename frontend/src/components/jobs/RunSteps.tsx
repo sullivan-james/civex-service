@@ -144,7 +144,7 @@ function More<T>({
   )
 }
 
-/** A value as one short line: a file by name, size and type. */
+/** A value, whole: a file by name, size and type. */
 function shortValue(v: unknown): string {
   if (v === null || v === undefined) return '—'
   if (Array.isArray(v)) return plural(v.length, 'item')
@@ -156,8 +156,7 @@ function shortValue(v: unknown): string {
         .join(' · ')
     return plural(Object.keys(v).length, 'value')
   }
-  const s = String(v)
-  return s.length > 80 ? `${s.slice(0, 80)}…` : s
+  return String(v)
 }
 
 function Values({ values }: { values: Record<string, unknown> }) {
@@ -387,12 +386,14 @@ function RecordFlow({
       <div className="flex min-w-0 flex-col gap-2">
         {gave.map((g) => (
           <div key={g.name} className="flex flex-col gap-1">
-            <p>{gaveLine(g)}</p>
+            <p className="[overflow-wrap:anywhere]">
+              {g.kind === 'value' ? `${g.name}: ${g.text}` : gaveLine(g)}
+            </p>
             <GavePreview gave={g} />
           </div>
         ))}
         {sentence && <p>{sentence}</p>}
-        {kinds.length > 0 && <ChangesTables kinds={kinds} linkRecords />}
+        {kinds.length > 0 && <ChangesTables kinds={kinds} linkRecords wrap />}
         {gave.length === 0 && kinds.length === 0 && <Values values={rest} />}
         {data.error && (
           <p className="whitespace-pre-wrap break-words text-danger">

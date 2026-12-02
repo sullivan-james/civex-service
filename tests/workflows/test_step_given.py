@@ -176,3 +176,19 @@ def test_a_change_names_the_file_it_attaches_and_keeps_long_values() -> None:
     assert row["values"]["blurb"]["new"] == "y" * 400
     assert row["values"]["cover"]["new"] == {"file": "cover.png"}
     assert kind["files"] == 1 and kind["fields"] == ["blurb", "cover"]
+
+
+def test_records_from_collections_the_caller_cannot_read_are_left_out() -> None:
+    from civex.workflows.step_flow import readable_given
+
+    given = {
+        "count": 2,
+        "records": [
+            {"id": "a", "collection": "open", "fields": {"title": "A"}},
+            {"id": "b", "collection": "closed", "fields": {"title": "B"}},
+        ],
+    }
+    step = {"step_id": "s", "inputs": {GIVEN_KEY: given}}
+    kept = readable_given(step, lambda c: c == "open")
+    shown = kept["inputs"][GIVEN_KEY]
+    assert [r["id"] for r in shown["records"]] == ["a"] and shown["count"] == 2

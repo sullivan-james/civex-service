@@ -70,10 +70,13 @@ const OP: Record<string, string> = {
 export function ChangesTables({
   kinds,
   linkRecords,
+  wrap,
 }: {
   kinds: KindChanges[]
   /** Link each record's name to its page. */
   linkRecords?: boolean
+  /** Show long values whole, wrapped, rather than cut to the cell. */
+  wrap?: boolean
 }) {
   return (
     <div className="flex flex-col gap-3">
@@ -126,7 +129,14 @@ export function ChangesTables({
                       {fields.map((f) => {
                         const c = r.values[f]
                         return (
-                          <td key={f} className="max-w-48 truncate px-2 py-1">
+                          <td
+                            key={f}
+                            className={`px-2 py-1 ${
+                              wrap
+                                ? 'min-w-24 whitespace-pre-wrap [overflow-wrap:anywhere]'
+                                : 'max-w-48 truncate'
+                            }`}
+                          >
                             {!c
                               ? ''
                               : r.op === 'update'

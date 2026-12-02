@@ -52,6 +52,28 @@ GIVEN_KEY = "civex:given"
 GIVEN_RECORDS = 200  # records named in what a step was given
 
 
+def _str_or_none(v: Any) -> str | None:
+    return None if v is None else str(v)
+
+
+def readable_given(step: dict[str, Any], can_read: Any) -> dict[str, Any]:
+    """`step` without the records it was given that the caller may not read
+    (`can_read(collection_id)`); `count` still says how many it got."""
+    inputs = step.get("inputs")
+    given = inputs.get(GIVEN_KEY) if isinstance(inputs, dict) else None
+    if not isinstance(given, dict) or not isinstance(given.get("records"), list):
+        return step
+    kept = [
+        r
+        for r in given["records"]
+        if isinstance(r, dict) and r.get("collection") and can_read(r["collection"])
+    ]
+    if len(kept) == len(given["records"]):
+        return step
+    assert isinstance(inputs, dict)
+    return {**step, "inputs": {**inputs, GIVEN_KEY: {**given, "records": kept}}}
+
+
 def given_of(
     records: list[Any] | None = None,
     *,
@@ -93,6 +115,7 @@ def given_of(
                 "id": str(r.id),
                 "name": getattr(r, "natural_name", None),
                 "schema": getattr(r, "schema_name", None),
+                "collection": _str_or_none(getattr(r, "dataset_id", None)),
                 "fields": dict(getattr(r, "data", None) or {}),
             }
             for r in records[:GIVEN_RECORDS]
