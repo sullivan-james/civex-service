@@ -36,6 +36,7 @@ from civex.workflows.hosted_runs import (
     RerunsRuns,
 )
 from civex.server.models import run_stories
+from civex.workflows.step_counts import COUNTS_KEY
 from civex.workflows.logs import in_step_order, is_step_mark, step_lines
 from civex.workflows.trial import clip_value
 
@@ -418,6 +419,9 @@ def run_step(
     )
     if job is None or step is None:
         raise HTTPException(404, detail=f"Step '{step_id}' did not run here.")
+    if isinstance(step.get("outputs"), dict) and COUNTS_KEY in step["outputs"]:
+        # Only counts kept: the host kept what it took in and gave.
+        raise HTTPException(410, detail="Step details are not kept here.")
     inputs, cut_in = clip_value(step.get("inputs") or {})
     outputs, cut_out = clip_value(step.get("outputs"))
     return RunStepDetailResponse(

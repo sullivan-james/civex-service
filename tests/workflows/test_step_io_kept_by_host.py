@@ -21,7 +21,7 @@ from civex.project import Project, scaffold_project
 from civex.server.models import run_stories
 from civex.workflows.definition import WorkflowDef
 from civex.workflows.hosted_runs import host_keeps_step_flow
-from civex.workflows.run import run_pending
+from civex.workflows.run import run_job, run_pending
 from civex.workflows.step_counts import COUNTS_KEY, count_of
 from civex.workflows.step_runner import LocalStepRunner
 
@@ -122,6 +122,14 @@ def test_step_flow_is_kept_only_where_the_host_does_not_keep_it(
     assert step["outputs"]["token"] == SECRET
     assert count_of(step["outputs"]["peaks"]) == 3, step["outputs"]["peaks"]
 
+    # The failed run carries its own steps: the failing one, with its error
+    # and what it was given.
+    bad = next(r for r in done if r.status == "failed")
+    assert bad.step_executions is not None
+    bad_step = next(s for s in bad.step_executions if s["step_id"] == "s")
+    assert bad_step["status"] == "failed" and bad_step["error"]
+    assert bad_step["outputs"] in (None, {}) or "token" not in bad_step["outputs"]
+
     every = _rows(pr)
     rows = [r for r in every if r.step_id == "s"]
     assert sorted(r.status for r in rows) == ["failed", "success"]
@@ -188,3 +196,18 @@ def test_a_host_project_with_kept_flow_hosted_runs_counts_as_keeping_it() -> Non
     assert (
         host_keeps_step_flow(dataclasses.replace(plain, hosted_runs=object())) is False
     )
+
+
+def test_run_job_hands_the_host_the_steps_as_they_ran(world) -> None:
+    _, recs, project, root = world
+    pr = project(True)
+    wf = _wf(root / "fixed")
+    ctx = build_context(pr)
+    job = ctx.job_svc.enqueue_run(wf, [recs[0]], place="server")
+    ctx.commit()
+    ctx.close()
+    run = run_job(pr, job.id, workflows={wf.name: wf})
+    assert run is not None and run.status == "completed", run
+    step = next(s for s in run.step_executions if s["step_id"] == "s")
+    assert step["outputs"]["token"] == SECRET
+    assert all(r.inputs is None for r in _rows(pr))
