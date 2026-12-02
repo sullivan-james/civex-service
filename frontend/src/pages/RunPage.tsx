@@ -1,16 +1,31 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { jobsApi, runsApi, type RunRow } from '../api/workflows'
-import { Button, Disclosure, Page, ProgressBar } from '../components/ui'
+import {
+  Badge,
+  Button,
+  Disclosure,
+  Page,
+  ProgressBar,
+  Spinner,
+} from '../components/ui'
 import { ErrorState, LoadingState } from '../components/ui/States'
-import RunSteps from '../components/jobs/RunSteps'
+import RunSteps, { SetupDetail } from '../components/jobs/RunSteps'
+import LiveLog from '../components/jobs/LiveLog'
+import {
+  RowList,
+  StateIcon,
+  ChainStrip,
+  rowTime,
+} from '../components/jobs/RunRows'
+import { SavePane } from '../components/jobs/RunSavePane'
 import RunRecords from '../components/jobs/RunRecords'
 import RunImpact, { Undo } from '../components/jobs/RunImpact'
 import RunArtifacts from '../components/jobs/RunArtifacts'
 import RunWarnings from '../components/jobs/RunWarnings'
 import RunStats from '../components/jobs/RunStats'
-import { NotAllowed, ReviewBar } from '../components/jobs/RunSaving'
+import { ReviewBar } from '../components/jobs/RunSaving'
 import { RecordLink } from '../components/records/RecordLink'
 import { useCancelJob, useRerunJob, useWorkflows } from '../hooks/useWorkflows'
 import { useRecord } from '../hooks/useRecords'
@@ -37,10 +52,10 @@ import {
   type RunTally,
 } from './runSummary'
 import { livePoll } from '../hooks/useLiveUpdates'
+import { autoPick, notStarted, runRows, SAVE, SUMMARY } from './runRows'
 
 const POLL_MS = 2000
 
-/** "2.5 runner minutes (small)": what a host's run cost, when it says. */
 /** How long the host keeps what each step got and gave: "Step details kept
  * until 16:29 (6 hours after the run)", or that they were removed. */
 function keptText(
@@ -106,12 +121,27 @@ const H2 = ({ children }: { children: React.ReactNode }) => (
   <h2 className="mb-2 text-sm font-semibold text-fg">{children}</h2>
 )
 
-/** One run, made here or by the host, read top to bottom: what it came to in
- * one sentence, its tiles, each step as a card (got → gave), each record it
- * ran on and what it changed, then its log, folded. Who, why, when and what it
- * cost sit quietly by the title. While it is going the page asks again every
- * couple of seconds. `hosted`: the host makes the runs, so stopping and
- * running again are the host's to allow. */
+/** "Queued · 12s" or "Waiting for a runner · 3m 05s": a run not yet on a
+ * runner, in the header. */
+function StageBadge({ run, now }: { run: RunRow; now: number }) {
+  const since = run.stage_since ?? run.created_at
+  return (
+    <Badge>
+      {run.stage === 'waiting_for_runner' ? 'Waiting for a runner' : 'Queued'}
+      {' · '}
+      {formatElapsed(now - new Date(since).getTime())}
+    </Badge>
+  )
+}
+
+/** One run, made here or by the host, as a job page: a one-line header (its
+ * workflow, where it stands, who started it, how long), then its rows on the
+ * left (Summary, Set up environment, each step, Save changes), each with its
+ * state and time, the one in progress picked and followed until the person
+ * picks one, and on the right what the picked row is about: its log as it
+ * grows. While it is going the page asks again every couple of seconds.
+ * `hosted`: the host makes the runs, so stopping and running again are the
+ * host's to allow. */
 export default function RunPage({ hosted }: { hosted: boolean }) {
   const { id = '' } = useParams()
   const nav = useNavigate()
@@ -119,6 +149,9 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
   const [fresh, setFresh] = useState(false)
   const [picked, setPicked] = useState<string | null>(null)
   const [pickedName, setPickedName] = useState<string | null>(null)
+  // The row the person clicked; until then the page follows the run.
+  const [chosen, setChosen] = useState<string | null>(null)
+  const [followed, setFollowed] = useState<string | undefined>(undefined)
   const {
     data: run,
     error,
@@ -144,7 +177,8 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
   const { data: changes } = useQuery({
     queryKey: ['run-changes', id],
     queryFn: () => runsApi.changes(id),
-    enabled: hosted && !!run && !live && details,
+    enabled:
+      !!run && !live && details && (hosted || (run.not_allowed_count ?? 0) > 0),
   })
   const cancelJob = useCancelJob()
   const rerunJob = useRerunJob()
@@ -181,6 +215,11 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
       )
     : [{ label: 'Runs', to: '/runs' }]
 
+  const rows = useMemo(() => (run ? runRows(run) : []), [run])
+  const auto = run ? autoPick(rows, !live, followed) : SUMMARY
+  // The row followed so far, so a pause between two steps keeps it.
+  if (auto !== followed) setFollowed(auto)
+
   if (isLoading) return <Page breadcrumbs={crumbs} loading={<LoadingState />} />
   if (error || !run)
     return (
@@ -190,6 +229,8 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
       />
     )
 
+  const shown = chosen && rows.some((r) => r.id === chosen) ? chosen : auto
+  const row = rows.find((r) => r.id === shown) ?? rows[0]
   const f = fraction(run)
   const options = run.rerun_options ?? []
   const warnings = run.warnings ?? []
@@ -201,9 +242,6 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
   const cost = costText(run)
   const actionError = (stop.error ?? again.error) as Error | null
   const steps = run.steps ?? []
-  const hasStepLogs = steps.some(
-    (st) => (st.log?.length ?? 0) > 0 || (st.notes?.length ?? 0) > 0,
-  )
   const tally = runTally(run, changes)
   const fields = [...new Set((changes?.fields ?? []).map((x) => x.label))]
   const kept = run.flow_kept !== false
@@ -214,6 +252,224 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
     options.includes('only_failed') &&
     (tally.failed ?? 0) > 0
   const records = hosted && details && steps.length > 0
+  const refused = run.not_allowed_count ?? 0
+  const allowAt =
+    wf && workflowsOpen
+      ? `/workflows/${encodeURIComponent(wf.stem)}/start`
+      : undefined
+  const time = rowTime(row, now)
+
+  const summary = (
+    <div className="flex flex-col gap-5">
+      <section aria-label="Verdict" className="flex flex-col gap-3">
+        <p className="text-lg font-semibold text-fg">
+          {verdictText(run, tally)}
+        </p>
+        {f != null && live && <ProgressBar fraction={f} label="Progress" />}
+        <ReviewBar run={run} />
+        {refused > 0 && !live && (
+          <p
+            role="note"
+            className="rounded-md border border-attention-muted bg-attention-subtle px-3 py-2 text-sm"
+          >
+            {refused.toLocaleString()} not allowed: the workflow may not make
+            them.{' '}
+            <Button variant="link" size="sm" onClick={() => setChosen(SAVE)}>
+              See which
+            </Button>
+          </p>
+        )}
+        {!live && <Tiles tally={tally} />}
+        {!live && (
+          <RunStats stats={runStats(run)} runnerClass={run.runner_class} />
+        )}
+        {run.error && run.status !== 'failed' && (
+          <p className="whitespace-pre-wrap break-words text-sm text-danger">
+            {run.error}
+          </p>
+        )}
+        {run.error && run.status === 'failed' && run.error.includes('\n') && (
+          <Disclosure summary="Why it failed">
+            <pre className="whitespace-pre-wrap break-words p-3 text-xs text-danger">
+              {run.error}
+            </pre>
+          </Disclosure>
+        )}
+        {warnings.length > 0 && (
+          <Disclosure
+            summary={`Warnings (${(run.warning_count || warnings.length).toLocaleString()})`}
+          >
+            <div className="p-3">
+              <RunWarnings notes={warnings} />
+            </div>
+          </Disclosure>
+        )}
+      </section>
+      <ChainStrip run={run} />
+      <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-fg-muted">
+        {run.rerun_of && (
+          <div>
+            <dt className="inline">Again from </dt>
+            <dd className="inline">
+              <Link
+                to={`/runs/${run.rerun_of}${keepFrom}`}
+                className="text-accent hover:underline"
+              >
+                run {run.rerun_of.slice(0, 8)}
+              </Link>
+            </dd>
+          </div>
+        )}
+        {run.record_id && (
+          <div>
+            <dt className="inline">On </dt>
+            <dd className="inline">
+              <RecordLink id={run.record_id} />
+            </dd>
+          </div>
+        )}
+        {when && (
+          <div>
+            <dt className="inline">Started </dt>
+            <dd className="inline">
+              {formatTimestamp(when, { seconds: false })}
+            </dd>
+          </div>
+        )}
+        {cost && <div>{cost}</div>}
+      </dl>
+      {records ? (
+        <section aria-label="What changed">
+          <H2>What changed</H2>
+          <RunRecords
+            runId={run.id}
+            live={live}
+            selected={picked}
+            onSelect={(rid, name) => {
+              setPicked(rid)
+              setPickedName(name ?? null)
+              // What each step got and gave on it: from the first step.
+              const first = rows.find((r) => r.kind === 'step')
+              if (rid && first) setChosen(first.id)
+            }}
+            action={
+              <>
+                {failedAgain && (
+                  <Button
+                    size="sm"
+                    disabled={again.isPending}
+                    onClick={() => again.mutate(true)}
+                  >
+                    {GLOSSARY.runAgainOnFailed}
+                  </Button>
+                )}
+                {!live && run.can_undo && (
+                  <span className="ml-auto">
+                    <Undo runId={run.id} />
+                  </span>
+                )}
+              </>
+            }
+          />
+        </section>
+      ) : (
+        !live &&
+        details && <RunImpact runId={run.id} canUndo={!!run.can_undo} />
+      )}
+      <RunArtifacts
+        runId={run.id}
+        artifacts={(hosted ? run.artifacts : localArtifacts) ?? []}
+      />
+      {run.log &&
+        // Open while it goes, and when no step has a log of its own.
+        (live || steps.length === 0 ? (
+          <section aria-label="Run log" className="flex flex-col gap-2">
+            <H2>Log</H2>
+            <LiveLog lines={run.log.split('\n')} />
+          </section>
+        ) : (
+          <Disclosure summary="Full log">
+            <div className="p-3">
+              <LiveLog lines={run.log.split('\n')} />
+            </div>
+          </Disclosure>
+        ))}
+    </div>
+  )
+
+  const onRecord = row.kind === 'step' && picked && kept && (
+    <p className="text-xs text-fg-muted">
+      On <RecordLink id={picked} fallback={pickedName} />{' '}
+      <Button variant="link" size="sm" onClick={() => setPicked(null)}>
+        Show the whole run
+      </Button>
+    </p>
+  )
+
+  const pane =
+    row.kind === 'summary' ? (
+      summary
+    ) : row.kind === 'setup' ? (
+      <div className="flex flex-col gap-3">
+        {row.state === 'running' && (
+          <p className="flex items-center gap-2 text-sm text-fg-muted">
+            <Spinner /> Setting up the environment…
+          </p>
+        )}
+        {row.step ? (
+          <SetupDetail steps={steps} />
+        ) : (
+          row.state !== 'running' && (
+            <p className="text-sm text-fg-muted">
+              {row.state === 'waiting' ? 'Not started.' : 'Nothing to show.'}
+            </p>
+          )
+        )}
+      </div>
+    ) : row.kind === 'save' ? (
+      <div className="flex flex-col gap-4">
+        <SavePane
+          run={run}
+          changes={changes}
+          unchanged={tally.unchanged}
+          allowAt={allowAt}
+        />
+        {row.step && !live && (
+          <RunSteps
+            steps={steps}
+            stem={wf?.stem}
+            runId={details ? run.id : undefined}
+            details={details}
+            record={kept ? picked : null}
+            flowKept={kept}
+            fields={fields}
+            only={row.step.step_id}
+          />
+        )}
+      </div>
+    ) : (
+      <div className="flex flex-col gap-3">
+        {onRecord}
+        {row.step && (
+          <RunSteps
+            steps={steps}
+            stem={wf?.stem}
+            runId={details ? run.id : undefined}
+            details={details}
+            record={kept ? picked : null}
+            flowKept={kept}
+            fields={fields}
+            only={row.step.step_id}
+          />
+        )}
+        {run.flow_hours != null && (
+          <p className="text-xs text-fg-muted">
+            {keptText(run.flow_hours, kept, run.finished_at)}
+          </p>
+        )}
+      </div>
+    )
+
   return (
     <Page
       breadcrumbs={[...crumbs, { label: `Run ${run.id.slice(0, 8)}` }]}
@@ -231,31 +487,21 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
       }
       meta={
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <RunBadge run={run} />
-          <span>
-            {whyText(run)}
-            {run.rerun_of && (
-              <>
-                {' from '}
-                <Link
-                  to={`/runs/${run.rerun_of}${keepFrom}`}
-                  className="text-accent hover:underline"
-                >
-                  run {run.rerun_of.slice(0, 8)}
-                </Link>
-              </>
-            )}
-          </span>
-          {run.record_id && <RecordLink id={run.record_id} />}
-          {when && <span>{formatTimestamp(when, { seconds: false })}</span>}
+          {notStarted(run) ? (
+            <StageBadge run={run} now={now} />
+          ) : (
+            <RunBadge run={run} />
+          )}
+          <span>{whyText(run)}</span>
           {live ? (
-            <span>{formatElapsed(elapsedMs(run, now))}</span>
+            <span className="tabular-nums">
+              {formatElapsed(elapsedMs(run, now))}
+            </span>
           ) : (
             run.duration_seconds != null && (
               <span>{formatElapsed(run.duration_seconds * 1000)}</span>
             )
           )}
-          {cost && <span>{cost}</span>}
         </span>
       }
       action={
@@ -295,142 +541,41 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
         ) : undefined
       }
     >
-      <div className="flex max-w-5xl flex-col gap-6">
-        <section aria-label="Verdict" className="flex flex-col gap-3">
-          <p className="text-xl font-semibold text-fg">
-            {verdictText(run, tally)}
-          </p>
-          {actionError && (
-            <p role="alert" className="text-sm text-danger">
-              {actionError.message}
-            </p>
-          )}
-          {f != null && live && <ProgressBar fraction={f} label="Progress" />}
-          <ReviewBar run={run} />
-          {!live && <Tiles tally={tally} />}
-          {!live && (
-            <RunStats stats={runStats(run)} runnerClass={run.runner_class} />
-          )}
-          {run.error && run.status !== 'failed' && (
-            <p className="whitespace-pre-wrap break-words text-sm text-danger">
-              {run.error}
-            </p>
-          )}
-          {run.error && run.status === 'failed' && run.error.includes('\n') && (
-            <Disclosure summary="Why it failed">
-              <pre className="whitespace-pre-wrap break-words p-3 text-xs text-danger">
-                {run.error}
-              </pre>
-            </Disclosure>
-          )}
-          {warnings.length > 0 && (
-            <Disclosure
-              summary={`Warnings (${(run.warning_count || warnings.length).toLocaleString()})`}
-            >
-              <div className="p-3">
-                <RunWarnings notes={warnings} />
-              </div>
-            </Disclosure>
-          )}
+      {actionError && (
+        <p role="alert" className="mb-3 text-sm text-danger">
+          {actionError.message}
+        </p>
+      )}
+      <div className="flex flex-col gap-4 md:flex-row md:items-start">
+        <nav
+          aria-label="Run"
+          className="shrink-0 overflow-hidden rounded-md border border-border bg-canvas md:sticky md:top-4 md:w-64"
+        >
+          <RowList
+            rows={rows}
+            picked={row.id}
+            now={now}
+            onPick={(rid) => setChosen(rid)}
+          />
+        </nav>
+        <section
+          aria-label={row.label}
+          className="flex min-w-0 flex-1 flex-col gap-4 rounded-md border border-border bg-canvas p-4"
+        >
+          <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-muted pb-3">
+            <StateIcon state={row.state} />
+            <h2 className="text-base font-semibold text-fg">{row.label}</h2>
+            {row.detail && (
+              <span className="text-sm text-fg-muted">{row.detail}</span>
+            )}
+            {time && (
+              <span className="ml-auto text-sm tabular-nums text-fg-muted">
+                {time}
+              </span>
+            )}
+          </header>
+          {pane}
         </section>
-
-        <section aria-label="Steps">
-          <div className="mb-2 flex flex-wrap items-baseline gap-x-3">
-            <H2>Steps</H2>
-            {picked && kept && (
-              <span className="text-xs text-fg-muted">
-                On <RecordLink id={picked} fallback={pickedName} />{' '}
-                <Button
-                  variant="link"
-                  size="sm"
-                  onClick={() => setPicked(null)}
-                >
-                  Show the whole run
-                </Button>
-              </span>
-            )}
-            {!picked && records && kept && run.flow_hours != null && (
-              <span className="text-xs text-fg-muted">
-                Pick a record below to see what each step got and gave on it.
-              </span>
-            )}
-            {run.flow_hours != null && (
-              <span className="text-xs text-fg-muted">
-                {keptText(run.flow_hours, kept, run.finished_at)}
-              </span>
-            )}
-          </div>
-          {steps.length > 0 ? (
-            <RunSteps
-              steps={steps}
-              stem={wf?.stem}
-              runId={details ? run.id : undefined}
-              details={details}
-              record={kept ? picked : null}
-              flowKept={kept}
-              fields={fields}
-            />
-          ) : (
-            <p className="text-sm text-fg-muted">
-              {live ? 'Waiting for the first step…' : 'No steps ran.'}
-            </p>
-          )}
-        </section>
-
-        {records ? (
-          <section aria-label="What changed">
-            <H2>What changed</H2>
-            <RunRecords
-              runId={run.id}
-              live={live}
-              selected={picked}
-              onSelect={(id, name) => {
-                setPicked(id)
-                setPickedName(name ?? null)
-              }}
-              action={
-                <>
-                  {failedAgain && (
-                    <Button
-                      size="sm"
-                      disabled={again.isPending}
-                      onClick={() => again.mutate(true)}
-                    >
-                      {GLOSSARY.runAgainOnFailed}
-                    </Button>
-                  )}
-                  {!live && run.can_undo && (
-                    <span className="ml-auto">
-                      <Undo runId={run.id} />
-                    </span>
-                  )}
-                </>
-              }
-            />
-          </section>
-        ) : (
-          !live &&
-          details && <RunImpact runId={run.id} canUndo={!!run.can_undo} />
-        )}
-        <NotAllowed run={run} />
-
-        <RunArtifacts
-          runId={run.id}
-          artifacts={(hosted ? run.artifacts : localArtifacts) ?? []}
-        />
-
-        {(run.log || (live && !hasStepLogs)) && (
-          <Disclosure summary="Full log" defaultOpen={live && !hasStepLogs}>
-            <div className="p-3">
-              <pre
-                aria-label="Log"
-                className="max-h-[60vh] overflow-auto rounded border border-border bg-canvas-inset p-3 font-mono text-xs"
-              >
-                {run.log || 'Waiting for output…'}
-              </pre>
-            </div>
-          </Disclosure>
-        )}
       </div>
     </Page>
   )

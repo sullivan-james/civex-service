@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import type { RunChanges, RunRow } from '../../api/workflows'
+import { SavePane, savedByField } from './RunSavePane'
+
+const refused = (field: string | null, op = 'update') => ({
+  record_id: 'r',
+  name: null,
+  kind: 'sample',
+  collection: null,
+  op,
+  field,
+  reason: 'not in what it may change',
+  step: 'tidy',
+})
+
+const changes = {
+  kinds: [{ kind: 'sample', added: 0, changed: 3, deleted: 0, restored: 0 }],
+  fields: [{ kind: 'sample', field: 'name', label: 'Name', count: 3 }],
+  fields_partial: false,
+  records: [],
+  more_records: 0,
+  total: 3,
+  not_allowed: [refused('Site'), refused('Site'), refused(null, 'create')],
+  not_allowed_count: 3,
+} as unknown as RunChanges
+
+describe('savedByField', () => {
+  it('groups saved and not allowed by kind and field', () => {
+    expect(
+      savedByField(changes).map((l) => [l.field, l.saved, l.refused]),
+    ).toEqual([
+      ['Site', 0, 2],
+      ['new records', 0, 1],
+      ['Name', 3, 0],
+    ])
+  })
+})
+
+describe('SavePane', () => {
+  it('says what was left out and where to allow it', () => {
+    render(
+      <MemoryRouter>
+        <SavePane
+          run={
+            {
+              id: 'r1',
+              workflow: 'Tidy',
+              status: 'completed',
+              not_allowed_count: 3,
+            } as RunRow
+          }
+          changes={changes}
+          unchanged={2}
+          allowAt="/workflows/tidy/start"
+        />
+      </MemoryRouter>,
+    )
+    expect(
+      screen.getByText('Saved 3 changes · 3 not allowed · 2 unchanged'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Allow these' })).toHaveAttribute(
+      'href',
+      '/workflows/tidy/start',
+    )
+    const table = screen.getByRole('table', { name: 'Saved by field' })
+    expect(
+      within(table).getAllByText('not in what it may change'),
+    ).toHaveLength(2)
+  })
+})

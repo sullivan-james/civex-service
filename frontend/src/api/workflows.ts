@@ -154,6 +154,8 @@ export interface WorkflowJob {
   warning_count?: number
   /** What the steps flagged, in order. */
   warnings?: RunNote[]
+  /** Changes the workflow may not make, left out. */
+  not_allowed_count?: number
 }
 
 export interface WorkflowTemplate {
@@ -753,6 +755,12 @@ export interface RunRow {
   /** Where a run that has not ended stands: `queued`, `waiting_for_runner`,
    * `preparing` or `running`; null when the host cannot say. */
   stage?: string | null
+  /** Since when it has stood there. */
+  stage_since?: string | null
+  /** The run whose end started this one, and the runs this one's end
+   * started (or will: no `run_id` yet). */
+  after?: RunChainLink | null
+  then?: RunChainLink[]
   /** Whether the person asking started it; null when not known. */
   mine?: boolean | null
   /** Records it did not get done so far, when counted. */
@@ -787,7 +795,11 @@ export interface RunRow {
   steps?:
     | {
         step_id: string
+        /** Its name in the workflow, when it has one. */
+        name?: string | null
         status: string
+        /** When it started on the run's first record. */
+        started_at?: string | null
         duration_seconds: number
         /** What the step printed, a line each. */
         log?: string[]
@@ -843,6 +855,13 @@ export interface RunRow {
    * (null: kept with the run), and whether it still has it. */
   flow_hours?: number | null
   flow_kept?: boolean
+}
+
+/** A run before or after another in a chain of workflows. */
+export interface RunChainLink {
+  workflow: string
+  run_id: string | null
+  status: string
 }
 
 /** How a step's environment was made; each part null when not known. */

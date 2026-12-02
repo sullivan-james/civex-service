@@ -169,9 +169,13 @@ function answer(extra: Record<string, unknown> = {}) {
   })
 }
 
-/** Open a step's block by its line. */
-const openStep = (step: HTMLElement) =>
-  userEvent.click(within(step).getAllByRole('button')[0])
+/** Show the nth row of the run (0 = Summary, then each step). */
+const row = async (n: number) =>
+  userEvent.click(
+    within(await screen.findByRole('navigation', { name: 'Run' })).getAllByRole(
+      'button',
+    )[n],
+  )
 
 describe('RunPage', () => {
   it('says what it came to, who started it, what it cost, and each record', async () => {
@@ -179,7 +183,6 @@ describe('RunPage', () => {
     expect(await screen.findByText('Saved 2 records')).toBeInTheDocument()
     expect(screen.getByText('Started by ann')).toBeInTheDocument()
     expect(screen.getByText('2.5 min on runners (small)')).toBeInTheDocument()
-    expect(screen.getByText(/119 records in · 2 failed/)).toBeInTheDocument()
     const tiles = screen.getByLabelText('Outcome')
     expect(within(tiles).getByText('Updated').nextSibling).toHaveTextContent(
       '2',
@@ -204,6 +207,12 @@ describe('RunPage', () => {
     expect(
       within(changed).getByRole('button', { name: 'Undo this run' }),
     ).toBeInTheDocument()
+    await row(1)
+    expect(
+      within(screen.getByLabelText('Step 1')).getByText(
+        /119 records in · 2 failed/,
+      ),
+    ).toBeInTheDocument()
   })
 
   it('shows what each step got and gave on a record picked in the table', async () => {
@@ -222,6 +231,7 @@ describe('RunPage', () => {
 
   it('says how long step details are kept once they are gone', async () => {
     page(answer({ flow_hours: 6, flow_kept: false }), true)
+    await row(1)
     expect(
       await screen.findByText(
         'Step details were removed 6 hours after the run.',
@@ -238,6 +248,7 @@ describe('RunPage', () => {
       }),
       true,
     )
+    await row(1)
     expect(
       await screen.findByText(
         /^Step details kept until .*\(6 hours after the run\)\.$/,
@@ -372,30 +383,29 @@ describe('RunPage', () => {
 
     it('shows each step as a card: what it got, from where, and what it saved', async () => {
       page(answer(ocean))
+      await row(1)
       const first = await screen.findByLabelText('Step 1')
-      await openStep(first)
       expect(
         within(first).getByText('8 files from the upload'),
       ).toBeInTheDocument()
+      await row(2)
       const second = screen.getByLabelText('Step 2')
-      await openStep(second)
       expect(
         within(second).getByText(/8 files from step 1/),
       ).toBeInTheDocument()
-      expect(within(second).getByLabelText('Saved')).toHaveTextContent(
-        '8 created',
+      expect(within(second).getByLabelText('Proposed')).toHaveTextContent(
+        'Proposed: 8 new',
       )
       expect(
         within(second).getByRole('link', { name: /rec-9/ }),
       ).toHaveAttribute('href', '/records/rec-9')
     })
 
-    it('groups why files were not saved, and keeps the raw log folded', async () => {
+    it('groups why files were not saved, and shows the log', async () => {
       page(answer(ocean))
+      await row(3)
       const third = await screen.findByLabelText('Step 3')
-      expect(third).toHaveTextContent('2 not saved · 6 files not for this step')
-      await openStep(third)
-      expect(within(third).getByLabelText('Saved')).toHaveTextContent(
+      expect(within(third).getByLabelText('Proposed')).toHaveTextContent(
         '2 not saved · 6 files not for this step',
       )
       const why = within(third).getByLabelText('Not saved')
@@ -403,12 +413,14 @@ describe('RunPage', () => {
       expect(why).toHaveTextContent('e.g. x_sel_01.ctr (and 1 more)')
       expect(within(third).getByLabelText('Problems')).toBeInTheDocument()
       expect(
+        within(within(third).getByLabelText('Log')).getByText(
+          'secret raw line',
+        ),
+      ).toBeVisible()
+      await row(2)
+      expect(
         within(screen.getByLabelText('Step 2')).queryByLabelText('Problems'),
       ).toBeNull()
-      expect(within(third).getByText('Log')).toBeInTheDocument()
-      expect(screen.queryByText('secret raw line')).toBeNull()
-      await userEvent.click(within(third).getByText('Log'))
-      expect(screen.getByText('secret raw line')).toBeVisible()
     })
 
     it('says a run that left files out finished with problems', async () => {
@@ -420,9 +432,11 @@ describe('RunPage', () => {
 
     it('hides what a step saved and why when details may not be seen', async () => {
       page(answer({ ...ocean, may_see_details: false }), true)
-      await openStep(await screen.findByLabelText('Step 3'))
-      await openStep(screen.getByLabelText('Step 2'))
+      await row(3)
+      await screen.findByLabelText('Step 3')
       expect(screen.queryByLabelText('Not saved')).toBeNull()
+      await row(2)
+      await screen.findByLabelText('Step 2')
       expect(screen.queryByRole('link', { name: /rec-9/ })).toBeNull()
     })
 
@@ -491,8 +505,8 @@ describe('RunPage', () => {
           return base(input, init)
         }),
       )
+      await row(2)
       const second = await screen.findByLabelText('Step 2')
-      await openStep(second)
       await within(second).findByText(/^Saves/)
       expect(
         within(second).getByText(/8 files from step 1/),

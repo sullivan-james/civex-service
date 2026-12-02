@@ -274,7 +274,7 @@ describe('a test as it goes', () => {
     )
     await user.click(screen.getByRole('button', { name: /^Test$/ }))
     expect(
-      await screen.findByText(/Preparing… .*\(first run only\)/, undefined, {
+      await screen.findByText(/Setting up… .*\(first run only\)/, undefined, {
         timeout: 3000,
       }),
     ).toBeInTheDocument()
@@ -300,6 +300,6 @@ describe('a test as it goes', () => {
       ],
     })
     expect(await screen.findByText('prepared')).toBeInTheDocument()
-    expect(screen.queryByText(/Preparing…/)).toBeNull()
+    expect(screen.queryByText(/Setting up…/)).toBeNull()
   })
 })

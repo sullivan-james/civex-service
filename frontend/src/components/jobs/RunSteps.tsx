@@ -24,6 +24,7 @@ import { StepSays } from '../workflows/builder/StepSays'
 import { GavePreview } from '../workflows/builder/StepGave'
 import { RecordLink } from '../records/RecordLink'
 import StepBuilt from './StepBuilt'
+import LiveLog from './LiveLog'
 import {
   changesSentence,
   ChangesTables,
@@ -81,8 +82,8 @@ export function ProblemLine({
   )
 }
 
-/** "Saved 25 records (3 new)" for Save to record; else
- * "8 created · 3 unchanged". */
+/** "Saved 25 records (3 new)" for Save to record; else what the step
+ * proposed, as the step itself saves nothing: "Proposed: 8 new · 3 updated". */
 function savedText(
   saved: NonNullable<RunStepDetail['saved']>,
   apply: boolean,
@@ -95,14 +96,14 @@ function savedText(
     }`
   }
   const parts = [
-    saved.created && `${saved.created.toLocaleString()} created`,
+    saved.created && `${saved.created.toLocaleString()} new`,
     saved.updated && `${saved.updated.toLocaleString()} updated`,
     saved.unchanged && `${saved.unchanged.toLocaleString()} unchanged`,
     saved.not_saved && `${saved.not_saved.toLocaleString()} not saved`,
     saved.not_for_step &&
       `${plural(saved.not_for_step, saved.unit)} not for this step`,
   ].filter(Boolean)
-  return parts.length ? parts.join(' · ') : 'Nothing saved'
+  return parts.length ? `Proposed: ${parts.join(' · ')}` : 'Proposed nothing'
 }
 
 interface Saved {
@@ -612,15 +613,10 @@ function SettingUp({
   /** "Step 2 (Covers)". */
   label: (st: RunStepDetail) => string
 }) {
-  const inEnv = steps.filter(hasEnv)
-  const shared = inEnv[0]
-  const notes = steps.flatMap((st) => (st.notes ?? []).map((n) => ({ st, n })))
-  if (!shared && notes.length === 0) return null
+  const shared = steps.find(hasEnv)
+  const notes = steps.some((st) => (st.notes?.length ?? 0) > 0)
+  if (!shared && !notes) return null
   const image = shared ? imageOf(shared) : null
-  const others = inEnv.filter(
-    (st) => st !== shared && imageOf(st) !== image && !!imageOf(st),
-  )
-  const several = new Set(notes.map((x) => x.st)).size > 1
   return (
     <Stage title="Setting up">
       <Disclosure
@@ -636,37 +632,79 @@ function SettingUp({
           </span>
         }
       >
-        <div className="flex flex-col gap-3 px-3 py-2 text-xs">
-          {shared && <Environment st={shared} />}
-          {others.map((st) => (
-            <section
-              key={st.step_id}
-              aria-label={`${label(st)} environment`}
-              className="flex flex-col gap-1 border-t border-border-muted pt-2"
-            >
-              <p className="font-medium">
-                {label(st)}: <span className="font-mono">{imageOf(st)}</span>
-              </p>
-              <Environment st={st} />
-            </section>
-          ))}
-          {notes.length > 0 && (
-            <ul
-              aria-label="Runner notes"
-              className="flex flex-col gap-0.5 border-t border-border-muted pt-2 text-fg-muted"
-            >
-              {notes.map(({ st, n }, k) => (
-                <li key={k}>
-                  {several && `${label(st)}: `}
-                  {n}
-                </li>
-              ))}
-            </ul>
-          )}
+        <div className="px-3 py-2">
+          <SetupBody steps={steps} label={label} />
         </div>
       </Disclosure>
     </Stage>
   )
+}
+
+/** What setting up the environment came to: how each environment was made
+ * (image, each setup command with its time, exit code and output, the runner
+ * and its limits) and what the runner did on the way. */
+function SetupBody({
+  steps,
+  label,
+  head = false,
+}: {
+  steps: RunStepDetail[]
+  label: (st: RunStepDetail) => string
+  /** Say the image and how it got ready too. */
+  head?: boolean
+}) {
+  const inEnv = steps.filter(hasEnv)
+  const shared = inEnv[0]
+  const notes = steps.flatMap((st) => (st.notes ?? []).map((n) => ({ st, n })))
+  const image = shared ? imageOf(shared) : null
+  const others = inEnv.filter(
+    (st) => st !== shared && imageOf(st) !== image && !!imageOf(st),
+  )
+  const several = new Set(notes.map((x) => x.st)).size > 1
+  return (
+    <div className="flex flex-col gap-3 text-xs">
+      {shared && (
+        <>
+          {head && image && <p className="font-mono text-fg-muted">{image}</p>}
+          {head && readyText(shared) && (
+            <p className="text-fg-muted">{readyText(shared)}</p>
+          )}
+          <Environment st={shared} />
+        </>
+      )}
+      {others.map((st) => (
+        <section
+          key={st.step_id}
+          aria-label={`${label(st)} environment`}
+          className="flex flex-col gap-1 border-t border-border-muted pt-2"
+        >
+          <p className="font-medium">
+            {label(st)}: <span className="font-mono">{imageOf(st)}</span>
+          </p>
+          <Environment st={st} />
+        </section>
+      ))}
+      {notes.length > 0 && (
+        <ul
+          aria-label="Runner notes"
+          className="flex flex-col gap-0.5 border-t border-border-muted pt-2 text-fg-muted"
+        >
+          {notes.map(({ st, n }, k) => (
+            <li key={k}>
+              {several && `${label(st)}: `}
+              {n}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** The Set up environment pane of a run's page. */
+export function SetupDetail({ steps }: { steps: RunStepDetail[] }) {
+  const label = (st: RunStepDetail) => st.name || stepName(st.step_id)
+  return <SetupBody steps={steps} label={label} head />
 }
 
 /** A run's steps in three stages: Setting up (once, before any step), Running
@@ -686,6 +724,7 @@ export default function RunSteps({
   flowOf,
   notices = {},
   gotExtra,
+  only,
 }: {
   steps: RunStepDetail[]
   /** The workflow, when it is still in the library. */
@@ -705,6 +744,9 @@ export default function RunSteps({
   notices?: Record<string, ReactNode>
   /** More to show under what a step got. */
   gotExtra?: (stepId: string) => ReactNode
+  /** Show only this step, opened, its log following as it grows (a run
+   * page's pane). */
+  only?: string
 }) {
   const { data: detail } = useWorkflow(stem ?? '')
   const [open, setOpen] = useState<Record<string, boolean>>({})
@@ -819,7 +861,8 @@ export default function RunSteps({
           <span className="ml-auto">{stepStatusLabel(st.status)}</span>
         </section>
       )
-    const isOpen = open[st.step_id] ?? (st.status === 'failed' || perRecord)
+    const isOpen =
+      !!only || (open[st.step_id] ?? (st.status === 'failed' || perRecord))
     const line = phrase(st, apply)
     const time =
       st.duration_seconds > 0 ? formatElapsed(st.duration_seconds * 1000) : ''
@@ -866,27 +909,34 @@ export default function RunSteps({
     return (
       <section
         aria-label={region}
-        className="flex flex-col rounded-md border border-border bg-canvas text-sm"
+        className={
+          only
+            ? 'flex flex-col text-sm'
+            : 'flex flex-col rounded-md border border-border bg-canvas text-sm'
+        }
       >
-        <h4>
-          {/* eslint-disable-next-line no-restricted-syntax -- a step's whole line opens it */}
-          <button
-            type="button"
-            aria-expanded={isOpen}
-            onClick={() => setOpen((o) => ({ ...o, [st.step_id]: !isOpen }))}
-            className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left"
-          >
-            {badge}
-            <span className="font-medium">{name}</span>
-            <Badge variant={VARIANT[st.status] ?? 'default'}>
-              {stepStatusLabel(st.status)}
-            </Badge>
-            {line && <span className="text-xs text-fg-muted">{line}</span>}
-            {time && (
-              <span className="ml-auto text-xs text-fg-muted">{time}</span>
-            )}
-          </button>
-        </h4>
+        {!only && (
+          <h4>
+            {/* eslint-disable-next-line no-restricted-syntax -- a step's whole line opens it */}
+            <button
+              type="button"
+              aria-expanded={isOpen}
+              onClick={() => setOpen((o) => ({ ...o, [st.step_id]: !isOpen }))}
+              className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left"
+            >
+              {badge}
+              <span className="font-medium">{name}</span>
+              <Badge variant={VARIANT[st.status] ?? 'default'}>
+                {stepStatusLabel(st.status)}
+              </Badge>
+              {line && <span className="text-xs text-fg-muted">{line}</span>}
+              {time && (
+                <span className="ml-auto text-xs text-fg-muted">{time}</span>
+              )}
+            </button>
+          </h4>
+        )}
+        {only && line && <p className="text-xs text-fg-muted">{line}</p>}
         {notices[st.step_id] && (
           <p
             role="note"
@@ -896,7 +946,13 @@ export default function RunSteps({
           </p>
         )}
         {isOpen && (
-          <div className="flex flex-col gap-3 border-t border-border-muted px-4 py-3">
+          <div
+            className={
+              only
+                ? 'flex flex-col gap-3'
+                : 'flex flex-col gap-3 border-t border-border-muted px-4 py-3'
+            }
+          >
             {(own || (plugin && plugin.name !== name)) && (
               <div className="text-xs text-fg-muted">
                 {own ? (
@@ -949,7 +1005,10 @@ export default function RunSteps({
             <div className="flex min-w-0 flex-col gap-1">
               <Label>{perRecord ? 'Gave on this record' : 'Gave'}</Label>
               {st.saved && (
-                <p aria-label="Saved" className="font-medium">
+                <p
+                  aria-label={apply ? 'Saved' : 'Proposed'}
+                  className="font-medium"
+                >
                   {savedText(st.saved, apply)}
                 </p>
               )}
@@ -1013,18 +1072,41 @@ export default function RunSteps({
                 )}
               </div>
             )}
-            {log.length > 0 && (
-              <Disclosure summary="Log" defaultOpen={st.status === 'failed'}>
-                <div className="px-3 py-2 text-xs">
-                  <LogLines lines={log} focus={null} />
-                </div>
-              </Disclosure>
+            {only ? (
+              <div className="flex min-w-0 flex-col gap-1">
+                <Label>Log</Label>
+                <LiveLog
+                  lines={log}
+                  empty={
+                    st.status === 'running'
+                      ? 'Waiting for output…'
+                      : st.status === 'pending'
+                        ? 'Not started.'
+                        : 'Nothing printed.'
+                  }
+                />
+              </div>
+            ) : (
+              log.length > 0 && (
+                <Disclosure summary="Log" defaultOpen={st.status === 'failed'}>
+                  <div className="px-3 py-2 text-xs">
+                    <LogLines lines={log} focus={null} />
+                  </div>
+                </Disclosure>
+              )
             )}
             {source && <FlowRaw source={source} stepId={st.step_id} />}
           </div>
         )}
       </section>
     )
+  }
+
+  if (only) {
+    const st = steps.find((s) => s.step_id === only)
+    if (!st) return null
+    const i = at(st.step_id)
+    return block(st, i >= 0 ? i + 1 : null)
   }
 
   // A step's record is read for the line under it once it is opened, or at

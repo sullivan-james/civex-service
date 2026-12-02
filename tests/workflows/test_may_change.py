@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from civex.domain.exceptions import ValidationError
-from civex.server.models import RunChangesResponse
+from civex.server.models import RunChangesResponse, WorkflowJobResponse
 from civex.server.routers.runs import _add_saving
 from civex.workflows import review
 from civex.workflows.definition import WorkflowDef, parse_workflow
@@ -171,6 +171,8 @@ def test_a_run_saves_what_is_allowed_and_lists_the_rest(ctx, library) -> None:
     )
     _add_saving(ctx, out, [job.id])
     assert out.not_allowed_count == 1 and out.not_allowed[0].field == "shelf"
+    # The runs list says so too.
+    assert WorkflowJobResponse.from_dto(job).not_allowed_count == 1
 
 
 def test_a_workflow_of_built_in_steps_alone_needs_no_declaration(ctx, library) -> None:

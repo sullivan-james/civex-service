@@ -70,3 +70,10 @@ describe('RunWarnings', () => {
     expect(container.innerHTML).toBe('')
   })
 })
+
+describe('JobStatusBadge, changes not allowed', () => {
+  it('says how many were left out', () => {
+    render(<JobStatusBadge status="completed" notAllowed={479} />)
+    expect(screen.getByText(/479 not allowed/)).toBeInTheDocument()
+  })
+})

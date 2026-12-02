@@ -6,7 +6,7 @@ import type { RunPhases, RunStats as Stats } from '../../pages/runSummary'
 
 const PHASES: [keyof RunPhases, string][] = [
   ['waiting', 'Waiting for a runner'],
-  ['preparing', 'Preparing'],
+  ['preparing', 'Setting up'],
   ['running', 'Running'],
   ['saving', 'Saving'],
 ]

@@ -123,7 +123,7 @@ function StepState({
           ? ['Waiting for a runner…', '', false]
           : live.state === 'preparing'
             ? [
-                builds ? `Preparing…${s} (first run only)` : `Starting…${s}`,
+                builds ? `Setting up…${s} (first run only)` : `Starting…${s}`,
                 '',
                 false,
               ]

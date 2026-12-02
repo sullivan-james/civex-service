@@ -110,6 +110,21 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- A run's page is laid out like a CI job: a list on the left (Summary, Set
+  up environment, every step of the workflow from the start, Save changes or
+  Waiting for review), each with its state (waiting, in progress with a
+  spinner, done, failed, skipped) and a time that counts while it goes; the
+  row picked shows its log, following live. The page follows the step in
+  progress until another row is picked, and opens a finished run on its
+  failed step. Queued and waiting for a runner show in the header. A chain
+  (the run that started this one, those it starts) shows on the Summary.
+  "Preparing" is now "Setting up". A host's run detail lists every defined
+  step with its name and start time (`HostStep.name`, `started_at`) and when
+  the stage began (`HostRun.stage_since`); civex's own runs do the same.
+- A run that finished with changes the workflow may not make says so in
+  its header, on the runs list ("Saved 12 · 479 not allowed") and on Save
+  changes, which lists them by kind and field with the reason and a link to
+  allow them. A step's pane says what it *proposed*, never what it saved.
 - Changing a record now keeps its required fields filled and its unique
   fields unique, as adding one does: an edit, a bulk edit, a workflow's save,
   a spreadsheet import into existing records and the assistant's update are
