@@ -92,7 +92,11 @@ describe('attaching files to a record', () => {
     await pick('a.wav')
 
     await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith('clip', ref('a.wav', 'aa')),
+      expect(onSave).toHaveBeenCalledWith(
+        'clip',
+        ref('a.wav', 'aa'),
+        undefined,
+      ),
     )
     expect(screen.queryByText(/approval/i)).toBeNull()
     expect(screen.queryByRole('button', { name: /Approve/ })).toBeNull()
@@ -108,11 +112,11 @@ describe('attaching files to a record', () => {
     ])
 
     await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith('clip', [
-        ref('a.wav', 'aa'),
-        ref('b.wav', 'bb'),
-        ref('c.wav', 'cc'),
-      ]),
+      expect(onSave).toHaveBeenCalledWith(
+        'clip',
+        [ref('a.wav', 'aa'), ref('b.wav', 'bb'), ref('c.wav', 'cc')],
+        [ref('a.wav', 'aa')],
+      ),
     )
   })
 
@@ -128,7 +132,11 @@ describe('attaching files to a record', () => {
     })
 
     await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith('clip', ref('dropped.wav', 'dd')),
+      expect(onSave).toHaveBeenCalledWith(
+        'clip',
+        ref('dropped.wav', 'dd'),
+        undefined,
+      ),
     )
   })
 
@@ -183,7 +191,7 @@ describe('attaching files to a record', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Added 1 of 3 files')
     expect(alert).toHaveTextContent('Not added — b.wav')
-    expect(onSave).toHaveBeenCalledWith('clip', [ref('a.wav', 'aa')])
+    expect(onSave).toHaveBeenCalledWith('clip', [ref('a.wav', 'aa')], undefined)
 
     upload.mockImplementation(async (files) =>
       stored(...files.map((f) => ref(f.name, f.name))),
@@ -309,7 +317,7 @@ describe('removing and replacing files', () => {
       }),
     )
 
-    expect(onSave).toHaveBeenCalledWith('clip', undefined)
+    expect(onSave).toHaveBeenCalledWith('clip', undefined, ref('a.wav', 'aa'))
   })
 
   it('removes one file from a list, leaving the others', async () => {
@@ -325,7 +333,11 @@ describe('removing and replacing files', () => {
       }),
     )
 
-    expect(onSave).toHaveBeenCalledWith('clip', [ref('b.wav', 'bb')])
+    expect(onSave).toHaveBeenCalledWith(
+      'clip',
+      [ref('b.wav', 'bb')],
+      [ref('a.wav', 'aa'), ref('b.wav', 'bb')],
+    )
   })
 
   it('asks before replacing a file, since that removes the current one', async () => {
@@ -344,7 +356,11 @@ describe('removing and replacing files', () => {
     )
 
     await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith('clip', ref('new.wav', 'nn')),
+      expect(onSave).toHaveBeenCalledWith(
+        'clip',
+        ref('new.wav', 'nn'),
+        ref('old.wav', 'oo'),
+      ),
     )
   })
 
@@ -399,7 +415,11 @@ describe('upload progress', () => {
 
     finish(stored(ref('big.wav', 'bb')))
     await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith('clip', ref('big.wav', 'bb')),
+      expect(onSave).toHaveBeenCalledWith(
+        'clip',
+        ref('big.wav', 'bb'),
+        undefined,
+      ),
     )
     expect(screen.queryByRole('progressbar', { name: /Adding/ })).toBeNull()
   })

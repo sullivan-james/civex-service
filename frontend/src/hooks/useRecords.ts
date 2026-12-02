@@ -234,29 +234,44 @@ export function useCreateRecord(datasetName: string) {
   })
 }
 
+/** A record edit: only the fields changed (`null` clears one), and what each
+ * held when the edit began, so a change someone else made since to one of
+ * them is not silently overwritten (the save is refused: `editClash`).
+ * Fields not named keep whatever they hold on the server. */
+export interface RecordEdit {
+  id: string
+  changes: Record<string, unknown>
+  base: Record<string, unknown>
+}
+
 /** `quiet` suppresses the success/failure toasts, for callers (inline cell
  * editing) that show the outcome next to the thing edited instead. */
 export function useUpdateRecord({ quiet = false }: { quiet?: boolean } = {}) {
   const qc = useQueryClient()
   const toast = useToast()
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: object }) =>
-      recordsApi.update(id, { data }),
-    onMutate: async ({ id, data }) => {
+    mutationFn: ({ id, changes, base }: RecordEdit) =>
+      recordsApi.update(id, { data: changes, base }),
+    onMutate: async ({ id, changes }) => {
       await qc.cancelQueries({ queryKey: ['record', id] })
       await qc.cancelQueries({ queryKey: ['records'] })
-      const previous = optimisticUpdateRecord(qc, id, (r) => ({
-        ...r,
-        // The PATCH body is the record's full data (the API replaces, it
-        // doesn't merge), so mirror that -- merging would leave a cleared
-        // field showing its old value until the refetch.
-        data: data as Record<string, unknown>,
-      }))
+      const previous = optimisticUpdateRecord(qc, id, (r) => {
+        const data = { ...r.data }
+        for (const [name, value] of Object.entries(changes)) {
+          if (value === null) delete data[name]
+          else data[name] = value
+        }
+        return { ...r, data }
+      })
       return { previous }
     },
     onError: (err, _vars, context) => {
       rollbackRecordCache(qc, context?.previous)
       if (quiet) return
+      if (editClash(err)) {
+        toast.error('Someone else changed this record meanwhile. Not saved.')
+        return
+      }
       toast.error(
         `Couldn't save record changes — reverted. ${errorMessage(err)}`,
       )
@@ -523,4 +538,15 @@ export function useMoveRecords() {
       toast.error(errorMessage(err))
     },
   })
+}
+
+/** The fields a refused record edit clashed on, with what each holds now
+ * (someone else changed them since the edit began); null for any other
+ * error. */
+export function editClash(err: unknown): Record<string, unknown> | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null
+  const { code, current } = err.body
+  if (code !== 'conflict_moved' || !current || typeof current !== 'object')
+    return null
+  return current as Record<string, unknown>
 }

@@ -191,6 +191,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- Editing a field on a record no longer puts back another field someone else
+  changed since the page opened. If they changed the same field, the save stops
+  and shows both values, theirs and yours, to keep one. `PATCH /records/{id}`
+  with `merge` takes an optional `base`, what those fields held when the edit
+  began, and answers 409 `conflict_moved` with their current values when one
+  changed in between.
 - `civex sync connect` shows (and opens) only a sign-in page on the server's own
   address, as the app already did.
 - On a host that keeps workflows in its library, a device may publish to it

@@ -573,8 +573,10 @@ def update_record(
     ctx: AppContext = Depends(get_ctx),
 ):
     try:
+        if body.base is not None and not body.merge:
+            raise ValidationError("A base is only taken with merge")
         if body.merge:
-            dto = ctx.record_svc.patch(record_id, body.data)
+            dto = ctx.record_svc.patch(record_id, body.data, base=body.base)
         else:
             dto = ctx.record_svc.update(record_id, body.data)
     except NotFoundError as e:

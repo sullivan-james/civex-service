@@ -171,7 +171,7 @@ describe('MergeView', () => {
     const row = screen.getByRole('group', { name: 'Depth' })
     await userEvent.click(within(row).getByTitle('Click to edit'))
     await userEvent.keyboard('{Control>}a{/Control}12{Enter}')
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith('depth', 12))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('depth', 12, 9))
   })
 
   it('keeps a settled row on screen, saying how, and can take keeping theirs back', async () => {

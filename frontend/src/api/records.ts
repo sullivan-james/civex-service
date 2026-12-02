@@ -517,8 +517,18 @@ export const recordsApi = {
     )
   },
 
-  update: (id: string, body: { data: object }) =>
-    api.patch<CivexRecord>(`/records/${encodeURIComponent(id)}`, body),
+  /** Change only the fields in `data` (null clears one). `base` is what
+   * those fields held when the edit began: if one has changed since to
+   * another value, nothing is saved and the answer is a 409 that
+   * `editClash` reads. */
+  update: (
+    id: string,
+    body: { data: Record<string, unknown>; base: Record<string, unknown> },
+  ) =>
+    api.patch<CivexRecord>(`/records/${encodeURIComponent(id)}`, {
+      ...body,
+      merge: true,
+    }),
 
   /** One file into a record's file field and the record saved, as one
    * request (`PUT /records/{id}/files/{field}`): appended to a list of files,
