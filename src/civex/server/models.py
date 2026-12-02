@@ -27,6 +27,7 @@ from civex.workflows.hosted_runs import (
     MAX_PACKAGES,
     MAX_SETUP_COMMANDS,
     HostArtifact,
+    HostChainLink,
     HostEnvironment,
     HostRun,
     HostRunDetail,
@@ -2937,6 +2938,28 @@ class WorkflowRunStepResponse(BaseModel):
         description="How the step's environment was made, a part at a time, "
         "when the host can say.",
     )
+    name: str | None = Field(
+        default=None, description="The step's own name, when the workflow gives one."
+    )
+    started_at: datetime | None = Field(
+        default=None,
+        description="When the step itself began; null until it has, or when not known.",
+    )
+
+
+class RunChainLinkResponse(BaseModel):
+    """A run before or after another in a chain of workflows."""
+
+    workflow: str
+    run_id: str | None = Field(
+        default=None,
+        description="The run; null for a workflow that will start when the run ends.",
+    )
+    status: str = "pending"
+
+    @classmethod
+    def from_host(cls, link: HostChainLink) -> RunChainLinkResponse:
+        return cls(workflow=link.workflow, run_id=link.run_id, status=link.status)
 
 
 class StepGaveCountResponse(BaseModel):
@@ -3247,6 +3270,19 @@ class WorkflowRunResponse(BaseModel):
         description="Its save stage, per kind and field (a run on this device; a "
         "host's runs: `/runs/{id}/changes`).",
     )
+    stage_since: datetime | None = Field(
+        default=None,
+        description="Since when a run that has not ended has been at its `stage`.",
+    )
+    after: RunChainLinkResponse | None = Field(
+        default=None,
+        description="The run whose end started this one (`workflow_finished`).",
+    )
+    then: list[RunChainLinkResponse] = Field(
+        default_factory=list,
+        description="The runs this one's end started, or the workflows that "
+        "will start when it ends (`run_id` null).",
+    )
 
     @classmethod
     def from_host(
@@ -3293,6 +3329,8 @@ class WorkflowRunResponse(BaseModel):
                     built=StepBuiltResponse.from_host(x.built)
                     if x.built is not None
                     else None,
+                    name=x.name,
+                    started_at=x.started_at,
                 )
                 for x in detail.steps
             ]
@@ -3363,6 +3401,13 @@ class WorkflowRunResponse(BaseModel):
             held_until=run.held_until,
             can_review=detail.can_review if detail is not None else False,
             saving_seconds=run.saving_seconds,
+            stage_since=run.stage_since if run.stage in STAGES else None,
+            after=RunChainLinkResponse.from_host(detail.after)
+            if detail is not None and detail.after is not None
+            else None,
+            then=[RunChainLinkResponse.from_host(x) for x in detail.then]
+            if detail is not None
+            else [],
         )
 
     @classmethod

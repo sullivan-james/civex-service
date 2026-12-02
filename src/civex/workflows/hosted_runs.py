@@ -20,6 +20,7 @@ from typing import Any, Protocol, runtime_checkable
 __all__ = [
     "CancelsRuns",
     "HostArtifact",
+    "HostChainLink",
     "HostEnvironment",
     "HostSetupCommand",
     "KeepsStepFlow",
@@ -124,6 +125,10 @@ class HostRun:
     # For a run started again from another: that run's id (the page links to
     # it). None: not a rerun, or the host does not say.
     rerun_of: str | None = None
+    # Since when the run has been at its `stage` (queued since it was asked
+    # for, waiting since its step was queued for a runner, ...): a page counts
+    # the time in the current stage from it. None: not known.
+    stage_since: datetime | None = None
 
 
 STAGE_QUEUED = "queued"
@@ -138,7 +143,9 @@ class HostStep:
     """One step of a run and how it went."""
 
     id: str
-    # pending, running, completed, failed, cancelled or skipped.
+    # pending, running, completed, failed, cancelled or skipped. A host lists
+    # every step of the workflow from the start, in order: those not reached
+    # yet as pending (skipped once the run has ended without them).
     status: str
     # How long the step itself ran: not counting the wait for a runner or
     # getting its sandbox ready, which are given apart below.
@@ -168,6 +175,11 @@ class HostStep:
     # (a step on many records: the first record's, which the rest reused).
     # None: the host says nothing more than `environment`.
     built: HostEnvironment | None = None
+    # The step's own name, when the workflow gives one.
+    name: str | None = None
+    # When the step itself began (after its wait and getting ready); a page
+    # counts a running step's time from it. None: not started, or not known.
+    started_at: datetime | None = None
 
 
 # Bounds on what a host says about an environment.
@@ -285,6 +297,19 @@ class HostArtifact:
 
 
 @dataclass(frozen=True)
+class HostChainLink:
+    """A run before or after this one in a chain of workflows
+    (`triggers.workflow_finished`)."""
+
+    workflow: str
+    # The run, when there is one; None: the workflow will start when this
+    # run ends (it has not yet).
+    run_id: str | None = None
+    # As `HostRun.status`; "pending" for one that will start.
+    status: str = "pending"
+
+
+@dataclass(frozen=True)
 class HostRunDetail:
     run: HostRun
     log: list[str] = field(default_factory=list)
@@ -321,6 +346,11 @@ class HostRunDetail:
     # Whether the caller may approve or reject what a run waiting for review
     # holds (`ReviewsRuns`).
     can_review: bool = False
+    # The chain this run is in: the run whose end started it, and the runs it
+    # started (or the workflows that will start when it ends). None and
+    # empty: it is in no chain.
+    after: HostChainLink | None = None
+    then: list[HostChainLink] = field(default_factory=list)
 
 
 @runtime_checkable
