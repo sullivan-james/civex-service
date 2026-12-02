@@ -22,6 +22,7 @@ import { useToast } from '../components/ui/ToastProvider'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { RecordSelection } from '../api/records'
 import type { FileRef } from '../api/files'
+import { livePoll } from './useLiveUpdates'
 
 /** After anything that queues, finishes or stops runs: the lists, and the status
  * bar's tracker at once, instead of whenever it next polls (idle, that is every
@@ -198,9 +199,11 @@ export function useJobs(status?: string, recordId?: string) {
       const jobs = query.state.data as WorkflowJob[] | undefined
       // Fast poll while jobs are active; slow baseline so newly-triggered
       // jobs (e.g. from record create/update hooks) appear without a manual refresh.
-      return jobs?.some((j) => j.status === 'pending' || j.status === 'running')
-        ? 2000
-        : 5000
+      return livePoll(
+        jobs?.some((j) => j.status === 'pending' || j.status === 'running')
+          ? 2000
+          : 5000,
+      )
     },
   })
 }
@@ -220,16 +223,18 @@ export function useJobsPaged(
     placeholderData: keepPreviousData,
     refetchInterval: (query) => {
       const data = query.state.data as WorkflowJob[] | undefined
-      return data?.some((j) => j.status === 'pending' || j.status === 'running')
-        ? 2000
-        : 5000
+      return livePoll(
+        data?.some((j) => j.status === 'pending' || j.status === 'running')
+          ? 2000
+          : 5000,
+      )
     },
   })
   const total = useQuery({
     queryKey: ['jobs', 'count', status, recordId, query],
     queryFn: () => jobsApi.count(status, recordId, undefined, query),
     placeholderData: keepPreviousData,
-    refetchInterval: 5000,
+    refetchInterval: () => livePoll(5000),
   })
   return {
     jobs,
@@ -262,7 +267,9 @@ export function useActiveJobCount() {
     // the jobs mutations invalidate ['jobs'] and refresh it immediately.
     refetchInterval: (query) => {
       const counts = query.state.data
-      return counts && counts.running + counts.pending > 0 ? 3000 : 15_000
+      return livePoll(
+        counts && counts.running + counts.pending > 0 ? 3000 : 15_000,
+      )
     },
   })
 }
@@ -291,7 +298,7 @@ export function useJob(id: string) {
     refetchInterval: (query) => {
       const job = query.state.data as WorkflowJob | undefined
       return job && (job.status === 'pending' || job.status === 'running')
-        ? 2000
+        ? livePoll(2000)
         : false
     },
   })
@@ -364,7 +371,9 @@ export function useAutomation() {
     refetchInterval: (query) => {
       const s = query.state.data
       // While runs are going: often, so the tracker follows them closely.
-      return s && (s.paused || s.pending + s.running > 0) ? 1500 : 15_000
+      return livePoll(
+        s && (s.paused || s.pending + s.running > 0) ? 1500 : 15_000,
+      )
     },
   })
 }

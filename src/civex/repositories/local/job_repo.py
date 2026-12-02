@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import String, and_, cast, func, or_, select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from civex.db.live_notes import note_run
 from civex.db.models import (
     JobAffectedRecord,
     JobAffectedSchema,
@@ -241,6 +242,7 @@ class LocalWorkflowJobRepository:
             .values(status="cancelled", finished_at=_now(), error=reason)
         )
         self._s.flush()
+        note_run(self._s, job_id)
         return self.get_by_id(job_id)
 
     def cancel_all_active(self, reason: str) -> int:

@@ -5,6 +5,7 @@ import { runsApi, type RunRow } from '../../api/workflows'
 import { useHasFeature } from '../../hooks/useFeatures'
 import { Button, IconButton } from '../ui'
 import { Check, Loader2, X, XCircle } from '../ui/icons'
+import { livePoll } from '../../hooks/useLiveUpdates'
 
 const LIVE = ['pending', 'running']
 const isLive = (r: RunRow) => LIVE.includes(r.status)
@@ -165,7 +166,7 @@ export function RunsBar() {
           d.ended[r.id] !== undefined &&
           d.now - d.ended[r.id] < DONE_SHOWN_MS,
       )
-      return going || fading ? POLL_MS : false
+      return going || fading ? livePoll(POLL_MS) : false
     },
   })
   const stop = useMutation({

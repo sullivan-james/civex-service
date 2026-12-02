@@ -28,6 +28,7 @@ import { withProgress } from '../components/files/fileFlows'
 import { useToast } from '../components/ui/ToastProvider'
 import { errorMessage } from '../lib/errors'
 import { invalidateRecordNames } from './useRecordName'
+import { livePoll } from './useLiveUpdates'
 
 /**
  * Applies `updater` to every cached record matching `recordId` — the single
@@ -77,7 +78,7 @@ export function useRecords(
     queryKey: ['records', datasetName, params],
     queryFn: () => recordsApi.list(datasetName, params),
     enabled: !!datasetName,
-    refetchInterval: refetchInterval ?? false,
+    refetchInterval: refetchInterval ? () => livePoll(refetchInterval) : false,
   })
 }
 
@@ -122,7 +123,9 @@ export function useRecordPage(
     enabled:
       (options.enabled ?? true) &&
       !!(scope.datasetName || scope.schemaName || scope.allKinds),
-    refetchInterval: options.refetchInterval ?? false,
+    refetchInterval: options.refetchInterval
+      ? () => livePoll(options.refetchInterval as number)
+      : false,
     placeholderData: keepPreviousData,
   })
 }
@@ -196,7 +199,7 @@ export function useRecord(
       // Confirmed gone -- polling on a schedule won't make it reappear,
       // so stop instead of re-requesting (and re-retrying) it forever.
       if (error instanceof ApiError && error.status === 404) return false
-      return refetchInterval ?? false
+      return refetchInterval ? livePoll(refetchInterval) : false
     },
   })
 }

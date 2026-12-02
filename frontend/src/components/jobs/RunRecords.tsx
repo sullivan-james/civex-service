@@ -13,6 +13,7 @@ import {
 } from '../ui'
 import { stepStatusLabel } from '../../utils/glossary'
 import { formatElapsed } from '../../pages/hostedRuns'
+import { livePoll } from '../../hooks/useLiveUpdates'
 
 /** Rows a page. */
 export const RECORDS_PAGE = 50
@@ -127,7 +128,7 @@ export default function RunRecords({
         limit: RECORDS_PAGE,
       }),
     placeholderData: keepPreviousData,
-    refetchInterval: live ? 4000 : false,
+    refetchInterval: live ? () => livePoll(4000) : false,
   })
   if (isLoading) return <Spinner />
   if (error || !data)

@@ -18,6 +18,7 @@ import {
   useNow,
 } from './hostedRuns'
 import { triggerText } from '../utils/startsText'
+import { livePoll } from '../hooks/useLiveUpdates'
 
 const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
   completed: 'success',
@@ -117,7 +118,8 @@ export default function HostedRunsPage() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['hosted-runs', workflow],
     queryFn: () => runsApi.list(workflow),
-    refetchInterval: (q) => (q.state.data?.some(isActive) ? FAST_MS : SLOW_MS),
+    refetchInterval: (q) =>
+      livePoll(q.state.data?.some(isActive) ? FAST_MS : SLOW_MS),
   })
   const runs = data ?? []
   const anyActive = runs.some(isActive)

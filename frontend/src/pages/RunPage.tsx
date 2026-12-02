@@ -32,6 +32,7 @@ import {
   whyText,
   type RunTally,
 } from './runSummary'
+import { livePoll } from '../hooks/useLiveUpdates'
 
 const POLL_MS = 2000
 
@@ -105,7 +106,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
     queryKey: ['run', id],
     queryFn: () => runsApi.get(id),
     refetchInterval: (q) =>
-      q.state.data && !isActive(q.state.data) ? false : POLL_MS,
+      q.state.data && !isActive(q.state.data) ? false : livePoll(POLL_MS),
   })
   const live = !!run && isActive(run)
   const details = !!run && run.may_see_details !== false
