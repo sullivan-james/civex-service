@@ -16,7 +16,7 @@ from civex.domain.release import ReleaseScope
 from civex.workflows import not_saved
 from civex.workflows.failure_place import failed_at
 from civex.workflows.trial import clip_value
-from civex.workflows.logs import collapse, rest_of_log
+from civex.workflows.logs import collapse, in_step_order
 from civex.workflows.step_environment import bounded as bounded_environment
 from civex.workflows.hosted_runs import (
     STAGES,
@@ -2707,12 +2707,16 @@ def _items(value: Any) -> int:
 
 
 def run_stories(
-    rows: list[tuple[str, str, dict[str, Any] | None, Any]],
+    rows: list[tuple[Any, ...]],
+    weights: dict[Any, int] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """What each step got, saved, left out and gave across a host's run's
-    records (civex runs' `step_outputs`), by step id, for its card."""
+    records (civex runs' `step_outputs`: step id, status, inputs, outputs and
+    optionally the run's id), by step id, for its card. `weights`: how many
+    records a run of many (a batch) stands for, by its id."""
     out: dict[str, dict[str, Any]] = {}
-    for step_id, status, inputs, outputs in rows:
+    for step_id, status, inputs, outputs, *job in rows:
+        weight = (weights or {}).get(job[0], 1) if job else 1
         one = _step_story({"inputs": inputs, "outputs": outputs})
         st = out.setdefault(
             step_id,
@@ -2765,7 +2769,7 @@ def run_stories(
                 n = _items(v)
                 if n:
                     g = st["gave"].setdefault(k, [0, 0])
-                    g[0] += 1
+                    g[0] += weight
                     g[1] += n
     for v in out.values():
         if v["saved"] is None and "wrote" in v:
@@ -3188,12 +3192,9 @@ class WorkflowRunResponse(BaseModel):
                 if x.status in ("completed", "failed", "running")
             ),
             log="\n".join(
-                rest_of_log(
+                in_step_order(
                     log,
-                    {
-                        x.id: [*x.log, *x.notes]
-                        for x in (detail.steps or [] if detail is not None else [])
-                    },
+                    [x.id for x in (detail.steps or [] if detail is not None else [])],
                 )
             )
             if log is not None
@@ -3383,10 +3384,19 @@ class RunRecordRowResponse(BaseModel):
     name: str | None = Field(default=None, description="The record's name now.")
     kind: str | None = None
     status: str
-    seconds: float | None = None
+    seconds: float | None = Field(
+        default=None,
+        description="How long its run took (none in a batch: only the batch's is known).",
+    )
+    batch: int | None = Field(
+        default=None,
+        description="Run together with others: how many records its run held.",
+    )
     error: str | None = None
     summary: str | None = Field(
-        default=None, description="The last line the run printed for it."
+        default=None,
+        description="What its run said: the last line it printed (in a batch, "
+        "the last note on this record).",
     )
     changes: list[RunRecordChangeBrief] = Field(default_factory=list)
     more_changes: int = 0

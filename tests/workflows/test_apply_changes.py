@@ -45,3 +45,26 @@ def test_a_workflow_with_an_apply_is_left_as_written() -> None:
 def test_implicit_apply_ids_never_clash() -> None:
     steps = [_code("apply"), _builtin("x")]
     assert [s.id for s in implicit_apply_steps(steps)][1] == "apply_2"
+
+
+def test_apply_says_what_each_step_saved_without_values() -> None:
+    from civex.workflows.pending import said_of
+    from civex.workflows.step_contract import Proposal
+
+    said = said_of(
+        [
+            Proposal(
+                step="score",
+                set={"a": {"mean": 4.2, "label": "x"}, "b": {"mean": 1.0}},
+                create=[{"data": {}}],
+                delete=[],
+                anchor={},
+            ),
+            Proposal(step="tidy", set={}, create=[], delete=["c"], anchor={}),
+        ]
+    )
+    assert said == [
+        "Saved from score: changed 2 records (label, mean); made 1 record",
+        "Saved from tidy: deleted 1 record",
+    ]
+    assert "4.2" not in " ".join(said)

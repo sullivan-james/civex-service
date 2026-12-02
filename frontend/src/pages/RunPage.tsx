@@ -9,6 +9,7 @@ import RunRecords from '../components/jobs/RunRecords'
 import RunImpact, { Undo } from '../components/jobs/RunImpact'
 import RunArtifacts from '../components/jobs/RunArtifacts'
 import RunWarnings from '../components/jobs/RunWarnings'
+import RunStats from '../components/jobs/RunStats'
 import { RecordLink } from '../components/records/RecordLink'
 import { useCancelJob, useRerunJob, useWorkflows } from '../hooks/useWorkflows'
 import { useRecord } from '../hooks/useRecords'
@@ -24,7 +25,13 @@ import {
   isActive,
   useNow,
 } from './hostedRuns'
-import { runTally, verdictText, whyText, type RunTally } from './runSummary'
+import {
+  runStats,
+  runTally,
+  verdictText,
+  whyText,
+  type RunTally,
+} from './runSummary'
 
 const POLL_MS = 2000
 
@@ -276,6 +283,9 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
           )}
           {f != null && live && <ProgressBar fraction={f} label="Progress" />}
           {!live && <Tiles tally={tally} />}
+          {!live && (
+            <RunStats stats={runStats(run)} runnerClass={run.runner_class} />
+          )}
           {run.error && run.status !== 'failed' && (
             <p className="whitespace-pre-wrap break-words text-sm text-danger">
               {run.error}

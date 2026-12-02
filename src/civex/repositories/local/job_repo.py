@@ -623,30 +623,54 @@ class LocalWorkflowJobRepository:
         return sorted(out.values(), key=lambda st: st["position"])
 
     def run_rows(self, job_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
-        """These runs, light: id, record, status and seconds (no log, no
-        steps), in the order given. A chunk of runs per query."""
+        """These runs, light: id, record, status, seconds and, for a run of
+        many records (a batch), their ids (no log, no steps), in the order
+        given. A chunk of runs per query."""
         rows: dict[uuid.UUID, dict[str, Any]] = {}
         for i in range(0, len(job_ids), _STEP_CHUNK):
-            for jid, rid, status, started, finished in (
+            for jid, rid, status, started, finished, detail in (
                 self._s.query(
                     WorkflowJob.id,
                     WorkflowJob.record_id,
                     WorkflowJob.status,
                     WorkflowJob.started_at,
                     WorkflowJob.finished_at,
+                    WorkflowJob.trigger_detail,
                 )
                 .filter(WorkflowJob.id.in_(job_ids[i : i + _STEP_CHUNK]))
                 .all()
             ):
+                many = [str(x) for x in (detail or {}).get("record_ids") or []]
                 rows[jid] = {
                     "job_id": jid,
                     "record_id": rid,
+                    "record_ids": many if len(many) > 1 else None,
                     "status": status,
                     "seconds": (finished - started).total_seconds()
                     if started and finished
                     else None,
                 }
         return [rows[j] for j in job_ids if j in rows]
+
+    def run_notes(
+        self, job_ids: list[uuid.UUID], record_ids: list[str]
+    ) -> dict[tuple[uuid.UUID, str], str]:
+        """The last note (`civex warn` / `civex fail`) each of these runs left
+        on each of these records, for a page of a batch's records."""
+        out: dict[tuple[uuid.UUID, str], str] = {}
+        if not job_ids or not record_ids:
+            return out
+        for jid, rid, message in (
+            self._s.query(JobWarning.job_id, JobWarning.record_id, JobWarning.message)
+            .filter(
+                JobWarning.job_id.in_(job_ids[:_STEP_CHUNK]),
+                JobWarning.record_id.in_(record_ids[:_STEP_CHUNK]),
+            )
+            .order_by(JobWarning.job_id, JobWarning.position)
+            .all()
+        ):
+            out[(jid, str(rid))] = message
+        return out
 
     def run_logs(
         self, job_ids: list[uuid.UUID]
@@ -663,16 +687,17 @@ class LocalWorkflowJobRepository:
 
     def step_outputs(
         self, job_ids: list[uuid.UUID]
-    ) -> list[tuple[str, str, dict[str, Any] | None, Any]]:
-        """Each step of these runs: step id, status, inputs and outputs (the
-        caller bounds how many runs it asks about)."""
+    ) -> list[tuple[str, str, dict[str, Any] | None, Any, uuid.UUID]]:
+        """Each step of these runs: step id, status, inputs, outputs and the
+        run's id (the caller bounds how many runs it asks about)."""
         return [
-            (step, status, inputs, outputs)
-            for step, status, inputs, outputs in self._s.query(
+            (step, status, inputs, outputs, jid)
+            for step, status, inputs, outputs, jid in self._s.query(
                 StepExecution.step_id,
                 StepExecution.status,
                 StepExecution.inputs,
                 StepExecution.outputs,
+                StepExecution.job_id,
             )
             .filter(StepExecution.job_id.in_(job_ids[:_STEP_CHUNK]))
             .all()

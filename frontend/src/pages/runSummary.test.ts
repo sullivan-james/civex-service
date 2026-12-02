@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { RunRow } from '../api/workflows'
-import { runTally, verdictText, whyText } from './runSummary'
+import { runStats, runTally, verdictText, whyText } from './runSummary'
 
 const base = {
   id: 'r',
@@ -78,5 +78,64 @@ describe('run summary', () => {
     expect(whyText({ ...base, trigger: 'schedule' })).toBe(
       'Started on its schedule',
     )
+  })
+})
+
+describe('runStats', () => {
+  const step = (id: string, extra: Record<string, unknown>) =>
+    ({
+      step_id: id,
+      status: 'completed',
+      duration_seconds: 0,
+      ...extra,
+    }) as NonNullable<RunRow['steps']>[number]
+
+  it('splits the steps’ time by phase and finds the slowest step', () => {
+    const s = runStats({
+      ...base,
+      duration_seconds: 60,
+      counts: { records: 25 },
+      minutes: 2.5,
+      steps: [
+        step('compute', {
+          duration_seconds: 12,
+          waited_seconds: 3,
+          prepared_seconds: 4,
+          built: {
+            setup: [],
+            packages: [],
+            packages_more: 0,
+            memory_mb: 512,
+            peak_memory_mb: 300,
+            cpu: 0.5,
+            cpu_seconds: 3,
+          },
+        }),
+        step('apply', { duration_seconds: 1, plugin: 'civex.apply@1' }),
+      ],
+    })
+    expect(s.phases).toEqual({
+      waiting: 3,
+      preparing: 4,
+      running: 12,
+      saving: 1,
+    })
+    expect(s.perMinute).toBe(25)
+    expect(s.slowest).toEqual({ step: 'compute', seconds: 12 })
+    expect(s.memory).toEqual({ peak: 300, given: 512 })
+    expect(s.cpu).toEqual({ used: 0.25, given: 0.5 })
+    expect(s.minutes).toBe(2.5)
+  })
+
+  it('leaves out what is not known', () => {
+    const s = runStats(base)
+    expect(s).toEqual({
+      minutes: null,
+      phases: null,
+      perMinute: null,
+      slowest: null,
+      memory: null,
+      cpu: null,
+    })
   })
 })

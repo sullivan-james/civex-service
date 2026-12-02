@@ -1193,6 +1193,10 @@ def _run(
             e.step_executions = step_executions  # type: ignore[attr-defined]
             raise
         step_outputs[step.id] = result.outputs
+        if step.plugin == APPLY_STEP:
+            for line in ctx.pending.said:
+                log.info("  [%s] %s", step.id, line)
+            ctx.pending.said = []
         log.info("  [%s] ✓ %.3fs", step.id, time.perf_counter() - t)
         _kept(
             step_executions,
