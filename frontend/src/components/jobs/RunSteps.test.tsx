@@ -119,7 +119,7 @@ describe('RunSteps', () => {
     expect(stages.map((h) => h.textContent)).toEqual([
       'Setting up',
       'Running',
-      'Saving',
+      'Save changes',
     ])
     expect(screen.getAllByText('Environment')).toHaveLength(1)
     // Save to record is the last stage, not a numbered step.

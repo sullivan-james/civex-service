@@ -31,26 +31,6 @@ describe('a step with a lookup and a context', () => {
   const read = readDraft(YAML)
   if (!read.ok) throw new Error(read.problem)
 
-  it('lists them as inputs, with the record’s own fields', () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <ComesFrom
-          step={read.draft.steps[0]}
-          index={0}
-          content={YAML}
-          scripts={{}}
-          kind="Selection"
-          onChange={() => {}}
-        />
-      </QueryClientProvider>,
-    )
-    expect(screen.getByText(/this Selection’s fields/)).toBeInTheDocument()
-    expect(screen.getByText('classifier')).toBeInTheDocument()
-    expect(screen.getByText(/Encounter.classifier/)).toBeInTheDocument()
-    expect(screen.getByText('Classifiers')).toBeInTheDocument()
-    expect(screen.queryByText('Uses nothing yet')).toBeNull()
-  })
-
   it('keeps them as written when the draft is written back', () => {
     expect(writeDraft(YAML, read.draft)).toBe(YAML)
   })

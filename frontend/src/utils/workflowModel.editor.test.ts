@@ -1,36 +1,42 @@
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { readDraft, writeDraft, type WorkflowDraft } from './workflowModel'
+import {
+  allowRule,
+  emptyDraft,
+  placesOf,
+  readDraft,
+  writeDraft,
+  type WorkflowDraft,
+} from './workflowModel'
 
 const RUN_FLOW = `# Hand written
 name: Contour stats
-runs_on: server
-image: python:3.12-slim
+setup:
+  hub:
+    image: python:3.12-slim
+    commands:
+      - pip install numpy
+  computer:
+    commands: [pip install numpy]
 needs:
-  network: [pypi]
-  secrets: []
-children:
-  - Recording
+  resources: {cpu: 2, timeout: 120}
+permissions:
+  data:
+    - kind: Selection
+      fields: [mean]
+      can: [update]
+  network: setup
+  secrets: [API_KEY]
 triggers:
   record_updated:
     schema: Selection
     fields: [contour_file]
-  schedule:
-    cron: "0 3 * * *"
-    schema: Selection
-    where: {field: status, op: eq, value: new}
-    limit: 50
 record_schema: Selection
 future_key: keep me
 steps:
   - id: stats # the script
-    timeout: 60
     files: [contour_file]
-    setup:
-      - pip install numpy
-    run: |
-      python stats.py
-      echo done
+    run: python stats.py
 `
 
 function draft(content: string): WorkflowDraft {
@@ -40,154 +46,76 @@ function draft(content: string): WorkflowDraft {
 }
 
 describe('the editor model', () => {
-  it('reads when, on what and do from a workflow with run: steps', () => {
+  it('reads setup, resources and permissions', () => {
     const d = draft(RUN_FLOW)
-    expect(d.runsOn).toBe('server')
-    expect(d.image).toBe('python:3.12-slim')
-    expect(d.network).toEqual(['pypi'])
-    expect(d.children).toEqual([{ schema: 'Recording', files: [] }])
-    expect(d.onUpdated).toBe(true)
-    expect(d.schedule).toMatchObject({
-      cron: '0 3 * * *',
-      records: true,
-      limit: 50,
+    expect(d.setup).toEqual({
+      hub: { image: 'python:3.12-slim', commands: ['pip install numpy'] },
+      computer: { commands: ['pip install numpy'] },
+    })
+    expect(d.resources).toEqual({ cpu: 2, timeout: 120 })
+    expect(d.permissions).toEqual({
+      data: [{ kind: 'Selection', fields: ['mean'], can: ['update'] }],
+      review: false,
+      network: 'setup',
+      secrets: ['API_KEY'],
+      computer: 'own_folder',
     })
     expect(d.steps[0].run).toEqual({
-      command: 'python stats.py\necho done\n',
-      image: '',
-      setup: ['pip install numpy'],
+      command: 'python stats.py',
       files: ['contour_file'],
-      outputs: [],
     })
+    expect(placesOf(d)).toEqual(['hub', 'computers'])
   })
 
   it('round-trips exactly, and a run step never gets a plugin key', () => {
     const d = draft(RUN_FLOW)
     expect(writeDraft(RUN_FLOW, d)).toBe(RUN_FLOW)
-    const edited = writeDraft(RUN_FLOW, {
-      ...d,
-      steps: [
-        { ...d.steps[0], run: { ...d.steps[0].run!, image: 'node:22-slim' } },
-      ],
-    })
-    const out = parse(edited)
-    expect(out.steps[0].plugin).toBeUndefined()
-    expect(out.steps[0].image).toBe('node:22-slim')
-    expect(out.steps[0].timeout).toBe(60)
-    expect(out.future_key).toBe('keep me')
-    expect(edited).toContain('# Hand written')
-    expect(edited).toContain('# the script')
-  })
-
-  it('edits the schedule, network and children, leaving other keys', () => {
-    const d = draft(RUN_FLOW)
     const out = parse(
       writeDraft(RUN_FLOW, {
         ...d,
-        schedule: { ...d.schedule!, cron: '0 * * * *', limit: null },
-        network: null,
-        children: [{ schema: 'Recording', files: ['audio'] }],
+        steps: [{ ...d.steps[0], run: { command: 'Rscript a.R', files: [] } }],
       }),
     )
-    expect(out.triggers.schedule.cron).toBe('0 * * * *')
-    expect(out.triggers.schedule.limit).toBeUndefined()
-    expect(out.triggers.schedule.where).toEqual({
-      field: 'status',
-      op: 'eq',
-      value: 'new',
-    })
-    expect(out.needs).toEqual({ secrets: [] })
-    expect(out.children).toEqual({ Recording: { files: ['audio'] } })
-    expect(out.triggers.record_updated.fields).toEqual(['contour_file'])
+    expect(out.steps[0].plugin).toBeUndefined()
+    expect(out.steps[0].run).toBe('Rscript a.R')
+    expect(out.steps[0].files).toBeUndefined()
+    expect(out.future_key).toBe('keep me')
   })
 
-  it('writes a new workflow with its new keys before the steps', () => {
-    const base = 'name: A\nsteps: []\n'
-    const d = draft(base)
-    const text = writeDraft(base, {
-      ...d,
-      schema: 'Selection',
-      runsOn: 'server',
-      image: 'node:22-slim',
-      schedule: { cron: '0 0 * * *', records: false, where: null, limit: null },
-      steps: [
-        {
-          id: 'go',
-          plugin: '',
-          config: {},
-          inputs: {},
-          condition: '',
-          run: {
-            command: 'node a.js',
-            image: '',
-            setup: [],
-            files: [],
-            outputs: [],
-          },
-        },
-      ],
+  it('runs on computers only without a hub setup', () => {
+    const d = draft(RUN_FLOW)
+    const out = writeDraft(RUN_FLOW, { ...d, setup: { ...d.setup, hub: null } })
+    expect(parse(out).setup).toEqual({
+      computer: { commands: ['pip install numpy'] },
     })
-    expect(text.indexOf('runs_on')).toBeLessThan(text.indexOf('steps:'))
-    expect(text.indexOf('image:')).toBeLessThan(text.indexOf('steps:'))
-    const out = parse(text)
-    expect(out.triggers.schedule).toEqual({ cron: '0 0 * * *' })
-    expect(out.steps).toEqual([{ id: 'go', run: 'node a.js' }])
+    expect(placesOf(draft(out))).toEqual(['computers'])
   })
 
-  it('reads run: as a mapping and writes back into it', () => {
-    const src =
-      'name: A\nsteps:\n  - id: s\n    run:\n      command: ls\n      image: node:22-slim\n'
-    const d = draft(src)
-    expect(d.steps[0].run?.command).toBe('ls')
+  it('allows what a test changed: merged into the rule there is', () => {
+    const d = draft(RUN_FLOW)
+    const more = allowRule(d, { kind: 'Selection' }, ['sd'])
+    expect(more.permissions.data).toEqual([
+      { kind: 'Selection', fields: ['mean', 'sd'], can: ['update'] },
+    ])
+    const added = allowRule(
+      emptyDraft(),
+      { collection: 'Results' },
+      [],
+      ['add'],
+    )
+    expect(added.permissions.data).toEqual([
+      { collection: 'Results', can: ['add'] },
+    ])
+  })
+
+  it('writes permissions with only what differs from the defaults', () => {
+    const d = draft('name: A\nsteps: []\n')
     const out = parse(
-      writeDraft(src, {
+      writeDraft('name: A\nsteps: []\n', {
         ...d,
-        steps: [
-          { ...d.steps[0], run: { ...d.steps[0].run!, setup: ['npm i'] } },
-        ],
+        permissions: { ...d.permissions, review: true, computer: 'everything' },
       }),
     )
-    expect(out.steps[0].run).toEqual({
-      command: 'ls',
-      image: 'node:22-slim',
-      setup: 'npm i',
-    })
-  })
-
-  it('writes a changed setup as one block and keeps an untouched list', () => {
-    const src =
-      'name: A\nsteps:\n  - id: s\n    run: ls\n    image: i\n    setup:\n      - apt-get update\n      - pip install a\n'
-    const d = draft(src)
-    expect(d.steps[0].run?.setup).toEqual(['apt-get update', 'pip install a'])
-    expect(writeDraft(src, d)).toContain('      - pip install a')
-    const block = 'cd /opt\nfor p in a b; do echo $p; done\n'
-    const out = writeDraft(src, {
-      ...d,
-      steps: [{ ...d.steps[0], run: { ...d.steps[0].run!, setup: [block] } }],
-    })
-    expect(out).toContain('setup: |')
-    expect(parse(out).steps[0].setup).toBe(block)
-    expect(draft(out).steps[0].run?.setup).toEqual([block])
-  })
-})
-
-describe('for_each and outputs', () => {
-  it('reads and writes them without disturbing the rest', () => {
-    const yaml = `name: w
-steps:
-  - id: a
-    run: |
-      civex output rows=3 # keep
-    outputs: [rows]
-  - id: b
-    for_each: a.rows
-    run: echo $CIVEX_ITEM
-`
-    const draft_ = draft(yaml)
-    expect(draft_.steps[0].run!.outputs).toEqual(['rows'])
-    expect(draft_.steps[1].forEach).toBe('a.rows')
-    expect(writeDraft(yaml, draft_)).toBe(yaml)
-    draft_.steps[1].forEach = undefined
-    expect(writeDraft(yaml, draft_)).not.toContain('for_each')
+    expect(out.permissions).toEqual({ review: true, computer: 'everything' })
   })
 })

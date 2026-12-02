@@ -4,15 +4,13 @@ import type { Collection } from '../../../api/collections'
 import {
   Button,
   Card,
-  CheckRow,
-  Disclosure,
   Field,
   FormGrid,
   IconButton,
   Input,
   Textarea,
 } from '../../ui'
-import { ArrowDown, Plus } from '../../ui/icons'
+import { Plus } from '../../ui/icons'
 import {
   autoWire,
   missingSettings,
@@ -21,25 +19,27 @@ import {
 import { fieldsWithInherited } from '../../../utils/schemaFields'
 import { displayLabel } from '../../../utils/naming'
 import {
+  allowRule,
+  isCode,
   newStepId,
+  placesOf,
   type DraftStep,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { workflowsApi } from '../../../api/workflows'
+import { useEffect, useRef, useState } from 'react'
 import { StepCard } from './StepCard'
-import { Arrow, Loop, PipelineView } from './PipelineView'
+import { Arrow, PipelineView } from './PipelineView'
 import { StepScripts } from '../StepScripts'
 import { SampleBar, useSample } from '../Sample'
 import { useWorkflowFiles } from '../WorkflowFiles'
 import { failedPlace } from '../../../utils/editorLanguages'
 import { RunThisStep, failedLine } from '../editor/RunThisStep'
 import { LiveLog, TestOutcome, TestPane } from './TestPane'
-import { Link, useNavigate } from 'react-router'
+import { useNavigate } from 'react-router'
 import { StartCard } from './StartCard'
-import { MayChangeSection } from './MayChangeSection'
-import { NetworkField } from '../editor/NetworkField'
+import { PermissionsSection } from './PermissionsSection'
+import { EnvironmentSection } from './EnvironmentSection'
+import { permissionGaps } from '../../../utils/permissionGaps'
 import { flowOf } from '../../../utils/workflowFlow'
 import type { FlowFocus } from './StepFlow'
 import { StepChooser, type StepKind } from './StepChooser'
@@ -161,31 +161,11 @@ export function WorkflowBuilder({
     latest.current = draft
   })
   /** Test every step (no `step`) or up to one; then keep what it found: the
-   * results a commands step left without declaring them, the line it failed
-   * on, and the file an error names. */
+   * line a commands step failed on and the file an error names. */
   const runTest = (step?: string) =>
-    void sample.run(content ?? '', scripts ?? {}, step).then((data) => {
+    sample.run(content ?? '', scripts ?? {}, step).then((data) => {
       const result = data?.trials[0]?.result
-      if (!result) return
-      const adopt: Record<string, string[]> = {}
-      for (const ex of result.steps) {
-        const left = ex.outputs?.undeclared
-        if (!Array.isArray(left)) continue
-        adopt[ex.step_id] = (left as { name: string; adoptable?: boolean }[])
-          .filter((u) => u?.adoptable)
-          .map((u) => u.name)
-      }
-      const now = latest.current
-      const grown = now.steps.map((s) => {
-        const add = (adopt[s.id] ?? []).filter(
-          (k) => s.run && !s.run.outputs.includes(k),
-        )
-        return add.length && s.run
-          ? { ...s, run: { ...s.run, outputs: [...s.run.outputs, ...add] } }
-          : s
-      })
-      if (grown.some((s, i) => s !== now.steps[i]))
-        onChange({ ...now, steps: grown })
+      if (!result) return result
       const bad = result.steps.find((x) => x.status === 'failed')
       const line = failedLine(result)
       setFailed(bad && line !== null ? { step: bad.step_id, line } : null)
@@ -197,12 +177,8 @@ export function WorkflowBuilder({
           ? failedPlace(`${result.error.message}\n${logs}`, openFiles)
           : null,
       )
+      return result
     })
-  const { data: folders = [] } = useQuery({
-    queryKey: ['workflows', stem, 'step-folders'],
-    queryFn: () => workflowsApi.stepFolders(stem ?? ''),
-    enabled: !!stem,
-  })
   const set = (patch: Partial<WorkflowDraft>) =>
     onChange({ ...draft, ...patch })
   const schema = schemas.find((s) => s.name === draft.schema)
@@ -231,30 +207,6 @@ export function WorkflowBuilder({
   }
 
   function changePlugin(index: number, pluginId: string) {
-    if (pluginId.startsWith('uses:')) {
-      // A step folder: the step runs it, its options in `with`.
-      const uses = pluginId.slice(5)
-      const steps = draft.steps.map((s, i) =>
-        i === index
-          ? { ...s, plugin: '', config: {}, inputs: {}, uses, with: {} }
-          : s,
-      )
-      const folder = folders.find((f) => `./${f.path}` === uses)
-      const old = draft.steps[index]
-      setSteps(
-        folder && madeUp(old.id)
-          ? renameStep(
-              steps,
-              old.id,
-              newStepId(
-                folder.name || folder.path,
-                steps.filter((_, i) => i !== index).map((s) => s.id),
-              ),
-            )
-          : steps,
-      )
-      return
-    }
     const plugin = plugins.find((p) => p.id === pluginId)
     const old = draft.steps[index]
     const keys = new Set(settingsOf(plugin).map((s) => s.key))
@@ -264,8 +216,6 @@ export function WorkflowBuilder({
         ? {
             ...s,
             plugin: pluginId,
-            uses: undefined,
-            with: undefined,
             config: Object.fromEntries(
               Object.entries(s.config).filter(([k]) => keys.has(k)),
             ),
@@ -323,26 +273,13 @@ export function WorkflowBuilder({
     const taken = draft.steps.map((s) => s.id)
     let step: DraftStep
     if (pick.kind === 'code') {
-      // Its code file runs in its language's environment: nobody has to
-      // choose one to get started.
       step = {
         id: newStepId('run', taken),
         plugin: '',
         config: {},
         inputs: {},
         condition: '',
-        run: { command: '', image: '', setup: [], files: [], outputs: [] },
-      }
-    } else if (pick.kind === 'folder') {
-      const f = folders.find((x) => x.path === pick.path)
-      step = {
-        id: newStepId(f?.name || pick.path, taken),
-        plugin: '',
-        config: {},
-        inputs: {},
-        condition: '',
-        uses: `./${pick.path}`,
-        with: {},
+        run: { command: '', files: [] },
       }
     } else {
       const plugin = plugins.find((p) => p.id === pick.id)
@@ -368,35 +305,17 @@ export function WorkflowBuilder({
         .filter((f) => f.dtype === 'file' || f.dtype === 'file_list')
         .map((f) => ({ value: f.name, label: f.label }))
     : []
-  const childLabel = (name: string) => {
-    const c = schemas.find((x) => x.name === name)
-    return c ? displayLabel(c.name, c.label) : name
-  }
   const flows = flowOf(
     draft,
     plugins,
     fileFields.map((f) => f.value),
-    draft.children.map((c) => `${childLabel(c.schema)} of this ${kind}`),
   )
-  // A step that repeats: over an earlier step's output (`for_each`), or, for
-  // commands, over each child record the workflow brings (`children:`).
-  const loopOf = (step: DraftStep): string | null => {
-    if (step.forEach) {
-      const [from, output] = step.forEach.split('.')
-      const n = draft.steps.findIndex((s) => s.id === from) + 1
-      return `For each row of ${output} · step ${n}`
-    }
-    return step.run !== undefined && draft.children.length > 0
-      ? `For each ${draft.children.map((c) => childLabel(c.schema)).join(' and ')} of this ${kind}`
-      : null
-  }
   // What the form says of a field only once it is touched or saved.
   const need = (key: string) => (showMissing ? problems[key] : undefined)
 
   const needsStep = (i: number) => {
     const st = draft.steps[i]
     if (st.run) return !st.run.command.trim()
-    if (st.uses !== undefined) return false
     const pl = plugins.find((p) => p.id === st.plugin)
     return !st.plugin || missingSettings(st, pl).length > 0
   }
@@ -406,7 +325,6 @@ export function WorkflowBuilder({
     chooserAt === at ? (
       <StepChooser
         plugins={plugins}
-        folders={folders}
         onPick={(pick) => insertStep(at, pick)}
         onCancel={() => setChooserAt(null)}
       />
@@ -462,41 +380,72 @@ export function WorkflowBuilder({
       onChange={set}
     />
   )
-  const mayChange = (
-    <MayChangeSection
-      rules={draft.mayChange}
-      review={draft.review}
-      schemas={schemas}
-      collections={collections}
-      wanted={sample.last?.result.wanted ?? null}
+  const places = placesOf(draft)
+  const hasCommands = draft.steps.some(isCode)
+  const firstCode = draft.steps.find(isCode)
+  const [setUp, setSetUp] = useState<{
+    running: boolean
+    output: string | null
+    ok: boolean | null
+  }>({ running: false, output: null, ok: null })
+  const runSetUp = () => {
+    if (!firstCode) return
+    setSetUp({ running: true, output: null, ok: null })
+    void runTest(firstCode.id).then(
+      (result) => {
+        const ex = result?.steps.find((x) => x.step_id === firstCode.id)
+        const lines =
+          (ex?.outputs?.setup_log as string[] | undefined) ??
+          (ex?.outputs?.log as string[] | undefined) ??
+          []
+        setSetUp({
+          running: false,
+          output: lines.join('\n') || (ex?.error ?? 'Done'),
+          ok: !!result && !result.error,
+        })
+      },
+      (e: unknown) =>
+        setSetUp({
+          running: false,
+          output: e instanceof Error ? e.message : String(e),
+          ok: false,
+        }),
+    )
+  }
+  const environment = (
+    <EnvironmentSection
+      stem={stem ?? null}
+      setup={draft.setup}
+      resources={draft.resources}
+      problems={{ image: need('image') ?? '' }}
+      hasCommands={hasCommands}
+      setUp={setUp}
+      onSetUp={sample.onHost && test?.canRun ? runSetUp : undefined}
       readOnly={readOnly}
       onChange={set}
     />
   )
-  const moreOptions = (
-    <Disclosure summary="More options">
-      <div className="space-y-2 p-3">
-        <CheckRow
-          compact
-          checked={draft.runsOn === 'server'}
-          onChange={(on) => set({ runsOn: on ? 'server' : 'device' })}
-          title="Keep running when my computer is off"
-          description="A host runs it, not this computer."
-        />
-        <CheckRow
-          compact
-          checked={draft.network !== null}
-          onChange={(on) => set({ network: on ? [] : null })}
-          title="Allow internet access"
-        >
-          <NetworkField
-            hosts={draft.network ?? []}
-            error={problems.network}
-            onChange={(network) => set({ network })}
-          />
-        </CheckRow>
-      </div>
-    </Disclosure>
+  const permissions = (
+    <PermissionsSection
+      permissions={draft.permissions}
+      schemas={schemas}
+      collections={collections}
+      builtinsOnly={!hasCommands}
+      onComputers={places.includes('computers')}
+      gaps={permissionGaps(sample.last?.result)}
+      onAllow={(g) =>
+        onChange(
+          allowRule(
+            draft,
+            { kind: g.kind, collection: g.collection },
+            g.fields,
+            g.ops,
+          ),
+        )
+      }
+      readOnly={readOnly}
+      onChange={(p) => set({ permissions: { ...draft.permissions, ...p } })}
+    />
   )
   const stepCard = (i: number) => {
     const step = draft.steps[i]
@@ -511,10 +460,9 @@ export function WorkflowBuilder({
         inputs={draft.inputs}
         plugins={plugins}
         ctx={{ schema: draft.schema, schemas, collections, takesFiles }}
-        folders={folders}
         runCtx={{
-          workflowImage: draft.image,
           fileFields,
+          secrets: draft.permissions.secrets,
           kind,
           problems: Object.fromEntries(
             Object.entries(problems).filter(
@@ -532,17 +480,6 @@ export function WorkflowBuilder({
           setSteps(draft.steps.map((s, j) => (j === i ? next : s)))
         }
         onChangePlugin={(pid) => changePlugin(i, pid)}
-        children={draft.children}
-        onUseForAll={(image) =>
-          onChange({
-            ...draft,
-            image,
-            steps: draft.steps.map((s) =>
-              s.run ? { ...s, run: { ...s.run, image: '' } } : s,
-            ),
-          })
-        }
-        onChildren={(next) => set({ children: next })}
       />
     )
   }
@@ -557,8 +494,8 @@ export function WorkflowBuilder({
       <>
         {about}
         {startCard}
-        {mayChange}
-        {moreOptions}
+        {environment}
+        {permissions}
       </>
     ) : openStep && at !== null ? (
       <>
@@ -580,7 +517,6 @@ export function WorkflowBuilder({
         kind={kind}
         plugins={plugins}
         flows={flows}
-        loopOf={loopOf}
         needs={needsStep}
         startNeeds={!draft.name.trim() || !draft.schema}
         focus={focus}
@@ -664,14 +600,14 @@ export function WorkflowBuilder({
           {draft.steps.map((step, i) => (
             <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
               <Arrow />
-              <Loop label={loopOf(step)}>{stepCard(i)}</Loop>
+              {stepCard(i)}
             </div>
           ))}
           <Arrow />
           {addAt(draft.steps.length)}
         </section>
-        {mayChange}
-        {moreOptions}
+        {environment}
+        {permissions}
         {generalErrors}
       </div>
     )

@@ -386,90 +386,26 @@ describe('WorkflowBuilder', () => {
       PLUGINS.pop()
     }
   })
-
-  it('shows the options of a step folder as a form and writes them to with', async () => {
-    const folders = [
-      {
-        path: 'contour',
-        name: 'Contour statistics',
-        description: null,
-        options: [
-          {
-            name: 'threshold',
-            type: 'number',
-            label: 'Threshold',
-            default: 0.5,
-            required: false,
-            choices: [],
-          },
-          {
-            name: 'mode',
-            type: 'choice',
-            label: 'Mode',
-            default: 'fast',
-            required: false,
-            choices: ['fast', 'full'],
-          },
-        ],
-      },
-    ]
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(JSON.stringify(folders), {
-            headers: { 'Content-Type': 'application/json' },
-          }),
-      ),
-    )
-    const user = userEvent.setup()
-    renderIt({ ...emptyDraft(), name: 'W', schema: 'recording' }, 'w')
-
-    await add(user, 'Contour statistics')
-    expect(latest.steps[0].uses).toBe('./contour')
-    expect(screen.getByLabelText('Threshold')).toHaveValue(0.5)
-    expect(screen.getByLabelText('Mode')).toHaveValue('fast')
-
-    const input = screen.getByLabelText('Threshold')
-    await user.clear(input)
-    await user.type(input, '0.7')
-    expect(latest.steps[0].with).toEqual({ threshold: 0.7 })
-  })
 })
 
 describe('the editor: Starts when, Runs for, steps', () => {
-  it('adds a step that runs commands, in a listed environment, with setup', async () => {
+  it('adds a command step: a Run line and nothing else to choose', async () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
-
-    await add(user, 'Code file')
-    expect(screen.getByLabelText('Commands')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Change' }))
-    await user.selectOptions(screen.getByLabelText('Environment'), 'python')
-    await user.click(
-      screen.getByRole('button', { name: '+ Prepare the environment' }),
-    )
-    await user.type(screen.getByLabelText(/Prepare/), 'pip install numpy')
-
-    const run = latest.steps[0].run
-    expect(run).toEqual({
-      command: '',
-      image: expect.stringMatching(/^python:3\.12-slim@sha256:[0-9a-f]{64}$/),
-      setup: ['pip install numpy'],
-      files: [],
-      outputs: [],
-    })
+    await add(user, 'Command')
+    expect(latest.steps[0].run).toEqual({ command: '', files: [] })
     expect(latest.steps[0].id).toBe('run')
   })
 
-  it('takes an image of your own', async () => {
-    const user = userEvent.setup()
-    renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
-    await add(user, 'Code file')
-    await user.click(screen.getByRole('button', { name: 'Change' }))
-    await user.selectOptions(screen.getByLabelText('Environment'), 'own')
-    await user.type(screen.getByLabelText('Image'), 'ghcr.io/me/tool:1')
-    expect(latest.steps[0].run?.image).toBe('ghcr.io/me/tool:1')
+  it('shows Triggers, Environment and Permissions on the start page', () => {
+    renderIt(
+      { ...emptyDraft(), name: 'Stats', schema: 'recording' },
+      undefined,
+      { view: 'start' },
+    )
+    for (const t of ['Triggers', 'Environment', 'Permissions'])
+      expect(screen.getByText(t)).toBeInTheDocument()
+    expect(screen.getByText('Changes what its steps say')).toBeInTheDocument()
   })
 
   it('turns on a schedule, which needs a host, and says so beside the field', async () => {
@@ -477,7 +413,6 @@ describe('the editor: Starts when, Runs for, steps', () => {
     renderIt({ ...emptyDraft(), name: 'Nightly', schema: 'recording' })
     await user.click(screen.getByRole('checkbox', { name: 'On a schedule' }))
     expect(latest.schedule).toMatchObject({ cron: '0 3 * * *' })
-    expect(latest.runsOn).toBe('server')
 
     await user.selectOptions(screen.getByLabelText('Every'), 'custom')
     const cron = screen.getByLabelText('Schedule (UTC)')
@@ -534,10 +469,6 @@ describe('the editor: Starts when, Runs for, steps', () => {
     expect(latest.after).toEqual({ workflow: 'Import', when: 'succeeded' })
     await user.click(screen.getByRole('radio', { name: 'either way' }))
     expect(latest.after).toEqual({ workflow: 'Import', when: 'finished' })
-    // It runs on a host, this one on this computer.
-    expect(
-      await screen.findByText(/runs on a host and this one on this computer/),
-    ).toBeInTheDocument()
     vi.restoreAllMocks()
   })
 
@@ -566,9 +497,15 @@ describe('the editor: Starts when, Runs for, steps', () => {
   })
 
   it('shows what the checks find beside the field they are about', () => {
-    renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
+    renderIt(
+      { ...emptyDraft(), name: 'Stats', schema: 'recording' },
+      undefined,
+      {
+        view: 'start',
+      },
+    )
     // (server answers are placed by key: see workflowChecks.test)
-    expect(screen.getByText(/· when you start it/)).toBeInTheDocument()
+    expect(screen.getAllByText(/· when you start it/).length).toBeGreaterThan(0)
   })
 
   it('builds on the left and tests on the right, saying a test saves nothing', async () => {
@@ -578,7 +515,7 @@ describe('the editor: Starts when, Runs for, steps', () => {
       name: 'Stats',
       schema: 'recording',
     })
-    await add(user, 'Code file')
+    await add(user, 'Command')
     first.unmount()
     renderIt(latest, undefined, { view: { step: 0 }, test: { canRun: true } })
     const build = screen.getByRole('region', { name: 'Build' })

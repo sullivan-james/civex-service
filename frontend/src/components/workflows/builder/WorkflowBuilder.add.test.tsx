@@ -11,7 +11,6 @@ vi.mock('../../../api/workflows', async (original) => ({
   ...(await original<typeof import('../../../api/workflows')>()),
   workflowsApi: {
     sources: vi.fn().mockResolvedValue([]),
-    stepFolders: vi.fn().mockResolvedValue([]),
   },
 }))
 vi.mock('../../../api/records', async (original) => ({
@@ -52,11 +51,10 @@ describe('Add a step', () => {
     )
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: /^Add a step/ }))
-    await user.click(screen.getByRole('button', { name: /^Code file/ }))
+    await user.click(screen.getByRole('button', { name: /^Command/ }))
     expect(onAdded).toHaveBeenCalledWith('run', 0)
     const next = onChange.mock.calls[0][0]
     expect(next.steps[0].id).toBe('run')
-    expect(next.image).toBe('')
   })
 })
 
@@ -173,7 +171,7 @@ describe('the step chooser', () => {
     await user.click(
       screen.getByRole('button', { name: 'Insert a step before step 1' }),
     )
-    await user.click(screen.getByRole('button', { name: /^Code file/ }))
+    await user.click(screen.getByRole('button', { name: /^Command/ }))
     expect(
       onChange.mock.calls[0][0].steps.map((s: { id: string }) => s.id),
     ).toEqual(['run', 'a'])

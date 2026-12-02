@@ -9,11 +9,10 @@ import type { DraftStep, WorkflowDraft } from '../../../utils/workflowModel'
 import { isCode } from '../../../utils/workflowModel'
 import {
   shortPreview,
-  startSentence,
+  summaryLine,
   stepTitle,
   type StepFlow as Flow,
 } from '../../../utils/workflowFlow'
-import { environmentOf } from '../../../utils/workflowEnvironments'
 import { runKey, useSample, type LiveSeen, type StepRan } from '../Sample'
 import { StepGave } from './StepGave'
 import { firstLine } from '../../../utils/stepGave'
@@ -123,7 +122,7 @@ function StepState({
           ? ['Waiting for a runner…', '', false]
           : live.state === 'preparing'
             ? [
-                builds ? `Preparing…${s} (first run only)` : `Starting…${s}`,
+                builds ? `Setting up${s} (first run only)` : `Starting…${s}`,
                 '',
                 false,
               ]
@@ -266,7 +265,7 @@ export function PipelineView({
   kind: string
   plugins: StepInfo[]
   flows: Flow[]
-  loopOf: (step: DraftStep) => string | null
+  loopOf?: (step: DraftStep) => string | null
   /** Whether step `i` still needs something chosen. */
   needs: (i: number) => boolean
   startNeeds: boolean
@@ -303,23 +302,6 @@ export function PipelineView({
   }
   const sample = useSample()
   const key = runKey(content, scripts)
-  // The Prepare text of each step at its last good test: built then, and
-  // reused until that text changes.
-  const [prepared, setPrepared] = useState<Record<string, string>>({})
-  const [stepsSeen, setStepsSeen] = useState(sample.steps)
-  if (stepsSeen !== sample.steps) {
-    // A test ended: what it built is the Prepare text as it is now (a later
-    // edit must not count as prepared).
-    setStepsSeen(sample.steps)
-    const now: Record<string, string> = {}
-    for (const st of draft.steps) {
-      const ran = sample.steps[st.id]
-      if (ran?.exec.status === 'success' && (st.run?.setup.length ?? 0) > 0)
-        now[st.id] = st.run!.setup.join('\n')
-    }
-    if (Object.keys(now).length > 0)
-      setPrepared((prev) => ({ ...prev, ...now }))
-  }
   const fieldLabel = (f: string) => {
     const own = schemas.find((x) => x.name === draft.schema)
     return displayLabel(f, own?.fields.find((x) => x.name === f)?.label)
@@ -359,7 +341,7 @@ export function PipelineView({
   const { data: groups } = useSources(content, scripts, draft.steps.length)
   const preview = (ref: string) =>
     shortPreview(findSource(groups, ref)?.entry.preview)
-  const sentence = startSentence(draft, kind, fieldLabel)
+  const sentence = summaryLine(draft, kind, fieldLabel)
   // The card opened is brought into sight (it may be far down the column).
   const openRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
@@ -408,7 +390,7 @@ export function PipelineView({
         const name = title(i)
         // Loaded without a plugin, code or folder: nothing in the builder
         // makes one, so it is shown as broken until it is given a kind.
-        const kindless = !step.run && step.uses === undefined && !step.plugin
+        const kindless = !step.run && !step.plugin
         const savesOf = (st: DraftStep) => {
           if (!st.plugin.startsWith('civex.save_records')) return undefined
           const t = schemas.find((x) => x.name === st.config.schema)
@@ -442,15 +424,7 @@ export function PipelineView({
               <Arrow />
             )}
             {addAt?.(i)}
-            <Loop
-              label={(() => {
-                const l = loopOf(step)
-                const n = step.forEach
-                  ? preview(step.forEach)?.split(' ')[0]
-                  : null
-                return l && n ? `${l} — ${n} in the last test` : l
-              })()}
-            >
+            <Loop label={loopOf?.(step) ?? null}>
               <div
                 ref={selected === i ? openRef : undefined}
                 className={`rounded-md border-l-4 transition-shadow ${highlight === step.id || selected === i ? 'ring-2 ring-accent' : kindless ? 'ring-1 ring-danger' : ''}`}
@@ -471,15 +445,12 @@ export function PipelineView({
                           live={sample.live[step.id]}
                           stage={sample.stage}
                           builds={
-                            !sample.onHost || (step.run?.setup.length ?? 0) > 0
+                            !sample.onHost ||
+                            (!!step.run &&
+                              (draft.setup.hub?.commands.length ?? 0) > 0)
                           }
                         />
                       )}
-                      {!readOnly &&
-                        (step.run?.setup.length ?? 0) > 0 &&
-                        prepared[step.id] === step.run?.setup.join('\n') && (
-                          <Badge>prepared</Badge>
-                        )}
                       {renaming === i ? (
                         <Input
                           size="sm"
@@ -513,12 +484,6 @@ export function PipelineView({
                         </button>
                       ) : (
                         name
-                      )}
-                      {step.run?.image && (
-                        <Badge variant="default">
-                          {environmentOf(step.run.image)?.label ??
-                            step.run.image}
-                        </Badge>
                       )}
                       {needs(i) && NEEDS}
                     </span>

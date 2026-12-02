@@ -1,20 +1,18 @@
 import { useState } from 'react'
 import type { Schema } from '../../../api/schemas'
-import { Badge, CheckRow, Card } from '../../ui'
+import { CheckRow, Card } from '../../ui'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
 import { displayLabel } from '../../../utils/naming'
 import type { WorkflowDraft } from '../../../utils/workflowModel'
 import type { Problems } from '../../../utils/workflowChecks'
-import { environmentOf } from '../../../utils/workflowEnvironments'
-import { startSentence } from '../../../utils/workflowFlow'
 import { useHasFeature } from '../../../hooks/useFeatures'
 import { WhenSection } from '../editor/WhenSection'
 import { KindSelect } from '../editor/RunsForSection'
 import { WhereFilter } from '../editor/WhereFilter'
 import { AsksSection } from '../editor/AsksSection'
 
-/** The Start card: what the workflow runs on and what starts it (one
- * sentence, edited below it), and the environment every step uses. */
+/** Triggers: what the workflow runs on, what starts it and what it asks
+ * for when started. */
 export function StartCard({
   draft,
   schemas,
@@ -36,30 +34,13 @@ export function StartCard({
         label: f.label,
       }))
     : []
-  const below = schema ? schemas.filter((s) => s.parent_id === schema.id) : []
-  const parts = startSentence(draft, kind)
   const hasFeature = useHasFeature()
   // Ticked with no condition chosen yet writes nothing, so the tick is kept
   // here until one is.
   const [whereOpen, setWhereOpen] = useState(draft.onlyWhere !== null)
   const filtering = whereOpen || draft.onlyWhere !== null
   return (
-    <Card
-      title={
-        <span className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="min-w-0 text-sm font-normal [overflow-wrap:anywhere]">
-            {parts}
-            {draft.children.length > 0 &&
-              ` · including its ${draft.children
-                .map(
-                  (c) =>
-                    below.find((s) => s.name === c.schema)?.label ?? c.schema,
-                )
-                .join(', ')}`}
-          </span>
-        </span>
-      }
-    >
+    <Card title="Triggers">
       <div className="space-y-4">
         <section aria-label="Works on" className="space-y-2">
           <h3 className="text-xs font-semibold uppercase text-fg-subtle">
@@ -71,9 +52,6 @@ export function StartCard({
             error={problems.schema}
             onChange={onChange}
           />
-          {problems.children && (
-            <p className="text-xs text-danger">{problems.children}</p>
-          )}
         </section>
         <section aria-label="Starts when" className="space-y-2">
           <h3 className="text-xs font-semibold uppercase text-fg-subtle">

@@ -32,6 +32,7 @@ import { StoppedNotice } from '../components/workflows/StoppedNotice'
 import { Slot } from '../components/host/Slot'
 import { useFeatures } from '../hooks/useFeatures'
 import { workflowsInLibrary } from '../utils/features'
+import { WorkflowHistory } from '../components/workflows/WorkflowHistory'
 
 /** One workflow: what it does, and how it stands with the library (its
  * versions, publishing, installing). A workflow only in the library has a page
@@ -191,6 +192,7 @@ export default function WorkflowPage() {
               <RecentRuns workflow={row.local.name} />
             </div>
           ),
+          history: inLibrary && <WorkflowHistory stem={stem} />,
           settings: (!starts || !inLibrary) && (
             <div className="flex max-w-xl flex-col gap-6">
               {!starts && (

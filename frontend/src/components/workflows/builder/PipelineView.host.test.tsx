@@ -34,7 +34,7 @@ const run = (id: string): DraftStep => ({
   config: {},
   inputs: {},
   condition: '',
-  run: { command: 'x', image: '', setup: [], files: [], outputs: [] },
+  run: { command: 'x', files: [] },
 })
 
 function show() {

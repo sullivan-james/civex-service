@@ -25,18 +25,14 @@ import {
 import {
   INPUT_SOURCE,
   type DraftInput,
-  type DraftChild,
   type DraftStep,
 } from '../../../utils/workflowModel'
-import type { StepFolder } from '../../../api/workflows'
 import { SettingControl, type SettingContext } from './SettingControl'
 import { SaveSentence } from './SaveSentence'
 import { TABLE_KEYS, TableEditor } from './TableEditor'
-import { StepFolderFields } from './StepFolderFields'
 import { StepSays } from './StepSays'
 import { RunStepFields } from '../editor/RunStepFields'
-import { RunStepWiring } from '../editor/RunStepWiring'
-import { ComesFrom, HowOften } from '../editor/ComesFrom'
+import { ComesFrom } from '../editor/ComesFrom'
 import { findSource, useSources } from '../editor/SourceChooser'
 import { useSample } from '../Sample'
 import { gaveOf } from '../../../utils/stepGave'
@@ -55,14 +51,11 @@ export function ActionSelect({
   plugins,
   onChange,
   id,
-  folders = [],
 }: {
   value: string
   plugins: StepInfo[]
   onChange: (pluginId: string) => void
   id?: string
-  /** The workflow's step folders, offered as `uses:./<path>`. */
-  folders?: StepFolder[]
 }) {
   const groups = new Map<string, StepInfo[]>()
   const ordered = [...plugins].sort((a, b) => a.name.localeCompare(b.name))
@@ -79,27 +72,8 @@ export function ActionSelect({
     >
       {/* Only a step loaded without a kind has none; nothing makes one. */}
       {!value && <option value="">—</option>}
-      {value &&
-        !plugins.some((p) => p.id === value) &&
-        !folders.some((f) => `uses:./${f.path}` === value) && (
-          <option value={value}>
-            {value.startsWith('uses:')
-              ? value.slice(5)
-              : `${value} (not installed)`}
-          </option>
-        )}
-      {folders.length > 0 && (
-        <optgroup label="Your steps">
-          {folders.map((f) => (
-            <option
-              key={f.path}
-              value={`uses:./${f.path}`}
-              disabled={!!f.error}
-            >
-              {f.name || f.path}
-            </option>
-          ))}
-        </optgroup>
+      {value && !plugins.some((p) => p.id === value) && (
+        <option value={value}>{`${value} (not installed)`}</option>
       )}
       {[...groups]
         .sort((a, b) => GROUP_ORDER.indexOf(a[0]) - GROUP_ORDER.indexOf(b[0]))
@@ -126,16 +100,8 @@ interface Props {
   errors: string[]
   onChange: (step: DraftStep) => void
   onChangePlugin: (pluginId: string) => void
-  /** The records beneath the run's record that the workflow gives every step. */
-  children?: DraftChild[]
-  /** Make a step's environment the workflow's, for every step. */
-  onUseForAll?: (image: string) => void
-  onChildren?: (next: DraftChild[]) => void
   /** Whether the settings left blank are shown as missing yet. */
   showMissing: boolean
-  /** The step folders of the workflow (`step.yaml`), for `uses:` steps. */
-  folders?: StepFolder[]
-  /** The outputs of the steps before this one. */
   /** The line of the commands the last test failed on, and its setter. */
   failedLine?: number | null
   onFailedLine?: (line: number | null) => void
@@ -145,10 +111,11 @@ interface Props {
   onScripts?: (scripts: Record<string, string>) => void
   /** What a step that runs commands needs to know of its workflow. */
   runCtx?: {
-    workflowImage: string
     fileFields: { value: string; label: string }[]
     kind: string
     problems: Problems
+    /** The workflow's secrets, by name. */
+    secrets: string[]
   }
 }
 
@@ -256,11 +223,7 @@ export function StepCard(props: Props) {
     errors,
     onChange,
     onChangePlugin,
-    children,
-    onChildren,
-    onUseForAll,
     showMissing,
-    folders = [],
     runCtx,
     content = '',
     scripts = {},
@@ -268,10 +231,6 @@ export function StepCard(props: Props) {
     failedLine = null,
     onFailedLine = () => {},
   } = props
-  const usedFolder =
-    step.uses !== undefined
-      ? folders.find((f) => `./${f.path}` === step.uses)
-      : undefined
   const plugin = plugins.find((p) => p.id === step.plugin)
   const insertRef = useRef<((text: string) => void) | null>(null)
   // What a commands step gets and gives, with each one's kind, for the code
@@ -293,16 +252,11 @@ export function StepCard(props: Props) {
                   : undefined,
             }
           })
-        const gave = gaveOf(ranHere?.exec)
-        return {
-          gets,
-          gives: step.run.outputs.map((name) => ({
-            name,
-            kind: (gave.find((g) => g.name === name)?.kind ??
-              gets.find((g) => g.name === name)?.kind ??
-              'value') as IoKind,
-          })),
-        }
+        const gives = gaveOf(ranHere?.exec).map((g) => ({
+          name: g.name,
+          kind: g.kind as IoKind,
+        }))
+        return { gets, gives }
       })()
     : undefined
   // A step just added opens with its first control focused.
@@ -376,10 +330,6 @@ export function StepCard(props: Props) {
           index={index}
           content={content}
           scripts={scripts}
-          kind={runCtx?.kind}
-          children={children}
-          schemas={ctx.schemas}
-          onChildren={onChildren}
           specs={
             step.run !== undefined
               ? undefined
@@ -402,51 +352,29 @@ export function StepCard(props: Props) {
           }
           onChange={onChange}
         />
-        {step.run !== undefined && (
-          <HowOften
-            step={step}
-            index={index}
-            content={content}
-            scripts={scripts}
-            onChange={onChange}
-          />
-        )}
         {step.run !== undefined && runCtx ? (
-          <>
-            <RunStepFields
-              id={step.id}
-              run={step.run}
-              workflowImage={runCtx.workflowImage}
-              fileFields={runCtx.fileFields}
-              kind={runCtx.kind}
-              problems={runCtx.problems}
-              failedLine={failedLine}
-              insertRef={insertRef}
-              io={io}
-              scripts={scripts}
-              onScripts={onScripts}
-              onUseForAll={onUseForAll}
-              onChange={(run) => {
-                if (run.command !== step.run?.command) onFailedLine(null)
-                onChange({
-                  ...step,
-                  run,
-                })
-              }}
-            />
-            <RunStepWiring
-              step={step}
-              content={content}
-              scripts={scripts}
-              kind={runCtx.kind}
-              fileFields={runCtx.fileFields}
-              insertRef={insertRef}
-              onChange={onChange}
-            />
-          </>
+          <RunStepFields
+            id={step.id}
+            run={step.run}
+            fileFields={runCtx.fileFields}
+            secrets={runCtx.secrets}
+            problems={runCtx.problems}
+            failedLine={failedLine}
+            insertRef={insertRef}
+            io={io}
+            scripts={scripts}
+            onScripts={onScripts}
+            onChange={(run) => {
+              if (run.command !== step.run?.command) onFailedLine(null)
+              onChange({
+                ...step,
+                run,
+              })
+            }}
+          />
         ) : (
           <>
-            {step.uses === undefined && !twoModes && (
+            {!twoModes && (
               <StepSays
                 step={step}
                 index={index}
@@ -460,37 +388,14 @@ export function StepCard(props: Props) {
               <Field
                 label="What it does"
                 info={plugin?.description || undefined}
-                error={
-                  !step.plugin && step.uses === undefined ? KINDLESS : undefined
-                }
+                error={!step.plugin ? KINDLESS : undefined}
               >
                 <ActionSelect
-                  value={
-                    step.uses !== undefined ? `uses:${step.uses}` : step.plugin
-                  }
+                  value={step.plugin}
                   plugins={plugins}
-                  folders={folders}
                   onChange={onChangePlugin}
                 />
               </Field>
-            )}
-
-            {step.uses !== undefined && usedFolder && (
-              <>
-                {usedFolder.description && (
-                  <p className="text-sm text-fg-muted">
-                    {usedFolder.description}
-                  </p>
-                )}
-                <StepFolderFields
-                  folder={usedFolder}
-                  values={step.with ?? {}}
-                  onChange={(values) => onChange({ ...step, with: values })}
-                />
-              </>
-            )}
-            {step.uses !== undefined && usedFolder?.error && (
-              <p className="text-xs text-danger">{usedFolder.error}</p>
             )}
 
             {twoModes && (

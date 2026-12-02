@@ -29,7 +29,7 @@ const code = (id: string): DraftStep => ({
   config: {},
   inputs: {},
   condition: '',
-  run: { command: 'x', image: '', setup: [], files: [], outputs: [] },
+  run: { command: 'x', files: [] },
 })
 beforeAll(() => {
   window.matchMedia ??= ((q: string) => ({

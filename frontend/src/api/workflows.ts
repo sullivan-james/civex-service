@@ -1,7 +1,7 @@
 import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { BatchRevert } from './audit'
-import type { MayChangeRule } from '../utils/workflowModel'
+import type { DataRule } from '../utils/workflowModel'
 import { queryBody, type FileUpload, type RecordSelection } from './records'
 import { apiUrl, hostFetch } from '../utils/host'
 import { livePoll, onRunChanged } from '../hooks/useLiveUpdates'
@@ -63,6 +63,10 @@ export interface WorkflowDetail extends Workflow {
   triggers: Record<string, WorkflowTrigger> | null
   /** On a host: the library version this is, sent back as `base_version`. */
   version?: number | null
+  /** A newer version that waits to be used (published from a computer). */
+  newest_version?: number | null
+  /** Where it can run. */
+  places?: string[]
 }
 
 export interface StepExecution {
@@ -164,34 +168,60 @@ export interface WorkflowTemplate {
   script: string | null
 }
 
-/** One option of a reusable step (`step.yaml`), shown as a form field. */
-export interface StepOption {
-  name: string
-  type: 'string' | 'number' | 'integer' | 'boolean' | 'choice'
-  label: string
-  description?: string | null
-  default?: unknown
-  required: boolean
-  choices: (string | number)[]
+/** One version of a workflow kept on a host. */
+export interface WorkflowVersionRow {
+  version: number
+  by: string | null
+  at: string
+  runs: number
 }
 
-/** A folder of a workflow's files holding a `step.yaml`. */
-export interface StepFolder {
+/** A change of what runs: a version used, or switched on or off. */
+export interface WorkflowChange {
+  kind: 'version' | 'on' | 'off'
+  from_version: number | null
+  to_version: number | null
+  by: string | null
+  at: string
+}
+
+export interface WorkflowHistory {
+  /** The version that runs. */
+  running: number | null
+  newest: number | null
+  enabled: boolean
+  versions: WorkflowVersionRow[]
+  changes: WorkflowChange[]
+}
+
+export interface WorkflowVersionFile {
   path: string
-  name?: string | null
-  description?: string | null
-  image?: string | null
-  options: StepOption[]
-  /** Why its `step.yaml` can't be used. */
-  error?: string | null
+  version: number
+  /** Null for a file that is not text. */
+  text: string | null
+  sha256: string
+  size: number
+}
+
+export interface WorkflowVersion {
+  version: number
+  content: string
+  files: WorkflowVersionFile[]
 }
 
 export const workflowsApi = {
-  /** The folders of the workflow's files that hold a `step.yaml`. */
-  stepFolders: (stem: string) =>
-    api.get<StepFolder[]>(
-      `/workflows/${encodeURIComponent(stem)}/step-folders`,
+  /** Its versions and every change of which one runs. */
+  history: (stem: string) =>
+    api.get<WorkflowHistory>(`/workflows/${encodeURIComponent(stem)}/history`),
+  version: (stem: string, version: number) =>
+    api.get<WorkflowVersion>(
+      `/workflows/${encodeURIComponent(stem)}/versions/${version}`,
     ),
+  /** Make `version` the one that runs. */
+  use: (stem: string, version: number) =>
+    api.post<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}/use`, {
+      version,
+    }),
   templates: () => api.get<WorkflowTemplate[]>('/workflows/templates'),
   /** Source typing a record of `schema`, for completion in step code. */
   types: (schema: string, language: 'python' | 'typescript' = 'python') =>
@@ -645,7 +675,7 @@ export interface TrialResult {
   /** What the workflow's `may_change` would leave out of a run. */
   not_allowed?: RunNotAllowed[]
   /** `may_change` entries that would allow all it changed. */
-  wanted?: MayChangeRule[]
+  wanted?: DataRule[]
   error: ErrorDetails | null
   log: string | null
   /** Files the steps need that are only on the server: the test didn't run
@@ -731,6 +761,8 @@ export interface RunArtifact {
 export interface RunRow {
   id: string
   workflow: string
+  /** The workflow's version it ran, on a host. */
+  workflow_version?: number | null
   status: string
   trigger: string
   batch_size: number
@@ -855,6 +887,8 @@ export interface StepBuilt {
     command: string
     seconds?: number | null
     exit_code?: number | null
+    /** the host kept this line's result from an earlier run */
+    reused?: boolean
   }[]
   setup_seconds?: number | null
   setup_reused_from?: string | null

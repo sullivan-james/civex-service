@@ -59,7 +59,7 @@ export function preparedText(b: StepBuilt): string {
   ].filter(([, s]) => typeof s === 'number' && s >= 0.05) as [string, number][]
   if (parts.length === 0) return ''
   const total = parts.reduce((a, [, s]) => a + s, 0)
-  return `Prepared in ${secs(total)}: ${parts
+  return `Set up in ${secs(total)}: ${parts
     .map(([k, s]) => `${k} ${secs(s)}`)
     .join(' · ')}`
 }

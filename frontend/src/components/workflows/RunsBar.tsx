@@ -61,7 +61,7 @@ export function runStateText(r: RunRow): string {
     case 'waiting_for_runner':
       return 'Waiting for a runner'
     case 'preparing':
-      return 'Preparing'
+      return 'Setting up'
     case 'running':
       return 'Running'
     default:
@@ -90,7 +90,7 @@ export function runProgressText(r: RunRow): string {
 function summary(runs: RunRow[]): string {
   const n = (f: (r: RunRow) => boolean) => runs.filter(f).length
   const running = n(
-    (r) => isLive(r) && ['Running', 'Preparing'].includes(runStateText(r)),
+    (r) => isLive(r) && ['Running', 'Setting up'].includes(runStateText(r)),
   )
   const waiting = n((r) => isLive(r)) - running
   const failed = n((r) => r.status === 'failed')

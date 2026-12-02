@@ -56,7 +56,7 @@ async function pick(title: string) {
 
 async function addStep(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: /^Add a step/ }))
-  await user.click(await screen.findByRole('button', { name: /^Code file/ }))
+  await user.click(await screen.findByRole('button', { name: /^Command/ }))
 }
 
 describe('a new workflow stays in the builder', () => {

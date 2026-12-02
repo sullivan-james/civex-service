@@ -258,7 +258,6 @@ export function WhenSection({
                     where: null,
                     limit: null,
                   },
-                  runsOn: 'server',
                 }
               : { schedule: null },
           )

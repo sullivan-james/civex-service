@@ -23,7 +23,7 @@ const run = (id: string, inputs: Record<string, string> = {}): DraftStep => ({
   config: {},
   inputs,
   condition: '',
-  run: { command: 'x', image: '', setup: [], files: [], outputs: ['out'] },
+  run: { command: 'x', files: [] },
 })
 
 describe('moving a step', () => {

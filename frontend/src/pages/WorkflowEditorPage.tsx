@@ -80,6 +80,9 @@ import { missingSettings } from '../utils/pluginSettings'
 import type { StepInfo } from '../api/steps'
 import { ApiError } from '../api/client'
 import { useTheme } from '../hooks/useTheme'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { workflowsApi } from '../api/workflows'
+import { errorMessage } from '../lib/errors'
 
 type Mode = 'builder' | 'yaml'
 
@@ -98,8 +101,6 @@ function unfinished(
   ).length
   for (const step of draft.steps) {
     if (step.run !== undefined) continue
-    // A step folder's options are checked when it is saved.
-    if (step.uses !== undefined) continue
     const plugin = plugins.find((p) => p.id === step.plugin)
     if (!step.plugin) {
       n++
@@ -274,11 +275,14 @@ export interface WorkflowShell {
   runs: ReactNode
   /** Nothing: no Settings tab. */
   settings?: ReactNode
+  /** Its versions, on a host. Nothing: no History tab. */
+  history?: ReactNode
 }
 
 const TABS = [
   { id: 'steps', label: 'Steps' },
   { id: 'runs', label: 'Runs' },
+  { id: 'history', label: 'History' },
   { id: 'settings', label: 'Settings' },
 ] as const
 
@@ -581,7 +585,11 @@ export default function WorkflowEditorPage({
             shell && pipeline ? (
               <TabNav
                 label="Workflow"
-                tabs={TABS.filter((t) => t.id !== 'settings' || shell.settings)}
+                tabs={TABS.filter(
+                  (t) =>
+                    (t.id !== 'settings' || shell.settings) &&
+                    (t.id !== 'history' || shell.history),
+                )}
                 value={tab}
                 onChange={setTab}
                 hrefFor={tabHref}
@@ -615,6 +623,14 @@ export default function WorkflowEditorPage({
         >
           {shell && pipeline && tab === 'runs' && shell.runs}
           {shell && pipeline && tab === 'settings' && shell.settings}
+          {shell && pipeline && tab === 'history' && shell.history}
+          {shell && detail && (
+            <NewerVersion
+              stem={initialStem}
+              detail={detail}
+              onSee={() => setTab('history')}
+            />
+          )}
           {!onSteps ? null : isLoading ? (
             <p className="text-sm text-fg-muted">Loading…</p>
           ) : (
@@ -767,5 +783,44 @@ export default function WorkflowEditorPage({
       </WorkflowFilesProvider>
       {leaveQuestion}
     </SampleProvider>
+  )
+}
+
+/** A newer version waits (published from a computer): use it, or see what
+ * changed first. */
+function NewerVersion({
+  stem,
+  detail,
+  onSee,
+}: {
+  stem: string
+  detail: { version?: number | null; newest_version?: number | null }
+  onSee: () => void
+}) {
+  const qc = useQueryClient()
+  const use = useMutation({
+    mutationFn: (v: number) => workflowsApi.use(stem, v),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['workflows'] }),
+  })
+  const newest = detail.newest_version
+  if (!newest || newest === detail.version) return null
+  return (
+    <p className="mb-3 flex flex-wrap items-center gap-x-2 rounded-md border border-border bg-canvas-subtle px-3 py-2 text-sm">
+      <span>Version {newest} available</span>
+      <Button
+        size="sm"
+        variant="link"
+        disabled={use.isPending}
+        onClick={() => use.mutate(newest)}
+      >
+        Update
+      </Button>
+      <Button size="sm" variant="link" onClick={onSee}>
+        See changes
+      </Button>
+      {use.error && (
+        <span className="text-danger">{errorMessage(use.error)}</span>
+      )}
+    </p>
   )
 }
