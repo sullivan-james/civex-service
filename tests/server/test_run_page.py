@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from civex.config import load_config, load_config_at
-from civex.context import build_local_context
+from civex.context import build_context, build_local_context
 from civex.domain import features as f
 from civex.project import Project
 from civex.server.app import create_app
@@ -40,9 +40,13 @@ def _world(c: TestClient) -> list[str]:
     ]
 
 
-def _job(rid: str, status: str = "success", error: str | None = None) -> str:
-    """A finished civex run of `w` on one record that retitled it."""
-    ctx = build_local_context(load_config())
+def _job(
+    rid: str, status: str = "success", error: str | None = None, keeps: bool = False
+) -> str:
+    """A finished civex run of `w` on one record that retitled it (`keeps`: for
+    a host that keeps the steps' flow itself)."""
+    project = Project.local(load_config())
+    ctx = build_context(dataclasses.replace(project, keeps_step_flow=keeps))
     try:
         rec = ctx.record_svc.get(rid)
         job = ctx.job_svc.enqueue_manual("w", rec)
@@ -532,3 +536,16 @@ def test_a_batch_run_shows_a_row_per_record_with_its_own_changes(
         "[apply] Saved from s: changed 3 records (title)",
         "[apply] ✓ 0.100s",
     ]
+
+
+def test_a_host_run_whose_steps_kept_only_counts_still_counts_them(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    host = JobsHost([_job(i, keeps=True) for i in ids])
+    c = _hosted(project_dir, host)
+    (step,) = c.get("/api/runs/r1").json()["steps"]
+    assert step["gave"] == [{"name": "title", "records": 2, "items": 2}]
+    assert step["got"] == [{"name": "long", "count": None}]
+    # The values were never kept here: gone, never the counts as outputs.
+    assert c.get("/api/runs/r1/steps/s").status_code == 410

@@ -42,3 +42,32 @@ def test_gave_counts_records_and_items_and_skips_bookkeeping_and_empties() -> No
     ]
     (g,) = run_stories(rows)["code"]["gave"]
     assert (g.name, g.records, g.items) == ("peaks", 2, 4)
+
+
+def test_counts_kept_in_place_of_the_flow_tell_the_same_story() -> None:
+    from civex.workflows.step_counts import stored
+
+    rows = [
+        ("save", "completed", {"rows": [1, 2]}, _saving(2, 1, ex="x")),
+        ("save", "completed", {"rows": None}, _saving(1, 2, ex="y")),
+        ("apply", "completed", {}, {"records_set": 1, "records_created": 1}),
+        ("code", "completed", {"t": {"encoding": "inline", "rows": 4}}, {"peaks": [1, 2]}),
+        ("code", "skipped", {}, {"peaks": [9]}),
+        ("code", "failed", {"t": [1]}, None),
+    ]
+    kept = []
+    for step, status, inputs, outputs in rows:
+        s = stored({"status": status, "inputs": inputs, "outputs": outputs})
+        assert s["inputs"] is None and set(s["outputs"]) == {"civex:counts"}
+        kept.append((step, status, s["inputs"], s["outputs"]))
+    raw, digest = run_stories(rows), run_stories(kept)
+    assert raw.keys() == digest.keys()
+    for name in raw:
+        a, b = raw[name], digest[name]
+        assert a["got"] == b["got"] and a["saved"] == b["saved"]
+        assert a["gave"] == b["gave"]
+        assert [(p.reason, p.count) for p in a["problems"]] == [
+            (p.reason, p.count) for p in b["problems"]
+        ]
+    # Examples are names from the data: not kept.
+    assert raw["save"]["problems"][0].examples and not digest["save"]["problems"][0].examples
