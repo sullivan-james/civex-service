@@ -3252,6 +3252,7 @@ class WorkflowRunResponse(BaseModel):
             held_count=run.held_count,
             held_until=run.held_until,
             can_review=detail.can_review if detail is not None else False,
+            saving_seconds=run.saving_seconds,
         )
 
     @classmethod
