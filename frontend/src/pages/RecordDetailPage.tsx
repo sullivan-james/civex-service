@@ -6,6 +6,7 @@ import {
   useRecordCounts,
   useRecordFileSaver,
   useUpdateRecord,
+  editClash,
   useDeleteRecord,
 } from '../hooks/useRecords'
 import { recordsApi } from '../api/records'
@@ -55,6 +56,7 @@ import { usePermissions } from '../hooks/useMe'
 import { MergeView } from '../components/sync/MergeView'
 import { ReviewStepper } from '../components/sync/ReviewStepper'
 import { RecordConflicts } from '../components/sync/RecordConflicts'
+import { EditClash } from '../components/records/EditClash'
 import { OrphanBanner } from '../components/records/OrphanBanner'
 import { layoutConflicts } from '../utils/syncConflicts'
 import {
@@ -96,6 +98,12 @@ export default function RecordDetailPage() {
   const { data: workflows } = useWorkflows()
   const { data: recordJobs } = useJobs(undefined, id)
   const [savingField, setSavingField] = useState<string | null>(null)
+  // A save refused because someone else changed that field meanwhile.
+  const [clash, setClash] = useState<{
+    name: string
+    theirs: unknown
+    yours: unknown
+  } | null>(null)
   // quiet: the field itself shows the outcome (new value, or the error under it)
   const updateRecord = useUpdateRecord({ quiet: true })
   // A file chosen in a field is stored and the record saved as one request.
@@ -193,8 +201,9 @@ export default function RecordDetailPage() {
     !updateRecord.error
   const foldFields = canFold && !allFieldsShown
   // A failed save is shown under the field it was for.
+  // (A clash is shown as one, not as an error.)
   const saveErrors = fieldSaveErrors(
-    updateRecord.error,
+    editClash(updateRecord.error) ? null : updateRecord.error,
     (schema?.fields ?? []).map((f) => f.name),
     savingField,
   )
@@ -206,16 +215,24 @@ export default function RecordDetailPage() {
     (schema?.fields ?? []).map((f) => ({ id: f.id, name: f.name })),
   )
 
-  // PATCH replaces the whole data object, so send this field on top of the
-  // rest; `undefined` drops it.
-  function saveField(name: string, value: unknown | undefined) {
+  // Only this field is sent (`undefined` clears it), with `seen`, what it
+  // showed when the edit began: every other field keeps what the server
+  // holds, and a change someone made meanwhile to this one is not lost.
+  function saveField(name: string, value: unknown | undefined, seen: unknown) {
     setSavingField(name)
-    const next = { ...record!.data }
-    if (value === undefined) delete next[name]
-    else next[name] = value
+    setClash(null)
+    const yours = value ?? null
     updateRecord.mutate(
-      { id: record!.id, data: next },
       {
+        id: record!.id,
+        changes: { [name]: yours },
+        base: { [name]: seen ?? null },
+      },
+      {
+        onError: (err) => {
+          const now = editClash(err)
+          if (now && name in now) setClash({ name, theirs: now[name], yours })
+        },
         // Setting a field that clashed by hand settles the clash: the person
         // has chosen, and it is an edit like any other.
         onSuccess: () => {
@@ -223,6 +240,27 @@ export default function RecordDetailPage() {
             settleConflict.mutate({ id: c.id, take: 'edited' })
         },
       },
+    )
+  }
+
+  // Keep theirs: what is there stays (the page already shows it). Use yours:
+  // saved again on top of theirs, so a further change is still caught.
+  function clashView(name: string) {
+    if (!clash || clash.name !== name) return null
+    const field = allFields.find((f) => f.name === name)
+    const { theirs, yours } = clash
+    return (
+      <EditClash
+        dtype={field?.type}
+        theirs={theirs}
+        yours={yours}
+        busy={updateRecord.isPending}
+        onKeepTheirs={() => {
+          setClash(null)
+          updateRecord.reset()
+        }}
+        onUseYours={() => saveField(name, yours ?? undefined, theirs)}
+      />
     )
   }
 
@@ -378,6 +416,7 @@ export default function RecordDetailPage() {
           />
         )}
         <TabPanel id="resolve" value={shownTab}>
+          {clash && clashView(clash.name)}
           <MergeView
             recordId={record.id}
             fields={schema?.fields ?? []}
@@ -417,6 +456,7 @@ export default function RecordDetailPage() {
               errors={saveErrors}
               onDismissError={() => updateRecord.reset()}
               marked={conflictLayout.marked}
+              extra={(field) => clashView(field.name)}
             />
             {canFold && (
               <Button

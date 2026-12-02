@@ -1633,6 +1633,13 @@ class UpdateRecordRequest(BaseModel):
         description="Change only the fields in `data` (null clears one); every "
         "other field keeps the value it holds when the change is applied.",
     )
+    base: dict[str, Any] | None = Field(
+        default=None,
+        description="With `merge`: what the fields named here held when the "
+        "edit began (as read; null for empty). If one of them has changed since "
+        "to something other than the edit's value, nothing is saved and the "
+        "answer is 409 `conflict_moved` with `current`, those fields' values now.",
+    )
 
 
 # --- Files ---

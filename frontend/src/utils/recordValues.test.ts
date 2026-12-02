@@ -5,7 +5,6 @@ import {
   coerceFieldValue,
   isEmptyValue,
   sameValue,
-  withFieldValue,
 } from './recordValues'
 
 describe('coerceFieldValue', () => {
@@ -29,17 +28,6 @@ describe('buildRecordData', () => {
       { name: 'b', type: 'string' },
     ]
     expect(buildRecordData(fields, { a: '3', b: '' })).toEqual({ a: 3 })
-  })
-})
-
-describe('withFieldValue', () => {
-  it('keeps every other field, since PATCH replaces record data', () => {
-    const data = { a: 1, b: 'x' }
-    expect(withFieldValue(data, 'a', 2)).toEqual({ a: 2, b: 'x' })
-    expect(data).toEqual({ a: 1, b: 'x' })
-  })
-  it('removes the key when cleared', () => {
-    expect(withFieldValue({ a: 1, b: 'x' }, 'b', undefined)).toEqual({ a: 1 })
   })
 })
 

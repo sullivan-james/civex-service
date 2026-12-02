@@ -6,6 +6,15 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+- Editing a field on a record no longer puts back another field someone else
+  changed since the page opened. If they changed the same field, the save stops
+  and shows both values, theirs and yours, to keep one. `PATCH /records/{id}`
+  with `merge` takes an optional `base`, what those fields held when the edit
+  began, and answers 409 `conflict_moved` with their current values when one
+  changed in between.
+
 ## v2.4.1 — large releases list their files again (2026-12-01)
 
 ### Fixed

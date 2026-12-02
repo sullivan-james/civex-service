@@ -15,7 +15,7 @@ import {
 import { Plus, X } from '../ui/icons'
 import { displayLabel } from '../../utils/naming'
 import { formatRecent } from '../../lib/utils'
-import { buildRecordData, withFieldValue } from '../../utils/recordValues'
+import { buildRecordData } from '../../utils/recordValues'
 import { EditableCell } from './EditableCell'
 
 function recordName(r: CivexRecord): string {
@@ -84,9 +84,11 @@ export function EditableRecordsTable({
           referenceCollections={r.reference_collections}
           rowLabel={recordName(r)}
           onCommit={async (value) => {
+            // Only this field, checked against what the cell showed.
             await updateRecord.mutateAsync({
               id: r.id,
-              data: withFieldValue(r.data, col.name, value),
+              changes: { [col.name]: value ?? null },
+              base: { [col.name]: r.data[col.name] ?? null },
             })
           }}
         />

@@ -59,6 +59,7 @@ from civex.domain.audit_diff import tombstone
 from civex.domain import formulas, partial_dates, templating, units
 from civex.domain.field_descriptors import COMPUTED_DTYPES
 from civex.domain.exceptions import (
+    ConflictMovedError,
     FieldValueError,
     CoercionError,
     DuplicateRecordError,
@@ -86,6 +87,7 @@ from civex.domain.query import (
     TextSearch,
 )
 from civex.domain.file_access import HeldFile, record_key
+from civex.domain.merge import merge
 from civex.domain.scopes import GLOBAL, can_reference
 from civex.domain import summary
 from civex.domain.timezones import offset_changes, parse_datetime
@@ -513,6 +515,33 @@ def _patched(existing: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]
     if all(existing.get(k) == v for k, v in fields.items()):
         return None
     return {**existing, **fields}
+
+
+def _refuse_overwrites(
+    existing: dict[str, Any], fields: dict[str, Any], base: dict[str, Any]
+) -> None:
+    """Refuse an edit made on `base` (what the fields it names held when the
+    edit began) that would overwrite a change made since to one of the fields
+    it changes. Decided as sync decides a concurrent edit (`merge`), one field
+    at a time: a field changed underneath to anything but the edit's value is a
+    clash; other fields changed since are no business of this edit. Null and
+    absent are the same, as in `_patched`."""
+    names = [k for k in fields if k in base]
+
+    def side(values: dict[str, Any]) -> dict[str, Any]:
+        return {k: values[k] for k in names if values.get(k) is not None}
+
+    clashes = merge(
+        {"data": side(without_file_locations(base))},
+        {"data": side(existing)},
+        {"data": side(without_file_locations(fields))},
+    ).conflicts
+    if clashes:
+        changed = [c.field.partition(".")[2] for c in clashes]
+        raise ConflictMovedError(
+            f"Changed by someone else since this edit began: {', '.join(changed)}",
+            {name: existing.get(name) for name in changed},
+        )
 
 
 def _is_blank_value(value: Any) -> bool:
@@ -2181,26 +2210,37 @@ class RecordService:
         }
 
     def patched_data(
-        self, record_id: str, fields: dict[str, Any]
+        self,
+        record_id: str,
+        fields: dict[str, Any],
+        base: dict[str, Any] | None = None,
     ) -> tuple[RecordDTO, dict[str, Any] | None]:
         """The record as it is *now*, and the whole data it would hold with only
         `fields` changed (None when they already hold those values, so there is
         nothing to write). `update` replaces a record's whole data, so a caller
         that knows only some fields must start from the current ones: this is
-        the one place that does, for `patch` and for a plugin's `patch_record`."""
+        the one place that does, for `patch` and for a plugin's `patch_record`.
+        With `base` (what the fields it names held when the edit began), a
+        field changed since to another value is refused: `ConflictMovedError`,
+        its `current` those fields' values now."""
         current = self.get(record_id)
-        return current, _patched(without_file_locations(current.data), fields)
+        existing = without_file_locations(current.data)
+        if base is not None:
+            _refuse_overwrites(existing, fields, base)
+        return current, _patched(existing, fields)
 
     def patch(
         self,
         record_id: str,
         fields: dict[str, Any],
+        base: dict[str, Any] | None = None,
         _job_depth: int = 0,
         _cause: dict[str, Any] | None = None,
     ) -> RecordDTO:
         """Change only `fields`; every other field stays as it is now. Writes
-        nothing (no history, no triggers) when they already hold these values."""
-        current, data = self.patched_data(record_id, fields)
+        nothing (no history, no triggers) when they already hold these values.
+        `base`: see `patched_data`."""
+        current, data = self.patched_data(record_id, fields, base)
         if data is None:
             return current
         return self.update(record_id, data, _job_depth=_job_depth, _cause=_cause)

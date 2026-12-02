@@ -62,7 +62,7 @@ function Row({
   rightTitle: string
   referenceLabels?: Record<string, string | null> | null
   referenceCollections?: Record<string, string> | null
-  onSave: (name: string, value: unknown | undefined) => void
+  onSave: (name: string, value: unknown | undefined, seen: unknown) => void
 }) {
   const resolve = useResolveConflict()
   const reopen = useReopenConflicts()
@@ -133,7 +133,7 @@ function Row({
                 value={value}
                 referenceLabels={referenceLabels}
                 referenceCollections={referenceCollections}
-                onSave={(v) => onSave(field.name, v)}
+                onSave={(v, seen) => onSave(field.name, v, seen)}
               />
             ) : (
               <span className="text-fg-muted">
@@ -205,7 +205,7 @@ function RefusedFix({
   data: Record<string, unknown>
   referenceLabels?: Record<string, string | null> | null
   referenceCollections?: Record<string, string> | null
-  onSave: (name: string, value: unknown | undefined) => void
+  onSave: (name: string, value: unknown | undefined, seen: unknown) => void
 }) {
   const resolve = useResolveConflict()
   const open = c.status === 'open'
@@ -254,7 +254,7 @@ function RefusedFix({
                     value={data[f.name]}
                     referenceLabels={referenceLabels}
                     referenceCollections={referenceCollections}
-                    onSave={(v) => onSave(f.name, v)}
+                    onSave={(v, seen) => onSave(f.name, v, seen)}
                   />
                 </div>
               </div>
@@ -416,7 +416,7 @@ export function MergeView({
   conflicts: SyncConflict[]
   referenceLabels?: Record<string, string | null> | null
   referenceCollections?: Record<string, string> | null
-  onSave: (name: string, value: unknown | undefined) => void
+  onSave: (name: string, value: unknown | undefined, seen: unknown) => void
   onClose: () => void
 }) {
   const merge = useMemo(
