@@ -1,4 +1,4 @@
-""""Files this repo stores": an authority that keeps only some kinds of file.
+""" "Files this repo stores": an authority that keeps only some kinds of file.
 Devices learn the rule when they sync and keep the bytes of other kinds to
 themselves (their records sync in full); the authority refuses an upload of
 one, and says where such a file is rather than calling it missing."""
@@ -101,9 +101,7 @@ def test_files_of_other_kinds_stay_on_the_device_and_their_records_sync(
     assert laptop.sync_svc.send_files(everything=True).sent == 0
 
 
-def test_the_authority_refuses_an_upload_of_a_kind_it_doesnt_store(
-    pair, authority
-):
+def test_the_authority_refuses_an_upload_of_a_kind_it_doesnt_store(pair, authority):
     """A device that hasn't heard the rule yet sends the file; the authority
     refuses it and the device keeps it, without owing it or failing."""
     laptop, _, record = pair
@@ -171,9 +169,12 @@ def test_the_setting_is_saved_said_in_hello_and_enforced(serving, ctx, monkeypat
     reply = client.patch("/api/remote/authority", json={"stores_files": "image/*, raw"})
     assert reply.status_code == 200
     assert reply.json()["stores_files"] == "image/*,.raw"
-    assert client.patch(
-        "/api/remote/authority", json={"stores_files": "nonsense/*"}
-    ).status_code == 422
+    assert (
+        client.patch(
+            "/api/remote/authority", json={"stores_files": "nonsense/*"}
+        ).status_code
+        == 422
+    )
     client.patch("/api/remote/authority", json={"stores_files": ".csv"})
     hello = client.get("/api/sync/v1/hello", headers=headers).json()
     assert hello["stores_files"] == ".csv"
@@ -223,7 +224,5 @@ def test_the_setting_is_saved_said_in_hello_and_enforced(serving, ctx, monkeypat
     assert answer["stored"] is False and answer["code"] == "file_not_stored"
 
     # a file no record cites yet is taken: its kind can't be told
-    other = client.put(
-        f"/api/sync/v1/files/{'0' * 64}", content=b"", headers=headers
-    )
+    other = client.put(f"/api/sync/v1/files/{'0' * 64}", content=b"", headers=headers)
     assert other.status_code != 415
