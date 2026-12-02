@@ -13,9 +13,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { useState } from 'react'
 import { ThemeProvider } from '../../../hooks/useTheme'
-import type { StepInfo } from '../../../api/steps'
 import {
-  APPLY_STEP,
   emptyDraft,
   readDraft,
   writeDraft,
@@ -25,17 +23,6 @@ import {
 import { checkDraft } from '../../../utils/workflowChecks'
 import { WorkflowBuilder, type BuilderView } from './WorkflowBuilder'
 
-const SAVE: StepInfo = {
-  id: APPLY_STEP,
-  name: 'Save to record',
-  description: '',
-  category: 'save',
-  capabilities: [],
-  inputs: [],
-  outputs: [],
-  config_schema: { properties: {} },
-}
-
 const code = (id: string): DraftStep => ({
   id,
   plugin: '',
@@ -44,14 +31,6 @@ const code = (id: string): DraftStep => ({
   condition: '',
   run: { command: 'x', image: '', setup: [], files: [], outputs: [] },
 })
-const save: DraftStep = {
-  id: 'apply',
-  plugin: APPLY_STEP,
-  config: {},
-  inputs: {},
-  condition: '',
-}
-
 beforeAll(() => {
   window.matchMedia ??= ((q: string) => ({
     matches: false,
@@ -90,7 +69,7 @@ function Harness({
         latest = now
         setDraft(now)
       }}
-      plugins={[SAVE]}
+      plugins={[]}
       schemas={[]}
       collections={[]}
       errors={new Map()}
@@ -107,7 +86,7 @@ function renderIt(view: BuilderView = 'pipeline') {
     ...emptyDraft(),
     name: 'W',
     schema: 'r',
-    steps: [code('ctr'), save],
+    steps: [code('ctr'), code('tidy')],
   }
   latest = initial
   return render(
@@ -131,9 +110,6 @@ describe('a step card', () => {
     expect(
       screen.getAllByRole('button', { name: /^Rename step 2:/ }),
     ).toHaveLength(1)
-    expect(
-      screen.getAllByText('Save to record', { selector: 'button' }),
-    ).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Move up' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Remove step' })).toBeNull()
     await userEvent
@@ -141,14 +117,6 @@ describe('a step card', () => {
       .click(screen.getByRole('button', { name: 'More for step 2' }))
     for (const item of [/^Rename/, /^Move up/, /^Move down/, /^Remove step/])
       expect(screen.getByRole('menuitem', { name: item })).toBeInTheDocument()
-  })
-
-  it('Save to record says in one line what the step above made', () => {
-    renderIt({ step: 1 })
-    expect(
-      screen.getAllByText('Saves what step 1 (ctr) made').length,
-    ).toBeGreaterThan(0)
-    expect(screen.queryByText(/Saves changes from/)).toBeNull()
   })
 
   it('is renamed in place, kept through the YAML, the id unchanged', async () => {
@@ -162,10 +130,6 @@ describe('a step card', () => {
     expect(writeDraft('', latest)).toContain('name: Count calls')
     expect(
       screen.getByRole('button', { name: 'Rename step 1: Count calls' }),
-    ).toBeInTheDocument()
-    // The step that takes what it made names it by its new name.
-    expect(
-      screen.getByText('Saves what step 1 (Count calls) made'),
     ).toBeInTheDocument()
   })
 

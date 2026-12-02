@@ -38,6 +38,7 @@ import { RunThisStep, failedLine } from '../editor/RunThisStep'
 import { LiveLog, TestOutcome, TestPane } from './TestPane'
 import { Link, useNavigate } from 'react-router'
 import { StartCard } from './StartCard'
+import { MayChangeSection } from './MayChangeSection'
 import { NetworkField } from '../editor/NetworkField'
 import { flowOf } from '../../../utils/workflowFlow'
 import type { FlowFocus } from './StepFlow'
@@ -461,6 +462,17 @@ export function WorkflowBuilder({
       onChange={set}
     />
   )
+  const mayChange = (
+    <MayChangeSection
+      rules={draft.mayChange}
+      review={draft.review}
+      schemas={schemas}
+      collections={collections}
+      wanted={sample.last?.result.wanted ?? null}
+      readOnly={readOnly}
+      onChange={set}
+    />
+  )
   const moreOptions = (
     <Disclosure summary="More options">
       <div className="space-y-2 p-3">
@@ -545,6 +557,7 @@ export function WorkflowBuilder({
       <>
         {about}
         {startCard}
+        {mayChange}
         {moreOptions}
       </>
     ) : openStep && at !== null ? (
@@ -657,6 +670,7 @@ export function WorkflowBuilder({
           <Arrow />
           {addAt(draft.steps.length)}
         </section>
+        {mayChange}
         {moreOptions}
         {generalErrors}
       </div>

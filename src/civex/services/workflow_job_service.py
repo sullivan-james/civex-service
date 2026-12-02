@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from datetime import datetime
 from pathlib import Path
 from collections.abc import Callable
 from typing import Any
@@ -639,6 +640,44 @@ class WorkflowJobService:
             affected_records=affected_records,
         )
         self._follow(job_id, succeeded=False, place=place)
+
+    def mark_held(
+        self,
+        job_id: uuid.UUID,
+        saving: dict,
+        log: str | None = None,
+        step_executions: list[dict] | None = None,
+    ) -> None:
+        """A run of a workflow with `review: true` that ended: nothing saved,
+        its changes held in `saving["held"]` until someone approves or rejects
+        them (`workflows.review`). Its followers wait for that."""
+        self._repo.mark_completed(
+            job_id, log=log, step_executions=step_executions, affected_records=[]
+        )
+        if self._repo.status_of(job_id) == "completed":  # not cancelled meanwhile
+            self._repo.set_saving(job_id, saving, status="review")
+
+    def set_saving(
+        self,
+        job_id: uuid.UUID,
+        saving: dict | None,
+        status: str | None = None,
+        affected_records: list[dict] | None = None,
+        place: str | None = None,
+    ) -> None:
+        """Keep how a run's saving went; with `status` move it on (a held run
+        saved, rejected or expired). A held run saved on a device (`place`)
+        queues the workflows that follow it."""
+        self._repo.set_saving(job_id, saving, status, affected_records)
+        if status == "completed" and place is not None:
+            self._follow(job_id, succeeded=True, place=place)
+
+    def held_before(self, when: datetime) -> list[uuid.UUID]:
+        return self._repo.held_before(when)
+
+    def savings_of(self, job_ids: list[uuid.UUID]) -> list[tuple[str, dict]]:
+        """(status, saving) of those runs whose saving said something."""
+        return self._repo.savings_of(job_ids)
 
     # -- one workflow after another ----------------------------------------------
 

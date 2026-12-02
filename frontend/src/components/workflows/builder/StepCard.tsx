@@ -27,9 +27,6 @@ import {
   type DraftInput,
   type DraftChild,
   type DraftStep,
-  APPLY_STEP,
-  applyHint,
-  savesChangesFrom,
 } from '../../../utils/workflowModel'
 import type { StepFolder } from '../../../api/workflows'
 import { SettingControl, type SettingContext } from './SettingControl'
@@ -276,7 +273,6 @@ export function StepCard(props: Props) {
       ? folders.find((f) => `./${f.path}` === step.uses)
       : undefined
   const plugin = plugins.find((p) => p.id === step.plugin)
-  const applyNote = applyHint(steps, index, (children ?? []).length > 0)
   const insertRef = useRef<((text: string) => void) | null>(null)
   // What a commands step gets and gives, with each one's kind, for the code
   // it can start from: the kinds come from the sources and the last Run.
@@ -375,48 +371,37 @@ export function StepCard(props: Props) {
   return (
     <>
       <div className="space-y-3" data-step={step.id} ref={firstControl}>
-        {step.plugin === APPLY_STEP ? (
-          <p className="text-sm text-fg-muted">
-            {savesChangesFrom(
-              steps,
-              index,
-              (id) => sourceGroups?.find((g) => g.id === id)?.writes,
-            )}
-          </p>
-        ) : (
-          <ComesFrom
-            step={step}
-            index={index}
-            content={content}
-            scripts={scripts}
-            kind={runCtx?.kind}
-            children={children}
-            schemas={ctx.schemas}
-            onChildren={onChildren}
-            specs={
-              step.run !== undefined
-                ? undefined
-                : (plugin?.inputs ?? []).filter(
-                    (spec) =>
-                      // civex fills it with what is chosen at the run.
-                      spec.name !== 'provided' &&
-                      (!twoModes ||
-                        (filesMode
-                          ? spec.name === 'files'
-                          : spec.name === 'rows' ||
-                            (spec.name === 'earlier' &&
-                              !!step.inputs.earlier))),
-                  )
-            }
-            given={
-              plugin?.inputs?.some((i) => i.name === 'provided') &&
-              (step.config.source ?? 'run') === 'run'
-                ? 'The files chosen each time the workflow is run.'
-                : undefined
-            }
-            onChange={onChange}
-          />
-        )}
+        <ComesFrom
+          step={step}
+          index={index}
+          content={content}
+          scripts={scripts}
+          kind={runCtx?.kind}
+          children={children}
+          schemas={ctx.schemas}
+          onChildren={onChildren}
+          specs={
+            step.run !== undefined
+              ? undefined
+              : (plugin?.inputs ?? []).filter(
+                  (spec) =>
+                    // civex fills it with what is chosen at the run.
+                    spec.name !== 'provided' &&
+                    (!twoModes ||
+                      (filesMode
+                        ? spec.name === 'files'
+                        : spec.name === 'rows' ||
+                          (spec.name === 'earlier' && !!step.inputs.earlier))),
+                )
+          }
+          given={
+            plugin?.inputs?.some((i) => i.name === 'provided') &&
+            (step.config.source ?? 'run') === 'run'
+              ? 'The files chosen each time the workflow is run.'
+              : undefined
+          }
+          onChange={onChange}
+        />
         {step.run !== undefined && (
           <HowOften
             step={step}
@@ -461,18 +446,16 @@ export function StepCard(props: Props) {
           </>
         ) : (
           <>
-            {step.uses === undefined &&
-              !twoModes &&
-              step.plugin !== APPLY_STEP && (
-                <StepSays
-                  step={step}
-                  index={index}
-                  steps={steps}
-                  inputs={inputs}
-                  plugins={plugins}
-                  ctx={settingCtx}
-                />
-              )}
+            {step.uses === undefined && !twoModes && (
+              <StepSays
+                step={step}
+                index={index}
+                steps={steps}
+                inputs={inputs}
+                plugins={plugins}
+                ctx={settingCtx}
+              />
+            )}
             {!twoModes && (
               <Field
                 label="What it does"
@@ -593,7 +576,6 @@ export function StepCard(props: Props) {
           </div>
         </Disclosure>
 
-        {applyNote && <p className="text-xs text-warning">{applyNote}</p>}
         {errors.length > 0 && (
           <ul className="list-disc pl-5 text-xs text-danger">
             {errors.map((e, i) => (

@@ -18,6 +18,8 @@ from civex.server.models import (
     BatchRevertResponse,
     RerunRunRequest,
     RunChangesResponse,
+    RunHeldChangeResponse,
+    RunNotAllowedResponse,
     RunRecordChangeBrief,
     RunRecordRowResponse,
     RunRecordsResponse,
@@ -34,7 +36,11 @@ from civex.workflows.hosted_runs import (
     MAX_STEP_LOG_LINES,
     RerunOptions,
     RerunsRuns,
+    ReviewsRuns,
 )
+from civex.domain.exceptions import CivexError
+from civex.domain.permissions import WRITE_RECORDS
+from civex.workflows import review
 from civex.server.models import run_stories
 from civex.workflows.step_counts import COUNTS_KEY
 from civex.workflows.logs import in_step_order, is_step_mark, step_lines
@@ -175,7 +181,7 @@ def _record_totals(
 
 def _whole_log(out: WorkflowRunResponse) -> None:
     """A host's whole log in the order of the run's steps, every line kept,
-    and the log of a step the host does not run itself (Save to record, a
+    and the log of a step the host does not run itself (saving, a
     built-in) from what the run printed under it."""
     if out.log is None:
         return
@@ -262,7 +268,90 @@ def run_changes(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
     before and after. A failed run wrote nothing (it rolls back)."""
     jobs, _ = _run_jobs(ctx, run_id)
     batches = ctx.history_svc.batches_of_runs([str(j) for j in jobs])
-    return RunChangesResponse(**ctx.history_svc.run_changes([b.id for b in batches]))
+    out = RunChangesResponse(**ctx.history_svc.run_changes([b.id for b in batches]))
+    _add_saving(ctx, out, jobs)
+    return out
+
+
+MAX_NOT_ALLOWED_SHOWN = 200
+MAX_HELD_SHOWN = 50
+_HELD_ACTION = {"set": "changed", "create": "added", "delete": "deleted"}
+
+
+def _add_saving(
+    ctx: AppContext, out: RunChangesResponse, jobs: list[uuid.UUID]
+) -> None:
+    """What `may_change` refused, and what a run waiting for review holds."""
+    for status, saving in ctx.job_svc.savings_of(jobs):
+        out.not_allowed_count += int(saving.get("not_allowed_count") or 0)
+        for n in saving.get("not_allowed") or []:
+            if len(out.not_allowed) < MAX_NOT_ALLOWED_SHOWN:
+                out.not_allowed.append(RunNotAllowedResponse(**n))
+        if status != "review":
+            continue
+        held = saving.get("held") or []
+        out.held_count += len(held)
+        for op in held:
+            if len(out.held) >= MAX_HELD_SHOWN:
+                break
+            out.held.append(_held_change(ctx, op))
+
+
+def _held_change(ctx: AppContext, op: dict) -> RunHeldChangeResponse:
+    rid = op.get("record")
+    current = None
+    if rid and not str(rid).startswith("@"):
+        try:
+            current = ctx.record_svc.get(str(rid))
+        except CivexError:
+            current = None
+    before = (current.data or {}) if current is not None else {}
+    after = op.get("fields") or {}
+    fields = [
+        {
+            "name": k,
+            "before": clip_value(before.get(k))[0],
+            "after": clip_value(v)[0],
+        }
+        for k, v in after.items()
+    ]
+    return RunHeldChangeResponse(
+        action=_HELD_ACTION.get(str(op.get("op")), "changed"),
+        record_id=str(current.id) if current is not None else None,
+        name=current.natural_name if current is not None else None,
+        kind=current.schema_name if current is not None else op.get("kind"),
+        collection=op.get("collection"),
+        fields=fields[:8],
+        more_fields=max(0, len(fields) - 8),
+    )
+
+
+@router.post("/{run_id}/approve", response_model=WorkflowRunResponse)
+def approve_run(run_id: str, ctx: AppContext = Depends(get_ctx)):
+    """Save what a run waiting for review holds: each change checked again
+    against the workflow's `may_change` and the caller's rights (one that no
+    longer passes is left out and listed as not allowed)."""
+    hosted = _hosted(ctx)
+    if hosted is not None:
+        if not isinstance(hosted, ReviewsRuns):
+            raise HTTPException(501, detail="Runs here cannot be reviewed.")
+        return WorkflowRunResponse.from_host(hosted.approve(run_id))
+    ctx.project.permissions.require_somewhere(WRITE_RECORDS)
+    job = review.approve(ctx, _local_job(ctx, run_id).id, ctx.job_svc.find_workflow)
+    return WorkflowRunResponse.from_dto(job)
+
+
+@router.post("/{run_id}/reject", response_model=WorkflowRunResponse)
+def reject_run(run_id: str, ctx: AppContext = Depends(get_ctx)):
+    """Drop what a run waiting for review holds; nothing is saved."""
+    hosted = _hosted(ctx)
+    if hosted is not None:
+        if not isinstance(hosted, ReviewsRuns):
+            raise HTTPException(501, detail="Runs here cannot be reviewed.")
+        return WorkflowRunResponse.from_host(hosted.reject(run_id))
+    ctx.project.permissions.require_somewhere(WRITE_RECORDS)
+    job = review.reject(ctx, _local_job(ctx, run_id).id)
+    return WorkflowRunResponse.from_dto(job)
 
 
 @router.get("/{run_id}/records", response_model=RunRecordsResponse)

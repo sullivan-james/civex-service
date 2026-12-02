@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from civex.domain.exceptions import ValidationError as CivexValidationError
 from civex.domain.filters import parse_filter_tree
 from civex.workflows import upgrades
+from civex.workflows.may_change import ChangeRule
 from civex.workflows.schedule import parse_cron
 
 
@@ -703,7 +704,31 @@ class WorkflowDef(BaseModel):
         None  # schema the anchor record must have; enforced on manual runs
     )
     inputs: dict[str, WorkflowInput] | None = None
+    # What its runs may change (`workflows.may_change`): nothing when empty.
+    may_change: list[ChangeRule] = []
+    # Hold what a run would save until someone approves it (`may_change.REVIEW_DAYS`).
+    review: bool = False
     steps: list[StepDef]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_apply_steps(cls, v: Any) -> Any:
+        """A run saves when it ends: an Apply step (`civex.apply@1`) written by
+        an older editor is dropped."""
+        if isinstance(v, dict) and isinstance(v.get("steps"), list):
+            steps = [
+                s
+                for s in v["steps"]
+                if not (
+                    isinstance(s, dict)
+                    and str(s.get("plugin") or s.get("uses") or "").startswith(
+                        "civex.apply"
+                    )
+                )
+            ]
+            if len(steps) != len(v["steps"]):
+                v = {**v, "steps": steps}
+        return v
 
     @field_validator("env", mode="before")
     @classmethod

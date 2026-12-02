@@ -13,11 +13,8 @@ import { useWorkflow } from '../../hooks/useWorkflows'
 import { useSteps } from '../../hooks/useSteps'
 import { useSchemas } from '../../hooks/useSchemas'
 import { useCollections } from '../../hooks/useCollections'
-import {
-  APPLY_STEP,
-  readDraft,
-  type DraftStep,
-} from '../../utils/workflowModel'
+import { readDraft, type DraftStep } from '../../utils/workflowModel'
+import { APPLY_PLUGIN as APPLY_STEP } from '../../pages/runSummary'
 import { stepName } from '../../utils/workflowFlow'
 import { settingsOf } from '../../utils/pluginSettings'
 import { displayLabel } from '../../utils/naming'

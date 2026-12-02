@@ -71,6 +71,7 @@ from civex.server.models import (
     WorkflowTrialManyRequest,
     WorkflowTrialManyResponse,
     WorkflowTrialRequest,
+    RunNotAllowedResponse,
     WorkflowTrialResponse,
     WorkflowStepResponse,
     WorkflowTypesResponse,
@@ -1089,6 +1090,10 @@ def _host_row(r: HostTrialRecord) -> TrialOnRecord:
             would_start=r.would_start,
             error=r.error,
             log=r.log[-MAX_LOG_CHARS:] if r.log else r.log,
+            not_allowed=[
+                RunNotAllowedResponse.model_validate(n) for n in r.not_allowed[:200]
+            ],
+            wanted=r.wanted,
         ),
     )
 

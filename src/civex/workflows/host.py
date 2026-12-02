@@ -17,6 +17,14 @@ One module, so a host never reaches into civex's internals:
   `enqueue_scheduled`).
 - `Project.hosted_runs` (`HostedRuns`): where a host makes the runs itself
   (starts them, lists them, shows one); offered with `features.HOSTED_RUNS`.
+- `ReviewsRuns` (`Project.hosted_runs` too): runs of a workflow with `review:
+  true` end `review`, holding their changes in civex's own runs of them;
+  `approve_held(project, job_ids, workflows)` saves them (checked again
+  against `may_change` and `project.permissions`), `reject_held(project,
+  job_ids)` drops them, `expire_held(project)` lets those older than
+  `REVIEW_DAYS` lapse. What a run's `may_change` refused is on each civex run
+  (`WorkflowJobDTO.saving`: `not_allowed`, `not_allowed_count`, and while held
+  `held_count`, `held_until`).
 - `TriesWorkflows` (`Project.hosted_runs` too): where the editor's Try runs on
   the host's runner. `try_for_host(project, content, record_ids, ...)` is what
   the host's worker calls: civex's own trial (rolled back, nothing kept) with
@@ -107,6 +115,7 @@ from civex.workflows.hosted_runs import (
     KeepsStepFlow,
     RerunOptions,
     RerunsRuns,
+    ReviewsRuns,
     RunRequest,
     TriesWorkflows,
     TrialRequest,
@@ -116,6 +125,12 @@ from civex.workflows.step_flow import step_flow
 from civex.workflows.artifacts import (
     keep as keep_artifacts,
     list_artifacts,
+)
+from civex.workflows.may_change import REVIEW_DAYS
+from civex.workflows.review import (
+    approve_for_host as approve_held,
+    expire_for_host as expire_held,
+    reject_for_host as reject_held,
 )
 from civex.workflows.run import run_job, run_pending
 from civex.workflows.schedule import parse_cron
@@ -146,6 +161,11 @@ __all__ = [
     "MAX_RUN_MANY_RECORDS",
     "MAX_RUN_RECORDS",
     "RERUN_FRESH",
+    "REVIEW_DAYS",
+    "ReviewsRuns",
+    "approve_held",
+    "expire_held",
+    "reject_held",
     "RERUN_ONLY_FAILED",
     "STAGE_PREPARING",
     "STAGE_QUEUED",
@@ -610,6 +630,8 @@ def try_for_host(
                     error=got["error"],
                     log=got["log"],
                     made_up=made_up is not None,
+                    not_allowed=got["not_allowed"],
+                    wanted=got["wanted"],
                 )
             )
     finally:

@@ -6,6 +6,10 @@ triggers:
     fields: [isbn]
 needs:
   network: [openlibrary.org]
+may_change:
+  - kind: book
+    fields: [publisher, year]
+    can: [update]
 steps:
   - id: look-up
     image: python:3.12-slim
@@ -23,5 +27,3 @@ steps:
           subprocess.run(["civex", "records", "set", book["id"],
                           f"publisher={(found.get('publishers') or [''])[0]}",
                           f"year={found.get('publish_date', '')[-4:]}"], check=True)
-  - id: apply
-    plugin: civex.apply@1

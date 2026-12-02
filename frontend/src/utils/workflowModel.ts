@@ -119,6 +119,53 @@ export interface WorkflowDraft {
   children: DraftChild[]
   inputs: DraftInput[]
   steps: DraftStep[]
+  /** `may_change`: what its runs may save; empty = nothing. */
+  mayChange: MayChangeRule[]
+  /** `review: true`: a run's changes wait for someone to approve them. */
+  review: boolean
+}
+
+/** What a workflow may change on one collection or kind (`may_change`). */
+export type ChangeOp =
+  'add' | 'update' | 'delete' | 'add_files' | 'remove_files'
+export const CHANGE_OPS: ChangeOp[] = [
+  'add',
+  'update',
+  'delete',
+  'add_files',
+  'remove_files',
+]
+export interface MayChangeRule {
+  collection?: string
+  kind?: string
+  /** The fields an update or file change may touch; undefined = all. */
+  fields?: string[]
+  can: ChangeOp[]
+}
+
+function readMayChange(raw: unknown): MayChangeRule[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((r) => {
+    const e = plain(r)
+    const can = (Array.isArray(e.can) ? e.can : []).filter((o): o is ChangeOp =>
+      CHANGE_OPS.includes(o as ChangeOp),
+    )
+    const rule: MayChangeRule = { can }
+    if (typeof e.collection === 'string') rule.collection = e.collection
+    if (typeof e.kind === 'string') rule.kind = e.kind
+    if (Array.isArray(e.fields)) rule.fields = e.fields.map(String)
+    return rule.collection || rule.kind ? [rule] : []
+  })
+}
+
+/** A rule as written: only the keys it sets. */
+function ruleNode(r: MayChangeRule): Record<string, unknown> {
+  return {
+    ...(r.collection ? { collection: r.collection } : {}),
+    ...(r.kind ? { kind: r.kind } : {}),
+    ...(r.fields ? { fields: r.fields } : {}),
+    can: r.can,
+  }
 }
 
 export const INPUT_SOURCE = '__input__'
@@ -143,6 +190,8 @@ export function emptyDraft(): WorkflowDraft {
     children: [],
     inputs: [],
     steps: [],
+    mayChange: [],
+    review: false,
   }
 }
 
@@ -260,8 +309,6 @@ export function readDraft(content: string): ReadResult {
       ...(typeof step.for_each === 'string' ? { forEach: step.for_each } : {}),
     }
   })
-  const given =
-    Array.isArray(wf.children) || Object.keys(plain(wf.children)).length > 0
   const inputs = Object.entries(plain(wf.inputs)).map(([key, v]) => {
     const decl = plain(v)
     return {
@@ -313,116 +360,16 @@ export function readDraft(content: string): ReadResult {
       image: text(wf.image),
       children: readChildren(wf.children),
       inputs,
-      steps: withImplicitApply(steps, given),
+      mayChange: readMayChange(wf.may_change),
+      review: wf.review === true,
+      // An old Save to record step: a run now saves when it ends.
+      steps: steps.filter((st) => !st.plugin?.startsWith('civex.apply')),
     },
   }
 }
 
-/** The built-in step that writes what the code steps above it would change. */
-export const APPLY_STEP = 'civex.apply@1'
-
 /** A step whose code runs (commands, a file, a step folder). */
 export const isCode = (s: DraftStep) => !!s.run || s.uses !== undefined
-
-/** What a step did to records on the last test, as far as a count goes. */
-export interface MadeCounts {
-  fields: string[]
-  files: number
-  created: number
-}
-
-const counted = (n: number, word: string) =>
-  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
-
-/** What a Save to record step at `index` takes, in one line: "Saves what
- * step 1 (ctr) made: 54 fields, 1 file" (the code steps since the one before
- * it, each by number and name; the counts once a test has said them). */
-export function savesChangesFrom(
-  steps: DraftStep[],
-  index: number,
-  made?: (id: string) => MadeCounts | null | undefined,
-): string {
-  const from: number[] = []
-  for (let i = index - 1; i >= 0; i--) {
-    if (steps[i].plugin === APPLY_STEP) break
-    if (isCode(steps[i])) from.unshift(i)
-  }
-  if (!from.length) return 'No code step above to save from.'
-  const each = from.map(
-    (i) => `${i + 1} (${steps[i].name?.trim() || steps[i].id})`,
-  )
-  const who =
-    each.length > 1
-      ? `${each.slice(0, -1).join(', ')} and ${each[each.length - 1]}`
-      : each[0]
-  const line = `Saves what step${from.length > 1 ? 's' : ''} ${who} made`
-  const known = from.map((i) => made?.(steps[i].id)).filter((m) => !!m)
-  if (!known.length) return line
-  const fields = new Set(known.flatMap((m) => m.fields)).size
-  const files = known.reduce((n, m) => n + m.files, 0)
-  const created = known.reduce((n, m) => n + m.created, 0)
-  const parts = [
-    created ? counted(created, 'new record') : '',
-    fields ? counted(fields, 'field') : '',
-    files ? counted(files, 'file') : '',
-  ].filter(Boolean)
-  return parts.length ? `${line}: ${parts.join(', ')}` : line
-}
-
-/** A code step handed records read from the project (`children:`). */
-const readsProject = (s: DraftStep, children: boolean) =>
-  !!s.run && (!!s.run.ownChildren || children)
-
-/** A step that should come after an Apply: a built-in, or code handed
- * records from the project. */
-const needsApplied = (s: DraftStep, children: boolean) =>
-  s.plugin !== APPLY_STEP && (!isCode(s) || readsProject(s, children))
-
-/** `steps` of a workflow written before Apply steps, with Apply where civex
- * runs one (and the builder writes it on the next save): before a built-in
- * after code, before code handed child records after code, and at the end
- * when code is last. A workflow with an Apply is left as it is. */
-export function withImplicitApply(
-  steps: DraftStep[],
-  children = false,
-): DraftStep[] {
-  if (steps.some((s) => s.plugin === APPLY_STEP)) return steps
-  const taken = new Set(steps.map((s) => s.id))
-  const apply = (): DraftStep => {
-    const id = newStepId('apply', taken)
-    taken.add(id)
-    return { id, plugin: APPLY_STEP, config: {}, inputs: {}, condition: '' }
-  }
-  const out: DraftStep[] = []
-  let dirty = false
-  for (const s of steps) {
-    if (dirty && needsApplied(s, children)) {
-      out.push(apply())
-      dirty = false
-    }
-    out.push(s)
-    dirty = dirty || isCode(s)
-  }
-  if (dirty) out.push(apply())
-  return out.length === steps.length ? steps : out
-}
-
-/** What a step should say about the Apply before it: a step that needs
- * what code above it changed, with no Apply between them. */
-export function applyHint(
-  steps: DraftStep[],
-  index: number,
-  children = false,
-): string | null {
-  const step = steps[index]
-  if (!step || !needsApplied(step, children)) return null
-  for (let i = index - 1; i >= 0; i--) {
-    if (steps[i].plugin === APPLY_STEP) return null
-    if (isCode(steps[i]))
-      return "Doesn't see the changes above until Save to record."
-  }
-  return null
-}
 
 type Doc = Document.Parsed | Document
 
@@ -659,6 +606,13 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
 
   addTop('image')
   put(doc, root, 'image', draft.image || undefined)
+  const rules = draft.mayChange.filter(
+    (r) => (r.collection || r.kind) && r.can.length,
+  )
+  addTop('may_change')
+  put(doc, root, 'may_change', rules.length ? rules.map(ruleNode) : undefined)
+  if (draft.review) addTop('review')
+  put(doc, root, 'review', draft.review || undefined)
   writeChildren(doc, root, draft.children, addTop)
 
   if (draft.inputs.length > 0) {

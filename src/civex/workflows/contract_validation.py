@@ -38,6 +38,7 @@ from jsonschema import Draft202012Validator
 
 from civex.workflows.definition import REFUSED_PLUGIN_MESSAGE
 from civex.workflows.conditions import ConditionError, condition_refs
+from civex.workflows.pending import APPLY_STEP
 
 if TYPE_CHECKING:
     from civex.workflows.builtins.base import BuiltinStep
@@ -130,6 +131,8 @@ def validate_workflow_contracts(
             )
             errors.extend(_check_for_each(step, steps_by_id))
             continue
+        if step.plugin == APPLY_STEP:
+            continue  # not a step: where the run saves what was proposed so far
         registration = plugins.get(step.plugin)
         if registration is None:
             errors.append(

@@ -34,6 +34,7 @@ def test_table_data_crosses_a_builtin_to_builtin_chain_as_records_not_a_datafram
     wf = WorkflowDef.model_validate(
         yaml.safe_load("""
 name: csv-to-records
+may_change: [{collection: study, kind: item, can: [add]}]
 steps:
   - id: csv
     plugin: civex.files@1

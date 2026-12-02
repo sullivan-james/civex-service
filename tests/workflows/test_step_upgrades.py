@@ -13,11 +13,13 @@ from pathlib import Path
 
 import pytest
 import yaml
+from workflows.may import anything_in
 
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows.builtins import BUILTINS
 from civex.workflows import executor
 from civex.workflows.contract_validation import validate_workflow_contracts
+from civex.workflows.may_change import parse_rules
 from civex.workflows.definition import (
     WorkflowDef,
     load_workflow,
@@ -33,6 +35,11 @@ from civex.workflows.upgrades import (
 )
 
 GOLDEN = Path(__file__).parent / "golden"
+
+
+def _anything(wf: WorkflowDef) -> WorkflowDef:
+    """`wf`, allowed to change anything in the collection these tests use."""
+    return wf.model_copy(update={"may_change": parse_rules(anything_in("study"))})
 
 
 def _upgraded(text: str) -> dict:
@@ -590,12 +597,12 @@ def test_the_selection_table_workflow_runs_and_a_second_run_changes_nothing(
                 "Begin Time (s)": "begin_time_s",
             }
 
-    first = executor.run(wf, wf_ctx, BUILTINS)
+    first = executor.run(_anything(wf), wf_ctx, BUILTINS)
     ctx.commit()
     assert first[-1]["outputs"]["created"] == 3
     assert _children(ctx, record)[2]["begin_time_s"] == 1.5
 
-    again = executor.run(wf, wf_ctx, BUILTINS)
+    again = executor.run(_anything(wf), wf_ctx, BUILTINS)
     assert again[-1]["outputs"]["created"] == 0
     assert again[-1]["outputs"]["unchanged"] == 3
     assert len(_children(ctx, record)) == 3
@@ -618,8 +625,8 @@ def test_without_a_unique_key_an_upgraded_table_workflow_inserts_every_time_as_b
         if step.plugin == "civex.save_records@1":
             assert "match_on" not in step.config
             step.config["field_mapping"] = {"Selection": "selection_number"}
-    executor.run(wf, wf_ctx, BUILTINS)
-    again = executor.run(wf, wf_ctx, BUILTINS)
+    executor.run(_anything(wf), wf_ctx, BUILTINS)
+    again = executor.run(_anything(wf), wf_ctx, BUILTINS)
     ctx.commit()
     assert again[-1]["outputs"]["created"] == 3
     found = ctx.record_svc.find(
@@ -646,13 +653,13 @@ def test_the_wav_workflow_runs_from_chosen_files_and_a_second_run_changes_nothin
     ]
     seed = {"__input__": {asked: refs}}
 
-    first = executor.run(wf, wf_ctx, BUILTINS, initial_outputs=seed)
+    first = executor.run(_anything(wf), wf_ctx, BUILTINS, initial_outputs=seed)
     ctx.commit()
     out = first[-1]["outputs"]
     assert (out["created"], out["updated"], out["unmatched"]) == (2, 0, ["other.wav"])
     assert _children(ctx, record)[1]["seq_wav_file"]["filename"] == "sel_01_a.wav"
 
-    again = executor.run(wf, wf_ctx, BUILTINS, initial_outputs=seed)
+    again = executor.run(_anything(wf), wf_ctx, BUILTINS, initial_outputs=seed)
     out = again[-1]["outputs"]
     assert (out["created"], out["updated"], out["unchanged"]) == (0, 0, 2)
 
@@ -663,7 +670,7 @@ def test_a_files_step_with_nothing_chosen_says_so(ctx, selections) -> None:
         load_golden_v0("upsert-sequences-from-wav-files.yaml")
     )
     with pytest.raises(Exception, match="No files were chosen"):
-        executor.run(wf, wf_ctx, BUILTINS)
+        executor.run(_anything(wf), wf_ctx, BUILTINS)
 
 
 def test_a_setting_can_take_its_value_from_a_field_of_the_record(
@@ -687,7 +694,7 @@ steps:
         )
     )
     assert _contract_errors(wf.model_dump(by_alias=True)) == []
-    executor.run(wf, wf_ctx, BUILTINS)
+    executor.run(_anything(wf), wf_ctx, BUILTINS)
     ctx.commit()
     data = ctx.record_svc.get(str(record.id)).data
     assert data["out"] == 2.5 and data["other"] == "keep"
@@ -695,7 +702,7 @@ steps:
     empty = make_record("study", "doc", {})
     with pytest.raises(Exception, match="The field 'seed' is empty"):
         executor.run(
-            wf,
+            _anything(wf),
             WorkflowContext(record=empty, dataset=dataset, _app_ctx=ctx),
             BUILTINS,
         )
@@ -749,7 +756,7 @@ steps:
 """
         )
     )
-    first = executor.run(wf, wf_ctx, BUILTINS)
+    first = executor.run(_anything(wf), wf_ctx, BUILTINS)
     names = sorted(f["filename"] for f in first[0]["outputs"]["files"])
     assert names == ["sel_01.wav", "sel_02.wav", "sel_03.wav"]
 
@@ -815,7 +822,7 @@ def test_copying_an_empty_field_still_clears_the_target(
         "  - id: s\n    plugin: civex.save_field\n    config: {field: b}\n"
         "    inputs: {value: g.value}\n"
     )
-    executor.run(wf, wf_ctx, BUILTINS)
+    executor.run(_anything(wf), wf_ctx, BUILTINS)
     ctx.commit()
     assert ctx.record_svc.get(str(record.id)).data.get("b") is None
 
@@ -832,7 +839,7 @@ def test_a_from_field_error_names_its_step(
         "    config: {fields: {b: {from_field: a}}}\n"
     )
     with pytest.raises(Exception) as e:
-        executor.run(wf, wf_ctx, BUILTINS)
+        executor.run(_anything(wf), wf_ctx, BUILTINS)
     assert e.value.envelope.step == "s"  # type: ignore[attr-defined]
 
 
@@ -879,7 +886,9 @@ steps:
 """
 
 
-def test_a_table_step_saved_with_field_reads_that_file_as_its_input(tmp_path: Path) -> None:
+def test_a_table_step_saved_with_field_reads_that_file_as_its_input(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "w.yaml"
     path.write_text(_OLD_TABLE)
     wf = load_workflow(path)
@@ -891,7 +900,9 @@ def test_a_table_step_saved_with_field_reads_that_file_as_its_input(tmp_path: Pa
 
 
 def test_a_table_field_never_overrides_an_input_already_there() -> None:
-    raw = _upgraded(_OLD_TABLE.replace("config:", "inputs: {files: f.files}\n    config:"))
+    raw = _upgraded(
+        _OLD_TABLE.replace("config:", "inputs: {files: f.files}\n    config:")
+    )
     step = raw["steps"][0]
     assert step["inputs"] == {"files": "f.files"} and "field" not in step["config"]
 

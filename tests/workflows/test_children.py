@@ -19,6 +19,8 @@ from civex.workflows.definition import WorkflowDef, effective_run, parse_workflo
 from civex.workflows.jobs import segments
 from civex.workflows.step_runner import LocalStepRunner
 
+from workflows.may import anything_in
+
 # -- the definition
 
 
@@ -104,7 +106,12 @@ def world(ctx, make_schema, make_collection):
     def go(definition: dict[str, Any], **kw: Any):
         (ctx.config.civex_dir / "steps" / "w").mkdir(parents=True, exist_ok=True)
         wf = WorkflowDef.model_validate(
-            {"name": "w", "record_schema": "recording", **definition}
+            {
+                "name": "w",
+                "record_schema": "recording",
+                "may_change": anything_in("study"),
+                **definition,
+            }
         )
         wf_ctx = WorkflowContext(
             record=kw.get("record", rec),

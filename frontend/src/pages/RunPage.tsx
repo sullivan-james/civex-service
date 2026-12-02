@@ -10,6 +10,7 @@ import RunImpact, { Undo } from '../components/jobs/RunImpact'
 import RunArtifacts from '../components/jobs/RunArtifacts'
 import RunWarnings from '../components/jobs/RunWarnings'
 import RunStats from '../components/jobs/RunStats'
+import { NotAllowed, ReviewBar } from '../components/jobs/RunSaving'
 import { RecordLink } from '../components/records/RecordLink'
 import { useCancelJob, useRerunJob, useWorkflows } from '../hooks/useWorkflows'
 import { useRecord } from '../hooks/useRecords'
@@ -282,6 +283,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
             </p>
           )}
           {f != null && live && <ProgressBar fraction={f} label="Progress" />}
+          <ReviewBar run={run} />
           {!live && <Tiles tally={tally} />}
           {!live && (
             <RunStats stats={runStats(run)} runnerClass={run.runner_class} />
@@ -387,6 +389,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
           !live &&
           details && <RunImpact runId={run.id} canUndo={!!run.can_undo} />
         )}
+        <NotAllowed run={run} />
 
         <RunArtifacts
           runId={run.id}

@@ -23,6 +23,8 @@ from civex.workflows.step_folders import (
 from civex.workflows.step_runner import LocalStepRunner
 from civex.workflows.workflow_context import WorkflowContext
 
+from workflows.may import anything_in
+
 IMAGE = "python:3.12-slim@sha256:" + "b" * 64
 
 STEP = """\
@@ -252,7 +254,9 @@ def run_wf(ctx, make_schema, make_collection):
         for rel, text in files.items():
             (base / rel).parent.mkdir(parents=True, exist_ok=True)
             (base / rel).write_text(text)
-        wf = WorkflowDef.model_validate({"name": "w", "steps": steps})
+        wf = WorkflowDef.model_validate(
+            {"name": "w", "steps": steps, "may_change": anything_in("study")}
+        )
         wf_ctx = WorkflowContext(
             record=rec,
             dataset=ds,
@@ -275,7 +279,7 @@ def test_a_uses_step_runs_in_its_folder_with_params_and_shares_the_job(run_wf) -
         ],
         {"c/step.yaml": STEP},
     )
-    assert [o["status"] for o in out] == ["success"] * 4  # with the Apply
+    assert [o["status"] for o in out] == ["success"] * 3
     log = out[1]["outputs"]["log"]
     assert log[0] == 'params={"threshold": 0.7, "mode": "fast"}'
     assert log[1] == "cwd=c"

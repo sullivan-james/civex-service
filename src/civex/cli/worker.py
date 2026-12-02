@@ -11,6 +11,8 @@ from civex.cli.utils import drain_jobs, get_ctx, run_job
 from civex.console import console
 from civex.domain.dtos import ErrorEnvelope
 from civex.domain.exceptions import JobCancelled, NotFoundError, ValidationError
+from civex.workflows.review import expire_held
+from civex.workflows.run import finish_job
 
 app = typer.Typer(help="Manage automated workflow processing")
 
@@ -60,6 +62,7 @@ def worker_run(
         # gets a clean retry; here the retry has to be built into the loop
         # itself.
         try:
+            expire_held(ctx)
             job = ctx.job_svc.claim_pending()
         except Exception as e:
             console.print(f"[error]✗ failed to claim the next job: {e}[/error]")
@@ -73,9 +76,10 @@ def worker_run(
         )
         failure: Exception | None = None
         step_executions: list[dict] = []
-        affected_records: list[dict] = []
+        wf_ctx = None
+        held = False
         try:
-            step_executions, _, affected_records = run_job(job, ctx)
+            step_executions, _, wf_ctx, held = run_job(job, ctx)
         except Exception as e:
             failure = e
 
@@ -92,12 +96,18 @@ def worker_run(
                 ctx.commit()
                 console.print(f"    [warning]■ stopped: {failure}[/warning]")
             elif failure is None:
-                ctx.job_svc.mark_completed(
+                finish_job(
+                    ctx,
                     job.id,
+                    wf_ctx,
+                    held,
+                    log=None,
                     step_executions=step_executions,
-                    affected_records=affected_records,
                 )
                 ctx.commit()
+                if held:
+                    console.print("    [warning]⏸ waiting for review[/warning]")
+                    continue
                 warned = sum(
                     len((x.get("outputs") or {}).get("warnings") or [])
                     for x in step_executions or []

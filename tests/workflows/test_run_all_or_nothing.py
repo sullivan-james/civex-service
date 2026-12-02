@@ -8,6 +8,7 @@ import pytest
 
 WORKFLOW = """
 name: half
+may_change: [{collection: study, can: [update]}]
 steps:
   - id: read
     plugin: civex.value_from_filename@1
@@ -24,6 +25,7 @@ steps:
 
 WORKS = """
 name: whole
+may_change: [{collection: study, can: [update]}]
 steps:
   - id: read
     plugin: civex.value_from_filename@1

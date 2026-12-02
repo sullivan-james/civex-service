@@ -102,6 +102,12 @@ class HostRun:
     # For a run made in chunks: how many are done, and how many there are.
     chunks_done: int | None = None
     chunks_total: int | None = None
+    # Changes the workflow's `may_change` did not let it save.
+    not_allowed_count: int = 0
+    # A run held for review (status `review`): how many changes it holds, and
+    # until when (`may_change.REVIEW_DAYS`); None otherwise.
+    held_count: int | None = None
+    held_until: datetime | None = None
     # Who started it, as the host names them; None for a run that started by
     # itself, or when the host does not say.
     started_by: str | None = None
@@ -296,6 +302,9 @@ class HostRunDetail:
     # still has them. None: civex's own runs say (kept with them).
     flow_hours: float | None = None
     flow_kept: bool = False
+    # Whether the caller may approve or reject what a run waiting for review
+    # holds (`ReviewsRuns`).
+    can_review: bool = False
 
 
 @runtime_checkable
@@ -454,6 +463,10 @@ class HostTrialRecord:
     unapplied: bool = False
     # The record was made up for the trial (`TrialRequest.made_up`).
     made_up: bool = False
+    # `TrialResult.not_allowed` / `.wanted`: what `may_change` would refuse,
+    # and what the trial wanted to change.
+    not_allowed: list[dict[str, Any]] = field(default_factory=list)
+    wanted: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -470,6 +483,25 @@ class HostTrial:
     # has: `queued` (no runner has taken it), `preparing` (its environment is
     # being made), the last lines of its log. civex holds it to fixed limits.
     live: dict[str, Any] | None = None
+
+
+@runtime_checkable
+class ReviewsRuns(Protocol):
+    """What a host adds to `HostedRuns` for workflows with `review: true`: a
+    run of one ends `review`, its changes held in civex's own runs of it
+    (`jobs_of`), which `/runs/{id}/changes` shows. The host saves them with
+    `civex.workflows.host.approve_held` (each change checked again against the
+    workflow and the permissions of the project it passes) or drops them with
+    `reject_held`, and lets them lapse with `expire_held`."""
+
+    def approve(self, run_id: str) -> HostRun:
+        """Save what the run holds. Raise `NotAllowedError`/`ValidationError`
+        to refuse."""
+        ...
+
+    def reject(self, run_id: str) -> HostRun:
+        """Drop what the run holds. Raise as `approve` does."""
+        ...
 
 
 @runtime_checkable

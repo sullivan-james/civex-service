@@ -249,7 +249,7 @@ with the same image, with no `group_by`, that don't read each other through
 A built-in step, or a different image, ends the job; the
 next commands start from the workflow's files in a new sandbox. A job's steps are
 given the records as they were when it began (`$CIVEX_RECORDS`, below), and what
-they ask to change is held until the workflow's Save to record step (below). A host's `StepRunner`
+they ask to change is held until the run saves (below). A host's `StepRunner`
 opts in with `run_job(job, request, work, timeout)`; one without it runs the
 steps one by one.
 
@@ -290,38 +290,53 @@ and checks them (a record the step wasn't given, a file that isn't there, an
 `@ref` nothing made fails that step with the reason), and keeps them. Nothing is
 written yet.
 
-### Save to record
+### Saving, and what a workflow may change
 
-A code step never writes to the project. What it asks for is written by the
-workflow's **Save to record** step (`plugin: civex.apply@1`), through the run's
-own account: validation, history and triggers all apply, and a change it
-refuses (a field that isn't there, text for a number) fails the run there. The
-changed count of a run counts what was applied.
+A code step never writes to the project. What it asks for is saved when the
+run ends (per record, or per chunk for a `batch` workflow), through the run's
+own account: validation, history and triggers all apply, and a change civex
+refuses (a field that isn't there, text for a number) fails that record. Saving
+is the run's last phase, not a step. Before a built-in step that follows code,
+or a code step given child records, civex saves what came before so they see
+it. A workflow that still lists `civex.apply@1` keeps working; the step is
+ignored.
+
+A run saves only what the workflow declares under `may_change`. A new
+workflow declares nothing, so it may change nothing:
 
 ```yaml
-steps:
-  - id: measure
-    file: measure.py
-  - id: apply
-    plugin: civex.apply@1
-  - id: tag
-    plugin: civex.set_fields@1
+may_change:
+  - kind: book                  # or collection:, or both
+    fields: [status, cover]     # left out: every field
+    can: [update, add_files]    # add, update, delete, add_files, remove_files
+  - collection: loans
+    can: [add]
+review: true                    # optional: hold the changes for approval
 ```
 
-- Save to record is per record: a record whose run fails before it saves nothing
-  of what its code steps asked for. A `batch` step's changes are grouped by the
-  record they name; a failure not tied to one record holds back the whole batch.
+`fields` limits updates and file changes; a record it may `add` is added
+whole. Each change is checked as it saves, on this computer and on a host
+alike. One that isn't allowed is not saved and is listed on the run under
+"What changed" as *Not allowed*, with the reason ("changes Total, which this
+workflow may not change"); everything else, including the allowed changes of
+the same record, still saves. A host's own limits on what a run may do stay
+in force on top. In the editor, *This workflow may change…* sets the list,
+and *Use what the test changed* fills it from the last test.
+
+With `review: true` a run ends *Waiting for review*: nothing is saved, and the
+run page lists what it holds. Someone who may edit records approves (each
+change is checked again against `may_change` and their permissions as they
+are now) or rejects. Held changes expire after 14 days.
+
+- Saving is per record: a record whose run fails saves nothing of what its
+  code steps asked for. A `batch` step's changes are grouped by the record
+  they name; a failure not tied to one record holds back the whole batch.
 - A code step after another sees what the earlier one asked for (`civex records
-  get`, `civex file get`, its `$CIVEX_RECORDS`) before Save to record. `civex records
-  find`, child records (`children:`) and built-in steps read the project, so
-  they see a change only once a Save to record step has written it.
-- Testing a workflow shows what each step would change; a test up to one code
-  step says the changes are "not written until Save to record".
-- A workflow with no Save to record step gets one where its code steps' changes used to
-  be written: before a built-in that follows code, before a code step that is
-  given child records after code, and at the end when code is last. They are
-  named `apply`, `apply_2`, … and written into the file the next time it is
-  saved.
+  get`, `civex file get`, its `$CIVEX_RECORDS`). `civex records find`, child
+  records (`children:`) and built-in steps read the project, so they see a
+  change only once it is saved.
+- Testing a workflow shows what each step would change, and what `may_change`
+  would leave out.
 
 ### Warnings and failures
 
@@ -408,7 +423,7 @@ fails with a message saying so, never a partial set.
 `civex records list --children` (or `--schema selection`) lists them; plain
 `list` stays the run's own records. `records get`, `records set`, `records
 create --parent` and `file get|put` take a child's id, and what a step changes
-on a child is applied at the Save to record step exactly like a record's change
+on a child is saved exactly like a record's change
 (validation, history, triggers, as the workflow's account). A step may name only the records
 and children it was given. Saving refuses a `children` schema that isn't directly
 beneath `record_schema`, or a `children` without a `record_schema`.

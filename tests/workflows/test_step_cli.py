@@ -15,10 +15,12 @@ from typing import Any
 
 import pytest
 
-from civex.domain.exceptions import StepExecutionError
+from civex.domain.exceptions import StepContractError, StepExecutionError
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows import executor, step_cli
 from civex.workflows.definition import StepRun, WorkflowDef
+
+from workflows.may import anything_in
 from civex.workflows.step_contract import parse_response, preview_step
 from civex.workflows.step_runner import LocalStepRunner
 from civex.workflows.step_sdk import CLI_PATH, sdk_files
@@ -243,6 +245,7 @@ def world(ctx, make_schema, make_collection):
         record: Any = None,
         batch: Any = None,
         needs: dict[str, Any] | None = None,
+        may_change: list[dict[str, Any]] | None = None,
     ):
         (ctx.config.civex_dir / "steps" / "w").mkdir(parents=True, exist_ok=True)
         for st in steps:  # declare what the commands write for later steps
@@ -252,7 +255,14 @@ def world(ctx, make_schema, make_collection):
             if isinstance(run, dict) and names and "outputs" not in run:
                 run["outputs"] = list(dict.fromkeys(names))
         wf = WorkflowDef.model_validate(
-            {"name": "w", "steps": steps, **({"needs": needs} if needs else {})}
+            {
+                "name": "w",
+                "steps": steps,
+                "may_change": anything_in("study")
+                if may_change is None
+                else may_change,
+                **({"needs": needs} if needs else {}),
+            }
         )
         wf_ctx = WorkflowContext(
             record=record or recs[0],
@@ -440,7 +450,7 @@ def test_step_two_sees_step_ones_changes(world) -> None:
             },
         ]
     )
-    assert [o["status"] for o in out] == ["success"] * 3  # with the Apply
+    assert [o["status"] for o in out] == ["success"] * 2  # saving is not a step
     assert out[1]["outputs"]["log"][:2] == ["saw=first", "file still: 0"]
     assert (
         out[0]["outputs"]["records_set"] == 1 and out[1]["outputs"]["records_set"] == 1
@@ -507,7 +517,7 @@ def test_a_failed_step_applies_nothing(world) -> None:
 
 def test_an_invalid_change_names_the_step_and_the_reason(world) -> None:
     go, recs, ctx = world
-    with pytest.raises(StepExecutionError, match=r"step 'b'.*refused") as raised:
+    with pytest.raises(StepContractError, match=r"step 'b'.*refused") as raised:
         go(
             [
                 {
@@ -532,8 +542,7 @@ def test_an_invalid_change_names_the_step_and_the_reason(world) -> None:
     assert [(e["step_id"], e["status"]) for e in done] == [
         ("a", "success"),
         ("b", "success"),
-        ("c", "success"),
-        ("apply", "failed"),  # names b (a real run then keeps nothing)
+        ("c", "success"),  # saving then names b (a real run keeps nothing)
     ]
 
 
@@ -552,7 +561,6 @@ def test_outputs_reach_later_segments(world) -> None:
     assert [(o["step_id"], o["status"]) for o in out] == [
         ("a", "success"),
         ("b", "success"),
-        ("apply", "success"),
     ]
 
 
@@ -849,7 +857,7 @@ def test_a_shell_step_deletes_its_records_through_civex(world) -> None:
     )
 
 
-def test_deleting_needs_the_capability_and_applies_nothing_without_it(world) -> None:
+def test_deleting_needs_may_change_and_any_capabilities_declared(world) -> None:
     go, recs, ctx = world
     step = [
         {
@@ -861,10 +869,11 @@ def test_deleting_needs_the_capability_and_applies_nothing_without_it(world) -> 
         }
     ]
     with pytest.raises(Exception, match="needs.capabilities"):
-        go(step)
-    with pytest.raises(Exception, match="needs.capabilities"):
         go(step, needs={"capabilities": ["read", "write_records"]})
     assert ctx.record_svc.get(str(recs[0].id)).data.get("note") is None
+    _, wf_ctx = go(step, may_change=[{"kind": "doc", "can": ["update"]}])
+    assert ctx.record_svc.get(str(recs[0].id)).data["note"] == "x"  # not deleted
+    assert [r["op"] for r in wf_ctx.gate.refused] == ["delete"]
 
 
 def test_a_step_cannot_delete_a_record_it_was_not_given(world) -> None:
@@ -1013,7 +1022,7 @@ def test_a_failure_under_continue_on_error_goes_on(world) -> None:
             {"id": "b", "run": {"command": "true"}},
         ]
     )
-    assert [s["status"] for s in out] == ["failed", "success", "success"]
+    assert [s["status"] for s in out] == ["failed", "success"]
     assert _notes(out[0]["outputs"]) == [("fail", "meh", None)]
 
 
@@ -1146,7 +1155,7 @@ def test_nothing_is_written_until_apply_and_later_steps_see_it(world) -> None:
     assert _data(ctx, recs[0]).get("note") is None  # failed before Apply
 
 
-def test_an_apply_step_writes_what_is_pending(world) -> None:
+def test_an_old_save_to_record_step_is_ignored_and_the_run_still_saves(world) -> None:
     go, recs, ctx = world
     out, _ = go(
         [
@@ -1154,11 +1163,11 @@ def test_an_apply_step_writes_what_is_pending(world) -> None:
             {"id": "save", "plugin": "civex.apply@1"},
         ]
     )
-    assert out[-1]["outputs"]["records_set"] == 1
+    assert [o["step_id"] for o in out] == ["a"]
     assert _data(ctx, recs[0])["note"] == "kept"
 
 
-def test_apply_logs_what_it_saved(world) -> None:
+def test_saving_is_logged_after_the_steps(world) -> None:
     from civex.workflows.logs import capture_output
 
     go, recs, ctx = world
@@ -1173,11 +1182,28 @@ def test_apply_logs_what_it_saved(world) -> None:
                 }
             ]
         )
-    assert out[-1]["status"] == "success"
+    assert [o["step_id"] for o in out] == ["a"]
     lines = [line.strip() for line in buf.getvalue().splitlines()]
-    apply = out[-1]["step_id"]
-    said = f"[{apply}] Saved from a: changed 1 record (note)"
+    said = "[saving] Saved from a: changed 1 record (note)"
     assert said in lines
-    assert lines.index(said) < lines.index(
-        next(x for x in lines if x.startswith(f"[{apply}] ✓"))
+    assert lines.index(said) > lines.index(
+        next(x for x in lines if x.startswith("[a] ✓"))
     )
+
+
+def test_a_change_outside_may_change_is_not_saved_and_the_rest_is(world) -> None:
+    go, recs, ctx = world
+    out, wf_ctx = go(
+        [
+            {
+                "id": "a",
+                "run": 'civex records set "$CIVEX_RECORD_ID" note=kept title=nope',
+            }
+        ],
+        may_change=[{"kind": "doc", "fields": ["note"], "can": ["update"]}],
+    )
+    data = _data(ctx, recs[0])
+    assert data["note"] == "kept" and data["title"] == "t0"
+    [refused] = wf_ctx.gate.refused
+    assert refused["field"] == "title" and refused["op"] == "update"
+    assert refused["reason"] == "changes Title, which this workflow may not change"

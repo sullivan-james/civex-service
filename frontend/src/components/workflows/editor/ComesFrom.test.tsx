@@ -25,8 +25,6 @@ steps:
     run: |
       sh deps.sh
       sh classify.sh
-  - id: apply
-    plugin: civex.apply@1
 `
 
 describe('a step with a lookup and a context', () => {

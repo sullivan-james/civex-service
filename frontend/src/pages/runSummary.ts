@@ -51,6 +51,12 @@ export function verdictText(run: RunRow, t: RunTally): string {
       if (failed > 0)
         return `Failed on ${of ? `${failed.toLocaleString()}${of}` : plural(failed, 'record')}`
       return run.error ? `Failed: ${firstLine(run.error)}` : 'Failed'
+    case 'review':
+      return 'Waiting for review'
+    case 'rejected':
+      return 'Rejected: nothing saved'
+    case 'expired':
+      return 'Not reviewed in time: nothing saved'
     default: {
       const saved =
         wrote > 0
@@ -98,6 +104,7 @@ export interface RunStats {
   cpu: { used: number; given: number | null } | null
 }
 
+/** An old run's Save to record step (saving is no longer a step). */
 export const APPLY_PLUGIN = 'civex.apply@1'
 
 export function runStats(run: RunRow): RunStats {
@@ -111,6 +118,8 @@ export function runStats(run: RunRow): RunStats {
       if (s.plugin === APPLY_PLUGIN) phases.saving += s.duration_seconds ?? 0
       else phases.running += s.duration_seconds ?? 0
     }
+    // Saving is the run's own last phase; an old run's Save step counted above.
+    phases.saving += run.saving_seconds ?? 0
     if (Object.values(phases).every((v) => v <= 0)) phases = null
   }
   const records = run.counts?.records ?? run.total ?? null

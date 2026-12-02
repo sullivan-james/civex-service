@@ -194,6 +194,6 @@ def test_the_host_is_told_each_step_as_it_starts_and_ends(ctx) -> None:
     )
     assert {rid for rid, _ in told} == {str(a.id)}
     states = [steps for _, steps in told]
-    assert states[0] == [("save", "waiting"), ("go", "waiting"), ("apply", "waiting")]
+    assert states[0] == [("save", "waiting"), ("go", "waiting")]
     assert ("save", "running") in states[1]
-    assert states[-1] == [("save", "done"), ("go", "done"), ("apply", "done")]
+    assert states[-1] == [("save", "done"), ("go", "done")]
