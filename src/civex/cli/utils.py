@@ -208,7 +208,7 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, Any,
             # each other; without it every hop here would start again at 0.
             wf_ctx = prepare_context(ctx, job)
             bring_files_here(ctx, wf_def, wf_ctx)
-            wf_ctx.gate = ChangeGate(wf_def.may_change)
+            wf_ctx.gate = ChangeGate(wf_def.permissions.data)
             held = False
             try:
                 # Whatever the run writes is one event in history, and is
@@ -225,7 +225,7 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, Any,
                         default_timeout_seconds=config.workflows.step_timeout,
                         should_stop=lambda: ctx.job_svc.should_stop(job.id),
                     )
-                    if wf_def.review and wf_ctx.gate.ops:
+                    if wf_def.permissions.review and wf_ctx.gate.ops:
                         # Held for review: undone here, saved when approved.
                         raise Held()
             except Held:

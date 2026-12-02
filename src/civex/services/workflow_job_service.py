@@ -48,7 +48,7 @@ WORKFLOW_FINISHED = "workflow_finished"
 def _not_here(wf: WorkflowDef, place: str) -> str:
     if place == "server":
         return f"'{wf.name}' has commands and no hub setup: it can't run here."
-    return f"'{wf.name}' runs on a {wf.runs_on}, not here."
+    return f"'{wf.name}' can't run on a computer."
 
 
 def _job_records(job: WorkflowJobDTO) -> list[uuid.UUID]:
@@ -411,7 +411,7 @@ class WorkflowJobService:
         with `changed_fields` (for `record_updated`) held to a trigger's
         `fields:` list. The one matching rule: `trigger_for_record` enqueues a
         run for each, and a plan (a bulk edit's) counts them without enqueuing.
-        Only workflows that run in `place` (`runs_on`: "device" here, "server"
+        Only workflows that can run in `place` ("device" here, "server"
         for a host that runs those) are matched.
         Pausing and the chain depth are the caller's to ask."""
         matched: list[WorkflowDef] = []
@@ -435,11 +435,6 @@ class WorkflowJobService:
     ) -> WorkflowJobDTO:
         if self.is_paused():
             raise ValidationError(PAUSED_MESSAGE)
-        wf = self.find_workflow(workflow_name)
-        if wf is not None and wf.runs_on != "device":
-            raise ValidationError(
-                f"'{wf.name}' runs on a {wf.runs_on}, not on this device."
-            )
         return self._repo.enqueue(
             workflow_name,
             record.id,
@@ -460,8 +455,6 @@ class WorkflowJobService:
         time; the caller commits. `input_data`: what each run starts with."""
         if self.is_paused():
             raise ValidationError(PAUSED_MESSAGE)
-        if wf.runs_on != "device":
-            raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
         if not wf.batch:
             return [
                 self._repo.enqueue(wf.name, rid, "manual", input_data=input_data)
@@ -739,7 +732,6 @@ class WorkflowJobService:
             wf
             for wf in self._load_workflows()
             if wf.enabled
-            and wf.runs_on == "device"
             and wf.triggers is not None
             and wf.triggers.workflow_finished is not None
             and wf.triggers.workflow_finished.workflow == parent.workflow_name

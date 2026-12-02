@@ -77,6 +77,11 @@ _MOVED = {
     "shell": "a step runs its command with bash",
     "file": "run the file: `run: bash steps.sh`",
     "working-directory": "`cd` in the command",
+    "may_change": "it is `permissions: {data: [...]}`",
+    "review": "it is `permissions: {review: true}`",
+    "network": "it is `permissions: {network: none | setup | full}`",
+    "secrets": "it is `permissions: {secrets: [...]}`",
+    "runs_on": "a workflow runs wherever it can: the hub with a `setup.hub`, computers always",
 }
 
 
@@ -221,8 +226,8 @@ class RecordEventTrigger(BaseModel):
 
 class ScheduleTrigger(BaseModel):
     """Starts the workflow on a clock, in UTC (`workflows.schedule`). Only a
-    host that runs workflows for a project (`runs_on: server`) acts on it: it
-    ticks and starts the run. A device never does."""
+    host that runs workflows for a project acts on it: it ticks and starts
+    the run. A computer never does."""
 
     cron: str
     # The records a fired run is about: those of this kind (and matching
@@ -250,8 +255,8 @@ class WorkflowFinishedTrigger(BaseModel):
     fail, for `finished` all of them; a run about no record starts a follower
     about no record, and only one that has no kind of record.
 
-    On a device civex starts followers itself (`runs_on: device`). A host
-    starts the followers of the runs it runs (`runs_on: server`) itself: with
+    Where a run ends, the followers start: on a computer civex starts them
+    itself. A host starts the followers of the runs it runs itself: with
     the parent's records (minus the failed ones for `succeeded`), held to
     `triggers.where` (`civex.workflows.host.passing`), and never a workflow
     already in the chain of runs that led to it (no repeats)."""
@@ -316,14 +321,10 @@ class Needs(BaseModel):
 
     `capabilities`: when given, the most any of its plugins may ask of the data
     (`read`, `write_records`, ...); civex refuses a workflow whose plugin asks
-    for more. Left out, nothing is checked. `network`: "none" (the default) or
-    the hosts it may reach; civex can't confine a device, so this is for a host
-    that can. `secrets`: names of values the host injects; a device has none,
-    so only `runs_on: server` may name any."""
+    for more. Left out, nothing is checked. What a run is allowed beyond
+    that is in the workflow's `permissions:`."""
 
     capabilities: list[str] | None = None
-    network: Literal["none"] | list[str] = "none"
-    secrets: list[str] = []
     #: What each step may use where it runs (a host enforces all of it; the
     #: time limit holds everywhere).
     resources: Resources = Resources()
@@ -387,6 +388,26 @@ class ComputerSetup(BaseModel):
     _each = field_validator("commands")(_one_line_each)
 
 
+class Permissions(BaseModel):
+    """What a workflow's runs are allowed, in one place, shared by every place
+    it runs. `data`: what its runs change (`workflows.may_change`); None (left
+    out): built-in steps save what their settings name, code nothing; empty:
+    nothing. `review`: hold what a run would save until someone approves it.
+    `network`: none, only while setting up (`setup`), or `full` (the steps
+    too); a hub keeps its own allowlist for setting up. `secrets`: names of
+    values a hub gives its steps (a computer has none). `computer`: on a
+    computer, the steps see only the workflow's own folder (`own_folder`) or
+    `everything` (always so on Windows)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    data: list[ChangeRule] | None = None
+    review: bool = False
+    network: Literal["none", "setup", "full"] = "none"
+    secrets: list[str] = []
+    computer: Literal["own_folder", "everything"] = "own_folder"
+
+
 class Setup(BaseModel):
     """Per place, in the same version: what is prepared before the steps run.
     A place with none uses its own tools."""
@@ -405,10 +426,6 @@ class WorkflowDef(BaseModel):
     # data is one someone chose, after trying it. A file without the key is
     # on, as every workflow was before the key existed.
     enabled: bool = True
-    # Where it runs: on a person's device (the default: what a workflow has
-    # always done), or on a server that runs workflows for the project. In
-    # exactly one place: the other leaves it alone, and refuses to run it.
-    runs_on: Literal["device", "server"] = "device"
     # A trigger that matches many records at once (a push, an import, a bulk
     # edit) starts one run holding all of them, not one run per record.
     batch: bool = False
@@ -420,11 +437,8 @@ class WorkflowDef(BaseModel):
         None  # schema the anchor record must have; enforced on manual runs
     )
     inputs: dict[str, WorkflowInput] | None = None
-    # What its runs may change (`workflows.may_change`): nothing when empty;
-    # None (left out): built-in steps save what their settings name, code nothing.
-    may_change: list[ChangeRule] | None = None
-    # Hold what a run would save until someone approves it (`may_change.REVIEW_DAYS`).
-    review: bool = False
+    # What its runs are allowed (`Permissions`).
+    permissions: Permissions = Permissions()
     steps: list[StepDef]
 
     @model_validator(mode="before")
@@ -452,8 +466,20 @@ class WorkflowDef(BaseModel):
     def _refuse_removed(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
-        for key in ("image", "env", "cache", "children"):
+        for key in (
+            "image",
+            "env",
+            "cache",
+            "children",
+            "may_change",
+            "review",
+            "runs_on",
+        ):
             if key in data:
+                raise ValueError(removed_key_message(key))
+        needs = data.get("needs")
+        for key in ("network", "secrets"):
+            if isinstance(needs, dict) and key in needs:
                 raise ValueError(removed_key_message(key))
         return data
 
@@ -461,6 +487,11 @@ class WorkflowDef(BaseModel):
     def resources(self) -> Resources:
         """What each step may use (`needs.resources`)."""
         return self.needs.resources
+
+    @property
+    def step_network(self) -> str:
+        """The network a step gets: "full", else "none"."""
+        return "full" if self.permissions.network == "full" else "none"
 
     @property
     def hub_setup(self) -> HubSetup | None:
@@ -476,11 +507,6 @@ class WorkflowDef(BaseModel):
     @model_validator(mode="after")
     def _consistent(self) -> "WorkflowDef":
         t = self.triggers
-        if t is not None and t.schedule is not None and self.runs_on != "server":
-            raise ValueError(
-                "a schedule needs `runs_on: server`: a device has no clock to "
-                "start it by"
-            )
         if self.batch and (
             t is None
             or not (t.record_created or t.record_updated or t.workflow_finished)
@@ -500,8 +526,10 @@ class WorkflowDef(BaseModel):
             raise ValueError(
                 "`triggers.where` needs a kind of record (`record_schema`) to filter"
             )
-        if self.needs.secrets and self.runs_on != "server":
-            raise ValueError("secrets are only available to `runs_on: server`")
+        if self.permissions.secrets and "hub" not in self.places:
+            raise ValueError(
+                "secrets are given only on the hub, and this workflow has no hub setup"
+            )
         return self
 
 
@@ -521,11 +549,11 @@ def record_kind(wf: WorkflowDef) -> str | None:
 
 def can_run_in(wf: WorkflowDef, place: str) -> bool:
     """Whether `wf` runs in `place` ("server": a host; "device": a computer).
-    One workflow can run in both: a host runs whatever has no commands or has
-    a hub setup. A computer, for now, still runs only `runs_on: device` ones."""
+    One workflow runs in both: a host runs whatever has no commands or has a
+    hub setup; a computer runs every workflow with its own tools."""
     if place == "server":
         return "hub" in wf.places
-    return wf.runs_on == place
+    return "computers" in wf.places
 
 
 def effective_run(wf: WorkflowDef, spec: StepRun) -> StepRun:

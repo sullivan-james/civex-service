@@ -66,7 +66,9 @@ class ChangeRule(BaseModel):
     @model_validator(mode="after")
     def _names_something(self) -> "ChangeRule":
         if not self.collection and not self.kind:
-            raise ValueError("a `may_change` entry names a `collection` or a `kind`")
+            raise ValueError(
+                "an entry of `permissions.data` names a `collection` or a `kind`"
+            )
         return self
 
     def covers(self, collection: str | None, kind: str | None) -> bool:

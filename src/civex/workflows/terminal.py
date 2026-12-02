@@ -85,7 +85,7 @@ def stage(
         _app_ctx=ctx,
         workflow_name=wf.name,
         script_overrides=dict(scripts),
-        place=wf.runs_on,
+        place="device",
     )
     step = next((s for s in wf.steps if s.id == step_id), None)
     if step is None or step.run is None:

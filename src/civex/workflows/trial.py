@@ -249,10 +249,8 @@ def try_workflow(
                 # A server workflow tried here runs its built-in steps; its
                 # program steps wait for a host's runner (see `runner_for`).
                 # (a host that runs nothing on its own machine never falls
-                # back to it, whatever `runs_on` says).
-                place=wf.runs_on
-                if LOCAL_WORKFLOWS in ctx.project.features
-                else "server",
+                # back to it, whatever the workflow says).
+                place="device" if LOCAL_WORKFLOWS in ctx.project.features else "server",
                 script_overrides=dict(scripts or {}),
                 trial_scope=scope,
                 # Files the caller stored for the run's inputs are not yet

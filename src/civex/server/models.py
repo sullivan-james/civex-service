@@ -2166,7 +2166,10 @@ class WorkflowDetailResponse(BaseModel):
     content: str  # raw YAML
     step_list: list[WorkflowStepResponse] = []
     triggers: dict[str, WorkflowTriggerResponse] | None = None
-    place: str = Field(default="device", description="Where it runs: device or server.")
+    places: list[str] = Field(
+        default_factory=list,
+        description="Where this version can run: `hub` and/or `computers`.",
+    )
     batch: bool = False
     needs: dict | None = None
     enabled: bool = Field(
@@ -2549,7 +2552,7 @@ class WorkflowTrialResponse(BaseModel):
     )
     not_allowed: list[RunNotAllowedResponse] = Field(
         default_factory=list,
-        description="Changes the workflow's `may_change` would leave out of a "
+        description="Changes the workflow's `permissions.data` would leave out of a "
         "run (a trial shows them all the same).",
     )
     wanted: list[dict[str, Any]] = Field(
@@ -3151,7 +3154,7 @@ class WorkflowRunResponse(BaseModel):
     )
     not_allowed_count: int = Field(
         default=0,
-        description="Changes the workflow's `may_change` did not let it save.",
+        description="Changes the workflow's `permissions.data` did not let it save.",
     )
     held_count: int | None = Field(
         default=None,
@@ -3412,7 +3415,7 @@ class RunChangesResponse(BaseModel):
     total: int = Field(description="Record changes in all.")
     not_allowed: list[RunNotAllowedResponse] = Field(
         default_factory=list,
-        description="Changes the workflow's `may_change` did not let it save "
+        description="Changes the workflow's `permissions.data` did not let it save "
         "(the first 200 of each civex run).",
     )
     not_allowed_count: int = Field(default=0, description="Not allowed, in all.")

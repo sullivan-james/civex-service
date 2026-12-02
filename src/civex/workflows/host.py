@@ -226,7 +226,6 @@ class Definition:
     sha256: str  # of the definition's text: changes when and only when it does
     workflow: WorkflowDef
     version: int | None = None
-    runs_on: str = "device"
     schedule: str | None = None  # the cron expression
     batch: bool = False
     needs: dict[str, Any] = field(default_factory=dict)
@@ -237,13 +236,15 @@ class Definition:
     setup: dict[str, Any] = field(default_factory=dict)
     #: Where this version can run: "hub" and/or "computers".
     places: list[str] = field(default_factory=list)
+    #: What its runs are allowed (`definition.Permissions`), as a dict:
+    #: `data`, `review`, `network` (none | setup | full), `secrets`, `computer`.
+    permissions: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "sha256": self.sha256,
             "version": self.version,
-            "runs_on": self.runs_on,
             "schedule": self.schedule,
             "batch": self.batch,
             "needs": self.needs,
@@ -251,6 +252,7 @@ class Definition:
             "image": self.image,
             "setup": self.setup,
             "places": self.places,
+            "permissions": self.permissions,
         }
 
 
@@ -282,7 +284,6 @@ def _summary(
         sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         workflow=wf,
         version=version,
-        runs_on=wf.runs_on,
         schedule=schedule.cron if schedule else None,
         batch=wf.batch,
         needs=wf.needs.model_dump(),
@@ -290,6 +291,7 @@ def _summary(
         image=wf.hub_setup.image if wf.hub_setup else None,
         setup=(wf.setup.model_dump(exclude_none=True) if wf.setup else {}),
         places=wf.places,
+        permissions=wf.permissions.model_dump(),
     )
 
 

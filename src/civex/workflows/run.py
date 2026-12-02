@@ -191,7 +191,7 @@ def process_job(
                 wf_ctx.keep_artifacts = _local_keeper(ctx, str(job.id))
             # Whatever the run writes is one event in history, and is kept
             # only if the run gets to the end.
-            wf_ctx.gate = ChangeGate(wf_def.may_change)
+            wf_ctx.gate = ChangeGate(wf_def.permissions.data)
             try:
                 with (
                     ctx.all_or_nothing(),
@@ -205,7 +205,7 @@ def process_job(
                         default_timeout_seconds=ctx.config.workflows.step_timeout,
                         should_stop=lambda: ctx.job_svc.should_stop(job.id),
                     )
-                    if wf_def.review and wf_ctx.gate.ops:
+                    if wf_def.permissions.review and wf_ctx.gate.ops:
                         # Held for review: undone here, saved when approved.
                         raise Held()
             except Held:
@@ -277,7 +277,7 @@ def run_pending(
     `LOCAL_WORKFLOWS` needed. `workflows` maps a run's workflow name to its
     definition (None: read `_civex/workflows` of the project, as the local
     drain does); only runs of workflows that run in
-    `place` (`runs_on`) are executed. A paused project (`[automation] paused`)
+    `place` (`definition.can_run_in`) are executed. A paused project (`[automation] paused`)
     runs nothing. `max_jobs` bounds one call so a host can interleave
     projects. With `job_ids`, only those runs are claimed, whatever else is
     waiting (a host runs exactly what it queued, with this project's

@@ -190,7 +190,7 @@ def _detail(
         content=content,
         step_list=_step_list(wf),
         triggers=_triggers(wf),
-        place=wf.runs_on,
+        places=wf.places,
         batch=wf.batch,
         needs=wf.needs.model_dump(exclude_defaults=True) or None,
     )

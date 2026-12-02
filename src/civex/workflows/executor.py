@@ -292,7 +292,7 @@ def run(
         # Every change the run saves is held to its `may_change`; a trial
         # refuses none, only notes what would be refused.
         ctx.gate = ChangeGate(
-            wf.may_change, observe=getattr(ctx, "trial_scope", None) is not None
+            wf.permissions.data, observe=getattr(ctx, "trial_scope", None) is not None
         )
     # One folder for the whole run: files plugins ask for and values too
     # large to send inline are kept here, so a later step can read what an
@@ -388,8 +388,7 @@ def runner_for(ctx: WorkflowContext) -> Any:
     runner = ctx.step_runner or getattr(ctx._app_ctx.project, "step_runner", None)
     if runner is None and ctx.place == "server":
         raise StepExecutionError(
-            "This host supplied no step runner, so program steps can't run here "
-            "(to try the workflow on this device, change `runs_on` to device)."
+            "This host supplied no step runner, so program steps can't run here."
         )
     if runner is None:
         from civex.workflows.step_runner import LocalStepRunner
@@ -422,7 +421,7 @@ def _program_call(
             step=step.id,
             params={},
             inputs=inputs,
-            network=wf.needs.network,
+            network=wf.step_network,
             resources=wf.resources.model_dump(exclude_none=True),
             timeout=timeout,
             scratch_bytes=(
@@ -705,7 +704,7 @@ def _run_segment(
             step=lead.id,
             params={},
             inputs=inputs,
-            network=wf.needs.network,
+            network=wf.step_network,
             resources=wf.resources.model_dump(exclude_none=True),
             timeout=total,
             scratch_bytes=(
