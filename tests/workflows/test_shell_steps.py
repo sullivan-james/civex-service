@@ -220,7 +220,7 @@ def test_the_step_goes_through_the_executor_with_the_workflow_files(
         workflow_name="w",
     )
     out = executor.run(wf, wf_ctx, {})
-    assert [o["status"] for o in out] == ["success"] * 3  # with the Apply
+    assert [o["status"] for o in out] == ["success"] * 2
     assert out[0]["outputs"]["log"] == ["workflow from the helper"]
     assert out[1]["outputs"]["log"] == ["step from the helper"]
 
@@ -381,7 +381,7 @@ steps:
   - {id: b, name: As a map, run: {command: "echo hi"}}
   - {id: c, name: From a file, file: c.py}
   - {id: d, name: A folder, uses: ./d}
-  - {id: e, name: Keep it, plugin: civex.apply@1}
+  - {id: e, name: Keep it, plugin: civex.set_fields@1}
 """
     )
     assert [(s.id, s.name) for s in wf.steps] == [

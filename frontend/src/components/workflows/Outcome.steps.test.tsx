@@ -31,31 +31,6 @@ const result = (unapplied: boolean): TrialResult => ({
   unapplied,
 })
 
-describe('what a test would change', () => {
-  it('says it is not written until Save to record when none ran', () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <Outcome result={result(true)} plugins={[]} />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-    expect(
-      screen.getByText('Not written until Save to record.'),
-    ).toBeInTheDocument()
-  })
-  it('says nothing more once an Apply ran', () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <Outcome result={result(false)} plugins={[]} />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-    expect(screen.queryByText('Not written until Save to record.')).toBeNull()
-  })
-})
-
 describe('a trial’s steps', () => {
   it('shows them as a run’s: set up once, each step on its own', async () => {
     const { default: userEvent } = await import('@testing-library/user-event')
@@ -89,16 +64,6 @@ describe('a trial’s steps', () => {
             packages_more: 0,
           },
         } as TrialResult['steps'][number],
-        {
-          step_id: 'apply',
-          plugin: 'civex.apply@1',
-          status: 'success',
-          inputs: {},
-          outputs: {},
-          duration_seconds: 0,
-          error: null,
-          depends_on: ['mark'],
-        },
       ],
     }
     vi.stubGlobal(
@@ -114,9 +79,6 @@ describe('a trial’s steps', () => {
     )
     const setup = screen.getByRole('region', { name: 'Setting up' })
     expect(setup).toHaveTextContent('python:3.12')
-    expect(screen.getByLabelText('Passed on')).toHaveTextContent(
-      'Passed shelf: B-01 to Saving',
-    )
     const mark = screen.getByRole('region', { name: 'Step 1' })
     await userEvent.click(within(mark).getAllByRole('button')[0])
     expect(within(mark).getByText('Book 01')).toBeInTheDocument()

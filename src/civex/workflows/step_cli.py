@@ -33,8 +33,8 @@ A step is told where things are by environment variables:
 
 The commands read the files above and append to ``$CIVEX_OUT/changes.json``
 and ``$CIVEX_OUT/files/``. Nothing is written to the project by the step: what
-it leaves is what it would change, and the workflow's Save to record step
-writes it, through civex (validation, history, triggers) as the workflow's own
+it leaves is what it would change, and the run saves it when it ends,
+through civex (validation, history, triggers) as the workflow's own
 account. Only ``records find`` talks to anything, and only to that socket. The
 answer is made of:
 

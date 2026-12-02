@@ -1,6 +1,7 @@
 import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { BatchRevert } from './audit'
+import type { MayChangeRule } from '../utils/workflowModel'
 import { queryBody, type FileUpload, type RecordSelection } from './records'
 import { apiUrl, hostFetch } from '../utils/host'
 import { livePoll, onRunChanged } from '../hooks/useLiveUpdates'
@@ -637,10 +638,14 @@ export interface TrialResult {
   changes: TrialRecordChange[]
   /** Records it touched beyond `changes` (only the first are listed). */
   more_changes?: number
-  /** `changes` are pending: no Apply step ran after the steps tried. */
+  /** `changes` are what one step tried would leave, before a run saves. */
   unapplied?: boolean
   /** Runs its saves would start, by workflow name. */
   would_start: Record<string, number>
+  /** What the workflow's `may_change` would leave out of a run. */
+  not_allowed?: RunNotAllowed[]
+  /** `may_change` entries that would allow all it changed. */
+  wanted?: MayChangeRule[]
   error: ErrorDetails | null
   log: string | null
   /** Files the steps need that are only on the server: the test didn't run
@@ -754,6 +759,15 @@ export interface RunRow {
   failed?: number | null
   chunks_done?: number | null
   chunks_total?: number | null
+  /** Changes left out because the workflow may not make them. */
+  not_allowed_count?: number
+  /** A run waiting for review (`status` `review`): how many changes it
+   * holds, until when, and whether the caller may approve or reject them. */
+  held_count?: number | null
+  held_until?: string | null
+  can_review?: boolean
+  /** How long saving what the steps changed took. */
+  saving_seconds?: number | null
   /** What the host lets this page do with the run. */
   can_cancel?: boolean
   can_rerun?: boolean
@@ -945,6 +959,35 @@ export interface RunChanges {
   }[]
   more_records: number
   total: number
+  /** Changes left out: the workflow may not make them (at most 200). */
+  not_allowed?: RunNotAllowed[]
+  not_allowed_count?: number
+  /** A run waiting for review: the changes it holds (at most 50). */
+  held?: RunHeldChange[]
+  held_count?: number
+}
+
+/** A change a run left out: its workflow may not make it. */
+export interface RunNotAllowed {
+  record_id: string | null
+  name: string | null
+  kind: string | null
+  collection: string | null
+  op: string
+  field: string | null
+  reason: string
+  step: string | null
+}
+
+/** A change a run waiting for review holds. */
+export interface RunHeldChange {
+  action: string
+  record_id: string | null
+  name: string | null
+  kind: string | null
+  collection: string | null
+  fields: { name: string; before: unknown; after: unknown }[]
+  more_fields: number
 }
 
 export interface RunFailedRecord {
@@ -983,6 +1026,11 @@ export const runsApi = {
     api.post<RunRow>(`/runs/${encodeURIComponent(id)}/cancel`, {}),
   rerun: (id: string, options: RerunOptions = {}) =>
     api.post<RunRow>(`/runs/${encodeURIComponent(id)}/rerun`, options),
+  /** Save, or drop, what a run waiting for review holds. */
+  approve: (id: string) =>
+    api.post<RunRow>(`/runs/${encodeURIComponent(id)}/approve`, {}),
+  reject: (id: string) =>
+    api.post<RunRow>(`/runs/${encodeURIComponent(id)}/reject`, {}),
   list: (workflow?: string) =>
     api.get<RunRow[]>(
       `/runs${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`,

@@ -128,6 +128,11 @@ class TrialResult:
     # (`{record_id, sha256, filename, size}`): the test didn't run, since
     # downloading them is a change the person chooses.
     files_not_here: list[dict[str, Any]] = field(default_factory=list)
+    # Changes the workflow's `may_change` would not let a run save (shown
+    # with the rest, marked), and what the trial wanted to change, as
+    # `may_change` entries ("Use what the test changed").
+    not_allowed: list[dict[str, Any]] = field(default_factory=list)
+    wanted: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -140,6 +145,8 @@ class TrialResult:
             "error": self.error,
             "log": self.log,
             "files_not_here": self.files_not_here,
+            "not_allowed": self.not_allowed,
+            "wanted": self.wanted,
         }
 
 
@@ -301,6 +308,8 @@ def try_workflow(
         error=error,
         log=concise(log_buf.getvalue()) or None,
         more_changes=more_changes,
+        not_allowed=wf_ctx.gate.refused if wf_ctx.gate is not None else [],
+        wanted=wf_ctx.gate.wanted() if wf_ctx.gate is not None else [],
     )
 
 

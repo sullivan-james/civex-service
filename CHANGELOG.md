@@ -10,6 +10,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Upgrading
 
+- A workflow saves only what it declares under `may_change` (collections or
+  kinds, their fields, and `add`, `update`, `delete`, `add_files`,
+  `remove_files`). A workflow without it now changes nothing: add the list
+  (the editor's *Use what the test changed* fills it from a test). The Save
+  to record step (`civex.apply@1`) is gone; a run saves when it ends, and a
+  workflow that still lists the step keeps working.
 - `POST /records/delete-preview` no longer returns `confirm`. Every record
   delete goes to Recently Deleted, so a plain confirmation is always enough; a
   host or client that read `confirm` should just ask for one.
@@ -58,6 +64,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   a channel with `publish_in` is told within the commit's transaction. A
   plain `civex serve` uses an in-process channel.
 
+- `may_change:` on a workflow, checked as each change saves, on a desktop
+  and on a host alike. A change it doesn't allow is not saved; the run lists
+  it under "What changed" as *Not allowed*, with the reason, and counts it.
+- `review: true`: a run ends *Waiting for review* and holds its changes until
+  someone who may edit records approves (each change checked again) or
+  rejects them (`POST /runs/{id}/approve|reject`; a host answers them through
+  its `HostedRuns`). Held changes expire after 14 days.
 - `civex clone` and `civex sync connect` without an invite open your browser at
   the server's sign-in page to approve this computer, and print the link and
   code as well, for another device such as a phone. `--no-browser` only prints;

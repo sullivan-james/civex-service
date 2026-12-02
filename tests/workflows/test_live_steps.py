@@ -16,6 +16,8 @@ from civex.workflows.definition import WorkflowDef
 from civex.workflows.step_runner import LocalStepRunner
 from civex.workflows.workflow_context import WorkflowContext
 
+from workflows.may import anything_in
+
 
 def test_states_end_once_and_the_answer_is_bounded() -> None:
     seen: list[list[dict[str, Any]]] = []
@@ -54,7 +56,9 @@ def world(ctx, make_schema, make_collection):
 
     def go(steps: list[dict[str, Any]], watched: live.LiveSteps, **wf: Any):
         (ctx.config.civex_dir / "steps" / "w").mkdir(parents=True, exist_ok=True)
-        wf_def = WorkflowDef.model_validate({"name": "w", "steps": steps, **wf})
+        wf_def = WorkflowDef.model_validate(
+            {"name": "w", "steps": steps, "may_change": anything_in("study"), **wf}
+        )
         wf_ctx = WorkflowContext(
             record=rec,
             dataset=ds,
@@ -93,11 +97,11 @@ def test_a_step_says_what_it_printed_while_it_runs(world, needs) -> None:
         watched,
         **needs,
     )
-    assert [s["status"] for s in out] == ["success"] * 3  # with the Apply
+    assert [s["status"] for s in out] == ["success"] * 2
     assert ["first"] in watched.told  # before it printed the rest
     served = "socket:yes" in out[0]["outputs"]["log"]
     assert served == bool(needs)
-    assert [s["state"] for s in watched.snapshot()] == ["done"] * 3
+    assert [s["state"] for s in watched.snapshot()] == ["done"] * 2
     assert watched.snapshot()[0]["seconds"] >= 1.0
 
 
@@ -108,7 +112,6 @@ def test_a_failed_step_and_the_ones_after_it(world) -> None:
     assert [(s["id"], s["state"]) for s in watched.snapshot()] == [
         ("bad", "failed"),
         ("next", "waiting"),
-        ("apply", "waiting"),
     ]
 
 

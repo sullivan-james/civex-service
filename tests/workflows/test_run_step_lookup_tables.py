@@ -11,6 +11,7 @@ from civex.workflows.builtins import BUILTINS
 from civex.workflows.definition import WorkflowDef
 from civex.workflows.step_runner import LocalStepRunner
 from civex.workflows.workflow_context import WorkflowContext
+from workflows.may import anything_in
 from workflows.test_context_lookup import tree  # noqa: F401
 
 _LOOKUP_STEP = """\
@@ -35,7 +36,7 @@ def _run(wf_def, ctx, rec, ds, batch=None):
         batch=batch or [],
         step_runner=LocalStepRunner(ctx.config.civex_dir),
     )
-    wf = WorkflowDef.model_validate(wf_def)
+    wf = WorkflowDef.model_validate({"may_change": anything_in(ds.name), **wf_def})
     return executor.run(wf, wf_ctx, BUILTINS)
 
 

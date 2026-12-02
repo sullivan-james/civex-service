@@ -30,6 +30,7 @@ from civex.workflows.contract_validation import validate_workflow_contracts
 from civex.workflows.definition import StepDef, WorkflowDef, effective_run, size_bytes
 from civex.workflows import jobs as jobs_mod
 from civex.workflows.artifacts import ARTIFACTS_FOLDER
+from civex.workflows.may_change import ChangeGate
 from civex.workflows.pending import APPLY_STEP, with_implicit_apply
 from civex.workflows.progress import RUNS
 from civex.workflows.step_flow import GIVEN_KEY, given_of
@@ -294,6 +295,12 @@ def run(
     wf = with_implicit_apply(resolve_for_run(wf, ctx))
     job_id = getattr(ctx, "job_id", None)
     ctx.capabilities = wf.needs.capabilities
+    if getattr(ctx, "gate", False) is None:
+        # Every change the run saves is held to its `may_change`; a trial
+        # refuses none, only notes what would be refused.
+        ctx.gate = ChangeGate(
+            wf.may_change, observe=getattr(ctx, "trial_scope", None) is not None
+        )
     # One folder for the whole run: files plugins ask for and values too
     # large to send inline are kept here, so a later step can read what an
     # earlier one wrote; removed when the run ends, however it ends.
@@ -1028,10 +1035,6 @@ def _run(
     job_id: str | None,
     only_step: str | None = None,
 ) -> list[dict[str, Any]]:
-    if APPLY_STEP not in plugins:  # always offered, whatever else is
-        from civex.workflows.builtins import BUILTINS
-
-        plugins = {**plugins, APPLY_STEP: BUILTINS[APPLY_STEP]}
     _validate_contracts(wf, plugins)
     initial_outputs = _with_input_defaults(wf, initial_outputs)
     virtual_ids = {*(initial_outputs or {}), "__record__"}
@@ -1042,7 +1045,7 @@ def _run(
     log.debug("Execution order: %s", [s.id for s in order])
     watched = live.current()
     if watched is not None:
-        watched.plan([s.id for s in order])
+        watched.plan([s.id for s in order if s.plugin != APPLY_STEP])
     step_outputs: dict[str, dict[str, Any]] = dict(initial_outputs or {})
     # `__record__.<field>`: the record's own fields (and files) as step inputs.
     step_outputs["__record__"] = dict(getattr(ctx.record, "data", None) or {})
@@ -1090,6 +1093,21 @@ def _run(
                 )
                 done_ids.update(st.id for st in job_segments[step.id])
                 continue
+        if step.plugin == APPLY_STEP:
+            # Not a step: where the changes proposed so far are saved (before a
+            # step that reads them back, and at the end).
+            t = time.perf_counter()
+            try:
+                ctx.pending.apply(ctx)
+            except Exception as e:
+                e.step_executions = step_executions  # type: ignore[attr-defined]
+                raise
+            for line in ctx.pending.said:
+                log.info("  [saving] %s", line)
+            ctx.pending.said = []
+            ctx.saving_seconds += time.perf_counter() - t
+            step_outputs[step.id] = {}
+            continue
         registration = plugins.get(step.plugin) if step.run is None else None
         if registration is None and step.run is None:
             raise ValueError(f"Unknown plugin '{step.plugin}'")
@@ -1225,10 +1243,6 @@ def _run(
             e.step_executions = step_executions  # type: ignore[attr-defined]
             raise
         step_outputs[step.id] = result.outputs
-        if step.plugin == APPLY_STEP:
-            for line in ctx.pending.said:
-                log.info("  [%s] %s", step.id, line)
-            ctx.pending.said = []
         log.info("  [%s] ✓ %.3fs", step.id, time.perf_counter() - t)
         _kept(
             step_executions,

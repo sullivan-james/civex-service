@@ -15,6 +15,7 @@ import dataclasses
 import logging
 import shutil
 import uuid
+from datetime import datetime, timezone
 from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,6 +23,7 @@ from typing import TYPE_CHECKING
 from civex.domain.dtos import ErrorEnvelope, WorkflowJobDTO
 from civex.domain.exceptions import JobCancelled, NotFoundError
 from civex.workflows.builtins import BUILTINS
+from civex.workflows.may_change import REVIEW_FOR, ChangeGate
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows.definition import WorkflowDef
 from civex.workflows.hosted_runs import host_keeps_step_flow
@@ -105,6 +107,53 @@ def _with_nothing_kept(log_text: str, wf_ctx: WorkflowContext | None) -> str | N
     return log_text or None
 
 
+class Held(Exception):
+    """Ends a run held for review inside its savepoint, so nothing is kept."""
+
+
+def saving_of(wf_ctx: WorkflowContext, held: bool = False) -> dict:
+    """What `WorkflowJob.saving` keeps of a run: how long saving took, what
+    `may_change` refused and, for a run held for review, what it holds."""
+    gate = wf_ctx.gate
+    out: dict = {"seconds": round(wf_ctx.saving_seconds, 3), **gate.summary()}
+    if held:
+        out["held"] = gate.ops
+        out["held_count"] = len(gate.ops)
+        out["held_until"] = (datetime.now(timezone.utc) + REVIEW_FOR).isoformat()
+    return out
+
+
+def finish_job(
+    ctx: AppContext,
+    job_id: uuid.UUID,
+    wf_ctx: WorkflowContext | None,
+    held: bool,
+    *,
+    log: str | None,
+    step_executions: list[dict] | None,
+    place: str = "device",
+) -> None:
+    """Record a run that got to the end: held for review (`held`), or
+    completed with how its saving went."""
+    if held and wf_ctx is not None:
+        ctx.job_svc.mark_held(
+            job_id,
+            saving_of(wf_ctx, held=True),
+            log=log,
+            step_executions=step_executions,
+        )
+        return
+    if wf_ctx is not None and wf_ctx.gate is not None:
+        ctx.job_svc.set_saving(job_id, saving_of(wf_ctx))
+    ctx.job_svc.mark_completed(
+        job_id,
+        log=log,
+        step_executions=step_executions,
+        affected_records=wf_ctx.affected_records if wf_ctx else [],
+        place=place,
+    )
+
+
 def process_job(
     ctx: AppContext,
     job: WorkflowJobDTO,
@@ -123,6 +172,7 @@ def process_job(
     wf_ctx: WorkflowContext | None = None
     step_executions = None
     failure: Exception | None = None
+    held = False
     with capture_output() as buf:
         try:
             wf_def = find_workflow(job.workflow_name)
@@ -141,18 +191,25 @@ def process_job(
                 wf_ctx.keep_artifacts = _local_keeper(ctx, str(job.id))
             # Whatever the run writes is one event in history, and is kept
             # only if the run gets to the end.
-            with (
-                ctx.all_or_nothing(),
-                ctx.history_svc.batch("workflow", job.workflow_name, str(job.id)),
-            ):
-                step_executions = executor.run(
-                    wf_def,
-                    wf_ctx,
-                    BUILTINS,
-                    initial_outputs=job.input_data or None,
-                    default_timeout_seconds=ctx.config.workflows.step_timeout,
-                    should_stop=lambda: ctx.job_svc.should_stop(job.id),
-                )
+            wf_ctx.gate = ChangeGate(wf_def.may_change)
+            try:
+                with (
+                    ctx.all_or_nothing(),
+                    ctx.history_svc.batch("workflow", job.workflow_name, str(job.id)),
+                ):
+                    step_executions = executor.run(
+                        wf_def,
+                        wf_ctx,
+                        BUILTINS,
+                        initial_outputs=job.input_data or None,
+                        default_timeout_seconds=ctx.config.workflows.step_timeout,
+                        should_stop=lambda: ctx.job_svc.should_stop(job.id),
+                    )
+                    if wf_def.review and wf_ctx.gate.ops:
+                        # Held for review: undone here, saved when approved.
+                        raise Held()
+            except Held:
+                held = True
         except Exception as e:  # recorded on the job below
             failure = e
 
@@ -174,11 +231,13 @@ def process_job(
                 affected_records=wf_ctx.affected_records if wf_ctx else None,
             )
         elif failure is None:
-            ctx.job_svc.mark_completed(
+            finish_job(
+                ctx,
                 job.id,
+                wf_ctx,
+                held,
                 log=text or None,
                 step_executions=step_executions,
-                affected_records=wf_ctx.affected_records if wf_ctx else [],
                 place=place,
             )
         else:

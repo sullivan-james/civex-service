@@ -673,6 +673,15 @@ class WorkflowJobRepository(Protocol):
         step_executions: list[dict] | None = None,
         affected_records: list[dict] | None = None,
     ) -> None: ...
+    def set_saving(
+        self,
+        job_id: uuid.UUID,
+        saving: dict | None,
+        status: str | None = None,
+        affected_records: list[dict] | None = None,
+    ) -> None: ...
+    def held_before(self, when: datetime) -> list[uuid.UUID]: ...
+    def savings_of(self, job_ids: list[uuid.UUID]) -> list[tuple[str, dict]]: ...
     def list_all(
         self,
         status: str | None = None,

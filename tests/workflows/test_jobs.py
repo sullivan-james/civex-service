@@ -21,6 +21,8 @@ from civex.workflows.host import list_definitions
 from civex.workflows.jobs import cache_key, segments
 from civex.workflows.step_runner import LocalStepRunner
 
+from workflows.may import anything_in
+
 IMAGE = "python:3.12-slim@sha256:" + "b" * 64
 OTHER = "python:3.11-slim@sha256:" + "c" * 64
 
@@ -173,7 +175,9 @@ def run_wf(ctx, make_schema, make_collection):
 
     def go(definition: dict[str, Any], runner: Any = None) -> list[dict[str, Any]]:
         (ctx.config.civex_dir / "steps" / "w").mkdir(parents=True, exist_ok=True)
-        wf = WorkflowDef.model_validate({"name": "w", **definition})
+        wf = WorkflowDef.model_validate(
+            {"name": "w", "may_change": anything_in("study"), **definition}
+        )
         wf_ctx = WorkflowContext(
             record=rec,
             dataset=ds,
@@ -207,7 +211,7 @@ def test_a_later_step_sees_the_files_and_env_of_the_job(run_wf) -> None:
             ],
         }
     )
-    assert [o["status"] for o in out] == ["success"] * 3  # with the Apply
+    assert [o["status"] for o in out] == ["success"] * 2
     assert out[1]["outputs"]["log"] == ["job", "deep", "env=job step"]
 
 
@@ -248,7 +252,6 @@ def test_continue_on_error_goes_on(run_wf) -> None:
     assert [(o["step_id"], o["status"]) for o in out] == [
         ("a", "failed"),
         ("b", "success"),
-        ("apply", "success"),
     ]
     assert out[0]["outputs"]["ok"] is False and out[1]["outputs"]["log"] == ["a.txt"]
 
@@ -282,7 +285,6 @@ def test_a_runner_without_jobs_runs_steps_one_by_one_and_honours_continue_on_err
     assert [(o["step_id"], o["status"]) for o in out] == [
         ("a", "failed"),
         ("b", "success"),
-        ("apply", "success"),
     ]
 
 
@@ -298,5 +300,4 @@ def test_a_step_whose_condition_is_false_is_skipped(run_wf) -> None:
     assert [(o["step_id"], o["status"]) for o in out] == [
         ("a", "success"),
         ("b", "skipped"),
-        ("apply", "success"),
     ]

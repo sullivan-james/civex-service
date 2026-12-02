@@ -1,14 +1,14 @@
-"""What a run's code steps would change, held until its Apply step.
+"""What a run's code steps would change, held until the run saves it.
 
 A code step (`run:`, `uses: ./folder`) never writes to the project: what it
 leaves in `changes.json` (and its other answers) is checked when it ends and
-kept here as a `Proposal`. The workflow's Apply step (`civex.apply@1`) writes
-them in order through the run's context, so validation, history and triggers
+kept here as a `Proposal`. The run saves them (an internal Apply step the
+executor adds, `implicit_apply_steps`; never one the workflow lists) in order through the run's context, so validation, history and triggers
 apply as for any change. A later code step is handed its records with what is
 pending laid over them (`overlay`); records an earlier step would create, and
 `civex records find`, see only what has been applied.
 
-A run that fails before its Apply saves nothing of what is pending.
+A run that fails before it saves keeps nothing of what is pending.
 """
 
 from __future__ import annotations

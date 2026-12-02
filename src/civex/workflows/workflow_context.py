@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from civex.domain.dtos import DatasetDTO, FieldDTO, FileRef, RecordDTO, SchemaDTO
 from civex.domain.exceptions import DuplicateRecordError, ValidationError
 from civex.domain.file_refs import without_file_locations
+from civex.workflows.may_change import NotInMayChange, field_ops
 from civex.workflows.progress import RUNS
 
 if TYPE_CHECKING:
@@ -106,6 +107,13 @@ class WorkflowContext:
     # steps need for what is live or destructive (`step_find.find_allowed`,
     # deleting records): nothing is granted when it isn't declared.
     capabilities: list[str] | None = None
+    # The workflow's `may_change`, which every write asks first
+    # (`workflows.may_change.ChangeGate`); None outside a run: not held to one.
+    gate: Any = None
+    # The step whose changes are being saved, named in a refusal.
+    saving_step: str | None = None
+    # Time spent saving what the steps proposed (the run's last phase).
+    saving_seconds: float = 0.0
     # Where this run is: "server" for a host. A run on a server never falls back
     # to running program steps on the machine it happens to be in.
     place: str = "device"
@@ -332,7 +340,78 @@ class WorkflowContext:
         taken, self.duplicates = self.duplicates, []
         return taken
 
+    def _collection_of(self, dto: RecordDTO) -> str | None:
+        if dto.dataset_name:
+            return dto.dataset_name
+        try:
+            return self._app_ctx.dataset_svc.get_by_id(dto.dataset_id).name
+        except Exception:  # noqa: BLE001 - gone: no collection to name
+            return None
+
+    def _fields_of(self, kind: str | None) -> dict[str, FieldDTO]:
+        if not kind:
+            return {}
+        try:
+            return {f.name: f for f in self.schema_fields(kind)}
+        except Exception:  # noqa: BLE001 - an unknown kind: no types to read
+            return {}
+
+    def _let_through(
+        self,
+        record: Any,
+        collection: str | None,
+        kind: str | None,
+        before: dict[str, Any],
+        after: dict[str, Any],
+    ) -> dict[str, Any]:
+        """`after` with every field change the gate refuses put back as in
+        `before` (fields `after` leaves out are being cleared)."""
+        fields = self._fields_of(kind)
+        out = dict(after)
+        for name in set(before) | set(after):
+            old, new = before.get(name), after.get(name)
+            if old == new:
+                continue
+            f = fields.get(name)
+            dtype = f.dtype if f is not None else None
+            label = f.display_name if f is not None else name
+            ok = all(
+                self.gate.check(
+                    record, collection, kind, op, name, label, self.saving_step
+                )
+                for op in field_ops(dtype, old, new)
+            )
+            if not ok:
+                if name in before:
+                    out[name] = old
+                else:
+                    out.pop(name, None)
+        return out
+
     def update_record(self, record_id: str, data: dict[str, Any]) -> RecordDTO:
+        if self.gate is not None:
+            current = self._app_ctx.record_svc.get(record_id)
+            before = without_file_locations(current.data or {})
+            data = self._let_through(
+                current,
+                self._collection_of(current),
+                current.schema_name,
+                before,
+                without_file_locations(data),
+            )
+            if data == before:
+                return current
+            self.gate.ops.append(
+                {
+                    "op": "set",
+                    "record": self.gate.ref(record_id),
+                    "fields": {
+                        k: data.get(k)
+                        for k in set(before) | set(data)
+                        if before.get(k) != data.get(k)
+                    },
+                }
+            )
         try:
             dto = self._app_ctx.record_svc.update(
                 record_id, data, _job_depth=self.job_depth + 1, _cause=self._cause
@@ -369,19 +448,39 @@ class WorkflowContext:
         data: dict[str, Any],
         context_record_id: str | None = None,
     ) -> RecordDTO:
+        parent = context_record_id or (str(self.record.id) if self.record else None)
+        if self.gate is not None:
+            if not self.gate.check(
+                None, dataset_name, schema_name, "add", step=self.saving_step
+            ):
+                raise NotInMayChange(
+                    self.gate.refused[-1]["reason"]
+                    if self.gate.refused
+                    else "this workflow may not add records here"
+                )
         try:
             dto = self._app_ctx.record_svc.add(
                 dataset_name,
                 schema_name,
                 data,
-                parent_record_id=context_record_id
-                or (str(self.record.id) if self.record else None),
+                parent_record_id=parent,
                 _job_depth=self.job_depth + 1,
                 _cause=self._cause,
             )
         except DuplicateRecordError as e:
             self._note_duplicate(e)
             raise
+        if self.gate is not None:
+            self.gate.ops.append(
+                {
+                    "op": "create",
+                    "collection": dataset_name,
+                    "kind": schema_name,
+                    "fields": without_file_locations(data),
+                    "parent": self.gate.ref(parent) if parent else None,
+                    "ref": self.gate.made(str(dto.id)),
+                }
+            )
         self._note_affected(dto, "created")
         return dto
 
@@ -434,8 +533,29 @@ class WorkflowContext:
             page_size=page_size,
         )
 
+    def may_delete(self, record_id: str) -> bool:
+        """Whether deleting `record_id` would get through the gate (nothing
+        noted)."""
+        if self.gate is None or self.gate.observe:
+            return True
+        try:
+            dto = self._app_ctx.record_svc.get(record_id)
+        except Exception:
+            return True  # the delete itself says what is wrong
+        return self.gate.allows(self._collection_of(dto), dto.schema_name, "delete")
+
     def delete_record(self, record_id: str) -> None:
         dto = self._app_ctx.record_svc.get(record_id)
+        if self.gate is not None:
+            if not self.gate.check(
+                dto,
+                self._collection_of(dto),
+                dto.schema_name,
+                "delete",
+                step=self.saving_step,
+            ):
+                raise NotInMayChange(self.gate.refused[-1]["reason"])
+            self.gate.ops.append({"op": "delete", "record": self.gate.ref(record_id)})
         self._app_ctx.record_svc.delete(record_id)
         self._note_affected(dto, "deleted")
 

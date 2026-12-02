@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { StepInfo } from '../../../api/steps'
 import type { StepFolder } from '../../../api/workflows'
-import { APPLY_STEP } from '../../../utils/workflowModel'
 import { Button, Input } from '../../ui'
 
 /** What a new step is, chosen before it exists. */
@@ -42,7 +41,6 @@ export function stepOptions(
   plugins: StepInfo[],
   folders: StepFolder[],
 ): Option[] {
-  const apply = plugins.find((p) => p.id === APPLY_STEP)
   const out: Option[] = [
     {
       key: 'code',
@@ -52,16 +50,6 @@ export function stepOptions(
       pick: { kind: 'code' },
     },
   ]
-  if (apply)
-    out.push({
-      key: apply.id,
-      group: 'Code',
-      name: apply.name,
-      about:
-        firstSentence(apply.description) ||
-        'Writes what the code steps above asked to change.',
-      pick: { kind: 'plugin', id: apply.id },
-    })
   for (const f of folders.filter((f) => !f.error))
     out.push({
       key: `uses:${f.path}`,
@@ -71,7 +59,6 @@ export function stepOptions(
       pick: { kind: 'folder', path: f.path },
     })
   const builtins = plugins
-    .filter((p) => p.id !== APPLY_STEP)
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((p) => ({
       key: p.id,

@@ -23,9 +23,11 @@ def run_pending_jobs(make_context: ContextFactory | None = None) -> None:
     if LOCAL_WORKFLOWS not in ctx.features:
         ctx.close()
         return
+    from civex.workflows.review import expire_held
     from civex.workflows.run import process_job
 
     try:
+        expire_held(ctx)
         while True:
             job = ctx.job_svc.claim_pending()
             if job is None:

@@ -6,6 +6,10 @@ triggers:
     fields: [cover]
 needs:
   network: [pypi.org, files.pythonhosted.org]
+may_change:
+  - kind: book
+    fields: [thumbnail]
+    can: [add_files, remove_files]
 steps:
   - id: shrink
     image: python:3.12-slim
@@ -21,5 +25,3 @@ steps:
       picture.thumbnail((200, 200))
       picture.save("thumbnail.png")
       subprocess.run(["civex", "file", "put", book, "thumbnail", "thumbnail.png"], check=True)
-  - id: apply
-    plugin: civex.apply@1

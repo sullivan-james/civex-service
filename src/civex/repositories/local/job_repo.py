@@ -341,6 +341,54 @@ class LocalWorkflowJobRepository:
             _replace_affected_records(self._s, job_id, affected_records)
             self._s.flush()
 
+    def set_saving(
+        self,
+        job_id: uuid.UUID,
+        saving: dict | None,
+        status: str | None = None,
+        affected_records: list[dict] | None = None,
+    ) -> None:
+        """Keep how the run's saving went (`WorkflowJob.saving`); with `status`,
+        move it on too (held for review, then saved, rejected or expired),
+        with the records saving it touched."""
+        row = self._s.query(WorkflowJob).filter_by(id=job_id).first()
+        if row is None:
+            return
+        row.saving = saving
+        if status is not None:
+            row.status = status
+            if status != "review":
+                row.finished_at = _now()
+        if affected_records is not None:
+            row.affected_records = affected_records or None
+            _replace_affected_schemas(self._s, job_id, affected_records)
+            _replace_affected_records(self._s, job_id, affected_records)
+        self._s.flush()
+
+    def savings_of(self, job_ids: list[uuid.UUID]) -> list[tuple[str, dict]]:
+        """(status, saving) of those runs that have a `saving`, in chunks."""
+        out: list[tuple[str, dict]] = []
+        for i in range(0, len(job_ids), 1000):
+            rows = (
+                self._s.query(WorkflowJob.status, WorkflowJob.saving)
+                .filter(
+                    WorkflowJob.id.in_(job_ids[i : i + 1000]),
+                    WorkflowJob.saving.isnot(None),
+                )
+                .all()
+            )
+            out.extend((r[0], r[1]) for r in rows if r[1])
+        return out
+
+    def held_before(self, when: datetime) -> list[uuid.UUID]:
+        """Runs waiting for review that were held before `when`."""
+        rows = (
+            self._s.query(WorkflowJob.id)
+            .filter(WorkflowJob.status == "review", WorkflowJob.finished_at < when)
+            .all()
+        )
+        return [r[0] for r in rows]
+
     def list_all(
         self,
         status: str | None = None,
@@ -1022,6 +1070,7 @@ def _to_dto(row: WorkflowJob) -> WorkflowJobDTO:
         step_executions=step_executions,
         affected_records=row.affected_records,
         warning_count=row.warning_count or 0,
+        saving=row.saving,
         warnings=[
             {
                 "level": w.level,

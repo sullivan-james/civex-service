@@ -1522,33 +1522,55 @@ def apply_proposal(ctx: Any, proposal: Proposal) -> None:
 
 
 def _apply_proposal(ctx: Any, proposal: Proposal) -> None:
-    going = set(proposal.delete)
-    for rid, fields in proposal.set.items():
-        if rid in going:  # no use setting what is about to go
-            continue
-        ctx.patch_record(rid, fields)
-    made: dict[str, str] = {}  # `@ref` -> the id of the record created
-    for c in proposal.create:
-        dataset = c.get("collection")
-        parent = c.get("parent")
-        if parent and parent.startswith("@"):
-            parent = made[parent]
-        if dataset is None:
-            if parent in proposal.anchor:
-                dataset = proposal.anchor[parent]
-            elif parent:
-                found = ctx.get_record(parent)
-                dataset = found.dataset_name if found else None
-            else:
-                dataset = next(iter(proposal.anchor.values()), None)
-            dataset = dataset or (ctx.dataset.name if ctx.dataset else None)
-        if dataset is None:
-            raise StepContractError("'create' needs a 'collection' here")
-        rec = ctx.create_record(dataset, c["schema"], c.get("fields", {}), parent)
-        if c.get("ref") is not None:
-            made["@" + str(c["ref"])] = str(rec.id)
-    for rid in proposal.delete:
-        ctx.delete_record(rid)
+    """Each change on its own: one the workflow's `may_change` refuses
+    (`NotInMayChange`, noted by the gate) is left out and the rest still save;
+    a record made under a refused one is refused with it."""
+    from civex.workflows.may_change import NotInMayChange
+
+    ctx.saving_step = proposal.step or None
+    try:
+        may_delete = getattr(ctx, "may_delete", lambda rid: True)
+        going = {rid for rid in proposal.delete if may_delete(rid)}
+        for rid, fields in proposal.set.items():
+            if rid in going:  # no use setting what is about to go
+                continue
+            ctx.patch_record(rid, fields)
+        made: dict[str, str | None] = {}  # `@ref` -> the id made (None: refused)
+        for c in proposal.create:
+            dataset = c.get("collection")
+            parent = c.get("parent")
+            if parent and parent.startswith("@"):
+                parent = made.get(parent)
+                if parent is None:
+                    if c.get("ref") is not None:
+                        made["@" + str(c["ref"])] = None
+                    continue  # its parent was not saved
+            if dataset is None:
+                if parent in proposal.anchor:
+                    dataset = proposal.anchor[parent]
+                elif parent:
+                    found = ctx.get_record(parent)
+                    dataset = found.dataset_name if found else None
+                else:
+                    dataset = next(iter(proposal.anchor.values()), None)
+                dataset = dataset or (ctx.dataset.name if ctx.dataset else None)
+            if dataset is None:
+                raise StepContractError("'create' needs a 'collection' here")
+            try:
+                rec = ctx.create_record(
+                    dataset, c["schema"], c.get("fields", {}), parent
+                )
+            except NotInMayChange:
+                rec = None
+            if c.get("ref") is not None:
+                made["@" + str(c["ref"])] = str(rec.id) if rec is not None else None
+        for rid in proposal.delete:
+            try:
+                ctx.delete_record(rid)
+            except NotInMayChange:
+                pass
+    finally:
+        ctx.saving_step = None
 
 
 def hold_changes(
@@ -1571,9 +1593,10 @@ def apply_changes(
 
 
 def _may_delete(ctx: Any) -> bool:
-    """Whether the workflow lets its steps delete: `needs.capabilities` is
-    declared and grants `delete_record` (`delete` does). Not declared: no."""
+    """Whether the workflow's `needs.capabilities` lets its steps delete: not
+    declared, or granting `delete_record` (`delete` does). What may be deleted
+    is the workflow's `may_change`, checked as the run saves."""
     from civex.workflows.host_api import granted
 
     caps = getattr(ctx, "capabilities", None)
-    return caps is not None and "delete_record" in granted(caps)
+    return caps is None or "delete_record" in granted(caps)

@@ -6,11 +6,7 @@ import { Badge, Card, IconButton, Input } from '../../ui'
 import { Menu, type MenuItem } from '../../ui/Menu'
 import { ArrowDown, MoreVertical, Play } from '../../ui/icons'
 import type { DraftStep, WorkflowDraft } from '../../../utils/workflowModel'
-import {
-  APPLY_STEP,
-  isCode,
-  savesChangesFrom,
-} from '../../../utils/workflowModel'
+import { isCode } from '../../../utils/workflowModel'
 import {
   shortPreview,
   startSentence,
@@ -626,16 +622,6 @@ export function PipelineView({
                           savesOf(step) ? `Saves ${savesOf(step)}s` : undefined
                         }
                         updates={isCode(step) ? 'Changes' : undefined}
-                        takes={
-                          step.plugin === APPLY_STEP
-                            ? savesChangesFrom(
-                                draft.steps,
-                                i,
-                                (id) =>
-                                  groups?.find((g) => g.id === id)?.writes,
-                              )
-                            : undefined
-                        }
                         focus={focus}
                         onFocus={onFocus}
                       />

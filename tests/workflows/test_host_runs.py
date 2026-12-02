@@ -33,6 +33,7 @@ _WF = {
     "triggers": {"record_created": {"schema": "sample"}},
     "batch": True,
     "steps": [{"id": "s", "run": f"{sys.executable} - <<'PY'\n{_CODE}PY\n"}],
+    "may_change": [{"kind": "sample", "fields": ["label"], "can": ["update"]}],
 }
 
 

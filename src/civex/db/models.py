@@ -690,7 +690,8 @@ class WorkflowJob(Base):
     A queued or completed workflow execution.
     Jobs are enqueued automatically when a record event matches a workflow trigger,
     or manually via `civex worker enqueue`. The worker drains pending jobs in order.
-    status: pending → running → completed | failed | cancelled
+    status: pending → running → completed | failed | cancelled, or (a run
+    held for review) → review → completed | rejected | expired
     trigger: record_created | record_updated | schedule | workflow_finished | manual
     """
 
@@ -752,6 +753,10 @@ class WorkflowJob(Base):
     warning_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
+    # How the run's saving went (`workflows.may_change`): {"seconds",
+    # "not_allowed": [...], "not_allowed_count", and while it waits for review
+    # (status `review`) "held": [ops], "held_count", "held_until"}.
+    saving: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
 
     record: Mapped[Record] = relationship("Record")
     warnings: Mapped[list["JobWarning"]] = relationship(
