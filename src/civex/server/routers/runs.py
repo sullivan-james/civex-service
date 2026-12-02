@@ -7,6 +7,7 @@ makes (the full job, with every step's input and output, stays under `/jobs`).
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -24,6 +25,7 @@ from civex.server.models import (
     RunRecordChangeBrief,
     RunRecordRowResponse,
     RunRecordsResponse,
+    RunChainLinkResponse,
     RunStepDetailResponse,
     WorkflowRunResponse,
     WorkflowRunStepResponse,
@@ -38,7 +40,11 @@ from civex.workflows.hosted_runs import (
     RerunOptions,
     RerunsRuns,
     ReviewsRuns,
+    STAGE_QUEUED,
+    STAGE_RUNNING,
 )
+from civex.workflows import run_steps
+from civex.workflows.progress import RUNS
 from civex.domain.exceptions import CivexError
 from civex.domain.permissions import WRITE_RECORDS
 from civex.workflows import review
@@ -114,9 +120,10 @@ def get_run(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
             if len(jobs) > MAX_STORY_RECORDS:
                 for st in out.steps or []:
                     st.stories_partial = True
+        _ended_steps(out)
         _whole_log(out)
         return out
-    return WorkflowRunResponse.from_dto(_local_job(ctx, run_id), detail=True)
+    return _local_run(ctx, run_id)
 
 
 def _host_run(hosted: HostedRuns, run_id: str) -> HostRunDetail:
@@ -197,30 +204,91 @@ def _whole_log(out: WorkflowRunResponse) -> None:
 
 def _add_step_totals(out: WorkflowRunResponse, totals: list[dict]) -> None:
     """A host's steps, with how each went on the run's records (the host keeps
-    the logs; civex's own runs say per record)."""
+    the logs; civex's own runs say per record). The host's order stands; a
+    step it left waiting (a built-in it does not run itself) takes its status
+    from the records, as does one only counted."""
+    active = out.status in ("pending", "running")
+    records = out.total if out.total is not None else (out.batch_size or None)
     steps = {st.step_id: st for st in out.steps or []}
     for t in totals:
         st = steps.get(t["step_id"])
+        derived = run_steps.status_from_records(
+            dict(t["statuses"]), active=active, records=records
+        )
         if st is None:
-            statuses = t["statuses"]
             st = WorkflowRunStepResponse(
                 step_id=t["step_id"],
                 plugin=t["plugin"],
-                status="failed"
-                if statuses.get("failed")
-                else "success"
-                if statuses.get("success")
-                else "skipped",
+                status=derived or run_steps.SKIPPED,
                 duration_seconds=t["seconds"],
             )
             steps[st.step_id] = st
+        elif st.status == run_steps.PENDING and derived is not None:
+            st.status = derived
+            st.duration_seconds = st.duration_seconds or t["seconds"]
         if not st.plugin:
             st.plugin = t["plugin"]
         st.records = dict(t["statuses"])
         st.longest_seconds = t["longest"]
         st.error = st.error or t["error"]
-    order = {t["step_id"]: t["position"] for t in totals}
-    out.steps = sorted(steps.values(), key=lambda st: order.get(st.step_id, len(order)))
+    order = run_steps.merge_order(
+        [st.step_id for st in out.steps or []],
+        [(t["step_id"], t["position"]) for t in totals],
+    )
+    out.steps = [steps[i] for i in order]
+
+
+def _ended_steps(out: WorkflowRunResponse) -> None:
+    """On a run that has ended, a step still waiting was never reached."""
+    if out.status in ("pending", "running"):
+        return
+    for st in out.steps or []:
+        st.status = run_steps.ended_status(st.status, out.status)
+
+
+def _local_run(ctx: AppContext, run_id: str) -> WorkflowRunResponse:
+    """A run made here: every step of its workflow, in order, where each
+    stands (the job's steps once it has ended; while it runs, the step the
+    process running it says it is on), and the chain it is in."""
+    job = _local_job(ctx, run_id)
+    out = WorkflowRunResponse.from_dto(job, detail=True)
+    wf = ctx.job_svc.find_workflow(job.workflow_name)
+    defined = [(s.id, s.plugin, s.name) for s in wf.steps] if wf else []
+    current = next(iter(RUNS.of([str(job.id)])), None)
+    since = (
+        datetime.fromtimestamp(current.started, UTC) if current is not None else None
+    )
+    listed = run_steps.local_steps(
+        defined,
+        job.step_executions or [],
+        run_status=job.status,
+        current=current.step if current is not None else None,
+        current_since=since,
+    )
+    have = {st.step_id: st for st in out.steps or []}
+    out.steps = [
+        have.get(x.id)
+        or WorkflowRunStepResponse(
+            step_id=x.id,
+            plugin=x.plugin,
+            status=x.status,
+            duration_seconds=0.0,
+            name=x.name,
+            started_at=x.started_at,
+        )
+        for x in listed
+    ]
+    for x in listed:
+        if x.name and have.get(x.id) is not None:
+            have[x.id].name = x.name
+    if job.status == "pending":
+        out.stage, out.stage_since = STAGE_QUEUED, job.created_at
+    elif job.status == "running":
+        out.stage, out.stage_since = STAGE_RUNNING, since or job.started_at
+    after, then = ctx.job_svc.chain_of(job)
+    out.after = RunChainLinkResponse(**after) if after else None
+    out.then = [RunChainLinkResponse(**x) for x in then]
+    return out
 
 
 def _add_stories(

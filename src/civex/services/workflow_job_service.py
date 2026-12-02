@@ -103,6 +103,11 @@ def _summarise(value: object) -> str | None:
     return text if len(text) <= _VALUE_CHARS else text[: _VALUE_CHARS - 1] + "…"
 
 
+# The status a chain shows for a follower that ran on many records: the most
+# telling of its runs.
+_CHAIN_RANK = {"running": 3, "pending": 2, "failed": 1}
+
+
 class WorkflowJobService:
     def __init__(
         self, repo: WorkflowJobRepository, civex_dir: Path, config_store: ConfigStore
@@ -719,6 +724,57 @@ class WorkflowJobService:
                 break
             names.add(current.workflow_name)
         return names
+
+    def chain_of(
+        self, job: WorkflowJobDTO
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """The chain a run is in, for its page: the run whose end started it
+        (`{workflow, run_id, status}`), and the runs its end started, one per
+        workflow (a follower runs once per record), or while it has not
+        ended, the workflows that will start then (`run_id` None)."""
+        after = None
+        cause = (job.trigger_detail or {}).get("caused_by")
+        if isinstance(cause, dict) and cause.get("job_id"):
+            try:
+                parent = self._repo.get_by_id(uuid.UUID(str(cause["job_id"])))
+            except ValueError:
+                parent = None
+            after = {
+                "workflow": parent.workflow_name
+                if parent
+                else str(cause.get("workflow") or ""),
+                "run_id": str(parent.id) if parent else None,
+                "status": parent.status if parent else "completed",
+            }
+        followers = [
+            w.name
+            for w in self._load_workflows()
+            if w.triggers is not None
+            and w.triggers.workflow_finished is not None
+            and w.triggers.workflow_finished.workflow == job.workflow_name
+        ]
+        then: list[dict[str, Any]] = []
+        if not followers:
+            return after, then
+        if job.status in ("pending", "running"):
+            return after, [
+                {"workflow": n, "run_id": None, "status": "pending"} for n in followers
+            ]
+        by: dict[str, dict[str, Any]] = {}
+        for name in followers:
+            for f in self._repo.list_all(
+                workflow=name, trigger=WORKFLOW_FINISHED, limit=200
+            ):
+                caused = (f.trigger_detail or {}).get("caused_by") or {}
+                if str(caused.get("job_id")) != str(job.id):
+                    continue
+                link = by.setdefault(
+                    name, {"workflow": name, "run_id": str(f.id), "status": f.status}
+                )
+                if _CHAIN_RANK.get(f.status, 0) > _CHAIN_RANK.get(link["status"], 0):
+                    link["status"] = f.status
+        then = list(by.values())
+        return after, then
 
     def _queue_followers(self, job_id: uuid.UUID, succeeded: bool) -> None:
         if self.is_paused():
