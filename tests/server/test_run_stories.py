@@ -27,8 +27,18 @@ def test_saving_steps_add_up_and_problems_merge_by_reason() -> None:
 
 def test_save_to_record_says_what_it_saved() -> None:
     rows = [
-        ("apply", "completed", {}, {"records_set": 1, "records_created": 0, "records_deleted": 0}),
-        ("apply", "completed", {}, {"records_set": 1, "records_created": 1, "records_deleted": 0}),
+        (
+            "apply",
+            "completed",
+            {},
+            {"records_set": 1, "records_created": 0, "records_deleted": 0},
+        ),
+        (
+            "apply",
+            "completed",
+            {},
+            {"records_set": 1, "records_created": 1, "records_deleted": 0},
+        ),
     ]
     saved = run_stories(rows)["apply"]["saved"]
     assert (saved.created, saved.updated, saved.unit) == (1, 2, "record")
@@ -36,7 +46,12 @@ def test_save_to_record_says_what_it_saved() -> None:
 
 def test_gave_counts_records_and_items_and_skips_bookkeeping_and_empties() -> None:
     rows = [
-        ("code", "completed", {}, {"peaks": [1, 2, 3], "log": ["x"], "records_set": 0, "empty": []}),
+        (
+            "code",
+            "completed",
+            {},
+            {"peaks": [1, 2, 3], "log": ["x"], "records_set": 0, "empty": []},
+        ),
         ("code", "completed", {}, {"peaks": [4], "files": 2, "ok": True}),
         ("code", "skipped", {}, {"peaks": [9]}),
     ]
