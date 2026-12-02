@@ -755,3 +755,27 @@ def test_a_malformed_date_on_a_restricted_field_is_refused_locally_too(project):
         with pytest.raises(sync_service.ValidationError):
             w.laptop.record_svc.add("mine", "encounter", {"site": "s", field: value})
     w.laptop.record_svc.add("mine", "encounter", {"site": "s", "note": 123})  # free
+
+
+def test_an_edit_taking_another_records_unique_value_is_refused(project):
+    """A unique key is not a data rule: an edit that would give a record the
+    values another live record holds is refused, as a new one is; one keeping
+    its own values is not."""
+    w = Rules(project)
+    authority = project("authority")
+    send(authority, w.structure)
+    a, b = (w.add("mine", site=n) for n in "ab")
+    send(authority, [a, b])
+    # (the key is the authority's: the laptop does not know of it)
+    authority.schema_svc.set_unique_keys("encounter", [["site"]])
+    authority.commit()
+
+    w.laptop.record_svc.update(str(b.entity_id), {"site": "a"})
+    w.laptop.commit()
+    [takes] = [e for e in w.take() if e.entity_type == "record"]
+    w.laptop.record_svc.update(str(a.entity_id), {"site": "a", "note": "n"})
+    w.laptop.commit()
+    [keeps] = [e for e in w.take() if e.entity_type == "record"]
+    answers, _ = send(authority, [takes, keeps])
+    assert [r[1] for r in answers] == ["rejected", "applied"]
+    assert authority.record_svc.get(str(b.entity_id)).data["site"] == "b"
