@@ -30,6 +30,26 @@ def collect_sha256_refs(value: Any, out: set[str] | None = None) -> set[str]:
     return out
 
 
+def named_file_refs(
+    value: Any, out: list[tuple[str, str]] | None = None
+) -> list[tuple[str, str]]:
+    """Every file reference in `value` as (sha256, file name), found as
+    `collect_sha256_refs` finds them; the name is "" when there is none."""
+    if out is None:
+        out = []
+    if isinstance(value, dict):
+        sha = value.get("sha256")
+        if isinstance(sha, str) and _SHA256_RE.match(sha):
+            name = value.get("filename")
+            out.append((sha, name if isinstance(name, str) else ""))
+        for v in value.values():
+            named_file_refs(v, out)
+    elif isinstance(value, list):
+        for v in value:
+            named_file_refs(v, out)
+    return out
+
+
 def without_file_locations(value: Any) -> Any:
     """`value` with the response-only `location` removed from every file
     reference in it (a `file` value, a `file_list`, or any structure holding
@@ -45,3 +65,37 @@ def without_file_locations(value: Any) -> Any:
     if isinstance(value, list):
         return [without_file_locations(v) for v in value]
     return value
+
+
+def accepted_extensions(accept: Any) -> set[str]:
+    """The extensions a file field's `accept` rule names (".csv,.xlsx" ->
+    {"csv", "xlsx"}), lower case, without the dot. Empty: any file."""
+    if not isinstance(accept, str) or not accept:
+        return set()
+    return {
+        e.strip().lower().lstrip(".")
+        for e in accept.split(",")
+        if e.strip().startswith(".")
+    }
+
+
+def extension_of(filename: str) -> str:
+    """A file name's extension, lower case, without the dot ("" for none)."""
+    _, dot, ext = filename.rpartition(".")
+    return ext.lower() if dot and "/" not in ext else ""
+
+
+# A pattern that ends in a literal extension: `\.wav$`, `\.(?:csv|xlsx)$`,
+# `\.(csv|xlsx)$`. Anything else says nothing about the type.
+_EXT_TAIL = re.compile(
+    r"\\\.(?:\((?:\?:)?([A-Za-z0-9]+(?:\|[A-Za-z0-9]+)*)\)|([A-Za-z0-9]+))\$$"
+)
+
+
+def pattern_extensions(pattern: str) -> set[str]:
+    """The extensions a file-name pattern only matches, when it ends in a
+    literal one (`...\\.(?:csv|xlsx)$` -> {"csv", "xlsx"}); empty otherwise."""
+    m = _EXT_TAIL.search(pattern or "")
+    if not m:
+        return set()
+    return {e.lower() for e in (m.group(1) or m.group(2)).split("|")}

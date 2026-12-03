@@ -6,7 +6,14 @@ from __future__ import annotations
 import logging
 
 from civex.workflows.builtins._table_rows import skipped_summary
-from civex.workflows.logs import capture_output, collapse, concise, rest_of_log
+from civex.workflows.logs import (
+    capture_output,
+    collapse,
+    concise,
+    in_step_order,
+    is_step_mark,
+    step_lines,
+)
 from civex.workflows.trial import clamp_steps
 
 
@@ -53,16 +60,36 @@ def test_skipped_rows_are_one_line_with_each_reason_once() -> None:
     assert skipped_summary(many).endswith("and 2 more reasons")
 
 
-def test_a_runs_log_leaves_out_what_its_steps_already_show() -> None:
+def test_a_hosts_whole_log_is_in_step_order_with_every_line() -> None:
     lines = [
-        "[]   [classify] ✓ 3.4s",
-        "[classify] warm sandbox reused",
-        "[classify] classified 0, skipped 1",
-        "[other] kept",
-        "plain",
+        "[]   [apply] ✓ 0.690s",  # civex's own line, kept by the host
+        "[compute] mean 4.2",
+        "[] (setup) pip install",
+        "[fetch] got 3 files",
+        "[compute] done",
+        "after compute",
     ]
-    shown = {"classify": ["classified 0, skipped 1", "warm sandbox reused"]}
-    assert rest_of_log(lines, shown) == ["  [classify] ✓ 3.4s", "[other] kept", "plain"]
+    assert in_step_order(lines, ["fetch", "compute", "apply"]) == [
+        "[fetch] got 3 files",
+        "[compute] mean 4.2",
+        "(setup) pip install",
+        "[compute] done",
+        "after compute",
+        "[apply] ✓ 0.690s",
+    ]
+    assert step_lines(["[apply] ✓ 1s", "[applyx] no", "[apply] Saved"], "apply") == [
+        "✓ 1s",
+        "Saved",
+    ]
+
+
+def test_the_engines_own_step_lines_are_told_apart() -> None:
+    assert is_step_mark("  [apply] ✓ 0.690s")
+    assert is_step_mark("[s] ✗ StepExecutionError (step): boom")
+    assert is_step_mark("[s] skipped: its condition was not met")
+    assert is_step_mark("✓ done (1.2s total)")
+    assert not is_step_mark("[s] mean 4.2")
+    assert not is_step_mark("Selection 2 is louder")
 
 
 def test_a_trial_step_keeps_runner_notes_only_when_it_failed() -> None:

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { remoteApi } from '../api/remote'
 import { useNavigate, useSearchParams } from 'react-router'
@@ -7,7 +7,7 @@ import { useSchemas } from '../hooks/useSchemas'
 import { useConnectRemote, useRemoteStatus } from '../hooks/useRemote'
 import { useHasFeature } from '../hooks/useFeatures'
 import { errorMessage } from '../lib/errors'
-import { approvalUrl, parseHubAddress } from '../utils/hubAddress'
+import { parseHubAddress } from '../utils/hubAddress'
 import { describeSyncProgress } from '../utils/syncProgress'
 import {
   Button,
@@ -20,9 +20,13 @@ import {
   ProgressBar,
   Spinner,
 } from '../components/ui'
-import { formatTime } from '../utils/dates'
+import {
+  AwaitingApproval,
+  CancelConnect,
+} from '../components/sync/AwaitingApproval'
+import { useApprovalPage } from '../hooks/useApprovalPage'
 
-/** "Connect to a hub": a full page that joins this project to a project on
+/** "Connect to a server": a full page that joins this project to a project on
  * a host. `?url=` fills the address in (the host's "open in the app" link).
  * It uses the same connect as Settings -> Sync; this page only says what will
  * happen first and then follows it through to the end. */
@@ -40,23 +44,14 @@ export default function ConnectPage() {
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [target, setTarget] = useState<ReturnType<typeof parseHubAddress>>(null)
   const [sure, setSure] = useState(false)
-  const opened = useRef<string | null>(null)
 
   const s = startedAt && status.dataUpdatedAt >= startedAt ? status.data : null
   const verify =
     s?.awaiting_approval?.verify_url ?? connect.data?.verify_url ?? null
   const code = s?.awaiting_approval?.code ?? connect.data?.code ?? null
-  // Only a page on the hub's own address is ever opened or linked.
-  const approveAt =
-    verify && code && target ? approvalUrl(verify, code, target.address) : null
-
-  // The approval page opens by itself once, as soon as there is a code.
-  useEffect(() => {
-    if (approveAt && opened.current !== approveAt) {
-      opened.current = approveAt
-      window.open(approveAt, '_blank', 'noopener')
-    }
-  }, [approveAt])
+  // The sign-in page opens by itself once, as soon as there is a code (only
+  // a page on the address being joined).
+  useApprovalPage(verify, code, target?.address)
 
   const phase = s?.progress?.phase
   const usable = phase !== 'copying' && phase !== 'filling'
@@ -86,7 +81,7 @@ export default function ConnectPage() {
   })
   if (!dials)
     return (
-      <Page title="Connect to a hub">
+      <Page title="Connect to a server">
         <ErrorState message="This server does not connect to another one." />
       </Page>
     )
@@ -95,7 +90,12 @@ export default function ConnectPage() {
   const loaded = collections.isSuccess && schemas.isSuccess
   const empty =
     (collections.data?.length ?? 0) + (schemas.data?.length ?? 0) === 0
-  const name = (target ?? parsed)?.name ?? 'the hub'
+  const name = (target ?? parsed)?.name ?? 'the server'
+
+  function back() {
+    setStartedAt(null)
+    connect.reset()
+  }
 
   function start() {
     if (!parsed) return
@@ -125,19 +125,19 @@ export default function ConnectPage() {
     } else {
       body = (
         <div className="max-w-xl space-y-4">
-          <Field label="Hub address">
+          <Field label="Server address">
             <Input
               value={raw}
               onChange={(e) => setRaw(e.target.value)}
-              placeholder="https://hub.example.com/owner/repo"
+              placeholder="https://data.example.org/owner/project"
               className="font-mono"
               autoFocus={!raw}
             />
           </Field>
           {raw.trim() && !parsed && (
             <p role="alert" className="text-xs text-danger">
-              Use a web address like https://hub.example.com/owner/repo, with no
-              user name or password in it.
+              Use a web address like https://data.example.org/owner/project,
+              with no user name or password in it.
             </p>
           )}
           <Disclosure summary="Have an invite code?">
@@ -153,12 +153,12 @@ export default function ConnectPage() {
           {parsed && loaded && (
             <div className="space-y-2 text-sm" data-testid="plan">
               <p>
-                Hub: <strong className="font-mono">{parsed.host}</strong>
+                Server: <strong className="font-mono">{parsed.host}</strong>
               </p>
               {joinedBefore === false && (
                 <p className="text-attention">
                   This project has not connected to {parsed.host} before. Check
-                  that this is the hub you mean.
+                  that this is the server you mean.
                 </p>
               )}
               <p className="text-fg-muted">
@@ -176,7 +176,7 @@ export default function ConnectPage() {
                   />
                   <span>
                     {joinedBefore === false
-                      ? `Send this project's data to ${parsed.host}, a hub I have not used before`
+                      ? `Send this project's data to ${parsed.host}, a server I have not used before`
                       : `Send this project's data to ${parsed.host}`}
                   </span>
                 </label>
@@ -226,14 +226,7 @@ export default function ConnectPage() {
           <Button size="sm" onClick={start}>
             Try again
           </Button>
-          <Button
-            size="sm"
-            variant="link"
-            onClick={() => {
-              setStartedAt(null)
-              connect.reset()
-            }}
-          >
+          <Button size="sm" variant="link" onClick={back}>
             Change the address
           </Button>
         </div>
@@ -241,35 +234,20 @@ export default function ConnectPage() {
     )
   } else if (s?.connecting && s.awaiting_approval) {
     body = (
-      <Card title="Approve in your browser">
-        <p className="text-sm">
-          The hub needs to let this computer in. Check that the page shows this
-          code:
-        </p>
+      <AwaitingApproval
+        title="Approve in your browser"
+        waiting={s.awaiting_approval}
+        address={target?.address ?? null}
+        onCancelled={back}
+      >
+        <p className="text-sm">The server needs to let this computer in.</p>
         <p className="my-3 font-mono text-2xl tracking-wider">
           {s.awaiting_approval.code}
         </p>
-        <div className="flex flex-wrap items-center gap-3">
-          {approveAt && (
-            <Button href={approveAt} target="_blank" rel="noreferrer">
-              Approve in your browser
-            </Button>
-          )}
-          <Spinner />
-          <span className="text-xs text-fg-muted">
-            It carries on by itself once you have approved. The code works until{' '}
-            {formatTime(s.awaiting_approval.expires_at * 1000, {
-              seconds: false,
-            })}
-            .
-          </span>
-        </div>
-        {!approveAt && (
-          <p className="mt-2 text-xs text-fg-muted">
-            Approve this code on {name} yourself, in its devices page.
-          </p>
-        )}
-      </Card>
+        <p className="text-xs text-fg-muted">
+          Approve this code on {name} yourself, in its devices page.
+        </p>
+      </AwaitingApproval>
     )
   } else if (s?.progress) {
     const text = describeSyncProgress(s.progress)
@@ -292,13 +270,16 @@ export default function ConnectPage() {
   } else {
     body = (
       <Card title={`Connecting to ${name}`}>
-        <Spinner />
+        <div className="flex items-center gap-3">
+          <Spinner />
+          {s?.connecting && <CancelConnect onDone={back} />}
+        </div>
       </Card>
     )
   }
 
   return (
-    <Page title="Connect to a hub" loading={undefined}>
+    <Page title="Connect to a server" loading={undefined}>
       {body}
     </Page>
   )

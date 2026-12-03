@@ -65,7 +65,8 @@ from civex.db.models import (
 )
 from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.field_descriptors import UPLOAD_KEY
-from civex.domain.file_refs import collect_sha256_refs
+from civex.domain.file_types import FileTypeRule, kind_of
+from civex.domain.file_refs import named_file_refs
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.merge import value_at
 from civex.domain.sync_page import ACTION_ENTRIES_MAX, budget, take
@@ -460,12 +461,18 @@ class LocalSyncRepository:
             )
         return n
 
-    def kept_on_devices(self, shas: Iterable[str]) -> set[str]:
-        """Of these files, those the schema keeps on devices: every live record
-        citing one holds it only in file fields set not to upload to the host
-        (`upload_to_host` false). A file any record holds in an uploading
-        field is not one, so it still goes. Nothing is read when no field is
-        set that way."""
+    def kept_on_devices(
+        self, shas: Iterable[str], stores: FileTypeRule | None = None
+    ) -> dict[str, str | None]:
+        """Of these files, those that stay on the devices that have them, each
+        with why: None when every live record citing it holds it only in file
+        fields set not to upload to the host (`upload_to_host` false), else the
+        kind of file (`kind_of`) the authority doesn't store (`stores`, "Files
+        this repo stores") that every other citation names it as. A file any
+        record holds in an uploading field under a name the rule takes is not
+        one, so it still goes. Nothing is read when no field is set that way
+        and every file is stored."""
+        rule = stores if stores is not None and not stores.everything else None
         off = {
             str(fid)
             for fid, rules in self._s.execute(
@@ -476,18 +483,30 @@ class LocalSyncRepository:
             )
             if (rules or {}).get(UPLOAD_KEY) is False
         }
-        if not off:
-            return set()
+        if not off and rule is None:
+            return {}
         cited = self.citing_records(shas)
         ids = list(cited)
         uploaded: set[str] = set()
+        refused: dict[str, str] = {}
         for at in range(0, len(ids), 500):
             for rid, data in self._s.execute(
                 select(Record.id, Record.data).where(Record.id.in_(ids[at : at + 500]))
             ):
-                uploading = {k: v for k, v in (data or {}).items() if k not in off}
-                uploaded |= collect_sha256_refs(uploading) & cited[rid]
-        return set().union(*cited.values()) - uploaded
+                mine = cited[rid]
+                for key, value in (data or {}).items():
+                    if key in off:
+                        continue
+                    for sha, name in named_file_refs(value):
+                        if sha not in mine:
+                            continue
+                        if rule is None or rule.takes(name):
+                            uploaded.add(sha)
+                        else:
+                            refused.setdefault(sha, kind_of(name))
+        return {
+            sha: refused.get(sha) for sha in set().union(*cited.values()) - uploaded
+        }
 
     def citing_records(self, shas: Iterable[str]) -> dict[uuid.UUID, set[str]]:
         """The live records citing any of these files, each with which."""
@@ -906,6 +925,17 @@ class LocalSyncRepository:
     def set_readable(self, collections: set[str]) -> None:
         self._meta_row().readable = sorted(collections)
         self._s.flush()
+
+    def stores_files(self) -> str:
+        """The kinds of file the authority last said it stores ("" for every
+        file, and before it has said)."""
+        return self._meta_row().stores_files or ""
+
+    def set_stores_files(self, accept: str) -> None:
+        row = self._meta_row()
+        if (row.stores_files or "") != accept:
+            row.stores_files = accept or None
+            self._s.flush()
 
     def record_ids_in(self, dataset: uuid.UUID) -> set[str]:
         """Every record held here in this collection, deleted ones included."""

@@ -958,8 +958,54 @@ describe('RecordsExplorer', () => {
     expect(within(rail).getByText('Selection')).toBeInTheDocument()
   })
 
-  it('inside a record it is just the rows, with its tools opened in place', async () => {
+  it('with onPick a row is chosen, not opened, and records cannot be changed from it', async () => {
+    const onPick = vi.fn()
     const user = userEvent.setup()
+    renderExplorer(
+      { onPick, pickLabel: 'Test on this' },
+      '/collections/hb?schema=recording',
+    )
+    await screen.findByText('96')
+    // The search and filters stay; the tools that change records go.
+    expect(screen.getByRole('searchbox')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Columns/ })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Export/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^New/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Move to…' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Edit…' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Release these/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'R1' })).toBeNull()
+    const before = screen.getByTestId('where').textContent
+    // A row's own button, and a click on the row itself.
+    await user.click(screen.getByRole('button', { name: 'Test on this: R1' }))
+    expect(onPick).toHaveBeenCalledTimes(1)
+    expect(onPick.mock.calls[0][0]).toMatchObject({ id: 'r1' })
+    await user.click(screen.getByText('R2'))
+    expect(onPick).toHaveBeenCalledTimes(2)
+    expect(onPick.mock.calls[1][0]).toMatchObject({ id: 'r2' })
+    expect(screen.getByTestId('where').textContent).toBe(before)
+  })
+
+  it('with onPick the search box types and clears freely', async () => {
+    // (A record search tied to the chosen sample snapped back on Backspace.)
+    const user = userEvent.setup()
+    renderExplorer(
+      { onPick: vi.fn(), pickLabel: 'Test on this' },
+      '/collections/hb?schema=recording&q=ab',
+    )
+    await screen.findByText('96')
+    const box = screen.getByRole('searchbox')
+    expect(box).toHaveValue('ab')
+    await user.type(box, '{Backspace}{Backspace}')
+    expect(box).toHaveValue('')
+    await user.type(box, 'xy{Backspace}')
+    expect(box).toHaveValue('x')
+    await waitFor(() => expect(search().get('q')).toBe('x'))
+  })
+
+  it('inside a record it shows the same tools as a collection, no toggle', async () => {
     renderExplorer({ root: { id: 'e1' }, scopeLabel: 'E1' }, '/records/e1')
     await screen.findByText('96')
     // The kinds inside are a click each.
@@ -972,37 +1018,18 @@ describe('RecordsExplorer', () => {
     ).toBeInTheDocument()
     // The page's own heading says where we are: no trail repeating it.
     expect(screen.queryByRole('heading', { name: 'Recording' })).toBeNull()
-    // What it contains is the heading; Filter and Charts sit by the search.
     expect(
       within(kinds).getByRole('heading', { name: 'Contains' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Filter' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    )
     expect(screen.getByRole('button', { name: 'Charts' })).toBeInTheDocument()
-    // No tools until asked for; and no second place to go for them.
+    // Filters, columns and export are there at once: no Filter toggle.
     expect(screen.getByRole('searchbox')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Export/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Columns/ })).toBeNull()
-    // Rows can be ticked here as on any list (to edit, run or delete).
-    expect(screen.getAllByRole('checkbox').length).toBeGreaterThan(0)
-    expect(screen.queryByRole('link', { name: /Filter/ })).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Filter' }))
-    expect(screen.getByRole('button', { name: 'Filter' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
     expect(screen.getByRole('button', { name: /^Export/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Columns/ })).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Add filter' }),
-    ).toBeInTheDocument()
-    // Still the same list, inside the same record.
+    expect(screen.getByRole('button', { name: /Filter/ })).toBeInTheDocument()
+    // Rows can be ticked here as on any list (to edit, run or delete).
+    expect(screen.getAllByRole('checkbox').length).toBeGreaterThan(0)
     expect(lastRecordCall().params.get('within')).toBe('e1')
-    await user.click(screen.getByRole('button', { name: 'Filter' }))
-    expect(screen.queryByRole('button', { name: /^Export/ })).toBeNull()
   })
 
   it('moving up a level sets aside a sort and a bare filter that only fit the level below', async () => {

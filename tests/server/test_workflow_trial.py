@@ -220,3 +220,20 @@ def test_a_step_script_is_read_and_saved_next_to_the_workflows(
         ).status_code
         == 422
     )
+
+
+def test_a_trial_names_files_only_on_the_server(
+    client: TestClient, monkeypatch
+) -> None:
+    from civex.workflows import remote_files
+
+    away = {"record_id": "r", "sha256": "a" * 64, "filename": "scan.csv", "size": 8}
+    monkeypatch.setattr(remote_files, "not_here", lambda ctx, files: [away])
+    rid = _record(client, subject="Whale song", title="old")
+    resp = client.post("/api/workflows/try", json={"content": _COPY, "record_id": rid})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert body["steps"] == []
+    assert body["error"]["kind"] == "files_not_here"
+    assert body["files_not_here"] == [away]

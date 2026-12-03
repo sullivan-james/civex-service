@@ -13,6 +13,19 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 - `POST /records/delete-preview` no longer returns `confirm`. Every record
   delete goes to Recently Deleted, so a plain confirmation is always enough; a
   host or client that read `confirm` should just ask for one.
+- A step may carry an optional `name:` (what it is called on screen). A civex
+  before this version refuses `name:` on a `run:`, `file:` or `uses:` step, so
+  a host that runs such workflows needs this version.
+- The authority refuses an upload of a file every live record names as a kind
+  it doesn't store: `415` with `X-Civex-Code: file_not_stored` on
+  `PUT /sync/v1/files/{sha}`, `POST .../parts` and `POST .../upload`, and
+  `code: "file_not_stored"` for that file in a `POST /files/pack` answer. A
+  device of this version keeps such a file; an older device counts it as
+  refused and tries it again on its next pass. A file no record cites yet is
+  taken (its kind can't be told from its bytes).
+- `SyncRepository.kept_on_devices` takes the rule and answers a dict (file ->
+  the kind not stored, or None when its field doesn't upload) instead of a
+  set. A new `sync_meta.stores_files` column (migration `a4c7e2b9d6f3`).
 
 ### Added
 
@@ -38,8 +51,33 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   right of the last. On Linux each window open at once keeps its web data in a
   folder of its own; on Windows they share one, as WebView2 allows. civex
   updates only from the first window, once the others are closed.
+- **Files this repo stores** (Settings, while accepting devices; `[sync]
+  stores_files` in `config.toml`, `PATCH /remote/authority`): choose the kinds
+  of file an authority keeps, as a file field's accepted types are chosen
+  (Images, Audio, PDF, ... and other extensions). None chosen keeps every
+  file, as before. A file of another kind stays on the device that has it:
+  its record syncs in full, the device doesn't send its bytes or count it as
+  owed, sync status says how many stay and why ("12 files stay on this
+  computer: this repo doesn't take .raw files"), and the authority's app says
+  "Stays on the device that has it" instead of calling it missing. Devices
+  learn the rule when they sync (`hello` carries `stores_files`). A file is
+  judged by the names records give it; one with no extension is not stored
+  once a rule is set. It applies to new uploads only: nothing already stored
+  is removed. A host stores the setting through the project's config store.
 
 ### Changed
+
+- Changing a record now keeps its required fields filled and its unique
+  fields unique, as adding one does: an edit, a bulk edit, a workflow's save,
+  a spreadsheet import into existing records and the assistant's update are
+  refused with the same message as a new record ("Missing required fields:
+  code"). Only a change that empties a required field is refused, so a record
+  made before its field became required can still be edited. Adding a record
+  now also refuses a required field sent empty, not only one left out. Undo,
+  and a record brought in from a bundle or a copied project, may keep an
+  empty required field, as the record held it, but still refuse a unique
+  clash; a change arriving from another device at a server
+  is flagged or refused as before.
 
 - The sign-in and "not found" messages no longer tell you to ask an admin:
   they point to the server's sign-in page, or say to check the address.
@@ -47,15 +85,135 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   however much it takes with it: it all goes to Recently Deleted. The dialog
   still says what goes with it and now says it can be restored from Recently
   Deleted. Typing is still asked for deletes that cannot be undone.
+- On a device synced to a server, a workflow run downloads the files its steps
+  need that are only on the server before it starts, and says so in its log
+  ("Downloading recording.wav from the server"); it used to skip the record.
+  A test changes nothing without asking: when the tested record's files are
+  only on the server it stops before running, says which ("recording.wav isn't
+  on this computer. Download it to test?"), and a Download button fetches them
+  and tests again. The trial answer carries them as `files_not_here`. A host
+  is unchanged.
+- The record a workflow test runs on is chosen from the records explorer, with
+  the same search, filters, saved filters, columns and sort as a collection,
+  across every collection. A row click (or its "Test on this" button) picks
+  it; tools that change, export or release records are not shown there. The
+  search box also clears and types normally while a record is chosen (it
+  used to snap back to the chosen record's name). `RecordsExplorer` takes an
+  `onPick` for this, and works the same in a host's embed.
+- The records inside a record show the same tools as a collection: filters,
+  saved filters, columns and export are there at once, with no Filter button
+  to open them first.
+- The built-in "Apply changes" step is now called "Save to record" everywhere
+  (step list, Add menu, run logs, help, test panel). Its card shows one line
+  saying whose work it saves, with counts after a test: "Saves what step 1
+  (ctr) made: 54 fields, 1 file". Its YAML is unchanged (`civex.apply@1`).
+- An open step has one header: its number and name show once, and Rename,
+  Move up, Move down and Remove step are in its ⋮ menu.
+- A workflow run's page explains what each step did, drawn like the
+  workflow's builder: what it got and from where ("8 files from the upload",
+  "from step 1 (Files)"), what it saved (created, updated, unchanged, with
+  links to the records), and why it left files or rows out, grouped by reason
+  with examples ("8 files not saved: no name matched `sel_(\d+)\.wav$` · e.g.
+  a_sel_01.wav (and 7 more)"). Its printed lines sit behind "Full log". A
+  run's warning carries the same reasons; it never ends in an empty reason.
+  A step that saves files leaves out, without a warning, files whose type is
+  outside its pattern's or field's accepted types, and counts them as "not
+  for this step". A run that leaves files or rows unsaved, or saves nothing,
+  shows "Finished with problems" (its status is still completed with
+  warnings). `civex.save_records@1` gives three new outputs: `not_saved`
+  (`[{reason, count, examples}]`), `not_for_step` and `records_saved`; the
+  single-run read gives each step's `depends_on`, `got`, `outputs`, `saved`
+  and `problems`. A host's runs show status, time and log as before.
+- A run on a host's runner has a page you can read top to bottom: what it
+  came to in one sentence ("Saved 25 records (3 new)"), tiles for created,
+  updated, unchanged, not saved and failed, then each step as a card that
+  always reads the same way (what it got on the left, what it gave on the
+  right, one problems box only when there were problems, then Environment and
+  Log, folded), then every record it ran on, by name: status, time, what it
+  changed (old → new, or "12 fields" that opens to their names) and the last
+  line it printed, filtered by how it ended, sorted, a page of 50 at a time.
+  Who started it and why ("Run again by jamie on 25 records from run …"),
+  when and its runner minutes sit quietly by the title. Environment tells how
+  the step's environment was made, in order, when the host says: the image
+  and its digest (pulled or already there, and how long), each setup command
+  with its time and exit code (or the earlier environment it reused), the
+  packages, the cache, the resources given and used, and where it ran.
+  "Gave" counts each declared output across the run and leaves empty ones
+  out; a Save to record step says "Saved 25 records" and which fields it set.
+  While the host keeps them, picking a record shows what each step got and
+  gave on it; after that a line says how long they are kept. For hosts: new
+  `HostEnvironment`/`HostSetupCommand` (`HostStep.built`), `HostRun.rerun_of`,
+  `HostRunDetail.flow_hours`/`flow_kept`, the `KeepsStepFlow` hook and
+  `civex.workflows.host.step_flow` (a step's inputs and outputs cut to a
+  bounded preview, with the host's own masking); `GET /runs/{id}/records`.
+- A run of a batch workflow lists one row per record on its page, each with
+  its own changes (old → new, or "No change") and what the step said about
+  it; a record has no time of its own when only the batch's is known, and the
+  step cards count records, not batches. The Save to record step logs what it
+  saved (counts and field names, never values); the full log holds every
+  step's lines, a host's runner lines included, in step order. A band under
+  the totals shows runner minutes, time per phase (waiting, preparing,
+  running, saving), records a minute, the slowest step and peak memory and
+  CPU against what the step was given. `GET /runs/{id}/records` rows carry
+  `batch` (the batch's size).
+- The authority refuses an upload of a file every live record names as a kind
+  it doesn't store: `415` with `X-Civex-Code: file_not_stored` on
+  `PUT /sync/v1/files/{sha}`, `POST .../parts` and `POST .../upload`, and
+  `code: "file_not_stored"` for that file in a `POST /files/pack` answer. A
+  device of this version keeps such a file; an older device counts it as
+  refused and tries it again on its next pass. A file no record cites yet is
+  taken (its kind can't be told from its bytes).
+- `SyncRepository.kept_on_devices` takes the rule and answers a dict (file ->
+  the kind not stored, or None when its field doesn't upload) instead of a
+  set. A new `sync_meta.stores_files` column (migration `a4c7e2b9d6f3`):
+  a host migrates its projects' schemas before serving this version.
+- The app and the command line say "server" where they said "hub": Connect to
+  a server, Server address, "Not on the server yet" for a file still on its way
+  from another computer, and "Releases are published on a server" (also the
+  sync refusal for a release).
+- Where a host keeps what each step of a run took in and gave itself
+  (`Project.keeps_step_flow`, or a `hosted_runs` with `step_flow`), civex no
+  longer stores step inputs and outputs in its run records: only each step's
+  status, timing, error and counts (for the step cards). The host still gets
+  the steps as they ran on the runs `run_pending` returns. Runs recorded
+  before this keep what they stored. On a device nothing changes.
+- A step's flow masks a secret that is a number too (`step_flow`), as it is
+  in the text of logs.
+- Where a host keeps what each step of a run took in and gave itself
+  (`Project.keeps_step_flow`, or a `hosted_runs` with `step_flow`), civex no
+  longer stores step inputs and outputs in its run records: only each step's
+  status, timing, error and counts (for the step cards; a "not saved"
+  reason keeps its count, not its example names). The host still gets the
+  steps as they ran on the runs `run_pending` and `run_job` return. Runs
+  recorded before this keep what they stored. On a device nothing changes.
+- `step_flow` hands a number to the host's mask as its JSON text, so a secret
+  that is a number is masked like one in text.
 
 ### Fixed
 
+- Connecting to a host that has a sign-in page: Settings → Sync now opens
+  that page and offers it ("Open the sign-in page"), with the code to check
+  there, as the Connect page does, instead of only naming the code. Its status
+  says the address being joined (`awaiting_approval.address`).
+- A connect can be cancelled while it waits to be let in or starts
+  (`POST /remote/connect/cancel`, a Cancel button on Settings → Sync and the
+  Connect page). It leaves no remote set; what a copy had taken stays, and
+  connecting again resumes it.
+- Editing a field on a record no longer puts back another field someone else
+  changed since the page opened. If they changed the same field, the save stops
+  and shows both values, theirs and yours, to keep one. `PATCH /records/{id}`
+  with `merge` takes an optional `base`, what those fields held when the edit
+  began, and answers 409 `conflict_moved` with their current values when one
+  changed in between.
 - `civex sync connect` shows (and opens) only a sign-in page on the server's own
   address, as the app already did.
 - On a host that keeps workflows in its library, a device may publish to it
   whenever the person it acts for may edit workflows. It no longer also needs
   `civex sync device allow-publish`, which is for a server with no people of
   its own.
+- A step can be renamed: click its name (or Rename in the ⋮ menu), Enter or
+  leaving the box saves, Escape cancels. The name is kept as `name:` in the
+  YAML; the step's `id`, which other steps use, does not change.
 
 ## v2.4.1 — large releases list their files again, tests say where they wait (2026-12-01)
 

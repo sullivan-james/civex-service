@@ -17,7 +17,7 @@ import { hostedState } from '../utils/hostedFiles'
  * - otherwise (one volume, nothing wrong) there is nothing to say.
  *
  * On a host that keeps the files (`useHostedFiles`) there are no volumes: a
- * file is shown only when it isn't on the hub yet, is on its way up, or can't
+ * file is shown only when it isn't on the server yet, is on its way up, or can't
  * be reached right now. */
 export function useFileLocationDisplay(
   location: FileLocation | null | undefined,

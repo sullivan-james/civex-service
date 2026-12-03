@@ -64,6 +64,8 @@ export interface RemoteStatus {
     expires_at: number
     /** Where a person approves it, when the server has a page for that. */
     verify_url?: string | null
+    /** The address being joined: a page is opened only on its origin. */
+    address?: string | null
   } | null
 }
 
@@ -109,6 +111,9 @@ export interface Authority {
   /** What devices allowed to publish may share: off, workflows, or all
    * (a workflow's own files too, which are code). */
   library: LibraryMode
+  /** Files this repo stores: kinds as a file field's accepted types are
+   * written ('.raw,image/*'); '' for every file. */
+  stores_files?: string
 }
 
 export type LibraryMode = 'off' | 'workflows' | 'all'
@@ -199,6 +204,10 @@ export interface FilesWaiting {
   ready: number
   /** Only on drives that can't be read right now, in the drive's own words. */
   offline: { volume: string; files: number; reason: string }[]
+  /** Files that stay on this computer: the server doesn't store their kind. */
+  staying?: number
+  /** Those kinds, by extension ('.raw'; '' for none). */
+  staying_kinds?: string[]
 }
 
 export interface SyncResult {
@@ -391,6 +400,8 @@ export const remoteApi = {
     ),
   setLibrary: (library: LibraryMode) =>
     api.patch<Authority>('/remote/authority', { library }),
+  setStoresFiles: (stores_files: string) =>
+    api.patch<Authority>('/remote/authority', { stores_files }),
   allowPublish: ({ name, allowed }: { name: string; allowed: boolean }) =>
     api.post<Authority>(
       `/remote/authority/devices/${encodeURIComponent(name)}/publish`,
@@ -449,6 +460,8 @@ export const remoteApi = {
     api.get<{ joined: boolean | null }>(
       `/remote/known?url=${encodeURIComponent(url)}`,
     ),
+  /** Stops a connect under way; the remote it set is cleared. */
+  cancelConnect: () => api.post<RemoteStatus>('/remote/connect/cancel', {}),
   disconnect: () => api.post<RemoteStatus>('/remote/disconnect', {}),
   syncNow: () => api.post<{ requested: boolean }>('/remote/sync', {}),
   /** Stop warning about every missing file (the records keep citing them). */

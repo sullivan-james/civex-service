@@ -218,7 +218,10 @@ function hint(file: FileLike): string {
   if (loc?.state === 'remote')
     return 'Not downloaded to this computer yet: opening it downloads it.'
   if (loc?.state === 'kept')
-    return 'Kept on devices: this field does not upload its files to the host.'
+    return (
+      loc.reason ||
+      'Kept on devices: this field does not upload its files to the host.'
+    )
   if (loc?.state === 'arriving')
     return 'Uploading: the computer that added it is still sending it.'
   if (loc?.state === 'absent')
@@ -280,7 +283,7 @@ function LocationChip({ file }: { file: FileLike }) {
   )
 }
 
-/** On a host: only that a file isn't on the hub yet, is uploading, or can't be
+/** On a host: only that a file isn't on the server yet, is uploading, or can't be
  * had right now, as a chip whose hover says the same in full. */
 function HostedChip({ file, name }: { file: FileLike; name: string }) {
   const state = hostedState(file.location)
@@ -292,7 +295,7 @@ function HostedChip({ file, name }: { file: FileLike; name: string }) {
         ? 'temporarily unavailable'
         : state === 'kept'
           ? 'kept on devices'
-          : 'not on the hub yet'
+          : 'not on the server yet'
   return (
     <span title={full} role="status" aria-label={`${name}: ${full}`}>
       <Chip

@@ -18,6 +18,9 @@ from civex.server.models import (
     BatchRevertResponse,
     RerunRunRequest,
     RunChangesResponse,
+    RunRecordChangeBrief,
+    RunRecordRowResponse,
+    RunRecordsResponse,
     RunStepDetailResponse,
     WorkflowRunResponse,
     WorkflowRunStepResponse,
@@ -26,11 +29,19 @@ from civex.workflows.hosted_runs import (
     CancelsRuns,
     HostedRuns,
     HostRunDetail,
+    KeepsStepFlow,
     ListsRunJobs,
+    MAX_STEP_LOG_LINES,
     RerunOptions,
     RerunsRuns,
 )
+from civex.server.models import run_stories
+from civex.workflows.step_counts import COUNTS_KEY
+from civex.workflows.logs import in_step_order, is_step_mark, step_lines
 from civex.workflows.trial import clip_value
+
+# The records a run's step cards are read from (what each got, saved and gave).
+MAX_STORY_RECORDS = 500
 
 # A run's log holds the records it was about: for someone who can see everything.
 router = APIRouter(prefix="/runs", tags=["jobs"], dependencies=[reads_whole_project()])
@@ -89,7 +100,13 @@ def get_run(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
         )
         jobs = _host_jobs(hosted, run_id, found)
         if jobs:
-            _add_step_totals(out, ctx.job_svc.step_totals(jobs))
+            sizes = _batch_sizes(ctx, jobs)
+            _add_step_totals(out, _record_totals(ctx, jobs, sizes))
+            _add_stories(out, ctx.job_svc.step_outputs(jobs[:MAX_STORY_RECORDS]), sizes)
+            if len(jobs) > MAX_STORY_RECORDS:
+                for st in out.steps or []:
+                    st.stories_partial = True
+        _whole_log(out)
         return out
     return WorkflowRunResponse.from_dto(_local_job(ctx, run_id), detail=True)
 
@@ -128,6 +145,48 @@ def _local_job(ctx: AppContext, run_id: str):
     return job
 
 
+def _batch_sizes(ctx: AppContext, jobs: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """How many records each run of many (a batch) held, by its id."""
+    return {
+        r["job_id"]: len(r["record_ids"])
+        for r in ctx.job_svc.run_rows(jobs)
+        if r.get("record_ids")
+    }
+
+
+def _record_totals(
+    ctx: AppContext, jobs: list[uuid.UUID], batches: dict[uuid.UUID, int]
+) -> list[dict]:
+    """`step_totals` counted in records: a run of many records (a batch) is
+    one step execution, which stands for each of its records."""
+    totals = ctx.job_svc.step_totals(jobs)
+    if not batches:
+        return totals
+    by_step = {t["step_id"]: t for t in totals}
+    for jid, n in batches.items():
+        for one in ctx.job_svc.step_totals([jid]):
+            t = by_step.get(one["step_id"])
+            if t is None:
+                continue
+            for status, count in one["statuses"].items():
+                t["statuses"][status] = t["statuses"].get(status, 0) + count * (n - 1)
+    return totals
+
+
+def _whole_log(out: WorkflowRunResponse) -> None:
+    """A host's whole log in the order of the run's steps, every line kept,
+    and the log of a step the host does not run itself (Save to record, a
+    built-in) from what the run printed under it."""
+    if out.log is None:
+        return
+    lines = in_step_order(out.log.splitlines(), [st.step_id for st in out.steps or []])
+    out.log = "\n".join(lines)
+    for st in out.steps or []:
+        if not st.log:
+            said = [x for x in step_lines(lines, st.step_id) if not x.startswith("✓")]
+            st.log = said[-MAX_STEP_LOG_LINES:]
+
+
 def _add_step_totals(out: WorkflowRunResponse, totals: list[dict]) -> None:
     """A host's steps, with how each went on the run's records (the host keeps
     the logs; civex's own runs say per record)."""
@@ -156,6 +215,31 @@ def _add_step_totals(out: WorkflowRunResponse, totals: list[dict]) -> None:
     out.steps = sorted(steps.values(), key=lambda st: order.get(st.step_id, len(order)))
 
 
+def _add_stories(
+    out: WorkflowRunResponse, rows: list, sizes: dict[uuid.UUID, int]
+) -> None:
+    """A host's steps, with what each got, saved, left out and gave."""
+    stories = run_stories(rows, sizes)
+    for st in out.steps or []:
+        story = stories.get(st.step_id)
+        if story is None:
+            continue
+        st.got = story["got"]
+        st.saved = story["saved"]
+        st.problems = story["problems"]
+        st.gave = story["gave"]
+
+
+def _summary(log: str | None) -> str | None:
+    """The last line a run printed, short: never the engine's own line about
+    how a step went (that is the log's)."""
+    for line in reversed((log or "").splitlines()):
+        line = line.strip()
+        if line and not is_step_mark(line):
+            return line[:200]
+    return None
+
+
 def _run_jobs(
     ctx: AppContext, run_id: str
 ) -> tuple[list[uuid.UUID], HostRunDetail | None]:
@@ -181,6 +265,121 @@ def run_changes(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
     return RunChangesResponse(**ctx.history_svc.run_changes([b.id for b in batches]))
 
 
+@router.get("/{run_id}/records", response_model=RunRecordsResponse)
+def run_records(
+    run_id: str,
+    status: str | None = Query(default=None, description="Only records that ended so."),
+    sort: str = Query(
+        default="order",
+        pattern="^(order|status|slowest)$",
+        description="order (as run), status (failed first) or slowest.",
+    ),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    ctx: AppContext = Depends(get_read_ctx),
+):
+    """A run's records, a page at a time: each with its name, how it went, how
+    long it took, the last line it printed and what it changed."""
+    jobs, found = _run_jobs(ctx, run_id)
+    rows = _per_record(ctx.job_svc.run_rows(jobs), found)
+    statuses: dict[str, int] = {}
+    for r in rows:
+        statuses[r["status"]] = statuses.get(r["status"], 0) + 1
+    if status:
+        rows = [r for r in rows if r["status"] == status]
+    if sort == "status":
+        rows.sort(key=lambda r: r["status"] != "failed")
+    elif sort == "slowest":
+        rows.sort(key=lambda r: -(r["seconds"] or 0.0))
+    page = rows[offset : offset + limit]
+    ids = list(dict.fromkeys(r["job_id"] for r in page))
+    logs = ctx.job_svc.run_logs(ids)
+    alone = [str(r["job_id"]) for r in page if not r["batch"]]
+    together = [r for r in page if r["batch"]]
+    changes = ctx.history_svc.changes_of_runs(alone) if alone else {}
+    batch_changes = (
+        ctx.history_svc.changes_of_records(
+            list({str(r["job_id"]) for r in together}),
+            [str(r["record_id"]) for r in together],
+        )
+        if together
+        else {}
+    )
+    notes = (
+        ctx.job_svc.run_notes(
+            list({r["job_id"] for r in together}),
+            [str(r["record_id"]) for r in together],
+        )
+        if together
+        else {}
+    )
+    names = {
+        str(r.id): r
+        for r in ctx.record_svc.labels(
+            [str(r["record_id"]) for r in page if r["record_id"]]
+        )
+    }
+    out = []
+    for r in page:
+        rid = str(r["record_id"]) if r["record_id"] else None
+        rec = names.get(rid) if rid else None
+        error, log = logs.get(r["job_id"], (None, None))
+        if r["batch"]:
+            ch = batch_changes.get((str(r["job_id"]), rid or ""), {})
+            said = notes.get((r["job_id"], rid or ""))
+            error = r["error"] or (error if r["status"] == "failed" else None)
+        else:
+            ch = changes.get(str(r["job_id"]), {})
+            said = _summary(log)
+            error = r["error"] or error
+        out.append(
+            RunRecordRowResponse(
+                job_id=str(r["job_id"]),
+                record_id=rid,
+                name=rec.natural_name if rec else None,
+                kind=rec.schema_name if rec else None,
+                status=r["status"],
+                seconds=r["seconds"],
+                batch=r["batch"],
+                error=error,
+                summary=said,
+                changes=[RunRecordChangeBrief(**c) for c in ch.get("records", [])],
+                more_changes=ch.get("more", 0),
+            )
+        )
+    return RunRecordsResponse(
+        rows=out, total=len(rows), statuses=statuses, offset=offset, limit=limit
+    )
+
+
+def _per_record(rows: list[dict], found: HostRunDetail | None) -> list[dict]:
+    """A run's civex runs as one row per record: a run of many records (a
+    batch) gives each of them a row, with no time of its own (only the batch's
+    is known), failed where the host says that record failed."""
+    failed = (
+        {f.record_id: f.error for f in (found.failed_records or [])} if found else {}
+    )
+    out: list[dict] = []
+    for r in rows:
+        many = r.get("record_ids")
+        if not many:
+            out.append({**r, "batch": None, "error": None})
+            continue
+        for rid in many:
+            why = failed.get(rid)
+            out.append(
+                {
+                    "job_id": r["job_id"],
+                    "record_id": rid,
+                    "status": "failed" if why is not None else r["status"],
+                    "seconds": None,
+                    "batch": len(many),
+                    "error": why or None,
+                }
+            )
+    return out
+
+
 @router.get("/{run_id}/steps/{step_id}", response_model=RunStepDetailResponse)
 def run_step(
     run_id: str,
@@ -192,8 +391,16 @@ def run_step(
     ),
     ctx: AppContext = Depends(get_read_ctx),
 ):
-    """What one step took in and gave, long values cut."""
-    jobs, _ = _run_jobs(ctx, run_id)
+    """What one step took in and gave, long values cut. Where the host keeps
+    it for a while (`KeepsStepFlow`), from the host: gone once it is not kept."""
+    jobs, found = _run_jobs(ctx, run_id)
+    hosted = _hosted(ctx)
+    if (
+        found is not None
+        and found.flow_hours is not None
+        and isinstance(hosted, KeepsStepFlow)
+    ):
+        return _kept_step(hosted, run_id, step_id, record, found.flow_hours)
     record_id = None
     if record:
         try:
@@ -212,6 +419,9 @@ def run_step(
     )
     if job is None or step is None:
         raise HTTPException(404, detail=f"Step '{step_id}' did not run here.")
+    if isinstance(step.get("outputs"), dict) and COUNTS_KEY in step["outputs"]:
+        # Only counts kept: the host kept what it took in and gave.
+        raise HTTPException(410, detail="Step details are not kept here.")
     inputs, cut_in = clip_value(step.get("inputs") or {})
     outputs, cut_out = clip_value(step.get("outputs"))
     return RunStepDetailResponse(
@@ -225,6 +435,27 @@ def run_step(
         outputs=outputs,
         error=step.get("error"),
         clipped=cut_in or cut_out,
+    )
+
+
+def _kept_step(
+    hosted: KeepsStepFlow, run_id: str, step_id: str, record: str | None, hours: float
+) -> RunStepDetailResponse:
+    kept = hosted.step_flow(run_id, step_id, record)
+    if kept is None:
+        raise HTTPException(410, detail=f"Step details are kept for {hours:g} hours.")
+    return RunStepDetailResponse(
+        job_id=str(kept.get("job_id") or ""),
+        record_id=kept.get("record_id"),
+        step_id=step_id,
+        plugin=str(kept.get("plugin") or ""),
+        status=str(kept.get("status") or ""),
+        duration_seconds=float(kept.get("duration_seconds") or 0.0),
+        inputs=kept.get("inputs") or {},
+        outputs=kept.get("outputs"),
+        error=kept.get("error"),
+        clipped=bool(kept.get("clipped")),
+        names_only=kept.get("clipped") == "names",
     )
 
 

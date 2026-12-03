@@ -1,6 +1,10 @@
+---
+audience: desktop
+---
+
 # Hosting civex
 
-A host that serves many projects (civex-hub) serves the same built frontend at
+A host that serves many projects serves the same built frontend at
 a path of its own and hands it a boot object. `render_app_page(dist, base=...,
 boot=...)` (`civex.server.app_page`) writes the base path into `<base href>`
 and the boot object into `window.__CIVEX__`, before the app starts.
@@ -29,7 +33,7 @@ of every page, above civex's own top bar (or alone, when embedded). It is given
 const { register, shared } = window.__CIVEX__
 const { createElement: h } = shared.react
 register('app.header', ({ path }) => h('nav', null, `Project tabs at ${path}`), {
-  id: 'hub-header',
+  id: 'host-header',
 })
 ```
 
@@ -64,7 +68,7 @@ some of them everywhere. `/settings/shortcut` stays under `desktop`. `settings` 
 section counts as off, in the server and the app (`features.enabled`), and
 `PATCH /settings/identity` is refused too.
 
-For a hub that owns all settings, leave out of `features`:
+For a host that owns all settings, leave out of `features`:
 
 | Feature | What goes |
 |---|---|

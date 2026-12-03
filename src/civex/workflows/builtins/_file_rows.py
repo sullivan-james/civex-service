@@ -24,9 +24,18 @@ from civex.domain.exceptions import CivexError
 from civex.workflows.builtins._host import context_dataset_name, schema_dict
 from civex.workflows.workflow_context import WorkflowContext
 
+from civex.domain.file_refs import (
+    accepted_extensions,
+    extension_of,
+    pattern_extensions,
+)
 from civex.workflows.builtins._refusals import GONE, refused
+from civex.workflows.not_saved import NotSaved
 
 log = logging.getLogger(__name__)
+
+#: Records named in `records_saved` at most; the counts stay exact.
+MAX_RECORD_IDS = 200
 
 #: What a file does when a record with its key already exists.
 UPDATE, SKIP, ADD_NEW = "update", "skip", "add_new"
@@ -158,14 +167,11 @@ def save_files(
         f" matched by '{pattern}'" if matching else " (each a new record)",
     )
 
-    field_type = next(
-        (
-            f["dtype"]
-            for f in schema_dict(ctx, schema_name)["fields"]
-            if f["name"] == file_field
-        ),
+    field = next(
+        (f for f in schema_dict(ctx, schema_name)["fields"] if f["name"] == file_field),
         None,
     )
+    field_type = field["dtype"] if field else None
     if field_type not in ("file", "file_list"):
         raise ValueError(
             f"'{file_field}' is not a file field of '{schema_name}'"
@@ -173,10 +179,39 @@ def save_files(
         )
     as_list = field_type == "file_list"
 
+    # A file of a type this step doesn't take (its field's `accept`, or the
+    # extension its pattern ends in) is passed over without a warning: in a
+    # drop of wavs, contours and CTR files, each saving step takes its own.
+    takes = [
+        exts
+        for exts in (
+            accepted_extensions(
+                ((field or {}).get("restrictions") or {}).get("accept")
+            ),
+            pattern_extensions(pattern) if pat is not None else set(),
+        )
+        if exts
+    ]
+    not_for_step = [
+        ref
+        for ref in files
+        if any(extension_of(ref.get("filename", "")) not in exts for exts in takes)
+    ]
+    if not_for_step:
+        log.info(
+            "%d file(s) not for this step (it takes %s)",
+            len(not_for_step),
+            ", ".join(f".{e}" for e in sorted(set.intersection(*takes))) or "none",
+        )
+        passed = {id(ref) for ref in not_for_step}
+        files = [ref for ref in files if id(ref) not in passed]
+
     created = updated = unchanged = 0
     unmatched: list[str] = []
     ambiguous: list[str] = []
     skipped_rows: list[str] = []
+    not_saved = NotSaved()
+    records_saved: list[dict[str, str]] = []
 
     by_key: dict[str, list[str]] = {}
     if pat is not None and matching:
@@ -204,8 +239,10 @@ def save_files(
                 raise
             log.warning("  x cannot create %s from '%s': %s", schema_name, name, e)
             unmatched.append(f"{name} (not saved: {e})")
+            not_saved.add(f"refused: {e}", name)
             return False
         log.info("  created '%s' -> %s %s", name, schema_name, child["id"][:8])
+        records_saved.append({"id": child["id"], "action": "created"})
         return True
 
     for ref in files:
@@ -219,6 +256,7 @@ def save_files(
         if not m:
             log.warning("Pattern did not match filename '%s'", filename)
             unmatched.append(filename)
+            not_saved.add(f"no name matched `{pattern}`", filename)
             continue
         key_value = _normalise(m.group(1))
         clashing = by_key.get(key_value, [])
@@ -233,6 +271,7 @@ def save_files(
             ambiguous.append(
                 f"{filename} (key {key_value} is also in: {', '.join(others)})"
             )
+            not_saved.add("another file has the same key", filename)
             continue
 
         found_record = record_for_key(
@@ -248,6 +287,10 @@ def save_files(
                 f"{filename}: {schema_name} with {key_field} {key_value} already "
                 "exists, left as it is"
             )
+            not_saved.add(
+                f"a {schema_name} with that {key_field} already exists, left as it is",
+                filename,
+            )
             continue
         try:
             # Only the file field: the record's other values stay as they are now.
@@ -257,8 +300,10 @@ def save_files(
             after = ctx.patch_record(child["id"], {file_field: value}).to_dict()
             if after.get("updated_at") == child.get("updated_at"):
                 unchanged += 1
+                records_saved.append({"id": child["id"], "action": "unchanged"})
             else:
                 updated += 1
+                records_saved.append({"id": child["id"], "action": "updated"})
         except CivexError as e:
             # A schema restriction violation, or the matched record being
             # deleted concurrently, reports this one file rather than aborting
@@ -267,14 +312,17 @@ def save_files(
                 raise
             log.warning("  x cannot update %s %s: %s", schema_name, child["id"][:8], e)
             unmatched.append(f"{filename} (could not update record: {e})")
+            not_saved.add(f"could not update the record: {e}", filename)
 
     log.info(
-        "Done: %d created, %d updated, %d unchanged, %d not saved, %d ambiguous",
+        "Done: %d created, %d updated, %d unchanged, %d not saved, %d ambiguous"
+        ", %d not for this step",
         created,
         updated,
         unchanged,
         len(unmatched),
         len(ambiguous),
+        len(not_for_step),
     )
     return {
         "created": created,
@@ -284,4 +332,7 @@ def save_files(
         "skipped_rows": skipped_rows,
         "unmatched": unmatched,
         "ambiguous": ambiguous,
+        "not_saved": not_saved.to_list(),
+        "not_for_step": len(not_for_step),
+        "records_saved": records_saved[:MAX_RECORD_IDS],
     }

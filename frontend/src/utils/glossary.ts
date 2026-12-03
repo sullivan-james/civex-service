@@ -20,6 +20,8 @@ export const GLOSSARY = {
   /** What the host did for a step. */
   hostNotes: 'From the host',
   environment: 'Environment',
+  /** The step that writes what the code steps asked to change (civex.apply). */
+  saveToRecord: 'Save to record',
 } as const
 
 /** The status of a run, as people say it. `failed` stays "Failed": a run that

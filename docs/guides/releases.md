@@ -5,15 +5,15 @@ or a data deposit can say exactly which data it used ("release `v1`, content
 hash `sha256:4f1c…`"), and that data can be had back later, however much the
 project has changed since.
 
-!!! note "Releases are published on a civex hub"
+!!! note "Releases are published on a server"
     A release made on a personal computer would be neither authentic nor
     reachable by anyone else, so **a release is made, kept and shared by a host
-    (a civex hub), and is never synced**. Only a host switches it on (the
+    (a server), and is never synced**. Only a host switches it on (the
     `releases` feature); the app on your computer has no Releases pages, and
     `civex release` only says so: there is no command to create, list, read or
     export one here. A bundle (`civex bundle export`) is the free, local copy;
-    a release is the hub's layer over it: a permanent name, frozen content, a
-    citation, a public page and access control. To take a hub's release, use
+    a release is the host's layer over it: a permanent name, frozen content, a
+    citation, a public page and access control. To take a server's release, use
     `civex clone <repo-url> --release NAME` (see below). Releases an older civex
     made on a computer are no longer shown there.
 
@@ -43,8 +43,8 @@ drives plugged in.
 
 ## Making one
 
-civex's own app has no screen that makes a release: the host does (a civex
-hub has its own full-page wizard). In civex's records list, **Release these…**
+civex's own app has no screen that makes a release: the host does (a host can offer its own
+full-page wizard). In civex's records list, **Release these…**
 (on a host that mounts the app with an `onRelease` handler; otherwise it is
 not shown) hands the host the chosen records, or the query behind them, and
 the host takes it from there. The handler receives the JSON of the API's
@@ -69,7 +69,7 @@ does not use Python can call `POST /releases/plan` and `POST /releases`
 with the same JSON.
 
 There is no command that makes one: `civex release create` was removed, and
-`civex release` says "Releases are published on a civex hub".
+`civex release` says "Releases are published on a server".
 
 Making, correcting, withdrawing and yanking a release need the **release**
 permission (`release`). A role that could change the project's structure
@@ -195,7 +195,7 @@ that is a download you read into a new project with `civex bundle import`; or
 let civex do both:
 
 ```bash
-civex clone https://hub.example.org/ada/seals/data --release v1
+civex clone https://data.example.org/ada/seals/data --release v1
 ```
 
 This makes a new project from the release: nothing is joined or synced, and

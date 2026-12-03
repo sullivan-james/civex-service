@@ -11,7 +11,6 @@ go through ctx.create_record()/ctx.update_record() for job_depth propagation
 
 from __future__ import annotations
 
-import dataclasses
 import sys
 
 import pandas as pd
@@ -20,6 +19,11 @@ import pytest
 from civex.context import AppContext
 from civex.workflows.workflow_context import WorkflowContext
 from builtin_steps._steps import get_plugin
+
+
+def _counts(outputs: dict) -> dict:
+    """A saving step's counts, without its grouped reasons and record ids."""
+    return {k: v for k, v in outputs.items() if k not in ("not_saved", "records_saved")}
 
 
 def _wf_ctx(app_ctx: AppContext, record, dataset) -> WorkflowContext:
@@ -223,7 +227,7 @@ def test_rows_to_records_creates_one_record_per_row(
     df = pd.DataFrame([{"name": "Alice", "age": 30}, {"name": "Bob", "age": 25}])
     result = registration.invoke({"rows": df}, config, wf_ctx, 60.0)
 
-    assert result.outputs == {
+    assert _counts(result.outputs) == {
         "saved": 2,
         "created": 2,
         "updated": 0,
@@ -362,7 +366,7 @@ def test_upsert_records_creates_then_updates_by_key(
     result1 = registration.invoke(
         {"rows": pd.DataFrame([{"sku": "A1", "qty": 5}])}, config, wf_ctx, 60.0
     )
-    assert result1.outputs == {
+    assert _counts(result1.outputs) == {
         "saved": 1,
         "created": 1,
         "updated": 0,
@@ -374,7 +378,7 @@ def test_upsert_records_creates_then_updates_by_key(
     result2 = registration.invoke(
         {"rows": pd.DataFrame([{"sku": "A1", "qty": 9}])}, config, wf_ctx, 60.0
     )
-    assert result2.outputs == {
+    assert _counts(result2.outputs) == {
         "saved": 1,
         "created": 0,
         "updated": 1,
@@ -404,7 +408,7 @@ def test_upsert_records_skips_and_names_rows_with_missing_key_value(
     )
 
     # Counted and named now, not dropped without a word.
-    assert result.outputs == {
+    assert _counts(result.outputs) == {
         "saved": 0,
         "created": 0,
         "updated": 0,
@@ -412,6 +416,9 @@ def test_upsert_records_skips_and_names_rows_with_missing_key_value(
         "skipped": 1,
         "skipped_rows": ["Row 1: no sku to match it by"],
     }
+    assert result.outputs["not_saved"] == [
+        {"reason": "no sku to match it by", "count": 1, "examples": ["row 1"]}
+    ]
 
 
 def test_upsert_records_counts_validation_failures_as_skipped_and_continues(

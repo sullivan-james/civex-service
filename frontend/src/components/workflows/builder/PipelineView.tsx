@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { TrialStage } from '../../../api/workflows'
 import type { StepInfo } from '../../../api/steps'
-import { Badge, Card, IconButton } from '../../ui'
+import { Badge, Card, IconButton, Input } from '../../ui'
 import { Menu, type MenuItem } from '../../ui/Menu'
 import { ArrowDown, MoreVertical, Play } from '../../ui/icons'
 import type { DraftStep, WorkflowDraft } from '../../../utils/workflowModel'
@@ -14,9 +14,10 @@ import {
 import {
   shortPreview,
   startSentence,
-  stepName,
+  stepTitle,
   type StepFlow as Flow,
 } from '../../../utils/workflowFlow'
+import { environmentOf } from '../../../utils/workflowEnvironments'
 import { runKey, useSample, type LiveSeen, type StepRan } from '../Sample'
 import { StepGave } from './StepGave'
 import { firstLine } from '../../../utils/stepGave'
@@ -237,6 +238,8 @@ export function PipelineView({
   onTest,
   readOnly = false,
   onMove,
+  onRename,
+  onRemove,
 }: {
   /** The editor of what is selected, shown in its card. */
   open?: ReactNode
@@ -245,6 +248,11 @@ export function PipelineView({
   /** Move step `i` up (-1) or down (1); steps are named by id, so what refers
    * to a step follows it. */
   onMove?: (i: number, by: -1 | 1) => void
+  /** Give step `i` a name of its own ('' = back to what it runs); its id,
+   * which other steps refer to it by, stays. */
+  onRename?: (i: number, name: string) => void
+  /** Remove step `i`. */
+  onRemove?: (i: number) => void
   /** What is open beside the pipeline: `start`, or a step's place from 0. */
   selected?: 'start' | number | null
   /** The step to mark for a moment (the one just added). */
@@ -275,6 +283,21 @@ export function PipelineView({
   addAt?: (at: number) => ReactNode
 }) {
   const [shown, setShown] = useState<string | null>(null)
+  // The step whose name is being typed, by place, and what is typed.
+  const [renaming, setRenaming] = useState<number | null>(null)
+  const [typed, setTyped] = useState('')
+  const title = (i: number) => stepTitle(draft.steps[i], plugins)
+  const startRename = (i: number) => {
+    setTyped(title(i))
+    setRenaming(i)
+  }
+  const finishRename = (i: number) => {
+    if (renaming !== i) return
+    setRenaming(null)
+    const name = typed.trim()
+    // Left as it shows: nothing to save (a step keeps no name it was not given).
+    if (name !== title(i)) onRename?.(i, name)
+  }
   // A step can't move past one whose result it uses, or that uses its result.
   const blockedBy = (upper: number, lower: number): string | null => {
     const hit = flows[lower]?.gets.find(
@@ -309,18 +332,32 @@ export function PipelineView({
     const up = i > 0 ? blockedBy(i - 1, i) : 'it is first'
     const down = i < draft.steps.length - 1 ? blockedBy(i, i + 1) : 'it is last'
     return [
-      {
-        label: 'Move up',
-        disabled: up !== null,
-        hint: up ?? undefined,
-        onClick: () => onMove?.(i, -1),
-      },
-      {
-        label: 'Move down',
-        disabled: down !== null,
-        hint: down ?? undefined,
-        onClick: () => onMove?.(i, 1),
-      },
+      ...(onRename ? [{ label: 'Rename', onClick: () => startRename(i) }] : []),
+      ...(onMove
+        ? [
+            {
+              label: 'Move up',
+              disabled: up !== null,
+              hint: up ?? undefined,
+              onClick: () => onMove(i, -1),
+            },
+            {
+              label: 'Move down',
+              disabled: down !== null,
+              hint: down ?? undefined,
+              onClick: () => onMove(i, 1),
+            },
+          ]
+        : []),
+      ...(onRemove
+        ? [
+            {
+              label: 'Remove step',
+              variant: 'danger' as const,
+              onClick: () => onRemove(i),
+            },
+          ]
+        : []),
     ]
   }
   const { data: groups } = useSources(content, scripts, draft.steps.length)
@@ -372,12 +409,7 @@ export function PipelineView({
         </p>
       )}
       {draft.steps.map((step, i) => {
-        const plugin = plugins.find((p) => p.id === step.plugin)
-        const title = step.run
-          ? (step.run.file ?? stepName(step.id))
-          : step.uses
-            ? step.uses.replace(/^\.\//, '')
-            : (plugin?.name ?? (step.plugin || 'Step without a kind'))
+        const name = title(i)
         // Loaded without a plugin, code or folder: nothing in the builder
         // makes one, so it is shown as broken until it is given a kind.
         const kindless = !step.run && step.uses === undefined && !step.plugin
@@ -452,7 +484,46 @@ export function PipelineView({
                         prepared[step.id] === step.run?.setup.join('\n') && (
                           <Badge>prepared</Badge>
                         )}
-                      {title}
+                      {renaming === i ? (
+                        <Input
+                          size="sm"
+                          aria-label={`Name of step ${i + 1}`}
+                          className="min-w-0 max-w-xs"
+                          autoFocus
+                          value={typed}
+                          onChange={(e) => setTyped(e.target.value)}
+                          onFocus={(e) => e.target.select()}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              finishRename(i)
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              setRenaming(null)
+                            }
+                          }}
+                          onBlur={() => finishRename(i)}
+                        />
+                      ) : onRename && !readOnly ? (
+                        <button
+                          type="button"
+                          className="min-w-0 text-left [overflow-wrap:anywhere] hover:underline"
+                          title="Rename"
+                          aria-label={`Rename step ${i + 1}: ${name}`}
+                          onClick={() => startRename(i)}
+                        >
+                          {name}
+                        </button>
+                      ) : (
+                        name
+                      )}
+                      {step.run?.image && (
+                        <Badge variant="default">
+                          {environmentOf(step.run.image)?.label ??
+                            step.run.image}
+                        </Badge>
+                      )}
                       {needs(i) && NEEDS}
                     </span>
                   }
@@ -491,7 +562,7 @@ export function PipelineView({
                         >
                           {selected === i ? 'Close' : 'Edit'}
                         </Link>
-                        {onMove && (
+                        {(onMove || onRename || onRemove) && (
                           <Menu
                             items={moveItems(i)}
                             trigger={({ open, toggle }) => (
@@ -557,7 +628,12 @@ export function PipelineView({
                         updates={isCode(step) ? 'Changes' : undefined}
                         takes={
                           step.plugin === APPLY_STEP
-                            ? savesChangesFrom(draft.steps, i)
+                            ? savesChangesFrom(
+                                draft.steps,
+                                i,
+                                (id) =>
+                                  groups?.find((g) => g.id === id)?.writes,
+                              )
                             : undefined
                         }
                         focus={focus}

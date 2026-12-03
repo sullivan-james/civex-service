@@ -97,6 +97,13 @@ class Project:
     # (`python:3.12-slim@sha256:…`), or raises LookupError when it can't be found.
     # A workflow is saved pinned, so a run never refuses it for its image.
     image_resolver: Any = None
+    # A host that keeps what each step of a run took in and gave itself
+    # (`workflows.hosted_runs.KeepsStepFlow`, from `workflows.host.step_flow`)
+    # sets this where it runs workflows: civex then keeps no step inputs or
+    # outputs in its runs, only how many (`workflows.step_counts`), and hands
+    # them to the host on the runs `run_pending` returns. A `hosted_runs` that
+    # is a `KeepsStepFlow` says the same. False: kept with the run.
+    keeps_step_flow: bool = False
 
     @classmethod
     def local(cls, config: Config) -> Project:

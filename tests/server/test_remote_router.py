@@ -392,3 +392,34 @@ def test_a_failed_check_is_refused_not_turned_into_a_sign_in(client, monkeypatch
         # The same failure is "could not check", not "not joined".
         known = client.get("/api/remote/known", params={"url": "https://hub.example"})
         assert known.json() == {"joined": None}
+
+
+def test_cancel_stops_a_connect_and_answers_with_the_status(client, monkeypatch):
+    from civex.server.routers import remote
+
+    stopped: list[bool] = []
+    monkeypatch.setattr(
+        remote.sync_jobs, "cancel_connect", lambda: stopped.append(True)
+    )
+    answer = client.post("/api/remote/connect/cancel")
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert stopped == [True]
+    assert body["connecting"] is False and body["awaiting_approval"] is None
+    assert body["configured"] is False
+
+
+def test_the_waiting_status_names_the_address_being_joined(client, monkeypatch):
+    from civex.domain.sync import LoginStarted
+    from civex.server.routers import remote
+
+    started = LoginStarted(
+        "ABCD-2345", "secret", expires_at=2_000_000_000, interval=1, verify_url=None
+    )
+    monkeypatch.setattr(remote.sync_jobs, "awaiting", started)
+    monkeypatch.setattr(remote.sync_jobs, "connecting_to", "https://hub.example/o/r")
+    monkeypatch.setattr(
+        remote.sync_jobs, "_connecting", types.SimpleNamespace(is_alive=lambda: True)
+    )
+    waiting = client.get("/api/remote").json()["awaiting_approval"]
+    assert waiting["address"] == "https://hub.example/o/r"

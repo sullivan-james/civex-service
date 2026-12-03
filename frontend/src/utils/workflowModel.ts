@@ -22,6 +22,9 @@ import {
 
 export interface DraftStep {
   id: string
+  /** What the step is called on screen (`name:`); other steps refer to it by
+   * `id`, which a rename leaves as it is. */
+  name?: string
   plugin: string
   config: Record<string, unknown>
   /** input name -> "step_id.output_name" (or "__input__.name") */
@@ -240,6 +243,9 @@ export function readDraft(content: string): ReadResult {
     const step = plain(s)
     return {
       id: text(step.id),
+      ...(typeof step.name === 'string' && step.name.trim()
+        ? { name: step.name }
+        : {}),
       plugin: text(step.plugin),
       config: { ...plain(step.config) },
       inputs: stringMap(step.inputs),
@@ -318,17 +324,49 @@ export const APPLY_STEP = 'civex.apply@1'
 /** A step whose code runs (commands, a file, a step folder). */
 export const isCode = (s: DraftStep) => !!s.run || s.uses !== undefined
 
-/** What an Apply step at `index` takes: "Saves changes from: a, b" (the code
- * steps since the Apply before it), or that there are none yet. */
-export function savesChangesFrom(steps: DraftStep[], index: number): string {
-  const from: string[] = []
+/** What a step did to records on the last test, as far as a count goes. */
+export interface MadeCounts {
+  fields: string[]
+  files: number
+  created: number
+}
+
+const counted = (n: number, word: string) =>
+  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
+
+/** What a Save to record step at `index` takes, in one line: "Saves what
+ * step 1 (ctr) made: 54 fields, 1 file" (the code steps since the one before
+ * it, each by number and name; the counts once a test has said them). */
+export function savesChangesFrom(
+  steps: DraftStep[],
+  index: number,
+  made?: (id: string) => MadeCounts | null | undefined,
+): string {
+  const from: number[] = []
   for (let i = index - 1; i >= 0; i--) {
     if (steps[i].plugin === APPLY_STEP) break
-    if (isCode(steps[i])) from.unshift(steps[i].id)
+    if (isCode(steps[i])) from.unshift(i)
   }
-  return from.length
-    ? `Saves changes from: ${from.join(', ')}`
-    : 'No code step above to save changes from.'
+  if (!from.length) return 'No code step above to save from.'
+  const each = from.map(
+    (i) => `${i + 1} (${steps[i].name?.trim() || steps[i].id})`,
+  )
+  const who =
+    each.length > 1
+      ? `${each.slice(0, -1).join(', ')} and ${each[each.length - 1]}`
+      : each[0]
+  const line = `Saves what step${from.length > 1 ? 's' : ''} ${who} made`
+  const known = from.map((i) => made?.(steps[i].id)).filter((m) => !!m)
+  if (!known.length) return line
+  const fields = new Set(known.flatMap((m) => m.fields)).size
+  const files = known.reduce((n, m) => n + m.files, 0)
+  const created = known.reduce((n, m) => n + m.created, 0)
+  const parts = [
+    created ? counted(created, 'new record') : '',
+    fields ? counted(fields, 'field') : '',
+    files ? counted(files, 'file') : '',
+  ].filter(Boolean)
+  return parts.length ? `${line}: ${parts.join(', ')}` : line
 }
 
 /** A code step handed records read from the project (`children:`). */
@@ -380,7 +418,8 @@ export function applyHint(
   if (!step || !needsApplied(step, children)) return null
   for (let i = index - 1; i >= 0; i--) {
     if (steps[i].plugin === APPLY_STEP) return null
-    if (isCode(steps[i])) return "Doesn't see the changes above until Apply."
+    if (isCode(steps[i]))
+      return "Doesn't see the changes above until Save to record."
   }
   return null
 }
@@ -655,6 +694,7 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
   const steps = draft.steps.map((step) => {
     const node = byId.get(step.id) ?? (doc.createNode({}) as YAMLMap)
     put(doc, node, 'id', step.id)
+    put(doc, node, 'name', step.name?.trim() || undefined)
     if (step.run !== undefined) {
       node.delete('uses')
       node.delete('with')

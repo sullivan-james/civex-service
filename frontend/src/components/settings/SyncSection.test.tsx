@@ -61,6 +61,10 @@ beforeEach(() => {
       const url = new URL(String(input), 'http://x')
       const body = init?.body ? JSON.parse(String(init.body)) : undefined
       calls.push({ method: init?.method ?? 'GET', path: url.pathname, body })
+      if (url.pathname === '/api/remote/connect/cancel') {
+        status = { ...base }
+        return json(status)
+      }
       if (url.pathname === '/api/remote/connect') {
         status = { ...status, configured: true, remote: body.url }
         return json({ mode: 'joined' })
@@ -265,6 +269,12 @@ describe('copying from the server', () => {
 })
 
 describe('asking to join', () => {
+  const open = vi.fn()
+  beforeEach(() => {
+    open.mockReset()
+    vi.stubGlobal('open', open)
+  })
+
   it('shows the code to approve on the server while the connect waits', async () => {
     status = {
       ...status,
@@ -274,5 +284,71 @@ describe('asking to join', () => {
     renderSection()
     expect(await screen.findByText('Waiting to be let in')).toBeInTheDocument()
     expect(screen.getByText('ABCD-2345')).toBeInTheDocument()
+    expect(screen.getByText(/civex sync device approve/)).toBeInTheDocument()
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('offers and opens the sign-in page a host gives, once', async () => {
+    const page = 'https://data.example.org/ada/notes/device?code=EFGH-3456'
+    status = {
+      ...status,
+      connecting: true,
+      awaiting_approval: {
+        code: 'EFGH-3456',
+        expires_at: 2_000_000_000,
+        verify_url: page,
+        address: 'https://data.example.org/ada/notes/data',
+      },
+    }
+    const view = renderSection()
+    expect(
+      await screen.findByRole('link', { name: 'Open the sign-in page' }),
+    ).toHaveAttribute('href', page)
+    expect(screen.getByText('EFGH-3456')).toBeInTheDocument()
+    expect(screen.queryByText(/civex sync device approve/)).toBeNull()
+    expect(open).toHaveBeenCalledWith(page, '_blank', 'noopener')
+    view.unmount()
+    renderSection()
+    await screen.findByRole('link', { name: 'Open the sign-in page' })
+    expect(open).toHaveBeenCalledTimes(1)
+  })
+
+  it('never offers a page on another origin', async () => {
+    status = {
+      ...status,
+      connecting: true,
+      awaiting_approval: {
+        code: 'JKLM-4567',
+        expires_at: 2_000_000_000,
+        verify_url: 'https://evil.example/device',
+        address: 'https://data.example.org/ada/notes/data',
+      },
+    }
+    renderSection()
+    expect(await screen.findByText('JKLM-4567')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: 'Open the sign-in page' }),
+    ).toBeNull()
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('cancels the connect', async () => {
+    status = {
+      ...status,
+      connecting: true,
+      awaiting_approval: { code: 'NPQR-5678', expires_at: 2_000_000_000 },
+    }
+    renderSection()
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.method === 'POST' && c.path === '/api/remote/connect/cancel',
+        ),
+      ).toBe(true),
+    )
+    await waitFor(() =>
+      expect(screen.queryByText('Waiting to be let in')).toBeNull(),
+    )
   })
 })

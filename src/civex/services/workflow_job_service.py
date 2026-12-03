@@ -820,6 +820,29 @@ class WorkflowJobService:
         """How each step went across these runs (one host run's civex runs)."""
         return self._repo.step_totals(job_ids)
 
+    def run_rows(self, job_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
+        """These runs, light (record, a batch's records, status, seconds), in
+        the order given."""
+        return self._repo.run_rows(job_ids)
+
+    def run_notes(
+        self, job_ids: list[uuid.UUID], record_ids: list[str]
+    ) -> dict[tuple[uuid.UUID, str], str]:
+        """The last note each of these runs left on each of these records."""
+        return self._repo.run_notes(job_ids, record_ids)
+
+    def run_logs(
+        self, job_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[str | None, str | None]]:
+        """Each run's error and log, for a page of them."""
+        return self._repo.run_logs(job_ids)
+
+    def step_outputs(
+        self, job_ids: list[uuid.UUID]
+    ) -> list[tuple[str, str, dict[str, Any] | None, Any, uuid.UUID]]:
+        """Each step of these runs, with what it took in and gave."""
+        return self._repo.step_outputs(job_ids)
+
     def job_with_step(
         self, job_ids: list[uuid.UUID], step_id: str, record_id: uuid.UUID | None = None
     ) -> uuid.UUID | None:

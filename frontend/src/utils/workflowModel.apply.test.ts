@@ -88,7 +88,7 @@ describe('applyHint', () => {
   it('shows on a step that needs changes above with no Apply between', () => {
     const steps = [code('a'), builtin('b')]
     expect(applyHint(steps, 1)).toBe(
-      "Doesn't see the changes above until Apply.",
+      "Doesn't see the changes above until Save to record.",
     )
     expect(applyHint(steps, 0)).toBeNull()
     const applied = withImplicitApply(steps)
@@ -116,10 +116,32 @@ describe('savesChangesFrom', () => {
       step('c', codeStep),
       step('apply_2', { plugin: APPLY_STEP }),
     ]
-    expect(savesChangesFrom(steps, 5)).toBe('Saves changes from: b, c')
-    expect(savesChangesFrom(steps, 1)).toBe('Saves changes from: a')
+    expect(savesChangesFrom(steps, 5)).toBe(
+      'Saves what steps 3 (b) and 5 (c) made',
+    )
+    expect(savesChangesFrom(steps, 1)).toBe('Saves what step 1 (a) made')
     expect(savesChangesFrom([step('x', { plugin: APPLY_STEP })], 0)).toBe(
-      'No code step above to save changes from.',
+      'No code step above to save from.',
+    )
+  })
+  it('names a step by the name it was given, with what the last test made', () => {
+    const steps = [
+      step('ctr', { ...codeStep, name: 'Count calls' }),
+      step('apply', { plugin: APPLY_STEP }),
+    ]
+    expect(savesChangesFrom(steps, 1)).toBe(
+      'Saves what step 1 (Count calls) made',
+    )
+    const made = (id: string) =>
+      id === 'ctr'
+        ? {
+            fields: Array.from({ length: 54 }, (_, i) => `f${i}`),
+            files: 1,
+            created: 0,
+          }
+        : null
+    expect(savesChangesFrom(steps, 1, made)).toBe(
+      'Saves what step 1 (Count calls) made: 54 fields, 1 file',
     )
   })
 })

@@ -220,7 +220,11 @@ class Loopback:
 
     def upload_file(self, sha256, source, size):
         self.calls.append("upload_file")
-        self._svc()
+        why = self._svc().refuses_file(sha256)
+        if why is not None:  # as the peer API refuses it (415)
+            from civex.domain.sync import FILE_NOT_STORED
+
+            raise SyncError(why, retryable=False, status=415, code=FILE_NOT_STORED)
         stored = self._authority.file_svc.store_bytes(source.read(size), "upload")
         assert stored.sha256 == sha256
         self._authority.commit()

@@ -85,6 +85,17 @@ FILE_PARTS = "file_parts"
 PACK_FILE_MAX = 64 * 1024 * 1024
 PACK_MAX_FILES = 1000
 PACK_MAX_BYTES = 256 * 1024 * 1024
+# The authority doesn't store files of this kind ("Files this repo stores"): a
+# refused upload's `X-Civex-Code`, or a pack file's `code`. The device keeps the
+# file; it is not owed.
+FILE_NOT_STORED = "file_not_stored"
+
+
+class NotStored(str):
+    """An upload's answer: the authority doesn't store files of this kind
+    (the text says which). The file stays on the device."""
+
+
 FILE_PART_BYTES = 16 * 1024 * 1024
 FILE_PART_MIN = 1024 * 1024
 FILE_PART_MAX = 64 * 1024 * 1024
@@ -377,7 +388,7 @@ REFUSAL_INVALID = "invalid"
 # on a host). Never sent again; the device keeps what it made.
 REFUSAL_NOT_SYNCED = "not_synced"
 NOT_SYNCED_MESSAGE = (
-    "Releases are published on a civex hub and are not synced: make this one there."
+    "Releases are published on a server and are not synced: make this one there."
 )
 
 # A change that went in (a record) although its values break a data rule of the
@@ -755,10 +766,15 @@ class Hello:
     # comes in the feed, one made before it has to be asked for. None: not said
     # (an older authority or protocol), so the device assumes nothing changed.
     readable: list[dict[str, Any]] | None = None
+    # "Files this repo stores": the kinds of file it keeps
+    # (`civex.domain.file_types`); "" every file. A device keeps the bytes of
+    # other kinds to itself; their records still sync.
+    stores_files: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "protocol_version": self.protocol_version,
+            "stores_files": self.stores_files,
             "project_id": str(self.project_id),
             "head_seq": self.head_seq,
             "empty": self.empty,
@@ -806,6 +822,7 @@ class Hello:
                 if d.get("readable") is not None
                 else None
             ),
+            stores_files=str(d.get("stores_files") or ""),
         )
 
 
@@ -954,6 +971,13 @@ class SyncError(RuntimeError):
         # The technical text behind the message (an exception's own words),
         # for whoever needs it; the message is what a person reads.
         self.detail = detail
+
+
+class ConnectCancelled(SyncError):
+    """A person stopped a connect before it finished (`connect(cancel=...)`)."""
+
+    def __init__(self) -> None:
+        super().__init__("Connecting was cancelled", retryable=False)
 
 
 def is_lock_contention(error: BaseException) -> bool:

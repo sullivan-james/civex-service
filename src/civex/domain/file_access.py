@@ -21,6 +21,7 @@ from pathlib import PurePosixPath
 from typing import Any, NamedTuple
 
 from civex.domain.exceptions import CivexError
+from civex.domain.file_types import not_taken
 from civex.domain.query import RecordQuery
 from civex.domain.tables import TableSpec
 
@@ -202,14 +203,19 @@ def arriving_location() -> dict[str, Any]:
     }
 
 
-def kept_location() -> dict[str, Any]:
-    """The `location` of a file whose field is set not to upload to the host
-    that no drive here holds: it stays on the devices that have it."""
+def kept_location(kind: str | None = None) -> dict[str, Any]:
+    """The `location` of a file no drive here holds that stays on the devices
+    that have it: its field is set not to upload to the host, or (`kind`, from
+    `file_types.kind_of`) the authority doesn't store files of its kind."""
     return {
         "volume": None,
         "state": "kept",
         "available": None,
-        "reason": "Kept on devices: this field doesn't upload its files to the host.",
+        "reason": (
+            "Kept on devices: this field doesn't upload its files to the host."
+            if kind is None
+            else f"Stays on the device that has it: {not_taken([kind])}"
+        ),
         "fix": "",
     }
 

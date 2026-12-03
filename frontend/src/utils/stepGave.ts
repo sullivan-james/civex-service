@@ -136,6 +136,23 @@ export function savedLine(
   return parts.length ? parts.join(', ') : `Would add or change no ${kind}`
 }
 
+/** What a saving step of a run did, in the past: "added 8 Selections,
+ * changed 2". Null when it saves nothing. */
+export function savedDoneLine(
+  exec: StepExecution | undefined,
+  kind: string,
+): string | null {
+  const o = exec?.outputs ?? {}
+  const created = typeof o.created === 'number' ? o.created : null
+  const updated = typeof o.updated === 'number' ? o.updated : null
+  if (created === null && updated === null) return null
+  const parts = []
+  if (created) parts.push(`added ${n(created, kind)}`)
+  if (updated)
+    parts.push(created ? `changed ${updated}` : `changed ${n(updated, kind)}`)
+  return parts.length ? parts.join(', ') : `Added or changed no ${kind}`
+}
+
 /** One result in a few words: "table · 4 rows × 11 columns", "3 files",
  * "Annotation: Y". */
 export function gaveLine(g: Gave): string {

@@ -39,7 +39,6 @@ import {
 import {
   AlertTriangle,
   BarChart3,
-  ListFilter,
   MessageSquare,
   PanelRightOpen,
   ChevronDown,
@@ -122,6 +121,12 @@ export interface RecordsExplorerProps extends ExplorerScope {
   /** Extra buttons on the toolbar (e.g. Import). */
   toolbarActions?: ReactNode
   /** Shown instead of the table when there is nothing in scope at all. */
+  /** Choosing a record (e.g. the one a workflow test runs on): a row click
+   * and each row's own button call this instead of opening the record, and
+   * the tools that change, export, release or pin records are hidden. */
+  onPick?: (row: RecordsTableRow) => void
+  /** The label of each row's button when `onPick` is set. */
+  pickLabel?: string
 }
 
 /** The one way records are browsed: a collection, a single record's
@@ -146,18 +151,16 @@ function pickKind(what: string): string {
 export function RecordsExplorer({
   scopeLabel,
   toolbarActions,
+  onPick,
+  pickLabel = 'Choose',
   ...scope
 }: RecordsExplorerProps) {
   const x = useExplorer(scope)
   const { state, patch, listed, listedName, allKinds } = x
   const dataset = scope.dataset
-  // Shown under a record's fields ("Inside this …"): a quieter explorer.
+  // Shown under a record's fields ("Inside this …"): the same tools as a
+  // collection, a quieter look (no trail, charts folded, no totals).
   const inside = !!scope.root
-  // There it starts as just the rows. Its tools (filters, saved filters,
-  // columns, charts, export, ticking rows) open in place, in this same list,
-  // so there is one place for a record's contents, not two.
-  const [tools, setTools] = useState(false)
-  const quiet = inside && !tools && !x.filter
   const { data: collection } = useCollection(dataset ?? '')
   const location = useLocation()
 
@@ -221,8 +224,7 @@ export function RecordsExplorer({
     listed &&
       !x.page.error &&
       x.page.data !== undefined &&
-      // Not counted under a record's fields, where it isn't shown.
-      (showChecks || (!quiet && listedTotal <= CHECK_COUNT_UP_TO))
+      (showChecks || listedTotal <= CHECK_COUNT_UP_TO)
       ? queryBody({ ...x.query, sort: undefined }, dataset)
       : null,
   )
@@ -306,7 +308,7 @@ export function RecordsExplorer({
   // --- totals under the table, for every record listed.
   const totalsAsk = listed ? totalsMeasures(x.columnNames, listed.fields) : []
   const totals = useRecordSummary(
-    rowsIn && !quiet && totalsAsk.length > 0 && listedTotal > 0
+    rowsIn && !inside && totalsAsk.length > 0 && listedTotal > 0
       ? { ...records, group_by: [], measures: totalsAsk }
       : null,
   )
@@ -504,7 +506,7 @@ export function RecordsExplorer({
   const recentKey = pinTarget?.key
   const recentLabel = pinTarget?.label
   useEffect(() => {
-    if (!pinTarget || !listed) return
+    if (!pinTarget || !listed || onPick) return
     // A plain, un-drilled list is just the collection or schema page again.
     if (
       pinTarget.kind === 'place' &&
@@ -612,6 +614,7 @@ export function RecordsExplorer({
       ]
     : []
   const newMenu =
+    !onPick &&
     newItems.length > 0 &&
     (mayWrite ? (
       <Menu
@@ -719,7 +722,7 @@ export function RecordsExplorer({
           <ScopeTrail items={trail} heading={listedLabel} />
         )}
         {/* Runs you started, under the heading and above the list. */}
-        <RunsBar />
+        {!onPick && <RunsBar />}
         {inside && kindsInside.length > 0 && (
           // What it contains, a kind at a time: the section's own heading.
           <div
@@ -766,16 +769,6 @@ export function RecordsExplorer({
           </div>
           {inside && listed && !aside && (
             <>
-              {/* The list's own tools (filters, saved filters, columns,
-                  export, ticking rows), opened here. */}
-              <Button
-                size="sm"
-                aria-pressed={tools || !!x.filter}
-                disabled={!!x.filter}
-                onClick={() => setTools((on) => !on)}
-              >
-                <ListFilter size={14} /> Filter
-              </Button>
               <Button
                 size="sm"
                 aria-pressed={!chartsHidden}
@@ -788,7 +781,7 @@ export function RecordsExplorer({
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {toolbarActions}
             {/* The record's own page has its star. */}
-            {pinTarget && !inside && (
+            {pinTarget && !inside && !onPick && (
               <PinButton
                 target={pinTarget}
                 noun={
@@ -804,12 +797,8 @@ export function RecordsExplorer({
         </div>
 
         {/* The view's own controls: which rows (saved filters and the conditions
-            below), which columns, and Export of what that leaves. Inside a
-            record's page they open with the list's other tools. */}
-        <div
-          hidden={quiet}
-          className={`flex flex-wrap items-start gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10 ${quiet ? 'hidden' : ''}`}
-        >
+            below), which columns, and Export of what that leaves. */}
+        <div className="flex flex-wrap items-start gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10">
           <div className="w-full min-w-0 sm:w-auto sm:flex-1">
             {/* A saved filter belongs to one kind of record. */}
             {!allKinds && (
@@ -880,26 +869,26 @@ export function RecordsExplorer({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <FileAccessActions
-              label="Export"
-              selection={exportContext()}
-              folderName={folderName}
-              presets={canExportFiles ? exportPresets : []}
-              scopeSchema={listedName ?? undefined}
-              builderTo={builderHref}
-              leading={chartItems}
-            />
+            {!onPick && (
+              <FileAccessActions
+                label="Export"
+                selection={exportContext()}
+                folderName={folderName}
+                presets={canExportFiles ? exportPresets : []}
+                scopeSchema={listedName ?? undefined}
+                builderTo={builderHref}
+                leading={chartItems}
+              />
+            )}
           </div>
         </div>
 
-        {(listed || allKinds) && (!quiet || x.filter) && (
+        {(listed || allKinds) && (
           <FilterControls
             wire={x.filter}
             fields={x.filterFields}
             listedSchema={listed?.name ?? ''}
             records={listed ? records : undefined}
-            // Beside a Filter button that opened this, it adds a condition.
-            addLabel={inside ? 'Add filter' : undefined}
             onChange={(filter) => patch({ filter })}
           />
         )}
@@ -996,27 +985,20 @@ export function RecordsExplorer({
                             : plural(listedLabel)}
                         </p>
                       )}
-                      {listed &&
-                        !quiet &&
-                        !!issuesFound &&
-                        !showChecks &&
-                        !showFiles && (
-                          // A fact beside the count: nothing is shown when all is well.
-                          <Button
-                            size="sm"
-                            variant="link"
-                            onClick={() => setShow('checks')}
-                          >
-                            <AlertTriangle
-                              size={14}
-                              className="text-attention"
-                            />
-                            {issuesFound.toLocaleString()}{' '}
-                            {issuesFound === 1 ? 'problem' : 'problems'}
-                          </Button>
-                        )}
+                      {listed && !!issuesFound && !showChecks && !showFiles && (
+                        // A fact beside the count: nothing is shown when all is well.
+                        <Button
+                          size="sm"
+                          variant="link"
+                          onClick={() => setShow('checks')}
+                        >
+                          <AlertTriangle size={14} className="text-attention" />
+                          {issuesFound.toLocaleString()}{' '}
+                          {issuesFound === 1 ? 'problem' : 'problems'}
+                        </Button>
+                      )}
                       {/* Beside the count of the records whose columns they are. */}
-                      {!quiet && !aside && !chartsOnly && columnsButton}
+                      {!aside && !chartsOnly && columnsButton}
                       {openNotes > 0 && !aside && (
                         // Clicking it lists them: the filter gains "has open notes".
                         <Button
@@ -1102,7 +1084,7 @@ export function RecordsExplorer({
                     />
                   ) : (
                     <>
-                      {dataset && (
+                      {dataset && !onPick && (
                         <SelectionBar
                           selectedCount={selected.size}
                           pageCount={rows.length}
@@ -1259,18 +1241,24 @@ export function RecordsExplorer({
                             columns={columns}
                             rows={rows}
                             schemas={x.schemas}
-                            recordLink={(r) =>
-                              openNotesView
-                                ? `/records/${r.id}?tab=notes`
-                                : `/records/${r.id}`
+                            recordLink={
+                              onPick
+                                ? undefined
+                                : (r) =>
+                                    openNotesView
+                                      ? `/records/${r.id}?tab=notes`
+                                      : `/records/${r.id}`
                             }
+                            onRowClick={onPick}
                             idHeader={allKinds ? 'Name' : undefined}
                             showAddedColumn={!allKinds}
                             sort={sort}
                             onSortChange={toggleSort}
-                            selection={dataset ? picked.table : undefined}
+                            selection={
+                              dataset && !onPick ? picked.table : undefined
+                            }
                             totals={
-                              !quiet && totalsAsk.length > 0 && totals.data
+                              !inside && totalsAsk.length > 0 && totals.data
                                 ? {
                                     label: `All ${total.toLocaleString()}`,
                                     cells: totalsCells(
@@ -1280,16 +1268,31 @@ export function RecordsExplorer({
                                   }
                                 : undefined
                             }
-                            trailing={{
-                              header: 'Contains',
-                              render: (row) => (
-                                <DrillLinks
-                                  counts={row.child_counts}
-                                  byName={x.byName}
-                                  onDrill={(child) => drill(row, child)}
-                                />
-                              ),
-                            }}
+                            trailing={
+                              onPick
+                                ? {
+                                    header: '',
+                                    render: (row) => (
+                                      <Button
+                                        size="sm"
+                                        onClick={() => onPick(row)}
+                                        aria-label={`${pickLabel}: ${row.natural_name ?? row.id.slice(0, 8)}`}
+                                      >
+                                        {pickLabel}
+                                      </Button>
+                                    ),
+                                  }
+                                : {
+                                    header: 'Contains',
+                                    render: (row) => (
+                                      <DrillLinks
+                                        counts={row.child_counts}
+                                        byName={x.byName}
+                                        onDrill={(child) => drill(row, child)}
+                                      />
+                                    ),
+                                  }
+                            }
                           />
                           <Pagination
                             page={state.page}

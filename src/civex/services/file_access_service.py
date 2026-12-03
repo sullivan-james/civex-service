@@ -45,6 +45,7 @@ from civex.domain.placement import STEP_COPY, STEP_MOVE, STEP_THERE
 from civex.domain.transfers import KIND_FILES, TransferSpec
 from civex.services.transfer_engine import Step, plan_steps
 from civex.domain.file_refs import collect_sha256_refs
+from civex.domain.file_types import kind_of
 from civex.domain.file_access import (
     arriving_location,
     kept_location,
@@ -1793,6 +1794,7 @@ class FileAccessService:
             self._record_set(selection), (name or "").strip() or None
         )
         following = self._records.files_from_server()
+        rule = self._records.file_rule()
         order = {v: n for n, v in enumerate(self._store.volume_names())}
         status = _memo(self._store.volume_status)
         ids: dict[Any, str] = {}
@@ -1847,8 +1849,8 @@ class FileAccessService:
                     None,
                     h.on_server if following else None,
                 )
-            elif h.kept:
-                kept_here = kept_location()
+            elif h.kept or not (h.on_server or rule.takes(h.filename)):
+                kept_here = kept_location(None if h.kept else kind_of(h.filename))
                 item = FileItem(
                     "",
                     h.sha256,

@@ -1,3 +1,7 @@
+---
+audience: desktop
+---
+
 # PostgreSQL
 
 A project uses SQLite unless you choose otherwise. PostgreSQL suits bigger

@@ -154,6 +154,11 @@ class AwaitingApprovalResponse(BaseModel):
         description="Where a person approves the code, when the server has a page "
         "for that.",
     )
+    address: str | None = Field(
+        default=None,
+        description="The address being joined: an app opens `verify_url` only "
+        "when it is on this address's origin.",
+    )
 
 
 class OfflineDriveFiles(BaseModel):
@@ -216,6 +221,15 @@ class FilesWaitingResponse(BaseModel):
     ready: int = Field(description="Files sending can move now.")
     offline: list[OfflineDriveFiles] = Field(
         description="Files only on drives that can't be read right now."
+    )
+    staying: int = Field(
+        default=0,
+        description="Files that stay on this computer because the server doesn't "
+        "store files of their kind (their records sync).",
+    )
+    staying_kinds: list[str] = Field(
+        default_factory=list,
+        description="Those kinds, by extension (`.raw`; empty: no extension).",
     )
 
 
@@ -476,6 +490,8 @@ def _status(ctx: AppContext) -> RemoteStatusResponse:
                     OfflineDriveFiles(volume=v, files=n, reason=r)
                     for v, n, r in w.offline
                 ],
+                staying=w.staying,
+                staying_kinds=w.staying_kinds,
             )
             if (w := s.files_waiting)
             else None
@@ -499,6 +515,7 @@ def _status(ctx: AppContext) -> RemoteStatusResponse:
                 code=login.user_code,
                 expires_at=login.expires_at,
                 verify_url=login.verify_url,
+                address=sync_jobs.connecting_to,
             )
             if (login := sync_jobs.awaiting) and sync_jobs.connecting
             else None
@@ -569,10 +586,23 @@ def connect(body: RemoteConnectRequest, ctx: AppContext = Depends(get_ctx)):
                 verify_url=started.verify_url,
             )
         mode = ctx.sync_svc.check_connect(body.url, body.invite)
+        sync_jobs.start_connect(body.url)
     except SyncError as e:
         raise _refuse(e)
-    sync_jobs.start_connect(body.url)
     return RemoteConnectResponse(mode=mode)
+
+
+@router.post(
+    "/connect/cancel",
+    response_model=RemoteStatusResponse,
+    dependencies=[requires(REMOTE_DIAL)],
+)
+def cancel_connect(ctx: AppContext = Depends(get_ctx)):
+    """Stop a connect under way: waiting for approval ends at once, a copy at
+    its next step (what it had copied stays, and connecting again resumes it).
+    The remote it set is cleared. Nothing to stop is not an error."""
+    sync_jobs.cancel_connect()
+    return _status(ctx)
 
 
 @router.post(
@@ -861,6 +891,12 @@ class AuthorityResponse(BaseModel):
         description="What devices allowed to publish may share through this "
         "server's library: off, workflows, or all (a workflow's own files too, which are code).",
     )
+    stores_files: str = Field(
+        default="",
+        description="Files this repo stores: the kinds of file it keeps, written "
+        "as a file field's accepted types are (`.raw,image/*`); empty: every file. "
+        "Devices keep files of other kinds to themselves.",
+    )
 
 
 class AuthorityUpdateRequest(BaseModel):
@@ -869,6 +905,11 @@ class AuthorityUpdateRequest(BaseModel):
     )
     library: str | None = Field(
         default=None, description="off, workflows or all: what the library takes."
+    )
+    stores_files: str | None = Field(
+        default=None,
+        description="The kinds of file this repo stores from now on (`.raw,image/*`; "
+        "empty: every file). Nothing already stored is removed.",
     )
 
 
@@ -921,6 +962,7 @@ def _authority(ctx: AppContext) -> AuthorityResponse:
             for r in keys_svc.pending_logins()
         ],
         library=ctx.sync_svc.library_mode,
+        stores_files=ctx.sync_svc.file_rule().accept,
     )
 
 
@@ -946,6 +988,8 @@ def update_authority(body: AuthorityUpdateRequest, ctx: AppContext = Depends(get
     try:
         if body.library is not None:
             ctx.sync_svc.set_library(body.library)
+        if body.stores_files is not None:
+            ctx.sync_svc.set_stores_files(body.stores_files)
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
     if body.serving is not None:

@@ -190,6 +190,7 @@ def sources_for(
                 "origin": "step",
                 "step": j + 1,
                 "id": s.id,
+                **({"name": s.name} if s.name else {}),
                 # files someone gives when they start it
                 **({"label": "Given at start"} if given else {}),
                 "entries": entries,

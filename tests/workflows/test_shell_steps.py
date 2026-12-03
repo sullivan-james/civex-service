@@ -369,3 +369,29 @@ def test_the_environment_and_warning_reach_the_step_outputs(
     assert [w["message"] for w in out["warnings"]] == [
         "Ran without its image: Docker isn't installed here."
     ]
+
+
+def test_a_step_keeps_the_name_it_is_given_in_every_form() -> None:
+    """`name:` is what a step is called on screen, beside its `id`: on a plugin
+    step, `run: |`, `run:` as a mapping, `file:` and `uses:` alike."""
+    wf = parse_workflow(
+        """name: w
+steps:
+  - {id: a, name: Count calls, run: "echo hi"}
+  - {id: b, name: As a map, run: {command: "echo hi"}}
+  - {id: c, name: From a file, file: c.py}
+  - {id: d, name: A folder, uses: ./d}
+  - {id: e, name: Keep it, plugin: civex.apply@1}
+"""
+    )
+    assert [(s.id, s.name) for s in wf.steps] == [
+        ("a", "Count calls"),
+        ("b", "As a map"),
+        ("c", "From a file"),
+        ("d", "A folder"),
+        ("e", "Keep it"),
+    ]
+    assert wf.steps[0].run is not None and wf.steps[0].run.command == "echo hi"
+    assert (
+        parse_workflow("name: w\nsteps:\n  - {id: a, run: ls}\n").steps[0].name is None
+    )

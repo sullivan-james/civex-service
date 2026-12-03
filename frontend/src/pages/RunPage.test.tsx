@@ -87,10 +87,81 @@ function page(fetchMock: ReturnType<typeof vi.fn>, hosted = false) {
   )
 }
 
+const records = {
+  rows: [
+    {
+      job_id: 'j1',
+      record_id: 'rec-1',
+      name: 'First',
+      kind: 'doc',
+      status: 'completed',
+      seconds: 2,
+      error: null,
+      summary: 'fitted 3 lines',
+      changes: [
+        {
+          record_id: 'rec-1',
+          action: 'changed',
+          name: 'First',
+          kind: 'doc',
+          fields: [
+            { field: 'title', label: 'Title', before: 'old', after: 'new' },
+          ],
+          field_names: ['Title'],
+          field_count: 1,
+        },
+      ],
+      more_changes: 0,
+    },
+    {
+      job_id: 'j2',
+      record_id: 'rec-2',
+      name: 'Second',
+      kind: 'doc',
+      status: 'failed',
+      seconds: 1,
+      error: 'no title',
+      summary: '',
+      changes: [
+        {
+          record_id: 'rec-2',
+          action: 'changed',
+          name: 'Second',
+          kind: 'doc',
+          fields: [],
+          field_names: ['Title', 'Body', 'Date', 'Author'],
+          field_count: 4,
+        },
+      ],
+      more_changes: 0,
+    },
+  ],
+  total: 2,
+  statuses: { completed: 1, failed: 1 },
+  offset: 0,
+  limit: 50,
+}
+
 function answer(extra: Record<string, unknown> = {}) {
   return vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = String(input)
     if (url.includes('/changes')) return json(changes)
+    if (url.includes('/records')) return json(records)
+    if (url.includes('/steps/fit'))
+      return json({
+        step_id: 'fit',
+        plugin: 'x',
+        status: 'success',
+        duration_seconds: 1,
+        inputs: {
+          title: 'old',
+          sheet: { file: 'a.csv', size: 1200, type: 'text/csv' },
+        },
+        outputs: { slope: 0.5 },
+        job_id: 'j1',
+        record_id: 'rec-1',
+        clipped: false,
+      })
     if (url.includes('/undo')) return json(revert(2))
     if (url.includes('/artifacts')) return json([])
     if (url.includes('/workflows')) return json([])
@@ -99,22 +170,79 @@ function answer(extra: Record<string, unknown> = {}) {
 }
 
 describe('RunPage', () => {
-  it('says who started it, what it cost, how each step went and what it changed', async () => {
+  it('says what it came to, who started it, what it cost, and each record', async () => {
     page(answer(), true)
-    expect(await screen.findByText('by ann')).toBeInTheDocument()
+    expect(await screen.findByText('Saved 2 records')).toBeInTheDocument()
+    expect(screen.getByText('Started by ann')).toBeInTheDocument()
     expect(screen.getByText('2.5 runner minutes (small)')).toBeInTheDocument()
     expect(screen.getByText(/119 records · 2 failed/)).toBeInTheDocument()
-    const impact = await screen.findByLabelText('What it changed')
-    expect(
-      within(impact).getByText('Updated Title on 2 docs'),
-    ).toBeInTheDocument()
-    await userEvent.click(within(impact).getByRole('button', { name: 'View' }))
-    const table = within(impact).getByRole('table', { name: 'Changes to doc' })
-    expect(within(table).getByText('old → new')).toBeInTheDocument()
+    const tiles = screen.getByLabelText('Outcome')
+    expect(within(tiles).getByText('Updated').nextSibling).toHaveTextContent(
+      '2',
+    )
+    const changed = screen.getByLabelText('What changed')
+    const table = await within(changed).findByRole('region', {
+      name: 'Records',
+    })
     expect(within(table).getByRole('link', { name: 'First' })).toHaveAttribute(
       'href',
       '/records/rec-1',
     )
+    expect(within(table).queryByText('rec-1')).toBeNull()
+    expect(within(table).getByText('fitted 3 lines')).toBeInTheDocument()
+    expect(within(table).getByText('no title')).toBeInTheDocument()
+    await userEvent.click(
+      within(table).getByRole('button', { name: '4 fields' }),
+    )
+    expect(
+      within(table).getByText(': Title, Body, Date, Author'),
+    ).toBeInTheDocument()
+    expect(
+      within(changed).getByRole('button', { name: 'Undo this run' }),
+    ).toBeInTheDocument()
+  })
+
+  it('shows what each step got and gave on a record picked in the table', async () => {
+    page(answer({ flow_hours: 6, flow_kept: true }), true)
+    const table = await screen.findByRole('region', { name: 'Records' })
+    await userEvent.click(within(table).getByText('fitted 3 lines'))
+    const step = screen.getByLabelText('Step 1')
+    expect(
+      await within(step).findByText('Gave on this record'),
+    ).toBeInTheDocument()
+    expect(
+      within(step).getByText('a.csv · 1,200 B · text/csv'),
+    ).toBeInTheDocument()
+    expect(within(step).getByText(/slope/)).toBeInTheDocument()
+  })
+
+  it('says how long step details are kept once they are gone', async () => {
+    page(answer({ flow_hours: 6, flow_kept: false }), true)
+    expect(
+      await screen.findByText('Step details are kept for 6 hours.'),
+    ).toBeInTheDocument()
+  })
+
+  it('links the run it was started again from', async () => {
+    page(answer({ rerun_of: 'run-0abcdef1', total: 25 }), true)
+    expect(
+      await screen.findByText(/Run again by ann on 25 records/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'run run-0abc' })).toHaveAttribute(
+      'href',
+      '/runs/run-0abcdef1',
+    )
+  })
+
+  it('says what a run here changed, per kind', async () => {
+    page(answer())
+    const impact = await screen.findByLabelText('What it changed')
+    expect(
+      await within(impact).findByText('Updated Title on 2 docs'),
+    ).toBeInTheDocument()
+    await userEvent.click(within(impact).getByRole('button', { name: 'View' }))
+    const table = within(impact).getByRole('table', { name: 'Changes to doc' })
+    expect(within(table).getByText('old → new')).toBeInTheDocument()
     expect(within(impact).getByText('and 1 more change')).toBeInTheDocument()
   })
 
@@ -140,14 +268,209 @@ describe('RunPage', () => {
 
   it('offers no undo, and no details, when it may not be asked', async () => {
     page(answer({ can_undo: false, may_see_details: false }), true)
-    await screen.findByText('by ann')
+    await screen.findByText('Started by ann')
     expect(screen.queryByLabelText('What it changed')).toBeNull()
+    expect(screen.queryByLabelText('What changed')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Undo this run' })).toBeNull()
   })
 
   it('shows what a failed run changed: on a host, the records that went through', async () => {
     page(answer({ status: 'failed', error: 'boom' }), true)
-    expect(await screen.findByText('boom')).toBeInTheDocument()
-    expect(await screen.findByLabelText('What it changed')).toBeInTheDocument()
+    expect(await screen.findByText('Failed: boom')).toBeInTheDocument()
+    expect(await screen.findByLabelText('What changed')).toBeInTheDocument()
+  })
+
+  describe('steps', () => {
+    const ocean = {
+      workflow: 'match',
+      steps: [
+        {
+          step_id: 'files',
+          status: 'success',
+          duration_seconds: 1,
+          records: null,
+          error: null,
+          log: ['listed 8 files'],
+          got: [{ name: 'provided', count: 8 }],
+          depends_on: [],
+          outputs: { files: ['a.wav'] },
+        },
+        {
+          step_id: 'save-wavs',
+          status: 'success',
+          duration_seconds: 2,
+          records: null,
+          error: null,
+          got: [{ name: 'files', count: 8 }],
+          depends_on: ['files'],
+          outputs: {
+            created: 8,
+            updated: 0,
+            skipped: 0,
+            records_saved: [{ id: 'rec-9', action: 'created' }],
+          },
+          saved: {
+            created: 8,
+            updated: 0,
+            unchanged: 0,
+            not_saved: 0,
+            not_for_step: 0,
+            unit: 'file',
+          },
+          problems: [],
+        },
+        {
+          step_id: 'save-ctr',
+          status: 'success',
+          duration_seconds: 1,
+          records: null,
+          error: null,
+          log: ['secret raw line'],
+          got: [{ name: 'files', count: 8 }],
+          depends_on: ['files'],
+          outputs: { created: 0, updated: 0, skipped: 2 },
+          saved: {
+            created: 0,
+            updated: 0,
+            unchanged: 0,
+            not_saved: 2,
+            not_for_step: 6,
+            unit: 'file',
+          },
+          problems: [
+            {
+              reason: 'no name matched `sel_(\\d+)\\.ctr$`',
+              count: 2,
+              examples: ['x_sel_01.ctr'],
+            },
+          ],
+        },
+      ],
+    }
+
+    it('shows each step as a card: what it got, from where, and what it saved', async () => {
+      page(answer(ocean))
+      const first = await screen.findByLabelText('Step 1')
+      expect(
+        within(first).getByText('8 files from the upload'),
+      ).toBeInTheDocument()
+      const second = screen.getByLabelText('Step 2')
+      expect(
+        within(second).getByText(/8 files from step 1/),
+      ).toBeInTheDocument()
+      expect(within(second).getByLabelText('Saved')).toHaveTextContent(
+        '8 created',
+      )
+      expect(
+        within(second).getByRole('link', { name: /rec-9/ }),
+      ).toHaveAttribute('href', '/records/rec-9')
+    })
+
+    it('groups why files were not saved, and keeps the raw log folded', async () => {
+      page(answer(ocean))
+      const third = await screen.findByLabelText('Step 3')
+      expect(within(third).getByLabelText('Saved')).toHaveTextContent(
+        '2 not saved · 6 files not for this step',
+      )
+      const why = within(third).getByLabelText('Not saved')
+      expect(why).toHaveTextContent('2 files not saved:')
+      expect(why).toHaveTextContent('e.g. x_sel_01.ctr (and 1 more)')
+      expect(within(third).getByLabelText('Problems')).toBeInTheDocument()
+      expect(
+        within(screen.getByLabelText('Step 2')).queryByLabelText('Problems'),
+      ).toBeNull()
+      expect(within(third).getByText('Log')).toBeInTheDocument()
+      expect(screen.queryByText('secret raw line')).toBeNull()
+      await userEvent.click(within(third).getByText('Log'))
+      expect(screen.getByText('secret raw line')).toBeVisible()
+    })
+
+    it('says a run that left files out finished with problems', async () => {
+      page(answer({ ...ocean, warning_count: 1 }))
+      expect(
+        await screen.findByText(/Finished with problems/),
+      ).toBeInTheDocument()
+    })
+
+    it('hides what a step saved and why when details may not be seen', async () => {
+      page(answer({ ...ocean, may_see_details: false }), true)
+      await screen.findByLabelText('Step 3')
+      expect(screen.queryByLabelText('Not saved')).toBeNull()
+      expect(screen.queryByRole('link', { name: /rec-9/ })).toBeNull()
+    })
+
+    it('says what each step does, in the builder’s words', async () => {
+      const yaml = [
+        'name: match',
+        'record_schema: recording',
+        'steps:',
+        '  - id: files',
+        '    plugin: civex.files@1',
+        '    config: {source: run}',
+        '  - id: save-wavs',
+        '    plugin: civex.save_records@1',
+        '    inputs: {files: files.files}',
+        "    config: {schema: selection, filename_pattern: 'sel_(\\d+)\\.wav$'}",
+        '  - id: save-ctr',
+        '    plugin: civex.save_records@1',
+        '    inputs: {files: files.files}',
+        "    config: {schema: selection, filename_pattern: 'sel_(\\d+)\\.ctr$'}",
+      ].join('\n')
+      const io = (name: string, type = 'list') => ({
+        name,
+        type,
+        required: true,
+        description: '',
+      })
+      const plugins = [
+        {
+          id: 'civex.files@1',
+          name: 'Files',
+          description: 'Takes files',
+          category: 'files',
+          capabilities: [],
+          inputs: [],
+          outputs: [io('files')],
+          config_schema: { properties: { source: { type: 'string' } } },
+        },
+        {
+          id: 'civex.save_records@1',
+          name: 'Save records',
+          description: 'Saves records',
+          category: 'records',
+          capabilities: ['create_record'],
+          inputs: [io('files')],
+          outputs: [
+            io('created', 'number'),
+            { ...io('not_saved'), detail: true },
+          ],
+          config_schema: {
+            properties: { schema: { type: 'string' } },
+            'x-civex-says': 'Saves {files} as {schema}',
+          },
+        },
+      ]
+      const base = answer({ ...ocean, workflow: 'match' })
+      page(
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input)
+          if (url.includes('/workflows/match'))
+            return json({ name: 'match', stem: 'match', content: yaml })
+          if (url.endsWith('/workflows'))
+            return json([{ name: 'match', stem: 'match' }])
+          if (url.endsWith('/steps')) return json(plugins)
+          if (url.endsWith('/schemas') || url.endsWith('/collections'))
+            return json([])
+          return base(input, init)
+        }),
+      )
+      const second = await screen.findByLabelText('Step 2')
+      await within(second).findByText(/^Saves/)
+      expect(
+        within(second).getByText(/8 files from step 1/),
+      ).toBeInTheDocument()
+      expect(screen.queryByText(/\bwould\b/)).toBeNull()
+      expect(screen.queryByText(/^test$/)).toBeNull()
+    })
   })
 })

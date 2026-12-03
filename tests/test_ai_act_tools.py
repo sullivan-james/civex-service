@@ -981,3 +981,17 @@ def test_update_record_with_a_required_field_left_out_is_proposed(ctx) -> None:
     )
     assert proposal["status"] == "proposed", proposal
     assert _apply(proposal, ctx).json()["data"] == {"subject": "S2", "code": "A"}
+
+
+def test_update_record_that_empties_a_required_field_is_refused(ctx) -> None:
+    """The proposal is checked as the change would be saved: emptying a
+    required field is refused with create's message, before anything is
+    proposed."""
+    ctx.schema_svc.add_field("trial", "code", "string", required=True)
+    rec = ctx.record_svc.add("study", "trial", {"subject": "S1", "code": "A"})
+    ctx.commit()
+    result = _call(
+        "update_record", {"record_id": str(rec.id), "data": {"code": None}}, ctx
+    )
+    assert result.get("status") != "proposed", result
+    assert "Missing required fields: code" in str(result)

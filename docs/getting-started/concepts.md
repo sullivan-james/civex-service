@@ -86,4 +86,4 @@ The rest of the docs use this one example, a field survey:
 Collection: <span class="coll">survey-2024</span>. Records look like
 <span class="rec">North Ridge › 2024-03-15 › Sample 03</span>.
 
-**Next:** [Five-minute tour →](tour.md)
+**Next:** [Find your way around →](tour.md)

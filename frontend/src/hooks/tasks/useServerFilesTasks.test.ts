@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { RemoteStatus } from '../../api/remote'
-import { serverFilesTasks, whyWaiting } from './useServerFilesTasks'
+import { notTaken, serverFilesTasks, whyWaiting } from './useServerFilesTasks'
 
 const status = (over: Partial<RemoteStatus> = {}): RemoteStatus =>
   ({
@@ -34,6 +34,29 @@ describe('files and the server, as their own task', () => {
     expect(task.actions?.map((a) => a.label)).toEqual(['See files'])
     expect(task.detail).toBe(
       '1 file is on the drive “test1”, which can’t be read (path missing); it goes once it is plugged in.',
+    )
+  })
+
+  it('says which files stay on this computer, and why', () => {
+    const [task] = serverFilesTasks(
+      status({
+        files_waiting: {
+          ready: 0,
+          offline: [],
+          staying: 12,
+          staying_kinds: ['.raw'],
+        },
+      }),
+      send,
+    )
+    expect(task.title).toBe('12 files stay on this computer')
+    expect(task.detail).toBe('This repo doesn’t take .raw files.')
+    expect(task.actions).toBeUndefined()
+    expect(notTaken(['.raw', '.mp3'])).toBe(
+      'This repo doesn’t take .mp3 or .raw files',
+    )
+    expect(notTaken([''])).toBe(
+      'This repo doesn’t take files without an extension',
     )
   })
 

@@ -14,11 +14,12 @@ from civex.domain.bundle import plain_data
 from civex.domain.charts import Chart
 from civex.domain.cursor import decode_cursor, encode_cursor
 from civex.domain import permissions
-from civex.domain.file_refs import collect_sha256_refs
+from civex.domain.file_refs import accepted_extensions, collect_sha256_refs
 from civex.domain import notes as note_rules
 from civex.domain.permissions import EVERYTHING, Permissions
 from civex.domain.file_refs import without_file_locations
 from civex.domain.file_access import arriving_location, kept_location
+from civex.domain.file_types import FileTypeRule
 from civex.domain.sync import UNFIT, UNFIT_DATA, not_on_server_yet
 from civex.domain.dtos import (
     OrphanDTO,
@@ -59,6 +60,7 @@ from civex.domain.audit_diff import tombstone
 from civex.domain import formulas, partial_dates, templating, units
 from civex.domain.field_descriptors import COMPUTED_DTYPES
 from civex.domain.exceptions import (
+    ConflictMovedError,
     FieldValueError,
     CoercionError,
     DuplicateRecordError,
@@ -86,6 +88,7 @@ from civex.domain.query import (
     TextSearch,
 )
 from civex.domain.file_access import HeldFile, record_key
+from civex.domain.merge import merge
 from civex.domain.scopes import GLOBAL, can_reference
 from civex.domain import summary
 from civex.domain.timezones import offset_changes, parse_datetime
@@ -315,15 +318,7 @@ def _check_restrictions(
         refs = value if isinstance(value, list) else [value]  # checked above
         accept = restrictions.get("accept")
         max_size = restrictions.get("max_size")
-        allowed_exts = (
-            {
-                e.strip().lower().lstrip(".")
-                for e in accept.split(",")
-                if e.strip().startswith(".")
-            }
-            if accept
-            else set()
-        )
+        allowed_exts = accepted_extensions(accept)
         for ref in refs:
             if allowed_exts:
                 ext = Path(ref.get("filename", "")).suffix.lstrip(".").lower()
@@ -513,6 +508,33 @@ def _patched(existing: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]
     if all(existing.get(k) == v for k, v in fields.items()):
         return None
     return {**existing, **fields}
+
+
+def _refuse_overwrites(
+    existing: dict[str, Any], fields: dict[str, Any], base: dict[str, Any]
+) -> None:
+    """Refuse an edit made on `base` (what the fields it names held when the
+    edit began) that would overwrite a change made since to one of the fields
+    it changes. Decided as sync decides a concurrent edit (`merge`), one field
+    at a time: a field changed underneath to anything but the edit's value is a
+    clash; other fields changed since are no business of this edit. Null and
+    absent are the same, as in `_patched`."""
+    names = [k for k in fields if k in base]
+
+    def side(values: dict[str, Any]) -> dict[str, Any]:
+        return {k: values[k] for k in names if values.get(k) is not None}
+
+    clashes = merge(
+        {"data": side(without_file_locations(base))},
+        {"data": side(existing)},
+        {"data": side(without_file_locations(fields))},
+    ).conflicts
+    if clashes:
+        changed = [c.field.partition(".")[2] for c in clashes]
+        raise ConflictMovedError(
+            f"Changed by someone else since this edit began: {', '.join(changed)}",
+            {name: existing.get(name) for name in changed},
+        )
 
 
 def _is_blank_value(value: Any) -> bool:
@@ -913,7 +935,14 @@ class RecordService:
         ] = lambda _: set()
         # Of these files, those every field citing them keeps on devices (set
         # not to upload to the host): on no drive here, that is on purpose.
-        self.kept_on_devices: Callable[[Iterable[str]], set[str]] = lambda _: set()
+        # Of these files, those that stay on the devices that have them, each
+        # with the kind the authority doesn't store (None: its field doesn't
+        # upload). Set by the context.
+        self.kept_on_devices: Callable[[Iterable[str]], dict[str, str | None]] = (
+            lambda _: {}
+        )
+        # The kinds of file the authority stores ("Files this repo stores").
+        self.file_rule: Callable[[], FileTypeRule] = FileTypeRule
         # Of these files, those the authority said it hasn't got, and (reason,
         # fix) for one neither here nor there (set by `context.py`).
         self.server_lacks: Callable[[set[str]], set[str]] = lambda _: set()
@@ -1408,7 +1437,7 @@ class RecordService:
         kept = (
             self.kept_on_devices({s for s, v in volume_of.items() if v is None})
             if None in volume_of.values()
-            else set()
+            else {}
         )
         from_server = None in volume_of.values() and following
         unsent = self.not_on_server(wanted) if following else set()
@@ -1431,7 +1460,7 @@ class RecordService:
         def location(record_id: uuid.UUID, sha: str | None) -> dict[str, Any]:
             volume = used.get((record_id, sha or "")) or volume_of.get(sha or "")
             if volume is None and sha in kept:
-                return kept_location()
+                return kept_location(kept[sha])
             if volume is None and sha in lost:
                 reason, fix = why.get(sha or "", not_on_server_yet(None))
                 return {
@@ -2181,26 +2210,37 @@ class RecordService:
         }
 
     def patched_data(
-        self, record_id: str, fields: dict[str, Any]
+        self,
+        record_id: str,
+        fields: dict[str, Any],
+        base: dict[str, Any] | None = None,
     ) -> tuple[RecordDTO, dict[str, Any] | None]:
         """The record as it is *now*, and the whole data it would hold with only
         `fields` changed (None when they already hold those values, so there is
         nothing to write). `update` replaces a record's whole data, so a caller
         that knows only some fields must start from the current ones: this is
-        the one place that does, for `patch` and for a plugin's `patch_record`."""
+        the one place that does, for `patch` and for a plugin's `patch_record`.
+        With `base` (what the fields it names held when the edit began), a
+        field changed since to another value is refused: `ConflictMovedError`,
+        its `current` those fields' values now."""
         current = self.get(record_id)
-        return current, _patched(without_file_locations(current.data), fields)
+        existing = without_file_locations(current.data)
+        if base is not None:
+            _refuse_overwrites(existing, fields, base)
+        return current, _patched(existing, fields)
 
     def patch(
         self,
         record_id: str,
         fields: dict[str, Any],
+        base: dict[str, Any] | None = None,
         _job_depth: int = 0,
         _cause: dict[str, Any] | None = None,
     ) -> RecordDTO:
         """Change only `fields`; every other field stays as it is now. Writes
-        nothing (no history, no triggers) when they already hold these values."""
-        current, data = self.patched_data(record_id, fields)
+        nothing (no history, no triggers) when they already hold these values.
+        `base`: see `patched_data`."""
+        current, data = self.patched_data(record_id, fields, base)
         if data is None:
             return current
         return self.update(record_id, data, _job_depth=_job_depth, _cause=_cause)
@@ -2559,6 +2599,26 @@ class RecordService:
                 raise
             except ValidationError as e:
                 raise FieldValueError(str(e), f"data.{field.id}") from e
+        for _, fid, label in self._required_left_empty(named, before, shape, cache):
+            found.append(_unfit(fid, f"'{label}' is required and has no value"))
+        return found
+
+    @staticmethod
+    def _required_left_empty(
+        named: dict[str, Any],
+        before: dict[str, Any] | None,
+        shape: ResolvedSchema,
+        cache: IncomingCache | None = None,
+    ) -> list[tuple[str, str, str]]:
+        """The required fields (name, id, label) that `named` (a record's whole
+        data, by field name) leaves empty or without a value, judged against
+        `before` (what the record holds now, or None for a new record): the
+        one required-field rule, behind `add`, every update and a record that
+        arrives by sync. Only the record's own fields count: an inherited
+        field's value is on the record above. A field `before` already left
+        empty is not counted, so a record saved before its field became
+        required can still be edited; only a change that empties it is."""
+        schema_id = shape.schema.id
         required = cache.required.get(schema_id) if cache else None
         if required is None:
             # (a child record holds its own fields: the rest live on its parent)
@@ -2569,12 +2629,28 @@ class RecordService:
             ]
             if cache is not None:
                 cache.required[schema_id] = required
-        for name, fid, label in required:
-            if _is_blank_value(named.get(name)) and (
-                before is None or not _is_blank_value(before.get(name))
-            ):
-                found.append(_unfit(fid, f"'{label}' is required and has no value"))
-        return found
+        return [
+            (name, fid, label)
+            for name, fid, label in required
+            if _is_blank_value(named.get(name))
+            and (before is None or not _is_blank_value(before.get(name)))
+        ]
+
+    def _require_filled(
+        self,
+        named: dict[str, Any],
+        before: dict[str, Any] | None,
+        shape: ResolvedSchema | None,
+    ) -> None:
+        """Refuse a save that leaves a required field empty
+        (`_required_left_empty`): the same error for a create and an update."""
+        if shape is None:
+            return
+        missing = self._required_left_empty(named, before, shape)
+        if missing:
+            raise ValidationError(
+                f"Missing required fields: {', '.join(n for n, _, _ in missing)}"
+            )
 
     def _validate_data(
         self, data: dict[str, Any], shape: ResolvedSchema | None
@@ -2592,15 +2668,6 @@ class RecordService:
                 raise
             except ValidationError as e:
                 raise FieldValueError(str(e), f"data.{field.id}") from e
-
-    def validate(self, data: dict[str, Any], fields: list[ResolvedField]) -> None:
-        missing = [
-            rf.field.name
-            for rf in fields
-            if rf.field.required and rf.field.name not in data
-        ]
-        if missing:
-            raise ValidationError(f"Missing required fields: {', '.join(missing)}")
 
     def get_resolved_fields(self, schema_name: str) -> list[ResolvedField]:
         """
@@ -2665,13 +2732,11 @@ class RecordService:
                 raise NotFoundError(f"Parent record '{parent_record_id}' not found")
             self._check_parent(parent_record, dataset, schema)
             resolved_parent_id = parent_record.id
-            own_fields = [
-                ResolvedField(field=f, source_schema_name=schema.name)
-                for f in schema.fields
-            ]
-            self.validate(data, own_fields)
-        else:
-            self.validate(data, shape.fields)
+        if record_id is None:
+            # A record brought in (`record_id`) is what it was where it was
+            # held, as an undo puts back: a required field it left empty there
+            # isn't a reason to lose it (unique keys still refuse).
+            self._require_filled(data, None, shape)
 
         self._validate_data(data, shape)
         self._check_file_rights(dataset.id, {}, data)
@@ -2839,13 +2904,17 @@ class RecordService:
         data: dict[str, Any],
         shape: ResolvedSchema | None,
         dataset: DatasetDTO | None,
+        check_required: bool = True,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """What `raw` would store if saved with `data` (its whole data, by
         field name), checked as every save is: values read from file names,
-        defaults, datetimes normalised, restrictions, references and unique
-        keys. The record's data as it was (by name) and the data to store (by
-        field id); raises `ValidationError` and writes nothing. The one set of
-        checks behind `update` and a bulk edit's plan."""
+        defaults, datetimes normalised, required fields (the rule `add` uses,
+        judged against what the record holds now), restrictions, references
+        and unique keys. The record's data as it was (by name) and the data to
+        store (by field id); raises `ValidationError` and writes nothing. The
+        one set of checks behind `update`, `patch` and a bulk edit.
+        `check_required=False` is for an undo, which puts back values the
+        record held: it may empty a required field again."""
         old_data = self._ids_to_names(raw.data, shape)
         # Fields read from a file's name first, then defaults, then validation.
         # The stored data says whether the file changed; the parent is only
@@ -2866,6 +2935,8 @@ class RecordService:
             dataset.timezone if dataset else None,
             unchanged=old_data,
         )
+        if check_required:
+            self._require_filled(data, old_data, shape)
         # Only what this save changes is checked (`_changed_values`): a value
         # the record already holds may break a rule tightened since, and must
         # not stop an edit to another field (the data check finds it).
@@ -2899,13 +2970,16 @@ class RecordService:
         dataset: DatasetDTO | None,
         _job_depth: int = 0,
         _cause: dict[str, Any] | None = None,
+        check_required: bool = True,
     ) -> tuple[RecordDTO, int]:
         """Save `raw` with `data` (checked first, `_checked_update`), log it and
         fire its triggers: the record as saved, by name and without reference
         labels, and how many workflow runs were queued. Permission is the
         caller's to ask."""
         shape = shapes(raw.schema_id)
-        old_data, id_data = self._checked_update(raw, data, shape, dataset)
+        old_data, id_data = self._checked_update(
+            raw, data, shape, dataset, check_required=check_required
+        )
         dto = self._records.update(id=raw.id, data=id_data)
         named = self._with_names(dto, shapes)
         # What was stored, by field name, with nothing the server adds on a read
@@ -4537,8 +4611,13 @@ class RecordService:
                         "values were taken meanwhile.",
                     )
             if changes.update and not dry_run:
+                # An undo puts back values the record held: a required field
+                # it empties again was empty then (unique keys still refuse).
                 chunk = self._update_chunk(
-                    changes.update, unset=True, cause=changes.cause
+                    changes.update,
+                    unset=True,
+                    cause=changes.cause,
+                    check_required=False,
                 )
                 out.updated, out.runs = chunk.changing, chunk.runs
                 for record_id in chunk.gone:
@@ -5053,8 +5132,9 @@ class RecordService:
         kinds: dict[
             Any, tuple[ResolvedSchema | None, str | None, dict[str, Any], bool]
         ] = {}
-        # (kind, collection, the fields that change) -> why it is refused (or
-        # None) and the workflows it starts, from one record checked in full.
+        # (kind, collection, the fields that change, those of them empty now)
+        # -> why it is refused (or None) and the workflows it starts, from one
+        # record checked in full.
         cases: dict[tuple[Any, ...], tuple[str | None, list[str]]] = {}
         slow: list[Any] = []
 
@@ -5094,7 +5174,14 @@ class RecordService:
             if not plain:
                 slow.append(record_id)
                 continue
-            case = (schema_id, dataset_id, differing)
+            # (which of them are empty now: emptying a required field is
+            # refused only where it held a value, `_required_left_empty`)
+            empty = frozenset(
+                name
+                for name in differing
+                if _is_blank_value(held.get(str(shape.by_name[name].id)))
+            )
+            case = (schema_id, dataset_id, differing, empty)
             if case not in cases:
                 cases[case] = self._edit_case(
                     _as_uuid(record_id), shape, wanted, shapes, paused
@@ -5526,6 +5613,7 @@ class RecordService:
         shapes: SchemaResolver,
         dataset: DatasetDTO | None,
         together: list[tuple[RecordDTO, dict[str, Any], dict[str, Any]]],
+        check_required: bool = True,
     ) -> int:
         """Check `raw` saved as `merged` (its whole data, by name, with only
         `names` changed). A plain change is added to `together`, for
@@ -5534,11 +5622,15 @@ class RecordService:
         workflow runs were queued by a save made now. Raises
         `ValidationError`, writing nothing."""
         if self._edit_is_plain(shape, names):
-            before, id_data = self._checked_update(raw, merged, shape, dataset)
+            before, id_data = self._checked_update(
+                raw, merged, shape, dataset, check_required=check_required
+            )
             if self._stays_plain(shape, raw.data, id_data):
                 together.append((raw, id_data, before))
                 return 0
-        return self._write_update(raw, merged, shapes, dataset)[1]
+        return self._write_update(
+            raw, merged, shapes, dataset, check_required=check_required
+        )[1]
 
     def _update_chunk(
         self,
@@ -5551,6 +5643,7 @@ class RecordService:
         starts: dict[tuple[str, frozenset[str]], bool] | None = None,
         paused: bool | None = None,
         cause: dict[str, Any] | None = None,
+        check_required: bool = True,
     ) -> _UpdateChunk:
         """Set these fields (by name; None clears one) on each of these records:
         the one chunk of field changes, whatever asked for it (a bulk edit, the
@@ -5611,6 +5704,7 @@ class RecordService:
                     shapes,
                     datasets[raw.dataset_id],
                     together,
+                    check_required=check_required,
                 )
             except ValidationError as e:
                 out.failed[rid] = str(e)

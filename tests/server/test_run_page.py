@@ -5,13 +5,14 @@ changed, one step's inputs and outputs, and undo, the same here and on a host
 from __future__ import annotations
 
 import dataclasses
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from civex.config import load_config, load_config_at
-from civex.context import build_local_context
+from civex.context import build_context, build_local_context
 from civex.domain import features as f
 from civex.project import Project
 from civex.server.app import create_app
@@ -39,9 +40,13 @@ def _world(c: TestClient) -> list[str]:
     ]
 
 
-def _job(rid: str, status: str = "success", error: str | None = None) -> str:
-    """A finished civex run of `w` on one record that retitled it."""
-    ctx = build_local_context(load_config())
+def _job(
+    rid: str, status: str = "success", error: str | None = None, keeps: bool = False
+) -> str:
+    """A finished civex run of `w` on one record that retitled it (`keeps`: for
+    a host that keeps the steps' flow itself)."""
+    project = Project.local(load_config())
+    ctx = build_context(dataclasses.replace(project, keeps_step_flow=keeps))
     try:
         rec = ctx.record_svc.get(rid)
         job = ctx.job_svc.enqueue_manual("w", rec)
@@ -104,6 +109,96 @@ def test_a_local_run_shows_its_steps_changes_and_one_steps_values(
     assert step.json()["clipped"] is True
     assert step.json()["outputs"] == {"title": "new"}
     assert client.get(f"/api/runs/{job}/steps/nope").status_code == 404
+
+
+def test_each_step_says_what_it_got_gave_and_left_out(client: TestClient) -> None:
+    """The run of an upload of 8 wavs to three file steps: the wav step saves
+    them, the contour step's pattern matches none (each listed by reason),
+    the ctr step passes them over."""
+    from civex.workflows import not_saved
+
+    rid = _world(client)[0]
+    names = [f"a_sel_{n:02d}.wav" for n in range(1, 9)]
+    files = [{"sha256": f"{n:064d}", "filename": x} for n, x in enumerate(names)]
+    pattern = r"^sel_(\d+)_contour\.csv$"
+    reason = f"no name matched `{pattern}`"
+    contours = {
+        "created": 0,
+        "updated": 0,
+        "unchanged": 0,
+        "skipped": 8,
+        "unmatched": names,
+        "ambiguous": [],
+        "skipped_rows": [],
+        "not_saved": [{"reason": reason, "count": 8, "examples": names[:3]}],
+        "not_for_step": 0,
+    }
+    contours["warnings"] = [{"level": "warn", "message": not_saved.summary(contours)}]
+    ctx = build_local_context(load_config())
+    try:
+        job = ctx.job_svc.enqueue_manual("w", ctx.record_svc.get(rid))
+        ctx.commit()
+        ctx.job_svc.mark_completed(
+            job.id,
+            log="",
+            step_executions=[
+                {
+                    "step_id": "files",
+                    "plugin": "civex.files@1",
+                    "status": "success",
+                    "inputs": {"provided": files},
+                    "outputs": {"files": files},
+                    "duration_seconds": 0.1,
+                    "depends_on": [],
+                },
+                {
+                    "step_id": "save-wavs",
+                    "plugin": "civex.save_records@1",
+                    "status": "success",
+                    "inputs": {"files": files},
+                    "outputs": {
+                        "created": 8,
+                        "updated": 0,
+                        "unchanged": 0,
+                        "skipped": 0,
+                        "unmatched": [],
+                        "not_for_step": 0,
+                    },
+                    "duration_seconds": 0.2,
+                    "depends_on": ["files"],
+                },
+                {
+                    "step_id": "save-contours",
+                    "plugin": "civex.save_records@1",
+                    "status": "success",
+                    "inputs": {"files": files},
+                    "outputs": contours,
+                    "duration_seconds": 0.2,
+                    "depends_on": ["files"],
+                },
+            ],
+            affected_records=[],
+        )
+        ctx.commit()
+    finally:
+        ctx.close()
+
+    run = client.get(f"/api/runs/{job.id}").json()
+
+    assert run["outcome"] == "completed_with_warnings"
+    files_step, wavs, contour_step = run["steps"]
+    assert files_step["got"] == [{"name": "provided", "count": 8}]
+    assert wavs["depends_on"] == ["files"]
+    assert wavs["got"] == [{"name": "files", "count": 8}]
+    assert wavs["saved"]["created"] == 8 and wavs["saved"]["unit"] == "file"
+    assert wavs["problems"] == []
+    assert contour_step["saved"]["not_saved"] == 8
+    assert contour_step["problems"] == [
+        {"reason": reason, "count": 8, "examples": names[:3]}
+    ]
+    assert run["warnings"][0]["message"] == (
+        f"8 files not saved: {reason} · e.g. a_sel_01.wav (and 7 more)"
+    )
 
 
 class JobsHost:
@@ -207,3 +302,250 @@ def test_a_host_that_keeps_details_or_undo_from_the_caller_is_obeyed(
     assert c.get("/api/runs/r1/steps/s").status_code == 403
     assert c.post("/api/runs/r1/undo").status_code == 403
     assert c.get("/api/runs/nope/changes").status_code == 404
+
+
+def test_a_host_run_lists_its_records_with_names_status_and_changes(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    host = JobsHost([_job(ids[0]), _job(ids[1], "failed", "boom")])
+    c = _hosted(project_dir, host)
+    page = c.get("/api/runs/r1/records").json()
+    assert page["total"] == 2 and page["statuses"] == {"completed": 2}
+    row = page["rows"][0]
+    assert row["record_id"] == ids[0] and row["name"]
+    assert row["name"] != ids[0]  # a name, never the id
+    (ch,) = row["changes"]
+    assert ch["action"] == "changed" and ch["field_names"] == ["Title"]
+    assert ch["fields"][0]["after"].startswith("new ")
+    one = c.get("/api/runs/r1/records", params={"limit": 1, "offset": 1}).json()
+    assert [r["record_id"] for r in one["rows"]] == [ids[1]] and one["total"] == 2
+    assert (
+        c.get("/api/runs/r1/records", params={"status": "failed"}).json()["total"] == 0
+    )
+    assert c.get("/api/runs/r1/records", params={"limit": 101}).status_code == 422
+
+
+def test_a_host_run_says_what_each_step_gave_across_its_records(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    c = _hosted(project_dir, JobsHost([_job(ids[0]), _job(ids[1])]))
+    (step,) = c.get("/api/runs/r1").json()["steps"]
+    assert step["gave"] == [{"name": "title", "records": 2, "items": 2}]
+    assert step["stories_partial"] is False
+
+
+def test_a_hidden_runs_records_are_refused(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    c = _hosted(project_dir, JobsHost([_job(ids[0])], details=False))
+    assert c.get("/api/runs/r1/records").status_code == 403
+
+
+class KeepingHost(JobsHost):
+    """A host that keeps each step's flow for a while, then lets it go."""
+
+    def __init__(self, jobs: list[str], kept: dict | None) -> None:
+        super().__init__(jobs)
+        self.kept = kept
+        self.asked: list[tuple] = []
+
+    def get_run(self, run_id: str) -> HostRunDetail | None:
+        from civex.workflows.hosted_runs import HostEnvironment, HostSetupCommand
+
+        d = super().get_run(run_id)
+        if d is None:
+            return None
+        built = HostEnvironment(
+            image="python:3.12",
+            digest="sha256:abc",
+            image_pulled=False,
+            setup=[HostSetupCommand("pip install x", 4.0, 0)],
+            packages=[f"p{i}==1" for i in range(300)],
+        )
+        return dataclasses.replace(
+            d,
+            flow_hours=6,
+            flow_kept=self.kept is not None,
+            steps=[dataclasses.replace(d.steps[0], built=built)],
+            may_see_details=self.details,
+        )
+
+    def step_flow(self, run_id, step_id, record_id):
+        self.asked.append((run_id, step_id, record_id))
+        return self.kept
+
+
+def test_a_hosts_kept_flow_answers_the_step_route_and_says_when_it_is_gone(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    host = KeepingHost(
+        [_job(ids[0])],
+        {
+            "job_id": "j",
+            "record_id": ids[0],
+            "plugin": "run",
+            "status": "completed",
+            "inputs": {"a": "1"},
+            "outputs": {"b": "…"},
+            "clipped": "names",
+        },
+    )
+    c = _hosted(project_dir, host)
+    run = c.get("/api/runs/r1").json()
+    assert run["flow_hours"] == 6 and run["flow_kept"] is True
+    built = run["steps"][0]["built"]
+    assert built["image"] == "python:3.12" and built["setup"][0]["seconds"] == 4.0
+    assert len(built["packages"]) == 200 and built["packages_more"] == 100
+    one = c.get("/api/runs/r1/steps/s", params={"record": ids[0]}).json()
+    assert one["inputs"] == {"a": "1"} and one["names_only"] is True
+    assert host.asked == [("r1", "s", ids[0])]
+    host.kept = None
+    gone = c.get("/api/runs/r1/steps/s")
+    assert gone.status_code == 410 and "6 hours" in gone.json()["detail"]
+    assert c.get("/api/runs/r1").json()["flow_kept"] is False
+
+
+def test_the_kept_flow_is_refused_like_the_rest_when_details_are_hidden(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    host = KeepingHost([_job(ids[0])], {"inputs": {}})
+    host.details = False
+    c = _hosted(project_dir, host)
+    assert c.get("/api/runs/r1/steps/s").status_code == 403
+    assert host.asked == []
+
+
+def _batch_job(rids: list[str], failed: str | None = None) -> str:
+    """One finished civex run of `w` on all of `rids` (a batch) that retitled
+    each and left a note on the first."""
+    ctx = build_local_context(load_config())
+    try:
+        job = ctx.job_svc._repo.enqueue(
+            "w",
+            uuid.UUID(rids[0]),
+            "manual",
+            trigger_detail={"record_ids": rids},
+        )
+        ctx.commit()
+        ctx.job_svc.mark_completed(
+            job.id,
+            log="  [s] scored 3 records\n  [s] ✓ 0.690s\n  [apply] Saved from s: "
+            "changed 3 records (title)\n  [apply] ✓ 0.100s",
+            step_executions=[
+                {
+                    "step_id": "s",
+                    "plugin": "run",
+                    "status": "success",
+                    "inputs": {},
+                    "outputs": {
+                        "title": "new",
+                        "warnings": [
+                            {"message": "louder than most", "record": rids[0]}
+                        ],
+                    },
+                    "duration_seconds": 12.0,
+                    "error": None,
+                }
+            ],
+        )
+        with ctx.history_svc.batch("workflow", "w", str(job.id)):
+            for rid in rids:
+                ctx.record_svc.update(rid, {"title": f"new {rid[:4]}"})
+        ctx.commit()
+        return str(job.id)
+    finally:
+        ctx.close()
+
+
+class BatchHost(JobsHost):
+    """A run made as one civex run of many records, `failed` among them."""
+
+    def __init__(self, jobs: list[str], failed: str | None = None):
+        super().__init__(jobs)
+        self.failed = failed
+
+    def get_run(self, run_id: str) -> HostRunDetail | None:
+        from civex.workflows.hosted_runs import HostFailedRecord
+
+        found = super().get_run(run_id)
+        if found is None:
+            return None
+        return dataclasses.replace(
+            found,
+            steps=[
+                HostStep(id="s", status="completed", duration_seconds=12.0),
+                HostStep(id="apply", status="completed", duration_seconds=0.1),
+            ],
+            failed_records=(
+                [HostFailedRecord(record_id=self.failed, error="too quiet")]
+                if self.failed
+                else []
+            ),
+            log=[
+                "[]   [apply] Saved from s: changed 3 records (title)",
+                "[]   [apply] ✓ 0.100s",
+                "[s] fetched",
+                "[]   [s] ✓ 0.690s",
+            ],
+        )
+
+
+def test_a_batch_run_shows_a_row_per_record_with_its_own_changes(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    ids.append(
+        client.post(
+            "/api/collections/study/records",
+            json={"schema_name": "doc", "data": {"title": "t2"}},
+        ).json()["id"]
+    )
+    c = _hosted(project_dir, BatchHost([_batch_job(ids)], failed=ids[2]))
+    page = c.get("/api/runs/r1/records").json()
+    assert page["total"] == 3
+    assert page["statuses"] == {"completed": 2, "failed": 1}
+    rows = {r["record_id"]: r for r in page["rows"]}
+    assert set(rows) == set(ids)
+    for rid, row in rows.items():
+        assert row["seconds"] is None and row["batch"] == 3
+        (ch,) = row["changes"]  # its own change, never the others'
+        assert ch["record_id"] == rid and ch["fields"][0]["after"] == f"new {rid[:4]}"
+        assert row["more_changes"] == 0
+        assert "✓" not in (row["summary"] or "")
+    assert rows[ids[0]]["summary"] == "louder than most"
+    assert rows[ids[1]]["summary"] is None
+    assert rows[ids[2]]["status"] == "failed" and rows[ids[2]]["error"] == "too quiet"
+    assert (
+        c.get("/api/runs/r1/records", params={"status": "failed"}).json()["total"] == 1
+    )
+
+    run = c.get("/api/runs/r1").json()
+    s, apply = run["steps"]
+    assert s["records"] == {"success": 3}  # records, not civex runs
+    # Save to record's own lines: what it saved.
+    assert apply["log"] == ["Saved from s: changed 3 records (title)"]
+    # The whole log keeps every step's lines, in step order.
+    assert run["log"].splitlines() == [
+        "[s] fetched",
+        "[s] ✓ 0.690s",
+        "[apply] Saved from s: changed 3 records (title)",
+        "[apply] ✓ 0.100s",
+    ]
+
+
+def test_a_host_run_whose_steps_kept_only_counts_still_counts_them(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    host = JobsHost([_job(i, keeps=True) for i in ids])
+    c = _hosted(project_dir, host)
+    (step,) = c.get("/api/runs/r1").json()["steps"]
+    assert step["gave"] == [{"name": "title", "records": 2, "items": 2}]
+    assert step["got"] == [{"name": "long", "count": None}]
+    # The values were never kept here: gone, never the counts as outputs.
+    assert c.get("/api/runs/r1/steps/s").status_code == 410

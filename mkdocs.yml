@@ -1,6 +1,9 @@
 site_name: Civex
 site_description: Research data management — schemas, records, files, and workflows.
-site_url: https://civexdata.github.io/civex-docs/
+# The public site's address. A host that bundles these docs (served under its
+# own path, e.g. /help) builds with CIVEX_DOCS_SITE_URL= (empty): every link and
+# the diagram script are then relative, and no page points at the public site.
+site_url: !ENV [CIVEX_DOCS_SITE_URL, "https://civexdata.github.io/civex-docs/"]
 # No repo_url/edit_uri: the source repo is private, so a header repo link and an
 # "Edit this page" pencil would 404 for every visitor to the public site.
 use_directory_urls: false
@@ -32,6 +35,7 @@ extra_css:
 
 hooks:
   - docs/_gen/openapi.py
+  - docs/_hooks/audience.py
 
 plugins:
   - search
@@ -50,10 +54,14 @@ plugins:
 # Block scalar — every line is a literal gitignore-style pattern. Do not add
 # trailing `#` comments here; they become part of the pattern and match nothing.
 # contributing/ is maintainer-only: it stays in the repo, never ships to the site.
+# _audit/ and _screenshots/ are the docs plan and the screenshot tool: same.
 exclude_docs: |
   _gen/
   _prose/
   contributing/
+  _audit/
+  _screenshots/
+  _hooks/
 
 markdown_extensions:
   - admonition
@@ -77,71 +85,72 @@ markdown_extensions:
   - attr_list
 
 nav:
-  - Home: index.md
-  - Getting started:
+  - Start here:
+      - Home: index.md
       - Install: getting-started/install.md
       - Your first project: getting-started/first-project.md
       - Schemas, collections, records: getting-started/concepts.md
-      - Five-minute tour: getting-started/tour.md
-  - How-to:
+      - Find your way around: getting-started/tour.md
+  - Everyday tasks:
+      - Find and edit records: guides/find-and-edit-records.md
       - Import files: how-to/import-data.md
       - Fill fields from file names: how-to/fill-fields-from-filenames.md
-      - Put files on another drive: how-to/storage-drives.md
-      - Get files out: how-to/export-files.md
-      - Sync a project: how-to/set-up-sync.md
       - Undo a mistake: how-to/undo-mistakes.md
+      - Deleting & restoring: guides/deleting-and-restoring.md
+      - Get files out: how-to/export-files.md
+      - Exports: guides/exports.md
+      - Saved filters: guides/views.md
+      - Settings: how-to/settings.md
       - Back up a project: how-to/back-up.md
+      - Schemas & fields: guides/schemas-and-fields.md
+      - Collections & records: guides/collections-and-records.md
+      - Files: guides/files.md
+  - Working together:
+      - Connect to a server: how-to/set-up-sync.md
+      - Syncing between machines: guides/sync.md
+      - Releases: guides/releases.md
       - Cite the data in a paper: how-to/cite-data.md
-  - Guides:
-      - Data:
-          - Schemas & fields: guides/schemas-and-fields.md
-          - Collections & records: guides/collections-and-records.md
-          - Saved filters: guides/views.md
-          - Deleting & restoring: guides/deleting-and-restoring.md
-          - Releases: guides/releases.md
-      - Files:
-          - Files: guides/files.md
-          - Storage volumes: guides/storage.md
-          - Exports: guides/exports.md
-      - Automation:
-          - Workflows: guides/workflows.md
-          - Steps: guides/steps.md
-          - Runs & automation: guides/automation.md
-      - Running civex:
-          - Server & web UI: guides/server-and-web-ui.md
-          - Hosting civex: guides/hosting.md
-          - From Python: guides/python.md
-          - Syncing between machines: guides/sync.md
-          - PostgreSQL: guides/postgresql.md
-          - Logging & telemetry: guides/logging-and-telemetry.md
-  - Reference:
-      - HTTP API: reference/http-api.md
-      - CLI:
-          - Overview: reference/cli/index.md
-          - Top-level commands: reference/cli/top-level.md
-          - civex ai: reference/cli/ai.md
-          - civex auth: reference/cli/auth.md
-          - civex automation: reference/cli/automation.md
-          - civex bundle: reference/cli/bundle.md
-          - civex collection: reference/cli/collection.md
-          - civex dashboard: reference/cli/dashboard.md
-          - civex db: reference/cli/db.md
-          - civex files: reference/cli/files.md
-          - civex history: reference/cli/history.md
-          - civex logs: reference/cli/logs.md
-          - civex policy: reference/cli/policy.md
-          - civex record: reference/cli/record.md
-          - civex retention: reference/cli/retention.md
-          - civex schema: reference/cli/schema.md
-          - civex store: reference/cli/store.md
-          - civex sync: reference/cli/sync.md
-          - civex trash: reference/cli/trash.md
-          - civex view: reference/cli/view.md
-          - civex workflow: reference/cli/workflow.md
-      - Plugins:
+  - Automating:
+      - Runs & automation: guides/automation.md
+      - Workflows: guides/workflows.md
+      - Examples: guides/automation-examples.md
+      - Steps: guides/steps.md
+      - Step types:
           - Files: reference/plugins/files.md
           - Table: reference/plugins/table.md
           - Value from the file name: reference/plugins/value_from_filename.md
           - Save as records: reference/plugins/save_records.md
           - Set fields on this record: reference/plugins/set_fields.md
-          - Apply changes: reference/plugins/apply.md
+          - Save to record: reference/plugins/apply.md
+  - Command line:
+      - Overview: reference/cli/index.md
+      - Top-level commands: reference/cli/top-level.md
+      - civex ai: reference/cli/ai.md
+      - civex auth: reference/cli/auth.md
+      - civex automation: reference/cli/automation.md
+      - civex bundle: reference/cli/bundle.md
+      - civex collection: reference/cli/collection.md
+      - civex dashboard: reference/cli/dashboard.md
+      - civex db: reference/cli/db.md
+      - civex files: reference/cli/files.md
+      - civex history: reference/cli/history.md
+      - civex logs: reference/cli/logs.md
+      - civex policy: reference/cli/policy.md
+      - civex record: reference/cli/record.md
+      - civex retention: reference/cli/retention.md
+      - civex schema: reference/cli/schema.md
+      - civex store: reference/cli/store.md
+      - civex sync: reference/cli/sync.md
+      - civex trash: reference/cli/trash.md
+      - civex view: reference/cli/view.md
+      - civex workflow: reference/cli/workflow.md
+      - From Python: guides/python.md
+      - HTTP API: reference/http-api.md
+  - For administrators:
+      - Run your own sync server: how-to/run-a-sync-server.md
+      - Server & web UI: guides/server-and-web-ui.md
+      - Put files on another drive: how-to/storage-drives.md
+      - Storage volumes: guides/storage.md
+      - PostgreSQL: guides/postgresql.md
+      - Hosting civex: guides/hosting.md
+      - Logging & telemetry: guides/logging-and-telemetry.md

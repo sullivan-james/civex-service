@@ -23,6 +23,7 @@ from civex.repositories.local._dates import utc
 from civex.repositories.local._jobs import bulk_delete_jobs
 from civex.repositories.local._bucketing import day_bucket, rebucket
 from civex.repositories.protocols import JobStatusRow, StepFailureRow
+from civex.workflows import step_counts
 
 # schema_name isn't a column (CIVEX-171) -- every query needs the record's
 # schema loaded so _to_dto can resolve it via the join.
@@ -149,8 +150,12 @@ def _now() -> datetime:
 
 
 class LocalWorkflowJobRepository:
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, *, keep_flow: bool = True) -> None:
         self._s = session
+        # False where the host keeps what each step took in and gave itself
+        # (`KeepsStepFlow`): a step's row then keeps only its counts
+        # (`step_counts.stored`), never its inputs or outputs.
+        self._keep_flow = keep_flow
 
     def savepoint(self) -> Any:
         """A SQL SAVEPOINT as a context manager: what is done inside it is
@@ -276,7 +281,7 @@ class LocalWorkflowJobRepository:
         row.finished_at = row.finished_at or _now()
         row.log = log
         row.affected_records = affected_records or None
-        _replace_step_executions(self._s, row.id, step_executions)
+        _replace_step_executions(self._s, row.id, step_executions, self._keep_flow)
         _replace_affected_schemas(self._s, row.id, affected_records)
         _replace_affected_records(self._s, row.id, affected_records)
 
@@ -297,7 +302,7 @@ class LocalWorkflowJobRepository:
             row.finished_at = _now()
             row.log = log
             row.affected_records = affected_records or None
-            _replace_step_executions(self._s, job_id, step_executions)
+            _replace_step_executions(self._s, job_id, step_executions, self._keep_flow)
             row.warning_count = _replace_warnings(self._s, job_id, step_executions)
             _replace_affected_schemas(self._s, job_id, affected_records)
             _replace_affected_records(self._s, job_id, affected_records)
@@ -328,7 +333,7 @@ class LocalWorkflowJobRepository:
             # step that failed -- same partial-progress contract as
             # step_executions, so the audit trail doesn't hide real writes.
             row.affected_records = affected_records or None
-            _replace_step_executions(self._s, job_id, step_executions)
+            _replace_step_executions(self._s, job_id, step_executions, self._keep_flow)
             row.warning_count = _replace_warnings(self._s, job_id, step_executions)
             _replace_affected_schemas(self._s, job_id, affected_records)
             _replace_affected_records(self._s, job_id, affected_records)
@@ -622,6 +627,87 @@ class LocalWorkflowJobRepository:
                     st["error"] = error
         return sorted(out.values(), key=lambda st: st["position"])
 
+    def run_rows(self, job_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
+        """These runs, light: id, record, status, seconds and, for a run of
+        many records (a batch), their ids (no log, no steps), in the order
+        given. A chunk of runs per query."""
+        rows: dict[uuid.UUID, dict[str, Any]] = {}
+        for i in range(0, len(job_ids), _STEP_CHUNK):
+            for jid, rid, status, started, finished, detail in (
+                self._s.query(
+                    WorkflowJob.id,
+                    WorkflowJob.record_id,
+                    WorkflowJob.status,
+                    WorkflowJob.started_at,
+                    WorkflowJob.finished_at,
+                    WorkflowJob.trigger_detail,
+                )
+                .filter(WorkflowJob.id.in_(job_ids[i : i + _STEP_CHUNK]))
+                .all()
+            ):
+                many = [str(x) for x in (detail or {}).get("record_ids") or []]
+                rows[jid] = {
+                    "job_id": jid,
+                    "record_id": rid,
+                    "record_ids": many if len(many) > 1 else None,
+                    "status": status,
+                    "seconds": (finished - started).total_seconds()
+                    if started and finished
+                    else None,
+                }
+        return [rows[j] for j in job_ids if j in rows]
+
+    def run_notes(
+        self, job_ids: list[uuid.UUID], record_ids: list[str]
+    ) -> dict[tuple[uuid.UUID, str], str]:
+        """The last note (`civex warn` / `civex fail`) each of these runs left
+        on each of these records, for a page of a batch's records."""
+        out: dict[tuple[uuid.UUID, str], str] = {}
+        if not job_ids or not record_ids:
+            return out
+        for jid, rid, message in (
+            self._s.query(JobWarning.job_id, JobWarning.record_id, JobWarning.message)
+            .filter(
+                JobWarning.job_id.in_(job_ids[:_STEP_CHUNK]),
+                JobWarning.record_id.in_(record_ids[:_STEP_CHUNK]),
+            )
+            .order_by(JobWarning.job_id, JobWarning.position)
+            .all()
+        ):
+            out[(jid, str(rid))] = message
+        return out
+
+    def run_logs(
+        self, job_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[str | None, str | None]]:
+        """Each run's error and log, for a page of them."""
+        return {
+            jid: (error, log)
+            for jid, error, log in self._s.query(
+                WorkflowJob.id, WorkflowJob.error, WorkflowJob.log
+            )
+            .filter(WorkflowJob.id.in_(job_ids[:_STEP_CHUNK]))
+            .all()
+        }
+
+    def step_outputs(
+        self, job_ids: list[uuid.UUID]
+    ) -> list[tuple[str, str, dict[str, Any] | None, Any, uuid.UUID]]:
+        """Each step of these runs: step id, status, inputs, outputs and the
+        run's id (the caller bounds how many runs it asks about)."""
+        return [
+            (step, status, inputs, outputs, jid)
+            for step, status, inputs, outputs, jid in self._s.query(
+                StepExecution.step_id,
+                StepExecution.status,
+                StepExecution.inputs,
+                StepExecution.outputs,
+                StepExecution.job_id,
+            )
+            .filter(StepExecution.job_id.in_(job_ids[:_STEP_CHUNK]))
+            .all()
+        ]
+
     def job_with_step(
         self, job_ids: list[uuid.UUID], step_id: str, record_id: uuid.UUID | None
     ) -> uuid.UUID | None:
@@ -829,17 +915,23 @@ def _replace_affected_records(
 
 
 def _replace_step_executions(
-    session: Session, job_id: uuid.UUID, step_executions: list[dict] | None
+    session: Session,
+    job_id: uuid.UUID,
+    step_executions: list[dict] | None,
+    keep_flow: bool = True,
 ) -> None:
     """Overwrites this job's step_executions rows -- mirrors the old
     `row.step_executions = step_executions` assignment now that the per-step
     records live in their own table (CIVEX-170). `mark_completed`/`mark_failed`
     are each only ever called once per job, but delete-then-insert keeps this
-    safe to call again."""
+    safe to call again. Without `keep_flow` a step keeps no inputs and only
+    its counts as outputs (`step_counts.stored`)."""
     session.query(StepExecution).filter_by(job_id=job_id).delete()
     if not step_executions:
         return
     for position, step in enumerate(step_executions):
+        if not keep_flow:
+            step = step_counts.stored(step)
         session.add(
             StepExecution(
                 job_id=job_id,

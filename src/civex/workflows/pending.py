@@ -25,6 +25,9 @@ APPLY_STEP = "civex.apply@1"
 class Pending:
     def __init__(self) -> None:
         self.proposals: list[Proposal] = []
+        # What the last `apply` saved, a line per step that proposed it: the
+        # Apply step's log (counts and field names, never values).
+        self.said: list[str] = []
 
     def add(self, proposal: Proposal) -> None:
         if proposal.set or proposal.create or proposal.delete:
@@ -77,7 +80,35 @@ class Pending:
         proposals, self.proposals = self.proposals, []
         for p in proposals:
             apply_proposal(ctx, p)
+        self.said = said_of(proposals) or ["Nothing to save"]
         return counts
+
+
+def _records(n: int) -> str:
+    return f"{n} record" if n == 1 else f"{n} records"
+
+
+def said_of(proposals: list[Proposal]) -> list[str]:
+    """A line per step that proposed changes: how many records it changed
+    (and which fields), made and deleted."""
+    out: list[str] = []
+    for p in proposals:
+        parts = []
+        if p.set:
+            fields = sorted({k for f in p.set.values() for k in f})
+            named = ", ".join(fields[:5]) + (
+                f" and {len(fields) - 5} more" if len(fields) > 5 else ""
+            )
+            parts.append(
+                f"changed {_records(len(p.set))}" + (f" ({named})" if named else "")
+            )
+        if p.create:
+            parts.append(f"made {_records(len(p.create))}")
+        if p.delete:
+            parts.append(f"deleted {_records(len(p.delete))}")
+        if parts:
+            out.append(f"Saved from {p.step or 'a step'}: " + "; ".join(parts))
+    return out
 
 
 def implicit_apply_steps(steps: list[StepDef], children: bool = False) -> list[StepDef]:

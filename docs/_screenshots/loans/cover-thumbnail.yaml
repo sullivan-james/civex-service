@@ -1,0 +1,25 @@
+name: cover-thumbnail
+description: A small picture of each book's cover, for lists.
+triggers:
+  record_updated:
+    schema: book
+    fields: [cover]
+needs:
+  network: [pypi.org, files.pythonhosted.org]
+steps:
+  - id: shrink
+    image: python:3.12-slim
+    setup: pip install pillow
+    files: [cover]
+    shell: python
+    run: |
+      import os, subprocess
+      from PIL import Image
+      book = os.environ["CIVEX_RECORD_ID"]
+      subprocess.run(["civex", "file", "get", book, "cover", "--to", "cover"], check=True)
+      picture = Image.open("cover")
+      picture.thumbnail((200, 200))
+      picture.save("thumbnail.png")
+      subprocess.run(["civex", "file", "put", book, "thumbnail", "thumbnail.png"], check=True)
+  - id: apply
+    plugin: civex.apply@1

@@ -354,7 +354,9 @@ export function EditableValue({
   value: unknown
   referenceLabels?: Record<string, string | null> | null
   referenceCollections?: Record<string, string> | null
-  onSave: (value: unknown | undefined) => void
+  /** The value to save (`undefined` clears it), and the value shown when
+   * the edit began, which the save is checked against. */
+  onSave: (value: unknown | undefined, seen: unknown) => void
   fileSaver?: FileSaver
   holdFiles?: boolean
 }) {
@@ -362,6 +364,11 @@ export function EditableValue({
   const [draft, setDraft] = useState<unknown>(value)
   const editor = useRef<HTMLDivElement>(null)
   const done = useRef(false)
+  // What the field showed when editing began: a refetch while the editor is
+  // open must not hide a change someone else made meanwhile.
+  const seen = useRef<unknown>(value)
+  // A control that saves at once saves on top of what it shows.
+  const saveNow = (v: unknown | undefined) => onSave(v, value)
 
   useEffect(() => {
     if (!editing) return
@@ -372,6 +379,7 @@ export function EditableValue({
 
   function start() {
     done.current = false
+    seen.current = value
     setDraft(value)
     setEditing(true)
   }
@@ -381,7 +389,7 @@ export function EditableValue({
     setEditing(false)
     const saved = toSaved(field, next)
     if (saved === null || sameValue(saved, value)) return
-    onSave(saved)
+    onSave(saved, seen.current)
   }
   function cancel() {
     done.current = true
@@ -393,7 +401,7 @@ export function EditableValue({
       <FileControl
         field={field}
         value={value}
-        onSave={onSave}
+        onSave={saveNow}
         fileSaver={fileSaver}
         holdFiles={holdFiles}
       />
@@ -406,7 +414,7 @@ export function EditableValue({
         value={value}
         labels={referenceLabels}
         collections={referenceCollections}
-        onSave={onSave}
+        onSave={saveNow}
       />
     )
 
@@ -416,7 +424,7 @@ export function EditableValue({
         <Checkbox
           checked={value === true}
           aria-label={displayLabel(field.name, field.label)}
-          onChange={(e) => onSave(e.target.checked)}
+          onChange={(e) => saveNow(e.target.checked)}
         />
         <span className="text-fg">{String(value === true)}</span>
       </label>
@@ -580,7 +588,8 @@ export function RecordFieldGrid({
   referenceLabels?: Record<string, string | null> | null
   referenceCollections?: Record<string, string> | null
   /** `undefined` clears the field. */
-  onSave: (name: string, value: unknown | undefined) => void
+  /** `seen`: the value shown when the edit began (see `EditableValue`). */
+  onSave: (name: string, value: unknown | undefined, seen: unknown) => void
   /** Why the last save of a field failed, shown right under that field. */
   errors?: Record<string, FieldSaveError>
   onDismissError?: () => void
@@ -642,7 +651,7 @@ export function RecordFieldGrid({
                     value={data[field.name]}
                     referenceLabels={referenceLabels}
                     referenceCollections={referenceCollections}
-                    onSave={(v) => onSave(field.name, v)}
+                    onSave={(v, seen) => onSave(field.name, v, seen)}
                     fileSaver={fileSaver}
                     holdFiles={holdFiles}
                   />

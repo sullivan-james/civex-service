@@ -88,21 +88,54 @@ def concise(text: str | None) -> str | None:
     return "\n".join(collapse(text.splitlines()))
 
 
-def rest_of_log(lines: list[str], shown: dict[str, list[str]]) -> list[str]:
-    """A run's whole log without what its steps already show: a line written
-    as "[step] text" is left out when `shown[step]` (that step's own lines and
-    notes) has the text, so the page never prints the same line twice. A line
-    a host wrote with an empty step ("[] text") is the text alone."""
-    out: list[str] = []
+#: The engine's own line about a step: "[s] ✓ 0.690s", "[s] ✗ ...", "[s]
+#: skipped: ...", "✓ done (...)", what Apply saved. The log, not what a
+#: record's run said.
+_STEP_MARK = re.compile(
+    r"^(\[[^\]]*\] ?)?(✓|✗|skipped: its condition|Saved from |Nothing to save$)"
+)
+
+
+def is_step_mark(line: str) -> bool:
+    """Whether `line` is the engine's own line about how a step went."""
+    return _STEP_MARK.match(line.strip()) is not None
+
+
+def in_step_order(lines: list[str], order: list[str]) -> list[str]:
+    """A host's whole log, each step's lines together in the order of the
+    run's steps (`order`), each step's own lines in the order written. A line
+    names its step as "[step] text"; a line that names none goes with the line
+    before it ("[] text" is the text alone); lines before any step come first.
+    A step that is not in `order` keeps its place after those that are."""
+    groups: dict[str, list[str]] = {}
+    first: list[str] = []
+    current: list[str] | None = None
     for line in lines:
+        if line.lstrip().startswith("["):
+            line = line.lstrip()  # the engine indents its own "  [step] ..."
         m = re.match(r"\[([^\]]*)\] ?(.*)$", line)
-        if m is None:
-            out.append(line)
-        elif m[1] == "":
-            out.append(m[2])
-        elif m[2] not in shown.get(m[1], ()):
-            out.append(line)
-    return collapse(out)
+        if m is not None and m[1] == "" and m[2].lstrip().startswith("["):
+            line = m[2].strip()  # the engine's own "[step] ..." line, as a host kept it
+            m = re.match(r"\[([^\]]*)\] ?(.*)$", line)
+        if m is None or m[1] == "":
+            text = line if m is None else m[2]
+            (current if current is not None else first).append(text)
+            continue
+        current = groups.setdefault(m[1], [])
+        current.append(line)
+    rank = {name: i for i, name in enumerate(order)}
+    names = sorted(groups, key=lambda n: rank.get(n, len(rank)))
+    return collapse(first + [line for n in names for line in groups[n]])
+
+
+def step_lines(lines: list[str], step: str) -> list[str]:
+    """What a host's whole log says under "[step]", without the prefix."""
+    lead = f"[{step}]"
+    return [
+        line.lstrip()[len(lead) :].lstrip()
+        for line in lines
+        if line.lstrip().startswith(lead)
+    ]
 
 
 @contextlib.contextmanager

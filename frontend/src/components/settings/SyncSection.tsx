@@ -27,8 +27,9 @@ import {
 } from '../ui'
 import { describeSyncProgress } from '../../utils/syncProgress'
 import { SyncServing } from './SyncServing'
+import { AwaitingApproval, CancelConnect } from '../sync/AwaitingApproval'
 import { useHasFeature } from '../../hooks/useFeatures'
-import { formatTime, formatTimestamp } from '../../utils/dates'
+import { formatTimestamp } from '../../utils/dates'
 
 const INTERVALS = [
   { seconds: 0, label: 'Never' },
@@ -71,7 +72,7 @@ function ConnectForm() {
         />
       </Field>
       <p className="text-xs text-fg-muted">
-        Connecting to a hub project?{' '}
+        Connecting to a project on a server?{' '}
         <Link to="/connect" className="text-accent hover:underline">
           Use the guided page
         </Link>
@@ -144,28 +145,26 @@ function Copying({ s }: { s: RemoteStatus }) {
   }
   if (s.connecting && s.awaiting_approval)
     return (
-      <Card title="Waiting to be let in">
+      <AwaitingApproval
+        title="Waiting to be let in"
+        waiting={s.awaiting_approval}
+      >
         <p className="text-sm">
           This computer has asked to join. On the server, approve the code{' '}
           <span className="font-mono text-base">
             {s.awaiting_approval.code}
           </span>{' '}
-          (Settings → Sync, or <code>civex sync device approve</code>). It works
-          until{' '}
-          {formatTime(s.awaiting_approval.expires_at * 1000, {
-            seconds: false,
-          })}
-          .
+          (Settings → Sync, or <code>civex sync device approve</code>).
         </p>
-        <div className="mt-2">
-          <Spinner />
-        </div>
-      </Card>
+      </AwaitingApproval>
     )
   if (s.connecting)
     return (
       <Card title="Connecting to the server">
-        <Spinner />
+        <div className="flex items-center gap-3">
+          <Spinner />
+          <CancelConnect />
+        </div>
       </Card>
     )
   if (!s.connect_error) return null

@@ -51,21 +51,6 @@ export function buildRecordData(
   return data
 }
 
-/** `PATCH /records/{id}` *replaces* a record's data rather than merging, so
- * changing one field means sending every other field back with it. Returns
- * `data` with `fieldName` set to `value` (already coerced), or removed when
- * `value` is undefined. */
-export function withFieldValue(
-  data: Record<string, unknown>,
-  fieldName: string,
-  value: unknown,
-): Record<string, unknown> {
-  const next = { ...data }
-  if (value === undefined) delete next[fieldName]
-  else next[fieldName] = value
-  return next
-}
-
 /** Structural equality for field values (scalars, FileRef dicts, lists). */
 export function sameValue(a: unknown, b: unknown): boolean {
   if (isEmptyValue(a) && isEmptyValue(b)) return true

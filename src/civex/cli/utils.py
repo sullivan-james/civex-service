@@ -160,7 +160,7 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list
 
     from civex.workflows.builtins import BUILTINS
     from civex.workflows import executor
-    from civex.workflows.run import prepare_context
+    from civex.workflows.run import bring_files_here, prepare_context
 
     config = cli_load_config()
 
@@ -205,6 +205,7 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list
             # job_depth is what ends a chain of workflows that keep triggering
             # each other; without it every hop here would start again at 0.
             wf_ctx = prepare_context(ctx, job)
+            bring_files_here(ctx, wf_def, wf_ctx)
             try:
                 # Whatever the run writes is one event in history, and is
                 # kept only if the run gets to the end.

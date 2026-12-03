@@ -3,12 +3,15 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, stepProblems } from '../../api/client'
 import { recordsApi } from '../../api/records'
+import { fileAccessApi } from '../../api/fileAccess'
+import { downloadReport, refreshPlaces } from '../files/fileFlows'
 import {
   storeForTest,
   type LiveStep,
@@ -19,11 +22,12 @@ import {
   type TrialMany,
   type TrialRecordChange,
   type TrialResult,
+  type FileNotHere,
 } from '../../api/workflows'
 import type { FileRef } from '../../api/files'
 import { isPendingFile, splitPendingFiles } from '../records/pendingFiles'
 import { MADE_UP_PARENT, MadeUpForm, type MadeUpDraft } from './MadeUpForm'
-import { RecordSearchPicker } from '../records/RecordSearchPicker'
+import { RecordsExplorer } from '../explorer/RecordsExplorer'
 import { useRecord } from '../../hooks/useRecords'
 import { useFeatures } from '../../hooks/useFeatures'
 import { useStepTrial } from '../../hooks/useWorkflows'
@@ -96,6 +100,12 @@ interface Value {
   stage: TrialStage | null
   /** Why the last run could not happen. */
   problem: string | null
+  /** Files the last test needs that are only on the server: it didn't run. */
+  away: FileNotHere[]
+  /** Whether those are being downloaded now. */
+  fetching: boolean
+  /** Download them (the person chose to), then test again as before. */
+  fetchAndRun: () => Promise<void>
   /** What has to be fixed in a step before anything can run, by step id. */
   toFix: Record<string, string>
   /** When anything last ran. */
@@ -187,6 +197,9 @@ const Ctx = createContext<Value>({
   live: {},
   stage: null,
   problem: null,
+  away: [],
+  fetching: false,
+  fetchAndRun: async () => {},
   toFix: {},
   at: null,
   run: async () => null,
@@ -292,6 +305,9 @@ export function SampleProvider({
   const [live, setLive] = useState<Record<string, LiveSeen>>({})
   const [stage, setStage] = useState<TrialStage | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const [away, setAway] = useState<FileNotHere[]>([])
+  const [fetching, setFetching] = useState(false)
+  const lastAsk = useRef<Parameters<Value['run']> | null>(null)
   const [toFix, setToFix] = useState<Record<string, string>>({})
   const [at, setAt] = useState<number | null>(null)
   const onHost = triesOnHost(useFeatures())
@@ -364,6 +380,8 @@ export function SampleProvider({
   const run = useCallback<Value['run']>(
     async (content, scripts, step, order) => {
       if (!id && !madeUp) return null
+      lastAsk.current = [content, scripts, step, order]
+      setAway([])
       setToFix({})
       const asked = JSON.parse(asksKey) as { name: string; label: string }[]
       if (asked.some((a) => !files[a.name]?.length)) {
@@ -434,7 +452,9 @@ export function SampleProvider({
           const at = Date.now()
           setAt(at)
           const result = one?.result
-          if (result) {
+          // A test that stopped for files only on the server didn't run: it
+          // leaves the last real result as it was.
+          if (result && !result.files_not_here?.length) {
             setSteps((prev) => ({
               ...prev,
               ...Object.fromEntries(
@@ -453,6 +473,10 @@ export function SampleProvider({
           void qc.invalidateQueries({ queryKey: ['workflow-input-columns'] })
           if (one?.problem) {
             setProblem(one.problem)
+            break
+          }
+          if (result?.files_not_here?.length) {
+            setAway(result.files_not_here)
             break
           }
           if (result && !result.ok) {
@@ -497,6 +521,34 @@ export function SampleProvider({
     ],
   )
 
+  const fetchAndRun = useCallback(async () => {
+    const ask = lastAsk.current
+    if (!away.length || !ask) return
+    setFetching(true)
+    setProblem(null)
+    try {
+      const got = await fileAccessApi.download({
+        record_ids: [...new Set(away.map((f) => f.record_id))],
+        shas: away.map((f) => f.sha256),
+        place: 'server',
+      })
+      refreshPlaces({ qc })
+      if (got.absent > 0) {
+        setProblem(downloadReport(got))
+        return
+      }
+      setAway([])
+    } catch (e) {
+      setProblem(
+        `It couldn’t be downloaded: ${e instanceof Error ? e.message : String(e)}`,
+      )
+      return
+    } finally {
+      setFetching(false)
+    }
+    await run(...ask)
+  }, [away, qc, run])
+
   const needsKey = needs.join(',')
   const value = useMemo<Value>(
     () => ({
@@ -526,6 +578,9 @@ export function SampleProvider({
       live,
       stage,
       problem,
+      away,
+      fetching,
+      fetchAndRun,
       toFix,
       at,
       run,
@@ -555,6 +610,9 @@ export function SampleProvider({
       live,
       stage,
       problem,
+      away,
+      fetching,
+      fetchAndRun,
       toFix,
       at,
       run,
@@ -760,6 +818,20 @@ export function SampleBar({
           {name} has no {missing.map(labelOf).join(' or ')}. Choose another.
         </p>
       )}
+      {s.away.length > 0 && (
+        <p className="flex flex-wrap items-center gap-2 text-sm text-attention">
+          {s.away.length === 1
+            ? `${s.away[0].filename} isn’t on this computer. Download it to test?`
+            : `${s.away.length} files aren’t on this computer. Download them to test?`}
+          <Button
+            size="sm"
+            disabled={s.fetching || s.running !== null}
+            onClick={() => void s.fetchAndRun()}
+          >
+            {s.fetching ? 'Downloading…' : 'Download'}
+          </Button>
+        </p>
+      )}
       {s.problem && (
         <p className="text-sm text-danger" role="status">
           {s.problem}
@@ -769,36 +841,22 @@ export function SampleBar({
   )
 }
 
-/** The page where the sample is searched for. */
+/** The page where the sample is chosen: the records of the workflow's kind,
+ * with the same search, filters, saved filters and columns as anywhere else. */
 export function SampleChoice({ onDone }: { onDone: () => void }) {
   const s = useSample()
-  const qc = useQueryClient()
   return (
-    <div className="max-w-lg space-y-2">
+    <div className="space-y-2">
       <p className="text-sm text-fg-muted">
         Every test uses this {s.kind}. A test changes nothing.
       </p>
-      <RecordSearchPicker
-        schemaName={s.schema}
-        value={s.chosen ?? undefined}
-        onChange={(next) => {
-          if (!next) return
-          void qc
-            .fetchQuery({
-              queryKey: ['workflow-sample-name', next],
-              queryFn: () => recordsApi.get(next),
-            })
-            .then(
-              (r) => r.natural_name,
-              () => null,
-            )
-            .then((name) => {
-              s.set(next, name)
-              onDone()
-            })
+      <RecordsExplorer
+        lockedSchema={s.schema}
+        pickLabel="Test on this"
+        onPick={(r) => {
+          s.set(r.id, r.natural_name)
+          onDone()
         }}
-        aria-label="Sample record"
-        placeholder={`Search ${s.kind} records`}
       />
     </div>
   )

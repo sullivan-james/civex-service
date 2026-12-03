@@ -9,7 +9,7 @@ database administrator are needed. Use it from the web app or the command line.
 1. [Install](getting-started/install.md)
 2. [Your first project](getting-started/first-project.md)
 3. [Schemas, collections and records](getting-started/concepts.md), the three ideas
-4. [Five-minute tour](getting-started/tour.md)
+4. [Find your way around](getting-started/tour.md)
 
 ## I want to…
 
@@ -19,7 +19,7 @@ database administrator are needed. Use it from the web app or the command line.
 | Fill fields from file names automatically | [Fill fields from file names](how-to/fill-fields-from-filenames.md) |
 | Keep files on an external or network drive | [Put files on another drive](how-to/storage-drives.md) |
 | Hand over files as a folder, zip or table | [Get files out](how-to/export-files.md) |
-| Work on the same project from several computers | [Sync a project](how-to/set-up-sync.md) |
+| Work on the same project from several computers | [Connect to a server](how-to/set-up-sync.md) |
 | Put back something changed or deleted | [Undo a mistake](how-to/undo-mistakes.md) |
 | Back up a project | [Back up a project](how-to/back-up.md) |
 

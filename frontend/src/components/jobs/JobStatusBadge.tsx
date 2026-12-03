@@ -17,6 +17,8 @@ export default function JobStatusBadge({
 }) {
   switch (status) {
     case 'completed':
+      // Rows or files left unsaved, or nothing saved at all, leave warnings:
+      // the run finished, but not as asked.
       if (problems > 0 || warnings > 0) {
         const parts = [
           problems > 0 &&
@@ -25,10 +27,11 @@ export default function JobStatusBadge({
             `${warnings} ${warnings === 1 ? 'warning' : 'warnings'}`,
         ].filter(Boolean)
         return (
-          <Badge variant="attention" className="gap-1">
-            <XCircle size={12} /> {runStatusLabel('completed')} with{' '}
-            {parts.join(' and ')}
-          </Badge>
+          <span title={parts.join(' and ')}>
+            <Badge variant="attention" className="gap-1">
+              <XCircle size={12} /> Finished with problems
+            </Badge>
+          </span>
         )
       }
       return (

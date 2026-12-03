@@ -221,7 +221,11 @@ def record_update(
             except CoercionError as e:
                 console.print(f"[error]  {e}[/error]")
 
-    ctx.record_svc.update(record_id, data)
+    try:
+        ctx.record_svc.update(record_id, data)
+    except ValidationError as e:
+        console.print(f"[error]{e}[/error]")
+        raise typer.Exit(1)
     ctx.commit()
     console.print(f"[success]Updated record {record.id}.[/success]")
     drain_jobs(ctx)

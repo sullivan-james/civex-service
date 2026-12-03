@@ -390,3 +390,57 @@ def test_the_code_comes_off_the_wire_and_is_empty_without_one():
     )
     assert coded.code == SIGN_IN_REQUIRED and coded.status == 403
     assert status_error(Reply(403, {}, b'{"detail": "may not"}')).code == ""
+
+
+def test_cancelling_while_waiting_stops_before_asking_again(project, authority):
+    import threading
+
+    from civex.domain.sync import ConnectCancelled
+
+    laptop = device(project, authority, "laptop")
+    cancel = threading.Event()
+
+    def walk_away(started) -> None:  # nobody approves; the person cancels
+        cancel.set()
+
+    with pytest.raises(ConnectCancelled):
+        laptop.sync_svc.connect(
+            "https://authority.test", None, on_code=walk_away, cancel=cancel
+        )
+    status = laptop.sync_svc.status()
+    assert not status.configured and status.last_error is None
+
+
+def test_cancelling_a_copy_stops_it_without_calling_it_a_failure(project, authority):
+    import threading
+
+    from civex.domain.sync import ConnectCancelled
+    from civex.testing.peers import build_study
+
+    build_study(authority)
+    laptop = device(project, authority, "laptop")
+    cancel = threading.Event()
+    seen: list[object] = []
+
+    def copied(p) -> None:
+        seen.append(p)
+        cancel.set()  # the person cancels as the copy starts
+
+    with pytest.raises(ConnectCancelled):
+        laptop.sync_svc.connect(
+            "https://authority.test",
+            None,
+            progress=copied,
+            on_code=_approver(authority, "laptop", []),
+            cancel=cancel,
+        )
+    assert len(seen) == 1  # stopped at the next step
+    assert laptop.sync_svc.status().last_error is None
+    laptop.sync_svc.disconnect(forget=False)  # what the app does next
+    laptop.commit()
+    assert not laptop.sync_svc.status().configured
+    # Approved once and kept: connecting again needs no approval, and finishes.
+    assert not laptop.sync_svc.needs_approval("https://authority.test", None)
+    assert laptop.sync_svc.connect("https://authority.test", None) == "joined"
+    laptop.commit()
+    assert laptop.record_svc.find("study", "encounter", limit=10)
