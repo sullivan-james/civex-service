@@ -320,6 +320,16 @@ def why_not(installer: str, *, from_app: bool) -> str:
     """Why this copy can't update itself, in plain words; blank when it can.
     `from_app` is the app's Update button, which also has to start civex
     again afterwards."""
+    if from_app and installer in ("desktop", "app"):
+        from civex.desktop.windows import EXTRA_WINDOW_ENV, others
+
+        if os.environ.get(EXTRA_WINDOW_ENV):
+            return (
+                "This window was opened from another civex window, so it can't "
+                "update civex. Close civex's windows, open civex again, then update."
+            )
+        if installer == "desktop" and others():
+            return "civex has other windows open: close them, then update."
     if installer == "editable":
         return "This is a development (editable) install: update it with git and `uv sync`."
     if installer == "frozen":

@@ -15,6 +15,7 @@ import {
   type MadeUpRecord,
   type StepExecution,
   type TrialLive,
+  type TrialStage,
   type TrialMany,
   type TrialRecordChange,
   type TrialResult,
@@ -91,6 +92,8 @@ interface Value {
   since: number | null
   /** While a test runs: where each of its steps is, by step id. */
   live: Record<string, LiveSeen>
+  /** Where the host's test waits before its steps say anything. */
+  stage: TrialStage | null
   /** Why the last run could not happen. */
   problem: string | null
   /** What has to be fixed in a step before anything can run, by step id. */
@@ -182,6 +185,7 @@ const Ctx = createContext<Value>({
   queued: [],
   since: null,
   live: {},
+  stage: null,
   problem: null,
   toFix: {},
   at: null,
@@ -286,6 +290,7 @@ export function SampleProvider({
   const [queued, setQueued] = useState<string[]>([])
   const [since, setSince] = useState<number | null>(null)
   const [live, setLive] = useState<Record<string, LiveSeen>>({})
+  const [stage, setStage] = useState<TrialStage | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [toFix, setToFix] = useState<Record<string, string>>({})
   const [at, setAt] = useState<number | null>(null)
@@ -420,8 +425,10 @@ export function SampleProvider({
             values: typedValues(JSON.parse(valuesKey) as AskedValue[], given),
             madeUp: made,
             onLive: (l) => setLive((prev) => seenLive(prev, l, Date.now())),
+            onStage: setStage,
           })
           setLive({})
+          setStage(null)
           last = data
           const one = madeUpNamed(data.trials[0], kind)
           const at = Date.now()
@@ -472,6 +479,7 @@ export function SampleProvider({
         setQueued([])
         setSince(null)
         setLive({})
+        setStage(null)
       }
     },
     [
@@ -516,6 +524,7 @@ export function SampleProvider({
       queued,
       since,
       live,
+      stage,
       problem,
       toFix,
       at,
@@ -544,6 +553,7 @@ export function SampleProvider({
       queued,
       since,
       live,
+      stage,
       problem,
       toFix,
       at,

@@ -34,7 +34,6 @@ import { CollectionScopeFields } from '../components/collections/CollectionScope
 import { inCollection } from '../utils/auditFilter'
 import { errorMessage } from '../lib/errors'
 import { CollectionExportsSection } from '../components/exports/CollectionExportsSection'
-import { HIGH_IMPACT_RECORD_THRESHOLD } from '../lib/deleteImpact'
 import { Slot } from '../components/host/Slot'
 import { WhoCanEdit } from '../components/host/WhoCanEdit'
 
@@ -306,9 +305,16 @@ export default function CollectionDetailPage() {
             <ConfirmDialog
               title="Delete collection"
               body={
-                recordCount > 0
-                  ? `Delete "${collection.name}"? This moves it and its ${recordCount.toLocaleString()} record(s) to Recently Deleted — restore any time before it's permanently purged.`
-                  : `Delete "${collection.name}"? It has no records. It moves to Recently Deleted — restore any time before it's permanently purged.`
+                <>
+                  <p>
+                    {recordCount > 0
+                      ? `Delete "${collection.name}" and its ${recordCount.toLocaleString()} record${recordCount === 1 ? '' : 's'}?`
+                      : `Delete "${collection.name}"? It has no records.`}
+                  </p>
+                  <p className="mt-2">
+                    You can restore it from Recently Deleted.
+                  </p>
+                </>
               }
               confirmLabel={
                 recordCount > 0
@@ -316,11 +322,6 @@ export default function CollectionDetailPage() {
                   : 'Delete collection'
               }
               variant="danger"
-              typedConfirmationValue={
-                recordCount > HIGH_IMPACT_RECORD_THRESHOLD
-                  ? collection.name
-                  : undefined
-              }
               warning={
                 deleteCollection.error
                   ? errorMessage(deleteCollection.error)

@@ -77,6 +77,15 @@ function renderPage(
       const path = new URL(String(input), 'http://x').pathname
       requests.push({ path, body: JSON.parse(String(init?.body ?? '{}')) })
       if (path === '/api/records/e7') return json(record(schemaName, 'e7'))
+      if (path === '/api/records/e7/sync')
+        return json({
+          state: 'synced',
+          remote: 'https://example.org/a/b/data',
+          synced_at: null,
+          pending: 0,
+          files: 0,
+          files_waiting: 0,
+        })
       if (path === '/api/collections/c1')
         return json({ id: 'c1', name: 'hb', timezone: null, scope: 'local' })
       if (path === '/api/schemas') return json(schemas)
@@ -115,6 +124,12 @@ function renderPage(
 }
 
 describe('files on a record page', () => {
+  it('says once where it stands with its server', async () => {
+    renderPage([])
+    await screen.findByText(/^Synced with/)
+    expect(screen.getAllByTestId('record-sync')).toHaveLength(1)
+  })
+
   it('offers an Encounter its files, though only its Selections hold any', async () => {
     renderPage(FILES_BELOW)
 

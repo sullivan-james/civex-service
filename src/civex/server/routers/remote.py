@@ -805,6 +805,10 @@ def reopen(body: ReopenRequest, ctx: AppContext = Depends(get_ctx)):
 
 class DeviceResponse(BaseModel):
     name: str
+    device_id: str = Field(
+        description="The id the device chose when it joined (what it signs in "
+        "as): stable where the name may be reused, so a host can match by it."
+    )
     fingerprint: str = Field(
         description="Its key's short code, as `civex sync device list` shows it."
     )
@@ -892,6 +896,7 @@ def _authority(ctx: AppContext) -> AuthorityResponse:
         devices=[
             DeviceResponse(
                 name=d.name,
+                device_id=d.device_id,
                 fingerprint=keys.fingerprint(d.public_key),
                 created_at=d.created_at,
                 last_seen_at=d.last_seen_at,

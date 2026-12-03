@@ -1275,7 +1275,8 @@ class MoveRecordsRequest(RecordSelectionRequest):
 
 
 class RecordDeletePreviewResponse(BaseModel):
-    """What deleting some records would take, and what to ask before doing it."""
+    """What deleting some records would take. They go to Recently Deleted, so
+    the delete can be undone and a plain confirmation is enough."""
 
     chosen: int = Field(description="Live records chosen.")
     records: int = Field(
@@ -1283,10 +1284,6 @@ class RecordDeletePreviewResponse(BaseModel):
     )
     cascading: int = Field(
         description="Records that go only because they sit beneath a chosen one."
-    )
-    confirm: Literal["plain", "type"] = Field(
-        description="`plain`: an ordinary confirmation (the delete can be "
-        "undone). `type`: a large delete, so the confirmation is typed."
     )
 
 
@@ -1624,7 +1621,15 @@ class CreateRecordRequest(BaseModel):
 
 
 class UpdateRecordRequest(BaseModel):
-    data: dict[str, Any]
+    data: dict[str, Any] = Field(
+        description="The record's whole data, by field name: a field left out "
+        "is cleared. With `merge`, only the fields to change."
+    )
+    merge: bool = Field(
+        default=False,
+        description="Change only the fields in `data` (null clears one); every "
+        "other field keeps the value it holds when the change is applied.",
+    )
 
 
 # --- Files ---
@@ -4668,6 +4673,11 @@ class HostedTrialResponse(BaseModel):
         default=False,
         description="On the first answer: the records were picked here, the most "
         "recently changed of the kind it runs on.",
+    )
+    stage: str | None = Field(
+        default=None,
+        description="While it has not ended, when the host can tell: queued "
+        "(not picked up yet), waiting_for_runner, preparing or running.",
     )
     live: TrialLiveResponse | None = Field(
         default=None,

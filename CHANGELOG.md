@@ -6,6 +6,89 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+### Upgrading
+
+- `POST /records/delete-preview` no longer returns `confirm`. Every record
+  delete goes to Recently Deleted, so a plain confirmation is always enough; a
+  host or client that read `confirm` should just ask for one.
+
+### Added
+
+- `civex clone` and `civex sync connect` without an invite open your browser at
+  the server's sign-in page to approve this computer, and print the link and
+  code as well, for another device such as a phone. `--no-browser` only prints;
+  nothing opens when the output isn't a terminal, under CI, or with no display
+  (over SSH, or a Linux console).
+- `civex sync now` signs in again when the server says this computer acts for
+  nobody there yet (a refusal coded `sign_in_required`), then syncs once more.
+  A refusal because you may not write is shown as it is.
+- A host can switch on the feature `hosted_signin` when people approve their
+  own devices on its sign-in page: the app then shows no list of devices asking
+  to join.
+- The devices listed under `/remote/authority` carry their `device_id`, so a
+  host can match them by id rather than by name.
+- The desktop app opens projects in windows of their own, several at once:
+  "Open another project in a new window…" and each recent project under
+  "Open in a new window" in the Project menu, and a right-click menu on the
+  start screen's recent projects (Open, Open in a new window, Remove from
+  list). Opening a project that already has a window brings that window
+  forward instead of opening it twice. Each new window opens a step down and
+  right of the last. On Linux each window open at once keeps its web data in a
+  folder of its own; on Windows they share one, as WebView2 allows. civex
+  updates only from the first window, once the others are closed.
+
+### Changed
+
+- The sign-in and "not found" messages no longer tell you to ask an admin:
+  they point to the server's sign-in page, or say to check the address.
+- Deleting records, a collection or a kind no longer asks you to type its name,
+  however much it takes with it: it all goes to Recently Deleted. The dialog
+  still says what goes with it and now says it can be restored from Recently
+  Deleted. Typing is still asked for deletes that cannot be undone.
+
+### Fixed
+
+- `civex sync connect` shows (and opens) only a sign-in page on the server's own
+  address, as the app already did.
+- On a host that keeps workflows in its library, a device may publish to it
+  whenever the person it acts for may edit workflows. It no longer also needs
+  `civex sync device allow-publish`, which is for a server with no people of
+  its own.
+
+## v2.4.1 — large releases list their files again, tests say where they wait (2026-12-01)
+
+### Added
+
+- A test a host runs says where it is before it starts: its steps show
+  "Waiting to start" or "Waiting for a runner" until the host gives each step's
+  own state, instead of "Testing" from the moment it was asked for. A host
+  tells it with `HostRun.stage` on the trial's run (`HostedTrialResponse.stage`).
+
+### Changed
+
+- A table step's separators can be chosen before any sample file is read
+  (none ticked: found from the file), and its columns can be named and sent to
+  fields without one.
+
+### Fixed
+
+- On Windows, a table step split on more than one separator failed with
+  "Permission denied" on a temporary file.
+- On Windows, a log line holding a character the console cannot show no longer
+  puts a "Logging error" into a run's log.
+- Listing the files of a release, or checking which of its files a host
+  already holds, took time in the square of the release's size: hours for a
+  release of 200,000 records, during which the request (or a host's task) held
+  its database transaction open. It now takes time in step with the release.
+- A workflow installed from a host's library no longer shows "Changed here"
+  straight after it is installed, nor asks to replace it when installed again.
+  Whether a workflow is on is each place's own, so its `enabled:` line is no
+  longer compared: a library version now carries the hash of its text without
+  that line (a migration fills it in for the versions already kept).
+- A record's page says where it stands with its server once, not twice.
+
 ## v2.4.0 — code steps and Apply changes, workflows you can test, one run page with undo (2026-12-01)
 
 civex 2.4 is the workflows release. A step runs your own code from a file in

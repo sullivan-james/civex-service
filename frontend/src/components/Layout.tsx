@@ -32,7 +32,7 @@ import AiPanel from './ai/AiPanel'
 import { useToast } from './ui/ToastProvider'
 import { Button } from './ui/Button'
 import { IconButton } from './ui/IconButton'
-import { Menu as Dropdown } from './ui/Menu'
+import { Menu as Dropdown, type MenuEntry } from './ui/Menu'
 import { basePath, brand, isEmbedded, isMounted } from '../utils/host'
 import { useNavigationEvents } from '../hooks/useNavigationEvents'
 import { Slot } from './host/Slot'
@@ -62,6 +62,7 @@ import {
   X,
   Search,
   History,
+  AppWindow,
 } from './ui/icons'
 
 declare global {
@@ -73,9 +74,52 @@ declare global {
         browse_folder: () => Promise<{ path: string | null }>
         open_data_dir: () => Promise<{ ok?: boolean; error?: string }>
         show_start: () => Promise<{ ok?: boolean }>
+        get_recent: () => Promise<RecentProject[]>
+        open_in_new_window: (path: string) => Promise<WindowResult>
+        open_project_in_new_window: () => Promise<WindowResult | null>
       }
     }
   }
+}
+
+/** A project in the desktop app's recent list; `here` is the one this window
+ * shows. */
+export type RecentProject = { path: string; name: string; here?: boolean }
+type WindowResult = { ok?: boolean; focused?: boolean; error?: string }
+
+/** The desktop project menu's "open in a new window" rows: another project
+ * from a folder, then each recent project but this window's own. A name two
+ * recent projects share says which folder each is in. */
+function newWindowItems(
+  recent: RecentProject[],
+  report: (error: string) => void,
+): MenuEntry[] {
+  const api = () => window.pywebview!.api
+  const others = recent.filter((r) => !r.here)
+  const named = (r: RecentProject) =>
+    others.filter((o) => o.name === r.name).length > 1
+      ? `${r.name} (${r.path.split(/[\\/]/).slice(-2, -1)[0] ?? r.path})`
+      : r.name
+  const done = (r: WindowResult | null) => {
+    if (r?.error) report(r.error)
+  }
+  return [
+    {
+      label: 'Open another project in a new window…',
+      icon: AppWindow,
+      onClick: () => void api().open_project_in_new_window().then(done),
+    },
+    ...(others.length
+      ? [
+          { heading: 'Open in a new window' },
+          ...others.map((r) => ({
+            label: named(r),
+            hint: r.path,
+            onClick: () => void api().open_in_new_window(r.path).then(done),
+          })),
+        ]
+      : []),
+  ]
 }
 
 // pywebview runs inside a native shell, so navigator.platform reflects the
@@ -357,6 +401,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   useDesktopKeys()
   useDesktopZoomKeys()
   const isDesktop = useIsDesktop()
+  const [recent, setRecent] = useState<RecentProject[]>([])
   const [aiOpen, setAiOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -500,6 +545,8 @@ export default function Layout({ children }: { children: ReactNode }) {
                     icon: FolderPlus,
                     onClick: () => window.pywebview!.api.create_project(),
                   },
+                  ...newWindowItems(recent, (e) => toast.error(e)),
+                  { separator: true },
                   {
                     label: fileManagerLabel(),
                     icon: Folder,
@@ -509,8 +556,20 @@ export default function Layout({ children }: { children: ReactNode }) {
                     },
                   },
                 ]}
-                trigger={({ toggle }) => (
-                  <Button variant="nav" size="sm" onClick={toggle}>
+                wide
+                trigger={({ open, toggle }) => (
+                  <Button
+                    variant="nav"
+                    size="sm"
+                    onClick={() => {
+                      if (!open)
+                        void window
+                          .pywebview!.api.get_recent()
+                          .then((r) => setRecent(r ?? []))
+                          .catch(() => setRecent([]))
+                      toggle()
+                    }}
+                  >
                     <Folder size={14} />
                     Project
                     <ChevronDown size={14} />

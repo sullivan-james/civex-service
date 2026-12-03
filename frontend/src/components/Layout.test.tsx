@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useNavigate } from 'react-router'
 import { fakeServer } from './files/testSupport'
@@ -11,6 +11,7 @@ import Layout from './Layout'
 afterEach(() => {
   clearSlots()
   delete window.__CIVEX__
+  delete window.pywebview
 })
 
 function Go() {
@@ -23,7 +24,7 @@ function Go() {
 }
 
 function renderLayout(path = '/collections') {
-  fakeServer({})
+  fakeServer({ '/api/collections': [], '/api/store/transfers': [] })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
@@ -100,5 +101,56 @@ describe('route changes', () => {
     off()
     expect(heard).toEqual(['/collections?x=1'])
     expect(seen).toEqual(['/schemas', '/collections?x=1'])
+  })
+})
+
+describe('the desktop project menu', () => {
+  function desktop() {
+    const api = {
+      open_project: vi.fn(),
+      create_project: vi.fn(),
+      browse_folder: vi.fn(),
+      open_data_dir: vi.fn(),
+      show_start: vi.fn(),
+      get_recent: vi.fn(async () => [
+        { path: '/work/alpha', name: 'alpha', here: true },
+        { path: '/work/beta', name: 'beta', here: false },
+        { path: '/old/beta', name: 'beta', here: false },
+      ]),
+      open_in_new_window: vi.fn(async () => ({ ok: true })),
+      open_project_in_new_window: vi.fn(async () => ({
+        error: 'not a civex project',
+      })),
+    }
+    window.pywebview = { api }
+    return api
+  }
+
+  it('is not shown in a browser', () => {
+    renderLayout()
+    expect(screen.queryByRole('button', { name: /Project/ })).toBeNull()
+  })
+
+  it('opens another project, or a recent one, in a new window', async () => {
+    const api = desktop()
+    renderLayout()
+    fireEvent.click(screen.getByRole('button', { name: /Project/ }))
+    // Recent projects but this window's own; a shared name says its folder.
+    const work = await screen.findByRole('menuitem', { name: /beta \(work\)/ })
+    expect(screen.getByRole('menuitem', { name: /beta \(old\)/ })).toBeVisible()
+    expect(screen.queryByRole('menuitem', { name: /^alpha/ })).toBeNull()
+    fireEvent.click(work)
+    expect(api.open_in_new_window).toHaveBeenCalledWith('/work/beta')
+
+    fireEvent.click(screen.getByRole('button', { name: /Project/ }))
+    fireEvent.click(
+      await screen.findByRole('menuitem', {
+        name: 'Open another project in a new window…',
+      }),
+    )
+    expect(api.open_project_in_new_window).toHaveBeenCalled()
+    await waitFor(() =>
+      expect(screen.getByText('not a civex project')).toBeInTheDocument(),
+    )
   })
 })

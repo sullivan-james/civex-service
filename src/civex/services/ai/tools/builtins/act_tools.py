@@ -101,7 +101,11 @@ class UpdateRecordTool(AiTool):
             return tool_error(f"Record '{rid}' not found.")
         if not data:
             return tool_error("No fields provided to update.")
-        err = validate_via(ctx, ctx.record_svc.update, str(rec.id), data)
+        # Only the fields named change, merged when the change is approved
+        # (`merge`): PATCH alone replaces the whole data, which would clear
+        # every field left out, and a snapshot taken now would undo whatever
+        # changed the record before approval (another proposal included).
+        err = validate_via(ctx, ctx.record_svc.patch, str(rec.id), data)
         if err:
             return err
         return propose(
@@ -109,7 +113,7 @@ class UpdateRecordTool(AiTool):
             f"Update record {str(rec.id)[:8]} ({rec.schema_name}) — set {', '.join(data.keys())}.",
             "PATCH",
             f"/api/records/{q(rec.id)}",
-            body={"data": data},
+            body={"data": data, "merge": True},
             preview={"record_id": str(rec.id), "schema": rec.schema_name, "data": data},
         )
 

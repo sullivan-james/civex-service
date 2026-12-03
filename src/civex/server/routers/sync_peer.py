@@ -1169,6 +1169,15 @@ def library_item(
 _CODE_KINDS = (WORKFLOW, SCRIPT)
 
 
+def _on_host(call: Peer) -> bool:
+    """A host that keeps workflows in its library judges a publish by the
+    person the device acts for (`EDIT_WORKFLOWS`), not by the device's own
+    allowance, which is for a server with no people of its own."""
+    from civex.domain.features import workflows_in_library
+
+    return workflows_in_library(call.ctx.project.features)
+
+
 def _require_edit_workflows(call: Peer) -> None:
     """On a host that keeps workflows in its library (`WORKFLOW_LIBRARY`), what
     a device publishes or withdraws changes what the host runs: the person the
@@ -1212,7 +1221,7 @@ def _hosted_library_items(
 @router.post("/library", response_model=LibraryPublishResponse)
 def publish(body: LibraryPublishRequest, call: Peer = Depends(peer)):
     """Publish to the library. Refused (403) unless the admin allowed this
-    device, and for a workflow's own files unless the server takes them; checked
+    device (on a host: unless its person may edit workflows), and for a workflow's own files unless the server takes them; checked
     without being run, and taken whole or not at all."""
     items = [
         LibraryItemDTO(
@@ -1225,7 +1234,12 @@ def publish(body: LibraryPublishRequest, call: Peer = Depends(peer)):
         for i in body.items
     ]
     items = _hosted_library_items(call, items)
-    result = _library_call(lambda: call.ctx.library_svc.accept(call.who, items))
+    hosted = _on_host(call)
+    if hosted:
+        _require_edit_workflows(call)
+    result = _library_call(
+        lambda: call.ctx.library_svc.accept(call.who, items, by_person=hosted)
+    )
     return LibraryPublishResponse(**result.to_dict())
 
 
@@ -1243,10 +1257,13 @@ def unpublish(
     call: Peer = Depends(peer),
 ):
     """Take something out of the library. Copies already installed stay."""
-    if kind in _CODE_KINDS:
+    hosted = _on_host(call)
+    if kind in _CODE_KINDS or hosted:
         _require_edit_workflows(call)
     _library_call(
-        lambda: call.ctx.library_svc.withdraw(call.who, kind, name, version, force)
+        lambda: call.ctx.library_svc.withdraw(
+            call.who, kind, name, version, force, by_person=hosted
+        )
     )
 
 

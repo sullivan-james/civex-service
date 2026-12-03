@@ -1344,33 +1344,32 @@ export function RecordsExplorer({
           title={`Delete ${pluralise(bulkCount, listedLabel.toLowerCase())}`}
           body={
             <>
-              They move to Recently Deleted and can be restored.
               {deletePreview.isLoading && (
-                <span className="mt-2 block">
+                <span className="block">
                   <StagingProgress progress={deleteStage} />
                 </span>
               )}
               {deletePreview.data && deletePreview.data.cascading > 0 && (
-                <>
-                  {' '}
-                  {pluralise(
-                    deletePreview.data.cascading,
-                    'record',
-                  )} beneath{' '}
+                <span className="block">
+                  {pluralise(deletePreview.data.cascading, 'record')} beneath{' '}
                   {deletePreview.data.cascading === 1 ? 'it goes' : 'them go'}{' '}
                   too.
-                </>
+                </span>
               )}
+              <span
+                className={
+                  deletePreview.isLoading || deletePreview.data?.cascading
+                    ? 'mt-2 block'
+                    : 'block'
+                }
+              >
+                You can restore them from Recently Deleted.
+              </span>
             </>
           }
           confirmLabel={`Delete ${bulkCount.toLocaleString()}`}
           variant="danger"
           confirmDisabled={!deletePreview.data}
-          typedConfirmationValue={
-            deletePreview.data?.confirm === 'type'
-              ? (listed?.name ?? 'delete')
-              : undefined
-          }
           warning={
             deleteMany.error || deleteMatching.error
               ? errorMessage(deleteMany.error ?? deleteMatching.error)

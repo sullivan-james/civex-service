@@ -221,7 +221,14 @@ def local_version(history: list[dict[str, Any]], local_text: str | None) -> int 
     if local_text is None:
         return None
     sha = sha256_of(local_text)
-    return next((int(h["version"]) for h in history if h.get("sha256") == sha), None)
+    return next((int(h["version"]) for h in history if _match_sha(h) == sha), None)
+
+
+def _match_sha(entry: dict[str, Any]) -> str | None:
+    """What a computer's copy is matched by: for a workflow, the hash of its text
+    without its `enabled:` line (`shared_sha256`: on or off is each place's own,
+    never part of what was shared), else the hash of its text."""
+    return entry.get("shared_sha256") or entry.get("sha256")
 
 
 def here_status(
@@ -230,6 +237,13 @@ def here_status(
     """Where this computer's copy stands against one version of an item."""
     if local_text is None:
         return ABSENT
+    sha = sha256_of(local_text)
+    # Versions that differ only in being on or off match the same copy: the one
+    # asked about first.
+    if any(
+        int(h["version"]) == target_version and _match_sha(h) == sha for h in history
+    ):
+        return SAME
     found = local_version(history, local_text)
     if found is None:
         return DIFFERENT
@@ -261,8 +275,11 @@ class LibraryItemDTO:
     # A file that is not editable text: its bytes are in the object store, by
     # `sha256` (this item holds only path, hash and size, and never `content`).
     binary: bool = False
-    # Every version of this item, newest first: {version, sha256, published_by,
-    # published_at, pins}. Filled in when the library is read.
+    # A workflow: the hash of its text without its top-level `enabled:` line, which
+    # a computer's copy is matched by (set by the authority as it reads it).
+    shared_sha256: str | None = None
+    # Every version of this item, newest first: {version, sha256, shared_sha256,
+    # published_by, published_at, pins}. Filled in when the library is read.
     history: list[dict[str, Any]] = field(default_factory=list)
     # Response-only, worked out on the computer asking: where it stands here
     # (`ABSENT`/`SAME`/`OLDER`/`DIFFERENT`, against the latest version), the

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -371,11 +372,18 @@ def unified_source(
     if len(delims) == 1 and len(delims[0]) == 1 and not merge:
         yield path, delims[0]
         return
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt") as tmp:
-        with open(path, encoding=encoding, errors="replace", newline="") as src:
+    # Closed before it is read: Windows will not open a file by name while
+    # another handle to it is open.
+    fd, name = tempfile.mkstemp(suffix=".txt")
+    try:
+        with (
+            open(fd, "w", encoding="utf-8") as tmp,
+            open(path, encoding=encoding, errors="replace", newline="") as src,
+        ):
             unify_delimiters(src, tmp, delims, merge)
-        tmp.flush()
-        yield tmp.name, _UNIT
+        yield name, _UNIT
+    finally:
+        os.unlink(name)
 
 
 def _sample_text(path: Any, encoding: str) -> str:

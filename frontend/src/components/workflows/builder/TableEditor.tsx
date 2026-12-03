@@ -199,15 +199,22 @@ export function TableEditor({
   const [ref, setRef] = useState<FileRef | null>(null)
   const chosen =
     config.delimiters === undefined ? null : strings(config.delimiters)
-  const split = chosen ?? sample?.delimiters ?? []
+  const split = chosen ?? []
+  // What a sample file was split on, when nothing is chosen.
+  const found = (picked?.delimiters ?? [])
+    .map((d) => SEPARATORS.find((x) => x.value === d)?.label ?? d)
+    .join(', ')
   const merge =
     typeof config.merge_delimiters === 'boolean'
       ? config.merge_delimiters
-      : split.includes(' ')
+      : (chosen ?? picked?.delimiters ?? []).includes(' ')
   const [record, setRecord] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
   const [allColumns, setAllColumns] = useState(false)
   const [matching, setMatching] = useState<string | null>(null)
+  // Columns named here before any sample file shows them.
+  const [named, setNamed] = useState<string[]>([])
+  const [naming, setNaming] = useState('')
   const maps = (config.value_maps ?? {}) as Record<string, ValueMapSpec>
   // The values an enum field takes, if it takes only some.
   const choicesOf = (field: string): string[] | null => {
@@ -242,6 +249,7 @@ export function TableEditor({
     ...new Set([
       ...(sample?.columns.map((c) => c.heading) ?? []),
       ...Object.keys(mapping),
+      ...named,
     ]),
   ]
   // With no mapping, a column goes in the field of the same name.
@@ -367,8 +375,14 @@ export function TableEditor({
         )}
         {error && <p className="text-xs text-danger">{error}</p>}
       </div>
-      {parts.split && sample && sample.delimiters.length > 0 && (
+      {parts.split && !(picked && picked.delimiters.length === 0) && (
         <div className="space-y-1">
+          <p className="text-sm text-fg-muted">
+            Separators
+            {chosen === null
+              ? `: found from the file${found ? ` (${found})` : ''}`
+              : ''}
+          </p>
           <div className="flex flex-wrap items-center gap-3">
             {SEPARATORS.map((sep) => (
               <label
@@ -381,8 +395,7 @@ export function TableEditor({
                     const next = e.target.checked
                       ? [...split, sep.value]
                       : split.filter((d) => d !== sep.value)
-                    if (next.length === 0) return
-                    onChange({ delimiters: next })
+                    onChange({ delimiters: next.length ? next : undefined })
                     if (ref) void read(ref, next)
                   }}
                 />
@@ -400,8 +413,7 @@ export function TableEditor({
                   ...split.filter((d) => SEPARATORS.some((s) => s.value === d)),
                   ...(other ? [other] : []),
                 ]
-                if (next.length === 0) return
-                onChange({ delimiters: next })
+                onChange({ delimiters: next.length ? next : undefined })
                 if (ref) void read(ref, next)
               }}
             />
@@ -530,6 +542,34 @@ export function TableEditor({
             })}
           </tbody>
         </table>
+      )}
+      {parts.fields && (
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const col = naming.trim()
+            if (col && !columns.includes(col)) setNamed([...named, col])
+            setNaming('')
+          }}
+        >
+          <Input
+            size="sm"
+            aria-label="Column name"
+            placeholder="Add a column by name"
+            className="w-56"
+            value={naming}
+            onChange={(e) => setNaming(e.target.value)}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            type="submit"
+            disabled={!naming.trim()}
+          >
+            Add
+          </Button>
+        </form>
       )}
       {parts.fields && columns.length > 6 && (
         <button

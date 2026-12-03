@@ -15,6 +15,7 @@ Use `get_logger(__name__)` for new structured logging; old stdlib calls are fine
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import logging.handlers
 import sys
@@ -127,6 +128,10 @@ def configure_logging(
     for h in [h for h in root.handlers if getattr(h, "_civex", False)]:
         root.removeHandler(h)
 
+    # A Windows console's code page cannot write every character a log line
+    # may hold; write what it cannot as escapes instead of failing the line.
+    with contextlib.suppress(AttributeError, ValueError):
+        sys.stderr.reconfigure(errors="backslashreplace")  # type: ignore[union-attr]
     console_handler = logging.StreamHandler(sys.stderr)
     console_handler.setFormatter(console_formatter)
     console_handler._civex = True  # type: ignore[attr-defined]

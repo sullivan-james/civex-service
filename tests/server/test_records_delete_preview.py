@@ -1,10 +1,8 @@
-"""POST /records/delete-preview: what a delete takes, and the confirmation."""
+"""POST /records/delete-preview: what a delete takes."""
 
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
-
-from civex.domain.delete_policy import TYPED_CONFIRM_ABOVE
 
 
 def _post(client: TestClient, url: str, body: dict) -> dict:
@@ -35,24 +33,23 @@ def _site(client: TestClient, name: str, visits: int = 0) -> dict:
     return site
 
 
-def test_a_few_records_are_a_plain_confirm(client: TestClient):
+def test_a_few_records_are_counted(client: TestClient):
     _setup(client)
     ids = [_site(client, str(i))["id"] for i in range(3)]
     got = _post(client, "/api/records/delete-preview", {"ids": ids})
-    assert got == {"chosen": 3, "records": 3, "cascading": 0, "confirm": "plain"}
+    assert got == {"chosen": 3, "records": 3, "cascading": 0}
 
 
-def test_what_sits_beneath_counts_towards_a_large_delete(client: TestClient):
+def test_a_big_cascade_is_counted_and_asks_nothing_more(client: TestClient):
+    # It goes to Recently Deleted however big it is, so there is no
+    # confirmation for the client to ask for beyond a plain one.
     _setup(client)
-    one = _site(client, "a", visits=TYPED_CONFIRM_ABOVE)
+    one = _site(client, "a", visits=30)
     got = _post(client, "/api/records/delete-preview", {"ids": [one["id"]]})
-    assert got["chosen"] == 1
-    assert got["cascading"] == TYPED_CONFIRM_ABOVE
-    assert got["records"] == TYPED_CONFIRM_ABOVE + 1
-    assert got["confirm"] == "type"
+    assert got == {"chosen": 1, "records": 31, "cascading": 30}
 
 
-def test_a_small_cascade_stays_plain_and_a_query_is_previewed_like_a_list(
+def test_a_query_is_previewed_like_a_list(
     client: TestClient,
 ):
     _setup(client)
@@ -63,8 +60,7 @@ def test_a_small_cascade_stays_plain_and_a_query_is_previewed_like_a_list(
         "/api/records/delete-preview",
         {"collection": "survey", "schema_name": "site"},
     )
-    assert (got["chosen"], got["records"], got["cascading"]) == (2, 4, 2)
-    assert got["confirm"] == "plain"
+    assert got == {"chosen": 2, "records": 4, "cascading": 2}
 
 
 def test_nothing_chosen_is_refused(client: TestClient):

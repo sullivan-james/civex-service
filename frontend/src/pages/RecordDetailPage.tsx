@@ -43,7 +43,6 @@ import { formatRecent } from '../lib/utils'
 import { errorMessage } from '../lib/errors'
 import { ApiError } from '../api/client'
 import { RecordMissing } from '../components/records/RecordMissing'
-import { HIGH_IMPACT_RECORD_THRESHOLD } from '../lib/deleteImpact'
 import type { Field as SchemaField } from '../api/schemas'
 import JobsTable from '../components/jobs/JobsTable'
 import RecordProvenance from '../components/jobs/RecordProvenance'
@@ -255,7 +254,6 @@ export default function RecordDetailPage() {
               {record.natural_name ?? (
                 <span className="font-mono">{record.id.slice(0, 8)}</span>
               )}
-              <RecordSyncBadge recordId={record.id} />
             </span>
             <RecordSyncBadge recordId={record.id} />
           </span>
@@ -476,9 +474,16 @@ export default function RecordDetailPage() {
           <ConfirmDialog
             title="Delete record"
             body={
-              descendantTotal > 0
-                ? `Delete ${record.natural_name ?? `record ${record.id.slice(0, 8)}`}? This also deletes its ${descendantTotal.toLocaleString()} child record${descendantTotal === 1 ? '' : 's'}. They'll move to Recently Deleted — restore any time before it's permanently purged.`
-                : `Delete ${record.natural_name ?? `record ${record.id.slice(0, 8)}`}? It'll move to Recently Deleted — restore any time before it's permanently purged.`
+              <>
+                <p>
+                  {descendantTotal > 0
+                    ? `Delete ${record.natural_name ?? `record ${record.id.slice(0, 8)}`}? This also deletes its ${descendantTotal.toLocaleString()} child record${descendantTotal === 1 ? '' : 's'}.`
+                    : `Delete ${record.natural_name ?? `record ${record.id.slice(0, 8)}`}?`}
+                </p>
+                <p className="mt-2">
+                  You can restore it from Recently Deleted.
+                </p>
+              </>
             }
             confirmLabel={
               descendantTotal > 0
@@ -486,11 +491,6 @@ export default function RecordDetailPage() {
                 : 'Delete record'
             }
             variant="danger"
-            typedConfirmationValue={
-              descendantTotal > HIGH_IMPACT_RECORD_THRESHOLD
-                ? (record.natural_name ?? record.id.slice(0, 8))
-                : undefined
-            }
             warning={
               deleteRecord.error ? errorMessage(deleteRecord.error) : undefined
             }

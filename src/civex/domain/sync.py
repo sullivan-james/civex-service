@@ -919,6 +919,14 @@ def not_on_server_yet(added_by: str | None) -> tuple[str, str]:
     )
 
 
+# The code (`X-Civex-Code`, or `code` in the error body) a host answers a 403
+# with when it knows this device but the device acts for no person who may sync
+# there, e.g. it cloned a public project before its person was given a role.
+# The client then signs in again (device-login) and tries once more. A refusal
+# without it (the person may not write) is shown as it is.
+SIGN_IN_REQUIRED = "sign_in_required"
+
+
 class SyncError(RuntimeError):
     """Sync could not finish. `retryable` is true for what trying again can fix
     (a network failure); a refused token or a protocol mismatch is not."""

@@ -1470,6 +1470,9 @@ class LibraryItem(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    # A workflow: the hash of its text without its top-level `enabled:` line, which a
+    # computer's copy is matched by (whether it is on is each place's own).
+    shared_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     size: Mapped[int] = mapped_column(Integer, nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     title: Mapped[str | None] = mapped_column(String(200), nullable=True)

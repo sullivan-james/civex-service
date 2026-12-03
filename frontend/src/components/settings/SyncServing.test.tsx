@@ -11,6 +11,8 @@ let authority: {
   invites: Record<string, unknown>[]
 }
 let calls: { method: string; path: string; body: unknown }[]
+// What `GET /status/features` answers; null: what a local civex answers.
+let features: string[] | null = null
 
 function renderCard() {
   calls = []
@@ -23,6 +25,8 @@ function renderCard() {
       if (path === '/api/remote/authority' && init?.method === 'PATCH')
         authority = { ...authority, serving: body.serving }
       let answer: unknown = authority
+      if (path === '/api/status/features')
+        answer = features ? { features } : authority
       if (path === '/api/remote/authority/invites') {
         authority = {
           ...authority,
@@ -46,7 +50,10 @@ function renderCard() {
   )
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  features = null
+})
 
 describe('SyncServing', () => {
   it('starts accepting devices, and invites one with a code shown once', async () => {
@@ -139,5 +146,40 @@ describe('devices asking to join', () => {
         '/api/remote/authority/logins/ABCD-2345/deny',
       ),
     )
+  })
+
+  it('shows none where the host approves devices on its sign-in page', async () => {
+    features = ['accounts', 'settings', 'settings_devices', 'hosted_signin']
+    authority = {
+      serving: true,
+      fingerprint: 'K7QM-29XD',
+      devices: [
+        {
+          name: 'phone',
+          fingerprint: 'EF56-GH78',
+          last_seen_at: null,
+          revoked: false,
+          may_publish: false,
+        },
+      ],
+      invites: [],
+      logins: [
+        {
+          code: 'ABCD-2345',
+          fingerprint: 'AB12-CD34',
+          requested_at: '2026-10-12T10:00:00Z',
+          expires_at: '2026-10-12T10:15:00Z',
+        },
+      ],
+    } as typeof authority
+    renderCard()
+    expect(await screen.findByText('phone')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(calls.map((c) => c.path)).toContain('/api/status/features'),
+    )
+    await waitFor(() =>
+      expect(screen.queryByText('ABCD-2345')).not.toBeInTheDocument(),
+    )
+    expect(screen.queryByRole('button', { name: 'Let in' })).toBeNull()
   })
 })

@@ -989,12 +989,12 @@ class SyncService:
             # take a request already made), and wait for a person to approve it.
             if login is None and on_code is None:
                 raise SyncError(
-                    "This project hasn't joined that server: ask its admin for an "
-                    "invite, or connect in a way that can wait to be approved",
+                    "This project hasn't joined that server: sign in there to "
+                    "approve it, or check the address",
                     retryable=False,
                 )
             if login is None:
-                login = probe.request_login()
+                login = _own_page(probe.request_login(), url)
                 assert on_code is not None
                 on_code(login)
             joined = self._await_approval(probe, login)
@@ -1052,6 +1052,21 @@ class SyncService:
                 return False
             raise
         return True
+
+    @_closes_transports
+    def sign_in_again(self, on_code: Callable[[LoginStarted], None]) -> None:
+        """Ask the authority this project follows to approve this computer
+        again (device-login): what a refusal coded `SIGN_IN_REQUIRED` asks
+        for. `on_code` shows the code (and page); this waits for approval."""
+        url = (self._config.sync.remote or "").strip().rstrip("/")
+        if not url:
+            raise SyncError("No server is set: connect to one first.", retryable=False)
+        _check_address(url)
+        probe = self._made(url)
+        login = _own_page(probe.request_login(), url)
+        on_code(login)
+        joined = self._await_approval(probe, login)
+        user_state.save_authority(url, joined.authority_key)
 
     def _await_approval(self, probe: SyncTransport, login: LoginStarted) -> Joined:
         """Poll until a person approves the request, it is denied, or it

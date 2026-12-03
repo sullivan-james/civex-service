@@ -133,7 +133,7 @@ def test_a_device_waiting_too_long_gives_up_with_a_plain_reason(project, authori
     with pytest.raises(SyncError, match="denied, or it expired"):
         laptop.sync_svc.connect("https://authority.test", None, on_code=deny)
     assert told
-    with pytest.raises(SyncError, match="ask its admin for an invite"):
+    with pytest.raises(SyncError, match="sign in there to approve it"):
         laptop.sync_svc.connect("https://authority.test", None)
 
 
@@ -240,6 +240,50 @@ def test_a_revoked_device_signs_in_again(project, authority):
     assert len(shown) == 2
 
 
+def test_a_page_on_another_origin_is_dropped_before_the_code_is_shown(
+    project, authority, monkeypatch
+):
+    """`connect` shows (and the CLI opens) only a page on the authority's own
+    origin: a server cannot aim a person's browser elsewhere."""
+    from dataclasses import replace
+
+    laptop = device(project, authority, "laptop")
+    svc = object.__getattribute__(laptop.sync_svc, "_svc")
+    svc._sleep = lambda _s: None
+    asked = Loopback.request_login
+    monkeypatch.setattr(
+        Loopback,
+        "request_login",
+        lambda self: replace(asked(self), verify_url="https://elsewhere.test/device"),
+    )
+    pages: list[str | None] = []
+
+    def approve(started) -> None:
+        pages.append(started.verify_url)
+        _approver(authority, "laptop", [])(started)
+
+    laptop.sync_svc.connect("https://authority.test", None, on_code=approve)
+    assert pages == [None]
+
+
+def test_a_device_that_joined_signs_in_again_when_asked(project, authority):
+    """What a refusal coded `sign_in_required` leads to: the same device asks
+    again, a person approves it, and it keeps following."""
+    from civex.testing.peers import build_study
+
+    build_study(authority)
+    laptop = device(project, authority, "laptop")
+    svc = object.__getattribute__(laptop.sync_svc, "_svc")
+    svc._sleep = lambda _s: None
+    shown: list[str] = []
+    laptop.sync_svc.connect(
+        "https://authority.test", None, on_code=_approver(authority, "laptop", shown)
+    )
+    laptop.sync_svc.sign_in_again(_approver(authority, "laptop", shown))
+    assert len(shown) == 2
+    assert connect(laptop) == "resumed"
+
+
 def test_an_invite_still_works_for_a_second_project(project, authority):
     first = device(project, authority, "laptop")
     connect(first)
@@ -296,3 +340,53 @@ def test_a_really_revoked_device_needs_approval_again(project, authority):
     assert laptop.sync_svc.needs_approval("https://authority.test", None) is True
     # An invite never needs it.
     assert laptop.sync_svc.needs_approval("https://authority.test", "x") is False
+
+
+def test_a_push_refused_for_sign_in_keeps_its_code_and_goes_after_signing_in(
+    pair, authority, monkeypatch
+):
+    """The real path from the wire to the CLI: the host's 403 coded
+    `sign_in_required` comes out of `sync()` with its code, and once this
+    computer signs in again the next sync sends the change."""
+    from civex.domain.sync import SIGN_IN_REQUIRED
+
+    laptop, _, record = pair
+    laptop.record_svc.update(str(record.id), {"site": "moved", "depth": 2.0})
+    laptop.commit()
+    real_push = Loopback.push
+    refusals = [
+        SyncError(
+            "This device is not linked to anyone here",
+            retryable=False,
+            status=403,
+            code=SIGN_IN_REQUIRED,
+        )
+    ]
+
+    def push(self, entries):
+        if refusals:
+            raise refusals.pop()
+        return real_push(self, entries)
+
+    monkeypatch.setattr(Loopback, "push", push)
+    with pytest.raises(SyncError) as refused:
+        laptop.sync_svc.sync()
+    assert refused.value.code == SIGN_IN_REQUIRED and refused.value.status == 403
+
+    svc = object.__getattribute__(laptop.sync_svc, "_svc")
+    svc._sleep = lambda _s: None
+    shown: list[str] = []
+    laptop.sync_svc.sign_in_again(_approver(authority, "laptop", shown))
+    assert len(shown) == 1
+    assert laptop.sync_svc.sync().pushed >= 1
+
+
+def test_the_code_comes_off_the_wire_and_is_empty_without_one():
+    from civex.domain.sync import SIGN_IN_REQUIRED
+    from civex.services.http_wire import Reply, status_error
+
+    coded = status_error(
+        Reply(403, {"X-Civex-Code": SIGN_IN_REQUIRED}, b'{"detail": "not linked"}')
+    )
+    assert coded.code == SIGN_IN_REQUIRED and coded.status == 403
+    assert status_error(Reply(403, {}, b'{"detail": "may not"}')).code == ""

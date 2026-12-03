@@ -28,9 +28,11 @@ from civex.domain.sync import (
     COPYING,
     FILLING,
     INVITE_HOURS,
+    LoginStarted,
     PREPARING,
     PULLING,
     PUSHING,
+    SIGN_IN_REQUIRED,
     SyncError,
     SyncProgress,
 )
@@ -66,7 +68,38 @@ def _progress_label(p: SyncProgress) -> str:
     return label
 
 
-def _connect_showing_progress(c, url: str, invite: str | None) -> str:
+def _show_code(started: LoginStarted, no_browser: bool) -> None:
+    """Show how to approve this computer. With the server's page, open it in
+    the browser when there is one (`cli/browser.py`) and print the link and
+    code as well, for when it doesn't open or another device is easier."""
+    from civex.cli.browser import may_open_browser, open_browser
+
+    until = datetime.fromtimestamp(started.expires_at).strftime("%H:%M")
+    code = escape(started.user_code)
+    if not started.verify_url:
+        console.print(
+            "This computer has asked to join. On the server, approve it with\n\n"
+            f"  civex sync device approve {code} <name>\n\n"
+            f"(or in Settings → Sync). Waiting until {until}; Ctrl+C stops."
+        )
+        return
+    url = escape(started.verify_url)
+    opening = may_open_browser(no_browser)
+    if opening:
+        console.print(
+            "Opening your browser to approve this computer. If it doesn't open, go to"
+        )
+    else:
+        console.print("To approve this computer, go to (on any device)")
+    console.print(f"\n  {url}\n", soft_wrap=True)
+    console.print(f"and enter the code  {code}\n\nWaiting until {until}; Ctrl+C stops.")
+    if opening:
+        open_browser(started.verify_url)
+
+
+def _connect_showing_progress(
+    c, url: str, invite: str | None, no_browser: bool = False
+) -> str:
     """Connect, with a live bar while things are copied either way, then fetch
     the history from before joining with a bar of its own. Stopping that part
     (Ctrl+C) loses nothing: the project is already usable, and whatever syncs
@@ -89,28 +122,19 @@ def _connect_showing_progress(c, url: str, invite: str | None) -> str:
                 total=p.total,
             )
 
-        def approve(started) -> None:  # noqa: ANN001 - LoginStarted
+        def approve(started: LoginStarted) -> None:
             bar.update(task, description="Waiting to be approved")
-            until = datetime.fromtimestamp(started.expires_at).strftime("%H:%M")
-            if started.verify_url:
-                console.print(
-                    "This computer has asked to join. Open "
-                    f"{escape(started.verify_url)} and enter the code\n\n"
-                    f"  {escape(started.user_code)}\n\n"
-                    f"Waiting until {until}; Ctrl+C stops."
-                )
-            else:
-                console.print(
-                    "This computer has asked to join. On the server, approve it "
-                    "with\n\n"
-                    f"  civex sync device approve {started.user_code} <name>\n\n"
-                    f"(or in Settings → Sync). Waiting until {until}; Ctrl+C stops."
-                )
+            _show_code(started, no_browser)
 
         mode = c.sync_svc.connect(url, invite, progress=show, on_code=approve)
         c.commit()
     _files_owed(c)
     return mode
+
+
+_NO_BROWSER_HELP = (
+    "Don't open the browser to approve this computer: only print the link and code."
+)
 
 
 def _fail(e: Exception) -> typer.Exit:
@@ -158,16 +182,55 @@ def _describe(report) -> None:  # noqa: ANN001 — SyncReport
 def _default(ctx: typer.Context) -> None:
     """Run a sync now when no subcommand is given."""
     if ctx.invoked_subcommand is None:
-        now()
+        now(no_browser=False)
+
+
+def _sync_showing_progress(c):  # noqa: ANN001, ANN202 - AppContext, SyncReport
+    from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
+
+    # A bar with a count where the total is known, a moving one with a
+    # running count where it is not.
+    with Progress(
+        TextColumn("{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        console=console,
+        transient=True,
+    ) as bar:
+        task = bar.add_task("Syncing", total=None)
+
+        def show(p: SyncProgress) -> None:
+            if p.phase == PREPARING:
+                bar.update(
+                    task,
+                    description=f"Preparing {p.total:,} changes to send"
+                    if p.total
+                    else _progress_label(p),
+                    completed=0,
+                    total=None,
+                )
+                return
+            bar.update(
+                task,
+                description=_progress_label(p),
+                completed=p.done,
+                total=p.total,
+            )
+
+        return c.sync_svc.sync(show)
 
 
 @app.command("now")
-def now() -> None:
+def now(
+    no_browser: bool = typer.Option(False, "--no-browser", help=_NO_BROWSER_HELP),
+) -> None:
     """Send this project's changes and bring in everyone else's.
 
     Records only: files go on their own, so a large file never holds up a
     change. The app and `civex sync watch` send them in the background;
-    `civex sync send` sends them now.
+    `civex sync send` sends them now. When the server asks this computer to
+    sign in again (it acts for nobody there yet), a link and code are shown,
+    and the sync runs again once it is approved.
     """
     c = _ctx()
     try:
@@ -176,38 +239,16 @@ def now() -> None:
                 "[error]No authority is set. Use `civex sync connect`.[/error]"
             )
             raise typer.Exit(1)
-        from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
-
-        # A bar with a count where the total is known, a moving one with a
-        # running count where it is not.
-        with Progress(
-            TextColumn("{task.description}"),
-            BarColumn(),
-            MofNCompleteColumn(),
-            console=console,
-            transient=True,
-        ) as bar:
-            task = bar.add_task("Syncing", total=None)
-
-            def show(p: SyncProgress) -> None:
-                if p.phase == PREPARING:
-                    bar.update(
-                        task,
-                        description=f"Preparing {p.total:,} changes to send"
-                        if p.total
-                        else _progress_label(p),
-                        completed=0,
-                        total=None,
-                    )
-                    return
-                bar.update(
-                    task,
-                    description=_progress_label(p),
-                    completed=p.done,
-                    total=p.total,
-                )
-
-            report = c.sync_svc.sync(show)
+        try:
+            report = _sync_showing_progress(c)
+        except SyncError as e:
+            if e.code != SIGN_IN_REQUIRED:
+                raise
+            # Only a refusal that says so: a person who may not write is told
+            # that, not asked to sign in.
+            console.print("The server needs this computer to sign in before it syncs.")
+            c.sync_svc.sign_in_again(lambda started: _show_code(started, no_browser))
+            report = _sync_showing_progress(c)  # once: a second refusal is shown
         _describe(report)
         _files_owed(c)
     except SyncBusy as e:
@@ -612,18 +653,18 @@ def connect(
         None,
         "--invite",
         envvar="CIVEX_SYNC_INVITE",
-        help="The invite the authority's admin gave. Leave out when this computer "
-        "has joined that address before, or to ask to join: a code is shown for "
-        "the admin to approve on the server (`civex sync device approve`).",
+        help="An invite for this project, if you have one. Leave out to sign in: "
+        "a link and code are shown to approve this computer.",
     ),
+    no_browser: bool = typer.Option(False, "--no-browser", help=_NO_BROWSER_HELP),
 ) -> None:
     """Point this project at an authority. An empty project becomes a copy of
     it; a project with data fills an empty authority. Two projects that both
     hold data are refused. Without an invite, this computer asks to join and
-    waits for the admin to approve the code it shows."""
+    waits until it is approved with the code it shows."""
     c = _ctx()
     try:
-        mode = _connect_showing_progress(c, url, invite)
+        mode = _connect_showing_progress(c, url, invite, no_browser)
     except (SyncError, CivexError) as e:
         raise _fail(e)
     finally:
@@ -1143,9 +1184,10 @@ def clone(
         None,
         "--invite",
         envvar="CIVEX_SYNC_INVITE",
-        help="The invite the authority's admin gave. Leave out to sign in: a code "
-        "is shown to approve, and the copy starts once it is.",
+        help="An invite for this project, if you have one. Leave out to sign in: "
+        "a link and code are shown to approve, and the copy starts once it is.",
     ),
+    no_browser: bool = typer.Option(False, "--no-browser", help=_NO_BROWSER_HELP),
     release: str | None = typer.Option(
         None,
         "--release",
@@ -1201,7 +1243,7 @@ def clone(
                         f"{target} is already a civex project: clone into a new folder"
                     )
                 )
-        _connect_showing_progress(c, url, invite)
+        _connect_showing_progress(c, url, invite, no_browser)
     except (SyncError, CivexError) as e:
         raise _fail(e)
     finally:

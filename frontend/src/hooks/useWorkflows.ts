@@ -15,6 +15,7 @@ import {
   type RunPick,
   type RunQuery,
   type TrialLive,
+  type TrialStage,
   type WorkflowJob,
 } from '../api/workflows'
 import { useToast } from '../components/ui/ToastProvider'
@@ -415,6 +416,7 @@ export function useStepTrial(onHost: boolean) {
       values = {},
       madeUp,
       onLive,
+      onStage,
     }: {
       /** The values it is started with, by name. */
       values?: Record<string, unknown>
@@ -432,6 +434,8 @@ export function useStepTrial(onHost: boolean) {
       recordIds?: string[]
       /** Told how far it has got, step by step, while it runs. */
       onLive?: (live: TrialLive) => void
+      /** Where the host's test waits before it starts. */
+      onStage?: (stage: TrialStage | null) => void
     }) => {
       if (onHost)
         return workflowsApi.tryOnHost(
@@ -446,6 +450,7 @@ export function useStepTrial(onHost: boolean) {
           inputs,
           values,
           onLive ? (live) => live && onLive(live) : undefined,
+          onStage,
         )
       const watch = onLive ? watchWord() : undefined
       let over = false
