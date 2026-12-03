@@ -936,6 +936,8 @@ export interface StepBuilt {
     exit_code?: number | null
     /** the host kept this line's result from an earlier run */
     reused?: boolean
+    /** when a reused line was built, if the host knows */
+    built_at?: string | null
   }[]
   setup_seconds?: number | null
   setup_reused_from?: string | null
