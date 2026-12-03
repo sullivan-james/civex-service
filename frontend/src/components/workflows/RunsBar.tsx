@@ -9,8 +9,12 @@ import { livePoll } from '../../hooks/useLiveUpdates'
 
 const LIVE = ['pending', 'running']
 const isLive = (r: RunRow) => LIVE.includes(r.status)
-/** How long a run that worked stays on the bar after it ends. */
+/** How long a run stays on the bar after it ends: one that worked briefly,
+ * one that failed or was stopped long enough to be noticed. Its page keeps it. */
 const DONE_SHOWN_MS = 6000
+const ENDED_SHOWN_MS = 60000
+const shownFor = (r: RunRow) =>
+  r.status === 'completed' ? DONE_SHOWN_MS : ENDED_SHOWN_MS
 const POLL_MS = 3000
 const MOST_LINES = 3
 
@@ -19,7 +23,7 @@ const KEY = 'civex.runs.bar'
 interface Kept {
   /** Runs this tab started or has seen running. */
   seen: string[]
-  /** Failed or stopped runs the person has closed. */
+  /** Runs the person has closed (one still going stays closed when it ends). */
   dismissed: string[]
 }
 
@@ -159,12 +163,12 @@ export function RunsBar() {
       if (!d) return false
       const seen = kept().seen
       const going = d.runs.some((r) => isLive(r) && isMine(r, seen))
-      // A run that worked stays a moment, then the next read drops it.
+      // An ended run stays a while, then the next read drops it.
       const fading = d.runs.some(
         (r) =>
-          r.status === 'completed' &&
+          !isLive(r) &&
           d.ended[r.id] !== undefined &&
-          d.now - d.ended[r.id] < DONE_SHOWN_MS,
+          d.now - d.ended[r.id] < shownFor(r),
       )
       return going || fading ? livePoll(POLL_MS) : false
     },
@@ -177,11 +181,10 @@ export function RunsBar() {
   // (read again each time: a run started from the menu is added outside)
   const seenNow = [...kept().seen, ...Object.keys(data.ended)]
   const shown = data.runs.filter((r) => {
+    if (mem.dismissed.includes(r.id)) return false
     if (isLive(r)) return isMine(r, seenNow)
-    if (data.ended[r.id] === undefined || mem.dismissed.includes(r.id))
-      return false
-    if (r.status !== 'completed') return true
-    return data.now - data.ended[r.id] < DONE_SHOWN_MS
+    if (data.ended[r.id] === undefined) return false
+    return data.now - data.ended[r.id] < shownFor(r)
   })
   if (shown.length === 0) return null
 
@@ -216,6 +219,11 @@ export function RunsBar() {
           <Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)}>
             {open ? 'Hide' : 'Show'}
           </Button>
+          <IconButton
+            icon={X}
+            aria-label="Close all"
+            onClick={() => dismiss(shown.map((r) => r.id))}
+          />
         </div>
       )}
       {lines.map((r) => {
@@ -275,7 +283,7 @@ export function RunsBar() {
               >
                 View
               </Button>
-              {isLive(r) ? (
+              {isLive(r) && (
                 <Button
                   size="sm"
                   disabled={stop.isPending}
@@ -283,15 +291,12 @@ export function RunsBar() {
                 >
                   Stop
                 </Button>
-              ) : (
-                r.status !== 'completed' && (
-                  <IconButton
-                    icon={X}
-                    aria-label={`Dismiss ${r.workflow}`}
-                    onClick={() => dismiss([r.id])}
-                  />
-                )
               )}
+              <IconButton
+                icon={X}
+                aria-label={`Close ${r.workflow}`}
+                onClick={() => dismiss([r.id])}
+              />
             </div>
           </div>
         )

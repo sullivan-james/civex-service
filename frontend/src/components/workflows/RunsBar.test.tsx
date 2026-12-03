@@ -120,7 +120,7 @@ describe('the runs bar', () => {
     ).toHaveTextContent('Queued')
   })
 
-  it('keeps a failed run it has seen until it is dismissed, and folds many runs into one line', async () => {
+  it('keeps a failed run until it is closed, and folds many runs into one line', async () => {
     noteRunsStarted(['a', 'b', 'c', 'd'])
     list.mockResolvedValue([
       run({ id: 'a' }),
@@ -135,9 +135,36 @@ describe('the runs bar', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Show' }))
     await user.click(
-      screen.getByRole('button', { name: 'Dismiss Classify whistles' }),
+      screen.getAllByRole('button', { name: 'Close Classify whistles' })[3],
     )
     expect(screen.queryByText(/Failed/)).toBeNull()
+  })
+
+  it('closes many runs at once', async () => {
+    noteRunsStarted(['a', 'b', 'c', 'd'])
+    list.mockResolvedValue(
+      ['a', 'b', 'c', 'd'].map((id) => run({ id, status: 'pending' })),
+    )
+    show()
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: 'Close all' }))
+    expect(screen.queryByRole('status', { name: 'Runs' })).toBeNull()
+  })
+
+  it('closes a run that is still going, and it stays closed', async () => {
+    noteRunsStarted(['g'])
+    list.mockResolvedValue([run({ id: 'g', status: 'running' })])
+    const { qc } = show()
+    await userEvent
+      .setup()
+      .click(
+        await screen.findByRole('button', { name: 'Close Classify whistles' }),
+      )
+    expect(screen.queryByRole('status', { name: 'Runs' })).toBeNull()
+    list.mockResolvedValue([run({ id: 'g', status: 'failed' })])
+    await qc.invalidateQueries({ queryKey: ['hosted-runs'] })
+    expect(screen.queryByRole('status', { name: 'Runs' })).toBeNull()
   })
 
   it('turns red for a failure', async () => {
