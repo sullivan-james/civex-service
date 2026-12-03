@@ -167,8 +167,11 @@ export default function WorkflowPage() {
     <>
       <WorkflowEditorPage
         shell={{
-          meta: (sharing || row.local.stopped) && (
+          meta: (sharing || row.local.stopped || row.local.cant_read) && (
             <span className="flex flex-wrap items-center gap-2 text-sm">
+              {row.local.cant_read && (
+                <Badge variant="danger">Can't be read</Badge>
+              )}
               {row.local.stopped && (
                 <StoppedNotice stem={stem} reason={row.local.stopped} />
               )}

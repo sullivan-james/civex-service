@@ -2116,6 +2116,12 @@ class WorkflowResponse(BaseModel):
         '5 failures"), until `POST /workflows/{stem}/start-again`; null while '
         "it starts as usual.",
     )
+    cant_read: str | None = Field(
+        default=None,
+        description="Set when this civex can't read the workflow (an older or "
+        "newer format, a mistake in it): the first problem, in one line. Such a "
+        "workflow is listed and opens as text so it can be fixed, but never runs.",
+    )
 
 
 class WorkflowTriggerResponse(BaseModel):
@@ -2164,6 +2170,12 @@ class WorkflowDetailResponse(BaseModel):
     stem: str
     record_schema: str | None = None
     inputs: dict[str, WorkflowInputResponse] | None = None
+    cant_read: str | None = Field(
+        default=None,
+        description="Set when this civex can't read the workflow (an older or "
+        "newer format, a mistake in it): the first problem, in one line. Such a "
+        "workflow is listed and opens as text so it can be fixed, but never runs.",
+    )
     content: str  # raw YAML
     step_list: list[WorkflowStepResponse] = []
     triggers: dict[str, WorkflowTriggerResponse] | None = None

@@ -103,6 +103,7 @@ from civex.workflows.hosted_runs import (
 from civex.workflows.definition import (
     WorkflowDef,
     given_values,
+    name_in_text,
     run_inputs,
     trigger_summaries,
 )
@@ -222,6 +223,18 @@ def list_workflows(ctx: AppContext = Depends(get_ctx)):
             stopped=stopped.get(wf.name),
         )
         for path, wf in ctx.workflow_svc.list_defs()
+    ] + [
+        # Listed, never run: open it to fix it.
+        WorkflowResponse(
+            name=_name_anyway(ctx, path.stem),
+            description=None,
+            steps=0,
+            filename=path.name,
+            stem=path.stem,
+            enabled=False,
+            cant_read=problem,
+        )
+        for path, problem in ctx.workflow_svc.unreadable()
     ]
 
 
@@ -564,8 +577,25 @@ def get_workflow(stem: str, ctx: AppContext = Depends(get_ctx)):
         path, wf, content = ctx.workflow_svc.get(stem)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    except ValidationError:
+        # Shown as text, to be fixed and saved; it never runs as it is.
+        path, content = ctx.workflow_svc.read_anyway(stem)
+        problem = next(
+            (p for at, p in ctx.workflow_svc.unreadable() if at.stem == path.stem),
+            "This workflow can't be read.",
+        )
+        return WorkflowDetailResponse(
+            name=name_in_text(content, path.stem),
+            description=None,
+            steps=0,
+            filename=path.name,
+            stem=path.stem,
+            content=content,
+            enabled=False,
+            cant_read=problem,
+            version=ctx.workflow_svc.version_of(stem),
+            newest_version=_newest(ctx, stem),
+        )
     return _detail(
         path.stem,
         path.name,
@@ -599,7 +629,17 @@ def _rules_host(stem: str, ctx: AppContext) -> tuple[SetsWorkflowRules, str]:
         _, wf_def, _ = ctx.workflow_svc.get(stem)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
+    except ValidationError:  # one that can't be read keeps its rules
+        return hosted, _name_anyway(ctx, stem)
     return hosted, wf_def.name
+
+
+def _name_anyway(ctx: AppContext, stem: str) -> str:
+    """The name of a workflow that can't be read, from its text if it says."""
+    try:
+        return name_in_text(ctx.workflow_svc.read_anyway(stem)[1], stem)
+    except NotFoundError:
+        return stem
 
 
 def _rules_response(r: Any) -> WorkflowRulesResponse:

@@ -365,7 +365,9 @@ export default function WorkflowEditorPage({
   }
 
   const read = useMemo(() => readDraft(content ?? ''), [content])
-  const draft = read.ok ? read.draft : null
+  // One civex can't read (an older format): fixed as text, never run, until saved.
+  const cantRead = isNew ? null : (detail?.cant_read ?? null)
+  const draft = read.ok && !cantRead ? read.draft : null
   // The builder shows only what it can read; otherwise the YAML is the way.
   const effectiveMode: Mode = draft ? mode : 'yaml'
 
@@ -661,7 +663,16 @@ export default function WorkflowEditorPage({
                     ]}
                   />
                 </div>
-                {!read.ok && (
+                {cantRead && (
+                  <p
+                    role="alert"
+                    className="rounded-md border border-danger-subtle-border bg-danger-subtle p-3 text-sm"
+                  >
+                    Can't be read: {cantRead}. Fix it here and save; it doesn't
+                    run until then.
+                  </p>
+                )}
+                {!read.ok && !cantRead && (
                   <p className="rounded-md border border-attention-muted bg-attention-subtle p-3 text-sm">
                     The builder can’t show this workflow ({read.problem}). Fix
                     it in the YAML and the builder comes back.

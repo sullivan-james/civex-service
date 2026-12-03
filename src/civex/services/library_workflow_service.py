@@ -29,7 +29,12 @@ from civex.domain.library import (
 )
 from civex.domain.library import binary_name_problem, name_problem
 from civex.services.workflow_service import WorkflowService
-from civex.workflows.definition import WorkflowDef, parse_workflow, set_enabled_text
+from civex.workflows.definition import (
+    WorkflowDef,
+    first_problem,
+    parse_workflow,
+    set_enabled_text,
+)
 from civex.workflows.upgrades import NeedsNewerCivex, WorkflowUpgradeError, upgrade_text
 
 if TYPE_CHECKING:
@@ -66,6 +71,24 @@ class LibraryWorkflowService(WorkflowService):
             except Exception:  # not one this civex reads: left out, as a file is
                 continue
         return out
+
+    def unreadable(self) -> list[tuple[Path, str]]:
+        out = []
+        for stem in self._stems():
+            text = self._text(stem)
+            if text is None:
+                continue
+            try:
+                parse_workflow(text)
+            except Exception as e:
+                out.append((self._named(stem), first_problem(e)))
+        return out
+
+    def read_anyway(self, stem: str) -> tuple[Path, str]:
+        text = self._text(stem)
+        if text is None:
+            raise NotFoundError(f"Workflow '{stem}' not found")
+        return self._named(stem), text
 
     def find_by_name(self, name: str) -> WorkflowDef | None:
         for path, wf in self.list_defs():

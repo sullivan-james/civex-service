@@ -95,6 +95,7 @@ from civex.workflows.definition import (
     WorkflowDef,
     can_run_in,
     effective_run,
+    first_problem,
     parse_workflow,
 )
 from civex.workflows.hosted_runs import (
@@ -350,7 +351,7 @@ def list_definitions(
         try:
             found.append(_summary(name, text, version))
         except Exception as e:  # reported, never fatal to the others
-            problems[name] = str(e)
+            problems[name] = first_problem(e)
     return found, problems
 
 

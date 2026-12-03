@@ -26,6 +26,7 @@ from civex.workflows.contract_validation import (
 )
 from civex.workflows.definition import (
     WorkflowDef,
+    first_problem,
     load_workflow,
     parse_workflow,
     set_enabled_text,
@@ -132,6 +133,28 @@ class WorkflowService:
             raise ValidationError(f"Invalid workflow YAML: {e}")
         # What is on disk now: load_workflow may have upgraded the file.
         return path, wf, path.read_text(encoding="utf-8")
+
+    def unreadable(self) -> list[tuple[Path, str]]:
+        """Every workflow file this civex can't read, as (path, first problem):
+        listed so it can be opened and fixed, never run (`list_defs` leaves it
+        out, and so does everything that runs or triggers)."""
+        if not self._dir.exists():
+            return []
+        out = []
+        for path in sorted(self._dir.glob("*.yaml")) + sorted(self._dir.glob("*.yml")):
+            try:
+                load_workflow(path)
+            except Exception as e:
+                out.append((path, first_problem(e)))
+        return out
+
+    def read_anyway(self, stem: str) -> tuple[Path, str]:
+        """`stem`'s path and text, whether or not it can be read as a workflow
+        (the editor shows a broken one as text, to fix it)."""
+        path = self.find_path(stem)
+        if path is None:
+            raise NotFoundError(f"Workflow '{stem}' not found")
+        return path, path.read_text(encoding="utf-8")
 
     def list_raw(self) -> list[dict]:
         """[{"filename", "content"}] for every *.yaml file, or {"filename",

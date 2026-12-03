@@ -676,6 +676,35 @@ def parse_workflow(text: str) -> WorkflowDef:
     return WorkflowDef.model_validate(raw)
 
 
+def first_problem(e: BaseException) -> str:
+    """The first thing wrong with a workflow that can't be read, in one line:
+    what a list shows beside it ("'image' isn't a workflow setting any more:
+    ..."), where `e` is what `parse_workflow` or `load_workflow` raised."""
+    from pydantic import ValidationError as PydanticError
+
+    if isinstance(e, PydanticError) and e.errors():
+        err = e.errors()[0]
+        msg = str(err.get("msg") or "")
+        for prefix in ("Value error, ", "Assertion failed, "):
+            if msg.startswith(prefix):
+                msg = msg[len(prefix) :]
+        where = ".".join(str(x) for x in err.get("loc") or ())
+        return f"{where}: {msg}" if where and err.get("type") != "value_error" else msg
+    text = str(e).strip() or type(e).__name__
+    return text.splitlines()[0]
+
+
+def name_in_text(text: str, default: str) -> str:
+    """The `name:` a workflow's text gives, read without checking the rest
+    (for one that can't be read as a whole), else `default`."""
+    try:
+        raw = yaml.safe_load(text)
+    except Exception:
+        return default
+    name = raw.get("name") if isinstance(raw, dict) else None
+    return name.strip() if isinstance(name, str) and name.strip() else default
+
+
 def load_workflow(path: Path) -> WorkflowDef:
     """The workflow in a file. A file written for older steps is upgraded and
     rewritten here (its old text kept as `<name>.yaml.bak`): see

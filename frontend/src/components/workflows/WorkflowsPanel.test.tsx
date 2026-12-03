@@ -62,6 +62,13 @@ beforeEach(() => {
           local('tidy-sites', ['record_created on encounter']),
           local('older-one'),
           { ...local('stuck'), stopped: 'Stopped after 5 failures' },
+          {
+            ...local('old-format'),
+            description: null,
+            steps: 0,
+            enabled: false,
+            cant_read: "'runs_on' isn't a workflow setting any more",
+          },
         ])
       if (url.pathname === '/api/remote')
         return json({
@@ -177,5 +184,17 @@ describe('Workflows list', () => {
       within(row).getByRole('button', { name: 'Start again' }),
     )
     await waitFor(() => expect(restarted).toBe(true))
+  })
+
+  it("lists a workflow it can't read, with the first problem, and never offers to run it", async () => {
+    renderIt()
+    const row = await rowOf('old-format')
+    expect(
+      within(row).getByText(
+        "Can't be read: 'runs_on' isn't a workflow setting any more",
+      ),
+    ).toBeTruthy()
+    expect(within(row).getByText("Can't run")).toBeTruthy()
+    expect(within(row).queryByRole('button', { name: 'Run' })).toBeNull()
   })
 })

@@ -319,6 +319,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- A workflow this civex can't read (one in an older format, say with
+  `runs_on` or a step `image`, or with a mistake in it) no longer disappears
+  from the workflows list, on a computer or on a host. It is listed with its
+  name, "Can't be read" and the first problem (`cant_read` on
+  `GET /workflows` and `GET /workflows/{stem}`), opens as text so it can be
+  fixed and saved, and never runs or starts by itself until then. A host's
+  `list_definitions` gives that same one-line problem.
 - Connecting to a host that has a sign-in page: Settings → Sync now opens
   that page and offers it ("Open the sign-in page"), with the code to check
   there, as the Connect page does, instead of only naming the code. Its status

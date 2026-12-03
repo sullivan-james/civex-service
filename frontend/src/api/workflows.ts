@@ -30,6 +30,9 @@ export interface Workflow {
   /** Why the host no longer starts it by itself ("Stopped after 5 failures");
    * null or absent while it starts as usual. */
   stopped?: string | null
+  /** Set when civex can't read it (an older format, a mistake in it): the first
+   * problem. It is listed and opens as text to be fixed, but never runs. */
+  cant_read?: string | null
 }
 
 export interface WorkflowTrigger {
