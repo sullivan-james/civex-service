@@ -1,6 +1,5 @@
 import RecordSyncBadge from '../components/records/RecordSyncBadge'
 import { useEffect, useState } from 'react'
-import { RecordBand } from '../components/records/RecordBand'
 import { SiblingArrows } from '../components/records/SiblingArrows'
 import { Link, useParams, useNavigate } from 'react-router'
 import {
@@ -71,7 +70,7 @@ import { Slot } from '../components/host/Slot'
 import { NotesPanel } from '../components/notes/NotesPanel'
 
 /** How many fields a record with things inside it shows before "Show all". */
-const FIELDS_FIRST = 6
+const FIELDS_FIRST = 5
 
 const RECORD_TABS = [
   { id: 'fields' },
@@ -113,8 +112,6 @@ export default function RecordDetailPage() {
     record ? { schema: record.schema_name } : null,
   )
   const { data: workflows } = useWorkflows()
-  // Whether the whole field list is open under the record's summary.
-  const [bandOpen, setBandOpen] = useState(false)
   const { data: recordJobs } = useJobs(undefined, id)
   const [savingField, setSavingField] = useState<string | null>(null)
   // A save refused because someone else changed that field meanwhile.
@@ -457,16 +454,28 @@ export default function RecordDetailPage() {
         <TabPanel id="fields" value={shownTab}>
           {showContains && collection ? (
             <div className="flex flex-col gap-5">
-              <RecordBand
-                fields={allFields}
-                data={record.data}
-                referenceLabels={record.reference_labels}
-                referenceCollections={record.reference_collections}
-                open={bandOpen}
-                onToggle={() => setBandOpen((o) => !o)}
-              />
-              {bandOpen && (
-                <div className="min-w-0 rounded-lg border border-border bg-canvas p-4">
+              <section
+                aria-label="Fields"
+                className="overflow-hidden rounded-lg border border-border bg-canvas"
+              >
+                <header className="flex items-center border-b border-border px-4 py-2.5">
+                  <h2 className="flex-1 text-sm font-semibold text-fg">
+                    Fields
+                  </h2>
+                  {canFold && (
+                    <Button
+                      size="sm"
+                      variant="link"
+                      aria-expanded={allFieldsShown}
+                      onClick={() => setAllFieldsShown((on) => !on)}
+                    >
+                      {allFieldsShown
+                        ? 'Show fewer'
+                        : `Show all ${allFields.length} fields`}
+                    </Button>
+                  )}
+                </header>
+                <div className="min-w-0 p-4">
                   <UploadCollectionContext.Provider value={record.dataset_id}>
                     <div className="mb-3">
                       <RecordStorageSummary
@@ -477,7 +486,11 @@ export default function RecordDetailPage() {
                     </div>
                     <RecordFieldGrid
                       stacked={false}
-                      fields={allFields}
+                      fields={
+                        foldFields
+                          ? allFields.slice(0, FIELDS_FIRST)
+                          : allFields
+                      }
                       data={record.data}
                       computed={{
                         values: record.derived,
@@ -504,7 +517,7 @@ export default function RecordDetailPage() {
                     )}
                   </UploadCollectionContext.Provider>
                 </div>
-              )}
+              </section>
               <section
                 aria-label="Contains"
                 className="min-w-0 rounded-lg border border-border bg-canvas p-4"

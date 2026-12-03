@@ -20,6 +20,7 @@ import {
 import {
   Button,
   Chip,
+  SegmentedControl,
   ConfirmDialog,
   EmptyState,
   ErrorState,
@@ -512,9 +513,13 @@ export function RecordsExplorer({
         onFilter={setFilter}
         enabled={chartsHost ? rowsIn : chartsOn}
         onShow={() => setChartsAsked(true)}
-        onExpand={chartsOnly ? undefined : () => setLayout('charts')}
-        onCollapse={chartsOnly ? undefined : () => setLayout('records')}
-        onBack={chartsOnly ? () => setLayout('both') : undefined}
+        // Inside a record the switch in the panel's header chooses what to show,
+        // so the column has no expand or fold buttons of its own.
+        onExpand={inside || chartsOnly ? undefined : () => setLayout('charts')}
+        onCollapse={
+          inside || chartsOnly ? undefined : () => setLayout('records')
+        }
+        onBack={!inside && chartsOnly ? () => setLayout('both') : undefined}
       />
     ) : undefined
 
@@ -946,15 +951,19 @@ export function RecordsExplorer({
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 {columnsButton}
                 {!chartsHost && (
-                  <Button
+                  // What the panel shows: the records, their charts, or both.
+                  <SegmentedControl<ExplorerLayout>
                     size="sm"
-                    aria-pressed={!chartsHidden}
-                    onClick={() => setLayout(chartsHidden ? 'both' : 'records')}
-                  >
-                    <BarChart3 size={14} /> Charts
-                  </Button>
+                    label="Show"
+                    value={layout}
+                    options={[
+                      { value: 'records', label: 'Records' },
+                      { value: 'both', label: 'Both' },
+                      { value: 'charts', label: 'Charts' },
+                    ]}
+                    onChange={setLayout}
+                  />
                 )}
-                {!onPick && exportActions}
                 {toolbarActions}
                 {newMenu}
               </div>

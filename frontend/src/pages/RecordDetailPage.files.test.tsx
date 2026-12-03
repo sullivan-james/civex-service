@@ -243,16 +243,18 @@ describe('a record with many fields and things inside it', () => {
     schema('recording', 'encounter', [['rate', 'integer']]),
   ]
 
-  it('summarises the record in a band, with all its fields one click away', async () => {
+  it('shows its first fields in the Fields panel, the rest a click away', async () => {
     renderPage(MANY)
-    await screen.findByRole('region', { name: 'Contains' })
-    const band = screen.getByRole('region', { name: 'Fields' })
-    // The record at a glance: only some fields, the rest behind one button.
-    expect(within(band).getByText('F0')).toBeInTheDocument()
-    expect(within(band).queryByText('F9')).toBeNull()
+    const fields = await screen.findByRole('region', { name: 'Fields' })
+    expect(within(fields).getByText('F0')).toBeInTheDocument()
+    expect(within(fields).queryByText('F9')).toBeNull()
     await userEvent.click(
-      within(band).getByRole('button', { name: 'All 10 fields' }),
+      within(fields).getByRole('button', { name: 'Show all 10 fields' }),
     )
-    expect(screen.getAllByText('F9').length).toBeGreaterThan(0)
+    expect(within(fields).getByText('F9')).toBeInTheDocument()
+    await userEvent.click(
+      within(fields).getByRole('button', { name: 'Show fewer' }),
+    )
+    expect(within(fields).queryByText('F9')).toBeNull()
   })
 })
