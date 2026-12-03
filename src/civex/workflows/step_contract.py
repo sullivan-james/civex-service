@@ -9,8 +9,8 @@ Request (one JSON document on stdin)::
 
     {"contract": 1,
      "records": [{"id": "...", "schema": "sample",
-                  "fields": {"name": "x", "audio": {"filename": "a.wav", ...}},
-                  "files": {"audio": "in/<id>/a.wav"}}],
+                  "fields": {"name": "x", "scan": {"filename": "a.pdf", ...}},
+                  "files": {"scan": "in/<id>/a.pdf"}}],
      "params": {...}, "inputs": {...},
      "context": {"workflow": "w", "step": "s", "run_id": "..." | null,
                  "trigger": "...", "root": "/where/the/work/folder/is",
@@ -1188,8 +1188,8 @@ def _collection_of(rec: Any) -> str | None:
 def _changes_by_kind(
     changes: StepChanges, by_id: dict[str, Any], clip: Any
 ) -> list[dict[str, Any]]:
-    """The changes grouped by kind of record, for "Creates 14 Selection records ·
-    Updates Status on 1 Recording" and a table per kind: `{kind, created,
+    """The changes grouped by kind of record, for "Creates 14 Line records ·
+    Updates Status on 1 Order" and a table per kind: `{kind, created,
     updated, deleted, files, fields, rows}`, a row being `{record, name, op,
     values: {field: {old, new}}}` (at most `KIND_ROWS` a kind)."""
     kinds: dict[str, dict[str, Any]] = {}

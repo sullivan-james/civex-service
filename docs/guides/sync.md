@@ -119,8 +119,8 @@ Files move in the background, on their own, beside syncing.
 
 ### Keeping a field's files on devices
 
-Light files (a CSV a workflow reads) belong on the host; large ones (WAV
-recordings, images) may not need to be. A `file` or `file_list` field has an
+Light files (a CSV a workflow reads) belong on the host; large ones (videos,
+large images) may not need to be. A `file` or `file_list` field has an
 **Upload to host** setting, on by default (`restrictions: {upload_to_host:
 false}` turns it off; the field editor has the switch, and changing it needs
 the right to change structure, like any schema setting). With it off, a device

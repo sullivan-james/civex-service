@@ -194,7 +194,7 @@ One `permissions:` block holds everything a run is allowed, for every place:
 ### Script files
 
 Code goes in files of the workflow's folder (`steps/<workflow>/`). The step runs
-`python3 tools/transcribe.py`, `Rscript analysis.R`, `node run.js` or `bash
+`python3 tools/convert.py`, `Rscript analysis.R`, `node run.js` or `bash
 steps.sh`: whatever the environment can run. There is no list of extensions and
 no default image: say what a host needs in `setup: hub:`.
 
@@ -203,8 +203,8 @@ no default image: say what a host needs in `setup: hub:`.
 Each command step starts in a workspace, `$CIVEX_WORKSPACE`, its working
 directory: the workflow's own files, as a tree it can read and write. Those files
 live in the library under the workflow's folder, `_civex/steps/<workflow>/`
-(`steps/transcribe/tools/transcribe.py`, `steps/transcribe/requirements.txt`),
-and the step sees them without that prefix (`tools/transcribe.py`,
+(`steps/convert/tools/convert.py`, `steps/convert/requirements.txt`),
+and the step sees them without that prefix (`tools/convert.py`,
 `requirements.txt`). They are text files, never binaries: source and build files
 in most languages (`.py .sh .r .jl .js .ts .java .kt .c .h .cpp .hpp .go .rs .rb
 .pl .lua .f90 .sql`, `Makefile`, `CMakeLists.txt`, requirements and

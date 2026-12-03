@@ -76,7 +76,7 @@ What each kind of field becomes:
 | Text | `string` |
 
 A file's path is where civex keeps it, named by its content, so it has no
-extension: libraries that read the file's own header (soundfile, Pillow,
+extension: libraries that read the file's own header (Pillow, pypdf,
 pandas' readers) open it as it is. Read it, never write to it.
 
 **Columns.** `columns=[...]` picks and orders them. A column is a field of the

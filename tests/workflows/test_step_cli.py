@@ -710,6 +710,27 @@ def test_find_reports_a_refusal_and_a_dead_socket(
     assert cli("records", "find", "doc", "-n", "0") == 1
 
 
+def test_an_older_host_says_so(step_dir, sock_dir, monkeypatch, capsys) -> None:
+    """A host before `get` and `file` refuses them by name; the step is told
+    the host is older, not that the record is missing."""
+
+    def old(req: dict[str, Any]) -> list[str]:
+        if req.get("op") != "find":
+            return [json.dumps({"v": 1, "ok": False, "error": f"unknown request '{req.get('op')}'"})]
+        return [json.dumps({"v": 1, "ok": True, "count": 0, "next": None})]
+
+    server = _fake_host(sock_dir / "s", old, [])
+    monkeypatch.setenv("CIVEX_SOCKET", str(sock_dir / "s"))
+    rid = "0" * 32
+    try:
+        assert cli("records", "get", rid) == 1
+        assert "older civex" in capsys.readouterr().err
+        assert cli("file", "get", rid, "att") == 1
+        assert "older civex" in capsys.readouterr().err
+    finally:
+        server.close()
+
+
 # -- through civex: find and delete in a shell step
 
 FIND = 'civex records find doc --where "title=t1" --fields title'
@@ -1102,14 +1123,21 @@ def test_a_step_reads_its_parent_and_sees_parent_in_every_record(
     child = ctx.record_svc.add(
         "study", "part", {"title": "inside"}, parent_record_id=str(recs[1].id)
     )
+    body = b"the parent's file\n\x00"
+    ref = ctx.file_svc.store_bytes(body, "p.bin").to_dict()
+    ctx.record_svc.update(str(recs[1].id), {"title": "t1", "att": ref})
     ctx.commit()
+    pid = str(recs[1].id)
     out, _ = go(
         [
             {
                 "id": "a",
                 "run": 'civex records get "$CIVEX_RECORD_ID" --parent --field title\n'
                 "civex records find part --where title=inside\n"
-                'head -c 2000 "$CIVEX_RECORDS"\n',
+                'head -c 2000 "$CIVEX_RECORDS"\n'
+                f'f=$(civex file get {pid} att)\n'
+                'case "$f" in "$TMPDIR"/*) echo in-step-tmp;; *) echo "elsewhere: $f";; esac\n'
+                'wc -c < "$f"\n',
             }
         ],
         record=child,
@@ -1119,6 +1147,9 @@ def test_a_step_reads_its_parent_and_sees_parent_in_every_record(
     assert log[0] == "t1"  # the parent's title, read live
     docs = [json.loads(x) for x in log if x.startswith("{")]
     assert [d["parent"] for d in docs] == [str(recs[1].id)] * 2  # found, staged
+    # the parent's file, fetched into the step's own temporary folder
+    assert "in-step-tmp" in log, log
+    assert log[-1].strip() == str(len(body))
 
 
 def test_get_falls_back_to_the_host_for_another_record(world, step_dir, capsys) -> None:

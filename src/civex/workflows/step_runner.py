@@ -45,6 +45,12 @@ _MAX_ERR = 64 * 1024  # most of its stderr kept
 _TAIL_EVERY = 0.5  # seconds between looks at a watched step's log
 
 
+def _tmp_env(tmp: Path) -> dict[str, str]:
+    """A step's temporary folder, in every spelling tools look for."""
+    tmp.mkdir(exist_ok=True)
+    return {"TMPDIR": str(tmp), "TEMP": str(tmp), "TMP": str(tmp)}
+
+
 def sandboxed_env() -> dict[str, str]:
     """The environment a step starts with on this machine: PATH/HOME and the few
     variables a tool needs to reach a package index, deliberately leaving out
@@ -467,6 +473,9 @@ class LocalStepRunner:
                     request, work, container=False, out_name=out_name, prior=prior
                 ),
                 **({"CIVEX_SOCKET": sock_path} if sock_path else {}),
+                # its temporary files (`civex file get` of another record's file
+                # too) go in the step's own scratch, removed when it ends
+                **_tmp_env(scratch / "tmp"),
                 "PATH": f"{sdk / 'bin'}{os.pathsep}{bare.get('PATH', os.defpath)}",
                 "PYTHONPATH": str(ws),
             }

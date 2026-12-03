@@ -55,7 +55,7 @@ _RECORD_ID = re.compile(
 def collapse(lines: list[str]) -> list[str]:
     """`lines` with each run of the same line written once, as "line ×N". Lines
     that differ only by the record they name (a record id) count as the same:
-    "…: no contour file ×256". Blank lines are left alone."""
+    "…: no summary file ×256". Blank lines are left alone."""
     out: list[str] = []
     key: str | None = None
     first = ""

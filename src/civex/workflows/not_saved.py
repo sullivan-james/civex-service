@@ -3,7 +3,7 @@
 A step that saves records (`civex.save_records`) reports each row or file it
 did not save once per reason (`not_saved`: `[{reason, count, examples}]`), so
 a run's warning and its page can say "8 files not saved: no name matched
-`sel_(\\d+)` · e.g. a_sel_01.wav (and 7 more)" instead of a bare count.
+`page_(\\d+)` · e.g. a_page_01.jpg (and 7 more)" instead of a bare count.
 """
 
 from __future__ import annotations
@@ -94,7 +94,7 @@ def _plural(n: int, unit: str) -> str:
 
 
 def group_line(group: dict[str, Any], alone: bool) -> str:
-    """One reason: "no name matched `x` · e.g. a.wav (and 7 more)"."""
+    """One reason: "no name matched `x` · e.g. a.jpg (and 7 more)"."""
     count = int(group.get("count") or 0)
     examples = [e for e in group.get("examples") or [] if e]
     text = str(group["reason"])

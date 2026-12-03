@@ -181,7 +181,7 @@ def save_files(
 
     # A file of a type this step doesn't take (its field's `accept`, or the
     # extension its pattern ends in) is passed over without a warning: in a
-    # drop of wavs, contours and CTR files, each saving step takes its own.
+    # drop of photos, PDFs and CSV files, each saving step takes its own.
     takes = [
         exts
         for exts in (

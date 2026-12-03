@@ -657,9 +657,9 @@ def _record(rid: str) -> dict[str, Any]:
     lines: list[bytes] = []
     request = {"v": FIND_VERSION, "op": "get", "ids": [rid], "fields": None}
     _ask(_socket("`records get`"), request, lines.append)
-    for raw in lines:
+    for raw in lines:  # asked for one id: the one line is it (in civex's own spelling)
         rec = json.loads(raw)
-        if isinstance(rec, dict) and rec.get("id") == rid:
+        if isinstance(rec, dict) and rec.get("id"):
             return rec
     raise _Fail(f"no record {rid} (or the workflow's account can't read it)")
 
@@ -913,14 +913,19 @@ def _fetch(rid: str, field: str, to: str | None) -> Path:
     if name in ("", ".", ".."):
         name = "file"
     cached = Path(tempfile.gettempdir()) / FETCHED_DIR / sha / name
-    if cached.is_file() and cached.stat().st_size == size:
+    if (
+        cached.is_file()
+        and cached.stat().st_size == size
+        and file_sha256(cached) == sha
+    ):
         if to is None:
             return cached
         shutil.copyfile(cached, to)
         return Path(to)
     dest = Path(to) if to else cached
     dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_name(dest.name + ".part")
+    # its own name: two fetches of the same file never write into one another
+    part = dest.with_name(f".{dest.name}.{os.getpid()}.{os.urandom(4).hex()}.part")
     import hashlib
 
     h = hashlib.sha256()

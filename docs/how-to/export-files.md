@@ -106,7 +106,7 @@ f75b804d-…,3,North Ridge/2024-03-15/Sample 03/photo.jpg,2024-03-15T09:30:00+00
 ```
 
 `--column` (repeatable) chooses the columns, including a parent's fields
-(`site`) and fields through a reference (`species.common`). `--no-files` makes
+(`site`) and fields through a reference (`supplier.name`). `--no-files` makes
 the table alone.
 
 ## 4. Save it to run again
