@@ -204,7 +204,7 @@ export default function RunRecords({
       key: 'said',
       header: 'Said',
       render: (r) =>
-        r.error ? (
+        r.error && r.error !== shared ? (
           <span className="block max-w-[16rem] whitespace-normal text-danger [overflow-wrap:anywhere]">
             {r.error}
           </span>
@@ -217,6 +217,10 @@ export default function RunRecords({
   ]
   if (total === 0)
     return <p className="text-sm text-fg-muted">No records yet.</p>
+  // The same reason on every failed record is said once, not on each row.
+  const reasons = new Set(rows.filter((r) => r.error).map((r) => r.error))
+  const failedHere = rows.filter((r) => r.error).length
+  const shared = reasons.size === 1 && failedHere > 1 ? [...reasons][0] : null
   const none = status === CHANGED && data.total === 0
   return (
     <div className="flex flex-col gap-2 text-sm">
@@ -257,6 +261,18 @@ export default function RunRecords({
         )}
         {action}
       </div>
+      {shared && (
+        <p
+          role="note"
+          className="rounded-md border border-danger-muted bg-danger-subtle px-3 py-2 text-danger [overflow-wrap:anywhere]"
+        >
+          {(statuses.find(([s]) => s === 'failed')?.[1] ?? failedHere) ===
+          failedHere
+            ? `${failedHere === total ? 'Every record' : `${failedHere.toLocaleString()} records`} failed for the same reason: `
+            : 'These failed for the same reason: '}
+          {shared}
+        </p>
+      )}
       {none ? (
         <p className="text-fg-muted">Nothing changed.</p>
       ) : (

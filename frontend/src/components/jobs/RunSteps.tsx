@@ -161,11 +161,28 @@ function shortValue(v: unknown): string {
   return String(v)
 }
 
-function Values({ values }: { values: Record<string, unknown> }) {
-  const rows = Object.entries(values)
-  if (rows.length === 0) return <p className="text-fg-muted">—</p>
+function Values({
+  values,
+  short = false,
+}: {
+  values: Record<string, unknown>
+  /** The first few, with "+N more" for the rest (a record's fields). */
+  short?: boolean
+}) {
+  const [all, setAll] = useState(false)
+  const every = Object.entries(values)
+  if (every.length === 0) return <p className="text-fg-muted">—</p>
+  const cut = short && !all && every.length > SHOWN + 1
+  const rows = cut ? every.slice(0, SHOWN) : every
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+      {cut && (
+        <div className="order-last col-span-2">
+          <Button variant="link" size="sm" onClick={() => setAll(true)}>
+            +{(every.length - SHOWN).toLocaleString()} more fields
+          </Button>
+        </div>
+      )}
       {rows.map(([k, v]) => (
         <div key={k} className="contents">
           <dt className="text-fg-muted">{k}</dt>
@@ -272,7 +289,7 @@ function GotList({
       {records.length === 1 && count === 1 ? (
         <div className="flex flex-col gap-1">
           <RecordLink id={records[0].id} fallback={records[0].name ?? ''} />
-          <Values values={records[0].fields ?? {}} />
+          <Values values={records[0].fields ?? {}} short />
         </div>
       ) : (
         count > 0 &&
@@ -343,6 +360,14 @@ function useFlow(source: FlowSource | null, stepId: string, fetch: boolean) {
   return { data: q.data, isLoading: q.isLoading, error: q.error }
 }
 
+/** Outputs said elsewhere: warnings on the step, the environment above. */
+const INTERNAL = new Set(['warnings', 'environment'])
+const empty = (v: unknown) =>
+  v == null ||
+  v === '' ||
+  (Array.isArray(v) && v.length === 0) ||
+  (typeof v === 'object' && Object.keys(v as object).length === 0)
+
 /** The outputs a step gave that are not said elsewhere: shown under Raw. */
 const rawOutputs = (data: Flow) => {
   const shown = new Set([
@@ -355,7 +380,11 @@ const rawOutputs = (data: Flow) => {
   ])
   return Object.fromEntries(
     Object.entries(data.outputs ?? {}).filter(
-      ([k]) => !shown.has(k) && !k.startsWith('records_'),
+      ([k, v]) =>
+        !shown.has(k) &&
+        !INTERNAL.has(k) &&
+        !k.startsWith('records_') &&
+        !empty(v),
     ),
   )
 }

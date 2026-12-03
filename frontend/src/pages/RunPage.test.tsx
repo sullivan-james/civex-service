@@ -179,6 +179,32 @@ const row = async (n: number) =>
   )
 
 describe('RunPage', () => {
+  it('says a reason every failed record shares once, not on each row', async () => {
+    const same = 'what step "fit" changed was refused'
+    const failing = {
+      ...records,
+      rows: records.rows.map((r, i) => ({
+        ...r,
+        job_id: `j${i}`,
+        status: 'failed',
+        error: same,
+      })),
+      statuses: { failed: 2 },
+    }
+    const fetcher = answer()
+    const base = fetcher.getMockImplementation()!
+    fetcher.mockImplementation(async (input, init) =>
+      String(input).includes('/records') ? json(failing) : base(input, init),
+    )
+    page(fetcher, true)
+    const changed = await screen.findByLabelText('What changed')
+    const note = await within(changed).findByRole('note')
+    expect(note).toHaveTextContent(
+      `Every record failed for the same reason: ${same}`,
+    )
+    expect(within(changed).getAllByText(same, { exact: false })).toHaveLength(1)
+  })
+
   it('says what it came to, who started it, what it cost, and each record', async () => {
     page(answer(), true)
     expect(await screen.findByText('Saved 2 records')).toBeInTheDocument()
