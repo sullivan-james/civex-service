@@ -13,9 +13,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 - **Workflow format.** A command step is a name, one `run:` line (run with
   `bash -e`; a multi-line `run:` is refused, put the commands in a file of the
   workflow's folder) and its `files:`. Setup sits beside the steps per place:
-  `setup: {hub: {image, commands}, computer: {commands}}`; resources stay in
-  `needs.resources`. One `permissions:` block holds `data` (what used to be
-  `may_change`), `review`, `network` (`none` | `setup` | `full`), `secrets`
+  `setup: {hub: {image, commands}}` (a computer uses its own tools: there is no
+  per-computer list, and a file that still has one reads, the list dropped at
+  the next save); resources stay in `needs.resources`. One `permissions:` block holds `data` (what used to be
+  `may_change`), `review`, `network` (`{setup: [sites], steps: none | any | [sites]}`; a host gives setup the
+  same sites as the steps, besides the package sites that are always open), `secrets`
   and `computer` (`own_folder` | `everything`). Removed, and refused: `runs_on`
   (a workflow runs wherever it can, `places`: a host one with no commands or a
   hub setup, a computer any), `may_change`, `needs.network`, `needs.secrets`,
@@ -84,15 +86,18 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   their changes, tests and a host's trial records carry it as `save`. A test's
   summary agrees ("Would change nothing · 56 changes not allowed"), and Allow
   these fills Permissions → Data.
-- **Workflow editor.** Three panels, Triggers, Environment and Permissions,
-  under a one-line summary. Environment: an image, setup commands (add, drag,
-  remove, a mark per line once set up), Edit as text, Set up now with its
-  output, and the resources (up to the plan). Permissions: data rules,
-  Internet (None / Installing only / Full), secrets and what a step sees on
-  this computer. New script makes a starter R, Python or shell file in the
-  workflow's folder and fills in Run; a test uses the unsaved text. "What your
-  script gets" lists its environment variables with their values after a
-  test.
+- **Workflow editor.** The Steps tab is the flow (Starts, Set up, each step)
+  with the open one beside it, the width of that side panel dragged and
+  remembered, and a Permissions card whose lines link to their Settings pages.
+  Settings are pages: General, Access (a host's rules for people, where it
+  offers them), Permissions (what the workflow may do: data rules as sentences
+  and chips, and whether changes wait for approval), Internet (one choice for
+  setup and steps: package sites only, these sites, or any site), Secrets,
+  Resources and, where it can run on a computer, Files on this computer.
+  Environment is one image and one code window of setup commands, with Set up
+  now. New script makes a starter R, Python or shell file in the workflow's
+  folder and fills in Run; a test uses the unsaved text. "What your script
+  gets" lists its environment variables with their values after a test.
 - **Workflow history.** `GET /workflows/{name}/history` lists versions (who,
   when, runs on each) and on/off changes; `GET
   /workflows/{name}/versions/{n}` gives a version's text and files. The
@@ -190,6 +195,31 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   judged by the names records give it; one with no extension is not stored
   once a rule is set. It applies to new uploads only: nothing already stored
   is removed. A host stores the setting through the project's config store.
+
+- **A run says where it is, in two stages.** A host's `stage` gains
+  `gathering` (the host is getting the first step ready: "Preparing", with
+  `preparing_done` of `preparing_total` records read) and `no_runner` (a step
+  waits and no runner is online: "No runner is online"). `preparing` stays the
+  runner setting up its sandbox ("Setting up"), so the time of one is not
+  taken for the other.
+- **One Activity card** on a record page and over a list: counts of what is
+  running, waiting for you, failed and done; at most three rows, then "Show
+  all (N more)". Runs held for approval are one row per workflow with
+  Approve all and Reject all; a failed run is red on its own row, a run done
+  with warnings or unsaved records is not a green tick, and a run of yours
+  that ended just before the page opened still shows. Failed-run groups under
+  Runs can be dismissed until they fail again.
+- **The record page** is panels with dividers: the Fields (the first five,
+  then Show all N fields; files are fields too) and what is inside as a simple
+  table whose controls are one title row and one toolbar row (search, saved
+  filters, filter conditions). Charts are a split sidebar beside the table
+  with one switch: Records, Both or Charts. Previous and next move among the
+  records of the same kind under the same parent ("2 of 5").
+- **Columns.** A list opens with the first 8 fields until a person picks their
+  own (the button says "Columns 8 of 72"); shift-click ticks or unticks a
+  range of columns in the picker.
+- **The run page's chain** (the workflow before and those after) sits in the
+  left list with the steps, each a link with its status.
 
 ### Changed
 
@@ -331,6 +361,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   that is a number is masked like one in text.
 
 ### Fixed
+
+- The workflow editor no longer adds `runs_on: server` to a new workflow or warns
+  that a workflow "runs on a device" (the key is gone from the format).
 
 - A workflow this civex can't read (one in an older format, say with
   `runs_on` or a step `image`, or with a mistake in it) no longer disappears
