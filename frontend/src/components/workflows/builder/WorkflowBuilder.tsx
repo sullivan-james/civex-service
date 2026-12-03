@@ -12,6 +12,7 @@ import {
   Textarea,
 } from '../../ui'
 import { Plus, X } from '../../ui/icons'
+import { SplitPane } from '../../ui'
 import { stepTitle } from '../../../utils/workflowFlow'
 import {
   autoWire,
@@ -658,49 +659,62 @@ export function WorkflowBuilder({
   // The flow on the left; what is open on the right, or the test when nothing
   // is (under the flow on a narrow screen).
   return (
-    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(20rem,2fr)]">
-      <section aria-label="Flow" className="flex min-w-0 flex-col gap-2">
-        {pipeline}
-      </section>
-      {openTitle ? (
-        <section
-          ref={paneRef}
-          aria-label={openTitle}
-          className="flex min-w-0 flex-col rounded-lg border border-border bg-canvas"
-        >
-          <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-            <h2 className="min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere]">
-              {openTitle}
-            </h2>
-            {test && (
-              <SegmentedControl
-                size="sm"
-                label="Edit or test"
-                options={[
-                  { value: 'edit', label: 'Edit' },
-                  { value: 'test', label: 'Test' },
-                ]}
-                value={testOpen ? 'test' : 'edit'}
-                onChange={(mode) => setPaneMode({ of: String(openKey), mode })}
-              />
-            )}
-            <Link
-              to={base}
-              aria-label="Close"
-              title="Close"
-              className="flex h-8 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-canvas-subtle"
-            >
-              <X size={16} />
-            </Link>
-          </header>
-          <div className="flex min-w-0 flex-col gap-4 p-3">
-            {testOpen ? testing : open}
-          </div>
+    <SplitPane
+      storageKey="workflow.builder.width"
+      label="the step panel"
+      initial={520}
+      min={320}
+      max={1000}
+      main={
+        <section aria-label="Flow" className="flex min-w-0 flex-col gap-2">
+          {pipeline}
         </section>
-      ) : (
-        testing
-      )}
-    </div>
+      }
+      side={
+        <>
+          {openTitle ? (
+            <section
+              ref={paneRef}
+              aria-label={openTitle}
+              className="flex min-w-0 flex-col rounded-lg border border-border bg-canvas"
+            >
+              <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+                <h2 className="min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere]">
+                  {openTitle}
+                </h2>
+                {test && (
+                  <SegmentedControl
+                    size="sm"
+                    label="Edit or test"
+                    options={[
+                      { value: 'edit', label: 'Edit' },
+                      { value: 'test', label: 'Test' },
+                    ]}
+                    value={testOpen ? 'test' : 'edit'}
+                    onChange={(mode) =>
+                      setPaneMode({ of: String(openKey), mode })
+                    }
+                  />
+                )}
+                <Link
+                  to={base}
+                  aria-label="Close"
+                  title="Close"
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-canvas-subtle"
+                >
+                  <X size={16} />
+                </Link>
+              </header>
+              <div className="flex min-w-0 flex-col gap-4 p-3">
+                {testOpen ? testing : open}
+              </div>
+            </section>
+          ) : (
+            testing
+          )}
+        </>
+      }
+    />
   )
   function everything() {
     return (
