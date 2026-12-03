@@ -40,6 +40,8 @@ __all__ = [
     "HostTrialRecord",
     "TriesWorkflows",
     "TrialRequest",
+    "HostSecret",
+    "KeepsSecrets",
 ]
 
 
@@ -700,4 +702,34 @@ class TriesWorkflows(Protocol):
     def cancel_trial(self, trial_id: str) -> None:
         """Stop a trial nobody is waiting for any more (a finished one is left
         as it is). Raise `NotAllowedError` to refuse."""
+        ...
+
+
+@dataclass
+class HostSecret:
+    """A secret value the host holds for this project's workflows: its name
+    and when it was last set. Never the value."""
+
+    name: str
+    updated_at: str | None = None
+
+
+@runtime_checkable
+class KeepsSecrets(Protocol):
+    """What a host adds to `HostedRuns` so the editor sets secret values where
+    they are used: the host keeps them, gives each run only the ones its
+    workflow names (`permissions.secrets`), and never shows one again. Whoever
+    may edit workflows may set and remove them (civex checks that first)."""
+
+    def secrets(self) -> list[HostSecret]:
+        """The secrets that have a value, by name."""
+        ...
+
+    def set_secret(self, name: str, value: str) -> None:
+        """Set or replace one. Raise `ValidationError` to refuse the value,
+        `NotAllowedError` the caller."""
+        ...
+
+    def delete_secret(self, name: str) -> bool:
+        """Remove one; False when there was none."""
         ...

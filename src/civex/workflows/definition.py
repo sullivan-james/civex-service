@@ -406,6 +406,10 @@ _SITE = re.compile(
     r"^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}(:\d{1,5})?$"
 )
 MAX_SITES = 50
+#: A secret's name: what the step sees it as, an environment variable.
+SECRET_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+#: The most characters a secret's value holds.
+MAX_SECRET_CHARS = 16 * 1024
 
 
 def _sites(v: Any) -> list[str]:
@@ -499,6 +503,17 @@ class Permissions(BaseModel):
     network: Network = Network()
     secrets: list[str] = []
     computer: Literal["own_folder", "everything"] = "own_folder"
+
+    @field_validator("secrets")
+    @classmethod
+    def _secret_names(cls, v: list[str]) -> list[str]:
+        for name in v:
+            if not SECRET_NAME.match(name):
+                raise ValueError(
+                    f"{name!r}: a secret's name is capital letters, digits and"
+                    " underscores, starting with a letter (like API_KEY)"
+                )
+        return list(dict.fromkeys(v))
 
 
 class Setup(BaseModel):

@@ -2500,6 +2500,26 @@ class LiveStepResponse(BaseModel):
     )
 
 
+class WorkflowSecretResponse(BaseModel):
+    name: str = Field(description="What the steps see it as (an environment variable).")
+    updated_at: str | None = Field(
+        default=None, description="When its value was last set."
+    )
+
+
+class WorkflowSecretsResponse(BaseModel):
+    secrets: list[WorkflowSecretResponse] = Field(
+        default_factory=list,
+        description="The secrets that have a value; never a value.",
+    )
+
+
+class WorkflowSecretValue(BaseModel):
+    value: str = Field(
+        min_length=1, max_length=16 * 1024, description="The value; never shown again."
+    )
+
+
 class TrialLiveResponse(BaseModel):
     record_id: str | None = Field(
         default=None, description="The record being tried now."

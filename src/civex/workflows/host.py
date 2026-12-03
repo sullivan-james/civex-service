@@ -25,6 +25,8 @@ One module, so a host never reaches into civex's internals:
   `REVIEW_DAYS` lapse. What a run's `may_change` refused is on each civex run
   (`WorkflowJobDTO.saving`: `not_allowed`, `not_allowed_count`, and while held
   `held_count`, `held_until`).
+- `KeepsSecrets` (`Project.hosted_runs` too): where the editor sets the
+  values of a workflow's secrets; the host keeps them and never shows one.
 - `TriesWorkflows` (`Project.hosted_runs` too): where the editor's Try runs on
   the host's runner. `try_for_host(project, content, record_ids, ...)` is what
   the host's worker calls: civex's own trial (rolled back, nothing kept) with
@@ -136,6 +138,8 @@ from civex.workflows.hosted_runs import (
     ReviewsRuns,
     RunRequest,
     TriesWorkflows,
+    HostSecret,
+    KeepsSecrets,
     TrialRequest,
     TRIAL_FINISHED,
 )
@@ -222,6 +226,8 @@ __all__ = [
     "StepRunner",
     "TRIAL_FINISHED",
     "TriesWorkflows",
+    "HostSecret",
+    "KeepsSecrets",
     "TrialRequest",
     "count_matching",
     "matching_record_ids",

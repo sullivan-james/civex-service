@@ -56,6 +56,9 @@ from civex.server.models import (
     HostedTrialResponse,
     LiveStepResponse,
     TrialLiveResponse,
+    WorkflowSecretResponse,
+    WorkflowSecretsResponse,
+    WorkflowSecretValue,
     RunManyResponse,
     SkippedJob,
     WorkflowChangeRow,
@@ -93,6 +96,7 @@ from civex.workflows.hosted_runs import (
     HostedRuns,
     HostTrial,
     HostTrialRecord,
+    KeepsSecrets,
     STAGES,
     RunRequest,
     SetsWorkflowRules,
@@ -101,6 +105,7 @@ from civex.workflows.hosted_runs import (
     TrialRequest,
 )
 from civex.workflows.definition import (
+    SECRET_NAME,
     WorkflowDef,
     given_values,
     name_in_text,
@@ -201,6 +206,63 @@ def _detail(
         batch=wf.batch,
         needs=wf.needs.model_dump(exclude_defaults=True) or None,
     )
+
+
+def _secrets(ctx: AppContext) -> KeepsSecrets:
+    """The host's keeper of secret values, or 501 where there is none (on a
+    computer a workflow gets no secrets)."""
+    hosted = ctx.project.hosted_runs
+    if HOSTED_RUNS not in ctx.project.features or not isinstance(hosted, KeepsSecrets):
+        raise HTTPException(
+            501, detail="Secrets are kept only where a host runs workflows."
+        )
+    return hosted
+
+
+def _secret_name(name: str) -> str:
+    if not SECRET_NAME.match(name):
+        raise HTTPException(
+            422,
+            detail="A secret's name is capital letters, digits and underscores, starting with a letter",
+        )
+    return name
+
+
+@router.get(
+    "/secrets",
+    response_model=WorkflowSecretsResponse,
+    dependencies=[requires_any(HOSTED_RUNS), edits_workflows()],
+)
+def list_secrets(ctx: AppContext = Depends(get_read_ctx)):
+    """The secrets that have a value (names and when set), for the editor."""
+    return WorkflowSecretsResponse(
+        secrets=[
+            WorkflowSecretResponse(name=s.name, updated_at=s.updated_at)
+            for s in _secrets(ctx).secrets()
+        ]
+    )
+
+
+@router.put(
+    "/secrets/{name}",
+    status_code=204,
+    dependencies=[requires_any(HOSTED_RUNS), edits_workflows()],
+)
+def set_secret(
+    name: str, body: WorkflowSecretValue, ctx: AppContext = Depends(get_ctx)
+):
+    """Set or replace a secret's value; it is never shown again."""
+    _secrets(ctx).set_secret(_secret_name(name), body.value)
+
+
+@router.delete(
+    "/secrets/{name}",
+    status_code=204,
+    dependencies=[requires_any(HOSTED_RUNS), edits_workflows()],
+)
+def delete_secret(name: str, ctx: AppContext = Depends(get_ctx)):
+    if not _secrets(ctx).delete_secret(_secret_name(name)):
+        raise HTTPException(404, detail=f"No secret {name}")
 
 
 @router.get(
