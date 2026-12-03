@@ -107,6 +107,28 @@ records (`records set` and `create`, `file put` to attach a file to a record),
 warnings and failures, and artifacts. There is no way to hand a value to a
 later step except through records and files, so do a job's work in one script.
 
+## Steps that run on many records
+
+A run on many records (a `batch` workflow, or a trigger that matches many) gives one
+step all of them in `$CIVEX_RECORDS`. Start the `civex` command **once per run, not once
+per record**: each start is a whole program launch (about a second on a small runner), and
+for a short calculation that is nearly all of the run's time. A step that took 0.8 s per
+record for a calculation that needs a millisecond hit its time limit on 95 records.
+
+- **Read the files you were given where they are.** The files named in `files:` are staged
+  at `$CIVEX_INPUT_DIR/<record id>/<field>/<filename>`: open them directly instead of
+  `civex file get ID FIELD` for each record. Use `civex file get` for a record the step was
+  not given (a related record).
+- **Write what you change yourself.** `$CIVEX_OUT/set.json` (`{"<id>": {"field": value}}`)
+  and `$CIVEX_OUT/changes.json` (one change per line, for example
+  `{"op": "attach", "record": ID, "field": "ctr_file", "path": "files/ID.ctr", "filename": "CTR-7.ctr"}`
+  with the file at `path` inside `$CIVEX_OUT`) are what `civex records set` and
+  `civex file put` write; a script can write them for all its records in one pass.
+- **Keep `civex warn` for the exceptions.** One call per record that has a problem is fine; one
+  per record is not.
+- **Set the time the whole batch needs** in `needs: resources: timeout:`, as the default is
+  for one record.
+
 ## Schemas and collections
 
 A step can ask what the project looks like without a server: `civex schemas`
