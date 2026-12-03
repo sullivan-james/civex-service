@@ -445,6 +445,9 @@ def reject_run(run_id: str, ctx: AppContext = Depends(get_ctx)):
 def run_records(
     run_id: str,
     status: str | None = Query(default=None, description="Only records that ended so."),
+    changed: bool = Query(
+        default=False, description="Only records the run changed or that failed."
+    ),
     sort: str = Query(
         default="order",
         pattern="^(order|status|slowest)$",
@@ -461,6 +464,19 @@ def run_records(
     statuses: dict[str, int] = {}
     for r in rows:
         statuses[r["status"]] = statuses.get(r["status"], 0) + 1
+    runs_changed, pairs = ctx.history_svc.changed_by_runs(
+        list({str(r["job_id"]) for r in rows})
+    )
+
+    def did_change(r: dict) -> bool:
+        job = str(r["job_id"])
+        if r["batch"]:
+            return (job, str(r["record_id"] or "")) in pairs
+        return job in runs_changed
+
+    worth = [r for r in rows if r["status"] == "failed" or did_change(r)]
+    if changed:
+        rows = worth
     if status:
         rows = [r for r in rows if r["status"] == status]
     if sort == "status":
@@ -524,7 +540,12 @@ def run_records(
             )
         )
     return RunRecordsResponse(
-        rows=out, total=len(rows), statuses=statuses, offset=offset, limit=limit
+        rows=out,
+        total=len(rows),
+        statuses=statuses,
+        changed=len(worth),
+        offset=offset,
+        limit=limit,
     )
 
 

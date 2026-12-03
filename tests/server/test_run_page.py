@@ -39,7 +39,11 @@ def _world(c: TestClient) -> list[str]:
 
 
 def _job(
-    rid: str, status: str = "success", error: str | None = None, keeps: bool = False
+    rid: str,
+    status: str = "success",
+    error: str | None = None,
+    keeps: bool = False,
+    writes: bool = True,
 ) -> str:
     """A finished civex run of `w` on one record that retitled it (`keeps`: for
     a host that keeps the steps' flow itself)."""
@@ -72,8 +76,9 @@ def _job(
                 }
             ],
         )
-        with ctx.history_svc.batch("workflow", "w", str(job.id)):
-            ctx.record_svc.update(rid, {"title": f"new {rid[:4]}"})
+        if writes:
+            with ctx.history_svc.batch("workflow", "w", str(job.id)):
+                ctx.record_svc.update(rid, {"title": f"new {rid[:4]}"})
         ctx.commit()
         return str(job.id)
     finally:
@@ -324,6 +329,27 @@ def test_a_host_run_lists_its_records_with_names_status_and_changes(
     assert c.get("/api/runs/r1/records", params={"limit": 101}).status_code == 422
 
 
+def test_what_changed_lists_only_the_records_a_run_changed_or_that_failed(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    c = _hosted(project_dir, JobsHost([_job(ids[0]), _job(ids[1], writes=False)]))
+    every = c.get("/api/runs/r1/records").json()
+    assert every["total"] == 2 and every["changed"] == 1
+    page = c.get("/api/runs/r1/records", params={"changed": True}).json()
+    assert [r["record_id"] for r in page["rows"]] == [ids[0]]
+    assert page["total"] == 1 and page["changed"] == 1
+
+
+def test_a_batch_runs_unchanged_records_are_left_out_of_what_changed(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    c = _hosted(project_dir, BatchHost([_batch_job(ids, skip=ids[1])]))
+    page = c.get("/api/runs/r1/records", params={"changed": True}).json()
+    assert [r["record_id"] for r in page["rows"]] == [ids[0]]
+
+
 def test_a_host_run_says_what_each_step_gave_across_its_records(
     project_dir: Path, client: TestClient
 ) -> None:
@@ -429,7 +455,9 @@ def test_the_kept_flow_is_refused_like_the_rest_when_details_are_hidden(
     assert host.asked == []
 
 
-def _batch_job(rids: list[str], failed: str | None = None) -> str:
+def _batch_job(
+    rids: list[str], failed: str | None = None, skip: str | None = None
+) -> str:
     """One finished civex run of `w` on all of `rids` (a batch) that retitled
     each and left a note on the first."""
     ctx = build_local_context(load_config())
@@ -464,7 +492,8 @@ def _batch_job(rids: list[str], failed: str | None = None) -> str:
         )
         with ctx.history_svc.batch("workflow", "w", str(job.id)):
             for rid in rids:
-                ctx.record_svc.update(rid, {"title": f"new {rid[:4]}"})
+                if rid != skip:
+                    ctx.record_svc.update(rid, {"title": f"new {rid[:4]}"})
         ctx.commit()
         return str(job.id)
     finally:

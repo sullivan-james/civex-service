@@ -3735,6 +3735,9 @@ class RunRecordsResponse(BaseModel):
     statuses: dict[str, int] = Field(
         default_factory=dict, description="Records per status, the whole run."
     )
+    changed: int = Field(
+        default=0, description="Records the run changed or that failed, the whole run."
+    )
     offset: int = 0
     limit: int = 50
 

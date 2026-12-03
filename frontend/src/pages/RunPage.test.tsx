@@ -138,6 +138,7 @@ const records = {
   ],
   total: 2,
   statuses: { completed: 1, failed: 1 },
+  changed: 2,
   offset: 0,
   limit: 50,
 }

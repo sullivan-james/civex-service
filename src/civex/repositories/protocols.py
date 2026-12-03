@@ -851,6 +851,12 @@ class AuditRepository(Protocol):
         """The batches these things started (workflow run ids), oldest first."""
         ...
 
+    def records_changed(
+        self, batch_ids: list[uuid.UUID]
+    ) -> set[tuple[uuid.UUID, uuid.UUID]]:
+        """(batch id, record id) of every record these batches changed."""
+        ...
+
     def record_counts(
         self, batch_ids: list[uuid.UUID]
     ) -> list[tuple[str | None, str, int]]:

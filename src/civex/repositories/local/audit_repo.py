@@ -353,6 +353,25 @@ class LocalAuditRepository:
         rows.sort(key=lambda r: (r.created_at, str(r.id)))
         return [_batch_dto(r) for r in rows]
 
+    def records_changed(
+        self, batch_ids: list[uuid.UUID]
+    ) -> set[tuple[uuid.UUID, uuid.UUID]]:
+        """(batch id, record id) of every record these batches changed, a
+        chunk of batches per query."""
+        out: set[tuple[uuid.UUID, uuid.UUID]] = set()
+        for i in range(0, len(batch_ids), _ID_CHUNK):
+            rows = (
+                self._s.query(AuditLog.batch_id, AuditLog.entity_id)
+                .filter(
+                    AuditLog.batch_id.in_(batch_ids[i : i + _ID_CHUNK]),
+                    AuditLog.entity_type == "record",
+                )
+                .distinct()
+                .all()
+            )
+            out.update((b, e) for b, e in rows if b is not None)
+        return out
+
     def record_counts(
         self, batch_ids: list[uuid.UUID]
     ) -> list[tuple[str | None, str, int]]:

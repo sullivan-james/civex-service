@@ -590,15 +590,14 @@ function Environment({ st }: { st: RunStepDetail }) {
         onSetupLog={setup.length > 0 ? setFocus : undefined}
       />
       {setup.length > 0 && (
-        <Disclosure
-          summary="Setup output"
-          open={focus !== null}
-          onOpenChange={(o) => setFocus(o ? '' : null)}
-        >
-          <div className="px-3 py-2">
+        <section aria-label="Setup output" className="flex flex-col gap-1">
+          <h4 className="text-xs font-semibold uppercase text-fg-subtle">
+            Output
+          </h4>
+          <div className="rounded border border-border px-3 py-2">
             <LogLines lines={setup} focus={focus || null} />
           </div>
-        </Disclosure>
+        </section>
       )}
     </div>
   )

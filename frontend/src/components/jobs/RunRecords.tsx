@@ -19,6 +19,8 @@ import { livePoll } from '../../hooks/useLiveUpdates'
 export const RECORDS_PAGE = 50
 /** Fields shown as old → new before they become a count. */
 const SHOWN_FIELDS = 3
+/** The filter for records the run changed or that failed. */
+const CHANGED = 'changed'
 
 const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
   completed: 'success',
@@ -120,14 +122,16 @@ export default function RunRecords({
   /** Beside the filter (Run again on failed). */
   action?: React.ReactNode
 }) {
-  const [status, setStatus] = useState('')
+  // What changed (and what failed) first; '' is every record.
+  const [status, setStatus] = useState(CHANGED)
   const [sort, setSort] = useState('order')
   const [page, setPage] = useState(0)
   const { data, error, isLoading } = useQuery({
     queryKey: ['run-records', runId, status, sort, page],
     queryFn: () =>
       runsApi.records(runId, {
-        status,
+        status: status === CHANGED ? undefined : status,
+        changed: status === CHANGED || undefined,
         sort,
         offset: page * RECORDS_PAGE,
         limit: RECORDS_PAGE,
@@ -213,10 +217,11 @@ export default function RunRecords({
   ]
   if (total === 0)
     return <p className="text-sm text-fg-muted">No records yet.</p>
+  const none = status === CHANGED && data.total === 0
   return (
     <div className="flex flex-col gap-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        {statuses.length > 1 && (
+        {(statuses.length > 1 || data.changed < total) && (
           <Select
             aria-label="Show"
             value={status}
@@ -225,6 +230,9 @@ export default function RunRecords({
               setPage(0)
             }}
           >
+            <option value={CHANGED}>
+              Changed or failed ({data.changed.toLocaleString()})
+            </option>
             <option value="">All {total.toLocaleString()}</option>
             {statuses.map(([s, n]) => (
               <option key={s} value={s}>
@@ -249,27 +257,31 @@ export default function RunRecords({
         )}
         {action}
       </div>
-      <div role="region" aria-label="Records">
-        <DataTable
-          columns={columns}
-          rows={rows}
-          getRowId={(r) => `${r.job_id}:${r.record_id ?? ''}`}
-          layout="auto"
-          dense
-          onRowClick={
-            onSelect
-              ? (r) =>
-                  r.record_id &&
-                  (r.record_id === selected
-                    ? onSelect(null)
-                    : onSelect(r.record_id, r.name))
-              : undefined
-          }
-          rowClassName={(r) =>
-            r.record_id && r.record_id === selected ? 'bg-accent-subtle' : ''
-          }
-        />
-      </div>
+      {none ? (
+        <p className="text-fg-muted">Nothing changed.</p>
+      ) : (
+        <div role="region" aria-label="Records">
+          <DataTable
+            columns={columns}
+            rows={rows}
+            getRowId={(r) => `${r.job_id}:${r.record_id ?? ''}`}
+            layout="auto"
+            dense
+            onRowClick={
+              onSelect
+                ? (r) =>
+                    r.record_id &&
+                    (r.record_id === selected
+                      ? onSelect(null)
+                      : onSelect(r.record_id, r.name))
+                : undefined
+            }
+            rowClassName={(r) =>
+              r.record_id && r.record_id === selected ? 'bg-accent-subtle' : ''
+            }
+          />
+        </div>
+      )}
       {data.total > RECORDS_PAGE && (
         <Pagination
           page={page}

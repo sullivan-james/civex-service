@@ -365,6 +365,20 @@ class AuditService:
             "total": total,
         }
 
+    def changed_by_runs(
+        self, run_ids: list[str]
+    ) -> tuple[set[str], set[tuple[str, str]]]:
+        """Which of these workflow runs changed any record, and which (run id,
+        record id) pairs they changed."""
+        batches = [b for b in self.batches_of_runs(run_ids) if b.ref]
+        ref: dict[uuid.UUID, str] = {b.id: b.ref for b in batches if b.ref}
+        pairs = {
+            (ref[b], str(e))
+            for b, e in self._audit.records_changed(list(ref))
+            if b in ref
+        }
+        return {r for r, _ in pairs}, pairs
+
     def changes_of_runs(
         self, run_ids: list[str], per_run: int = 5
     ) -> dict[str, dict[str, Any]]:

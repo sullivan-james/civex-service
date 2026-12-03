@@ -1002,6 +1002,8 @@ export interface RunRecords {
   rows: RunRecordRow[]
   total: number
   statuses: Record<string, number>
+  /** Records the run changed or that failed, the whole run. */
+  changed: number
   offset: number
   limit: number
 }
@@ -1136,7 +1138,13 @@ export const runsApi = {
   /** A run's records, a page at a time. */
   records: (
     id: string,
-    q: { offset?: number; limit?: number; status?: string; sort?: string } = {},
+    q: {
+      offset?: number
+      limit?: number
+      status?: string
+      sort?: string
+      changed?: boolean
+    } = {},
   ) => {
     const p = new URLSearchParams()
     for (const [k, v] of Object.entries(q))
