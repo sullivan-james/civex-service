@@ -1,7 +1,7 @@
 import { Link } from 'react-router'
-import type { RunChainLink, RunRow } from '../../api/workflows'
+import type { RunChainLink } from '../../api/workflows'
 import { ListButton, Spinner } from '../ui'
-import { AlertTriangle, ArrowRight, Check, House, Minus, X } from '../ui/icons'
+import { AlertTriangle, Check, House, Minus, X } from '../ui/icons'
 import { formatElapsed } from '../../pages/hostedRuns'
 import type { RowState, RunPageRow } from '../../pages/runRows'
 
@@ -72,7 +72,84 @@ export function rowTime(row: RunPageRow, now: number): string {
 }
 
 /** The run's rows, one picked; the one in progress stands out. */
+const LINK_STATE: Record<string, RowState> = {
+  completed: 'done',
+  failed: 'failed',
+  running: 'running',
+  cancelled: 'skipped',
+  rejected: 'skipped',
+  expired: 'skipped',
+  review: 'warning',
+}
+
+/** The workflow before or after this one: a link to its run (or, for one that
+ * will start when this ends, plain text), in the rail with the steps. */
+function ChainRow({ link, label }: { link: RunChainLink; label: string }) {
+  const state = LINK_STATE[link.status] ?? 'waiting'
+  const body = (
+    <>
+      <StateIcon state={state} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-xs text-fg-muted">{label}</span>
+        <span className="truncate">{link.workflow}</span>
+      </span>
+    </>
+  )
+  return link.run_id ? (
+    <Link
+      to={`/runs/${encodeURIComponent(link.run_id)}`}
+      className="flex items-center gap-2.5 border-l-2 border-transparent px-3 py-1.5 text-sm hover:bg-canvas-subtle"
+    >
+      {body}
+    </Link>
+  ) : (
+    <div className="flex items-center gap-2.5 border-l-2 border-transparent px-3 py-1.5 text-sm text-fg-muted">
+      {body}
+    </div>
+  )
+}
+
+/** The steps of a run, with the run that started it above and those it
+ * starts below. */
 export function RowList({
+  rows,
+  picked,
+  now,
+  onPick,
+  before,
+  after = [],
+}: {
+  rows: RunPageRow[]
+  picked: string
+  now: number
+  onPick: (id: string) => void
+  before?: RunChainLink | null
+  after?: RunChainLink[]
+}) {
+  return (
+    <>
+      {before && (
+        <div className="border-b border-border-muted py-1">
+          <ChainRow link={before} label="Started by" />
+        </div>
+      )}
+      <StepRows rows={rows} picked={picked} now={now} onPick={onPick} />
+      {after.length > 0 && (
+        <div className="border-t border-border-muted py-1">
+          {after.map((l, i) => (
+            <ChainRow
+              key={`${l.workflow}-${l.run_id ?? i}`}
+              link={l}
+              label={l.run_id ? 'Then' : 'Then, when this ends'}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+function StepRows({
   rows,
   picked,
   now,
@@ -134,65 +211,5 @@ export function RowList({
         )
       })}
     </ol>
-  )
-}
-
-const CHIP: Record<string, string> = {
-  completed: 'border-success-muted bg-success-subtle text-success',
-  failed: 'border-danger-subtle-border bg-danger-subtle text-danger',
-  running: 'border-attention-muted bg-attention-subtle text-attention',
-  review: 'border-attention-muted bg-attention-subtle text-attention',
-}
-const chip = (status: string) =>
-  `inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-    CHIP[status] ?? 'border-border bg-canvas-subtle text-fg-muted'
-  }`
-
-function ChainChip({ link, prefix }: { link: RunChainLink; prefix?: string }) {
-  const body = (
-    <>
-      {prefix && <span className="font-normal opacity-80">{prefix}</span>}
-      {link.status === 'running' && <Spinner size={11} />}
-      {link.workflow}
-    </>
-  )
-  return link.run_id ? (
-    <Link
-      to={`/runs/${link.run_id}`}
-      className={`${chip(link.status)} hover:underline`}
-    >
-      {body}
-    </Link>
-  ) : (
-    <span className={chip(link.status)}>{body}</span>
-  )
-}
-
-/** The run between the one whose end started it and those its end starts. */
-export function ChainStrip({ run }: { run: RunRow }) {
-  const then = run.then ?? []
-  if (!run.after && then.length === 0) return null
-  const arrow = (
-    <ArrowRight size={14} className="shrink-0 text-fg-subtle" aria-hidden />
-  )
-  return (
-    <div
-      aria-label="Chain"
-      className="flex flex-wrap items-center gap-2 text-sm"
-    >
-      {run.after && (
-        <>
-          <ChainChip link={run.after} prefix="Started after" />
-          {arrow}
-        </>
-      )}
-      <span className={`${chip(run.status)} ring-1 ring-accent`}>
-        {run.workflow}
-      </span>
-      {then.length > 0 && arrow}
-      {then.map((l, i) => (
-        <ChainChip key={`${l.workflow}-${l.run_id ?? i}`} link={l} />
-      ))}
-    </div>
   )
 }

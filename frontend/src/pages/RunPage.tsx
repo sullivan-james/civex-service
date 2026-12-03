@@ -13,12 +13,7 @@ import {
 import { ErrorState, LoadingState } from '../components/ui/States'
 import RunSteps, { SetupDetail } from '../components/jobs/RunSteps'
 import LiveLog from '../components/jobs/LiveLog'
-import {
-  RowList,
-  StateIcon,
-  ChainStrip,
-  rowTime,
-} from '../components/jobs/RunRows'
+import { RowList, StateIcon, rowTime } from '../components/jobs/RunRows'
 import { SavePane } from '../components/jobs/RunSavePane'
 import RunRecords from '../components/jobs/RunRecords'
 import RunImpact, { Undo } from '../components/jobs/RunImpact'
@@ -325,7 +320,6 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
           </section>
         )}
       </section>
-      <ChainStrip run={run} />
       <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-fg-muted">
         {run.rerun_of && (
           <div>
@@ -603,6 +597,8 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
             picked={row.id}
             now={now}
             onPick={(rid) => setChosen(rid)}
+            before={run.after}
+            after={run.then}
           />
         </nav>
         <section
