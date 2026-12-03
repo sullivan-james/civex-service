@@ -21,6 +21,7 @@ import CodeMirror, {
 import { yaml } from '@codemirror/lang-yaml'
 import {
   useSaveWorkflow,
+  useSetWorkflowEnabled,
   useWorkflow,
   useWorkflows,
 } from '../hooks/useWorkflows'
@@ -30,6 +31,7 @@ import { useCollections } from '../hooks/useCollections'
 import { useCloseOrBack } from '../hooks/useCloseOrBack'
 import {
   Button,
+  CheckRow,
   Input,
   Page,
   SegmentedControl,
@@ -52,6 +54,11 @@ import {
   runKey,
 } from '../components/workflows/Sample'
 import { TestPane } from '../components/workflows/builder/TestPane'
+import {
+  WithProblems,
+  WorkflowSettings,
+  settingsProblemCount,
+} from '../components/workflows/builder/WorkflowSettings'
 import { displayLabel } from '../utils/naming'
 import { saveScripts, runsOn, defaultToServer } from '../utils/stepScripts'
 import { useFeatures } from '../hooks/useFeatures'
@@ -269,12 +276,15 @@ function YamlEditor({
 export interface WorkflowShell {
   /** Facts under the title (stopped, how it stands with the library). */
   meta?: ReactNode
-  /** The on/off switch, beside Save. */
-  toggle?: ReactNode
+  /** What the host adds beside Save. */
+  actions?: ReactNode
+  /** How the saved workflow stands, for the on/off switch while the text on
+   * screen can't be read as steps. */
+  saved?: { enabled: boolean; starts: boolean; title?: string }
   secondary: PageMenuAction[]
   runs: ReactNode
-  /** Nothing: no Settings tab. */
-  settings?: ReactNode
+  /** What the page adds to the Settings pages (sharing, who may run it). */
+  settings?: { general?: ReactNode; access?: ReactNode }
   /** Its versions, on a host. Nothing: no History tab. */
   history?: ReactNode
 }
@@ -343,6 +353,7 @@ export default function WorkflowEditorPage({
   const { data: existing = [] } = useWorkflows()
   const { data: detail, isLoading } = useWorkflow(isNew ? '' : initialStem)
   const save = useSaveWorkflow()
+  const setEnabled = useSetWorkflowEnabled()
   const inLibrary = workflowsInLibrary(useFeatures())
   const [scripts, setScripts] = useState<Record<string, string>>({})
 
@@ -350,7 +361,11 @@ export default function WorkflowEditorPage({
     (t) => t.id === params.get('template'),
   )
   // What is saved, to tell whether anything has changed since.
-  const [savedKey, setSavedKey] = useState<string | null>(null)
+  const [saved, setSaved] = useState<{
+    content: string
+    scripts: Record<string, string>
+  } | null>(null)
+  const savedKey = saved ? runKey(saved.content, saved.scripts) : null
   // Leaving asks first while something is unsaved (a made-up record is not).
   const leaveQuestion = useLeaveGuard(
     content !== null && runKey(content, scripts) !== savedKey,
@@ -358,7 +373,7 @@ export default function WorkflowEditorPage({
   )
   if (!isNew && detail && content === null) {
     setContent(detail.content)
-    setSavedKey(runKey(detail.content, {}))
+    setSaved({ content: detail.content, scripts: {} })
   }
   if (isNew && template && content === null) {
     setContent(template.build(params.get('schema') ?? ''))
@@ -440,7 +455,7 @@ export default function WorkflowEditorPage({
         navigate(`/workflows/${encodeURIComponent(saved.stem)}`, {
           replace: true,
         })
-      else setSavedKey(runKey(content, scripts))
+      else setSaved({ content, scripts })
     } catch (err) {
       // Contract violations (CIVEX-109) arrive as structured per-step
       // issues; anything else (bad stem, unparseable YAML) is a plain
@@ -530,9 +545,77 @@ export default function WorkflowEditorPage({
     setShowMissing(false)
     setScripts({})
     setContent(detail?.content ?? null)
-    setSavedKey(runKey(detail?.content ?? '', {}))
+    setSaved({ content: detail?.content ?? '', scripts: {} })
   }
-  const onSteps = !shell || tab === 'steps' || !pipeline
+  // On or off: whether it starts by itself. The server's switch rewrites
+  // only the saved file's `enabled:` line, so it is used at once, even with
+  // changes open (turning a workflow off must never wait on finishing an
+  // edit); the same answer is carried into the text on screen, so the next
+  // Save keeps it instead of putting the old one back.
+  const starts = draft
+    ? draft.onCreated || draft.onUpdated || !!draft.schedule || !!draft.after
+    : (shell?.saved?.starts ?? false)
+  const on = draft ? draft.enabled : (shell?.saved?.enabled ?? true)
+  // Unreadable text can't carry the answer: it waits for Save or Discard.
+  const switchBlocked = dirty && !draft && !isNew
+  function turn(next: boolean) {
+    if (isNew || !shell) {
+      if (draft) setDraft({ ...draft, enabled: next })
+      return
+    }
+    const before = saved?.content ?? null
+    setEnabled.mutate(
+      { stem: initialStem, enabled: next },
+      {
+        onSuccess: (fresh) => {
+          setContent((prev) => {
+            if (prev === null || prev === before) return fresh.content
+            const r = readDraft(prev)
+            return r.ok ? writeDraft(prev, { ...r.draft, enabled: next }) : prev
+          })
+          setSaved((prev) => ({
+            content: fresh.content,
+            scripts: prev?.scripts ?? {},
+          }))
+        },
+      },
+    )
+  }
+  const switchTitle = switchBlocked
+    ? 'Save or discard your changes first'
+    : shell?.saved?.title
+  const onOffButton = starts && !isNew && shell && (
+    <Button
+      aria-pressed={on}
+      title={switchTitle}
+      disabled={setEnabled.isPending || switchBlocked}
+      onClick={() => turn(!on)}
+    >
+      {on ? 'On · Turn off' : 'Off · Turn on'}
+    </Button>
+  )
+  const onOffRow = starts ? (
+    <CheckRow
+      checked={on}
+      disabled={setEnabled.isPending || switchBlocked}
+      onChange={turn}
+      title="Starts by itself"
+      description={
+        switchBlocked
+          ? switchTitle
+          : on
+            ? undefined
+            : 'Off: it runs only when started by hand.'
+      }
+    />
+  ) : (
+    <p className="text-sm text-fg-muted">
+      It starts only when you start it. Choose what else starts it under Steps.
+    </p>
+  )
+  const settingsProblems = draft ? settingsProblemCount(problems) : 0
+  const hasSettings = !!draft || !!shell?.settings || starts
+  const onSteps = tab === 'steps' || !pipeline
   const secondary: PageMenuAction[] = [
     ...(shell && draft
       ? [
@@ -584,13 +667,25 @@ export default function WorkflowEditorPage({
           meta={shell?.meta}
           secondaryActions={secondary}
           tabs={
-            shell && pipeline ? (
+            pipeline && (shell || hasSettings) ? (
               <TabNav
                 label="Workflow"
                 tabs={TABS.filter(
                   (t) =>
-                    (t.id !== 'settings' || shell.settings) &&
-                    (t.id !== 'history' || shell.history),
+                    (t.id !== 'runs' || shell) &&
+                    (t.id !== 'settings' || hasSettings) &&
+                    (t.id !== 'history' || shell?.history),
+                ).map((t) =>
+                  t.id === 'settings' && settingsProblems > 0
+                    ? {
+                        ...t,
+                        label: (
+                          <WithProblems count={settingsProblems}>
+                            {t.label}
+                          </WithProblems>
+                        ),
+                      }
+                    : t,
                 )}
                 value={tab}
                 onChange={setTab}
@@ -605,7 +700,8 @@ export default function WorkflowEditorPage({
                   {toFinish} thing{toFinish === 1 ? '' : 's'} to choose
                 </span>
               )}
-              {!dirty && pipeline && shell?.toggle}
+              {pipeline && shell?.actions}
+              {pipeline && onOffButton}
               {dirty && (
                 <>
                   <Button onClick={discard}>
@@ -624,7 +720,17 @@ export default function WorkflowEditorPage({
           }
         >
           {shell && pipeline && tab === 'runs' && shell.runs}
-          {shell && pipeline && tab === 'settings' && shell.settings}
+          {pipeline && tab === 'settings' && hasSettings && (
+            <WorkflowSettings
+              draft={draft}
+              onChange={setDraft}
+              schemas={schemas}
+              collections={collections}
+              problems={problems}
+              onOff={onOffRow}
+              extras={shell?.settings}
+            />
+          )}
           {shell && pipeline && tab === 'history' && shell.history}
           {shell && detail && (
             <NewerVersion

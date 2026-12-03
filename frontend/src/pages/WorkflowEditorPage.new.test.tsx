@@ -91,4 +91,18 @@ describe('a new workflow stays in the builder', () => {
       screen.getByRole('button', { name: /^Add a step/ }),
     ).toBeInTheDocument()
   })
+
+  it('is named on its Settings tab, which counts a missing name', async () => {
+    const user = await pick('Start from nothing')
+    expect(screen.queryByRole('tab', { name: 'Runs' })).toBeNull()
+    await user.click(screen.getByRole('tab', { name: 'Settings' }))
+    const name = screen.getByRole('textbox', { name: /Name/ })
+    expect(name).toHaveValue('New workflow')
+    await user.clear(name)
+    expect(
+      screen.getByRole('tab', { name: 'Settings: 1 to fix' }),
+    ).toBeInTheDocument()
+    await user.type(name, 'Tidy')
+    expect(screen.getByRole('tab', { name: 'Settings' })).toBeInTheDocument()
+  })
 })

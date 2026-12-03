@@ -38,7 +38,9 @@ const FIELD_OPS: ChangeOp[] = ['update', 'add_files', 'remove_files']
 const h = 'text-xs font-semibold uppercase text-fg-subtle'
 
 /** Permissions: what its runs may change (Data), whether changes wait to be
- * approved, the internet, secrets and, on computers, what it can reach. */
+ * approved, the internet, secrets and, on computers, what it can reach. The
+ * workflow's Settings show each part on a page of its own; this keeps them
+ * together where one page holds the whole workflow. */
 export function PermissionsSection({
   permissions,
   schemas,
@@ -63,118 +65,46 @@ export function PermissionsSection({
   onChange: (next: Partial<DraftPermissions>) => void
   readOnly?: boolean
 }) {
-  const rules = permissions.data
-  const set = (i: number, rule: DataRule) =>
-    onChange({ data: rules.map((r, j) => (j === i ? rule : r)) })
-  const firstKind = schemas[0]?.name
   return (
     <Card title="Permissions">
       <div className="flex flex-col gap-4">
         <section aria-label="Data" className="flex flex-col gap-2">
           <h3 className={h}>Data</h3>
-          {rules.length === 0 && (
-            <p className="text-sm text-fg-muted">
-              {builtinsOnly
-                ? 'Changes what its steps say'
-                : 'Can’t change data'}
-            </p>
-          )}
-          {rules.map((rule, i) => (
-            <RuleRow
-              key={i}
-              index={i}
-              rule={rule}
-              schemas={schemas}
-              collections={collections}
-              readOnly={readOnly}
-              onChange={(r) => set(i, r)}
-              onRemove={() =>
-                onChange({ data: rules.filter((_, j) => j !== i) })
-              }
-            />
-          ))}
-          {gaps.map((g, i) => (
-            <p
-              key={i}
-              className="flex flex-wrap items-center gap-x-2 text-sm [overflow-wrap:anywhere]"
-            >
-              <span>
-                {g.step ? stepName(g.step) : 'It'} changes{' '}
-                {g.fields.length > 0
-                  ? `${g.fields.length} field${g.fields.length === 1 ? '' : 's'}`
-                  : `${g.kind ?? g.collection} records`}{' '}
-                this workflow can’t change
-              </span>
-              {!readOnly && onAllow && (
-                <Button size="sm" variant="link" onClick={() => onAllow(g)}>
-                  Allow
-                </Button>
-              )}
-            </p>
-          ))}
-          {!readOnly && (
-            <div>
-              <Button
-                size="sm"
-                variant="default"
-                onClick={() =>
-                  onChange({
-                    data: [
-                      ...rules,
-                      firstKind
-                        ? { kind: firstKind, can: ['update'] }
-                        : { collection: collections[0]?.name, can: ['update'] },
-                    ],
-                  })
-                }
-              >
-                <Plus size={14} /> Add
-              </Button>
-            </div>
-          )}
-          <CheckRow
-            compact
-            checked={permissions.review}
-            disabled={readOnly}
-            onChange={(on) => onChange({ review: on })}
-            title="Ask before saving"
+          <DataAccess
+            permissions={permissions}
+            schemas={schemas}
+            collections={collections}
+            builtinsOnly={builtinsOnly}
+            gaps={gaps}
+            onAllow={onAllow}
+            onChange={onChange}
+            readOnly={readOnly}
           />
         </section>
         <section aria-label="Internet" className="flex flex-col gap-2">
           <h3 className={h}>Internet</h3>
-          <SegmentedControl<Network>
-            size="sm"
-            label="Internet"
-            value={permissions.network}
-            options={[
-              { value: 'none', label: 'None' },
-              { value: 'setup', label: 'Installing only' },
-              { value: 'full', label: 'Full' },
-            ]}
-            onChange={(network) => !readOnly && onChange({ network })}
+          <InternetChoice
+            permissions={permissions}
+            onChange={onChange}
+            readOnly={readOnly}
           />
         </section>
-        <Secrets
-          names={permissions.secrets}
-          readOnly={readOnly}
-          onChange={(secrets) => onChange({ secrets })}
-        />
+        <section aria-label="Secrets" className="flex flex-col gap-2">
+          <h3 className={h}>Secrets</h3>
+          <Secrets
+            names={permissions.secrets}
+            readOnly={readOnly}
+            onChange={(secrets) => onChange({ secrets })}
+          />
+        </section>
         {onComputers && (
           <section aria-label="This computer" className="flex flex-col gap-2">
             <h3 className={h}>This computer</h3>
-            <SegmentedControl<ComputerAccess>
-              size="sm"
-              label="This computer"
-              value={permissions.computer}
-              options={[
-                { value: 'own_folder', label: 'Only its own folder' },
-                { value: 'everything', label: 'Everything' },
-              ]}
-              onChange={(computer) => !readOnly && onChange({ computer })}
+            <ComputerChoice
+              permissions={permissions}
+              onChange={onChange}
+              readOnly={readOnly}
             />
-            <p className="text-xs text-fg-muted">
-              On Windows: always Everything
-            </p>
           </section>
         )}
       </div>
@@ -182,8 +112,154 @@ export function PermissionsSection({
   )
 }
 
+/** What its runs may change, record by record, and whether a change waits
+ * for someone to approve it. */
+export function DataAccess({
+  permissions,
+  schemas,
+  collections,
+  builtinsOnly,
+  gaps = [],
+  onAllow,
+  onChange,
+  readOnly = false,
+}: {
+  permissions: DraftPermissions
+  schemas: Schema[]
+  collections: Collection[]
+  builtinsOnly: boolean
+  gaps?: PermissionGap[]
+  onAllow?: (gap: PermissionGap) => void
+  onChange: (next: Partial<DraftPermissions>) => void
+  readOnly?: boolean
+}) {
+  const rules = permissions.data
+  const set = (i: number, rule: DataRule) =>
+    onChange({ data: rules.map((r, j) => (j === i ? rule : r)) })
+  const firstKind = schemas[0]?.name
+  return (
+    <div className="flex flex-col gap-2">
+      {rules.length === 0 && (
+        <p className="text-sm text-fg-muted">
+          {builtinsOnly ? 'Changes what its steps say' : 'Can’t change data'}
+        </p>
+      )}
+      {rules.map((rule, i) => (
+        <RuleRow
+          key={i}
+          index={i}
+          rule={rule}
+          schemas={schemas}
+          collections={collections}
+          readOnly={readOnly}
+          onChange={(r) => set(i, r)}
+          onRemove={() => onChange({ data: rules.filter((_, j) => j !== i) })}
+        />
+      ))}
+      {gaps.map((g, i) => (
+        <p
+          key={i}
+          className="flex flex-wrap items-center gap-x-2 text-sm [overflow-wrap:anywhere]"
+        >
+          <span>
+            {g.step ? stepName(g.step) : 'It'} changes{' '}
+            {g.fields.length > 0
+              ? `${g.fields.length} field${g.fields.length === 1 ? '' : 's'}`
+              : `${g.kind ?? g.collection} records`}{' '}
+            this workflow can’t change
+          </span>
+          {!readOnly && onAllow && (
+            <Button size="sm" variant="link" onClick={() => onAllow(g)}>
+              Allow
+            </Button>
+          )}
+        </p>
+      ))}
+      {!readOnly && (
+        <div>
+          <Button
+            size="sm"
+            variant="default"
+            onClick={() =>
+              onChange({
+                data: [
+                  ...rules,
+                  firstKind
+                    ? { kind: firstKind, can: ['update'] }
+                    : { collection: collections[0]?.name, can: ['update'] },
+                ],
+              })
+            }
+          >
+            <Plus size={14} /> Add
+          </Button>
+        </div>
+      )}
+      <CheckRow
+        compact
+        checked={permissions.review}
+        disabled={readOnly}
+        onChange={(on) => onChange({ review: on })}
+        title="Ask before saving"
+      />
+    </div>
+  )
+}
+
+/** How much of the internet its steps reach. */
+export function InternetChoice({
+  permissions,
+  onChange,
+  readOnly = false,
+}: {
+  permissions: DraftPermissions
+  onChange: (next: Partial<DraftPermissions>) => void
+  readOnly?: boolean
+}) {
+  return (
+    <SegmentedControl<Network>
+      size="sm"
+      label="Internet"
+      value={permissions.network}
+      options={[
+        { value: 'none', label: 'None' },
+        { value: 'setup', label: 'Installing only' },
+        { value: 'full', label: 'Full' },
+      ]}
+      onChange={(network) => !readOnly && onChange({ network })}
+    />
+  )
+}
+
+/** On a computer: what of it the steps reach. */
+export function ComputerChoice({
+  permissions,
+  onChange,
+  readOnly = false,
+}: {
+  permissions: DraftPermissions
+  onChange: (next: Partial<DraftPermissions>) => void
+  readOnly?: boolean
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <SegmentedControl<ComputerAccess>
+        size="sm"
+        label="This computer"
+        value={permissions.computer}
+        options={[
+          { value: 'own_folder', label: 'Only its own folder' },
+          { value: 'everything', label: 'Everything' },
+        ]}
+        onChange={(computer) => !readOnly && onChange({ computer })}
+      />
+      <p className="text-xs text-fg-muted">On Windows: always Everything</p>
+    </div>
+  )
+}
+
 /** The secrets its steps get, by name. */
-function Secrets({
+export function Secrets({
   names,
   readOnly,
   onChange,
@@ -202,8 +278,7 @@ function Secrets({
     setTyped('')
   }
   return (
-    <section aria-label="Secrets" className="flex flex-col gap-2">
-      <h3 className={h}>Secrets</h3>
+    <div className="flex flex-col gap-2">
       {names.length === 0 && readOnly && (
         <p className="text-sm text-fg-muted">None</p>
       )}
@@ -248,7 +323,7 @@ function Secrets({
           </Button>
         </form>
       )}
-    </section>
+    </div>
   )
 }
 

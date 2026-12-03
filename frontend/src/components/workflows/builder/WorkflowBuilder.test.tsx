@@ -397,15 +397,16 @@ describe('the editor: Starts when, Runs for, steps', () => {
     expect(latest.steps[0].id).toBe('run')
   })
 
-  it('shows Triggers, Environment and Permissions on the start page', () => {
+  it('shows Triggers and Environment on the start page; the rest is in Settings', () => {
     renderIt(
       { ...emptyDraft(), name: 'Stats', schema: 'recording' },
       undefined,
       { view: 'start' },
     )
-    for (const t of ['Triggers', 'Environment', 'Permissions'])
+    for (const t of ['Triggers', 'Environment'])
       expect(screen.getByText(t)).toBeInTheDocument()
-    expect(screen.getByText('Changes what its steps say')).toBeInTheDocument()
+    for (const t of ['About', 'Permissions'])
+      expect(screen.queryByText(t)).toBeNull()
   })
 
   it('turns on a schedule, which needs a host, and says so beside the field', async () => {

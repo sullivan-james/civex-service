@@ -1,11 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { useLibrary, useLibraryItem, useRemoteStatus } from '../hooks/useRemote'
-import {
-  useDeleteWorkflow,
-  useSetWorkflowEnabled,
-  useWorkflows,
-} from '../hooks/useWorkflows'
+import { useDeleteWorkflow, useWorkflows } from '../hooks/useWorkflows'
 import { errorMessage } from '../lib/errors'
 import {
   sharingLabel,
@@ -51,7 +47,6 @@ export default function WorkflowPage() {
   const { data: library = [] } = useLibrary()
   const { data: schemas = [] } = useSchemas()
   const deleteWf = useDeleteWorkflow()
-  const setEnabled = useSetWorkflowEnabled()
   const rules = useWorkflowRules(stem)
   const [installing, setInstalling] = useState(false)
   const [publishing, setPublishing] = useState(false)
@@ -85,8 +80,6 @@ export default function WorkflowPage() {
   const state = sharingState(row)
   const badge = sharingLabel(row)
   const secondary: PageMenuAction[] = []
-  const off = !!row.local && !row.local.enabled && row.triggers.length > 0
-  const toggle = (enabled: boolean) => setEnabled.mutate({ stem, enabled })
   if (row.local) {
     if (sharing && (state === 'not-shared' || state === 'changed')) {
       secondary.push({
@@ -178,21 +171,12 @@ export default function WorkflowPage() {
               {sharing && <Badge variant={badge.variant}>{badge.label}</Badge>}
             </span>
           ),
-          toggle: (
-            <>
-              <Slot name="workflow.actions" props={{ workflow: stem }} />
-              {starts && (
-                <Button
-                  aria-pressed={!off}
-                  title={startsText(row.triggers, schemas).join(' · ')}
-                  disabled={setEnabled.isPending}
-                  onClick={() => toggle(off)}
-                >
-                  {off ? 'Off · Turn on' : 'On · Turn off'}
-                </Button>
-              )}
-            </>
-          ),
+          actions: <Slot name="workflow.actions" props={{ workflow: stem }} />,
+          saved: {
+            enabled: row.local.enabled,
+            starts,
+            title: startsText(row.triggers, schemas).join(' · '),
+          },
           secondary,
           runs: (
             <div className="flex max-w-3xl flex-col gap-6">
@@ -201,18 +185,12 @@ export default function WorkflowPage() {
             </div>
           ),
           history: inLibrary && <WorkflowHistory stem={stem} />,
-          settings: (!starts || !inLibrary || rules) && (
-            <div className="flex max-w-xl flex-col gap-6">
-              {rules && <WorkflowRules stem={stem} rules={rules} />}
-              {!starts && (
-                <p className="text-sm text-fg-muted">
-                  It starts only when you start it. Choose what else starts it
-                  under Steps.
-                </p>
-              )}
-              {!inLibrary && <WorkflowSharing row={row} sharing={sharing} />}
-            </div>
-          ),
+          settings: {
+            general: !inLibrary && (
+              <WorkflowSharing row={row} sharing={sharing} />
+            ),
+            access: rules && <WorkflowRules stem={stem} rules={rules} />,
+          },
         }}
       />
       {dialogs}

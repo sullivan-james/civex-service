@@ -197,16 +197,17 @@ function CommandRows({
 }
 
 /** Resources, as one line; Change opens the four numbers. */
-function ResourcesRow({
+/** What each step may use on the hub: CPU, memory, scratch space, time.
+ * Empty is the default, shown greyed. */
+export function ResourcesFields({
   resources,
-  readOnly,
+  readOnly = false,
   onChange,
 }: {
   resources: DraftResources
-  readOnly: boolean
+  readOnly?: boolean
   onChange: (r: DraftResources) => void
 }) {
-  const [open, setOpen] = useState(false)
   const set = (patch: Partial<DraftResources>) => {
     const next = { ...resources, ...patch }
     for (const k of Object.keys(next) as (keyof DraftResources)[])
@@ -215,81 +216,70 @@ function ResourcesRow({
   }
   const num = (v: string) => (v.trim() === '' ? undefined : Number(v))
   return (
-    <div className="space-y-2">
-      <p className="flex flex-wrap items-center gap-x-2 text-sm">
-        <span>{resourcesLine(resources)}</span>
-        {!readOnly && (
-          <Button size="sm" variant="link" onClick={() => setOpen((o) => !o)}>
-            {open ? 'Done' : 'Change'}
-          </Button>
-        )}
-      </p>
-      {open && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Field label="CPU cores">
-            <Input
-              size="sm"
-              type="number"
-              min={0.25}
-              step={0.25}
-              placeholder={String(RESOURCE_DEFAULTS.cpu)}
-              value={resources.cpu ?? ''}
-              onChange={(e) => set({ cpu: num(e.target.value) })}
-            />
-          </Field>
-          <Field label="Memory (MB)">
-            <Input
-              size="sm"
-              type="number"
-              min={1}
-              placeholder={String(megabytes(RESOURCE_DEFAULTS.memory))}
-              value={resources.memory ? megabytes(resources.memory) : ''}
-              onChange={(e) =>
-                set({
-                  memory: e.target.value ? `${e.target.value}m` : undefined,
-                })
-              }
-            />
-          </Field>
-          <Field label="Scratch (MB)">
-            <Input
-              size="sm"
-              type="number"
-              min={1}
-              placeholder={String(megabytes(RESOURCE_DEFAULTS.scratch))}
-              value={resources.scratch ? megabytes(resources.scratch) : ''}
-              onChange={(e) =>
-                set({
-                  scratch: e.target.value ? `${e.target.value}m` : undefined,
-                })
-              }
-            />
-          </Field>
-          <Field label="Minutes">
-            <Input
-              size="sm"
-              type="number"
-              min={1}
-              placeholder={String(RESOURCE_DEFAULTS.timeout / 60)}
-              value={resources.timeout ? resources.timeout / 60 : ''}
-              onChange={(e) => {
-                const m = num(e.target.value)
-                set({ timeout: m ? Math.round(m * 60) : undefined })
-              }}
-            />
-          </Field>
-        </div>
-      )}
-    </div>
+    <fieldset
+      disabled={readOnly}
+      className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+    >
+      <Field label="CPU cores">
+        <Input
+          size="sm"
+          type="number"
+          min={0.25}
+          step={0.25}
+          placeholder={String(RESOURCE_DEFAULTS.cpu)}
+          value={resources.cpu ?? ''}
+          onChange={(e) => set({ cpu: num(e.target.value) })}
+        />
+      </Field>
+      <Field label="Memory (MB)">
+        <Input
+          size="sm"
+          type="number"
+          min={1}
+          placeholder={String(megabytes(RESOURCE_DEFAULTS.memory))}
+          value={resources.memory ? megabytes(resources.memory) : ''}
+          onChange={(e) =>
+            set({
+              memory: e.target.value ? `${e.target.value}m` : undefined,
+            })
+          }
+        />
+      </Field>
+      <Field label="Scratch (MB)">
+        <Input
+          size="sm"
+          type="number"
+          min={1}
+          placeholder={String(megabytes(RESOURCE_DEFAULTS.scratch))}
+          value={resources.scratch ? megabytes(resources.scratch) : ''}
+          onChange={(e) =>
+            set({
+              scratch: e.target.value ? `${e.target.value}m` : undefined,
+            })
+          }
+        />
+      </Field>
+      <Field label="Minutes">
+        <Input
+          size="sm"
+          type="number"
+          min={1}
+          placeholder={String(RESOURCE_DEFAULTS.timeout / 60)}
+          value={resources.timeout ? resources.timeout / 60 : ''}
+          onChange={(e) => {
+            const m = num(e.target.value)
+            set({ timeout: m ? Math.round(m * 60) : undefined })
+          }}
+        />
+      </Field>
+    </fieldset>
   )
 }
 
-/** Environment: what is set up before the steps run, per place, and what
- * each step may use. */
+/** Environment: what is set up before the steps run, per place. */
 export function EnvironmentSection({
   stem,
   setup,
-  resources,
   problems = {},
   hasCommands,
   setUp,
@@ -300,14 +290,13 @@ export function EnvironmentSection({
   /** The saved workflow's name, for what its last run set up. */
   stem: string | null
   setup: DraftSetup
-  resources: DraftResources
   problems?: Record<string, string>
   /** Whether a step runs a command (else there is nothing to set up). */
   hasCommands: boolean
   /** What "Set up now" is doing or printed; null before it ran. */
   setUp?: { running: boolean; output: string | null; ok: boolean | null }
   onSetUp?: () => void
-  onChange: (next: { setup?: DraftSetup; resources?: DraftResources }) => void
+  onChange: (next: { setup?: DraftSetup }) => void
   readOnly?: boolean
 }) {
   const built = useLastBuilt(stem)
@@ -354,11 +343,6 @@ export function EnvironmentSection({
                   )}
                 </div>
               )}
-              <ResourcesRow
-                resources={resources}
-                readOnly={readOnly}
-                onChange={(r) => onChange({ resources: r })}
-              />
             </>
           ) : (
             <p className="flex flex-wrap items-center gap-2 text-sm">

@@ -39,7 +39,8 @@ import { LiveLog, TestOutcome, TestPane } from './TestPane'
 import { useNavigate } from 'react-router'
 import { StartCard } from './StartCard'
 import { PermissionsSection } from './PermissionsSection'
-import { EnvironmentSection } from './EnvironmentSection'
+import { EnvironmentSection, ResourcesFields } from './EnvironmentSection'
+import { SETTINGS_PAGE_PARAM } from './WorkflowSettings'
 import { permissionGaps } from '../../../utils/permissionGaps'
 import { flowOf } from '../../../utils/workflowFlow'
 import type { FlowFocus } from './StepFlow'
@@ -445,7 +446,6 @@ export function WorkflowBuilder({
     <EnvironmentSection
       stem={stem ?? null}
       setup={draft.setup}
-      resources={draft.resources}
       problems={{ image: need('image') ?? '' }}
       hasCommands={hasCommands}
       setUp={setUp}
@@ -455,7 +455,8 @@ export function WorkflowBuilder({
     />
   )
   const gaps = permissionGaps(sample.last?.result)
-  /** Every gap the last test found, allowed at once; then Permissions. */
+  /** Every gap the last test found, allowed at once; then the Access
+   * settings, where they now show. */
   function allowAll() {
     let next = draft
     for (const g of gaps)
@@ -466,7 +467,7 @@ export function WorkflowBuilder({
         g.ops,
       )
     onChange(next)
-    if (base) navigate(`${base}/start`)
+    if (base) navigate(`${base}?tab=settings&${SETTINGS_PAGE_PARAM}=access`)
   }
   const permissions = (
     <PermissionsSection
@@ -536,10 +537,8 @@ export function WorkflowBuilder({
   const open =
     view === 'start' ? (
       <>
-        {about}
         {startCard}
         {environment}
-        {permissions}
       </>
     ) : openStep && at !== null ? (
       <>
@@ -652,6 +651,10 @@ export function WorkflowBuilder({
           {addAt(draft.steps.length)}
         </section>
         {environment}
+        <ResourcesFields
+          resources={draft.resources}
+          onChange={(resources) => set({ resources })}
+        />
         {permissions}
         {generalErrors}
       </div>
