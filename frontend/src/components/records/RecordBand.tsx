@@ -54,19 +54,10 @@ export function RecordBand({
   return (
     <section
       aria-label="Fields"
-      className="flex flex-col gap-3 border-b border-border pb-4"
+      className="overflow-hidden rounded-lg border border-border bg-canvas"
     >
-      <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
-        <div className="grid min-w-0 flex-[7_1_28rem] grid-cols-2 gap-x-6 gap-y-3 md:grid-cols-4">
-          {key.map(cell)}
-        </div>
-        {files.length > 0 && (
-          <div className="flex min-w-0 flex-[3_1_16rem] flex-col gap-3">
-            {files.map(cell)}
-          </div>
-        )}
-      </div>
-      <div>
+      <header className="flex items-center border-b border-border px-4 py-2.5">
+        <h2 className="flex-1 text-sm font-semibold text-fg">Fields</h2>
         <Button
           size="sm"
           variant="link"
@@ -75,6 +66,16 @@ export function RecordBand({
         >
           {open ? 'Hide all fields' : `All ${fields.length} fields`}
         </Button>
+      </header>
+      <div className="flex flex-wrap items-start gap-x-8 gap-y-4 p-4">
+        <div className="grid min-w-0 flex-[7_1_28rem] grid-cols-2 gap-x-6 gap-y-3 md:grid-cols-4">
+          {key.map(cell)}
+        </div>
+        {files.length > 0 && (
+          <div className="flex min-w-0 flex-[3_1_16rem] flex-col gap-3 border-l border-border pl-8 max-md:border-l-0 max-md:pl-0">
+            {files.map(cell)}
+          </div>
+        )}
       </div>
     </section>
   )

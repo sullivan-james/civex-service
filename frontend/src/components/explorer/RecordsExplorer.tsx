@@ -131,6 +131,9 @@ export interface RecordsExplorerProps extends ExplorerScope {
   /** Where the charts go, when the page around draws them as a panel of its own
    * (a record page); the list then has the whole width. */
   chartsHost?: HTMLElement | null
+  /** Draw the controls as the header and toolbar of the panel this sits in
+   * (a record page): one title row, one row of filters, then the records. */
+  panel?: boolean
   /** Where the search, saved filters and filter conditions go, above the
    * charts they also decide (a record page draws both in one place). */
   filterHost?: HTMLElement | null
@@ -163,6 +166,7 @@ export function RecordsExplorer({
   onPick,
   runsBarOutside = false,
   chartsHost = null,
+  panel = false,
   filterHost = null,
   pickLabel = 'Choose',
   ...scope
@@ -761,6 +765,7 @@ export function RecordsExplorer({
     )
   }
 
+  const panelMode = panel && inside && !!listed && !aside
   const searchBox = (
     <div className="w-full sm:w-auto sm:min-w-[14rem] sm:max-w-xl sm:flex-1">
       <Field label="Search records" hideLabel>
@@ -890,7 +895,7 @@ export function RecordsExplorer({
         )}
         {/* Runs you started, under the heading and above the list. */}
         {!onPick && !runsBarOutside && <RunsBar />}
-        {inside && kindsInside.length > 1 && (
+        {inside && kindsInside.length > 1 && !panelMode && (
           // What it contains, a kind at a time.
           <div
             className="flex flex-wrap items-center gap-2"
@@ -911,75 +916,131 @@ export function RecordsExplorer({
           </div>
         )}
 
-        {/* On a phone the search has its own row, the buttons wrap below
-            it, and every control is at least 40px tall. */}
-        <div
-          className={`flex flex-wrap items-center gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10`}
-        >
-          {inside && kindsInside.length === 1 && (
-            <Subheading as="h2" className="mr-1">
-              {displayLabel(
-                kindsInside[0].schema.name,
-                kindsInside[0].schema.label,
-              )}{' '}
-              <span className="font-normal text-fg-muted">
-                {(kindsInside[0].count ?? 0).toLocaleString()}
-              </span>
-            </Subheading>
-          )}
-          {!filterHost && searchBox}
-          {inside && listed && !aside && (
-            <>
-              {columnsButton}
-              {!chartsHost && (
-                <Button
-                  size="sm"
-                  aria-pressed={!chartsHidden}
-                  onClick={() => setLayout(chartsHidden ? 'both' : 'records')}
-                >
-                  <BarChart3 size={14} /> Charts
-                </Button>
+        {panelMode && (
+          <>
+            <div className="-mx-4 -mt-4 flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
+              {kindsInside.length > 1 &&
+                kindsInside.map((l) => (
+                  <Chip
+                    key={l.schema.id}
+                    selected={l.schema.id === listed?.id}
+                    onClick={() => pickLevel(l.schema.name)}
+                  >
+                    {displayLabel(l.schema.name, l.schema.label)}
+                    <span className="text-xs font-normal opacity-70">
+                      {(l.count ?? 0).toLocaleString()}
+                    </span>
+                  </Chip>
+                ))}
+              {kindsInside.length === 1 && (
+                <Subheading as="h2" className="mr-1">
+                  {displayLabel(
+                    kindsInside[0].schema.name,
+                    kindsInside[0].schema.label,
+                  )}{' '}
+                  <span className="font-normal text-fg-muted">
+                    {(kindsInside[0].count ?? 0).toLocaleString()}
+                  </span>
+                </Subheading>
               )}
-              {!onPick && exportActions}
-            </>
-          )}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            {toolbarActions}
-            {/* The record's own page has its star. */}
-            {pinTarget && !inside && !onPick && (
-              <PinButton
-                target={pinTarget}
-                noun={
-                  pinTarget.saved
-                    ? SAVED_KINDS[pinTarget.saved].word.toLowerCase()
-                    : 'place'
-                }
-                size="md"
-              />
-            )}
-            {newMenu}
-          </div>
-        </div>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {columnsButton}
+                {!chartsHost && (
+                  <Button
+                    size="sm"
+                    aria-pressed={!chartsHidden}
+                    onClick={() => setLayout(chartsHidden ? 'both' : 'records')}
+                  >
+                    <BarChart3 size={14} /> Charts
+                  </Button>
+                )}
+                {!onPick && exportActions}
+                {toolbarActions}
+                {newMenu}
+              </div>
+            </div>
+            <div className="-mx-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-canvas-subtle px-4 py-2">
+              {searchBox}
+              {viewsBar}
+              {filterControls}
+            </div>
+          </>
+        )}
+        {!panelMode && (
+          <>
+            {/* On a phone the search has its own row, the buttons wrap below
+            it, and every control is at least 40px tall. */}
+            <div
+              className={`flex flex-wrap items-center gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10`}
+            >
+              {inside && kindsInside.length === 1 && (
+                <Subheading as="h2" className="mr-1">
+                  {displayLabel(
+                    kindsInside[0].schema.name,
+                    kindsInside[0].schema.label,
+                  )}{' '}
+                  <span className="font-normal text-fg-muted">
+                    {(kindsInside[0].count ?? 0).toLocaleString()}
+                  </span>
+                </Subheading>
+              )}
+              {!filterHost && searchBox}
+              {inside && listed && !aside && (
+                <>
+                  {columnsButton}
+                  {!chartsHost && (
+                    <Button
+                      size="sm"
+                      aria-pressed={!chartsHidden}
+                      onClick={() =>
+                        setLayout(chartsHidden ? 'both' : 'records')
+                      }
+                    >
+                      <BarChart3 size={14} /> Charts
+                    </Button>
+                  )}
+                  {!onPick && exportActions}
+                </>
+              )}
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {toolbarActions}
+                {/* The record's own page has its star. */}
+                {pinTarget && !inside && !onPick && (
+                  <PinButton
+                    target={pinTarget}
+                    noun={
+                      pinTarget.saved
+                        ? SAVED_KINDS[pinTarget.saved].word.toLowerCase()
+                        : 'place'
+                    }
+                    size="md"
+                  />
+                )}
+                {newMenu}
+              </div>
+            </div>
 
-        {/* The view's own controls: which rows (saved filters and the conditions
+            {/* The view's own controls: which rows (saved filters and the conditions
             below), which columns, and Export of what that leaves. */}
-        {!filterHost && (
-          <div className="flex flex-wrap items-start gap-2">
-            <div className="min-w-0 flex-1">{viewsBar}</div>
-            {!(inside && listed && !aside) && (
+            {!filterHost && (
+              <div className="flex flex-wrap items-start gap-2">
+                <div className="min-w-0 flex-1">{viewsBar}</div>
+                {!(inside && listed && !aside) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!onPick && exportActions}
+                  </div>
+                )}
+              </div>
+            )}
+            {filterHost && !(inside && listed && !aside) && (
               <div className="flex flex-wrap items-center gap-2">
                 {!onPick && exportActions}
               </div>
             )}
-          </div>
-        )}
-        {filterHost && !(inside && listed && !aside) && (
-          <div className="flex flex-wrap items-center gap-2">
-            {!onPick && exportActions}
-          </div>
-        )}
 
-        {!filterHost && filterControls}
+            {!filterHost && filterControls}
+          </>
+        )}
 
         {(charts.building || charts.editing) && listed && !aside && (
           <NewChart

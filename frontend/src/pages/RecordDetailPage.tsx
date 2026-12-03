@@ -466,7 +466,7 @@ export default function RecordDetailPage() {
                 onToggle={() => setBandOpen((o) => !o)}
               />
               {bandOpen && (
-                <div className="min-w-0">
+                <div className="min-w-0 rounded-lg border border-border bg-canvas p-4">
                   <UploadCollectionContext.Provider value={record.dataset_id}>
                     <div className="mb-3">
                       <RecordStorageSummary
@@ -505,8 +505,12 @@ export default function RecordDetailPage() {
                   </UploadCollectionContext.Provider>
                 </div>
               )}
-              <section aria-label="Contains" className="min-w-0">
+              <section
+                aria-label="Contains"
+                className="min-w-0 rounded-lg border border-border bg-canvas p-4"
+              >
                 <RecordsExplorer
+                  panel
                   dataset={collection.name}
                   root={{ id: record.id }}
                   pollMs={hasActiveJobs ? 2000 : 5000}
