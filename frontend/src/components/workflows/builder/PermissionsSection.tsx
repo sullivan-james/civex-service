@@ -124,11 +124,14 @@ export function DataAccess({
   onAllow,
   onChange,
   readOnly = false,
+  scheduled = false,
 }: {
   permissions: DraftPermissions
   schemas: Schema[]
   collections: Collection[]
   builtinsOnly: boolean
+  /** It also starts on a schedule. */
+  scheduled?: boolean
   gaps?: PermissionGap[]
   onAllow?: (gap: PermissionGap) => void
   onChange: (next: Partial<DraftPermissions>) => void
@@ -214,6 +217,9 @@ export function DataAccess({
           {permissions.review
             ? 'Its changes are held until someone looks them over and approves them.'
             : 'Its changes are saved as soon as a run makes them.'}
+          {permissions.review &&
+            scheduled &&
+            ' Runs on its schedule save straight away: nobody is there to approve them.'}
         </p>
       </div>
     </div>

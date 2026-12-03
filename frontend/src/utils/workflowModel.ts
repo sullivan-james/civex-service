@@ -531,6 +531,7 @@ function writeSetup(doc: Doc, root: YAMLMap, setup: DraftSetup) {
   const hub = setup.hub
   if (!hub) return void root.delete('setup')
   const map = mapAt(doc, root, 'setup')
+  map.delete('computer') // the old per-computer list is gone
   if (hub) {
     const h = mapAt(doc, map, 'hub')
     put(doc, h, 'image', hub.image || undefined)

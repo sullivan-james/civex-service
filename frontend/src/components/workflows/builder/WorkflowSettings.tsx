@@ -188,6 +188,7 @@ export function WorkflowSettings({
                 schemas={schemas}
                 collections={collections}
                 builtinsOnly={!draft.steps.some(isCode)}
+                scheduled={draft.schedule !== null}
                 gaps={gaps}
                 onAllow={(g) =>
                   onChange(

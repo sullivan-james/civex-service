@@ -161,3 +161,19 @@ def test_a_dumped_workflow_validates_again() -> None:
         "  - id: b\n    run: python x.py\n    files: [f]\n"
     )
     assert type(wf).model_validate(wf.model_dump(by_alias=True)) == wf
+
+
+def test_a_file_with_the_old_computer_setup_still_reads() -> None:
+    wf = _wf(f"""
+name: fit
+setup:
+  hub:
+    image: {PINNED}
+    commands: [pip install pandas]
+  computer:
+    commands: [pip install pandas]
+steps:
+  - id: fit
+    run: python fit.py
+""")
+    assert wf.hub_setup is not None and wf.hub_setup.commands == ["pip install pandas"]

@@ -511,6 +511,15 @@ class Setup(BaseModel):
 
     hub: HubSetup | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _no_computer_list(cls, v: Any) -> Any:
+        """A file saved when a computer had a list of its own still reads: the list
+        is dropped (a computer uses its own tools) and goes at the next save."""
+        if isinstance(v, dict) and "computer" in v:
+            v = {k: x for k, x in v.items() if k != "computer"}
+        return v
+
 
 class WorkflowDef(BaseModel):
     name: str
