@@ -107,6 +107,9 @@ describe('the words for a run', () => {
     expect(
       runStateText(run({ status: 'pending', stage: 'waiting_for_runner' })),
     ).toBe('Waiting for a runner')
+    expect(runStateText(run({ stage: 'no_runner' }))).toBe(
+      'No runner is online',
+    )
     expect(runStateText(run({ stage: 'preparing' }))).toBe('Setting up')
     expect(runStateText(run({}))).toBe('Running')
     expect(runStateText(run({ status: 'cancelled' }))).toBe('Stopped')
