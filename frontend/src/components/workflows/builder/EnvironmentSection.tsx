@@ -178,83 +178,55 @@ export function EnvironmentSection({
   onChange: (next: { setup?: DraftSetup }) => void
   readOnly?: boolean
 }) {
-  const hub = setup.hub
+  // One setup for every place: the environment its commands start from and the
+  // commands. A computer adapts it when the workflow is installed there.
+  const hub = setup.hub ?? { image: DEFAULT_ENVIRONMENT, commands: [] }
+  const write = (next: typeof hub) =>
+    !readOnly && onChange({ setup: { ...setup, hub: next } })
   return (
     <Card title="Environment">
-      <div className="flex flex-col gap-4">
-        <section aria-label="On the hub" className="flex flex-col gap-2">
-          <h3 className={h}>On the hub</h3>
-          {hub ? (
-            <>
-              <EnvironmentSelect
-                label="Starts from"
-                value={hub.image}
-                none="Choose…"
-                error={problems.image}
-                onChange={(image) =>
-                  !readOnly &&
-                  onChange({ setup: { ...setup, hub: { ...hub, image } } })
-                }
-              />
+      <div className="flex flex-col gap-3">
+        {!setup.hub && !hasCommands ? (
+          <p className="text-sm text-fg-muted">Nothing to set up</p>
+        ) : (
+          <>
+            <EnvironmentSelect
+              label="Starts from"
+              value={hub.image}
+              none="Choose…"
+              error={problems.image}
+              onChange={(image) => write({ ...hub, image })}
+            />
+            <div className="flex flex-col gap-1">
+              <h3 className={h}>Setup commands</h3>
+              <p className="text-xs text-fg-muted">
+                One command per line, run in order before the steps. For
+                example: pip install pandas
+              </p>
               <CommandRows
-                label="Commands on the hub"
+                label="Setup commands"
                 commands={hub.commands}
                 readOnly={readOnly}
-                onChange={(commands) =>
-                  onChange({ setup: { ...setup, hub: { ...hub, commands } } })
-                }
+                onChange={(commands) => write({ ...hub, commands })}
               />
-              {!readOnly && onSetUp && hasCommands && (
-                <div className="space-y-1">
-                  <Button size="sm" disabled={setUp?.running} onClick={onSetUp}>
-                    {setUp?.running ? 'Setting up…' : 'Set up now'}
-                  </Button>
-                  {setUp?.output && (
-                    <pre
-                      aria-label="Setup"
-                      className={`max-h-48 overflow-auto whitespace-pre-wrap rounded border bg-canvas-subtle p-2 text-xs ${setUp.ok === false ? 'border-danger' : 'border-border'}`}
-                    >
-                      {setUp.output}
-                    </pre>
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
-            <p className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-fg-muted">
-                {hasCommands ? 'Runs on computers only' : 'Nothing to set up'}
-              </span>
-              {!readOnly && hasCommands && (
-                <Button
-                  size="sm"
-                  variant="default"
-                  onClick={() =>
-                    onChange({
-                      setup: {
-                        ...setup,
-                        hub: { image: DEFAULT_ENVIRONMENT, commands: [] },
-                      },
-                    })
-                  }
-                >
-                  Run on the hub too
+            </div>
+            {!readOnly && onSetUp && hasCommands && (
+              <div className="space-y-1">
+                <Button size="sm" disabled={setUp?.running} onClick={onSetUp}>
+                  {setUp?.running ? 'Setting up…' : 'Set up now'}
                 </Button>
-              )}
-            </p>
-          )}
-        </section>
-        <section aria-label="On computers" className="flex flex-col gap-2">
-          <h3 className={h}>On computers</h3>
-          <CommandRows
-            label="Commands on computers"
-            commands={setup.computer.commands}
-            readOnly={readOnly}
-            onChange={(commands) =>
-              onChange({ setup: { ...setup, computer: { commands } } })
-            }
-          />
-        </section>
+                {setUp?.output && (
+                  <pre
+                    aria-label="Setup"
+                    className={`max-h-48 overflow-auto whitespace-pre-wrap rounded border bg-canvas-subtle p-2 text-xs ${setUp.ok === false ? 'border-danger' : 'border-border'}`}
+                  >
+                    {setUp.output}
+                  </pre>
+                )}
+              </div>
+            )}
+          </>
+        )}
       </div>
     </Card>
   )
