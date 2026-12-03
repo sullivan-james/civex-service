@@ -595,7 +595,7 @@ export interface HostedTrial {
 }
 
 export type TrialStage =
-  'queued' | 'waiting_for_runner' | 'preparing' | 'running'
+  'queued' | 'gathering' | 'waiting_for_runner' | 'preparing' | 'running'
 
 /** Where a step of a test is: not started, handed to a runner that hasn't
  * taken it, getting ready, running, or over. */

@@ -124,7 +124,11 @@ function StageBadge({ run, now }: { run: RunRow; now: number }) {
   const since = run.stage_since ?? run.created_at
   return (
     <Badge>
-      {run.stage === 'waiting_for_runner' ? 'Waiting for a runner' : 'Queued'}
+      {run.stage === 'waiting_for_runner'
+        ? 'Waiting for a runner'
+        : run.stage === 'gathering'
+          ? 'Preparing'
+          : 'Queued'}
       {' · '}
       {formatElapsed(now - new Date(since).getTime())}
     </Badge>
