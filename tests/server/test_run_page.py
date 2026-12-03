@@ -360,7 +360,14 @@ class KeepingHost(JobsHost):
             image="python:3.12",
             digest="sha256:abc",
             image_pulled=False,
-            setup=[HostSetupCommand("pip install x", 4.0, 0)],
+            setup=[
+                HostSetupCommand(
+                    "apt-get update",
+                    reused=True,
+                    built_at=datetime(2026, 12, 1, 10, tzinfo=UTC),
+                ),
+                HostSetupCommand("pip install x", 4.0, 0),
+            ],
             packages=[f"p{i}==1" for i in range(300)],
         )
         return dataclasses.replace(
@@ -396,7 +403,11 @@ def test_a_hosts_kept_flow_answers_the_step_route_and_says_when_it_is_gone(
     run = c.get("/api/runs/r1").json()
     assert run["flow_hours"] == 6 and run["flow_kept"] is True
     built = run["steps"][0]["built"]
-    assert built["image"] == "python:3.12" and built["setup"][0]["seconds"] == 4.0
+    reused, ran = built["setup"]
+    assert reused["reused"] and reused["seconds"] is None
+    assert reused["built_at"].startswith("2026-12-01T10:00:00")
+    assert built["image"] == "python:3.12" and ran["seconds"] == 4.0
+    assert ran["built_at"] is None
     assert len(built["packages"]) == 200 and built["packages_more"] == 100
     one = c.get("/api/runs/r1/steps/s", params={"record": ids[0]}).json()
     assert one["inputs"] == {"a": "1"} and one["names_only"] is True

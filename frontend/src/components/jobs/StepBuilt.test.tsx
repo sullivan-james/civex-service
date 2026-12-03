@@ -102,9 +102,7 @@ describe('StepBuilt', () => {
         onSetupLog={() => {}}
       />,
     )
-    expect(
-      screen.getByText('Reused from an earlier set up (built 2 h ago)'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('reused · built 2 h ago')).toBeInTheDocument()
     expect(screen.queryByText(/exit 0/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Log' })).toBeNull()
   })

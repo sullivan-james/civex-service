@@ -318,6 +318,40 @@ describe('RunPage', () => {
     expect(await screen.findByLabelText('What changed')).toBeInTheDocument()
   })
 
+  it('offers to set up again when the run stopped in its setup', async () => {
+    page(
+      answer({
+        status: 'failed',
+        error: 'setup failed',
+        can_rerun: true,
+        rerun_options: ['only_failed', 'fresh'],
+        steps: [
+          {
+            step_id: 'fit',
+            status: 'failed',
+            duration_seconds: 0,
+            built: {
+              setup: [
+                { command: 'apt-get update', reused: true },
+                { command: 'pip install nope', seconds: 3, exit_code: 1 },
+              ],
+              packages: [],
+              packages_more: 0,
+            },
+          },
+        ],
+      }),
+      true,
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Set up again' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Run again on failed' }),
+    ).toBeNull()
+  })
+
   describe('steps', () => {
     const ocean = {
       workflow: 'match',
