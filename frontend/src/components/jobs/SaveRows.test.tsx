@@ -42,6 +42,34 @@ describe('the save stage', () => {
     expect(screen.getByText("(Selection: can't edit)")).toBeInTheDocument()
   })
 
+  it('lists only the fields that would change', () => {
+    const row = (field: string, saved: number, unchanged: number) => ({
+      kind: 'Selection',
+      collection: 'calls',
+      op: 'update',
+      field,
+      saved,
+      not_allowed: 0,
+      unchanged,
+      reason: null,
+    })
+    render(
+      <SaveRows
+        stage={{
+          rows: [row('freq_endup', 1, 0), row('freq_max', 0, 1)],
+          more_rows: 0,
+          saved: 1,
+          not_allowed: 0,
+          unchanged: 1,
+        }}
+        trial
+      />,
+    )
+    expect(screen.getByText('Selection · freq_endup')).toBeInTheDocument()
+    expect(screen.queryByText('Selection · freq_max')).toBeNull()
+    expect(screen.queryByText('Unchanged')).toBeNull()
+  })
+
   it('a run says Saved', () => {
     expect(saveLine({ ...stage, saved: 3, not_allowed: 0, unchanged: 2 })).toBe(
       'Saved 3 changes · 2 unchanged',

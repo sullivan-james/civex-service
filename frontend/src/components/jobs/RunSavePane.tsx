@@ -90,7 +90,8 @@ export function SavePane({
   const saved = changes
     ? changes.kinds.reduce((a, k) => a + k.added + k.changed + k.deleted, 0)
     : (run.counts?.changed ?? null)
-  const lines = savedByField(changes, stage)
+  // Unchanged fields are counted in the line above, not listed.
+  const lines = savedByField(changes, stage).filter((l) => l.saved || l.refused)
   const listed = stage ? 0 : (changes?.not_allowed ?? []).length
   if (run.status === 'review') return <ReviewBar run={run} />
   if (active)
@@ -153,8 +154,7 @@ export function SavePane({
               <th className="py-1 pr-3 font-medium">Kind</th>
               <th className="py-1 pr-3 font-medium">Field</th>
               <th className="py-1 pr-3 text-right font-medium">Saved</th>
-              <th className="py-1 pr-3 text-right font-medium">Not allowed</th>
-              <th className="py-1 text-right font-medium">Unchanged</th>
+              <th className="py-1 text-right font-medium">Not allowed</th>
             </tr>
           </thead>
           <tbody>
@@ -176,12 +176,9 @@ export function SavePane({
                   {l.saved ? l.saved.toLocaleString() : '—'}
                 </td>
                 <td
-                  className={`py-1.5 pr-3 text-right tabular-nums ${l.refused ? 'font-medium text-attention' : ''}`}
+                  className={`py-1.5 text-right tabular-nums ${l.refused ? 'font-medium text-attention' : ''}`}
                 >
                   {l.refused ? l.refused.toLocaleString() : '—'}
-                </td>
-                <td className="py-1.5 text-right tabular-nums">
-                  {l.unchanged ? l.unchanged.toLocaleString() : '—'}
                 </td>
               </tr>
             ))}
