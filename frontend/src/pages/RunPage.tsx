@@ -270,7 +270,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
   const refused = run.not_allowed_count ?? 0
   const allowAt =
     wf && workflowsOpen
-      ? `/workflows/${encodeURIComponent(wf.stem)}/start`
+      ? `/workflows/${encodeURIComponent(wf.stem)}?tab=settings&page=access`
       : undefined
   const time = rowTime(row, now)
 

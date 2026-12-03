@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { ToastProvider } from '../components/ui'
+import { ThemeProvider } from '../hooks/useTheme'
 import { fakeServer } from '../components/files/testSupport'
 import {
   emptyDraft,
@@ -14,6 +15,14 @@ import {
 import WorkflowPage from './WorkflowPage'
 
 afterEach(() => vi.unstubAllGlobals())
+beforeAll(() => {
+  window.matchMedia ??= ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof window.matchMedia
+})
 
 const nightly = (over: Partial<WorkflowDraft> = {}) =>
   writeDraft('', {
@@ -29,11 +38,13 @@ const nightly = (over: Partial<WorkflowDraft> = {}) =>
  * rewrites `enabled` on PATCH as civex does. */
 function open(content: string, url = '/workflows/tidy') {
   let saved = content
+  // Every write is a new library version; a save from an older one is a 409.
+  let version = 1
   const detail = () => ({
     stem: 'tidy',
     name: 'Tidy',
     content: saved,
-    version: 1,
+    version,
     enabled: readDraft(saved).ok,
   })
   const calls = fakeServer({
@@ -51,6 +62,12 @@ function open(content: string, url = '/workflows/tidy') {
       },
     ],
     '/api/workflows/tidy': (body: Record<string, unknown>, method: string) => {
+      if (method === 'PUT' && body.base_version !== version)
+        return new Response(JSON.stringify({ detail: 'Changed meanwhile.' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      if (method === 'PATCH' || method === 'PUT') version += 1
       if (method === 'PATCH') {
         const r = readDraft(saved)
         if (r.ok)
@@ -72,13 +89,15 @@ function open(content: string, url = '/workflows/tidy') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[url]}>
-          <Routes>
-            <Route path="/workflows/:stem/*" element={<WorkflowPage />} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
+      <ThemeProvider>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[url]}>
+            <Routes>
+              <Route path="/workflows/:stem/*" element={<WorkflowPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </ThemeProvider>
     </QueryClientProvider>,
   )
   return {
@@ -206,5 +225,17 @@ describe('the on/off switch', () => {
     )
     const r = server.saved()
     expect(r.ok && r.draft.enabled).toBe(false)
+  })
+
+  it('stays in the text view too', async () => {
+    const user = userEvent.setup()
+    open(nightly())
+    await user.click(
+      await screen.findByRole('button', { name: 'More actions' }),
+    )
+    await user.click(screen.getByRole('menuitem', { name: 'See as text' }))
+    expect(
+      screen.getByRole('button', { name: 'On · Turn off' }),
+    ).toBeInTheDocument()
   })
 })

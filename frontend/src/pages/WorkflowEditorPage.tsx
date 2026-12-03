@@ -356,6 +356,9 @@ export default function WorkflowEditorPage({
   const { data: detail, isLoading } = useWorkflow(isNew ? '' : initialStem)
   const save = useSaveWorkflow()
   const setEnabled = useSetWorkflowEnabled()
+  // The version the switch's own save made: Save builds on it, even before
+  // the workflow is asked for again.
+  const [switchedVersion, setSwitchedVersion] = useState<number | null>(null)
   const inLibrary = workflowsInLibrary(useFeatures())
   const [scripts, setScripts] = useState<Record<string, string>>({})
 
@@ -451,7 +454,10 @@ export default function WorkflowEditorPage({
       const saved = await save.mutateAsync({
         stem: stem.trim(),
         content: toSave,
-        baseVersion: isNew ? undefined : detail?.version,
+        baseVersion: isNew
+          ? undefined
+          : Math.max(detail?.version ?? 0, switchedVersion ?? 0) ||
+            detail?.version,
       })
       if (isNew)
         navigate(`/workflows/${encodeURIComponent(saved.stem)}`, {
@@ -570,6 +576,7 @@ export default function WorkflowEditorPage({
       { stem: initialStem, enabled: next },
       {
         onSuccess: (fresh) => {
+          if (fresh.version != null) setSwitchedVersion(fresh.version)
           setContent((prev) => {
             if (prev === null || prev === before) return fresh.content
             const r = readDraft(prev)
@@ -703,7 +710,7 @@ export default function WorkflowEditorPage({
                 </span>
               )}
               {pipeline && shell?.actions}
-              {pipeline && onOffButton}
+              {onOffButton}
               {dirty && (
                 <>
                   <Button onClick={discard}>
