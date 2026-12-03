@@ -6,6 +6,12 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+### Fixed
+
+- Publishing a workflow no longer takes Python's bytecode caches (`__pycache__`, `.pyc`) from its folder: a host answered "Request validation failed" to the publish and the workflow was not shared.
+
 ## v2.5.0 — a workflow builder, runs that say where they are, a clearer record page (2026-12-03)
 
 ### Upgrading

@@ -234,3 +234,16 @@ def test_a_150_mb_upload_streams_in_bounded_memory(project_dir: Path) -> None:
     assert (
         int(facts["grew_kb"]) < 60 * 1024
     )  # peak growth under 60 MB for 150 MB streamed
+
+
+def test_python_bytecode_caches_are_not_part_of_a_workflows_files(
+    project_dir: Path,
+) -> None:
+    folder = project_dir / "_civex" / "steps" / "clean"
+    (folder / "__pycache__").mkdir(parents=True)
+    (folder / "__pycache__" / "run.cpython-312.pyc").write_bytes(b"\x00\x01\x02")
+    (folder / "run.pyc").write_bytes(b"\x00\x01")
+    (folder / "run.py").write_text("print('hi')\n")
+    civex_dir = project_dir / "_civex"
+    assert list(workspace.read_folder(civex_dir, "clean")) == ["steps/clean/run.py"]
+    assert workspace.read_folder_binaries(civex_dir, "clean") == {}
