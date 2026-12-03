@@ -57,13 +57,32 @@ beforeEach(() => {
   cancel.mockReset()
 })
 
+describe('a run that ended before the page opened', () => {
+  it('still shows one of yours that just finished, for a while', async () => {
+    const now = new Date().toISOString()
+    list.mockResolvedValue([
+      run({ status: 'completed', mine: true, finished_at: now }),
+      run({ id: 'r2', status: 'completed', mine: false, finished_at: now }),
+      run({
+        id: 'r3',
+        status: 'completed',
+        mine: true,
+        finished_at: '2026-12-01T10:00:00Z',
+      }),
+    ])
+    show()
+    expect(await screen.findByText('Classify whistles')).toBeInTheDocument()
+    expect(screen.getAllByText('Classify whistles')).toHaveLength(1)
+  })
+})
+
 describe('the words for a run', () => {
   it('names each state and the progress', () => {
     expect(runStateText(run({ status: 'pending' }))).toBe('Queued')
     expect(
       runStateText(run({ status: 'pending', stage: 'waiting_for_runner' })),
     ).toBe('Waiting for a runner')
-    expect(runStateText(run({ stage: 'preparing' }))).toBe('Setting up')
+    expect(runStateText(run({ stage: 'preparing' }))).toBe('Preparing')
     expect(runStateText(run({}))).toBe('Running')
     expect(runStateText(run({ status: 'cancelled' }))).toBe('Stopped')
     expect(runProgressText(run({ done: 37, total: 120, failed: 2 }))).toBe(
@@ -94,7 +113,7 @@ describe('the runs bar', () => {
     show()
     const bar = await screen.findByRole('status', { name: 'Runs' })
     expect(bar).toHaveTextContent(
-      'Classify whistles · Setting up · 0 of 120 records',
+      'Classify whistles · Preparing · 0 of 120 records',
     )
     expect(bar).toHaveClass('bg-accent-subtle')
     expect(

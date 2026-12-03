@@ -60,9 +60,7 @@ import {
   settingsProblemCount,
 } from '../components/workflows/builder/WorkflowSettings'
 import { displayLabel } from '../utils/naming'
-import { saveScripts, runsOn, defaultToServer } from '../utils/stepScripts'
-import { useFeatures } from '../hooks/useFeatures'
-import { workflowsInLibrary } from '../utils/features'
+import { saveScripts } from '../utils/stepScripts'
 import {
   getAutocompleteContext,
   getSuggestions,
@@ -359,7 +357,6 @@ export default function WorkflowEditorPage({
   // The version the switch's own save made: Save builds on it, even before
   // the workflow is asked for again.
   const [switchedVersion, setSwitchedVersion] = useState<number | null>(null)
-  const inLibrary = workflowsInLibrary(useFeatures())
   const [scripts, setScripts] = useState<Record<string, string>>({})
 
   const template = WORKFLOW_TEMPLATES.find(
@@ -449,11 +446,9 @@ export default function WorkflowEditorPage({
     setIssues(null)
     try {
       await saveScripts(scripts)
-      // A workflow made on a host runs there, unless it says otherwise.
-      const toSave = isNew && inLibrary ? defaultToServer(content) : content
       const saved = await save.mutateAsync({
         stem: stem.trim(),
-        content: toSave,
+        content,
         baseVersion: isNew
           ? undefined
           : Math.max(detail?.version ?? 0, switchedVersion ?? 0) ||
@@ -855,14 +850,6 @@ export default function WorkflowEditorPage({
                       names={names}
                       viewRef={viewRef}
                     />
-                    {inLibrary &&
-                      runsOn(content ?? '') === 'device' &&
-                      !isNew && (
-                        <p className="text-sm text-attention">
-                          This workflow runs on a device, so it won’t run here.
-                          Add runs_on: server to the YAML.
-                        </p>
-                      )}
                     <StepScripts
                       content={content ?? ''}
                       scripts={scripts}

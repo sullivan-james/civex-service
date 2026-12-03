@@ -11,7 +11,7 @@ const LIVE = ['pending', 'running']
 const isLive = (r: RunRow) => LIVE.includes(r.status)
 /** How long a run stays on the bar after it ends: one that worked briefly,
  * one that failed or was stopped long enough to be noticed. Its page keeps it. */
-const DONE_SHOWN_MS = 6000
+const DONE_SHOWN_MS = 12000
 const ENDED_SHOWN_MS = 60000
 const shownFor = (r: RunRow) =>
   r.status === 'completed' ? DONE_SHOWN_MS : ENDED_SHOWN_MS
@@ -65,7 +65,7 @@ export function runStateText(r: RunRow): string {
     case 'waiting_for_runner':
       return 'Waiting for a runner'
     case 'preparing':
-      return 'Setting up'
+      return 'Preparing'
     case 'running':
       return 'Running'
     default:
@@ -94,7 +94,7 @@ export function runProgressText(r: RunRow): string {
 function summary(runs: RunRow[]): string {
   const n = (f: (r: RunRow) => boolean) => runs.filter(f).length
   const running = n(
-    (r) => isLive(r) && ['Running', 'Setting up'].includes(runStateText(r)),
+    (r) => isLive(r) && ['Running', 'Preparing'].includes(runStateText(r)),
   )
   const waiting = n((r) => isLive(r)) - running
   const failed = n((r) => r.status === 'failed')
@@ -153,9 +153,17 @@ export function RunsBar() {
       }
       wasLive = liveIds
       const seen = kept().seen
-      for (const r of runs)
-        if (!isLive(r) && seen.includes(r.id) && !endedAt.has(r.id))
-          endedAt.set(r.id, now)
+      for (const r of runs) {
+        if (isLive(r) || endedAt.has(r.id)) continue
+        if (seen.includes(r.id)) endedAt.set(r.id, now)
+        // One of yours that ended just before this page opened (it was
+        // started somewhere else and was quick) is shown for what is left
+        // of its time.
+        else if (r.mine === true && r.finished_at) {
+          const at = Date.parse(r.finished_at)
+          if (now - at < shownFor(r)) endedAt.set(r.id, at)
+        }
+      }
       return { runs, now, ended: Object.fromEntries(endedAt) }
     },
     refetchInterval: (q) => {
