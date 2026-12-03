@@ -43,7 +43,7 @@ function notify() {
   window.dispatchEvent(new Event(CHANGE_EVENT))
 }
 
-/** Records that `target` was just opened, for "pick up where you left off". */
+/** Records that `target` was just opened, for the command palette's recent list. */
 export function recordRecent(target: NavTarget) {
   try {
     pushRecent(localStorage, target)

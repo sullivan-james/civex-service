@@ -1,23 +1,12 @@
 name: check-loan
 description: Flag a loan that is overdue, or returned with no due date.
+setup:
+  hub: {image: python:3.12-slim}
 triggers:
   record_updated:
     schema: loan
     fields: [due, returned]
 steps:
   - id: check
-    image: python:3.12-slim
-    shell: python
-    run: |
-      import datetime, json, os, subprocess
-      today = datetime.date.today().isoformat()
-      for line in open(os.environ["CIVEX_RECORDS"]):
-          loan = json.loads(line)
-          f = loan["fields"]
-          if f.get("returned") and not f.get("due"):
-              note = "Returned, but it has no due date"
-          elif f.get("due") and not f.get("returned") and f["due"] < today:
-              note = f"Overdue since {f['due']}"
-          else:
-              continue
-          subprocess.run(["civex", "warn", note, "--record", loan["id"]], check=True)
+    name: Check the loan
+    run: python3 check_loan.py

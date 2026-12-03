@@ -25,7 +25,9 @@ export function bulkRunnable(
 ): Workflow[] {
   return (workflows ?? []).filter(
     (wf) =>
-      (!wf.record_schema || wf.record_schema === schemaName) && !needsFiles(wf),
+      !wf.cant_read &&
+      (!wf.record_schema || wf.record_schema === schemaName) &&
+      !needsFiles(wf),
   )
 }
 

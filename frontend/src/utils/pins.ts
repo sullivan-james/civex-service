@@ -3,8 +3,8 @@ import { savedKind, type SavedKind } from './savedKinds'
  * Pins and recents, kept in this browser (civex has no user accounts to
  * attach them to). A pin is a shortcut to something the researcher keeps
  * coming back to -- a saved filter, a collection, a record, or a drilled-down
- * place in the explorer. Recents are the last few things opened, so "pick up
- * where you left off" needs no bookkeeping from the user.
+ * place in the explorer. Recents are the last few things opened, offered by
+ * the command palette.
  */
 
 import { projectKey } from './host'

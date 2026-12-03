@@ -1,6 +1,6 @@
 import type { StepInfo } from '../api/steps'
 import type { DraftStep, WorkflowDraft } from './workflowModel'
-import { INPUT_SOURCE, RECORD_SOURCE } from './workflowModel'
+import { INPUT_SOURCE, RECORD_SOURCE, placesOf } from './workflowModel'
 
 /** What one step takes and gives, as the pipeline draws it. */
 export interface StepFlow {
@@ -17,9 +17,6 @@ export function flowOf(
   draft: WorkflowDraft,
   plugins: StepInfo[],
   fileFields: string[],
-  /** What the steps are given of the records under each record
-   * (`children:`), as "Selections of this Recording". */
-  childGets: string[] = [],
 ): StepFlow[] {
   const flows: StepFlow[] = []
   draft.steps.forEach((step, i) => {
@@ -29,9 +26,6 @@ export function flowOf(
       // (what it uses is in `inputs:`; here only files it is told to stage)
       for (const f of step.run.files)
         gets.push({ name: f, from: null, output: null })
-      for (const c of childGets)
-        gets.push({ name: c, from: null, output: null })
-      gives.push(...step.run.outputs)
     } else {
       const plugin = plugins.find((p) => p.id === step.plugin)
       for (const o of plugin?.outputs ?? []) if (!o.detail) gives.push(o.name)
@@ -45,11 +39,6 @@ export function flowOf(
           ? { name, from: null, output: output ?? null }
           : { name, from, output: output ?? null },
       )
-    }
-    // The item a looping step runs for.
-    if (step.forEach) {
-      const [from, output] = step.forEach.split('.')
-      gets.push({ name: 'item', from, output: output ?? null })
     }
     flows.push({ gets, gives })
   })
@@ -86,6 +75,41 @@ export function startSentence(
   return `Runs on ${matching ? 'matching ' : ''}${kind}s · ${when}`
 }
 
+/** What it may change, in a few words: "can edit 2 fields". */
+export function permissionsPhrase(draft: WorkflowDraft): string {
+  const data = draft.permissions.data
+  if (data.length === 0)
+    return draft.steps.some((s) => s.run)
+      ? 'can’t change data'
+      : 'changes what its steps say'
+  const ops = new Set(data.flatMap((r) => r.can))
+  const fields = data.flatMap((r) => r.fields ?? [])
+  const parts: string[] = []
+  if (ops.has('add')) parts.push('add')
+  if (ops.has('update'))
+    parts.push(
+      data.some((r) => r.can.includes('update') && !r.fields)
+        ? 'edit'
+        : `edit ${fields.length} field${fields.length === 1 ? '' : 's'}`,
+    )
+  if (ops.has('delete')) parts.push('delete')
+  if (ops.has('add_files') || ops.has('remove_files'))
+    parts.push('change files')
+  return `can ${parts.join(', ')}`
+}
+
+/** The line over the workflow: what starts it, where it can run and what it
+ * may change. */
+export function summaryLine(
+  draft: WorkflowDraft,
+  kind: string,
+  labelOf: (field: string) => string = (f) => f,
+): string {
+  const places = placesOf(draft)
+  const where = places.length === 2 ? 'hub and computers' : 'computers only'
+  return `${startSentence(draft, kind, labelOf)} · ${permissionsPhrase(draft)} · ${where}`
+}
+
 /** A step id as a name: find_calls -> Find calls. */
 export function stepName(id: string): string {
   const t = id.replace(/[_-]+/g, ' ').trim()
@@ -99,8 +123,7 @@ export function stepTitle(
   plugins: Pick<StepInfo, 'id' | 'name'>[],
 ): string {
   if (step.name?.trim()) return step.name.trim()
-  if (step.run) return step.run.file ?? stepName(step.id)
-  if (step.uses !== undefined) return step.uses.replace(/^\.\//, '')
+  if (step.run) return stepName(step.id)
   return (
     plugins.find((p) => p.id === step.plugin)?.name ??
     (step.plugin || 'Step without a kind')

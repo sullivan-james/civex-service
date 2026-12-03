@@ -21,21 +21,12 @@ import {
 } from '../ui'
 import { RecordLink } from '../records/RecordLink'
 import { FieldValue } from '../records/FieldValue'
-import {
-  explainFailure,
-  stepProblems,
-  stepStory,
-} from '../../utils/runNarrative'
-import {
-  fileChanges,
-  hasStepLogs,
-  stepLogs,
-  stepNotes,
-} from '../../utils/trialFiles'
+import { explainFailure, stepProblems } from '../../utils/runNarrative'
+import { fileChanges, stepNotes, trialSteps } from '../../utils/trialFiles'
 import { TrialFiles } from './TrialFiles'
-import RunStepLog from '../jobs/RunStepLog'
+import RunSteps from '../jobs/RunSteps'
+import { saveOf } from '../../api/saveStage'
 import RunWarnings from '../jobs/RunWarnings'
-import { GLOSSARY } from '../../utils/glossary'
 
 function asField(f: { field: string; label: string; dtype: string | null }) {
   return {
@@ -234,7 +225,10 @@ export function Outcome({
     fileCount > 0 && `store ${fileCount} file${fileCount === 1 ? '' : 's'}`,
   ].filter(Boolean)
   const { notes, notOnHost } = stepNotes(result.steps)
-  const logs = stepLogs(result.steps)
+  const flowOf = (id: string) => {
+    const st = result.steps.find((s) => s.step_id === id)
+    return st ? { ...st, job_id: '', record_id: null, clipped: false } : null
+  }
 
   return (
     <div className="space-y-3" role="status">
@@ -290,11 +284,6 @@ export function Outcome({
           Its saves would also start “{wf}” on {n} record{n === 1 ? '' : 's'}.
         </p>
       ))}
-      {result.unapplied && result.changes.length > 0 && (
-        <p className="text-xs text-fg-muted">
-          Not written until Save to record.
-        </p>
-      )}
       {result.changes.map((c) => (
         <ChangeCard key={c.record_id} change={c} />
       ))}
@@ -306,27 +295,16 @@ export function Outcome({
         </p>
       )}
       {result.steps.length > 0 && (
-        <Disclosure
-          summary="Step by step"
-          defaultOpen={result.steps.some((s) => resolvedRecords(s).length > 0)}
-        >
-          <ol className="space-y-1 p-3 text-xs">
-            {result.steps.map((s) => (
-              <li key={s.step_id}>
-                <span className="font-medium">{stepName(s.step_id)}</span>:{' '}
-                {s.status === 'failed' ? s.error : stepStory(s)}
-                <ResolvedInputs step={s} />
-              </li>
-            ))}
-          </ol>
-        </Disclosure>
-      )}
-      {hasStepLogs(logs) && (
-        <Disclosure summary={GLOSSARY.output}>
-          <div className="p-3">
-            <RunStepLog steps={logs} />
-          </div>
-        </Disclosure>
+        <RunSteps
+          steps={trialSteps(result.steps)}
+          flowOf={flowOf}
+          save={saveOf(result)}
+          trial
+          gotExtra={(id) => {
+            const st = result.steps.find((s) => s.step_id === id)
+            return st ? <ResolvedInputs step={st} /> : null
+          }}
+        />
       )}
       {result.log && (
         <Disclosure summary="Log" defaultOpen={!!failure}>

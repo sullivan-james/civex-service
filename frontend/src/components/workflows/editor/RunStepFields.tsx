@@ -1,128 +1,138 @@
 import { useState, type MutableRefObject } from 'react'
-import { Button, Field, Textarea } from '../../ui'
+import { Button, Disclosure } from '../../ui'
 import { useWorkflowFiles } from '../WorkflowFiles'
 import { StepCode } from './StepCode'
 import type { StarterIo } from '../../../utils/starterCode'
 import type { DraftRun } from '../../../utils/workflowModel'
-import { environmentOf } from '../../../utils/workflowEnvironments'
 import type { Problems } from '../../../utils/workflowChecks'
-import { defaultImageOf } from '../../../utils/stepLanguage'
-import { EnvironmentSelect } from './EnvironmentSelect'
+import { fileOfRunLine, languageOfFile } from '../../../utils/stepLanguage'
 
-/** What runs once before the commands, then is reused for every record: one
- * shell script, kept as typed. Folded away while there is none. */
-function PrepareBox({
-  setup,
-  error,
-  onChange,
-}: {
-  setup: string[]
-  error?: string
-  onChange: (setup: string[]) => void
-}) {
-  const { files } = useWorkflowFiles()
-  const [open, setOpen] = useState(setup.length > 0)
-  const [text, setText] = useState(setup.join('\n'))
-  const requirements = files.includes('requirements.txt')
-  if (!open)
-    return (
-      <p className="flex flex-wrap items-center gap-2 text-sm">
-        <Button size="sm" variant="link" onClick={() => setOpen(true)}>
-          + Prepare the environment
-        </Button>
-        {requirements && (
-          <span className="text-fg-muted">Installs requirements.txt</span>
-        )}
-      </p>
-    )
+/** What a step's command finds in its environment. */
+export const SCRIPT_GETS: { name: string; about: string }[] = [
+  { name: 'CIVEX_RECORDS', about: 'the records, as JSON' },
+  { name: 'CIVEX_IN', about: 'folder of what it is given' },
+  { name: 'CIVEX_OUT', about: 'folder for what it gives' },
+  { name: 'CIVEX_ARTIFACTS', about: 'folder for files to keep with the run' },
+  { name: 'CIVEX_PRIOR_OUT', about: 'folders the steps before it left' },
+]
+
+/** How to read the variable `name` in a script of `lang`. */
+export function readLine(lang: string, name: string): string {
+  if (lang === 'r') return `Sys.getenv("${name}")`
+  if (lang === 'python') return `os.environ["${name}"]`
+  if (lang === 'node') return `process.env.${name}`
+  if (lang === 'julia') return `ENV["${name}"]`
+  return `"$${name}"`
+}
+
+function CopyLine({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
   return (
-    <Field
-      label={
-        <>
-          Prepare{' '}
-          <span className="font-normal text-fg-muted">
-            · runs once, then reused for every record
-            {requirements && ' · installs requirements.txt'}
-          </span>
-        </>
-      }
-      error={error}
-    >
-      <Textarea
-        rows={3}
-        className="font-mono text-xs"
-        value={text}
-        placeholder="pip install numpy"
-        onChange={(e) => {
-          setText(e.target.value)
-          onChange(e.target.value.trim() ? [e.target.value] : [])
+    <span className="flex min-w-0 items-center gap-1">
+      <code className="min-w-0 truncate">{text}</code>
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label={`Copy ${text}`}
+        onClick={() => {
+          void navigator.clipboard?.writeText(text)
+          setCopied(true)
         }}
-      />
-    </Field>
+      >
+        {copied ? 'Copied' : 'Copy'}
+      </Button>
+    </span>
   )
 }
 
-/** The body of a step that runs commands: what to run, where, what to set up
- * first, and which files it is given. */
+/** The variables a command step gets, each with the line that reads it in
+ * the script's language. */
+export function ScriptGets({
+  lang,
+  secrets,
+  given,
+}: {
+  lang: string
+  secrets: string[]
+  /** The values in the last test (never a secret's). */
+  given?: Record<string, string>
+}) {
+  const rows = [
+    ...SCRIPT_GETS,
+    ...secrets.map((s) => ({ name: s, about: 'secret' })),
+  ]
+  return (
+    <Disclosure summary="What your script gets">
+      <ul className="space-y-1 p-3 text-xs">
+        {rows.map((r) => (
+          <li
+            key={r.name}
+            className="flex flex-wrap items-center gap-x-2 [overflow-wrap:anywhere]"
+          >
+            <span className="font-mono">{r.name}</span>
+            <span className="text-fg-muted">{r.about}</span>
+            <CopyLine text={readLine(lang, r.name)} />
+            {given?.[r.name] !== undefined && r.about !== 'secret' && (
+              <span className="w-full font-mono text-fg-muted">
+                Last test: {given[r.name]}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Disclosure>
+  )
+}
+
+/** The body of a step that runs a command: the Run line (and its script),
+ * which of the record's files it is given, and what the script gets. */
 export function RunStepFields({
   id,
   run,
-  workflowImage,
   fileFields,
-  kind,
   problems,
   failedLine,
+  given,
   insertRef,
   io,
-  onUseForAll,
+  secrets = [],
   scripts,
   onScripts,
   onChange,
 }: {
-  /** Make this step's environment the workflow's, for every step. */
-  onUseForAll?: (image: string) => void
   id: string
   run: DraftRun
-  workflowImage: string
+  /** The file fields of the record, to give the step only some of. */
   fileFields: { value: string; label: string }[]
-  kind: string
   problems: Problems
-  /** The line of the commands a run failed on. */
+  /** The line of the script a run failed on. */
   failedLine?: number | null
+  /** What the script was given in the last test, by variable. */
+  given?: Record<string, string>
   insertRef?: MutableRefObject<((text: string) => void) | null>
   io?: StarterIo
+  /** The workflow's secrets, by name. */
+  secrets?: string[]
   /** The workflow's files edited and not saved yet, and how to change them. */
   scripts: Record<string, string>
   onScripts: (scripts: Record<string, string>) => void
   onChange: (run: DraftRun) => void
 }) {
-  const [picking, setPicking] = useState(false)
-  // A code file runs in its language's image unless the step or the
-  // workflow names one.
-  const fileImage = run.file ? defaultImageOf(run.file) : ''
-  const inherits = workflowImage || fileImage
-  const effective = run.image || inherits
-  const label = (image: string) => environmentOf(image)?.label ?? image
-  const inherited = workflowImage
-    ? `Same as workflow (${label(workflowImage)})`
-    : fileImage
-      ? `For this file (${label(fileImage)})`
-      : 'Same as workflow (this computer)'
-  // Nothing to say while a file runs where its language does.
-  const plain = !!fileImage && effective === fileImage && !picking
+  const { files, folder } = useWorkflowFiles()
+  const taken = [
+    ...files,
+    ...Object.keys(scripts)
+      .filter((p) => folder && p.startsWith(folder))
+      .map((p) => p.slice(folder?.length ?? 0)),
+  ]
+  const file = fileOfRunLine(run.command, taken)
+  const lang = file ? languageOfFile(file).id : 'shell'
+  const all = run.files.length === 0
   return (
     <div className="space-y-3">
-      {effective && (
-        <PrepareBox
-          setup={run.setup}
-          error={problems[`${id}/setup`]}
-          onChange={(setup) => onChange({ ...run, setup })}
-        />
-      )}
       <StepCode
         id={id}
         run={run}
-        workflowImage={workflowImage}
         scripts={scripts}
         onScripts={onScripts}
         error={problems[`${id}/command`]}
@@ -131,46 +141,41 @@ export function RunStepFields({
         io={io}
         onChange={onChange}
       />
-      <div className="space-y-2">
-        {plain ? (
-          <button
-            type="button"
-            className="text-sm text-accent"
-            onClick={() => setPicking(true)}
-          >
-            Environment…
-          </button>
-        ) : (
-          <p className="flex flex-wrap items-center gap-2 text-sm">
-            Runs in{' '}
-            {effective ? label(effective) : 'this computer (no container)'}
-            <button
-              type="button"
-              className="text-accent"
-              onClick={() => setPicking((p) => !p)}
-            >
-              Change
-            </button>
-            {run.image && run.image !== workflowImage && onUseForAll && (
-              <button
-                type="button"
-                className="text-accent"
-                onClick={() => onUseForAll(run.image)}
-              >
-                Use for all steps
-              </button>
-            )}
+      {fileFields.length > 0 && (
+        <fieldset className="space-y-1">
+          <legend className="text-sm">
+            Files{' '}
+            <span className="text-fg-muted">
+              {all ? '· all of the record’s' : ''}
+            </span>
+          </legend>
+          <p className="flex flex-wrap gap-3 text-sm">
+            {fileFields.map((f) => (
+              <label key={f.value} className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={all || run.files.includes(f.value)}
+                  onChange={(e) => {
+                    const now = all ? fileFields.map((x) => x.value) : run.files
+                    const next = e.target.checked
+                      ? [...now, f.value]
+                      : now.filter((n) => n !== f.value)
+                    onChange({
+                      ...run,
+                      files: next.length === fileFields.length ? [] : next,
+                    })
+                  }}
+                />
+                {f.label}
+              </label>
+            ))}
           </p>
-        )}
-        {picking && (
-          <EnvironmentSelect
-            value={run.image}
-            none={inherited}
-            error={problems[`${id}/image`]}
-            onChange={(image) => onChange({ ...run, image })}
-          />
-        )}
-      </div>
+          {problems[`${id}/files`] && (
+            <p className="text-sm text-danger">{problems[`${id}/files`]}</p>
+          )}
+        </fieldset>
+      )}
+      <ScriptGets lang={lang} secrets={secrets} given={given} />
     </div>
   )
 }

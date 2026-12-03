@@ -1,27 +1,19 @@
 name: fill-from-isbn
 description: Fill in a new book's publisher and year from its ISBN.
+setup:
+  hub: {image: python:3.12-slim}
+permissions:
+  network:
+    steps: [openlibrary.org]
+  data:
+    - kind: book
+      fields: [publisher, year]
+      can: [update]
 triggers:
   record_updated:
     schema: book
     fields: [isbn]
-needs:
-  network: [openlibrary.org]
 steps:
   - id: look-up
-    image: python:3.12-slim
-    shell: python
-    run: |
-      import json, os, subprocess, urllib.request
-      for line in open(os.environ["CIVEX_RECORDS"]):
-          book = json.loads(line)
-          isbn = book["fields"].get("isbn")
-          if not isbn:
-              continue
-          url = f"https://openlibrary.org/isbn/{isbn}.json"
-          with urllib.request.urlopen(url, timeout=20) as answer:
-              found = json.load(answer)
-          subprocess.run(["civex", "records", "set", book["id"],
-                          f"publisher={(found.get('publishers') or [''])[0]}",
-                          f"year={found.get('publish_date', '')[-4:]}"], check=True)
-  - id: apply
-    plugin: civex.apply@1
+    name: Look up the ISBN
+    run: python3 look_up.py

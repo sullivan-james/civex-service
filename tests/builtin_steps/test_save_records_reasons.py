@@ -102,13 +102,13 @@ def test_names_the_pattern_misses_are_grouped_with_an_example(ctx, setup) -> Non
         {
             "reason": f"no name matched `{pattern}`",
             "count": 8,
-            "examples": [f"{n}.wav" for n in NAMES[:3]],
+            "examples": [f"{n}.wav" for n in NAMES],
         }
     ]
     [warning] = out["warnings"]
     assert warning["message"] == (
-        f"8 files not saved: no name matched `{pattern}` · "
-        f"e.g. {NAMES[0]}.wav (and 7 more)"
+        f"8 files not saved: no name matched `{pattern}`:"
+        + "".join(f"\n  {n}.wav" for n in NAMES)
     )
 
 
@@ -128,8 +128,9 @@ def test_several_reasons_each_get_their_count() -> None:
         }
     )
     assert message == (
-        "5 files not saved: no name matched `x` (3) · e.g. a.wav (and 2 more); "
-        "another file has the same key (2) · e.g. b.wav (and 1 more)"
+        "5 files not saved:\n"
+        "no name matched `x` (3):\n  a.wav\n  … and 2 more\n"
+        "another file has the same key (2):\n  b.wav\n  c.wav"
     )
 
 

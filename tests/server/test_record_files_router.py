@@ -203,3 +203,23 @@ def test_the_record_part_and_the_field_names_are_checked(client: TestClient, sam
         data={"record": json.dumps({"schema_name": "sample"})},
     )
     assert r.status_code == 404
+
+
+def test_a_record_points_at_files_added_before_it(
+    client: TestClient, project_dir: Path, samples
+):
+    """The new-record form adds each file as it is chosen, then the record."""
+    listing = json.dumps([{"name": "20240315_093000.csv", "size": len(READING)}])
+    sent = client.put("/api/files/batch", content=listing.encode() + b"\n" + READING)
+    assert sent.status_code == 200, sent.text
+    ref = sent.json()["files"][0]
+
+    r = client.post(
+        "/api/collections/survey/records",
+        json={"schema_name": "sample", "data": {"reading": ref}},
+    )
+    assert r.status_code == 201, r.text
+    data = r.json()["data"]
+    assert data["reading"]["sha256"] == SHA
+    assert data["reading"]["filename"] == "20240315_093000.csv"
+    assert data["taken_at"] == "2024-03-15T09:30:00+00:00"

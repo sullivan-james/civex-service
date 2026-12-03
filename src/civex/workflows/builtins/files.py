@@ -85,7 +85,7 @@ class Step(BuiltinStep):
             title="Only files named like",
             json_schema_extra=when("source", "folder"),
             default="*",
-            description="Which files in the folder to take, e.g. *.wav.",
+            description="Which files in the folder to take, e.g. *.jpg.",
         )
         subfolders: bool = Field(
             title="Include subfolders",

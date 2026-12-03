@@ -25,8 +25,8 @@ from civex.workflows.contract_validation import (
     validate_workflow_contracts,
 )
 from civex.workflows.definition import (
-    write_step_image,
     WorkflowDef,
+    first_problem,
     load_workflow,
     parse_workflow,
     set_enabled_text,
@@ -34,7 +34,6 @@ from civex.workflows.definition import (
 from civex.workflows.upgrades import NeedsNewerCivex, WorkflowUpgradeError, upgrade_text
 from civex.workflows.builtins import BUILTINS
 from civex.workflows.executor import topological_sort
-from civex.workflows.step_folders import resolve_uses
 
 log = logging.getLogger(__name__)
 
@@ -48,10 +47,7 @@ class WorkflowService:
         self,
         civex_dir: Path,
         active_job_counter: ActiveJobCounter,
-        lookup_checker: Callable[[str], str | None] | None = None,
-        children_checker: Callable[[str, str], str | None] | None = None,
         require_step_image: bool = False,
-        step_source: Any = None,
         image_resolver: Any = None,
     ) -> None:
         """`active_job_counter` is called fresh per delete rather than
@@ -64,16 +60,10 @@ class WorkflowService:
 
         self._config_workflows = WorkflowsConfig()
         self._active_job_counter = active_job_counter
-        # Why a collection a step looks files up in can't be used by whoever is
-        # saving (it isn't there, or they may not read it); None when fine.
-        self._lookup_checker = lookup_checker
-        self._children_checker = children_checker
         # The host runs steps in a container image only (`Project.
         # require_step_image`): a step must name one.
         self._require_step_image = require_step_image
         self._image_resolver = image_resolver
-        # `workflows.step_folders.StepSource` of the project, or None.
-        self._step_source = step_source
 
     def list_defs(self) -> list[tuple[Path, WorkflowDef]]:
         """Every parseable workflow file as (path, parsed def). Files that
@@ -143,6 +133,28 @@ class WorkflowService:
             raise ValidationError(f"Invalid workflow YAML: {e}")
         # What is on disk now: load_workflow may have upgraded the file.
         return path, wf, path.read_text(encoding="utf-8")
+
+    def unreadable(self) -> list[tuple[Path, str]]:
+        """Every workflow file this civex can't read, as (path, first problem):
+        listed so it can be opened and fixed, never run (`list_defs` leaves it
+        out, and so does everything that runs or triggers)."""
+        if not self._dir.exists():
+            return []
+        out = []
+        for path in sorted(self._dir.glob("*.yaml")) + sorted(self._dir.glob("*.yml")):
+            try:
+                load_workflow(path)
+            except Exception as e:
+                out.append((path, first_problem(e)))
+        return out
+
+    def read_anyway(self, stem: str) -> tuple[Path, str]:
+        """`stem`'s path and text, whether or not it can be read as a workflow
+        (the editor shows a broken one as text, to fix it)."""
+        path = self.find_path(stem)
+        if path is None:
+            raise NotFoundError(f"Workflow '{stem}' not found")
+        return path, path.read_text(encoding="utf-8")
 
     def list_raw(self) -> list[dict]:
         """[{"filename", "content"}] for every *.yaml file, or {"filename",
@@ -325,91 +337,25 @@ class WorkflowService:
             raise NotFoundError(f"There is no file '{path}'.")
         target.unlink()
 
-    def lookup_errors(self, wf: WorkflowDef) -> list[ContractError]:
-        """The lookups of `wf` in a collection that isn't there, or that the
-        person saving (or installing) may not read."""
-        errors: list[ContractError] = []
-        if self._lookup_checker is None:
-            return errors
-        for step in wf.steps:
-            for name, lk in (step.run.lookup if step.run else {}).items():
-                why = self._lookup_checker(lk.from_)
-                if why:
-                    errors.append(
-                        ContractError(
-                            step=step.id,
-                            message=f"Step '{step.id}' lookup '{name}': {why}",
-                        )
-                    )
-        return errors
-
-    def children_errors(self, wf: WorkflowDef) -> list[ContractError]:
-        """The `children:` that name a schema that is not directly beneath the
-        workflow's `record_schema`."""
-        errors: list[ContractError] = []
-        if self._children_checker is None or not wf.record_schema:
-            return errors
-        places: list[tuple[str | None, list[str]]] = [(None, list(wf.children))]
-        places += [(s.id, list(s.run.children)) for s in wf.steps if s.run]
-        for step, found in places:
-            for name in found:
-                why = self._children_checker(wf.record_schema, name)
-                if why:
-                    errors.append(
-                        ContractError(step=step, message=f"`children` '{name}': {why}")
-                    )
-        return errors
-
     def image_errors(self, wf: WorkflowDef) -> list[ContractError]:
-        """The `run` steps with no `image`, where the host needs one."""
-        if not self._require_step_image:
+        """Where the host runs commands in images only, the hub setup's image
+        must be pinned by digest. (A version with no hub setup is saved: it can
+        run on computers.)"""
+        hub = wf.hub_setup
+        if not self._require_step_image or hub is None:
             return []
-        loose = [
-            ContractError(
-                step=step.id,
-                message=f"Image '{image}' isn't pinned by digest: use `name@sha256:<digest>`.",
-            )
-            for step in wf.steps
-            for image in [(step.run.image if step.run else None) or None]
-            if image and "@sha256:" not in image
-        ]
-        if wf.image and "@sha256:" not in wf.image:
-            loose.append(
+        if "@sha256:" not in hub.image:
+            return [
                 ContractError(
                     step=None,
-                    message=f"Image '{wf.image}' isn't pinned by digest: use `name@sha256:<digest>`.",
+                    message=f"Image '{hub.image}' isn't pinned by digest: use `name@sha256:<digest>`.",
                 )
-            )
-        return loose + [
-            ContractError(
-                step=step.id,
-                message=(
-                    f"Step '{step.id}' runs commands but names no image: add `image:` to the step (or the workflow), pinned with "
-                    "a digest (for example "
-                    "`image: python:3.12-slim@sha256:<64 hex digits>`)"
-                ),
-            )
-            for step in wf.steps
-            if step.run is not None
-            and step.run.command is not None
-            and not step.run.image
-            and not wf.image
-            and not step.run.default_image()
-        ]
-
-    def step_folder_files(self, stem: str) -> dict[str, str]:
-        """The workflow's own files as saved, relative to its folder: where its
-        `uses:` steps find their `step.yaml`."""
-        from civex.workflows.step_folders import relative_files
-        from civex.workflows.workspace import read_folder
-
-        return relative_files(stem, read_folder(self._dir.parent, stem))
+            ]
+        return []
 
     def check(self, content: str, stem: str | None = None) -> WorkflowDef:
         """Everything `validate` checks but the file name: what a workflow that
-        isn't saved yet must pass before it is tried. With the workflow's `stem`
-        its `uses:` steps are also checked against the step folders it has
-        saved; without, only the form of each `uses:` is."""
+        isn't saved yet must pass before it is tried."""
         try:
             wf = parse_workflow(content)
         except (NeedsNewerCivex, WorkflowUpgradeError) as e:
@@ -418,16 +364,7 @@ class WorkflowService:
             raise ValidationError(f"Invalid workflow YAML: {e}")
 
         errors = validate_workflow_contracts(wf, BUILTINS)
-        # A `uses:` step is checked as the `run:` step it stands for.
-        found = resolve_uses(
-            wf,
-            self.step_folder_files(stem) if stem else None,
-            self._step_source,
-        )
-        errors += [ContractError(step=i, message=m) for i, m in found.errors]
-        errors += self.lookup_errors(found.wf)
-        errors += self.children_errors(found.wf)
-        errors += self.image_errors(found.wf)
+        errors += self.image_errors(wf)
 
         try:
             topological_sort(wf.steps, virtual_ids={INPUT_STEP_ID})
@@ -455,28 +392,16 @@ class WorkflowService:
         """`content` with each image a person typed turned into the pinned
         reference the host runs (`Project.image_resolver`); a host that doesn't
         require pins, or has no resolver, gets it back as it was. An image that
-        can't be found is a ValidationError, here, never at run time.
-
-        A `file:` step that runs in its language's default image
-        (`workflows.languages`) gets that image written in, so the version
-        saved keeps the digest it was saved with when civex's defaults move on."""
+        can't be found is a ValidationError, here, never at run time."""
         if not self._require_step_image:
             return content
         try:
             wf = parse_workflow(content)
         except Exception:  # noqa: BLE001 - validate says what is wrong with it
             return content
-        if not wf.image:
-            for step in wf.steps:
-                default = step.run.default_image() if step.run else None
-                if default and step.run and not step.run.image:
-                    try:
-                        content = write_step_image(content, step.id, default)
-                    except ValueError as e:
-                        raise ValidationError(str(e)) from e
         if self._image_resolver is None:
             return content
-        images = {wf.image} | {s.run.image for s in wf.steps if s.run}
+        images = {wf.hub_setup.image} if wf.hub_setup else set()
         for image in sorted(i for i in images if i and "@sha256:" not in i):
             try:
                 pinned = self._image_resolver(image)

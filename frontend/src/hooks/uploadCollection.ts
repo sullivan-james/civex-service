@@ -12,3 +12,9 @@ export const UploadCollectionContext = createContext<string | undefined>(
 export function useUploadCollection(): string | undefined {
   return useContext(UploadCollectionContext)
 }
+
+/** Told when a file input under it starts (+1) or ends (-1) an upload, so a
+ * form can wait to save until its files are in. */
+export const UploadsBusyContext = createContext<
+  ((delta: 1 | -1) => void) | null
+>(null)

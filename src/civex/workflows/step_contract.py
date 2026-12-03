@@ -9,8 +9,8 @@ Request (one JSON document on stdin)::
 
     {"contract": 1,
      "records": [{"id": "...", "schema": "sample",
-                  "fields": {"name": "x", "audio": {"filename": "a.wav", ...}},
-                  "files": {"audio": "in/<id>/a.wav"}}],
+                  "fields": {"name": "x", "scan": {"filename": "a.pdf", ...}},
+                  "files": {"scan": "in/<id>/a.pdf"}}],
      "params": {...}, "inputs": {...},
      "context": {"workflow": "w", "step": "s", "run_id": "..." | null,
                  "trigger": "...", "root": "/where/the/work/folder/is",
@@ -47,13 +47,14 @@ a preview, only returns) what came back.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 from contextlib import nullcontext
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator
 from typing import Any, Protocol
 
 from civex.domain.exceptions import StepContractError, StepExecutionError
@@ -128,6 +129,7 @@ REQUEST_SCHEMA: dict[str, Any] = {
                 "properties": {
                     "id": _STR,
                     "schema": _STR,
+                    "parent": {"type": ["string", "null"]},
                     "fields": _OBJ,
                     "files": {"type": "object", "additionalProperties": _STR},
                     "context": _OBJ,
@@ -281,9 +283,8 @@ class StepChanges:
 
 
 def given_ids(request: dict[str, Any]) -> set[str]:
-    """The ids a step may name: its records, and the children staged for it
-    (`request["child_ids"]`, set by `stage_children`)."""
-    return {r["id"] for r in request["records"]} | set(request.get("child_ids") or [])
+    """The ids a step may name: its records."""
+    return {r["id"] for r in request["records"]}
 
 
 def parse_response(raw: Any, request: dict[str, Any]) -> StepChanges:
@@ -635,22 +636,9 @@ def _is_kept_file(src: Path, keep: Path | None, work: Path) -> bool:
     return any(r.resolve() in resolved.parents for r in roots)
 
 
-def stage_item_file(
-    item: dict[str, Any], work: Path, keep: Path | None
-) -> dict[str, Any]:
-    """The `for_each` item as the step is given it: when it is a file of a set
-    (its path inside the run's `sets/` folder, never any other path), the file is
-    copied to `in/_item/` and the path is that, relative to the step's folder."""
-    value = item.get("value")
-    if not isinstance(value, dict) or not isinstance(value.get("path"), str):
-        return item
-    src = Path(value["path"])
-    if not _is_kept_file(src, keep, work):
-        return item
-    dest = work / "in" / "_item"
-    dest.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(src, dest / src.name)
-    return {**item, "value": {**value, "path": f"in/_item/{src.name}"}}
+def _parent_id(rec: Any) -> str | None:
+    parent = getattr(rec, "parent_record_id", None)
+    return str(parent) if parent else None
 
 
 def _is_file_ref(v: Any) -> bool:
@@ -701,7 +689,7 @@ def build_request(
     item: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The request for `records`, their files staged under `work/in/<id>/`.
-    `records_file`: also `in/_records.jsonl`, one record per line (`$CIVEX_RECORDS`: `id`, `schema`, `fields`, `context`, and `lookup` as paths relative to the folder holding `in/`).
+    `records_file`: also `in/_records.jsonl`, one record per line (`$CIVEX_RECORDS`: `id`, `schema`, `parent` (the id of the record it sits inside, or null), `fields`, `context`, and `lookup` as paths relative to the folder holding `in/`).
     `find`: the offer of `step_find` for this step, in `context.find`; the
     schemas and the collections the run may write to are staged beside the
     records (`in/_schemas.json`, `in/_collections.json`).
@@ -722,6 +710,7 @@ def build_request(
             {
                 "id": str(rec.id),
                 "schema": rec.schema_name,
+                "parent": _parent_id(rec),
                 "fields": rec.data,
                 "files": files,
                 "context": (extras or {}).get(str(rec.id), {}).get("context", {}),
@@ -737,7 +726,14 @@ def build_request(
                     json.dumps(
                         {
                             k: r[k]
-                            for k in ("id", "schema", "fields", "context", "lookup")
+                            for k in (
+                                "id",
+                                "schema",
+                                "parent",
+                                "fields",
+                                "context",
+                                "lookup",
+                            )
                         },
                         default=str,
                     )
@@ -850,21 +846,6 @@ def workspace_of(ctx: Any, spec: Any) -> dict[str, Any] | None:
     return manifest(folder, files(), binaries() if binaries else None)
 
 
-def _groups(
-    spec: Any, records: list[Any], contexts: dict[str, dict[str, Any]]
-) -> list[list[Any]]:
-    """The batch split by `group_by` (in first-seen order); one group when
-    there is none."""
-    if spec.group_by is None:
-        return [records]
-    name = spec.group_by.split(".", 1)[1]
-    groups: dict[str, list[Any]] = {}
-    for r in records:
-        key = json.dumps(contexts[str(r.id)].get(name), sort_keys=True, default=str)
-        groups.setdefault(key, []).append(r)
-    return list(groups.values())
-
-
 def _propose(
     ctx: Any, *args: Any, **kw: Any
 ) -> tuple[StepChanges, list[dict[str, Any]]]:
@@ -952,33 +933,18 @@ def _propose_step_gen(
     `StepExecutionError` it raised) back. So the database work is all in the
     caller's thread and only the running can happen elsewhere."""
     from civex.domain.exceptions import StepTimeoutError
-    from civex.workflows.step_context import (
-        resolve_context,
-        resolve_lookups,
-        stage_children,
-    )
 
     # One time budget for the step: every record and every group draws on it.
     deadline = time.monotonic() + timeout
-    contexts = resolve_context(ctx, records, spec)
-    cache: dict[str, Any] = {}
+    contexts: dict[str, dict[str, Any]] = {str(r.id): {} for r in records}
     total = StepChanges()
     requests: list[dict[str, Any]] = []
-    groups = _groups(spec, records, contexts)
+    groups = [records]
     workspace = workspace_of(ctx, spec)
-    if item:
-        item = stage_item_file(item, root, getattr(ctx, "run_dir", None))
     # What the step gets, as files (`$CIVEX_IN`); its request carries the list.
     inputs = stage_gets(ctx, inputs, root, getattr(ctx, "run_dir", None))
     for n, group in enumerate(groups):
-        lookups, skipped = resolve_lookups(ctx, group, contexts, spec, root, cache)
-        for rid, why in skipped.items():
-            total.resolved[rid] = {"context": contexts[rid], "skipped": why}
-            total.log.append(f"skipped {rid[:8]}: {why}")
-            total.warnings.append(
-                {"level": "warn", "message": f"skipped: {why}", "record": rid}
-            )
-        kept = [r for r in group if str(r.id) not in skipped]
+        kept = list(group)
         # A file whose bytes aren't here (kept on devices, or missing) can't be
         # staged: its record is skipped with a warning and the run goes on.
         absent = _files_not_here(ctx, kept, spec.files)
@@ -992,8 +958,7 @@ def _propose_step_gen(
         if not kept:
             continue
         extras = {
-            str(r.id): {"context": contexts[str(r.id)], "lookup": lookups[str(r.id)]}
-            for r in kept
+            str(r.id): {"context": contexts[str(r.id)], "lookup": {}} for r in kept
         }
         # Each group writes to a folder of its own: two groups can't overwrite
         # each other's outputs.
@@ -1016,13 +981,6 @@ def _propose_step_gen(
             find=offer,
             item=item,
         )
-        if spec.children:
-            budget = (
-                None
-                if scratch_bytes is None
-                else max(0, scratch_bytes - folder_size(root))
-            )
-            request["child_ids"] = stage_children(ctx, kept, spec, root, budget)
         _check_scratch(root, scratch_bytes)  # what was staged counts too
         left = deadline - time.monotonic()
         if left <= 0:
@@ -1079,9 +1037,7 @@ def _propose_step_gen(
             total.resolved[r["id"]] = {"context": r["context"], "lookup": r["lookup"]}
         # What a preview shows of the request: not the script's text, which can
         # be large and is not part of what the step was asked about.
-        requests.append(
-            {k: v for k, v in request.items() if k not in ("workspace", "child_ids")}
-        )
+        requests.append({k: v for k, v in request.items() if k != "workspace"})
     return total, requests
 
 
@@ -1164,118 +1120,21 @@ def execute_step(
         shutil.rmtree(work, ignore_errors=True)
 
 
-def execute_items(
-    ctx: Any,
-    runner: StepRunner,
-    spec: Any,
-    records: list[Any],
-    items: list[Any],
-    *,
-    parallel: int,
-    **kw: Any,
-) -> Iterator[tuple[int, StepChanges | Exception]]:
-    """`execute_step` once per item of a `for_each`, the steps' processes running
-    up to `parallel` at a time. Everything that touches the run's session is
-    done here, one item at a time in item order: staging an item before its
-    process starts, reading and applying its answer after; a process never gets
-    the session. Memory is bounded by `parallel` items in flight, each in its
-    own folder that is removed once its changes are applied. Yields `(index,
-    changes)`, or `(index, error)` for an item whose step failed."""
-    from collections import deque
-    from concurrent.futures import Future, ThreadPoolExecutor
-
-    from civex.workflows.run_folder import new_run_dir
-
-    count = len(items)
-    window: deque[tuple[int, Path, Any, Future[Any] | None, Any]] = deque()
-    pool = ThreadPoolExecutor(max_workers=max(1, parallel))
-    nxt = 0
-    try:
-        while nxt < count or window:
-            while nxt < count and len(window) < max(1, parallel):
-                root = new_run_dir()
-                gen = _propose_step_gen(
-                    ctx,
-                    spec,
-                    records,
-                    root,
-                    item={"value": items[nxt], "index": nxt, "count": count},
-                    **kw,
-                )
-                try:
-                    call = next(gen)
-                    future = pool.submit(
-                        runner.run, call.spec, call.request, call.root, call.left
-                    )
-                    window.append((nxt, root, gen, future, None))
-                except StopIteration as done:  # nothing to run (all skipped)
-                    window.append((nxt, root, gen, None, done.value))
-                except (StepExecutionError, StepContractError) as e:
-                    window.append((nxt, root, gen, None, e))
-                nxt += 1
-            n, root, gen, fut, ready = window.popleft()
-            outcome: StepChanges | Exception
-            try:
-                outcome = _finish_item(
-                    ctx,
-                    runner,
-                    gen,
-                    fut,
-                    ready,
-                    root,
-                    records,
-                    str(kw.get("step") or ""),
-                )
-            except (StepExecutionError, StepContractError) as e:
-                outcome = e
-            finally:
-                shutil.rmtree(root, ignore_errors=True)
-            yield n, outcome
-    finally:
-        pool.shutdown(wait=True, cancel_futures=True)
-        for _, root, gen, _, _ in window:
-            gen.close()
-            shutil.rmtree(root, ignore_errors=True)
-
-
-def _finish_item(
-    ctx: Any,
-    runner: StepRunner,
-    gen: Any,
-    fut: Any,
-    ready: Any,
-    root: Path,
-    records: list[Any],
-    step: str = "",
-) -> StepChanges:
-    """Take an item's process answer back into its staging generator (any
-    further requests of a `group_by` step run here, one by one) and apply what
-    it proposed."""
-    if isinstance(ready, Exception):
-        raise ready
-    if fut is not None:
-        ready = _drive(
-            gen,
-            None,
-            lambda c: runner.run(c.spec, c.request, c.root, c.left),
-            fut.result,
-        )
-    changes, _ = ready
-    hold_changes(ctx, changes, root / "out", records, step)
-    return changes  # type: ignore[no-any-return]
-
-
 def summarize_updates(
     changes: StepChanges, records: list[Any]
 ) -> dict[str, Any] | None:
     """What `changes` do to records, as the editor lists it: how many are updated
     and which fields, how many are made, deleted or given files, and the first
-    few changes as `{record, name, field, old, new}`; None when it does none."""
+    few changes as `{record, name, field, old, new}`; None when it does none.
+    A file is shown as `{file, size}`, any other value as text of at most
+    `CHANGE_CHARS`."""
     by_id = {str(r.id): r for r in records}
 
     def clip(v: Any) -> Any:
+        if isinstance(v, dict) and "sha256" in v and "filename" in v:
+            return {"file": str(v["filename"]), "size": v.get("size")}
         text = v if isinstance(v, str) else json.dumps(v, default=str)
-        return text if len(text) <= 60 else text[:60] + "…"
+        return text if len(text) <= CHANGE_CHARS else text[:CHANGE_CHARS] + "…"
 
     fields: list[str] = []
     preview: list[dict[str, Any]] = []
@@ -1310,15 +1169,27 @@ def summarize_updates(
     )
 
 
-#: Rows kept per kind for the editor's table of changes.
-KIND_ROWS = 50
+#: Rows kept per kind for the table of changes (the editor's, a run's page).
+KIND_ROWS = 200
+#: Characters kept of a value in it.
+CHANGE_CHARS = 2_000
+
+
+def _id_or_none(v: Any) -> str | None:
+    return None if v is None or v == "" else str(v)
+
+
+def _collection_of(rec: Any) -> str | None:
+    """The collection a record is in, for leaving its row out for a caller who
+    may not read there."""
+    return _id_or_none(getattr(rec, "dataset_id", None))
 
 
 def _changes_by_kind(
     changes: StepChanges, by_id: dict[str, Any], clip: Any
 ) -> list[dict[str, Any]]:
-    """The changes grouped by kind of record, for "Creates 14 Selection records ·
-    Updates Status on 1 Recording" and a table per kind: `{kind, created,
+    """The changes grouped by kind of record, for "Creates 14 Line records ·
+    Updates Status on 1 Order" and a table per kind: `{kind, created,
     updated, deleted, files, fields, rows}`, a row being `{record, name, op,
     values: {field: {old, new}}}` (at most `KIND_ROWS` a kind)."""
     kinds: dict[str, dict[str, Any]] = {}
@@ -1350,7 +1221,16 @@ def _changes_by_kind(
         vals = {
             f: {"old": None, "new": clip(v)} for f, v in (c.get("fields") or {}).items()
         }
-        row(g, {"record": None, "name": None, "op": "create", "values": vals})
+        row(
+            g,
+            {
+                "record": None,
+                "name": None,
+                "op": "create",
+                "collection": _id_or_none(c.get("collection")),
+                "values": vals,
+            },
+        )
     for rid, patch in changes.set.items():
         rec = by_id.get(rid)
         g = of(getattr(rec, "schema_name", None))
@@ -1365,16 +1245,61 @@ def _changes_by_kind(
             for f, v in patch.items()
         }
         name = getattr(rec, "natural_name", None)
-        row(g, {"record": rid, "name": name, "op": "update", "values": vals})
+        row(
+            g,
+            {
+                "record": rid,
+                "name": name,
+                "op": "update",
+                "collection": _collection_of(rec),
+                "values": vals,
+            },
+        )
     for f in changes.files:
-        rec = by_id.get(str(f.get("record")))
-        of(getattr(rec, "schema_name", None))["files"] += 1
+        rid = str(f.get("record"))
+        rec = by_id.get(rid)
+        g = of(getattr(rec, "schema_name", None))
+        g["files"] += 1
+        # The file it attaches, by name, on that record's row.
+        field = str(f.get("field") or "")
+        new = {"file": Path(str(f.get("path") or "")).name}
+        mine = next((r for r in g["rows"] if r["record"] == rid), None)
+        if mine is None and rec is not None:
+            row(
+                g,
+                {
+                    "record": rid,
+                    "name": rec.natural_name,
+                    "op": "update",
+                    "collection": _collection_of(rec),
+                    "values": {},
+                },
+            )
+            mine = (
+                g["rows"][-1] if g["rows"] and g["rows"][-1]["record"] == rid else None
+            )
+        if mine is not None and field:
+            mine["values"][field] = {
+                "old": clip(rec.data.get(field)) if rec is not None else None,
+                "new": new,
+            }
+            if field not in g["fields"] and len(g["fields"]) < 20:
+                g["fields"].append(field)
     for rid in changes.delete:
         rec = by_id.get(rid)
         g = of(getattr(rec, "schema_name", None))
         g["deleted"] += 1
         name = getattr(rec, "natural_name", None)
-        row(g, {"record": rid, "name": name, "op": "delete", "values": {}})
+        row(
+            g,
+            {
+                "record": rid,
+                "name": name,
+                "op": "delete",
+                "collection": _collection_of(rec),
+                "values": {},
+            },
+        )
     return list(kinds.values())
 
 
@@ -1402,8 +1327,8 @@ def propose_changes(
     changes.updates = summarize_updates(changes, records)
     if changes.delete and not _may_delete(ctx):
         raise StepContractError(
-            "the step deleted records, but the workflow's `needs.capabilities` "
-            "doesn't allow it: add 'delete' (or 'delete_record')"
+            "the step deleted records, but the workflow doesn't allow it: "
+            "allow 'delete' in its data permissions"
         )
     patches: dict[str, dict[str, Any]] = {
         rid: dict(f) for rid, f in changes.set.items()
@@ -1437,12 +1362,15 @@ def propose_changes(
     )
 
 
-def apply_proposal(ctx: Any, proposal: Proposal) -> None:
+def apply_proposal(
+    ctx: Any, proposal: Proposal, tick: Callable[[], None] | None = None
+) -> None:
     """Write what `proposal` holds through the run's context (validation,
     history, triggers): fields, then new records, then deletes. A refusal
-    names the step that proposed the change."""
+    names the step that proposed the change. `tick` is called once for each
+    record change, whether it was saved or left out."""
     try:
-        _apply_proposal(ctx, proposal)
+        _apply_proposal(ctx, proposal, tick or _no_tick)
     except Exception as e:
         if not proposal.step:
             raise
@@ -1451,34 +1379,68 @@ def apply_proposal(ctx: Any, proposal: Proposal) -> None:
         ) from e
 
 
-def _apply_proposal(ctx: Any, proposal: Proposal) -> None:
-    going = set(proposal.delete)
-    for rid, fields in proposal.set.items():
-        if rid in going:  # no use setting what is about to go
-            continue
-        ctx.patch_record(rid, fields)
-    made: dict[str, str] = {}  # `@ref` -> the id of the record created
-    for c in proposal.create:
-        dataset = c.get("collection")
-        parent = c.get("parent")
-        if parent and parent.startswith("@"):
-            parent = made[parent]
-        if dataset is None:
-            if parent in proposal.anchor:
-                dataset = proposal.anchor[parent]
-            elif parent:
-                found = ctx.get_record(parent)
-                dataset = found.dataset_name if found else None
-            else:
-                dataset = next(iter(proposal.anchor.values()), None)
-            dataset = dataset or (ctx.dataset.name if ctx.dataset else None)
-        if dataset is None:
-            raise StepContractError("'create' needs a 'collection' here")
-        rec = ctx.create_record(dataset, c["schema"], c.get("fields", {}), parent)
-        if c.get("ref") is not None:
-            made["@" + str(c["ref"])] = str(rec.id)
-    for rid in proposal.delete:
-        ctx.delete_record(rid)
+def _no_tick() -> None:
+    pass
+
+
+def _apply_proposal(ctx: Any, proposal: Proposal, tick: Callable[[], None]) -> None:
+    """Each change on its own: one the workflow's `may_change` refuses
+    (`NotInMayChange`, noted by the gate) is left out and the rest still save;
+    a record made under a refused one is refused with it."""
+    from civex.workflows.may_change import NotInMayChange
+
+    ctx.saving_step = proposal.step or None
+    gate = getattr(ctx, "gate", None)
+    if gate is not None:
+        gate.by_proposal = True
+    try:
+        may_delete = getattr(ctx, "may_delete", lambda rid: True)
+        going = {rid for rid in proposal.delete if may_delete(rid)}
+        for rid, fields in proposal.set.items():
+            tick()
+            if rid in going:  # no use setting what is about to go
+                continue
+            ctx.patch_record(rid, fields)
+        made: dict[str, str | None] = {}  # `@ref` -> the id made (None: refused)
+        for c in proposal.create:
+            tick()
+            dataset = c.get("collection")
+            parent = c.get("parent")
+            if parent and parent.startswith("@"):
+                parent = made.get(parent)
+                if parent is None:
+                    if c.get("ref") is not None:
+                        made["@" + str(c["ref"])] = None
+                    continue  # its parent was not saved
+            if dataset is None:
+                if parent in proposal.anchor:
+                    dataset = proposal.anchor[parent]
+                elif parent:
+                    found = ctx.get_record(parent)
+                    dataset = found.dataset_name if found else None
+                else:
+                    dataset = next(iter(proposal.anchor.values()), None)
+                dataset = dataset or (ctx.dataset.name if ctx.dataset else None)
+            if dataset is None:
+                raise StepContractError("'create' needs a 'collection' here")
+            try:
+                rec = ctx.create_record(
+                    dataset, c["schema"], c.get("fields", {}), parent
+                )
+            except NotInMayChange:
+                rec = None
+            if c.get("ref") is not None:
+                made["@" + str(c["ref"])] = str(rec.id) if rec is not None else None
+        for rid in proposal.delete:
+            tick()
+            try:
+                ctx.delete_record(rid)
+            except NotInMayChange:
+                pass
+    finally:
+        ctx.saving_step = None
+        if gate is not None:
+            gate.by_proposal = False
 
 
 def hold_changes(
@@ -1490,7 +1452,11 @@ def hold_changes(
     if pending is None:
         apply_changes(ctx, changes, out_dir, records)
     else:
-        pending.add(propose_changes(ctx, changes, out_dir, records, step))
+        said = pending.add(propose_changes(ctx, changes, out_dir, records, step))
+        if said:
+            logging.getLogger("civex.workflows.executor").info(
+                "  [%s] %s", step or "step", said
+            )
 
 
 def apply_changes(
@@ -1501,9 +1467,18 @@ def apply_changes(
 
 
 def _may_delete(ctx: Any) -> bool:
-    """Whether the workflow lets its steps delete: `needs.capabilities` is
-    declared and grants `delete_record` (`delete` does). Not declared: no."""
+    """Whether the workflow lets its steps delete: its `needs.capabilities`
+    are not declared or grant `delete_record` (`delete` does), or its
+    `permissions.data` allows `delete` somewhere. What may be deleted is that
+    `permissions.data`, checked as the run saves."""
     from civex.workflows.host_api import granted
+    from civex.workflows.may_change import save_actions
 
     caps = getattr(ctx, "capabilities", None)
-    return caps is not None and "delete_record" in granted(caps)
+    gate = getattr(ctx, "gate", None)
+    rules = getattr(gate, "rules", None) or []
+    return (
+        caps is None
+        or "delete_record" in granted(caps)
+        or "delete" in save_actions(rules)
+    )

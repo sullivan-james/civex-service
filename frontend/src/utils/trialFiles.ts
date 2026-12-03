@@ -4,8 +4,7 @@ import type {
   TrialFilePreview,
   TrialRecordChange,
 } from '../api/workflows'
-import type { RunNote } from '../api/workflows'
-import type { StepLogEntry } from '../components/jobs/RunStepLog'
+import type { RunNote, RunStepDetail, StepBuilt } from '../api/workflows'
 
 /** One file a trial would store or drop, read from the file values of the
  * field it sits in (name, size and hash), so a host needs to send nothing
@@ -145,12 +144,22 @@ export function stepNotes(steps: StepExecution[]): {
   return { notes, notOnHost }
 }
 
-/** Each step as the run page lists them: what it printed, the host's own
- * lines, and what it ran in. */
-export function stepLogs(steps: StepExecution[]): StepLogEntry[] {
+/** A preview image is shown only if it is a data URL of a raster type. */
+export const SAFE_IMAGE =
+  /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/
+
+/** A trial's steps as a run's steps, for the same step blocks: its log, the
+ * runner's notes and its setup output apart, and what a host says of how its
+ * environment was made (`built`) and the wait before it. */
+export function trialSteps(steps: StepExecution[]): RunStepDetail[] {
   const strings = (v: unknown) =>
     Array.isArray(v) ? v.map((x) => String(x)) : undefined
   return steps.map((st) => {
+    const host = st as StepExecution & {
+      built?: StepBuilt | null
+      waited_seconds?: number | null
+      prepared_seconds?: number | null
+    }
     const env: Record<string, string> = {}
     const raw = st.outputs?.environment
     if (raw && typeof raw === 'object')
@@ -158,25 +167,18 @@ export function stepLogs(steps: StepExecution[]): StepLogEntry[] {
         if (typeof v === 'string' && v) env[k] = v
     return {
       step_id: st.step_id,
+      plugin: st.plugin,
       status: st.status,
       duration_seconds: st.duration_seconds ?? 0,
+      error: st.error,
+      depends_on: st.depends_on,
       log: strings(st.outputs?.log),
       notes: strings(st.outputs?.notes),
+      setup_log: strings(st.outputs?.setup_log),
       environment: env,
+      built: host.built ?? null,
+      waited_seconds: host.waited_seconds ?? null,
+      prepared_seconds: host.prepared_seconds ?? null,
     }
   })
 }
-
-/** Whether any step has something to show beyond its name. */
-export function hasStepLogs(entries: StepLogEntry[]): boolean {
-  return entries.some(
-    (e) =>
-      (e.log?.length ?? 0) > 0 ||
-      (e.notes?.length ?? 0) > 0 ||
-      Object.keys(e.environment ?? {}).length > 0,
-  )
-}
-
-/** A preview image is shown only if it is a data URL of a raster type. */
-export const SAFE_IMAGE =
-  /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/

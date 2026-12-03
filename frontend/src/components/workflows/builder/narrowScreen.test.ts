@@ -35,10 +35,8 @@ describe('the workflow editor on a narrow screen', () => {
     expect(offenders).toEqual([])
   })
 
-  it('stacks the steps above the test pane below xl', () => {
-    const builder = sources['./WorkflowBuilder.tsx']
-    expect(builder).toMatch(
-      /grid grid-cols-1 items-start gap-4 xl:grid-cols-\[minmax\(0,3fr\)/,
-    )
+  it('stacks the steps above the test pane on a narrow screen', () => {
+    // SplitPane stacks its panes below lg and draws the draggable divider above.
+    expect(sources['./WorkflowBuilder.tsx']).toMatch(/<SplitPane\b/)
   })
 })

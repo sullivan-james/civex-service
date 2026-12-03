@@ -1,14 +1,9 @@
 import { useMemo, useState } from 'react'
 import type { StepInfo } from '../../../api/steps'
-import type { StepFolder } from '../../../api/workflows'
-import { APPLY_STEP } from '../../../utils/workflowModel'
 import { Button, Input } from '../../ui'
 
 /** What a new step is, chosen before it exists. */
-export type StepKind =
-  | { kind: 'code' }
-  | { kind: 'plugin'; id: string }
-  | { kind: 'folder'; path: string }
+export type StepKind = { kind: 'code' } | { kind: 'plugin'; id: string }
 
 /** The groups of built-in steps, in the order they are offered. */
 export const CATEGORY_LABELS: Record<string, string> = {
@@ -38,40 +33,17 @@ function firstSentence(text: string | null | undefined): string {
 }
 
 /** Every kind of step that can be added, grouped and in order. */
-export function stepOptions(
-  plugins: StepInfo[],
-  folders: StepFolder[],
-): Option[] {
-  const apply = plugins.find((p) => p.id === APPLY_STEP)
+export function stepOptions(plugins: StepInfo[]): Option[] {
   const out: Option[] = [
     {
       key: 'code',
       group: 'Code',
-      name: 'Code file',
-      about: 'Runs a script you write, in Python, R or another language.',
+      name: 'Command',
+      about: 'Runs a command or a script you write, in Python, R or shell.',
       pick: { kind: 'code' },
     },
   ]
-  if (apply)
-    out.push({
-      key: apply.id,
-      group: 'Code',
-      name: apply.name,
-      about:
-        firstSentence(apply.description) ||
-        'Writes what the code steps above asked to change.',
-      pick: { kind: 'plugin', id: apply.id },
-    })
-  for (const f of folders.filter((f) => !f.error))
-    out.push({
-      key: `uses:${f.path}`,
-      group: 'Your steps',
-      name: f.name || f.path,
-      about: firstSentence(f.description),
-      pick: { kind: 'folder', path: f.path },
-    })
   const builtins = plugins
-    .filter((p) => p.id !== APPLY_STEP)
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((p) => ({
       key: p.id,
@@ -88,17 +60,15 @@ export function stepOptions(
  * makes nothing. */
 export function StepChooser({
   plugins,
-  folders = [],
   onPick,
   onCancel,
 }: {
   plugins: StepInfo[]
-  folders?: StepFolder[]
   onPick: (kind: StepKind) => void
   onCancel: () => void
 }) {
   const [q, setQ] = useState('')
-  const all = useMemo(() => stepOptions(plugins, folders), [plugins, folders])
+  const all = useMemo(() => stepOptions(plugins), [plugins])
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
   const shown = all.filter((o) =>
     words.every((w) => `${o.name} ${o.about}`.toLowerCase().includes(w)),

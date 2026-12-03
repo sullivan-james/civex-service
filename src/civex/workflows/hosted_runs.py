@@ -20,6 +20,7 @@ from typing import Any, Protocol, runtime_checkable
 __all__ = [
     "CancelsRuns",
     "HostArtifact",
+    "HostChainLink",
     "HostEnvironment",
     "HostSetupCommand",
     "KeepsStepFlow",
@@ -33,11 +34,14 @@ __all__ = [
     "RerunOptions",
     "RerunsRuns",
     "RunRequest",
+    "SavingProgress",
     "TRIAL_FINISHED",
     "HostTrial",
     "HostTrialRecord",
     "TriesWorkflows",
     "TrialRequest",
+    "HostSecret",
+    "KeepsSecrets",
 ]
 
 
@@ -47,6 +51,7 @@ MAX_FAILED_RECORDS = 100
 MAX_WARNINGS = 100
 # Most lines of one step's log (and of its host notes) a run page shows.
 MAX_STEP_LOG_LINES = 2000
+MAX_SETUP_LOG_LINES = 200
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,46 @@ class RunRequest:
     inputs: dict[str, Any] = field(default_factory=dict)
     # Who asked, as the project names them (`Project.actor`).
     actor: str | None = None
+
+
+@dataclass(frozen=True)
+class HostApproval:
+    """What a run waiting for approval would get, for whoever approves it."""
+
+    # Who caused it (started it, or made the edits that triggered it), as the
+    # host names them.
+    caused_by: list[str] = field(default_factory=list)
+    # The secrets it would be given, by name.
+    secrets: list[str] = field(default_factory=list)
+    # Its internet access (`full`, a list of hosts, ...); None: none.
+    network: str | None = None
+    # When it lapses unapproved.
+    until: datetime | None = None
+
+
+@dataclass(frozen=True)
+class SavingProgress:
+    """How far a run's save has got while it saves: what a host is told
+    (`run_job(..., on_saving=...)`, as a dict) and gives back on its run."""
+
+    # Record changes (a record's fields set, a record made or deleted) gone
+    # through so far, saved or left out, of those the save holds.
+    done: int
+    total: int
+    # The save stage so far (`ChangeGate.save_stage`); None: not known.
+    save: dict[str, Any] | None = None
+
+    @classmethod
+    def from_report(cls, report: Any) -> SavingProgress | None:
+        """What `on_saving` was told, as kept by a host; None for anything else."""
+        if not isinstance(report, dict):
+            return None
+        try:
+            done, total = int(report.get("done") or 0), int(report.get("total") or 0)
+        except (TypeError, ValueError):
+            return None
+        save = report.get("save")
+        return cls(done, total, save if isinstance(save, dict) else None)
 
 
 @dataclass(frozen=True)
@@ -97,11 +142,25 @@ class HostRun:
     stage: str | None = None
     # Whether the person asking started this run; None: the host does not say.
     mine: bool | None = None
+    # The version of the workflow it ran (its History); None: not known.
+    version: int | None = None
     # How many records it did not get done so far; None: not tracked.
     failed: int | None = None
     # For a run made in chunks: how many are done, and how many there are.
     chunks_done: int | None = None
     chunks_total: int | None = None
+    # Changes the workflow's `may_change` did not let it save.
+    not_allowed_count: int = 0
+    # A run held for review (status `review`): how many changes it holds, and
+    # until when (`may_change.REVIEW_DAYS`); None otherwise.
+    held_count: int | None = None
+    held_until: datetime | None = None
+    # A run waiting for approval to run (status `approval`): nothing of it
+    # has run yet. None otherwise.
+    approval: HostApproval | None = None
+    # Seconds it spent saving what its steps proposed (the run's last phase);
+    # None: not known.
+    saving_seconds: float | None = None
     # Who started it, as the host names them; None for a run that started by
     # itself, or when the host does not say.
     started_by: str | None = None
@@ -112,13 +171,45 @@ class HostRun:
     # For a run started again from another: that run's id (the page links to
     # it). None: not a rerun, or the host does not say.
     rerun_of: str | None = None
+    # Since when the run has been at its `stage` (queued since it was asked
+    # for, waiting since its step was queued for a runner, ...): a page counts
+    # the time in the current stage from it. None: not known.
+    stage_since: datetime | None = None
+    # While the run saves what its steps proposed (a run of many records
+    # saves once per record, or per chunk: this is the save going now). None:
+    # not saving, or the host does not say.
+    saving_progress: SavingProgress | None = None
+    # While the host gets the first step ready (stage `gathering`): how many
+    # of the run's records it has read so far, of how many. None: not known.
+    preparing_done: int | None = None
+    preparing_total: int | None = None
+    # Whether the run sets up an environment before its steps (a step runs a
+    # program), so a page shows that stage from the start.
+    has_setup: bool = False
 
+
+# Statuses a host may give a run beside civex's own: `approval` (waiting for
+# someone to approve it before anything runs) and `not_started` (a trigger
+# the host did not act on; `error` says why).
+STATUS_APPROVAL = "approval"
+STATUS_NOT_STARTED = "not_started"
 
 STAGE_QUEUED = "queued"
 STAGE_WAITING = "waiting_for_runner"
+STAGE_GATHERING = (
+    "gathering"  # the host is getting records and inputs ready for the first step
+)
+STAGE_NO_RUNNER = "no_runner"  # a step waits and no runner is online to take it
 STAGE_PREPARING = "preparing"
 STAGE_RUNNING = "running"
-STAGES = (STAGE_QUEUED, STAGE_WAITING, STAGE_PREPARING, STAGE_RUNNING)
+STAGES = (
+    STAGE_QUEUED,
+    STAGE_GATHERING,
+    STAGE_WAITING,
+    STAGE_NO_RUNNER,
+    STAGE_PREPARING,
+    STAGE_RUNNING,
+)
 
 
 @dataclass(frozen=True)
@@ -126,7 +217,9 @@ class HostStep:
     """One step of a run and how it went."""
 
     id: str
-    # pending, running, completed, failed, cancelled or skipped.
+    # pending, running, completed, failed, cancelled or skipped. A host lists
+    # every step of the workflow from the start, in order: those not reached
+    # yet as pending (skipped once the run has ended without them).
     status: str
     # How long the step itself ran: not counting the wait for a runner or
     # getting its sandbox ready, which are given apart below.
@@ -139,6 +232,10 @@ class HostStep:
     # What the step itself printed, one line each (at most `MAX_STEP_LOG_LINES`,
     # the last ones when there were more).
     log: list[str] = field(default_factory=list)
+    # What its setup commands printed (`built.setup`), one line each (at most
+    # `MAX_SETUP_LOG_LINES`, the last ones), apart from `log`: a page shows
+    # them with the environment, before the steps.
+    setup_log: list[str] = field(default_factory=list)
     # What the host did for this step, in its own words ("cache restored",
     # "warm sandbox reused", "installed requirements"), apart from `log`.
     notes: list[str] = field(default_factory=list)
@@ -152,6 +249,11 @@ class HostStep:
     # (a step on many records: the first record's, which the rest reused).
     # None: the host says nothing more than `environment`.
     built: HostEnvironment | None = None
+    # The step's own name, when the workflow gives one.
+    name: str | None = None
+    # When the step itself began (after its wait and getting ready); a page
+    # counts a running step's time from it. None: not started, or not known.
+    started_at: datetime | None = None
 
 
 # Bounds on what a host says about an environment.
@@ -169,6 +271,11 @@ class HostSetupCommand:
     # None: not known (the setup ran as one script and only its whole time is
     # known, or it stopped before this command).
     exit_code: int | None = None
+    # The host kept this line's result from an earlier run (nothing ran now:
+    # `seconds` and `exit_code` stay None).
+    reused: bool = False
+    # When a reused line was built, if the host knows.
+    built_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -206,6 +313,10 @@ class HostEnvironment:
     scratch_mb: int | None = None
     peak_memory_mb: float | None = None
     cpu_seconds: float | None = None
+    # Of its scratch space (`scratch_mb`), how much it held at the end and at
+    # most. None: not measured.
+    scratch_used_mb: float | None = None
+    scratch_peak_mb: float | None = None
     # Where it ran: the runner's name, the sandbox ("gVisor"), whether a
     # sandbox kept from an earlier step was reused, and the time to start it.
     runner: str | None = None
@@ -263,6 +374,19 @@ class HostArtifact:
 
 
 @dataclass(frozen=True)
+class HostChainLink:
+    """A run before or after this one in a chain of workflows
+    (`triggers.workflow_finished`)."""
+
+    workflow: str
+    # The run, when there is one; None: the workflow will start when this
+    # run ends (it has not yet).
+    run_id: str | None = None
+    # As `HostRun.status`; "pending" for one that will start.
+    status: str = "pending"
+
+
+@dataclass(frozen=True)
 class HostRunDetail:
     run: HostRun
     log: list[str] = field(default_factory=list)
@@ -296,6 +420,14 @@ class HostRunDetail:
     # still has them. None: civex's own runs say (kept with them).
     flow_hours: float | None = None
     flow_kept: bool = False
+    # Whether the caller may approve or reject what a run waiting for review
+    # holds (`ReviewsRuns`).
+    can_review: bool = False
+    # The chain this run is in: the run whose end started it, and the runs it
+    # started (or the workflows that will start when it ends). None and
+    # empty: it is in no chain.
+    after: HostChainLink | None = None
+    then: list[HostChainLink] = field(default_factory=list)
 
 
 @runtime_checkable
@@ -315,6 +447,64 @@ class HostedRuns(Protocol):
         is the host's own id for the run, or the id of a civex run (job) the
         host made for it: that is how a record's "runs that changed this
         record" reach the host's page."""
+        ...
+
+
+@runtime_checkable
+class CountsRunsByVersion(Protocol):
+    """What a host adds to `HostedRuns` so a workflow's History can say how
+    many runs used each version."""
+
+    def runs_by_version(self, workflow: str) -> dict[int, int]:
+        """`{version: runs}` of `workflow`'s runs that recorded a version."""
+        ...
+
+
+@dataclass
+class HostRuleChoice:
+    """Something a rule can name: a group of people the host keeps."""
+
+    id: str
+    name: str
+    # How many people it holds, when the host says.
+    count: int | None = None
+
+
+@dataclass
+class HostRule:
+    """One of a workflow's rules on the host, such as who may run it: what it
+    is called, a line on what choosing nothing means, and what is chosen."""
+
+    key: str
+    label: str
+    help: str
+    chosen: list[str] = field(default_factory=list)
+
+
+@dataclass
+class HostWorkflowRules:
+    rules: list[HostRule]
+    choices: list[HostRuleChoice]
+    # Where the person manages the choices (the host's own page).
+    manage_url: str | None = None
+    can_edit: bool = False
+
+
+@runtime_checkable
+class SetsWorkflowRules(Protocol):
+    """What a host adds to `HostedRuns` so a workflow's Settings can show and
+    change the host's rules for it (who may run it, whose runs wait for
+    approval): civex draws them, the host decides what they mean."""
+
+    def workflow_rules(self, workflow: str) -> HostWorkflowRules:
+        """Raise `NotAllowedError` when the person may not see them."""
+        ...
+
+    def set_workflow_rules(
+        self, workflow: str, chosen: dict[str, list[str]]
+    ) -> HostWorkflowRules:
+        """Set each named rule to the chosen ids. Raise `NotAllowedError` or
+        `ValidationError` to refuse."""
         ...
 
 
@@ -454,6 +644,12 @@ class HostTrialRecord:
     unapplied: bool = False
     # The record was made up for the trial (`TrialRequest.made_up`).
     made_up: bool = False
+    # `TrialResult.not_allowed` / `.wanted`: what `may_change` would refuse,
+    # and what the trial wanted to change.
+    not_allowed: list[dict[str, Any]] = field(default_factory=list)
+    wanted: list[dict[str, Any]] = field(default_factory=list)
+    # `TrialResult.save`: the save stage a run would have (`ChangeGate.save_stage`).
+    save: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -470,6 +666,35 @@ class HostTrial:
     # has: `queued` (no runner has taken it), `preparing` (its environment is
     # being made), the last lines of its log. civex holds it to fixed limits.
     live: dict[str, Any] | None = None
+
+
+@runtime_checkable
+class ReviewsRuns(Protocol):
+    """What a host adds to `HostedRuns` for workflows with `review: true`: a
+    run of one ends `review`, its changes held in civex's own runs of it
+    (`jobs_of`), which `/runs/{id}/changes` shows. The host saves them with
+    `civex.workflows.host.approve_held` (each change checked again against the
+    workflow and the permissions of the project it passes) or drops them with
+    `reject_held`, and lets them lapse with `expire_held`."""
+
+    def approve(self, run_id: str) -> HostRun:
+        """Save what the run holds. Raise `NotAllowedError`/`ValidationError`
+        to refuse."""
+        ...
+
+    def reject(self, run_id: str) -> HostRun:
+        """Drop what the run holds. Raise as `approve` does."""
+        ...
+
+
+@runtime_checkable
+class ListsReviews(Protocol):
+    """What a host adds to `ReviewsRuns` so a linked computer can review too:
+    the runs of this project waiting for the person asking (runs waiting for
+    approval to run, and runs holding changes for review) that they may
+    approve. `approve`/`reject` decide them."""
+
+    def reviews(self) -> list[HostRun]: ...
 
 
 @runtime_checkable
@@ -492,4 +717,34 @@ class TriesWorkflows(Protocol):
     def cancel_trial(self, trial_id: str) -> None:
         """Stop a trial nobody is waiting for any more (a finished one is left
         as it is). Raise `NotAllowedError` to refuse."""
+        ...
+
+
+@dataclass
+class HostSecret:
+    """A secret value the host holds for this project's workflows: its name
+    and when it was last set. Never the value."""
+
+    name: str
+    updated_at: str | None = None
+
+
+@runtime_checkable
+class KeepsSecrets(Protocol):
+    """What a host adds to `HostedRuns` so the editor sets secret values where
+    they are used: the host keeps them, gives each run only the ones its
+    workflow names (`permissions.secrets`), and never shows one again. Whoever
+    may edit workflows may set and remove them (civex checks that first)."""
+
+    def secrets(self) -> list[HostSecret]:
+        """The secrets that have a value, by name."""
+        ...
+
+    def set_secret(self, name: str, value: str) -> None:
+        """Set or replace one. Raise `ValidationError` to refuse the value,
+        `NotAllowedError` the caller."""
+        ...
+
+    def delete_secret(self, name: str) -> bool:
+        """Remove one; False when there was none."""
         ...

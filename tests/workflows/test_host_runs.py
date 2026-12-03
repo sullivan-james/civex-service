@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import sys
 
 import pytest
 from fastapi.testclient import TestClient
 
+from workflows.may import on_this_machine, python_line
 from civex.config import FileConfigStore, load_config_at
 from civex.context import build_context, build_local_context
 from civex.domain import features, permissions as p
@@ -29,10 +29,13 @@ _CODE = (
 
 _WF = {
     "name": "tag",
-    "runs_on": "server",
+    "setup": {"hub": {"image": "img:1"}},
     "triggers": {"record_created": {"schema": "sample"}},
     "batch": True,
-    "steps": [{"id": "s", "run": f"{sys.executable} - <<'PY'\n{_CODE}PY\n"}],
+    "steps": [{"id": "s", "run": python_line(_CODE)}],
+    "permissions": {
+        "data": [{"kind": "sample", "fields": ["label"], "can": ["update"]}]
+    },
 }
 
 
@@ -54,7 +57,7 @@ def host(tmp_path: Path):
             actor=actor,
             permissions=perms,
             features=frozenset({features.WORKFLOW_RUNS}),  # no LOCAL_WORKFLOWS
-            step_runner=LocalStepRunner(root / "_civex"),
+            step_runner=on_this_machine(LocalStepRunner(root / "_civex")),
         )
 
     yield owner, recs, project, root
@@ -98,17 +101,6 @@ def test_a_host_without_write_permission_gets_a_failed_run_and_no_change(host) -
     check = build_local_context(load_config_at(root))
     assert check.record_svc.get(str(recs[0].id)).data["label"] == "0"
     check.close()
-
-
-def test_a_workflow_for_another_place_is_not_run(host) -> None:
-    _, recs, project, _ = host
-    wf = WorkflowDef.model_validate({**_WF, "runs_on": "device"})
-    ctx = build_context(project(Permissions.of(p.READ, p.WRITE_RECORDS)))
-    from civex.domain.exceptions import ValidationError
-
-    with pytest.raises(ValidationError):
-        ctx.job_svc.enqueue_run(wf, recs, place="server")
-    ctx.close()
 
 
 def test_runs_are_readable_through_the_api(
@@ -229,3 +221,21 @@ def test_a_run_log_starts_with_the_run_not_its_definition_or_the_schema_check(
     assert "name='tag'" not in run.log and "WorkflowDef" not in run.log
     assert "[s] ✓" in run.log and "▶ workflow" not in run.log
     assert "civex.workflows" not in run.log and "INFO" not in run.log
+
+
+def test_a_host_hears_how_far_a_runs_save_has_got(host) -> None:
+    from civex.workflows.host import run_job
+
+    owner, recs, project, _ = host
+    wf = WorkflowDef.model_validate(_WF)
+    perms = Permissions.of(p.READ, p.WRITE_RECORDS)
+    ctx = build_context(project(perms))
+    job = ctx.job_svc.enqueue_run(wf, recs, place="server")
+    ctx.commit()
+    ctx.close()
+
+    told: list[dict] = []
+    done = run_job(project(perms), job.id, workflows={"tag": wf}, on_saving=told.append)
+    assert done is not None and done.status == "completed"
+    assert told and told[0]["done"] == 0
+    assert told[-1]["done"] == told[-1]["total"] > 0

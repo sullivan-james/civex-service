@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 import time
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import typer
 
@@ -149,9 +149,10 @@ def get_ctx() -> AppContext:
         raise typer.Exit(1)
 
 
-def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list[dict]]:
+def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, Any, bool]:
     """Execute one workflow job. Returns (per-step execution records,
-    captured log output, affected records). Raises on failure -- the
+    captured log output, the run's `WorkflowContext`, whether it is held for
+    review), for `run.finish_job` to record. Raises on failure -- the
     exception carries whatever per-step records did complete as
     `.step_executions` (CIVEX-117)."""
     import contextlib
@@ -160,7 +161,8 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list
 
     from civex.workflows.builtins import BUILTINS
     from civex.workflows import executor
-    from civex.workflows.run import bring_files_here, prepare_context
+    from civex.workflows.may_change import ChangeGate
+    from civex.workflows.run import Held, bring_files_here, prepare_context
 
     config = cli_load_config()
 
@@ -206,6 +208,8 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list
             # each other; without it every hop here would start again at 0.
             wf_ctx = prepare_context(ctx, job)
             bring_files_here(ctx, wf_def, wf_ctx)
+            wf_ctx.gate = ChangeGate(wf_def.permissions.data)
+            held = False
             try:
                 # Whatever the run writes is one event in history, and is
                 # kept only if the run gets to the end.
@@ -221,6 +225,11 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list
                         default_timeout_seconds=config.workflows.step_timeout,
                         should_stop=lambda: ctx.job_svc.should_stop(job.id),
                     )
+                    if wf_def.permissions.review and wf_ctx.gate.ops:
+                        # Held for review: undone here, saved when approved.
+                        raise Held()
+            except Held:
+                held = True
             except JobCancelled as e:
                 # Stopped on purpose: what it touched before stopping is kept.
                 e.affected_records = wf_ctx.affected_records  # type: ignore[attr-defined]
@@ -229,11 +238,15 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, list
         root.removeHandler(handler)
         root.setLevel(prev_level)
 
-    return step_executions, buf.getvalue(), wf_ctx.affected_records
+    return step_executions, buf.getvalue(), wf_ctx, held
 
 
 def drain_jobs(ctx: AppContext) -> None:
     """Run all pending jobs inline. Prints a line per job."""
+    from civex.workflows.review import expire_held
+    from civex.workflows.run import finish_job
+
+    expire_held(ctx)
     while True:
         job = ctx.job_svc.claim_pending()
         if job is None:
@@ -244,9 +257,10 @@ def drain_jobs(ctx: AppContext) -> None:
         failure: Exception | None = None
         step_executions: list[dict] = []
         log = ""
-        affected_records: list[dict] = []
+        wf_ctx = None
+        held = False
         try:
-            step_executions, log, affected_records = run_job(job, ctx)
+            step_executions, log, wf_ctx, held = run_job(job, ctx)
         except Exception as e:
             failure = e
 
@@ -273,13 +287,18 @@ def drain_jobs(ctx: AppContext) -> None:
         # user re-runs the command (CIVEX-296 stability review).
         try:
             if failure is None:
-                ctx.job_svc.mark_completed(
+                finish_job(
+                    ctx,
                     job.id,
+                    wf_ctx,
+                    held,
                     log=log or None,
                     step_executions=step_executions,
-                    affected_records=affected_records,
                 )
                 ctx.commit()
+                if held:
+                    console.print("    [warning]⏸ waiting for review[/warning]")
+                    continue
                 warned = sum(
                     len((x.get("outputs") or {}).get("warnings") or [])
                     for x in step_executions or []

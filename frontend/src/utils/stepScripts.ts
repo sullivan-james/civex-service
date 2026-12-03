@@ -18,20 +18,3 @@ export async function saveScripts(scripts: Record<string, string>) {
   for (const [path, text] of Object.entries(scripts))
     await workflowsApi.saveScript(path, text)
 }
-
-/** Where a workflow's YAML says it runs: `runs_on: server`, else a device (the
- * default, as civex reads it). */
-export function runsOn(yaml: string): 'device' | 'server' {
-  const m = /(?:^|[{,])\s*runs_on:\s*["']?(\w+)/m.exec(yaml)
-  return m?.[1] === 'server' ? 'server' : 'device'
-}
-
-/** The YAML with `runs_on: server` added after `name:` when it names no place:
- * a workflow made on a host runs there. */
-export function defaultToServer(yaml: string): string {
-  if (/^runs_on:/m.test(yaml)) return yaml
-  const name = /^name:.*$/m.exec(yaml)
-  if (!name) return `runs_on: server\n${yaml}`
-  const end = name.index + name[0].length
-  return `${yaml.slice(0, end)}\nruns_on: server${yaml.slice(end)}`
-}

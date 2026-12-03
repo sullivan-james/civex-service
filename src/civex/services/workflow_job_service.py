@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from datetime import datetime
 from pathlib import Path
 from collections.abc import Callable
 from typing import Any
@@ -16,6 +17,7 @@ from civex.repositories.protocols import WorkflowJobRepository
 from civex.workflows.definition import (
     MAX_RUN_RECORDS,
     WorkflowDef,
+    can_run_in,
     load_workflow,
     record_kind,
 )
@@ -41,6 +43,12 @@ _PASSING_CHUNK = 500
 
 #: The trigger of a run another workflow's finishing started.
 WORKFLOW_FINISHED = "workflow_finished"
+
+
+def _not_here(wf: WorkflowDef, place: str) -> str:
+    if place == "server":
+        return f"'{wf.name}' has commands and no hub setup: it can't run here."
+    return f"'{wf.name}' can't run on a computer."
 
 
 def _job_records(job: WorkflowJobDTO) -> list[uuid.UUID]:
@@ -100,6 +108,11 @@ def _summarise(value: object) -> str | None:
         return f"{len(value)} item{'' if len(value) == 1 else 's'}"
     text = str(value)
     return text if len(text) <= _VALUE_CHARS else text[: _VALUE_CHARS - 1] + "…"
+
+
+# The status a chain shows for a follower that ran on many records: the most
+# telling of its runs.
+_CHAIN_RANK = {"running": 3, "pending": 2, "failed": 1}
 
 
 class WorkflowJobService:
@@ -403,12 +416,12 @@ class WorkflowJobService:
         with `changed_fields` (for `record_updated`) held to a trigger's
         `fields:` list. The one matching rule: `trigger_for_record` enqueues a
         run for each, and a plan (a bulk edit's) counts them without enqueuing.
-        Only workflows that run in `place` (`runs_on`: "device" here, "server"
+        Only workflows that can run in `place` ("device" here, "server"
         for a host that runs those) are matched.
         Pausing and the chain depth are the caller's to ask."""
         matched: list[WorkflowDef] = []
         for wf in self._load_workflows():
-            if wf.triggers is None or not wf.enabled or wf.runs_on != place:
+            if wf.triggers is None or not wf.enabled or not can_run_in(wf, place):
                 continue
             trigger_def = getattr(wf.triggers, event, None)
             if trigger_def is None or trigger_def.schema_name != schema_name:
@@ -427,11 +440,6 @@ class WorkflowJobService:
     ) -> WorkflowJobDTO:
         if self.is_paused():
             raise ValidationError(PAUSED_MESSAGE)
-        wf = self.find_workflow(workflow_name)
-        if wf is not None and wf.runs_on != "device":
-            raise ValidationError(
-                f"'{wf.name}' runs on a {wf.runs_on}, not on this device."
-            )
         return self._repo.enqueue(
             workflow_name,
             record.id,
@@ -452,8 +460,6 @@ class WorkflowJobService:
         time; the caller commits. `input_data`: what each run starts with."""
         if self.is_paused():
             raise ValidationError(PAUSED_MESSAGE)
-        if wf.runs_on != "device":
-            raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
         if not wf.batch:
             return [
                 self._repo.enqueue(wf.name, rid, "manual", input_data=input_data)
@@ -496,8 +502,8 @@ class WorkflowJobService:
             raise ValidationError(PAUSED_MESSAGE)
         if not records:
             raise ValidationError("A run needs at least one record.")
-        if wf.runs_on != place:
-            raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
+        if not can_run_in(wf, place):
+            raise ValidationError(_not_here(wf, place))
         if depth >= MAX_JOB_DEPTH:
             raise ValidationError("Too many runs started by runs in a chain.")
         if len(records) > MAX_RUN_RECORDS:
@@ -532,8 +538,8 @@ class WorkflowJobService:
             raise ValidationError(f"'{wf.name}' has no schedule.")
         if self.is_paused() or not wf.enabled:
             return []
-        if wf.runs_on != place:
-            raise ValidationError(f"'{wf.name}' runs on a {wf.runs_on}, not here.")
+        if not can_run_in(wf, place):
+            raise ValidationError(_not_here(wf, place))
         if schedule.schema_name is None:
             return [self._repo.enqueue(wf.name, None, "schedule")]
         if self._records is None:
@@ -576,7 +582,7 @@ class WorkflowJobService:
         # The project's own workflows: never take a run of one that runs
         # somewhere else (a server drain doesn't take device runs, nor the
         # reverse).
-        elsewhere = [w.name for w in self._load_workflows() if w.runs_on != place]
+        elsewhere = [w.name for w in self._load_workflows() if not can_run_in(w, place)]
         return self._repo.claim_pending(skip=elsewhere, job_ids=job_ids)
 
     def mark_cancelled(
@@ -640,6 +646,44 @@ class WorkflowJobService:
         )
         self._follow(job_id, succeeded=False, place=place)
 
+    def mark_held(
+        self,
+        job_id: uuid.UUID,
+        saving: dict,
+        log: str | None = None,
+        step_executions: list[dict] | None = None,
+    ) -> None:
+        """A run of a workflow with `review: true` that ended: nothing saved,
+        its changes held in `saving["held"]` until someone approves or rejects
+        them (`workflows.review`). Its followers wait for that."""
+        self._repo.mark_completed(
+            job_id, log=log, step_executions=step_executions, affected_records=[]
+        )
+        if self._repo.status_of(job_id) == "completed":  # not cancelled meanwhile
+            self._repo.set_saving(job_id, saving, status="review")
+
+    def set_saving(
+        self,
+        job_id: uuid.UUID,
+        saving: dict | None,
+        status: str | None = None,
+        affected_records: list[dict] | None = None,
+        place: str | None = None,
+    ) -> None:
+        """Keep how a run's saving went; with `status` move it on (a held run
+        saved, rejected or expired). A held run saved on a device (`place`)
+        queues the workflows that follow it."""
+        self._repo.set_saving(job_id, saving, status, affected_records)
+        if status == "completed" and place is not None:
+            self._follow(job_id, succeeded=True, place=place)
+
+    def held_before(self, when: datetime) -> list[uuid.UUID]:
+        return self._repo.held_before(when)
+
+    def savings_of(self, job_ids: list[uuid.UUID]) -> list[tuple[str, dict]]:
+        """(status, saving) of those runs whose saving said something."""
+        return self._repo.savings_of(job_ids)
+
     # -- one workflow after another ----------------------------------------------
 
     def _follow(self, job_id: uuid.UUID, *, succeeded: bool, place: str) -> None:
@@ -681,6 +725,57 @@ class WorkflowJobService:
             names.add(current.workflow_name)
         return names
 
+    def chain_of(
+        self, job: WorkflowJobDTO
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """The chain a run is in, for its page: the run whose end started it
+        (`{workflow, run_id, status}`), and the runs its end started, one per
+        workflow (a follower runs once per record), or while it has not
+        ended, the workflows that will start then (`run_id` None)."""
+        after = None
+        cause = (job.trigger_detail or {}).get("caused_by")
+        if isinstance(cause, dict) and cause.get("job_id"):
+            try:
+                parent = self._repo.get_by_id(uuid.UUID(str(cause["job_id"])))
+            except ValueError:
+                parent = None
+            after = {
+                "workflow": parent.workflow_name
+                if parent
+                else str(cause.get("workflow") or ""),
+                "run_id": str(parent.id) if parent else None,
+                "status": parent.status if parent else "completed",
+            }
+        followers = [
+            w.name
+            for w in self._load_workflows()
+            if w.triggers is not None
+            and w.triggers.workflow_finished is not None
+            and w.triggers.workflow_finished.workflow == job.workflow_name
+        ]
+        then: list[dict[str, Any]] = []
+        if not followers:
+            return after, then
+        if job.status in ("pending", "running"):
+            return after, [
+                {"workflow": n, "run_id": None, "status": "pending"} for n in followers
+            ]
+        by: dict[str, dict[str, Any]] = {}
+        for name in followers:
+            for f in self._repo.list_all(
+                workflow=name, trigger=WORKFLOW_FINISHED, limit=200
+            ):
+                caused = (f.trigger_detail or {}).get("caused_by") or {}
+                if str(caused.get("job_id")) != str(job.id):
+                    continue
+                link = by.setdefault(
+                    name, {"workflow": name, "run_id": str(f.id), "status": f.status}
+                )
+                if _CHAIN_RANK.get(f.status, 0) > _CHAIN_RANK.get(link["status"], 0):
+                    link["status"] = f.status
+        then = list(by.values())
+        return after, then
+
     def _queue_followers(self, job_id: uuid.UUID, succeeded: bool) -> None:
         if self.is_paused():
             return
@@ -693,7 +788,6 @@ class WorkflowJobService:
             wf
             for wf in self._load_workflows()
             if wf.enabled
-            and wf.runs_on == "device"
             and wf.triggers is not None
             and wf.triggers.workflow_finished is not None
             and wf.triggers.workflow_finished.workflow == parent.workflow_name

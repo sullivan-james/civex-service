@@ -690,7 +690,8 @@ class WorkflowJob(Base):
     A queued or completed workflow execution.
     Jobs are enqueued automatically when a record event matches a workflow trigger,
     or manually via `civex worker enqueue`. The worker drains pending jobs in order.
-    status: pending → running → completed | failed | cancelled
+    status: pending → running → completed | failed | cancelled, or (a run
+    held for review) → review → completed | rejected | expired
     trigger: record_created | record_updated | schedule | workflow_finished | manual
     """
 
@@ -752,6 +753,10 @@ class WorkflowJob(Base):
     warning_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
+    # How the run's saving went (`workflows.may_change`): {"seconds",
+    # "not_allowed": [...], "not_allowed_count", and while it waits for review
+    # (status `review`) "held": [ops], "held_count", "held_until"}.
+    saving: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
 
     record: Mapped[Record] = relationship("Record")
     warnings: Mapped[list["JobWarning"]] = relationship(
@@ -1491,6 +1496,38 @@ class LibraryItem(Base):
     )
     published_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
     published_at: Mapped[datetime] = mapped_column(_UTCDateTime(), default=_now)
+
+
+class WorkflowRunning(Base):
+    """A host that keeps workflows in its library (`WORKFLOW_LIBRARY`): which
+    saved version of a workflow runs there and whether it is on. Chosen, never
+    the newest by itself: a version a device publishes waits for a person to
+    use it (`LibraryService.use_version`)."""
+
+    __tablename__ = "workflow_running"
+
+    name: Mapped[str] = mapped_column(String(100), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    changed_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    changed_at: Mapped[datetime] = mapped_column(_UTCDateTime(), default=_now)
+
+
+class WorkflowChange(Base):
+    """One change of what runs (`workflow_running`): the version used
+    (`kind` "version", `from_version` -> `to_version`) or switched on/off
+    (`kind` "on"/"off"), by whom and when. The workflow's History."""
+
+    __tablename__ = "workflow_changes"
+    __table_args__ = (Index("ix_workflow_changes_name_at", "name", "at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    from_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    to_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    by: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    at: Mapped[datetime] = mapped_column(_UTCDateTime(), default=_now)
 
 
 class SyncConflict(Base):

@@ -1,26 +1,27 @@
 import { useEffect, useState, type MutableRefObject } from 'react'
 import { workflowsApi } from '../../../api/workflows'
-import { Button, Disclosure, Field, Input } from '../../ui'
+import { Button, Field, Input } from '../../ui'
 import { languageFor } from '../../../utils/editorLanguages'
 import { starterCode, type StarterIo } from '../../../utils/starterCode'
 import {
-  FILE_LANGUAGES,
-  defaultImageOf,
+  STEP_LANGUAGES,
   fileFor,
   fileLine,
-  fileNameProblem,
   fileOfRunLine,
-  inlineWarning,
   languageOfFile,
-  languageOfImage,
   type StepLanguage,
 } from '../../../utils/stepLanguage'
 import type { DraftRun } from '../../../utils/workflowModel'
 import { useWorkflowFiles } from '../WorkflowFiles'
 import { CommandEditor } from './CommandEditor'
 
-/** A free name for a step's file: `clean.py`, else `clean-2.py`. */
-function freeName(id: string, lang: StepLanguage, taken: string[]) {
+/** The languages "New script" offers, in order. */
+export const NEW_SCRIPT_LANGUAGES: StepLanguage[] = ['r', 'python', 'shell']
+  .map((id) => STEP_LANGUAGES.find((l) => l.id === id))
+  .filter((l): l is StepLanguage => !!l)
+
+/** A free name for a step's script: `clean.py`, else `clean-2.py`. */
+export function freeName(id: string, lang: StepLanguage, taken: string[]) {
   const base = fileFor(id, lang)
   if (!taken.includes(base)) return base
   const dot = base.lastIndexOf('.')
@@ -30,79 +31,12 @@ function freeName(id: string, lang: StepLanguage, taken: string[]) {
   }
 }
 
-/** A code step with no code yet: pick a language (the file is named after the
- * step) or name the file. Either way it starts with working code. */
-function NewCode({
-  id,
-  suggested,
-  taken,
-  error,
-  onFile,
-}: {
-  id: string
-  suggested: StepLanguage
-  taken: string[]
-  error?: string
-  onFile: (name: string, lang: StepLanguage) => void
-}) {
-  const [name, setName] = useState('')
-  const problem = name.trim() ? fileNameProblem(name.trim()) : null
-  const first = FILE_LANGUAGES.find((l) => l.id === suggested.id)
-  const ordered = first
-    ? [first, ...FILE_LANGUAGES.filter((l) => l !== first)]
-    : FILE_LANGUAGES
-  return (
-    <Field label="Code" error={error}>
-      <div className="space-y-2">
-        <p className="flex flex-wrap items-center gap-2 text-sm">
-          <span>Write it in</span>
-          {ordered.map((l, i) => (
-            <Button
-              key={l.id}
-              size="sm"
-              variant={i === 0 ? 'primary' : 'default'}
-              onClick={() => onFile(freeName(id, l, taken), l)}
-            >
-              {l.label}
-            </Button>
-          ))}
-        </p>
-        <form
-          className="flex flex-wrap items-center gap-2 text-sm"
-          onSubmit={(e) => {
-            e.preventDefault()
-            const n = name.trim()
-            if (n && !fileNameProblem(n)) onFile(n, languageOfFile(n))
-          }}
-        >
-          <span className="text-fg-muted">or a file</span>
-          <Input
-            size="sm"
-            className="w-48 font-mono"
-            aria-label="File name"
-            placeholder={fileFor(id, ordered[0])}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <Button size="sm" type="submit" disabled={!name.trim() || !!problem}>
-            Use
-          </Button>
-          {problem && <span className="text-xs text-danger">{problem}</span>}
-        </form>
-      </div>
-    </Field>
-  )
-}
-
-/** A commands step's code: a file of the workflow's folder (`file: clean.py`),
- * run by what its extension says. A new step asks for the language or the
- * file's name and starts with working code. A step written by hand as a run
- * line (`run: python clean.py`) shows its file the same way and becomes
- * `file:` once its code is edited; code written inline is shown as it is. */
+/** A command step's code: one Run line. "New script" makes a file in the
+ * workflow's folder (`steps/<workflow>/`) with code that works and fills the
+ * line; a line that runs one of the workflow's files opens that file here. */
 export function StepCode({
   id,
   run,
-  workflowImage,
   scripts,
   onScripts,
   error,
@@ -113,18 +47,23 @@ export function StepCode({
 }: {
   id: string
   run: DraftRun
-  workflowImage: string
   scripts: Record<string, string>
   onScripts: (scripts: Record<string, string>) => void
   error?: string
   failedLine?: number | null
   insertRef?: MutableRefObject<((text: string) => void) | null>
-  /** What the step gets and gives, for the code it can start from. */
+  /** What the step gets and gives, for the code a new script starts with. */
   io?: StarterIo
   onChange: (run: DraftRun) => void
 }) {
   const { files, folder, failure } = useWorkflowFiles()
-  const file = run.file ?? fileOfRunLine(run.command, files)
+  const taken = [
+    ...files,
+    ...Object.keys(scripts)
+      .filter((p) => folder && p.startsWith(folder))
+      .map((p) => p.slice(folder?.length ?? 0)),
+  ]
+  const file = fileOfRunLine(run.command, taken)
   const path = file && folder ? folder + file : null
   const [loaded, setLoaded] = useState<Record<string, string>>({})
   useEffect(() => {
@@ -135,145 +74,51 @@ export function StepCode({
         .catch(() => setLoaded((l) => ({ ...l, [path]: '' })))
   }, [path, scripts, loaded])
 
-  const inline = !file && run.command.trim() !== ''
-  const commands = (
-    <CommandEditor
-      value={run.command}
-      invalid={!!error}
-      failedLine={failedLine}
-      insertRef={insertRef}
-      onChange={(command) => onChange({ ...run, command })}
-    />
-  )
-  // Without a folder (a workflow with no name yet) there is nowhere to put a file.
-  if (!folder)
-    return (
-      <Field label="Commands" error={error}>
-        {commands}
-      </Field>
-    )
-
-  if (!file && !inline)
-    return (
-      <NewCode
-        id={id}
-        suggested={languageOfImage(run.image || workflowImage)}
-        taken={files}
-        error={error}
-        onFile={(name, lang) => {
-          // A file already in the folder is used as it is.
-          if (!files.includes(name) && !(folder + name in scripts))
-            onScripts({
-              ...scripts,
-              [folder + name]: (io && starterCode(lang.id, io)) || '',
-            })
-          // A workflow environment for another language would win over the
-          // file's own: the step names its language's instead.
-          const own = defaultImageOf(name)
-          const image =
-            !run.image &&
-            own &&
-            workflowImage &&
-            languageOfImage(workflowImage).id !== lang.id
-              ? own
-              : run.image
-          onChange({ ...run, image, file: name, command: fileLine(name) })
-        }}
-      />
-    )
+  function newScript(lang: StepLanguage) {
+    if (!folder) return
+    const name = freeName(id, lang, taken)
+    onScripts({
+      ...scripts,
+      [folder + name]: (io && starterCode(lang.id, io)) || '',
+    })
+    onChange({ ...run, command: fileLine(name) })
+  }
 
   const lang = file ? languageOfFile(file) : null
   const text = path ? (scripts[path] ?? loaded[path] ?? '') : ''
-
-  function typed(code: string) {
-    if (!path || !file) return
-    onScripts({ ...scripts, [path]: code })
-    // A run line that is just what `file:` would run becomes `file:`.
-    if (run.file === undefined && run.command.trim() === fileLine(file))
-      onChange({ ...run, file, command: fileLine(file) })
-  }
-
-  // Code that reads what the step gets and writes what it gives, for the
-  // language on screen: offered, never put over what is already written.
-  const starter = io && lang ? starterCode(lang.id, io) : null
-  function useStarter() {
-    if (!starter) return
-    if (!text.trim()) return typed(starter)
-    insertRef?.current?.(starter)
-  }
-
-  const warning = inline ? inlineWarning(run.command) : null
   return (
     <div className="space-y-2">
-      <Field
-        label={file ? <code className="text-sm">{file}</code> : 'Code'}
-        error={error}
-      >
-        <div className="space-y-2">
-          {!file || !lang ? (
-            commands
-          ) : (
-            <CommandEditor
-              label={`${lang.label} code`}
-              value={text}
-              invalid={!!error}
-              failedLine={failure?.file === file ? failure.line : failedLine}
-              insertRef={insertRef}
-              language={languageFor(file)}
-              placeholder={`Write ${lang.label} here`}
-              onChange={typed}
-            />
-          )}
-          {(inline || starter) && (
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              {inline && (
-                <span className="text-fg-muted">
-                  Put this code in a file in the step’s folder.
-                </span>
-              )}
-              {starter && !inline && (
-                <Button size="sm" variant="ghost" onClick={useStarter}>
-                  {text.trim()
-                    ? 'Insert reading/writing code'
-                    : 'Start from working code'}
-                </Button>
-              )}
-            </div>
-          )}
-          <Disclosure summary="How your code reads them">
-            <div className="space-y-1 p-3 text-xs text-fg-muted">
-              <p>
-                Everything under Gets is in the folder named by{' '}
-                <code>CIVEX_IN</code>: a table as <code>name.csv</code>, files
-                in a folder <code>name/</code>, a value as a file{' '}
-                <code>name</code>.
-              </p>
-              <p>
-                Write results the same way into the folder named by{' '}
-                <code>CIVEX_OUT</code>; each is kept under its name.
-              </p>
-            </div>
-          </Disclosure>
-          {warning && (
-            <p role="alert" className="text-sm text-attention">
-              {warning}
-            </p>
-          )}
-        </div>
+      <Field label="Run" error={error}>
+        <Input
+          className="font-mono"
+          placeholder="Rscript analyse.R"
+          value={run.command}
+          invalid={!!error}
+          onChange={(e) => onChange({ ...run, command: e.target.value })}
+        />
       </Field>
-      {file && run.file === undefined && (
-        <Disclosure summary="More">
-          <div className="p-3">
-            <Field label="Run line">
-              <Input
-                size="sm"
-                className="font-mono"
-                value={run.command}
-                onChange={(e) => onChange({ ...run, command: e.target.value })}
-              />
-            </Field>
-          </div>
-        </Disclosure>
+      {!run.command.trim() && folder && (
+        <p className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-fg-muted">New script</span>
+          {NEW_SCRIPT_LANGUAGES.map((l) => (
+            <Button key={l.id} size="sm" onClick={() => newScript(l)}>
+              {l.label}
+            </Button>
+          ))}
+        </p>
+      )}
+      {file && path && lang && (
+        <Field label={<code className="text-sm">{file}</code>}>
+          <CommandEditor
+            label={`${lang.label} code`}
+            value={text}
+            failedLine={failure?.file === file ? failure.line : failedLine}
+            insertRef={insertRef}
+            language={languageFor(file)}
+            placeholder={`Write ${lang.label} here`}
+            onChange={(code) => onScripts({ ...scripts, [path]: code })}
+          />
+        </Field>
       )}
     </div>
   )

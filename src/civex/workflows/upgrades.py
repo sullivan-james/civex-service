@@ -47,7 +47,6 @@ LATEST: dict[str, int] = {
     "civex.value_from_filename": 1,
     "civex.save_records": 1,
     "civex.set_fields": 1,
-    "civex.apply": 1,
 }
 
 INPUT_STEP = "__input__"

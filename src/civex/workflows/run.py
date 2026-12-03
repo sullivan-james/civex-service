@@ -15,6 +15,7 @@ import dataclasses
 import logging
 import shutil
 import uuid
+from datetime import datetime, timezone
 from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,8 +23,9 @@ from typing import TYPE_CHECKING
 from civex.domain.dtos import ErrorEnvelope, WorkflowJobDTO
 from civex.domain.exceptions import JobCancelled, NotFoundError
 from civex.workflows.builtins import BUILTINS
+from civex.workflows.may_change import REVIEW_FOR, ChangeGate
 from civex.workflows.workflow_context import WorkflowContext
-from civex.workflows.definition import WorkflowDef
+from civex.workflows.definition import WorkflowDef, can_run_in
 from civex.workflows.hosted_runs import host_keeps_step_flow
 from civex.workflows.logs import capture_output, concise
 
@@ -105,6 +107,54 @@ def _with_nothing_kept(log_text: str, wf_ctx: WorkflowContext | None) -> str | N
     return log_text or None
 
 
+class Held(Exception):
+    """Ends a run held for review inside its savepoint, so nothing is kept."""
+
+
+def saving_of(wf_ctx: WorkflowContext, held: bool = False) -> dict:
+    """What `WorkflowJob.saving` keeps of a run: how long saving took, what
+    `may_change` refused and, for a run held for review, what it holds."""
+    gate = wf_ctx.gate
+    out: dict = {"seconds": round(wf_ctx.saving_seconds, 3), **gate.summary()}
+    if held:
+        out.pop("save", None)  # nothing saved yet: what it holds is `held`
+        out["held"] = gate.ops
+        out["held_count"] = len(gate.ops)
+        out["held_until"] = (datetime.now(timezone.utc) + REVIEW_FOR).isoformat()
+    return out
+
+
+def finish_job(
+    ctx: AppContext,
+    job_id: uuid.UUID,
+    wf_ctx: WorkflowContext | None,
+    held: bool,
+    *,
+    log: str | None,
+    step_executions: list[dict] | None,
+    place: str = "device",
+) -> None:
+    """Record a run that got to the end: held for review (`held`), or
+    completed with how its saving went."""
+    if held and wf_ctx is not None:
+        ctx.job_svc.mark_held(
+            job_id,
+            saving_of(wf_ctx, held=True),
+            log=log,
+            step_executions=step_executions,
+        )
+        return
+    if wf_ctx is not None and wf_ctx.gate is not None:
+        ctx.job_svc.set_saving(job_id, saving_of(wf_ctx))
+    ctx.job_svc.mark_completed(
+        job_id,
+        log=log,
+        step_executions=step_executions,
+        affected_records=wf_ctx.affected_records if wf_ctx else [],
+        place=place,
+    )
+
+
 def process_job(
     ctx: AppContext,
     job: WorkflowJobDTO,
@@ -112,28 +162,32 @@ def process_job(
     *,
     place: str = "device",
     ran: Callable[[list[dict] | None], None] | None = None,
+    on_saving: Callable[[dict], None] | None = None,
 ) -> bool:
     """Run one claimed job to the end and record how it went (completed,
     failed or cancelled), committing. False when that record could not be
     written (the caller stops draining: the job is retried next time).
     `ran` is told what each step took in and gave, as the run made it (not
-    as kept: a host that keeps it itself keeps none in the run)."""
+    as kept: a host that keeps it itself keeps none in the run). `on_saving`
+    is told how far the run's save has got as it goes (`progress.SaveProgress`)."""
     from civex.workflows import executor
 
     wf_ctx: WorkflowContext | None = None
     step_executions = None
     failure: Exception | None = None
+    held = False
     with capture_output() as buf:
         try:
             wf_def = find_workflow(job.workflow_name)
             if wf_def is None:
                 raise ValueError(f"Workflow '{job.workflow_name}' not found")
-            if wf_def.runs_on != place:
-                raise ValueError(
-                    f"'{wf_def.name}' runs on a {wf_def.runs_on}, not here."
-                )
+            if not can_run_in(wf_def, place):
+                from civex.services.workflow_job_service import _not_here
+
+                raise ValueError(_not_here(wf_def, place))
             wf_ctx = prepare_context(ctx, job)
             wf_ctx.place = place
+            wf_ctx.on_saving = on_saving
             bring_files_here(ctx, wf_def, wf_ctx)
             if wf_ctx.step_runner is None and ctx.project.step_runner is None:
                 # Run here: what its jobs leave as artifacts stays here, beside
@@ -141,18 +195,25 @@ def process_job(
                 wf_ctx.keep_artifacts = _local_keeper(ctx, str(job.id))
             # Whatever the run writes is one event in history, and is kept
             # only if the run gets to the end.
-            with (
-                ctx.all_or_nothing(),
-                ctx.history_svc.batch("workflow", job.workflow_name, str(job.id)),
-            ):
-                step_executions = executor.run(
-                    wf_def,
-                    wf_ctx,
-                    BUILTINS,
-                    initial_outputs=job.input_data or None,
-                    default_timeout_seconds=ctx.config.workflows.step_timeout,
-                    should_stop=lambda: ctx.job_svc.should_stop(job.id),
-                )
+            wf_ctx.gate = ChangeGate(wf_def.permissions.data)
+            try:
+                with (
+                    ctx.all_or_nothing(),
+                    ctx.history_svc.batch("workflow", job.workflow_name, str(job.id)),
+                ):
+                    step_executions = executor.run(
+                        wf_def,
+                        wf_ctx,
+                        BUILTINS,
+                        initial_outputs=job.input_data or None,
+                        default_timeout_seconds=ctx.config.workflows.step_timeout,
+                        should_stop=lambda: ctx.job_svc.should_stop(job.id),
+                    )
+                    if wf_def.permissions.review and wf_ctx.gate.ops:
+                        # Held for review: undone here, saved when approved.
+                        raise Held()
+            except Held:
+                held = True
         except Exception as e:  # recorded on the job below
             failure = e
 
@@ -174,11 +235,13 @@ def process_job(
                 affected_records=wf_ctx.affected_records if wf_ctx else None,
             )
         elif failure is None:
-            ctx.job_svc.mark_completed(
+            finish_job(
+                ctx,
                 job.id,
+                wf_ctx,
+                held,
                 log=text or None,
                 step_executions=step_executions,
-                affected_records=wf_ctx.affected_records if wf_ctx else [],
                 place=place,
             )
         else:
@@ -211,6 +274,7 @@ def run_pending(
     place: str = "device",
     max_jobs: int | None = None,
     job_ids: Collection[str | uuid.UUID] | None = None,
+    on_saving: Callable[[dict], None] | None = None,
 ) -> list[WorkflowJobDTO]:
     """Drain the waiting runs of `project` and return them as finished.
 
@@ -218,13 +282,17 @@ def run_pending(
     `LOCAL_WORKFLOWS` needed. `workflows` maps a run's workflow name to its
     definition (None: read `_civex/workflows` of the project, as the local
     drain does); only runs of workflows that run in
-    `place` (`runs_on`) are executed. A paused project (`[automation] paused`)
+    `place` (`definition.can_run_in`) are executed. A paused project (`[automation] paused`)
     runs nothing. `max_jobs` bounds one call so a host can interleave
     projects. With `job_ids`, only those runs are claimed, whatever else is
     waiting (a host runs exactly what it queued, with this project's
     `step_runner`); a name filter can't take another run's job. Where the host
     keeps each step's flow itself (`Project.keeps_step_flow`), the runs keep
-    none and each returned run carries its steps as they ran.
+    none and each returned run carries its steps as they ran. `on_saving` is
+    told how far each run's save has got while it saves
+    (`progress.SaveProgress.report`: `done` of `total` record changes and the
+    save stage so far), about once a second: progress only, the save still
+    commits all or nothing.
     """
     from civex.context import build_context
 
@@ -243,7 +311,7 @@ def run_pending(
         else:
             known = {**workflows, **{wf.name: wf for wf in workflows.values()}}
             # Only runs of the workflows this host was given, that run here.
-            names = [wf.name for wf in known.values() if wf.runs_on == place]
+            names = [wf.name for wf in known.values() if can_run_in(wf, place)]
 
             def find(name: str) -> WorkflowDef | None:
                 return known.get(name)
@@ -254,7 +322,9 @@ def run_pending(
                 break
             ctx.commit()  # the claim: other drainers must see it as running
             steps: list[list[dict] | None] = []
-            if not process_job(ctx, job, find, place=place, ran=steps.append):
+            if not process_job(
+                ctx, job, find, place=place, ran=steps.append, on_saving=on_saving
+            ):
                 break
             finished = ctx.job_svc.get_job(job.id) or job
             if keeps_flow and steps:
@@ -272,10 +342,17 @@ def run_job(
     *,
     workflows: Mapping[str, WorkflowDef] | None = None,
     place: str = "server",
+    on_saving: Callable[[dict], None] | None = None,
 ) -> WorkflowJobDTO | None:
     """Run exactly the run `job_id` (if it is waiting) and return it finished;
-    None when it was not waiting (already taken, cancelled, or paused)."""
+    None when it was not waiting (already taken, cancelled, or paused).
+    `on_saving`: as for `run_pending`."""
     done = run_pending(
-        project, workflows=workflows, place=place, max_jobs=1, job_ids=[job_id]
+        project,
+        workflows=workflows,
+        place=place,
+        max_jobs=1,
+        job_ids=[job_id],
+        on_saving=on_saving,
     )
     return done[0] if done else None

@@ -2,8 +2,8 @@
 
 A step that saves records (`civex.save_records`) reports each row or file it
 did not save once per reason (`not_saved`: `[{reason, count, examples}]`), so
-a run's warning and its page can say "8 files not saved: no name matched
-`sel_(\\d+)` · e.g. a_sel_01.wav (and 7 more)" instead of a bare count.
+a run's warning and its page can say which ones and why ("8 files not saved:
+no name matched `page_(\\d+)`" and the eight names), not a bare count.
 """
 
 from __future__ import annotations
@@ -11,10 +11,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
-#: Examples kept per reason; the count stays exact.
-EXAMPLES = 3
+#: Names kept per reason (all of them, up to this); the count stays exact.
+EXAMPLES = 100
 #: Reasons named in a warning; the rest are counted.
-SHOWN_REASONS = 3
+SHOWN_REASONS = 10
 #: A quoted value in a row's reason ('x0'), kept as its example.
 _QUOTED = re.compile(r"'[^']*'")
 
@@ -94,16 +94,18 @@ def _plural(n: int, unit: str) -> str:
 
 
 def group_line(group: dict[str, Any], alone: bool) -> str:
-    """One reason: "no name matched `x` · e.g. a.wav (and 7 more)"."""
+    """One reason and what it left out, one per line:
+    "no name matched `x`:\n  a.jpg\n  b.jpg" (with "… and N more" past the
+    names kept)."""
     count = int(group.get("count") or 0)
     examples = [e for e in group.get("examples") or [] if e]
     text = str(group["reason"])
     if not alone:
         text += f" ({count:,})"
     if examples:
-        text += f" · e.g. {examples[0]}"
-        if count > 1:
-            text += f" (and {count - 1:,} more)"
+        text += ":" + "".join(f"\n  {e}" for e in examples)
+        if count > len(examples):
+            text += f"\n  … and {count - len(examples):,} more"
     return text
 
 
@@ -119,10 +121,13 @@ def summary(outputs: dict[str, Any]) -> str | None:
     if not groups:
         return f"{head}; the step gave no reason"
     shown = groups[:SHOWN_REASONS]
-    parts = [group_line(g, alone=len(groups) == 1) for g in shown]
+    alone = len(groups) == 1
+    parts = [group_line(g, alone=alone) for g in shown]
     more = len(groups) - len(shown)
-    tail = f"; and {more} other reason{'' if more == 1 else 's'}" if more > 0 else ""
-    return f"{head}: {'; '.join(parts)}{tail}"
+    tail = f"\nand {more} other reason{'' if more == 1 else 's'}" if more > 0 else ""
+    if alone:
+        return f"{head}: {parts[0]}{tail}"
+    return f"{head}:\n" + "\n".join(parts) + tail
 
 
 def is_saving(outputs: dict[str, Any] | None) -> bool:

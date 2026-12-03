@@ -147,8 +147,15 @@ export function relatedSchemaNames(
 }
 
 /** Fields shown as table columns by default: the schema's own, bar files. */
+/** The columns a list of this kind opens with until a person picks their own:
+ * the first few fields that are not files, so a kind with dozens of fields is
+ * not a wall of columns ("Show every field" and the picker give the rest). */
+export const USUAL_COLUMNS = 8
 export function defaultColumnNames(schema: Schema): string[] {
-  return schema.fields.filter((f) => f.type !== 'file').map((f) => f.name)
+  return schema.fields
+    .filter((f) => f.type !== 'file')
+    .map((f) => f.name)
+    .slice(0, USUAL_COLUMNS)
 }
 
 const isFileField = (f: { type: string }) =>

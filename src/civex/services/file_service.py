@@ -158,6 +158,21 @@ class FileService:
             while chunk := f.read(_CHUNK):
                 yield chunk
 
+    def read_range(self, sha256: str, offset: int, length: int) -> bytes:
+        """At most `length` bytes of the object from `offset` (fewer at its
+        end), without reading what comes before (a file seeks; a bucket asks
+        for a Range). FileNotFoundError when the content is nowhere here."""
+        out = bytearray()
+        with self._store.open(sha256) as f:
+            if offset:
+                f.seek(offset)
+            while len(out) < length:
+                chunk = f.read(min(_CHUNK, length - len(out)))
+                if not chunk:
+                    break
+                out += chunk
+        return bytes(out)
+
     def retrieve(self, sha256: str) -> bytes:
         """Return the object's bytes."""
         return self._store.get(sha256)

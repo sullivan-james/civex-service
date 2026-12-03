@@ -24,7 +24,7 @@ from civex.workflows.hosted_runs import (
 )
 
 HOSTED = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.HOSTED_RUNS, f.ACCOUNTS})
-WF = "name: w\nrecord_schema: doc\nsteps:\n  - id: s\n    run: {command: python a.py, image: img:1}\n"
+WF = "name: w\nrecord_schema: doc\nsteps:\n  - id: s\n    run: python a.py\n"
 
 
 class TrialHost:
@@ -343,7 +343,7 @@ def test_a_made_up_record_goes_to_the_host_with_the_trial(setup) -> None:
 
 WF_FILES = (
     "name: w\nrecord_schema: doc\ninputs:\n  scans: {type: files}\n"
-    "steps:\n  - id: s\n    run: {command: python a.py, image: img:1}\n"
+    "steps:\n  - id: s\n    run: python a.py\n"
 )
 
 

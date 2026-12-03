@@ -45,6 +45,12 @@ _MAX_ERR = 64 * 1024  # most of its stderr kept
 _TAIL_EVERY = 0.5  # seconds between looks at a watched step's log
 
 
+def _tmp_env(tmp: Path) -> dict[str, str]:
+    """A step's temporary folder, in every spelling tools look for."""
+    tmp.mkdir(exist_ok=True)
+    return {"TMPDIR": str(tmp), "TEMP": str(tmp), "TMP": str(tmp)}
+
+
 def sandboxed_env() -> dict[str, str]:
     """The environment a step starts with on this machine: PATH/HOME and the few
     variables a tool needs to reach a package index, deliberately leaving out
@@ -242,6 +248,15 @@ def _answer(stdout: str, stderr: str, label: str) -> dict[str, Any]:
     return answer
 
 
+_SHELL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def env_name(prefix: str, name: str) -> str | None:
+    """`<PREFIX><NAME>` for an environment variable, or None when `name` isn't
+    shell-safe (letters, digits and `_`, not starting with a digit)."""
+    return f"{prefix}{str(name).upper()}" if _SHELL_NAME.match(str(name)) else None
+
+
 class LocalStepRunner:
     """Runs steps on this machine. `docker_bin` exists for tests and unusual
     installs."""
@@ -290,7 +305,11 @@ class LocalStepRunner:
         scratch = Path(tempfile.mkdtemp(prefix="civex-step-"))
         try:
             ws, _ = self._workspace(request, scratch)
-            return self._shell_in(spec, request, work, timeout, scratch, ws)
+            answer = self._shell_in(spec, request, work, timeout, scratch, ws)
+            # The step's answer only: what it was given travels in a job's
+            # results (`JobRunner`), never as part of what the step said.
+            answer.pop("variables", None)
+            return answer
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
 
@@ -300,7 +319,7 @@ class LocalStepRunner:
         """A job (`workflows.jobs`): its steps in order in one workspace, the
         files one step writes there are the next step's. Answers each step it
         ran: `{id, status, error, seconds, log}`; the first failing step ends
-        the job unless it says `continue-on-error`. (A device keeps no `cache`.)"""
+        the job."""
         from civex.workflows.definition import StepRun
 
         scratch = Path(tempfile.mkdtemp(prefix="civex-job-"))
@@ -344,6 +363,7 @@ class LocalStepRunner:
                             "status": "success",
                             "seconds": time.monotonic() - started,
                             "log": answer.get("log", []),
+                            "variables": answer.get("variables") or {},
                             "environment": self._environment(spec),
                         }
                     )
@@ -359,8 +379,7 @@ class LocalStepRunner:
                             "environment": self._environment(spec),
                         }
                     )
-                    if not item.get("continue_on_error"):
-                        break
+                    break
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         return {"steps": results, "log": []}
@@ -382,13 +401,7 @@ class LocalStepRunner:
         (`tty`). Its answer goes in its own out folder (`out_name` under `out/`; a
         job's steps each have one), where `prior` are the earlier steps' folders."""
         label = request["context"].get("step") or "run"
-        cwd = ws.joinpath(*(spec.working_directory or "").split("/"))
-        if not cwd.is_dir():
-            raise StepExecutionError(
-                f"working-directory '{spec.working_directory}' isn't a folder "
-                "in the workflow's files",
-                kind="setup_failed",
-            )
+        cwd = ws
         run_dir = scratch / f"run-{uuid.uuid4().hex[:8]}"
         run_dir.mkdir()
         # The socket for `civex records find`, when the workflow allows it: in a
@@ -399,7 +412,7 @@ class LocalStepRunner:
             sock_dir = scratch / "k"
             sock_dir.mkdir(mode=0o700, exist_ok=True)
             sock_path = str(sock_dir / "s")
-        words = shell_words(spec.shell)
+        words = shell_words()
         (run_dir / "step").write_text(
             with_line_trap(spec.command, words), encoding="utf-8"
         )
@@ -410,9 +423,7 @@ class LocalStepRunner:
         if spec.image is not None and self._can_use_containers():
             sdk = self._sdk_folder(scratch)
             name = f"civex-step-{uuid.uuid4().hex}"
-            inside = (
-                f"{_WS}/{spec.working_directory}" if spec.working_directory else _WS
-            )
+            inside = _WS
             argv = [
                 *self._docker_argv(spec, request, work, name, tty=tty),
                 *self._user_args(),
@@ -462,6 +473,9 @@ class LocalStepRunner:
                     request, work, container=False, out_name=out_name, prior=prior
                 ),
                 **({"CIVEX_SOCKET": sock_path} if sock_path else {}),
+                # its temporary files (`civex file get` of another record's file
+                # too) go in the step's own scratch, removed when it ends
+                **_tmp_env(scratch / "tmp"),
                 "PATH": f"{sdk / 'bin'}{os.pathsep}{bare.get('PATH', os.defpath)}",
                 "PYTHONPATH": str(ws),
             }
@@ -516,7 +530,17 @@ class LocalStepRunner:
             if line is not None:
                 e.args = (f"{message} (at line {line} of the commands)",)
             raise
-        return _shell_answer(take_failing_line(log)[0])
+        answer = _shell_answer(take_failing_line(log)[0])
+        # What the script was given (`$CIVEX_IN`, `$CIVEX_OUT`, ...), as it saw
+        # them, for "What your script gets" after a test. Never secrets.
+        answer["variables"] = self._io_env(
+            request,
+            work,
+            container=spec.image is not None and self._can_use_containers(),
+            out_name=out_name,
+            prior=prior,
+        )
+        return answer
 
     def terminal_plan(
         self, spec: Any, request: dict[str, Any], work: Path
@@ -550,7 +574,7 @@ class LocalStepRunner:
                 tag = f"civex-step:{digest[:24]}" if digest else spec.image
                 facts = step_environment.image_facts(self._docker(), tag)
                 return {**facts, "image": spec.image}
-            return step_environment.machine_facts(spec.shell)
+            return step_environment.machine_facts()
         except Exception:  # noqa: BLE001 - facts never fail a step
             return {}
 
@@ -583,10 +607,9 @@ class LocalStepRunner:
 
     @staticmethod
     def _step_env(spec, request, workspace: str) -> dict[str, str]:
-        """What a step with commands or a script starts with: its `env` (the
-        workflow's, then its own) and where it is."""
+        """What a step with commands starts with: where it is."""
         c = request["context"]
-        env = {**spec.env, "CIVEX_WORKSPACE": workspace}
+        env = {"CIVEX_WORKSPACE": workspace}
         for key, name in (("workflow", "CIVEX_WORKFLOW"), ("step", "CIVEX_STEP")):
             if c.get(key):
                 env[name] = str(c[key])
@@ -605,12 +628,13 @@ class LocalStepRunner:
     ) -> dict[str, str]:
         """Where a step finds its records and leaves its answer (`workflows.step_cli`
         defines them): `CIVEX_RECORDS`, `CIVEX_RECORD_ID` (one record),
-        `CIVEX_RECORD_COUNT`, `CIVEX_CHILDREN` and `CIVEX_CHILD_COUNT` (a step with `children:`), `CIVEX_INPUT_DIR`, `CIVEX_PARAMS`, `CIVEX_OUT` and
-        `CIVEX_PRIOR_OUT` (the job's earlier steps' folders), `CIVEX_IN` and `CIVEX_IN_<NAME>` (what it gets). Paths as the step sees
+        `CIVEX_RECORD_COUNT`, `CIVEX_INPUT_DIR`, `CIVEX_OUT` and
+        `CIVEX_PRIOR_OUT` (the job's earlier steps' folders, joined by the
+        path separator of where the step runs: `:` in a container, else
+        `os.pathsep`, as `C:\\` holds a colon), `CIVEX_IN` and `CIVEX_IN_<NAME>` (what it gets). Paths as the step sees
         them: under /work in a container, else under `work`."""
         from civex.workflows.step_cli import (
             ARTIFACTS_IN,
-            CHILDREN_FILE,
             COLLECTIONS_FILE,
             RECORDS_FILE,
             SCHEMAS_FILE,
@@ -623,7 +647,6 @@ class LocalStepRunner:
             "CIVEX_INPUT_DIR": f"{base}/in",
             "CIVEX_OUT": f"{out_root}/{out_name}" if out_name else out_root,
             "CIVEX_RECORD_COUNT": str(len(request["records"])),
-            "CIVEX_PARAMS": json.dumps(request.get("params") or {}),
             "CIVEX_ARTIFACTS": f"{base}/artifacts",
         }
         if (work / "in" / ARTIFACTS_IN).is_dir():
@@ -636,32 +659,18 @@ class LocalStepRunner:
         ):
             if (work / "in" / file).is_file():
                 env[name] = f"{base}/in/{file}"
-        if (work / "in" / CHILDREN_FILE).is_file():
-            env["CIVEX_CHILDREN"] = f"{base}/in/{CHILDREN_FILE}"
-            env["CIVEX_CHILD_COUNT"] = str(len(request.get("child_ids") or []))
         if len(request["records"]) == 1:
             env["CIVEX_RECORD_ID"] = str(request["records"][0]["id"])
         # What the step gets: the folder, and each small thing or the path of
         # each file, table or set as a variable of its own.
         env["CIVEX_IN"] = f"{base}/gets" + (f"/{out_name}" if out_name else "")
-        from civex.workflows.items import env_name
-
         for name, got in (request.get("inputs") or {}).items():
             var = env_name("CIVEX_IN_", name)
             if var and isinstance(got, dict):
                 env[var] = got["value"] if "value" in got else f"{base}/{got['path']}"
-        item = c.get("item")
-        if item:
-            from civex.workflows.items import item_env
-
-            value = item["value"]
-            if isinstance(value, dict) and str(value.get("path", "")).startswith(
-                "in/_item/"
-            ):  # a file of a set: as the step sees the folder
-                value = {**value, "path": f"{base}/{value['path']}"}
-            env.update(item_env(value, item["index"], item["count"]))
         if prior:
-            env["CIVEX_PRIOR_OUT"] = ":".join(f"{out_root}/{p}" for p in prior)
+            sep = ":" if container else os.pathsep
+            env["CIVEX_PRIOR_OUT"] = sep.join(f"{out_root}/{p}" for p in prior)
         return env
 
     @staticmethod
@@ -685,9 +694,11 @@ class LocalStepRunner:
     def _docker_argv(
         self, spec, request, work, name: str, tty: bool = False
     ) -> list[str]:
+        # "none", "full" or a list of sites. A computer cannot limit a step to
+        # some sites, so only "full" gives it the internet here.
         net = request["context"].get("network", "none")
         argv = [self._docker(), "run", "-it" if tty else "-i", "--rm", "--name", name]
-        if net == "none":
+        if net != "full":
             argv += ["--network", "none"]
         argv += ["--volume", f"{work / 'in'}:/work/in:ro"]
         # What the step gets (`$CIVEX_IN`).
@@ -697,7 +708,6 @@ class LocalStepRunner:
         argv += ["--volume", f"{work / out}:/work/out"]
         (work / "artifacts").mkdir(exist_ok=True)
         argv += ["--volume", f"{work / 'artifacts'}:/work/artifacts"]
-        argv += self._cache_mounts(spec, request["context"])
         return argv
 
     def _killer(self, name: str) -> Callable[[subprocess.Popen], None]:
@@ -749,30 +759,6 @@ class LocalStepRunner:
                 live.say(step, "running")
         return tag
 
-    def _cache_mounts(
-        self, spec: Any, context: dict[str, Any] | None = None
-    ) -> list[str]:
-        """Mounts for the step's cache. The scope the request carries (the
-        project's) wins over the runner's own, so a runner serving several
-        projects keeps them apart. With no scope at all and no real project
-        folder (a host: `context.project_folder` false) there is nothing to
-        tell projects apart by, so no cache is kept."""
-        cache = spec.cache
-        if cache is None:
-            return []
-        context = context or {}
-        scope = context.get("cache_scope") or self.cache_scope
-        if scope is None and context.get("project_folder") is False:
-            return []
-        key = cache_key(spec, self.civex_dir, scope)
-        base = Path.home() / ".cache" / "civex" / "step-cache" / key
-        argv: list[str] = []
-        for i, d in enumerate(cache.dirs):
-            host = base / str(i)
-            host.mkdir(parents=True, exist_ok=True)
-            argv += ["--volume", f"{host}:{d}"]
-        return argv
-
 
 _LINE_MARK = re.compile(r"^civex:line (\d+)$", re.M)
 
@@ -794,16 +780,9 @@ def take_failing_line(text: str) -> tuple[str, int | None]:
     )
 
 
-def shell_words(shell: str | None) -> list[str]:
-    """The program and options a shell step runs its file with: `bash -e` by
-    default; `shell: bash` and `shell: sh` are those with `-e` too (stop at the
-    first failing command); any other `shell:` is run as it is written."""
-    import shlex
-
-    words = shlex.split(shell) if shell else ["bash"]
-    if words in (["bash"], ["sh"]):
-        words.append("-e")
-    return words
+def shell_words() -> list[str]:
+    """The program and options a step's command line is run with: `bash -e`."""
+    return ["bash", "-e"]
 
 
 def _shell_answer(log_text: str) -> dict[str, Any]:
@@ -844,26 +823,3 @@ def setup_context(image: str, setup: list[str]) -> bytes:
             info.mode = 0o644
             tar.addfile(info, io.BytesIO(data))
     return out.getvalue()
-
-
-def cache_key(spec: Any, civex_dir: Path | None, scope: str | None = None) -> str:
-    """What a step's cache is named by: the contents of its `cache.key` files
-    (relative to `_civex/`) and its setup. Pure, so a host can compute the same
-    key for its own storage. A missing key file counts as empty. `scope` names
-    the project (a host passes its project id; by default the project's folder),
-    so no two projects share a cache."""
-    import hashlib
-
-    h = hashlib.sha256()
-    h.update((scope or (str(civex_dir.resolve()) if civex_dir else "")).encode())
-    h.update(b"\0")
-    h.update((spec.setup_hash() or spec.image or "").encode())
-    for rel in spec.cache.key:
-        h.update(b"\0" + rel.encode() + b"\0")
-        if civex_dir is None:
-            continue
-        base = civex_dir.resolve()
-        path = (base / rel).resolve()
-        if path.is_relative_to(base) and path.is_file():
-            h.update(path.read_bytes())
-    return h.hexdigest()[:32]

@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from workflows.may import one_line_runs
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows import artifacts, executor, step_cli
 from civex.workflows.definition import WorkflowDef
@@ -122,7 +123,7 @@ def world(ctx, make_schema, make_collection):
     ctx.commit()
 
     def go(steps: list[dict[str, Any]], keeper: Any = None):
-        wf = WorkflowDef.model_validate({"name": "w", "steps": steps})
+        wf = WorkflowDef.model_validate({"name": "w", "steps": one_line_runs(steps)})
         wf_ctx = WorkflowContext(
             record=rec,
             dataset=ds,
@@ -142,11 +143,9 @@ def test_a_later_step_in_the_same_job_gets_an_artifact(world, tmp_path) -> None:
         [
             {
                 "id": "a",
-                "run": {
-                    "command": "echo data > r.txt; civex artifact upload rep r.txt"
-                },
+                "run": "echo data > r.txt; civex artifact upload rep r.txt",
             },
-            {"id": "b", "run": {"command": f"civex artifact get rep {out}"}},
+            {"id": "b", "run": f"civex artifact get rep {out}"},
         ]
     )
     assert (out / "r.txt").read_text() == "data\n"
@@ -165,17 +164,13 @@ def test_a_later_job_gets_an_earlier_jobs_artifact_and_the_run_keeps_it(
         [
             {
                 "id": "a",
-                "run": {
-                    "command": "mkdir -p o; echo x > o/f; civex artifact upload rep o; "
-                    'printf 1 > "$CIVEX_OUT/v"',
-                    "outputs": ["v"],
-                },
+                "run": "mkdir -p o; echo x > o/f; civex artifact upload rep o",
             },
             # `if:` on a: a new job (its own workspace), run after a
             {
                 "id": "b",
-                "if": "a.v == '1'",
-                "run": {"command": f"civex artifact get rep {out}"},
+                "if": "a.records_set == 0",
+                "run": f"civex artifact get rep {out}",
             },
         ],
         keeper,
@@ -191,9 +186,7 @@ def test_a_failed_job_still_keeps_what_it_uploaded(world) -> None:
             [
                 {
                     "id": "a",
-                    "run": {
-                        "command": "echo x > f; civex artifact upload log f; exit 3"
-                    },
+                    "run": "echo x > f; civex artifact upload log f; exit 3",
                 }
             ],
             lambda store: seen.extend(
@@ -235,13 +228,10 @@ def test_a_local_run_keeps_artifacts_beside_its_record(tmp_path) -> None:
     wf = WorkflowDef.model_validate(
         {
             "name": "rep",
-            "runs_on": "device",
             "steps": [
                 {
                     "id": "s",
-                    "run": {
-                        "command": "echo hi > r.txt; civex artifact upload report r.txt"
-                    },
+                    "run": "echo hi > r.txt; civex artifact upload report r.txt",
                 }
             ],
         }

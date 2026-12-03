@@ -9,13 +9,23 @@ export function Disclosure({
   defaultOpen = false,
   children,
   className = '',
+  open: shown,
+  onOpenChange,
 }: {
   summary: ReactNode
   defaultOpen?: boolean
   children: ReactNode
   className?: string
+  /** Open or shut from outside (with `onOpenChange`). */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
-  const [open, setOpen] = useState(defaultOpen)
+  const [own, setOwn] = useState(defaultOpen)
+  const open = shown ?? own
+  const setOpen = (next: boolean) => {
+    setOwn(next)
+    onOpenChange?.(next)
+  }
   return (
     <div
       className={`overflow-hidden rounded-md border border-border bg-canvas ${className}`}
@@ -23,7 +33,7 @@ export function Disclosure({
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setOpen(!open)}
         className="flex min-h-10 w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-canvas-subtle focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
       >
         {open ? (

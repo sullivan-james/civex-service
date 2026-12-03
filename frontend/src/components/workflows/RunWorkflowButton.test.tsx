@@ -210,7 +210,10 @@ describe('RunWorkflowButton', () => {
     await waitFor(() => expect(runs()).toHaveLength(1))
     expect(runs()[0].body).toBe('form') // the files go with the run
     expect(await screen.findByText('Started load.')).toBeInTheDocument()
-    expect(await screen.findByText('the record')).toBeInTheDocument()
+    // back to the page the run was asked from, not a Runs tab
+    expect(
+      await screen.findByRole('button', { name: 'Run load' }),
+    ).toBeInTheDocument()
   })
 
   it('asks for the values it takes, filled in with their defaults', async () => {

@@ -37,7 +37,6 @@ export {
   FolderOpen,
   FolderPlus,
   Folder,
-  ScanText,
   Play,
   Info,
   Upload,

@@ -7,27 +7,26 @@ Running again on the failed records works either way."""
 from __future__ import annotations
 
 import dataclasses
-import sys
 from pathlib import Path
 
 import pytest
 
+from workflows.may import on_this_machine, python_line
 from civex.config import FileConfigStore, load_config_at
 from civex.context import build_context, build_local_context
 from civex.db.models import StepExecution
 from civex.domain import features, permissions as p
 from civex.domain.permissions import Permissions
 from civex.project import Project, scaffold_project
-from civex.server.models import run_stories
 from civex.workflows.definition import WorkflowDef
 from civex.workflows.hosted_runs import host_keeps_step_flow
 from civex.workflows.run import run_job, run_pending
-from civex.workflows.step_counts import COUNTS_KEY, count_of
+from civex.workflows.step_counts import COUNTS_KEY
 from civex.workflows.step_runner import LocalStepRunner
 
 SECRET = "hunter2-sekrit"
 
-# Gives a `token` (the secret, echoed) and `peaks`, and fails on a record
+# Prints a secret, and fails on a record
 # labelled "bad" until the file `fixed` exists in the project.
 _CODE = (
     "import json, os, sys\n"
@@ -36,8 +35,7 @@ _CODE = (
     f"if bad and not os.path.exists({{fixed!r}}):\n"
     "    sys.exit('bad record')\n"
     "out = os.environ['CIVEX_OUT']\n"
-    f"open(os.path.join(out, 'token'), 'w').write({SECRET!r})\n"
-    "open(os.path.join(out, 'peaks.csv'), 'w').write('v\\n1\\n2\\n3\\n')\n"
+    f"print({SECRET!r})\n"
 )
 
 
@@ -46,15 +44,12 @@ def _wf(fixed: Path) -> WorkflowDef:
     return WorkflowDef.model_validate(
         {
             "name": "tag",
-            "runs_on": "server",
+            "setup": {"hub": {"image": "img:1"}},
             "triggers": {"record_created": {"schema": "sample"}},
             "steps": [
                 {
                     "id": "s",
-                    "run": {
-                        "command": f"{sys.executable} - <<'PY'\n{code}PY\n",
-                        "outputs": ["token", "peaks"],
-                    },
+                    "run": python_line(code),
                 }
             ],
         }
@@ -81,7 +76,7 @@ def world(tmp_path: Path):
             actor="bot",
             permissions=Permissions.of(p.READ, p.WRITE_RECORDS),
             features=frozenset({features.WORKFLOW_RUNS}),
-            step_runner=LocalStepRunner(root / "_civex"),
+            step_runner=on_this_machine(LocalStepRunner(root / "_civex")),
             keeps_step_flow=keeps,
         )
 
@@ -119,8 +114,7 @@ def test_step_flow_is_kept_only_where_the_host_does_not_keep_it(
     # The host gets the steps as they ran, either way.
     ok = next(r for r in done if r.status == "completed")
     step = next(s for s in ok.step_executions if s["step_id"] == "s")
-    assert step["outputs"]["token"] == SECRET
-    assert count_of(step["outputs"]["peaks"]) == 3, step["outputs"]["peaks"]
+    assert SECRET in step["outputs"]["log"]
 
     # The failed run carries its own steps: the failing one, with its error
     # and what it was given.
@@ -128,7 +122,7 @@ def test_step_flow_is_kept_only_where_the_host_does_not_keep_it(
     assert bad.step_executions is not None
     bad_step = next(s for s in bad.step_executions if s["step_id"] == "s")
     assert bad_step["status"] == "failed" and bad_step["error"]
-    assert bad_step["outputs"] in (None, {}) or "token" not in bad_step["outputs"]
+    assert SECRET not in repr(bad_step["outputs"])
 
     every = _rows(pr)
     rows = [r for r in every if r.step_id == "s"]
@@ -143,15 +137,6 @@ def test_step_flow_is_kept_only_where_the_host_does_not_keep_it(
         assert all(set(r.outputs or {}) <= {COUNTS_KEY} for r in every)
     else:
         assert SECRET in stored
-
-    # The page's step card counts the same from either.
-    ctx = build_context(pr)
-    try:
-        cards = run_stories(ctx.job_svc.step_outputs([r.id for r in done]))
-    finally:
-        ctx.close()
-    gave = {g.name: (g.records, g.items) for g in cards["s"]["gave"]}
-    assert gave == {"token": (1, 1), "peaks": (1, 3)}
 
 
 @pytest.mark.parametrize("keeps", [True, False])
@@ -182,7 +167,7 @@ def test_running_again_on_the_failed_records_works_without_stored_flow(
     )
     assert rerun.status == "completed", rerun.error
     step = next(s for s in rerun.step_executions if s["step_id"] == "s")
-    assert step["outputs"]["token"] == SECRET
+    assert SECRET in step["outputs"]["log"]
 
 
 def test_a_host_project_with_kept_flow_hosted_runs_counts_as_keeping_it() -> None:
@@ -209,5 +194,5 @@ def test_run_job_hands_the_host_the_steps_as_they_ran(world) -> None:
     run = run_job(pr, job.id, workflows={wf.name: wf})
     assert run is not None and run.status == "completed", run
     step = next(s for s in run.step_executions if s["step_id"] == "s")
-    assert step["outputs"]["token"] == SECRET
+    assert SECRET in step["outputs"]["log"]
     assert all(r.inputs is None for r in _rows(pr))

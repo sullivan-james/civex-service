@@ -24,7 +24,7 @@ survey-2024
 
 | Setting | Means |
 |---|---|
-| **Scope** (`--scope`) | `local` (default): only records here can link to these. `global`: any collection can, for shared lists such as species, instruments or people |
+| **Scope** (`--scope`) | `local` (default): only records here can link to these. `global`: any collection can, for shared lists such as suppliers, places or people |
 | **Timezone** (`--timezone`) | How times without a UTC offset are read and shown. See [Times and timezones](schemas-and-fields.md#times-and-timezones) |
 
 ```bash

@@ -56,7 +56,7 @@ async function pick(title: string) {
 
 async function addStep(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: /^Add a step/ }))
-  await user.click(await screen.findByRole('button', { name: /^Code file/ }))
+  await user.click(await screen.findByRole('button', { name: /^Command/ }))
 }
 
 describe('a new workflow stays in the builder', () => {
@@ -78,9 +78,9 @@ describe('a new workflow stays in the builder', () => {
     })
   }
 
-  it('after Change on the start and Edit on a step', async () => {
+  it('after Edit on what starts it and Edit on a step', async () => {
     const user = await pick('Fill a field from a file’s name')
-    await user.click(screen.getByRole('link', { name: 'Change' }))
+    await user.click(screen.getByRole('link', { name: 'Edit starts' }))
     expect(picker()).toBeNull()
     expect(screen.getByRole('link', { name: 'Close' })).toBeInTheDocument()
     await user.click(screen.getAllByRole('link', { name: 'Edit' })[0])
@@ -90,5 +90,19 @@ describe('a new workflow stays in the builder', () => {
     expect(
       screen.getByRole('button', { name: /^Add a step/ }),
     ).toBeInTheDocument()
+  })
+
+  it('is named on its Settings tab, which counts a missing name', async () => {
+    const user = await pick('Start from nothing')
+    expect(screen.queryByRole('tab', { name: 'Runs' })).toBeNull()
+    await user.click(screen.getByRole('tab', { name: 'Settings' }))
+    const name = screen.getByRole('textbox', { name: /Name/ })
+    expect(name).toHaveValue('New workflow')
+    await user.clear(name)
+    expect(
+      screen.getByRole('tab', { name: 'Settings: 1 to fix' }),
+    ).toBeInTheDocument()
+    await user.type(name, 'Tidy')
+    expect(screen.getByRole('tab', { name: 'Settings' })).toBeInTheDocument()
   })
 })

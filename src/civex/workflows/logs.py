@@ -55,7 +55,7 @@ _RECORD_ID = re.compile(
 def collapse(lines: list[str]) -> list[str]:
     """`lines` with each run of the same line written once, as "line ×N". Lines
     that differ only by the record they name (a record id) count as the same:
-    "…: no contour file ×256". Blank lines are left alone."""
+    "…: no summary file ×256". Blank lines are left alone."""
     out: list[str] = []
     key: str | None = None
     first = ""
@@ -89,10 +89,11 @@ def concise(text: str | None) -> str | None:
 
 
 #: The engine's own line about a step: "[s] ✓ 0.690s", "[s] ✗ ...", "[s]
-#: skipped: ...", "✓ done (...)", what Apply saved. The log, not what a
+#: skipped: ...", "✓ done (...)", what a step proposed and what the save did. The log, not what a
 #: record's run said.
 _STEP_MARK = re.compile(
-    r"^(\[[^\]]*\] ?)?(✓|✗|skipped: its condition|Saved from |Nothing to save$)"
+    r"^(\[[^\]]*\] ?)?(✓|✗|skipped: its condition|Saved from |Nothing to save$"
+    r"|Proposed: |Saved \d|Would save \d|Not allowed: \d|Unchanged: \d)"
 )
 
 

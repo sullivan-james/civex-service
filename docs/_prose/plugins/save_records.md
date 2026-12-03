@@ -78,22 +78,22 @@ The other rows are saved.
 ## Files
 
 ```yaml
-- id: wavs
+- id: photos
   plugin: civex.files@1
   config:
     source: run
-    label: Sequence WAV files
+    label: Product photos
 
 - id: put
   plugin: civex.save_records@1
   config:
-    schema: sequence_selection
+    schema: item
     if_exists: update
-    match_on: [selection_number]       # compared with the key in the file name
-    filename_pattern: 'sel_(\d+)'      # one capture group: the key
-    file_field: seq_wav_file           # where the file goes
+    match_on: [item_number]            # compared with the key in the file name
+    filename_pattern: 'item_(\d+)'     # one capture group: the key
+    file_field: photo                  # where the file goes
   inputs:
-    files: wavs.files
+    files: photos.files
 ```
 
 **The key in each file's name** (`filename_pattern`) is a regular expression with one
@@ -107,8 +107,8 @@ one, with the key in the match field.
   still fills the match field).
 - Two files in one run with the same key are **not** attached (one record holds one
   file): they are listed in `ambiguous`, and nothing wrong is written. That is almost
-  always a pattern that reads too little of the name (`sel_(\d{2})` takes `14` from both
-  selection 14 and 149).
+  always a pattern that reads too little of the name (`item_(\d{2})` takes `14` from both
+  item 14 and 149).
 - A file whose name has no key is listed in `unmatched`, with files whose record could
   not be saved.
 

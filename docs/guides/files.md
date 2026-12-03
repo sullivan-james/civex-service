@@ -54,7 +54,7 @@ the record is saved, not on upload: `POST /api/files` stores any file, and a
 record citing one the field doesn't accept is refused.
 
 **Download names.** A file field can rename its file on download with a
-template, such as `{species.common}_{site}_{take:02}`, using fields of the record
+template, such as `{supplier.name}_{site}_{number:02}`, using fields of the record
 and the records above it. The stored file and its original name are unchanged.
 See [Naming records and files](schemas-and-fields.md#naming-records-and-files).
 

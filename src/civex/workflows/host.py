@@ -17,6 +17,16 @@ One module, so a host never reaches into civex's internals:
   `enqueue_scheduled`).
 - `Project.hosted_runs` (`HostedRuns`): where a host makes the runs itself
   (starts them, lists them, shows one); offered with `features.HOSTED_RUNS`.
+- `ReviewsRuns` (`Project.hosted_runs` too): runs of a workflow with `review:
+  true` end `review`, holding their changes in civex's own runs of them;
+  `approve_held(project, job_ids, workflows)` saves them (checked again
+  against `may_change` and `project.permissions`), `reject_held(project,
+  job_ids)` drops them, `expire_held(project)` lets those older than
+  `REVIEW_DAYS` lapse. What a run's `may_change` refused is on each civex run
+  (`WorkflowJobDTO.saving`: `not_allowed`, `not_allowed_count`, and while held
+  `held_count`, `held_until`).
+- `KeepsSecrets` (`Project.hosted_runs` too): where the editor sets the
+  values of a workflow's secrets; the host keeps them and never shows one.
 - `TriesWorkflows` (`Project.hosted_runs` too): where the editor's Try runs on
   the host's runner. `try_for_host(project, content, record_ids, ...)` is what
   the host's worker calls: civex's own trial (rolled back, nothing kept) with
@@ -40,7 +50,8 @@ One module, so a host never reaches into civex's internals:
   (`ARTIFACT_MANIFEST`, `ARTIFACT_FILES`), `list_artifacts(store)` reads the
   manifests back, and `HostRunDetail.artifacts` shows them on the run's page.
   What a run keeps, where and for how long is the host's.
-- Live lookups for a step (`civex records find`, `workflows.step_find`): when
+- Live lookups for a step (`civex records find`, and `records get` and
+  `file get` of a record that isn't one of the step's own; `workflows.step_find`): when
   the workflow's `needs.capabilities` lists `find_records` (or `read`), the
   request carries `context["find"]`. A runner of a host's own then calls
   `find_wanted(request)` and, around the process it starts,
@@ -51,7 +62,12 @@ One module, so a host never reaches into civex's internals:
   where the step can reach it (a bind mount, a relay) and names that path
   `CIVEX_SOCKET` in the step's environment. Answers carry the run's own
   permissions; no network port is opened. A step with no such environment
-  variable gets a clear error from the command.
+  variable gets a clear error from the command. Every answer is one request
+  and one answer of at most `MAX_RESPONSE_BYTES` (a file comes in pieces of
+  `FILE_CHUNK` bytes, each its own request: a JSON line, then raw bytes), so a
+  relay that carries each answer whole in one buffer is enough; it must carry
+  bytes unchanged. A file is fetched into the step's temporary folder: point
+  `TMPDIR` at disk, not memory.
 - The step command also reads `CIVEX_SCHEMAS` and `CIVEX_COLLECTIONS` (staged
   by civex in `in/_schemas.json` and `in/_collections.json`: set them when the
   files exist, as for `CIVEX_RECORDS`), and a step may delete the records it was
@@ -79,7 +95,9 @@ from typing import TYPE_CHECKING, Any
 from civex.workflows.definition import (
     MAX_RUN_RECORDS,
     WorkflowDef,
+    can_run_in,
     effective_run,
+    first_problem,
     parse_workflow,
 )
 from civex.workflows.hosted_runs import (
@@ -88,12 +106,22 @@ from civex.workflows.hosted_runs import (
     MAX_WARNINGS,
     RERUN_FRESH,
     RERUN_ONLY_FAILED,
+    STAGE_GATHERING,
+    STAGE_NO_RUNNER,
     STAGE_PREPARING,
     STAGE_QUEUED,
     STAGE_RUNNING,
     STAGE_WAITING,
+    STATUS_APPROVAL,
+    STATUS_NOT_STARTED,
     CancelsRuns,
+    HostApproval,
     HostArtifact,
+    HostChainLink,
+    HostRule,
+    HostRuleChoice,
+    HostWorkflowRules,
+    SetsWorkflowRules,
     HostEnvironment,
     HostedRuns,
     HostFailedRecord,
@@ -105,10 +133,15 @@ from civex.workflows.hosted_runs import (
     HostSetupCommand,
     HostWarning,
     KeepsStepFlow,
+    ListsReviews,
     RerunOptions,
+    SavingProgress,
     RerunsRuns,
+    ReviewsRuns,
     RunRequest,
     TriesWorkflows,
+    HostSecret,
+    KeepsSecrets,
     TrialRequest,
     TRIAL_FINISHED,
 )
@@ -116,6 +149,12 @@ from civex.workflows.step_flow import step_flow
 from civex.workflows.artifacts import (
     keep as keep_artifacts,
     list_artifacts,
+)
+from civex.workflows.may_change import REVIEW_DAYS, parse_rules, save_actions
+from civex.workflows.review import (
+    approve_for_host as approve_held,
+    expire_for_host as expire_held,
+    reject_for_host as reject_held,
 )
 from civex.workflows.run import run_job, run_pending
 from civex.workflows.schedule import parse_cron
@@ -132,12 +171,15 @@ from civex.workflows.step_cli import (
     valid_artifact_name,
 )
 from civex.workflows.step_find import serve_find, wanted as find_wanted
+from civex.workflows.step_runner import env_name
 from civex.workflows.step_sdk import sdk_files
 
 if TYPE_CHECKING:
     from civex.project import Project
 
 __all__ = [
+    "env_name",
+    "save_capabilities",
     "ARTIFACT_FILES",
     "ARTIFACT_MANIFEST",
     "MAX_FAILED_RECORDS",
@@ -146,14 +188,29 @@ __all__ = [
     "MAX_RUN_MANY_RECORDS",
     "MAX_RUN_RECORDS",
     "RERUN_FRESH",
+    "REVIEW_DAYS",
+    "ReviewsRuns",
+    "approve_held",
+    "expire_held",
+    "reject_held",
     "RERUN_ONLY_FAILED",
+    "STAGE_GATHERING",
+    "STAGE_NO_RUNNER",
     "STAGE_PREPARING",
     "STAGE_QUEUED",
     "STAGE_RUNNING",
     "STAGE_WAITING",
+    "STATUS_APPROVAL",
+    "STATUS_NOT_STARTED",
     "CancelsRuns",
     "Definition",
+    "HostApproval",
+    "HostRule",
+    "HostRuleChoice",
+    "HostWorkflowRules",
+    "SetsWorkflowRules",
     "HostArtifact",
+    "HostChainLink",
     "HostEnvironment",
     "HostFailedRecord",
     "HostRun",
@@ -165,12 +222,16 @@ __all__ = [
     "HostWarning",
     "HostedRuns",
     "KeepsStepFlow",
+    "ListsReviews",
     "RerunOptions",
+    "SavingProgress",
     "RerunsRuns",
     "RunRequest",
     "StepRunner",
     "TRIAL_FINISHED",
     "TriesWorkflows",
+    "HostSecret",
+    "KeepsSecrets",
     "TrialRequest",
     "count_matching",
     "matching_record_ids",
@@ -205,28 +266,34 @@ class Definition:
     sha256: str  # of the definition's text: changes when and only when it does
     workflow: WorkflowDef
     version: int | None = None
-    runs_on: str = "device"
     schedule: str | None = None  # the cron expression
     batch: bool = False
     needs: dict[str, Any] = field(default_factory=dict)
     steps: list[dict[str, Any]] = field(default_factory=list)
-    image: str | None = (
-        None  # the workflow's `image` (steps without their own run in it)
-    )
-    cache: dict[str, Any] | None = None  # the workflow's `cache`: {paths, key}
+    image: str | None = None  # the hub setup's image
+    #: What a host prepares before the steps run:
+    #: `{"hub": {"image", "commands"}}` (empty when it has none).
+    setup: dict[str, Any] = field(default_factory=dict)
+    #: Where this version can run: "hub" and/or "computers".
+    places: list[str] = field(default_factory=list)
+    #: What its runs are allowed (`definition.Permissions`), as a dict:
+    #: `data`, `review`, `network` ({setup: [sites], steps: none | any | [sites]}),
+    #: `secrets`, `computer`.
+    permissions: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "sha256": self.sha256,
             "version": self.version,
-            "runs_on": self.runs_on,
             "schedule": self.schedule,
             "batch": self.batch,
             "needs": self.needs,
             "steps": self.steps,
             "image": self.image,
-            "cache": self.cache,
+            "setup": self.setup,
+            "places": self.places,
+            "permissions": self.permissions,
         }
 
 
@@ -247,17 +314,10 @@ def _summary(
             {
                 "id": s.id,
                 "kind": "shell",
-                "uses": r.uses,
                 "image": r.image,
-                "continue_on_error": r.continue_on_error,
-                "shell": r.shell,
-                "env": r.env,
-                "working_directory": r.working_directory,
                 "setup": r.setup,
                 "setup_hash": r.setup_hash(),
-                "group_by": r.group_by,
                 "files": r.files,
-                "lookups": sorted(r.lookup),
             }
         )
     return Definition(
@@ -265,14 +325,27 @@ def _summary(
         sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         workflow=wf,
         version=version,
-        runs_on=wf.runs_on,
         schedule=schedule.cron if schedule else None,
         batch=wf.batch,
         needs=wf.needs.model_dump(),
         steps=steps,
-        image=wf.image,
-        cache=wf.cache.model_dump() if wf.cache else None,
+        image=wf.hub_setup.image if wf.hub_setup else None,
+        setup=(wf.setup.model_dump(exclude_none=True) if wf.setup else {}),
+        places=wf.places,
+        permissions=wf.permissions.model_dump(),
     )
+
+
+def save_capabilities(d: Definition) -> list[str] | None:
+    """What whoever saves `d`'s runs needs: its `needs.capabilities` (what its
+    steps may ask while running) plus the actions saving what its
+    `permissions.data` allows takes (`update` needs `write_records`). None
+    when it declares no capabilities (nothing is narrowed)."""
+    caps = (d.needs or {}).get("capabilities")
+    if caps is None:
+        return None
+    rules = parse_rules((d.permissions or {}).get("data") or [])
+    return sorted(set(caps) | save_actions(rules))
 
 
 def list_definitions(
@@ -292,8 +365,10 @@ def list_definitions(
         try:
             for it in ctx.library_svc.listing():
                 if it.kind == WORKFLOW:
-                    full = ctx.library_svc.item(WORKFLOW, it.name)
-                    items.append((it.name, full.content or "", full.version))
+                    # The version that runs, on or off as chosen here.
+                    got = ctx.library_svc.running_text(it.name)
+                    if got is not None:
+                        items.append((it.name, got[0], got[1]))
         finally:
             ctx.close()
     found: list[Definition] = []
@@ -302,7 +377,7 @@ def list_definitions(
         try:
             found.append(_summary(name, text, version))
         except Exception as e:  # reported, never fatal to the others
-            problems[name] = str(e)
+            problems[name] = first_problem(e)
     return found, problems
 
 
@@ -312,6 +387,11 @@ class TriggerMatch:
     event: str  # record_created | record_updated
     record_ids: list[str] = field(default_factory=list)
     truncated: bool = False
+    # Who made the entries that matched, as (actor, device_id) pairs: the
+    # device the authority stamped (never what a device claims), else the
+    # actor the server itself wrote as. A host decides from these whom a run
+    # is caused by (who may run it, whether it waits for approval).
+    causes: set[tuple[str | None, str | None]] = field(default_factory=set)
     _seen: set[str] = field(default_factory=set, repr=False)
 
 
@@ -320,6 +400,18 @@ class TriggerScan:
     matches: list[TriggerMatch]
     through: int  # the last feed number looked at: continue from here
     more: bool  # the range wasn't finished (`max_entries` reached)
+
+
+def _handled_by(entry: Any) -> set[str]:
+    """The workflows that already ran on this change where it was made. A run
+    on a computer marks the changes it ran on with its (workflow, version)
+    pairs; the host runs every switched-on workflow not in that list, so a
+    chain still continues here (A ran there and wrote; B, off there, runs
+    here). Read from the entry's batch as `handled`; until the sync carries
+    it, nothing is marked."""
+    batch = getattr(entry, "batch", None)
+    pairs = getattr(batch, "handled", None) or ()
+    return {str(p[0] if isinstance(p, (list, tuple)) else p) for p in pairs}
 
 
 def match_triggers(
@@ -344,7 +436,7 @@ def match_triggers(
     from civex.services.audit_service import undo_ref
 
     ignored = set(ignore_actors)
-    wfs = [d.workflow for d in definitions if d.workflow.runs_on == place]
+    wfs = [d.workflow for d in definitions if can_run_in(d.workflow, place)]
     wfs = [w for w in wfs if w.enabled and w.triggers]
     matches: dict[tuple[str, str], TriggerMatch] = {}
     ctx = build_context(project, read_only=True)
@@ -373,13 +465,17 @@ def match_triggers(
                         if e.batch is not None and e.batch.kind == "undo"
                         else None
                     )
+                    done = _handled_by(e)
                     _match_entry(
                         e,
                         names,
                         field_names,
-                        [w for w in wfs if undo_ref(w.name) != undone]
-                        if undone
-                        else wfs,
+                        [
+                            w
+                            for w in wfs
+                            if w.name not in done
+                            and (not undone or undo_ref(w.name) != undone)
+                        ],
                         matches,
                     )
             if not page.entries and page.through and page.through > last:
@@ -437,6 +533,8 @@ def _match_entry(
                 if trig.fields and not (set(trig.fields) & fields):
                     continue
             m = out.setdefault((wf.name, event), TriggerMatch(wf.name, event))
+            device = getattr(e, "device_id", None)
+            m.causes.add((None if device else e.actor, device or None))
             rid = str(e.entity_id)
             if rid in m._seen:
                 continue
@@ -610,6 +708,9 @@ def try_for_host(
                     error=got["error"],
                     log=got["log"],
                     made_up=made_up is not None,
+                    not_allowed=got["not_allowed"],
+                    wanted=got["wanted"],
+                    save=got["save"],
                 )
             )
     finally:

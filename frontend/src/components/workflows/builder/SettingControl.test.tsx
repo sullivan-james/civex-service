@@ -159,3 +159,22 @@ describe('a setting naming one field', () => {
     expect(screen.getByRole('combobox')).toBeDisabled()
   })
 })
+
+describe('a pattern', () => {
+  it('is typed in its own box, not behind Advanced', async () => {
+    const onChange = vi.fn()
+    const pattern: Setting = {
+      ...MATCH_ON,
+      key: 'pattern',
+      title: 'Pattern',
+      type: 'string',
+      hint: { kind: 'pattern' },
+    }
+    renderSetting(pattern, 'sel_', onChange)
+    const box = screen.getByRole('textbox', { name: 'Pattern' })
+    expect(box).toBeVisible()
+    expect(screen.queryByText(/Advanced/)).toBeNull()
+    await userEvent.type(box, '1')
+    expect(onChange).toHaveBeenLastCalledWith('sel_1')
+  })
+})

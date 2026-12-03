@@ -138,6 +138,7 @@ const records = {
   ],
   total: 2,
   statuses: { completed: 1, failed: 1 },
+  changed: 2,
   offset: 0,
   limit: 50,
 }
@@ -169,13 +170,46 @@ function answer(extra: Record<string, unknown> = {}) {
   })
 }
 
+/** Show the nth row of the run (0 = Summary, then each step). */
+const row = async (n: number) =>
+  userEvent.click(
+    within(await screen.findByRole('navigation', { name: 'Run' })).getAllByRole(
+      'button',
+    )[n],
+  )
+
 describe('RunPage', () => {
+  it('says a reason every failed record shares once, not on each row', async () => {
+    const same = 'what step "fit" changed was refused'
+    const failing = {
+      ...records,
+      rows: records.rows.map((r, i) => ({
+        ...r,
+        job_id: `j${i}`,
+        status: 'failed',
+        error: same,
+      })),
+      statuses: { failed: 2 },
+    }
+    const fetcher = answer()
+    const base = fetcher.getMockImplementation()!
+    fetcher.mockImplementation(async (input, init) =>
+      String(input).includes('/records') ? json(failing) : base(input, init),
+    )
+    page(fetcher, true)
+    const changed = await screen.findByLabelText('What changed')
+    const note = await within(changed).findByRole('note')
+    expect(note).toHaveTextContent(
+      `Every record failed for the same reason: ${same}`,
+    )
+    expect(within(changed).getAllByText(same, { exact: false })).toHaveLength(1)
+  })
+
   it('says what it came to, who started it, what it cost, and each record', async () => {
     page(answer(), true)
     expect(await screen.findByText('Saved 2 records')).toBeInTheDocument()
     expect(screen.getByText('Started by ann')).toBeInTheDocument()
-    expect(screen.getByText('2.5 runner minutes (small)')).toBeInTheDocument()
-    expect(screen.getByText(/119 records · 2 failed/)).toBeInTheDocument()
+    expect(screen.getByText('2.5 min on runners (small)')).toBeInTheDocument()
     const tiles = screen.getByLabelText('Outcome')
     expect(within(tiles).getByText('Updated').nextSibling).toHaveTextContent(
       '2',
@@ -200,6 +234,12 @@ describe('RunPage', () => {
     expect(
       within(changed).getByRole('button', { name: 'Undo this run' }),
     ).toBeInTheDocument()
+    await row(1)
+    expect(
+      within(screen.getByLabelText('Step 1')).getByText(
+        /119 records in · 2 failed/,
+      ),
+    ).toBeInTheDocument()
   })
 
   it('shows what each step got and gave on a record picked in the table', async () => {
@@ -211,15 +251,35 @@ describe('RunPage', () => {
       await within(step).findByText('Gave on this record'),
     ).toBeInTheDocument()
     expect(
-      within(step).getByText('a.csv · 1,200 B · text/csv'),
+      within(step).getByText('a.csv · 1.2KB · text/csv'),
     ).toBeInTheDocument()
     expect(within(step).getByText(/slope/)).toBeInTheDocument()
   })
 
   it('says how long step details are kept once they are gone', async () => {
     page(answer({ flow_hours: 6, flow_kept: false }), true)
+    await row(1)
     expect(
-      await screen.findByText('Step details are kept for 6 hours.'),
+      await screen.findByText(
+        'Step details were removed 6 hours after the run.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('says until when step details are kept', async () => {
+    page(
+      answer({
+        flow_hours: 6,
+        flow_kept: true,
+        finished_at: '2026-01-02T10:29:00Z',
+      }),
+      true,
+    )
+    await row(1)
+    expect(
+      await screen.findByText(
+        /^Step details kept until .*\(6 hours after the run\)\.$/,
+      ),
     ).toBeInTheDocument()
   })
 
@@ -232,6 +292,11 @@ describe('RunPage', () => {
       'href',
       '/runs/run-0abcdef1',
     )
+  })
+
+  it('says which version of its workflow it ran', async () => {
+    page(answer({ workflow_version: 3 }), true)
+    expect(await screen.findByText('Version 3')).toBeInTheDocument()
   })
 
   it('says what a run here changed, per kind', async () => {
@@ -278,6 +343,40 @@ describe('RunPage', () => {
     page(answer({ status: 'failed', error: 'boom' }), true)
     expect(await screen.findByText('Failed: boom')).toBeInTheDocument()
     expect(await screen.findByLabelText('What changed')).toBeInTheDocument()
+  })
+
+  it('offers to set up again when the run stopped in its setup', async () => {
+    page(
+      answer({
+        status: 'failed',
+        error: 'setup failed',
+        can_rerun: true,
+        rerun_options: ['only_failed', 'fresh'],
+        steps: [
+          {
+            step_id: 'fit',
+            status: 'failed',
+            duration_seconds: 0,
+            built: {
+              setup: [
+                { command: 'apt-get update', reused: true },
+                { command: 'pip install nope', seconds: 3, exit_code: 1 },
+              ],
+              packages: [],
+              packages_more: 0,
+            },
+          },
+        ],
+      }),
+      true,
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Set up again' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Run again on failed' }),
+    ).toBeNull()
   })
 
   describe('steps', () => {
@@ -350,39 +449,44 @@ describe('RunPage', () => {
 
     it('shows each step as a card: what it got, from where, and what it saved', async () => {
       page(answer(ocean))
+      await row(1)
       const first = await screen.findByLabelText('Step 1')
       expect(
         within(first).getByText('8 files from the upload'),
       ).toBeInTheDocument()
+      await row(2)
       const second = screen.getByLabelText('Step 2')
       expect(
         within(second).getByText(/8 files from step 1/),
       ).toBeInTheDocument()
-      expect(within(second).getByLabelText('Saved')).toHaveTextContent(
-        '8 created',
+      expect(within(second).getByLabelText('Proposed')).toHaveTextContent(
+        'Proposed: 8 new',
       )
       expect(
         within(second).getByRole('link', { name: /rec-9/ }),
       ).toHaveAttribute('href', '/records/rec-9')
     })
 
-    it('groups why files were not saved, and keeps the raw log folded', async () => {
+    it('groups why files were not saved, and shows the log', async () => {
       page(answer(ocean))
+      await row(3)
       const third = await screen.findByLabelText('Step 3')
-      expect(within(third).getByLabelText('Saved')).toHaveTextContent(
+      expect(within(third).getByLabelText('Proposed')).toHaveTextContent(
         '2 not saved · 6 files not for this step',
       )
       const why = within(third).getByLabelText('Not saved')
       expect(why).toHaveTextContent('2 files not saved:')
-      expect(why).toHaveTextContent('e.g. x_sel_01.ctr (and 1 more)')
+      expect(why).toHaveTextContent('x_sel_01.ctr… and 1 more')
       expect(within(third).getByLabelText('Problems')).toBeInTheDocument()
+      expect(
+        within(within(third).getByLabelText('Log')).getByText(
+          'secret raw line',
+        ),
+      ).toBeVisible()
+      await row(2)
       expect(
         within(screen.getByLabelText('Step 2')).queryByLabelText('Problems'),
       ).toBeNull()
-      expect(within(third).getByText('Log')).toBeInTheDocument()
-      expect(screen.queryByText('secret raw line')).toBeNull()
-      await userEvent.click(within(third).getByText('Log'))
-      expect(screen.getByText('secret raw line')).toBeVisible()
     })
 
     it('says a run that left files out finished with problems', async () => {
@@ -394,8 +498,11 @@ describe('RunPage', () => {
 
     it('hides what a step saved and why when details may not be seen', async () => {
       page(answer({ ...ocean, may_see_details: false }), true)
+      await row(3)
       await screen.findByLabelText('Step 3')
       expect(screen.queryByLabelText('Not saved')).toBeNull()
+      await row(2)
+      await screen.findByLabelText('Step 2')
       expect(screen.queryByRole('link', { name: /rec-9/ })).toBeNull()
     })
 
@@ -464,6 +571,7 @@ describe('RunPage', () => {
           return base(input, init)
         }),
       )
+      await row(2)
       const second = await screen.findByLabelText('Step 2')
       await within(second).findByText(/^Saves/)
       expect(

@@ -1,9 +1,33 @@
 # Steps
 
 A workflow's steps are either civex's own (`civex.table@1`, `civex.set_fields@1`,
-...; see the [reference](../reference/plugins/table.md)) or a `run:` step: shell
-commands that civex runs and whose changes it applies
-([Workflows](workflows.md)). Custom code is `run:` steps only.
+...; see the [reference](../reference/plugins/table.md)) or a command step: one
+line, `run: Rscript analysis.R`, run with `bash -e` in the workflow's own folder.
+The line is one line: put the commands in a script file in that folder and run
+it. A run saves what the steps asked for when it ends
+([Workflows](workflows.md)). Custom code is command steps only.
+
+```yaml
+name: analyse
+setup:
+  hub: {image: rocker/r-ver:4.4, commands: [Rscript -e 'install.packages("jsonlite")']}
+  computer: {commands: [Rscript -e 'install.packages("jsonlite")']}
+steps:
+  - id: analyse
+    name: Analyse the inventory sheet
+    files: [sheet]            # only these file fields are given to the step
+    run: Rscript analysis.R
+```
+
+`setup:` says, for each place, what is installed before the steps run. A host
+builds it once and reuses it until a line changes; a computer runs the lines in
+the workflow's own folder of tools, never in the system. A place with no setup
+uses its own tools. Use `needs: resources:` for the time, memory and disk a step
+can use, and `permissions:` for what a run does: save changes (`data`), wait
+for review (`review`), reach the internet (`network`: sites for setup, and
+`none`, `any` or a list of sites for the steps), use secrets (`secrets: [NAMES]`, on a host only) and, on a computer,
+whether steps see only the workflow's folder or everything (`computer`). A step
+has no image, variables, working folder or cache of its own.
 
 ## From a plugin
 
@@ -19,9 +43,9 @@ A plugin that read the table in a file field and returned values for
 `civex.set_fields`:
 
 ```python
-# _civex/plugins/calculate_contour_statistics.py (before)
+# _civex/plugins/calculate_loan_statistics.py (before)
 class Plugin(PluginBase):
-    id = "project.calculate_contour_statistics"
+    id = "project.calculate_loan_statistics"
     inputs = [IOSpec(name="table", type="table")]
 
     def invoke(self, inputs, config, ctx):
@@ -33,23 +57,23 @@ with `parse-csv` (`civex.table@1`) before it and `civex.set_fields@1` after,
 becomes one step that keeps the algorithm in a file next to the workflow:
 
 ```yaml
-name: Calculate Contour Statistics
-record_schema: Selection
+name: Calculate Loan Statistics
+record_schema: Book
 triggers:
-  record_updated: {schema: Selection, fields: [contour_file]}
+  record_updated: {schema: Book, fields: [loans_file]}
 steps:
   - id: statistics
-    run: |
-      csv=$(civex file get "$CIVEX_RECORD_ID" contour_file)
-      python3 tools/contour_statistics.py "$csv"
+    files: [loans_file]
+    run: python3 loan_statistics.py
 ```
 
-where `tools/contour_statistics.py` is the old file with the `Plugin` class
+where `loan_statistics.py`, in the workflow's folder, is the old file with the `Plugin` class
 removed: its functions (`calculate_statistics` and what it uses) stay, and a
-`main` reads the CSV with pandas, calls `calculate_statistics` and writes
+`main` finds the CSV with `civex file get "$CIVEX_RECORD_ID" loans_file`, reads it with pandas, calls `calculate_statistics` and writes
 `{"<record id>": {"field": value}}` to `$CIVEX_OUT/set.json`
-(`os.environ["CIVEX_RECORD_ID"]`, `os.environ["CIVEX_OUT"]`). civex applies it
-like `civex records set` would, with the same validation and history.
+(`os.environ["CIVEX_RECORD_ID"]`, `os.environ["CIVEX_OUT"]`). civex saves it
+like `civex records set` would, with the same validation and history, if the
+workflow's `permissions: data:` allows it.
 
 What changes from a plugin:
 
@@ -57,128 +81,38 @@ What changes from a plugin:
 |---|---|
 | `inputs["table"]` from `civex.table@1` | read the file yourself: `civex file get ID FIELD` |
 | `ctx.get_context_record()["id"]` | `$CIVEX_RECORD_ID` |
+| `ctx.get_record(id)`, `ctx.find_records(...)` | `civex records get ID`, `civex records find SCHEMA` ([related records](#related-records)) |
 | `ctx.patch_record(id, fields)` | `civex records set ID field=value`, or `set.json` |
 | `ctx.create_record(...)` | `civex records create SCHEMA field=value` |
 | `{"updates": ...}` into `civex.set_fields@1` | the script sets the fields itself |
-| dependencies in the PEP 723 header | install them in the step (`pip install`) or run it in an `image:` |
-
-## Reusable steps
-
-A folder of the workflow's files with a `step.yaml` is a step any step of the
-workflow can use, with options a person fills in:
-
-```yaml
-# steps/<workflow>/contour/step.yaml
-name: Contour statistics
-description: Counts the contours in a file.
-image: python:3.12-slim@sha256:...      # optional; else the workflow's
-options:
-  threshold: {type: number, label: Threshold, default: 0.5}
-  mode: {type: choice, choices: [fast, full], default: fast}
-  note: {type: string, label: Note, required: false}
-files: [contour_file]                    # optional, as a step's `files:`
-run: |
-  python stats.py
-```
-
-```yaml
-# the workflow
-steps:
-  - id: stats
-    uses: ./contour
-    with: {threshold: 0.7}
-    timeout: 600                          # env, continue-on-error, ... still apply
-```
-
-The step runs the folder's `run:` with the folder as its working directory,
-and the options (`with:` over the defaults) arrive as `$CIVEX_PARAMS`, exactly as
-a step's `params` do. An option is a `string`, `number`, `integer`, `boolean` or
-`choice` (with `choices`); it is required unless it has a `default` or says
-`required: false`. A step's own `image` wins over the folder's, the folder's over
-the workflow's. A step can't have both `uses:` and `run:`.
-
-Saving the workflow refuses a `uses:` with no `step.yaml` in that folder, a key
-in `with:` that is not an option, a value of the wrong type or a required option
-left out. A `{from_field: ...}` value is not type-checked: it is read when the
-step runs. The builder shows a folder's options as a form. Steps that use a
-folder share a job's sandbox like any `run:` step.
-
-Using a folder of another project (`uses: owner/repo/folder@v1`) is not
-supported yet: it is refused with that message unless a host supplies a
-`StepSource` (`Project.step_source`), which hands civex the files of the folder
-a reference names.
+| dependencies in the PEP 723 header | install them in the workflow's `setup:` (`pip install ...`) |
 
 ## What a commands step gets and gives
 
-A commands step reads what it **gets** from `$CIVEX_IN` and leaves what it
-**gives** in `$CIVEX_OUT`, in the same shapes. Each is one name:
+A step finds what it works on in environment variables and leaves what it
+changes in a folder of its own:
 
-| Shape | In `$CIVEX_IN` and `$CIVEX_OUT` |
+| Variable | What it is |
 |---|---|
-| a value | the text file `<name>` (a string or number as text; structured values as JSON) |
-| a table | the CSV `<name>.csv` (every cell text) |
-| files (one file, or a set) | the folder `<name>/` holding them (a record's file is `<name>/<its filename>`) |
+| `CIVEX_RECORDS` | a file with the records the run is on, one JSON record (`id`, `schema`, `parent`, `fields`) per line; `parent` is the id of the record it sits inside, or `null` |
+| `CIVEX_IN` | a folder of what the step is given |
+| `CIVEX_OUT` | a folder for what the step leaves: `set.json`, files to attach, and the `civex` command's own notes |
+| `CIVEX_PRIOR_OUT` | the folders earlier steps of the run left, so a step can read what they asked for |
+| `CIVEX_ARTIFACTS` | a folder for files the run keeps for people ([artifacts](workflows.md#artifacts)) |
+| a declared secret | on a host, each name in `permissions: secrets:` is a variable of that name |
 
-What it gets is listed in `inputs:` (`name: <step>.<output>`, or
-`name: __record__.<field>` for a field or file of the record the workflow runs
-on). A small value (4 KB or less) is also in `$CIVEX_IN_<NAME>`; a file, table or
-set is the path in `$CIVEX_IN_<NAME>` (a name that is not shell-safe has none).
-What it gives is listed in `outputs:`: each name must be there when the step
-ends, or it fails naming it. Anything else left in `$CIVEX_OUT` is scratch: the
-run's step lists its names so the editor can offer to declare them. A later
-built-in takes a table as `<step>.<name>`. The `civex` command is for what the
-step does to records (`records set` and `create`, `file put` to attach a file to
-a record), warnings and failures, lookups and artifacts.
-
-## Declared outputs and loops
-
-A later step can run once for each item of an output.
-
-```yaml
-steps:
-  - id: list
-    outputs: [rows, total]        # the step must give both, or it fails naming the missing one
-    run: |
-      ls *.csv | awk 'BEGIN{print "name"}{print}' > "$CIVEX_OUT/rows.csv"
-      ls *.csv | wc -l > "$CIVEX_OUT/total"
-  - id: each
-    for_each: list.rows            # one run per row
-    run: echo "$CIVEX_ITEM_NAME ($CIVEX_ITEM_INDEX of $CIVEX_ITEM_COUNT)"
-```
-
-`for_each: <step>.<output>` takes a table (`<name>.csv`: each row), a set of
-files, a list, or a text output (a JSON array, else one item per line); at most 500
-items. Items run one after another. The step sees `$CIVEX_ITEM` (the item as
-JSON), `$CIVEX_ITEM_INDEX`, `$CIVEX_ITEM_COUNT`, and for a row each
-shell-safe column as `$CIVEX_ITEM_<COLUMN>` (a plain value is
-`$CIVEX_ITEM_VALUE`). An item that fails is a `fail` warning on the step and
-the others go on; every item failing fails the step. What the items gave is
-gathered for later steps: a text output becomes the list of each item's value
-(null where one failed), tables are joined, counts add, and `items` and
-`items_failed` say how many. A step with `for_each` runs in its own sandbox,
-not in a shared job.
-
-### Giving files
-
-A step can give a set of files: write them under `$CIVEX_OUT/<name>/` and
-list `<name>` in `outputs:`. A later step with `for_each: <step>.<name>` runs
-once per file, with `$CIVEX_ITEM_NAME` (the file's name) and
-`$CIVEX_ITEM_PATH` (the file, in the step's own folder). At most 500 files.
-To attach a file to the record instead, use
-`civex file put "$CIVEX_RECORD_ID" <field> <path>`.
-
-## Context and lookups
-
-Each line of `$CIVEX_RECORDS` carries the record's `context` (the values `context:`
-asked for) and `lookup`: a name for the path of the file a `lookup:` fetched,
-relative to the folder that holds `$CIVEX_INPUT_DIR`.
+Other variables help with a single record (`CIVEX_RECORD_ID`) or the staged
+files (`CIVEX_INPUT_DIR`). The `civex` command is for what the step does to
+records (`records set` and `create`, `file put` to attach a file to a record),
+warnings and failures, and artifacts. There is no way to hand a value to a
+later step except through records and files, so do a job's work in one script.
 
 ## Schemas and collections
 
 A step can ask what the project looks like without a server: `civex schemas`
 lists the schemas (one JSON line each, with their fields: `name`, `dtype`,
 `required`, `restrictions`, `default_value`), `civex schemas get NAME` shows one
-and `civex collections` lists the collections the run may write to (`--names`
+and `civex collections` lists the collections the run can write to (`--names`
 prints only the names). They read files civex stages beside `$CIVEX_RECORDS`
 (`$CIVEX_SCHEMAS`, `$CIVEX_COLLECTIONS`) when the step starts.
 
@@ -195,12 +129,11 @@ steps:
 
 `civex records find SCHEMA [--where field=value ...] [--limit N] [--fields a,b]`
 prints the project's records of that schema, live, one JSON line each
-(`{"id", "schema", "fields"}`, like `$CIVEX_RECORDS`, plus `collection`). `--where`
+(`{"id", "schema", "parent", "fields"}`, like `$CIVEX_RECORDS`, plus `collection`). `--where`
 is the same `field=value` as `civex record find`, repeatable; `--limit` defaults
-to 1000. It reads what civex has stored: changes no Save to record step has written yet
-(its own or an earlier step's) are not in it. A step that finds records an
-earlier step made needs a Save to record step between them (code, Save to record, code). The records are the ones the workflow's
-account may read, in any collection.
+to 1000. It reads what civex has stored: changes not saved yet
+(its own or an earlier step's) are not in it: they are saved when the run ends.
+The records are the ones the workflow's account may read, in any collection.
 
 It needs the workflow to say so: `needs.capabilities` must list `find_records`
 (or `read`, which grants it). Without that, `$CIVEX_SOCKET` is not set and the
@@ -209,12 +142,49 @@ one request per connection and one line of JSON each way (version 1); a page hol
 at most 500 records and 8 MiB, and the command asks for the next until it has
 `--limit`. No network port is involved.
 
+## Related records
+
+With the same capability a step reads any record the workflow's account may
+read, not only its own, and that record's files. In a library where each `Copy`
+sits inside its `Book`:
+
+```yaml
+name: Label the copy
+record_schema: Copy
+needs:
+  capabilities: [find_records]
+steps:
+  - id: label
+    run: bash label.sh
+```
+
+```bash
+# label.sh: the book this copy belongs to, then the cover of another edition
+title=$(civex records get "$CIVEX_RECORD_ID" --parent --field title)
+isbn=$(civex records get "$CIVEX_RECORD_ID" --parent --field first_edition_isbn)
+id=$(civex records find Book --where "isbn=$isbn" --limit 1 \
+       | python3 -c 'import json, sys; print(json.loads(sys.stdin.readline())["id"])')
+cover=$(civex file get "$id" cover)
+```
+
+- `civex records get ID` prints a record as one JSON line. One of the step's
+  own comes from `$CIVEX_RECORDS` (with earlier steps' changes); any other is
+  read live. `--parent` prints the record's parent instead (the record named by
+  its `parent`); `--field NAME` prints one field's value.
+- `civex file get ID FIELD` prints the path of the file in that field. One of
+  the step's own records' files is already there; any other record's is fetched
+  to the step's temporary folder, or to `--to PATH`, and kept there for the
+  rest of the step. It comes in pieces, so memory stays small however large it
+  is; a file over 2 GiB is refused. A field that holds several files is refused.
+- A record the account may not read answers as if it did not exist, and so do
+  its files. Reads are live: changes not saved yet are not in them.
+
 ## Deleting records
 
 `civex records delete ID...` deletes records of the step (`$CIVEX_RECORD_ID`, the
-ids in `$CIVEX_RECORDS`, its children): a `{"op": "delete", "record": id}` line
-in `changes.json`, applied at the workflow's Save to record step like `set` (validation,
-history, triggers and the workflow account's permission to delete). Naming any other record is an
+ids in `$CIVEX_RECORDS`): a `{"op": "delete", "record": id}` line
+in `changes.json`, saved when the run ends like `set` (validation,
+history, triggers and the workflow account's permission to delete, and `delete` in the workflow's `permissions: data:`). Naming any other record is an
 error. The workflow must list `delete` (or `delete_record`) in
 `needs.capabilities`, or nothing the step changed is applied. A record deleted
 disappears from `civex records` for the steps after it, and can be restored from

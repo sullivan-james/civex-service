@@ -186,7 +186,7 @@ def test_a_manual_run_is_not_held_to_the_condition(ctx, docs) -> None:
 
 def test_a_schedule_is_held_to_both_conditions(ctx, docs) -> None:
     wf = parse_workflow(
-        "name: s\nruns_on: server\ntriggers:\n"
+        "name: s\nsetup: {hub: {image: img:1}}\ntriggers:\n"
         "  schedule: {cron: '0 2 * * *', schema: doc, where: {field: note, op: is_null, value: false}}\n"
         "  where: {field: title, op: eq, value: '2'}\n" + _STEP
     )
@@ -252,7 +252,7 @@ def test_run_pending_starts_followers_only_on_a_device(
     from civex.project import Project
     from civex.workflows.host import run_pending
 
-    runs_on = f"runs_on: {place}\n"
+    runs_on = "setup: {hub: {image: img:1}}\n"
     _write(ctx, "a", runs_on)
     _write(
         ctx,

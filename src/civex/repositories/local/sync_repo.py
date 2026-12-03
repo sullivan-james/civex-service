@@ -37,6 +37,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified, set_committed_value
 
+from civex.db.live_notes import note_change
 from civex.db.models import (
     IgnoredMissingFile,
     StoredObject,
@@ -1438,6 +1439,8 @@ class LocalSyncRepository:
         `insert_entry` does, in one statement; none belongs to a batch."""
         if not rows:
             return
+        for e, _ in rows:
+            note_change(self._s, e.entity_type, e.entity_id, e.old_data, e.new_data)
         self._s.flush()
         conn = self._s.connection()
         # An entry of a batch (a bulk delete's) names it: made once, here.
@@ -1532,6 +1535,8 @@ class LocalSyncRepository:
         are applied here at once. Their batches are made once."""
         if not entries:
             return
+        for e in entries:
+            note_change(self._s, e.entity_type, e.entity_id, e.old_data, e.new_data)
         self._s.flush()
         conn = self._s.connection()
         batches = {e.batch.id: e.batch for e in entries if e.batch is not None}
@@ -2763,6 +2768,9 @@ class LocalSyncRepository:
         apply_state: str = "applied",
     ) -> None:
         """Keep an entry made elsewhere in this project's history, as it was."""
+        note_change(
+            self._s, entry.entity_type, entry.entity_id, entry.old_data, entry.new_data
+        )
         batch_id = None
         if entry.batch is not None:
             batch_id = entry.batch.id

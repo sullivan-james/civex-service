@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Update the pinned digests of the builder's environments
-(src/utils/workflowEnvironments.ts) and of civex's defaults for a step's code
-file (src/civex/workflows/languages.py) from Docker Hub. Run it from
+(src/utils/workflowEnvironments.ts) from Docker Hub. Run it from
 `frontend/` when an image has an update:
 python3 scripts/refresh-environment-digests.py"""
 
@@ -13,7 +12,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FILES = [
     ROOT / "frontend/src/utils/workflowEnvironments.ts",
-    ROOT / "src/civex/workflows/languages.py",
 ]
 ACCEPT = ", ".join(
     [

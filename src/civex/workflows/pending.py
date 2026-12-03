@@ -1,19 +1,20 @@
-"""What a run's code steps would change, held until its Apply step.
+"""What a run's code steps would change, held until the run saves it.
 
 A code step (`run:`, `uses: ./folder`) never writes to the project: what it
 leaves in `changes.json` (and its other answers) is checked when it ends and
-kept here as a `Proposal`. The workflow's Apply step (`civex.apply@1`) writes
-them in order through the run's context, so validation, history and triggers
+kept here as a `Proposal`. The run saves them (an internal Apply step the
+executor adds, `implicit_apply_steps`; never one the workflow lists) in order through the run's context, so validation, history and triggers
 apply as for any change. A later code step is handed its records with what is
 pending laid over them (`overlay`); records an earlier step would create, and
 `civex records find`, see only what has been applied.
 
-A run that fails before its Apply saves nothing of what is pending.
+A run that fails before it saves keeps nothing of what is pending.
 """
 
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 from typing import Any
 
 from civex.workflows.definition import StepDef, WorkflowDef
@@ -25,13 +26,15 @@ APPLY_STEP = "civex.apply@1"
 class Pending:
     def __init__(self) -> None:
         self.proposals: list[Proposal] = []
-        # What the last `apply` saved, a line per step that proposed it: the
-        # Apply step's log (counts and field names, never values).
+        # What the last `apply` did (saved, not allowed and why, unchanged):
+        # the save stage's log, counts only.
         self.said: list[str] = []
 
-    def add(self, proposal: Proposal) -> None:
+    def add(self, proposal: Proposal) -> str | None:
+        """Keep `proposal`; what it proposes, for the step's log."""
         if proposal.set or proposal.create or proposal.delete:
             self.proposals.append(proposal)
+        return said_of(proposal)
 
     def __bool__(self) -> bool:
         return bool(self.proposals)
@@ -74,50 +77,74 @@ class Pending:
             seen.append(r)
         return seen
 
-    def apply(self, ctx: Any) -> dict[str, int]:
-        """Write everything pending, in the order the steps proposed it."""
+    def apply(
+        self, ctx: Any, on_progress: Callable[[dict[str, Any]], None] | None = None
+    ) -> dict[str, int]:
+        """Write everything pending, in the order the steps proposed it.
+        `on_progress` is told how far it has got as it goes
+        (`progress.SaveProgress`)."""
+        from civex.workflows.may_change import said_of_save
+        from civex.workflows.progress import SaveProgress
+
         counts = self.counts()
         proposals, self.proposals = self.proposals, []
+        gate = getattr(ctx, "gate", None)
+        before = gate.tally() if gate is not None else {}
+        going = (
+            SaveProgress(sum(_size(p) for p in proposals), on_progress, gate)
+            if on_progress is not None and proposals
+            else None
+        )
         for p in proposals:
-            apply_proposal(ctx, p)
-        self.said = said_of(proposals) or ["Nothing to save"]
+            apply_proposal(ctx, p, tick=going.tick if going is not None else None)
+        if going is not None:
+            going.end()
+        said = (
+            said_of_save(
+                before,
+                gate.tally(),
+                trial=getattr(ctx, "trial_scope", None) is not None,
+            )
+            if gate is not None
+            else []
+        )
+        self.said = said or ["Nothing to save"]
         return counts
+
+
+def _size(p: Proposal) -> int:
+    """How many record changes applying `p` makes (`apply_proposal` ticks)."""
+    return len(p.set) + len(p.create) + len(p.delete)
 
 
 def _records(n: int) -> str:
     return f"{n} record" if n == 1 else f"{n} records"
 
 
-def said_of(proposals: list[Proposal]) -> list[str]:
-    """A line per step that proposed changes: how many records it changed
-    (and which fields), made and deleted."""
-    out: list[str] = []
-    for p in proposals:
-        parts = []
-        if p.set:
-            fields = sorted({k for f in p.set.values() for k in f})
-            named = ", ".join(fields[:5]) + (
-                f" and {len(fields) - 5} more" if len(fields) > 5 else ""
-            )
-            parts.append(
-                f"changed {_records(len(p.set))}" + (f" ({named})" if named else "")
-            )
-        if p.create:
-            parts.append(f"made {_records(len(p.create))}")
-        if p.delete:
-            parts.append(f"deleted {_records(len(p.delete))}")
-        if parts:
-            out.append(f"Saved from {p.step or 'a step'}: " + "; ".join(parts))
-    return out
+def said_of(proposal: Proposal) -> str | None:
+    """What a step proposed, one line for its log (counts and field names,
+    never values): "Proposed: 56 fields on 1 record (dc_mean, …)"."""
+    parts = []
+    n = sum(len(f) for f in proposal.set.values())
+    if n:
+        names = sorted({k for f in proposal.set.values() for k in f})
+        named = ", ".join(names[:5]) + (", …" if len(names) > 5 else "")
+        parts.append(
+            f"{n} field{'' if n == 1 else 's'} on {_records(len(proposal.set))}"
+            + (f" ({named})" if named else "")
+        )
+    if proposal.create:
+        parts.append(f"{_records(len(proposal.create))} to add")
+    if proposal.delete:
+        parts.append(f"{_records(len(proposal.delete))} to delete")
+    return "Proposed: " + "; ".join(parts) if parts else None
 
 
-def implicit_apply_steps(steps: list[StepDef], children: bool = False) -> list[StepDef]:
+def implicit_apply_steps(steps: list[StepDef]) -> list[StepDef]:
     """`steps` of a workflow written before Apply steps, with Apply where its
     code steps' changes used to be written: before a built-in that follows
-    code, before a code step that is handed child records (read from the
-    project) after code, and at the end when code is last. A workflow that
-    has an Apply step is left as written. `children`: the workflow gives
-    child records to every code step that names none (`children:` at the top)."""
+    code, and at the end when code is last. A workflow that has an Apply step
+    is left as written."""
     if any(s.plugin == APPLY_STEP for s in steps):
         return steps
     ids = {s.id for s in steps}
@@ -137,8 +164,7 @@ def implicit_apply_steps(steps: list[StepDef], children: bool = False) -> list[S
 
     for step in steps:
         code = step.run is not None
-        given = code and bool(step.run.children or children)  # type: ignore[union-attr]
-        if dirty and (not code or given):
+        if dirty and not code:
             out.append(apply())
             dirty = False
         out.append(step)
@@ -149,5 +175,5 @@ def implicit_apply_steps(steps: list[StepDef], children: bool = False) -> list[S
 
 
 def with_implicit_apply(wf: WorkflowDef) -> WorkflowDef:
-    steps = implicit_apply_steps(list(wf.steps), bool(wf.children))
+    steps = implicit_apply_steps(list(wf.steps))
     return wf if len(steps) == len(wf.steps) else wf.model_copy(update={"steps": steps})

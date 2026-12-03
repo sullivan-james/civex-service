@@ -9,6 +9,10 @@ let collections: unknown[] = []
 const jobs = vi.fn(() => ({ jobs: { data: [] } }))
 
 vi.mock('../hooks/useFeatures', () => ({ useFeatures: () => features }))
+// it asks the server for reviews; not what these tests are about
+vi.mock('../components/reviews/ServerReviews', () => ({
+  ServerReviews: () => null,
+}))
 vi.mock('../hooks/useCollections', () => ({
   useCollections: () => ({
     data: collections,

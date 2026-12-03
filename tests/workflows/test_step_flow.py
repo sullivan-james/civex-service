@@ -23,7 +23,7 @@ def _one(inputs, outputs=None, **kw):
     }
 
 
-def test_values_are_cut_and_files_are_only_named() -> None:
+def test_files_are_only_named_and_values_kept_whole_within_the_budget() -> None:
     (s,) = step_flow(
         [
             _one(
@@ -31,14 +31,25 @@ def test_values_are_cut_and_files_are_only_named() -> None:
                     "t": "x" * 2000,
                     "l": list(range(50)),
                     "f": {"sha256": "a" * 64, "filename": "a.wav", "size": 3},
+                    "deep": {"a": {"b": {"c": {"d": {"e": {"f": {"g": 1}}}}}}},
                 },
             )
         ]
     )
-    assert len(s["inputs"]["t"]) == FLOW_VALUE_CHARS
-    assert len(s["inputs"]["l"]) == FLOW_VALUE_ITEMS
+    assert len(s["inputs"]["t"]) == 2000 and len(s["inputs"]["l"]) == 50
+    assert s["inputs"]["deep"]["a"]["b"]["c"]["d"]["e"]["f"] == {"g": 1}
     assert s["inputs"]["f"] == {"file": "a.wav", "size": 3, "type": "audio/x-wav"}
+    assert s["clipped"] is None
+
+
+def test_values_are_cut_only_when_the_step_is_over_its_budget() -> None:
+    (s,) = step_flow([_one({"t": "x" * (FLOW_STEP_BYTES * 2)})])
     assert s["clipped"] == "values"
+    assert FLOW_VALUE_CHARS <= len(s["inputs"]["t"]) < FLOW_STEP_BYTES
+    long_list = list(range(FLOW_STEP_BYTES))
+    (s,) = step_flow([_one({"l": long_list})])
+    assert s["clipped"] == "values" and FLOW_VALUE_ITEMS <= len(s["inputs"]["l"])
+    assert len(json.dumps(s)) <= FLOW_STEP_BYTES
 
 
 def test_a_small_step_is_kept_whole() -> None:

@@ -119,6 +119,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
     if (
       sharing &&
       row.local &&
+      !row.local.cant_read &&
       (state === 'not-shared' || state === 'changed')
     ) {
       items.push({
@@ -161,6 +162,14 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
       render: (r) => (
         <span className="flex flex-col">
           <span className="font-medium text-fg">{r.name}</span>
+          {r.local?.cant_read && (
+            <span
+              className="block max-w-md truncate text-xs text-danger"
+              title={r.local.cant_read}
+            >
+              Can't be read: {r.local.cant_read}
+            </span>
+          )}
           {r.description && (
             <span
               className="block max-w-md truncate text-xs text-fg-muted"
@@ -189,6 +198,8 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
       header: 'Last run',
       render: (r) => {
         const last = r.local ? lastRuns.get(r.local.name) : undefined
+        if (r.local?.cant_read)
+          return <span className="text-xs text-fg-muted">Can't run</span>
         if (r.local?.stopped)
           return <StoppedNotice stem={r.stem} reason={r.local.stopped} />
         return last ? (

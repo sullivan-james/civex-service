@@ -6,9 +6,9 @@ import { groupWorkflowValidationErrors } from './workflowValidationErrors'
 
 /**
  * What is wrong with a workflow, by the field to show it beside. Keys:
- * `name`, `schema`, `cron`, `host` (where it runs), `network`, `image`,
- * `children`, and `<step id>/command`, `<step id>/image`, `<step id>/setup`,
- * `<step id>/files`, `<step id>` (the step as a whole). The checks are the
+ * `name`, `schema`, `cron`, `after`, `network`, `image` (the hub setup's),
+ * and `<step id>/command`, `<step id>/files`, `<step id>` (the step as a
+ * whole). The checks are the
  * ones civex makes when it saves, so the answer comes before the save.
  */
 export type Problems = Record<string, string>
@@ -19,34 +19,27 @@ export function checkDraft(
 ): Problems {
   const out: Problems = {}
   if (!draft.name.trim()) out.name = 'Give it a name.'
-  const triggered = draft.onCreated || draft.onUpdated
-  if (!draft.schema && (triggered || draft.children.length > 0)) {
-    out.schema = triggered
-      ? 'Choose the kind of record it runs on.'
-      : 'Children are the children of one kind of record: choose it.'
-  }
+  if (!draft.schema && (draft.onCreated || draft.onUpdated))
+    out.schema = 'Choose the kind of record it runs on.'
   if (draft.schedule) {
     const bad = cronProblem(draft.schedule.cron)
     if (bad) out.cron = bad
-    if (draft.runsOn !== 'server')
-      out.host =
-        'A schedule needs a host to start it: turn on “keep running when my computer is off”.'
   }
   if (draft.after && !draft.after.workflow)
     out.after = 'Choose the workflow it follows.'
-  if (draft.network !== null && draft.network.length === 0)
-    out.network = 'Name the addresses it may reach.'
-  const imageBad = imageProblem(draft.image)
-  if (imageBad) out.image = imageBad
+  const hub = draft.setup.hub
+  if (hub) {
+    const imageBad = hub.image.trim()
+      ? imageProblem(hub.image)
+      : 'Choose what it starts from.'
+    if (imageBad) out.image = imageBad
+  }
   for (const step of draft.steps) {
     const run = step.run
     if (!run) continue
-    if (!run.command.trim())
-      out[`${step.id}/command`] = 'Write the commands to run.'
-    const bad = imageProblem(run.image)
-    if (bad) out[`${step.id}/image`] = bad
-    if (run.setup.length > 0 && !run.image && !draft.image)
-      out[`${step.id}/setup`] = 'Setup needs an environment: choose one above.'
+    if (!run.command.trim()) out[`${step.id}/command`] = 'Write the command.'
+    else if (run.command.includes('\n'))
+      out[`${step.id}/command`] = 'One line: put longer code in a script.'
     if (fileFields) {
       const gone = run.files.filter((f) => !fileFields.includes(f))
       if (gone.length > 0)
@@ -57,25 +50,9 @@ export function checkDraft(
   return out
 }
 
-/** When it follows a workflow that runs somewhere else: the other one's end
- * doesn't start it there. */
-export function afterPlaceProblem(
-  draft: WorkflowDraft,
-  other: 'device' | 'server' | null,
-): string | null {
-  if (!draft.after || other === null || other === draft.runsOn) return null
-  return other === 'server'
-    ? 'That one runs on a host and this one on this computer: it won’t start this one.'
-    : 'That one runs on this computer and this one on a host: it won’t start this one.'
-}
-
 /** The field a server message is about, from the words it names. */
-function fieldOf(
-  message: string,
-): 'command' | 'image' | 'setup' | 'files' | null {
+function fieldOf(message: string): 'command' | 'files' | null {
   const m = message.toLowerCase()
-  if (m.includes('setup')) return 'setup'
-  if (m.includes('image')) return 'image'
   if (m.includes('commands') || m.includes('`run`')) return 'command'
   if (m.includes('files')) return 'files'
   return null
@@ -98,14 +75,9 @@ export function placeIssues(issues: WorkflowValidationIssue[] | null): {
         const f = fieldOf(message)
         if (f) key = `${step}/${f}`
       } else if (lower.includes('cron') || lower.includes('schedule')) {
-        key =
-          lower.includes('needs `runs_on') || lower.includes('needs runs_on')
-            ? 'host'
-            : 'cron'
+        key = 'cron'
       } else if (lower.includes('network') || lower.includes('secrets')) {
         key = 'network'
-      } else if (lower.includes('children')) {
-        key = 'children'
       } else if (lower.includes('workflow_finished')) {
         key = 'after'
       } else if (lower.includes('triggers.where')) {

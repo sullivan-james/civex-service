@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -218,7 +218,7 @@ describe('what a record contains', () => {
   it('is under its fields, not a tab of its own', async () => {
     renderPage(FILES_BELOW)
     const inside = await screen.findByRole('region', {
-      name: 'Inside this record',
+      name: 'Contains',
     })
     // The page says what kind of thing this is, above its name.
     expect(screen.getByRole('link', { name: 'Encounter' })).toBeInTheDocument()
@@ -243,18 +243,18 @@ describe('a record with many fields and things inside it', () => {
     schema('recording', 'encounter', [['rate', 'integer']]),
   ]
 
-  it('shows its first fields, the rest a click away, and no list of kinds beside it', async () => {
+  it('shows its first fields in the Fields panel, the rest a click away', async () => {
     renderPage(MANY)
-    await screen.findByRole('region', { name: 'Inside this record' })
-    expect(screen.getByText('F0')).toBeInTheDocument()
-    expect(screen.queryByText('F9')).toBeNull()
+    const fields = await screen.findByRole('region', { name: 'Fields' })
+    expect(within(fields).getByText('F0')).toBeInTheDocument()
+    expect(within(fields).queryByText('F9')).toBeNull()
     await userEvent.click(
-      screen.getByRole('button', { name: 'Show all 10 fields' }),
+      within(fields).getByRole('button', { name: 'Show all 10 fields' }),
     )
-    expect(screen.getByText('F9')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Show fewer' }))
-    expect(screen.queryByText('F9')).toBeNull()
-    // What is inside is said by the page itself.
-    expect(screen.queryByRole('button', { name: 'All kinds' })).toBeNull()
+    expect(within(fields).getByText('F9')).toBeInTheDocument()
+    await userEvent.click(
+      within(fields).getByRole('button', { name: 'Show fewer' }),
+    )
+    expect(within(fields).queryByText('F9')).toBeNull()
   })
 })

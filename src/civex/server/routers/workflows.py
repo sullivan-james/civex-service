@@ -33,6 +33,7 @@ from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
 from civex.domain.features import HOSTED_RUNS, LOCAL_WORKFLOWS
+from civex.domain.library import WORKFLOW
 from civex.server.deps import (
     current_project,
     edits_workflows,
@@ -42,6 +43,10 @@ from civex.server.deps import (
     requires_any,
 )
 from civex.server.models import (
+    WorkflowRule,
+    WorkflowRuleChoice,
+    WorkflowRulesRequest,
+    WorkflowRulesResponse,
     SourcesRequest,
     FileRefResponse,
     FilePreviewRequest,
@@ -51,15 +56,23 @@ from civex.server.models import (
     HostedTrialResponse,
     LiveStepResponse,
     TrialLiveResponse,
+    WorkflowSecretResponse,
+    WorkflowSecretsResponse,
+    WorkflowSecretValue,
     RunManyResponse,
     SkippedJob,
+    WorkflowChangeRow,
     WorkflowDetailResponse,
+    WorkflowHistoryResponse,
     WorkflowInputResponse,
+    WorkflowUseRequest,
+    WorkflowVersionFile,
+    WorkflowVersionResponse,
+    WorkflowVersionRow,
     WorkflowJobResponse,
     WorkflowBinaryFile,
     WorkflowFileSaved,
     WorkflowFilesResponse,
-    StepFolderResponse,
     WorkflowScriptResponse,
     WorkflowScriptSave,
     WorkflowResponse,
@@ -71,24 +84,31 @@ from civex.server.models import (
     WorkflowTrialManyRequest,
     WorkflowTrialManyResponse,
     WorkflowTrialRequest,
+    RunNotAllowedResponse,
     WorkflowTrialResponse,
+    SaveStageResponse,
     WorkflowStepResponse,
     WorkflowTypesResponse,
     WorkflowTriggerResponse,
 )
 from civex.workflows.hosted_runs import (
+    CountsRunsByVersion,
     HostedRuns,
     HostTrial,
     HostTrialRecord,
+    KeepsSecrets,
     STAGES,
     RunRequest,
+    SetsWorkflowRules,
     StopsWorkflows,
     TriesWorkflows,
     TrialRequest,
 )
 from civex.workflows.definition import (
+    SECRET_NAME,
     WorkflowDef,
     given_values,
+    name_in_text,
     run_inputs,
     trigger_summaries,
 )
@@ -166,9 +186,11 @@ def _detail(
     wf: WorkflowDef,
     content: str,
     version: int | None = None,
+    newest: int | None = None,
 ):
     return WorkflowDetailResponse(
         version=version,
+        newest_version=newest if newest is not None and newest != version else None,
         name=wf.name,
         description=wf.description,
         steps=len(wf.steps),
@@ -180,10 +202,67 @@ def _detail(
         content=content,
         step_list=_step_list(wf),
         triggers=_triggers(wf),
-        place=wf.runs_on,
+        places=wf.places,
         batch=wf.batch,
         needs=wf.needs.model_dump(exclude_defaults=True) or None,
     )
+
+
+def _secrets(ctx: AppContext) -> KeepsSecrets:
+    """The host's keeper of secret values, or 501 where there is none (on a
+    computer a workflow gets no secrets)."""
+    hosted = ctx.project.hosted_runs
+    if HOSTED_RUNS not in ctx.project.features or not isinstance(hosted, KeepsSecrets):
+        raise HTTPException(
+            501, detail="Secrets are kept only where a host runs workflows."
+        )
+    return hosted
+
+
+def _secret_name(name: str) -> str:
+    if not SECRET_NAME.match(name):
+        raise HTTPException(
+            422,
+            detail="A secret's name is capital letters, digits and underscores, starting with a letter",
+        )
+    return name
+
+
+@router.get(
+    "/secrets",
+    response_model=WorkflowSecretsResponse,
+    dependencies=[requires_any(HOSTED_RUNS), edits_workflows()],
+)
+def list_secrets(ctx: AppContext = Depends(get_read_ctx)):
+    """The secrets that have a value (names and when set), for the editor."""
+    return WorkflowSecretsResponse(
+        secrets=[
+            WorkflowSecretResponse(name=s.name, updated_at=s.updated_at)
+            for s in _secrets(ctx).secrets()
+        ]
+    )
+
+
+@router.put(
+    "/secrets/{name}",
+    status_code=204,
+    dependencies=[requires_any(HOSTED_RUNS), edits_workflows()],
+)
+def set_secret(
+    name: str, body: WorkflowSecretValue, ctx: AppContext = Depends(get_ctx)
+):
+    """Set or replace a secret's value; it is never shown again."""
+    _secrets(ctx).set_secret(_secret_name(name), body.value)
+
+
+@router.delete(
+    "/secrets/{name}",
+    status_code=204,
+    dependencies=[requires_any(HOSTED_RUNS), edits_workflows()],
+)
+def delete_secret(name: str, ctx: AppContext = Depends(get_ctx)):
+    if not _secrets(ctx).delete_secret(_secret_name(name)):
+        raise HTTPException(404, detail=f"No secret {name}")
 
 
 @router.get(
@@ -206,6 +285,18 @@ def list_workflows(ctx: AppContext = Depends(get_ctx)):
             stopped=stopped.get(wf.name),
         )
         for path, wf in ctx.workflow_svc.list_defs()
+    ] + [
+        # Listed, never run: open it to fix it.
+        WorkflowResponse(
+            name=_name_anyway(ctx, path.stem),
+            description=None,
+            steps=0,
+            filename=path.name,
+            stem=path.stem,
+            enabled=False,
+            cant_read=problem,
+        )
+        for path, problem in ctx.workflow_svc.unreadable()
     ]
 
 
@@ -263,26 +354,6 @@ def list_workflow_files(stem: str, ctx: AppContext = Depends(get_ctx)):
             WorkflowBinaryFile(**b) for b in ctx.workflow_svc.list_binaries(stem)
         ],
     )
-
-
-@router.get(
-    "/{stem}/step-folders",
-    response_model=list[StepFolderResponse],
-    dependencies=[reads_whole_project()],
-)
-def list_step_folders(stem: str, ctx: AppContext = Depends(get_ctx)):
-    """The folders of the workflow's files that hold a `step.yaml` (what a
-    step's `uses: ./folder` runs), with their options, for the builder's form."""
-    from civex.domain.library import name_problem, WORKFLOW
-    from civex.workflows.step_folders import step_folders
-
-    problem = name_problem(WORKFLOW, stem)
-    if problem:
-        raise HTTPException(422, detail=problem)
-    return [
-        StepFolderResponse(**f)
-        for f in step_folders(ctx.workflow_svc.step_folder_files(stem))
-    ]
 
 
 @router.get(
@@ -568,9 +639,196 @@ def get_workflow(stem: str, ctx: AppContext = Depends(get_ctx)):
         path, wf, content = ctx.workflow_svc.get(stem)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
+    except ValidationError:
+        # Shown as text, to be fixed and saved; it never runs as it is.
+        path, content = ctx.workflow_svc.read_anyway(stem)
+        problem = next(
+            (p for at, p in ctx.workflow_svc.unreadable() if at.stem == path.stem),
+            "This workflow can't be read.",
+        )
+        return WorkflowDetailResponse(
+            name=name_in_text(content, path.stem),
+            description=None,
+            steps=0,
+            filename=path.name,
+            stem=path.stem,
+            content=content,
+            enabled=False,
+            cant_read=problem,
+            version=ctx.workflow_svc.version_of(stem),
+            newest_version=_newest(ctx, stem),
+        )
+    return _detail(
+        path.stem,
+        path.name,
+        wf,
+        content,
+        ctx.workflow_svc.version_of(stem),
+        _newest(ctx, stem),
+    )
+
+
+def _newest(ctx: AppContext, stem: str) -> int | None:
+    """On a host that keeps workflows in its library: the newest version."""
+    if not features.workflows_in_library(ctx.project.features):
+        return None
+    try:
+        return ctx.library_svc.item(WORKFLOW, stem).version
+    except NotFoundError:
+        return None
+
+
+def _in_library(ctx: AppContext) -> None:
+    if not features.workflows_in_library(ctx.project.features):
+        raise HTTPException(404, detail="Versions are kept only on a host.")
+
+
+def _rules_host(stem: str, ctx: AppContext) -> tuple[SetsWorkflowRules, str]:
+    hosted = ctx.project.hosted_runs
+    if not isinstance(hosted, SetsWorkflowRules):
+        raise HTTPException(501, detail="Workflows have no rules here.")
+    try:
+        _, wf_def, _ = ctx.workflow_svc.get(stem)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    except ValidationError:  # one that can't be read keeps its rules
+        return hosted, _name_anyway(ctx, stem)
+    return hosted, wf_def.name
+
+
+def _name_anyway(ctx: AppContext, stem: str) -> str:
+    """The name of a workflow that can't be read, from its text if it says."""
+    try:
+        return name_in_text(ctx.workflow_svc.read_anyway(stem)[1], stem)
+    except NotFoundError:
+        return stem
+
+
+def _rules_response(r: Any) -> WorkflowRulesResponse:
+    return WorkflowRulesResponse(
+        rules=[
+            WorkflowRule(key=x.key, label=x.label, help=x.help, chosen=list(x.chosen))
+            for x in r.rules
+        ],
+        choices=[
+            WorkflowRuleChoice(id=c.id, name=c.name, count=c.count) for c in r.choices
+        ],
+        manage_url=r.manage_url,
+        can_edit=r.can_edit,
+    )
+
+
+@router.get(
+    "/{stem}/rules",
+    response_model=WorkflowRulesResponse,
+    dependencies=[requires_any(HOSTED_RUNS)],
+)
+def workflow_rules(stem: str, ctx: AppContext = Depends(get_ctx)):
+    """The host's rules for this workflow (who may run it, whose runs wait for
+    approval). 501 where the host keeps none."""
+    hosted, name = _rules_host(stem, ctx)
+    return _rules_response(hosted.workflow_rules(name))
+
+
+@router.put(
+    "/{stem}/rules",
+    response_model=WorkflowRulesResponse,
+    dependencies=[requires_any(HOSTED_RUNS), edits_workflows()],
+)
+def set_workflow_rules(
+    stem: str, body: WorkflowRulesRequest, ctx: AppContext = Depends(get_ctx)
+):
+    hosted, name = _rules_host(stem, ctx)
+    return _rules_response(hosted.set_workflow_rules(name, body.chosen))
+
+
+@router.get(
+    "/{stem}/history",
+    response_model=WorkflowHistoryResponse,
+    dependencies=[reads_whole_project()],
+)
+def workflow_history(stem: str, ctx: AppContext = Depends(get_ctx)):
+    """Every saved version (who, when, how many runs used it) and every change
+    of which version runs, or of on/off."""
+    _in_library(ctx)
+    try:
+        h = ctx.library_svc.history(stem)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    hosted = ctx.project.hosted_runs
+    counts: dict[int, int] | None = None
+    if isinstance(hosted, CountsRunsByVersion):
+        counts = hosted.runs_by_version(stem)
+    return WorkflowHistoryResponse(
+        running=h["running"],
+        newest=h["newest"],
+        enabled=h["enabled"],
+        versions=[
+            WorkflowVersionRow(
+                **v, runs=None if counts is None else counts.get(v["version"], 0)
+            )
+            for v in h["versions"]
+        ],
+        changes=[WorkflowChangeRow(**c) for c in h["changes"]],
+    )
+
+
+@router.get(
+    "/{stem}/versions/{version}",
+    response_model=WorkflowVersionResponse,
+    dependencies=[reads_whole_project()],
+)
+def workflow_version(stem: str, version: int, ctx: AppContext = Depends(get_ctx)):
+    """One saved version: its text and the files it was saved with."""
+    _in_library(ctx)
+    try:
+        content, files = ctx.library_svc.version_files(stem, version)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    prefix = f"steps/{stem}/"
+    return WorkflowVersionResponse(
+        version=version,
+        content=content,
+        files=[
+            WorkflowVersionFile(
+                path=f.name.removeprefix(prefix),
+                version=f.version,
+                text=None if f.binary else f.content,
+                sha256=f.sha256,
+                size=f.size,
+            )
+            for f in files
+        ],
+    )
+
+
+@router.post(
+    "/{stem}/use",
+    response_model=WorkflowDetailResponse,
+    dependencies=[edits_workflows()],
+)
+def use_workflow_version(
+    stem: str, body: WorkflowUseRequest, ctx: AppContext = Depends(get_ctx)
+):
+    """Make a saved version the one that runs (on or off stays as it is)."""
+    _in_library(ctx)
+    try:
+        with _saving(ctx):
+            ctx.workflow_svc.use_version(stem, body.version)  # type: ignore[attr-defined]
+            ctx.commit()
+        path, wf, content = ctx.workflow_svc.get(stem)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
-    return _detail(path.stem, path.name, wf, content, ctx.workflow_svc.version_of(stem))
+    return _detail(
+        stem,
+        path.name,
+        wf,
+        content,
+        ctx.workflow_svc.version_of(stem),
+        _newest(ctx, stem),
+    )
 
 
 @router.put(
@@ -1089,6 +1347,11 @@ def _host_row(r: HostTrialRecord) -> TrialOnRecord:
             would_start=r.would_start,
             error=r.error,
             log=r.log[-MAX_LOG_CHARS:] if r.log else r.log,
+            not_allowed=[
+                RunNotAllowedResponse.model_validate(n) for n in r.not_allowed[:200]
+            ],
+            wanted=r.wanted,
+            save=SaveStageResponse.from_saved(r.save),
         ),
     )
 
