@@ -76,6 +76,25 @@ describe('a run that ended before the page opened', () => {
   })
 })
 
+describe('changes waiting for approval', () => {
+  it('shows a run of yours held for review, with Approve, Reject and Review', async () => {
+    list.mockResolvedValue([
+      run({ status: 'review', mine: true, held_count: 10 }),
+      run({ id: 'r2', status: 'review', mine: false, held_count: 3 }),
+    ])
+    show()
+    expect(
+      await screen.findByText(/10 changes wait for your approval/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/3 changes/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Review Classify whistles' }),
+    ).toBeInTheDocument()
+  })
+})
+
 describe('the words for a run', () => {
   it('names each state and the progress', () => {
     expect(runStateText(run({ status: 'pending' }))).toBe('Queued')

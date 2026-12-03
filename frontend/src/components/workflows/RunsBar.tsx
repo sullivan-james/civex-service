@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunRow } from '../../api/workflows'
 import { useHasFeature } from '../../hooks/useFeatures'
+import { errorMessage } from '../../lib/errors'
 import { Button, IconButton } from '../ui'
 import { Check, Loader2, X, XCircle } from '../ui/icons'
 import { livePoll } from '../../hooks/useLiveUpdates'
@@ -180,6 +181,14 @@ export function RunsBar() {
       return going || fading ? livePoll(POLL_MS) : false
     },
   })
+  const decide = useMutation({
+    mutationFn: ({ id, approve }: { id: string; approve: boolean }) =>
+      approve ? runsApi.approve(id) : runsApi.reject(id),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['hosted-runs'] })
+      void qc.invalidateQueries({ queryKey: ['records'] })
+    },
+  })
   const stop = useMutation({
     mutationFn: (id: string) => runsApi.cancel(id),
     onSettled: () => qc.invalidateQueries({ queryKey: ['hosted-runs'] }),
@@ -193,7 +202,11 @@ export function RunsBar() {
     if (data.ended[r.id] === undefined) return false
     return data.now - data.ended[r.id] < shownFor(r)
   })
-  if (shown.length === 0) return null
+  const held = data.runs.filter(
+    (r) =>
+      r.status === 'review' && r.mine === true && !mem.dismissed.includes(r.id),
+  )
+  if (shown.length === 0 && held.length === 0) return null
 
   const dismiss = (ids: string[]) => {
     const next = { ...kept(), dismissed: [...kept().dismissed, ...ids] }
@@ -211,103 +224,171 @@ export function RunsBar() {
       : shown.every((r) => r.status === 'completed')
         ? 'border-success-muted bg-success-subtle'
         : 'border-border bg-canvas-subtle'
-  return (
+  const heldBar = held.length > 0 && (
     <div
-      role="status"
-      aria-label="Runs"
-      className={`w-full rounded-lg border px-3 py-2 text-sm ${tone}`}
+      role="region"
+      aria-label="Changes waiting for you"
+      className="w-full rounded-lg border border-attention-muted bg-attention-subtle px-3 py-2 text-sm"
     >
-      {many && (
-        <div className="flex flex-wrap items-center gap-2">
-          {shown.some(isLive) && (
-            <Loader2 size={16} className="shrink-0 animate-spin text-accent" />
-          )}
-          <span className="min-w-0 flex-1 font-medium">{summary(shown)}</span>
-          <Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)}>
-            {open ? 'Hide' : 'Show'}
-          </Button>
-          <IconButton
-            icon={X}
-            aria-label="Close all"
-            onClick={() => dismiss(shown.map((r) => r.id))}
-          />
-        </div>
-      )}
-      {lines.map((r) => {
-        const progress = runProgressText(r)
-        const share =
-          isLive(r) && r.total && r.total > 1
-            ? Math.min(1, (r.done ?? 0) / r.total)
-            : null
-        return (
-          <div
-            key={r.id}
-            className={`flex flex-wrap items-center gap-x-3 gap-y-1 py-1 ${many ? 'border-t border-border first:border-t-0' : ''}`}
-          >
-            {isLive(r) ? (
-              <Loader2
-                size={16}
-                className="shrink-0 animate-spin text-accent"
-              />
-            ) : r.status === 'completed' ? (
-              <Check size={16} className="shrink-0 text-success" />
-            ) : r.status === 'failed' ? (
-              <XCircle size={16} className="shrink-0 text-danger" />
-            ) : null}
-            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              <span className="font-medium">{r.workflow}</span>
-              <span
-                className={
-                  r.status === 'failed' ? 'text-danger' : 'text-fg-muted'
-                }
-              >
-                {' · '}
-                {runStateText(r)}
-                {progress && ` · ${progress}`}
-              </span>
+      {held.map((r) => (
+        <div
+          key={r.id}
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1"
+        >
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            <span className="font-medium">{r.workflow}</span>
+            <span className="text-fg-muted">
+              {' · '}
+              {r.held_count != null
+                ? `${r.held_count.toLocaleString()} change${r.held_count === 1 ? '' : 's'} wait for your approval`
+                : 'changes wait for your approval'}
             </span>
-            {share !== null && (
-              <span
-                role="progressbar"
-                aria-label={`${r.workflow} progress`}
-                aria-valuemin={0}
-                aria-valuemax={r.total ?? 0}
-                aria-valuenow={r.done ?? 0}
-                className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-canvas-inset"
-              >
-                <span
-                  className="block h-full rounded-full bg-accent transition-[width]"
-                  style={{ width: `${Math.round(share * 100)}%` }}
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              size="sm"
+              variant="default"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: r.id, approve: true })}
+            >
+              Approve
+            </Button>
+            <Button
+              size="sm"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: r.id, approve: false })}
+            >
+              Reject
+            </Button>
+            <Button
+              size="sm"
+              variant="link"
+              to={`/runs/${encodeURIComponent(r.id)}`}
+              aria-label={`Review ${r.workflow}`}
+            >
+              Review
+            </Button>
+          </div>
+        </div>
+      ))}
+      {decide.error && (
+        <p role="alert" className="text-sm text-danger">
+          {errorMessage(decide.error)}
+        </p>
+      )}
+    </div>
+  )
+  return (
+    <>
+      {heldBar}
+      {shown.length > 0 && (
+        <div
+          role="status"
+          aria-label="Runs"
+          className={`w-full rounded-lg border px-3 py-2 text-sm ${tone}`}
+        >
+          {many && (
+            <div className="flex flex-wrap items-center gap-2">
+              {shown.some(isLive) && (
+                <Loader2
+                  size={16}
+                  className="shrink-0 animate-spin text-accent"
                 />
+              )}
+              <span className="min-w-0 flex-1 font-medium">
+                {summary(shown)}
               </span>
-            )}
-            <div className="flex shrink-0 items-center gap-1">
               <Button
                 size="sm"
-                variant="link"
-                to={`/runs/${encodeURIComponent(r.id)}`}
-                aria-label={`View ${r.workflow}`}
+                variant="ghost"
+                onClick={() => setOpen((o) => !o)}
               >
-                View
+                {open ? 'Hide' : 'Show'}
               </Button>
-              {isLive(r) && (
-                <Button
-                  size="sm"
-                  disabled={stop.isPending}
-                  onClick={() => stop.mutate(r.id)}
-                >
-                  Stop
-                </Button>
-              )}
               <IconButton
                 icon={X}
-                aria-label={`Close ${r.workflow}`}
-                onClick={() => dismiss([r.id])}
+                aria-label="Close all"
+                onClick={() => dismiss(shown.map((r) => r.id))}
               />
             </div>
-          </div>
-        )
-      })}
-    </div>
+          )}
+          {lines.map((r) => {
+            const progress = runProgressText(r)
+            const share =
+              isLive(r) && r.total && r.total > 1
+                ? Math.min(1, (r.done ?? 0) / r.total)
+                : null
+            return (
+              <div
+                key={r.id}
+                className={`flex flex-wrap items-center gap-x-3 gap-y-1 py-1 ${many ? 'border-t border-border first:border-t-0' : ''}`}
+              >
+                {isLive(r) ? (
+                  <Loader2
+                    size={16}
+                    className="shrink-0 animate-spin text-accent"
+                  />
+                ) : r.status === 'completed' ? (
+                  <Check size={16} className="shrink-0 text-success" />
+                ) : r.status === 'failed' ? (
+                  <XCircle size={16} className="shrink-0 text-danger" />
+                ) : null}
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  <span className="font-medium">{r.workflow}</span>
+                  <span
+                    className={
+                      r.status === 'failed' ? 'text-danger' : 'text-fg-muted'
+                    }
+                  >
+                    {' · '}
+                    {runStateText(r)}
+                    {progress && ` · ${progress}`}
+                  </span>
+                </span>
+                {share !== null && (
+                  <span
+                    role="progressbar"
+                    aria-label={`${r.workflow} progress`}
+                    aria-valuemin={0}
+                    aria-valuemax={r.total ?? 0}
+                    aria-valuenow={r.done ?? 0}
+                    className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-canvas-inset"
+                  >
+                    <span
+                      className="block h-full rounded-full bg-accent transition-[width]"
+                      style={{ width: `${Math.round(share * 100)}%` }}
+                    />
+                  </span>
+                )}
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="link"
+                    to={`/runs/${encodeURIComponent(r.id)}`}
+                    aria-label={`View ${r.workflow}`}
+                  >
+                    View
+                  </Button>
+                  {isLive(r) && (
+                    <Button
+                      size="sm"
+                      disabled={stop.isPending}
+                      onClick={() => stop.mutate(r.id)}
+                    >
+                      Stop
+                    </Button>
+                  )}
+                  <IconButton
+                    icon={X}
+                    aria-label={`Close ${r.workflow}`}
+                    onClick={() => dismiss([r.id])}
+                  />
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </>
   )
 }
