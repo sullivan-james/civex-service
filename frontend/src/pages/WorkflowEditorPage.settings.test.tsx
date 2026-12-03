@@ -48,6 +48,18 @@ function open(content: string, url = '/workflows/tidy') {
     enabled: readDraft(saved).ok,
   })
   const calls = fakeServer({
+    // Before '/api/workflows', which would otherwise answer its sub-paths.
+    '/api/workflows/secrets': (_b: Record<string, unknown>, method: string) =>
+      method === 'GET'
+        ? new Response(
+            JSON.stringify({
+              secrets: [
+                { name: 'OLD_KEY', updated_at: new Date().toISOString() },
+              ],
+            }),
+            { headers: { 'Content-Type': 'application/json' } },
+          )
+        : new Response(null, { status: 204 }),
     '/api/workflows': [
       {
         name: 'Tidy',
@@ -272,5 +284,53 @@ describe('the on/off switch', () => {
     expect(
       screen.getByRole('button', { name: 'On · Turn off' }),
     ).toBeInTheDocument()
+  })
+})
+
+describe('the Secrets page', () => {
+  it('offers a name a step uses, and sets its value with it', async () => {
+    const user = userEvent.setup()
+    const server = open(
+      nightly({
+        steps: [
+          {
+            id: 'fetch',
+            plugin: '',
+            config: {},
+            inputs: {},
+            condition: '',
+            run: { command: 'curl -H "Key: $API_KEY" $HOME/x', files: [] },
+          },
+        ],
+        permissions: { ...emptyDraft().permissions, secrets: ['OLD_KEY'] },
+      }),
+    )
+    await user.click(await settingsTab())
+    await user.click(screen.getByRole('tab', { name: 'Secrets' }))
+    const old = await screen.findByRole('listitem', { name: 'OLD_KEY' })
+    expect(within(old).getByText(/^Set /)).toBeInTheDocument()
+    expect(screen.queryByText('$HOME')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Add it' }))
+    const row = screen.getByRole('listitem', { name: 'API_KEY' })
+    expect(within(row).getByText('Not set')).toBeInTheDocument()
+    expect(within(row).getByText('Used by Fetch')).toBeInTheDocument()
+    await user.type(within(row).getByLabelText('Value of API_KEY'), 's3cret')
+    await user.click(within(row).getByRole('button', { name: 'Set' }))
+    await waitFor(() =>
+      expect(
+        server.calls.find(
+          (c) =>
+            c.method === 'PUT' && c.path === '/api/workflows/secrets/API_KEY',
+        )?.body,
+      ).toEqual({ value: 's3cret' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      const r = server.saved()
+      expect(r.ok && r.draft.permissions.secrets).toEqual([
+        'OLD_KEY',
+        'API_KEY',
+      ])
+    })
   })
 })

@@ -239,7 +239,9 @@ export interface WorkflowSecret {
 export const workflowsApi = {
   /** The secrets that have a value; 501 where no host keeps them. */
   secrets: () =>
-    api.get<{ secrets: WorkflowSecret[] }>('/workflows/secrets').then((r) => r.secrets),
+    api
+      .get<{ secrets: WorkflowSecret[] }>('/workflows/secrets')
+      .then((r) => r.secrets),
   setSecret: (name: string, value: string) =>
     api.put<void>(`/workflows/secrets/${encodeURIComponent(name)}`, { value }),
   deleteSecret: (name: string) =>

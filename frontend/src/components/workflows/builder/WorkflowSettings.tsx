@@ -25,8 +25,8 @@ import {
   ComputerChoice,
   DataAccess,
   InternetChoice,
-  Secrets,
 } from './PermissionsSection'
+import { SecretsPage } from './SecretsPage'
 import { ResourcesFields } from './EnvironmentSection'
 
 export type SettingsPage =
@@ -207,9 +207,9 @@ export function WorkflowSettings({
             </>
           )}
           {page === 'secrets' && draft && (
-            <Secrets
+            <SecretsPage
               names={draft.permissions.secrets}
-              readOnly={false}
+              steps={draft.steps}
               onChange={(secrets) => perms({ secrets })}
             />
           )}
