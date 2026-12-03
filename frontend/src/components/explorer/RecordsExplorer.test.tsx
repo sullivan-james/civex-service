@@ -1018,9 +1018,6 @@ describe('RecordsExplorer', () => {
     ).toBeInTheDocument()
     // The page's own heading says where we are: no trail repeating it.
     expect(screen.queryByRole('heading', { name: 'Recording' })).toBeNull()
-    expect(
-      within(kinds).getByRole('heading', { name: 'Contains' }),
-    ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Charts' })).toBeInTheDocument()
     // Filters, columns and export are there at once: no Filter toggle.
     expect(screen.getByRole('searchbox')).toBeInTheDocument()

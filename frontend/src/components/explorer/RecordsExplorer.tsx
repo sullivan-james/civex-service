@@ -684,6 +684,18 @@ export function RecordsExplorer({
 
   const kindsInside = x.levels.filter((l) => (l.count ?? 0) > 0)
 
+  const exportActions = (
+    <FileAccessActions
+      label="Export"
+      selection={exportContext()}
+      folderName={folderName}
+      presets={canExportFiles ? exportPresets : []}
+      scopeSchema={listedName ?? undefined}
+      builderTo={builderHref}
+      leading={chartItems}
+    />
+  )
+
   // Until the collection and its counts have answered, nothing is listed and
   // there is no New: a menu opened now would be replaced by the loaded one.
   if (!listed && !allKinds && (!x.countsLoaded || (dataset && !collection)))
@@ -726,15 +738,12 @@ export function RecordsExplorer({
         )}
         {/* Runs you started, under the heading and above the list. */}
         {!onPick && !runsBarOutside && <RunsBar />}
-        {inside && kindsInside.length > 0 && (
-          // What it contains, a kind at a time: the section's own heading.
+        {inside && kindsInside.length > 1 && (
+          // What it contains, a kind at a time.
           <div
             className="flex flex-wrap items-center gap-2"
             aria-label="Kinds inside"
           >
-            <Subheading as="h2" className="mr-1">
-              Contains
-            </Subheading>
             {kindsInside.map((l) => (
               <Chip
                 key={l.schema.id}
@@ -755,6 +764,17 @@ export function RecordsExplorer({
         <div
           className={`flex flex-wrap items-center gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10`}
         >
+          {inside && kindsInside.length === 1 && (
+            <Subheading as="h2" className="mr-1">
+              {displayLabel(
+                kindsInside[0].schema.name,
+                kindsInside[0].schema.label,
+              )}{' '}
+              <span className="font-normal text-fg-muted">
+                {(kindsInside[0].count ?? 0).toLocaleString()}
+              </span>
+            </Subheading>
+          )}
           <div className="w-full sm:w-auto sm:min-w-[14rem] sm:max-w-xl sm:flex-1">
             <Field label="Search records" hideLabel>
               <Input
@@ -772,6 +792,7 @@ export function RecordsExplorer({
           </div>
           {inside && listed && !aside && (
             <>
+              {columnsButton}
               <Button
                 size="sm"
                 aria-pressed={!chartsHidden}
@@ -779,6 +800,7 @@ export function RecordsExplorer({
               >
                 <BarChart3 size={14} /> Charts
               </Button>
+              {!onPick && exportActions}
             </>
           )}
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -871,19 +893,11 @@ export function RecordsExplorer({
               />
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {!onPick && (
-              <FileAccessActions
-                label="Export"
-                selection={exportContext()}
-                folderName={folderName}
-                presets={canExportFiles ? exportPresets : []}
-                scopeSchema={listedName ?? undefined}
-                builderTo={builderHref}
-                leading={chartItems}
-              />
-            )}
-          </div>
+          {!(inside && listed && !aside) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {!onPick && exportActions}
+            </div>
+          )}
         </div>
 
         {(listed || allKinds) && (
@@ -969,13 +983,15 @@ export function RecordsExplorer({
                   {!x.page.error && (
                     // The records' own heading: how many, and what is about them. It
                     // is level with the charts panel's heading beside it.
-                    <div className="flex min-h-9 flex-wrap items-center gap-3">
+                    <div
+                      className={`flex flex-wrap items-center gap-3 ${inside ? '' : 'min-h-9'}`}
+                    >
                       {showFiles ? (
                         // The files of what is listed: an occasional job (moving,
                         // downloading), reached from the page's menu, not a peer of
                         // the records.
                         <Subheading as="h2">Files</Subheading>
-                      ) : (
+                      ) : inside ? null : (
                         <p className="text-base" aria-live="polite">
                           <span className="font-semibold text-fg">
                             {total.toLocaleString()}
@@ -1001,7 +1017,7 @@ export function RecordsExplorer({
                         </Button>
                       )}
                       {/* Beside the count of the records whose columns they are. */}
-                      {!aside && !chartsOnly && columnsButton}
+                      {!aside && !chartsOnly && !inside && columnsButton}
                       {openNotes > 0 && !aside && (
                         // Clicking it lists them: the filter gains "has open notes".
                         <Button

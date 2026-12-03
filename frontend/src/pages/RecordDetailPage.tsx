@@ -443,7 +443,7 @@ export default function RecordDetailPage() {
             <div
               className={
                 showContains && collection
-                  ? 'min-w-0 lg:w-80 lg:shrink-0'
+                  ? 'min-w-0 rounded-lg border border-border bg-canvas p-4 lg:w-96 lg:shrink-0'
                   : 'min-w-0'
               }
             >
@@ -456,6 +456,7 @@ export default function RecordDetailPage() {
                   />
                 </div>
                 <RecordFieldGrid
+                  stacked={!!(showContains && collection)}
                   fields={
                     foldFields ? allFields.slice(0, FIELDS_FIRST) : allFields
                   }
@@ -499,7 +500,7 @@ export default function RecordDetailPage() {
             {showContains && collection && (
               <section
                 aria-label="Inside this record"
-                className="min-w-0 flex-1"
+                className="min-w-0 flex-1 rounded-lg border border-border bg-canvas p-4"
               >
                 <RecordsExplorer
                   dataset={collection.name}
