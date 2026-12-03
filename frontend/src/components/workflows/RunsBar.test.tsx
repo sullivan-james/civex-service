@@ -104,6 +104,12 @@ describe('the words for a run', () => {
     expect(runStateText(run({ stage: 'preparing' }))).toBe('Setting up')
     expect(runStateText(run({}))).toBe('Running')
     expect(runStateText(run({ status: 'cancelled' }))).toBe('Stopped')
+    expect(
+      runStateText(run({ status: 'completed', not_allowed_count: 4 })),
+    ).toBe('Done · 4 not saved')
+    expect(runStateText(run({ status: 'completed', warning_count: 1 }))).toBe(
+      'Done · 1 warning',
+    )
     expect(runProgressText(run({ done: 37, total: 120, failed: 2 }))).toBe(
       '37 of 120 records · 2 failed',
     )

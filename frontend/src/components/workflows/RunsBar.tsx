@@ -4,11 +4,15 @@ import { runsApi, type RunRow } from '../../api/workflows'
 import { useHasFeature } from '../../hooks/useFeatures'
 import { errorMessage } from '../../lib/errors'
 import { Button, IconButton } from '../ui'
-import { Check, Loader2, X, XCircle } from '../ui/icons'
+import { AlertTriangle, Check, Loader2, X, XCircle } from '../ui/icons'
 import { livePoll } from '../../hooks/useLiveUpdates'
 
 const LIVE = ['pending', 'running']
 const isLive = (r: RunRow) => LIVE.includes(r.status)
+/** Done, but something was left out or came with a warning. */
+const warned = (r: RunRow) =>
+  r.status === 'completed' &&
+  ((r.not_allowed_count ?? 0) > 0 || (r.warning_count ?? 0) > 0)
 /** How long a run stays on the bar after it ends: one that worked briefly,
  * one that failed or was stopped long enough to be noticed. Its page keeps it. */
 const DONE_SHOWN_MS = 12000
@@ -58,7 +62,12 @@ export function noteRunsStarted(ids: string[]) {
 
 /** A run's state in plain words. */
 export function runStateText(r: RunRow): string {
-  if (r.status === 'completed') return 'Done'
+  if (r.status === 'completed')
+    return r.not_allowed_count
+      ? `Done · ${r.not_allowed_count.toLocaleString()} not saved`
+      : r.warning_count
+        ? `Done · ${r.warning_count.toLocaleString()} ${r.warning_count === 1 ? 'warning' : 'warnings'}`
+        : 'Done'
   if (r.status === 'failed') return 'Failed'
   if (r.status === 'cancelled') return 'Stopped'
   switch (r.stage ?? (r.status === 'running' ? 'running' : 'queued')) {
@@ -219,13 +228,13 @@ export function RunsBar() {
   }
   const many = shown.length > MOST_LINES
   const lines = many && !open ? [] : shown
-  // The bar takes the colour of what matters most: a failure, then a run
-  // still going, then runs that worked.
-  const tone = shown.some((r) => r.status === 'failed')
+  // The bar takes a colour only when every run in it agrees; a mix stays
+  // plain and each run says how it went (a failed one in red).
+  const tone = shown.every((r) => r.status === 'failed')
     ? 'border-danger-muted bg-danger-subtle'
-    : shown.some(isLive)
+    : shown.every(isLive)
       ? 'border-accent-muted bg-accent-subtle'
-      : shown.every((r) => r.status === 'completed')
+      : shown.every((r) => r.status === 'completed' && !warned(r))
         ? 'border-success-muted bg-success-subtle'
         : 'border-border bg-canvas-subtle'
   const heldBar = held.length > 0 && (
@@ -325,7 +334,7 @@ export function RunsBar() {
             return (
               <div
                 key={r.id}
-                className={`flex flex-wrap items-center gap-x-3 gap-y-1 py-1 ${many ? 'border-t border-border first:border-t-0' : ''}`}
+                className={`flex flex-wrap items-center gap-x-3 gap-y-1 py-1 ${many ? 'border-t border-border first:border-t-0' : ''} ${r.status === 'failed' && !shown.every((x) => x.status === 'failed') ? 'rounded bg-danger-subtle px-2' : ''}`}
               >
                 {isLive(r) ? (
                   <Loader2
