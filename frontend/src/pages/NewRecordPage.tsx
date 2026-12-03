@@ -1,8 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import type { Field as SchemaField } from '../api/schemas'
 import { useCollection } from '../hooks/useCollections'
-import { UploadCollectionContext } from '../hooks/uploadCollection'
+import {
+  UploadCollectionContext,
+  UploadsBusyContext,
+} from '../hooks/uploadCollection'
 import { useCreateRecord, useRecord } from '../hooks/useRecords'
 import { useSchemas } from '../hooks/useSchemas'
 import {
@@ -26,8 +29,7 @@ import {
 } from '../components/records/FilenameExtractor'
 import { ScanText } from '../components/ui/icons'
 import { displayLabel } from '../utils/naming'
-import { FromFilenamePreview } from '../components/records/FromFilenamePreview'
-import { splitPendingFiles } from '../components/records/pendingFiles'
+import { FromFilenameFill } from '../components/records/FromFilenameFill'
 import { errorMessage } from '../lib/errors'
 import { useBack } from '../hooks/useBack'
 import { AddFieldRow } from '../components/schemas/AddFieldRow'
@@ -48,6 +50,22 @@ export default function NewRecordPage() {
   const [extracting, setExtracting] = useState<string | null>(null)
   // Bumped after "Add and add another", so every field starts again blank.
   const [round, setRound] = useState(0)
+  // Files go in as they are chosen; adding the record waits for them.
+  const [uploads, setUploads] = useState(0)
+  const countUploads = useCallback(
+    (delta: 1 | -1) => setUploads((n) => n + delta),
+    [],
+  )
+  const fill = useCallback(
+    (name: string, value: unknown) =>
+      setValues((prev) => {
+        const next = { ...prev }
+        if (value === undefined) delete next[name]
+        else next[name] = value
+        return next
+      }),
+    [],
+  )
   const toast = useToast()
 
   const { data: collection, isLoading, error } = useCollection(id!)
@@ -134,16 +152,13 @@ export default function NewRecordPage() {
     const chosen: Record<string, unknown> = {}
     for (const f of schema!.fields)
       if (values[f.name] !== undefined) chosen[f.name] = values[f.name]
-    // Files picked so far were held in the browser; they go with the record,
-    // and are stored only if the record is.
-    const { data, files } = splitPendingFiles(chosen)
+    // Files went in as they were chosen: the record only points at them.
     createRecord.mutate(
       {
         schema_name: schema!.name,
-        data,
+        data: chosen,
         parent_record_id:
           parentParam ?? (values[PARENT] as string | undefined) ?? undefined,
-        files,
       },
       {
         onSuccess: (created) => {
@@ -192,73 +207,79 @@ export default function NewRecordPage() {
         info="Click a value to edit it. Nothing is saved until you add the record."
       >
         <UploadCollectionContext.Provider value={collection.id}>
-          <Card key={round} title="Fields">
-            <RecordFieldGrid
-              fields={fields}
-              data={values}
-              holdFiles
-              onSave={(name, value) =>
-                setValues((prev) => {
-                  const next = { ...prev }
-                  if (value === undefined) delete next[name]
-                  else next[name] = value
-                  return next
-                })
-              }
-              errors={errors}
-              onDismissError={() => createRecord.reset()}
-              footer={<AddFieldRow schema={schema} allSchemas={schemas} />}
-              extra={(field) => {
-                if (
-                  field.name === PARENT ||
-                  !EXTRACTABLE_TYPES.has(field.type) ||
-                  fileSources.length === 0
-                )
-                  return null
-                // A field with a from-filename rule is filled by the server
-                // as the record is added; say what it will get.
-                const open = extracting === field.name
-                return (
-                  <>
-                    <FromFilenamePreview field={field} values={values} />
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="mt-1"
-                      onClick={() => setExtracting(open ? null : field.name)}
-                    >
-                      <ScanText size={14} /> Fill from filename
-                    </Button>
-                    {open && (
-                      <FilenameExtractor
-                        sources={fileSources}
-                        fieldType={field.type}
-                        onApply={(v) =>
-                          setValues((prev) => ({ ...prev, [field.name]: v }))
-                        }
-                        onClose={() => setExtracting(null)}
+          <UploadsBusyContext.Provider value={countUploads}>
+            <Card key={round} title="Fields">
+              <RecordFieldGrid
+                fields={fields}
+                data={values}
+                onSave={fill}
+                errors={errors}
+                onDismissError={() => createRecord.reset()}
+                footer={<AddFieldRow schema={schema} allSchemas={schemas} />}
+                extra={(field) => {
+                  if (
+                    field.name === PARENT ||
+                    !EXTRACTABLE_TYPES.has(field.type) ||
+                    fileSources.length === 0
+                  )
+                    return null
+                  // A field with a from-filename rule is filled from the
+                  // attached file's name as soon as there is one.
+                  const open = extracting === field.name
+                  return (
+                    <>
+                      <FromFilenameFill
+                        field={field}
+                        values={values}
+                        onFill={(v) => fill(field.name, v)}
                       />
-                    )}
-                  </>
-                )
-              }}
-            />
-          </Card>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="mt-1"
+                        onClick={() => setExtracting(open ? null : field.name)}
+                      >
+                        <ScanText size={14} /> Fill from filename
+                      </Button>
+                      {open && (
+                        <FilenameExtractor
+                          sources={fileSources}
+                          fieldType={field.type}
+                          onApply={(v) =>
+                            setValues((prev) => ({ ...prev, [field.name]: v }))
+                          }
+                          onClose={() => setExtracting(null)}
+                        />
+                      )}
+                    </>
+                  )
+                }}
+              />
+            </Card>
+          </UploadsBusyContext.Provider>
         </UploadCollectionContext.Provider>
         <div className="flex gap-2">
           <Button
             variant="primary"
             onClick={() => submit()}
             disabled={
-              createRecord.isPending || (!!parentField && !values[PARENT])
+              uploads > 0 ||
+              createRecord.isPending ||
+              (!!parentField && !values[PARENT])
             }
           >
-            {createRecord.isPending ? 'Adding…' : `Add ${label.toLowerCase()}`}
+            {uploads > 0
+              ? 'Adding files…'
+              : createRecord.isPending
+                ? 'Adding…'
+                : `Add ${label.toLowerCase()}`}
           </Button>
           <Button
             onClick={() => submit(true)}
             disabled={
-              createRecord.isPending || (!!parentField && !values[PARENT])
+              uploads > 0 ||
+              createRecord.isPending ||
+              (!!parentField && !values[PARENT])
             }
           >
             Add and add another

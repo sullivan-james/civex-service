@@ -1,3 +1,4 @@
+import { filesApi } from '../api/files'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -258,26 +259,31 @@ describe('NewRecordPage', () => {
         fields: [field('site', 'string'), field('reading', 'file')],
       },
     ]
-    let sent: { record: unknown; files: string[] } | null
+    const REF = { sha256: 'ab'.repeat(32), filename: 'a.csv', size: 3 }
+    let sent: unknown
     let answer: Response
+    let finish: () => void
 
     beforeEach(() => {
       sent = null
       answer = json({ id: 'new1', natural_name: 'N', data: {} })
+      // Each file goes in as it is chosen; this one waits until `finish`.
+      vi.spyOn(filesApi, 'uploadBatch').mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ files: [REF], stopped: null })
+          }),
+      )
       vi.stubGlobal(
         'fetch',
         vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
           const url = new URL(String(input), 'http://x')
-          if (url.pathname.endsWith('/records/with-files')) {
-            const form = init?.body as FormData
-            sent = {
-              record: JSON.parse(String(form.get('record'))),
-              files: form.getAll('reading').map((f) => (f as File).name),
-            }
+          if (url.pathname.endsWith('/records/with-files'))
+            throw new Error('files go in when chosen, not with the record')
+          if (url.pathname === '/api/collections/hb/records') {
+            sent = JSON.parse(String(init?.body))
             return answer
           }
-          if (url.pathname.startsWith('/api/files'))
-            throw new Error('a file must not be stored before the record is')
           if (url.pathname === '/api/schemas') return json(WITH_FILE)
           if (url.pathname === '/api/collections/hb')
             return json({
@@ -291,7 +297,7 @@ describe('NewRecordPage', () => {
       )
     })
 
-    it('holds the file in the field and sends it with the record', async () => {
+    it('adds the file as soon as it is chosen; the record points at it', async () => {
       const user = userEvent.setup()
       renderAt(['/collections/hb/new?schema=encounter'])
       await screen.findByLabelText('Add Reading')
@@ -300,19 +306,20 @@ describe('NewRecordPage', () => {
         screen.getByLabelText('Add Reading'),
         new File(['abc'], 'a.csv'),
       )
-      expect(await screen.findByText('a.csv')).toBeInTheDocument()
-      expect(screen.getByText('not added yet')).toBeInTheDocument()
-      expect(sent).toBeNull()
-
-      await user.click(screen.getByRole('button', { name: 'Add encounter' }))
+      expect(filesApi.uploadBatch).toHaveBeenCalled()
+      // Adding the record waits for its files.
+      expect(
+        screen.getByRole('button', { name: 'Adding files…' }),
+      ).toBeDisabled()
+      finish()
+      await user.click(
+        await screen.findByRole('button', { name: 'Add encounter' }),
+      )
       await screen.findByText('record page')
-      expect(sent).toEqual({
-        record: { schema_name: 'encounter', data: {} },
-        files: ['a.csv'],
-      })
+      expect(sent).toEqual({ schema_name: 'encounter', data: { reading: REF } })
     })
 
-    it('shows a refusal under the field, with nothing stored', async () => {
+    it('shows a refusal under the field, keeping the file for another try', async () => {
       const user = userEvent.setup()
       answer = new Response(
         JSON.stringify({
@@ -327,15 +334,16 @@ describe('NewRecordPage', () => {
         screen.getByLabelText('Add Reading'),
         new File(['abc'], 'a.csv'),
       )
-
-      await user.click(screen.getByRole('button', { name: 'Add encounter' }))
+      finish()
+      await user.click(
+        await screen.findByRole('button', { name: 'Add encounter' }),
+      )
 
       expect(
         await screen.findByText(/isn't an accepted file type/),
       ).toBeInTheDocument()
       expect(screen.queryByText('record page')).toBeNull()
-      // The file is still held, for another try.
-      expect(screen.getByText('not added yet')).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'a.csv' })).toBeInTheDocument()
     })
   })
 })

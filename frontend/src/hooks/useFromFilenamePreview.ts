@@ -13,11 +13,15 @@ export function useFromFilenamePreview(
   enabled = true,
 ) {
   const body = useDebouncedValue({ filename, patterns, kind }, 300)
-  return useQuery({
+  const query = useQuery({
     queryKey: ['from-filename-preview', body],
     queryFn: () => schemasApi.previewFromFilename(body),
     enabled: enabled && body.patterns.length > 0,
     placeholderData: keepPreviousData,
     staleTime: Infinity,
   })
+  /** The file name `data` answers for: it can lag the one given while the
+   * typing settles, or show the last answer while the next is asked. */
+  const answered = query.isPlaceholderData ? null : body.filename
+  return { ...query, answered }
 }
