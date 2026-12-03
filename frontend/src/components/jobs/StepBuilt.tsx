@@ -26,17 +26,16 @@ type SetupLine = Built['setup'][number]
 const isReused = (b: Built, c: SetupLine) =>
   c.reused === true || (!!b.setup_reused_from && !b.setup.some((x) => x.reused))
 
-/** Before the lines, when some came from an earlier set up: which ones, when
- * they were built, and where this one started. */
+/** Before the lines, when this set up started part way: which lines came
+ * from an earlier one and when they were built. (When all did, each line
+ * says so.) */
 function setupLead(b: Built): string | null {
   const n = b.setup.findIndex((c) => !isReused(b, c))
-  const count = n === -1 ? b.setup.length : n
-  if (count === 0) return null
+  if (n <= 0) return null
   const when = b.setup[0].built_at ?? b.setup_reused_from
   const built = when ? ` (built ${ago(when)})` : ''
-  if (n === -1) return `Reused from an earlier set up${built}`
-  const lines = count === 1 ? 'Line 1' : `Lines 1–${count}`
-  return `${lines} reused from an earlier set up${built}; set up from line ${count + 1}`
+  const lines = n === 1 ? 'Line 1' : `Lines 1–${n}`
+  return `${lines} reused from an earlier set up${built}; set up from line ${n + 1}`
 }
 
 /** How a step's environment was made, in the order it happened: the image,

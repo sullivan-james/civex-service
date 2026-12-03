@@ -247,9 +247,22 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
   const fields = [...new Set((changes?.fields ?? []).map((x) => x.label))]
   const kept = run.flow_kept !== false
   const when = run.started_at ?? run.created_at
+  // Stopped in its setup: nothing after it ran, so running again is setting
+  // up again (the lines that did set up are reused).
+  const setupFailed =
+    hosted &&
+    run.status === 'failed' &&
+    steps.some(
+      (s) =>
+        s.status === 'failed' &&
+        (s.built?.setup ?? []).some(
+          (c) => c.exit_code != null && c.exit_code !== 0,
+        ),
+    )
   const failedAgain =
     hosted &&
     canAgain &&
+    !setupFailed &&
     options.includes('only_failed') &&
     (tally.failed ?? 0) > 0
   const records = hosted && details && steps.length > 0
@@ -551,7 +564,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
                   disabled={again.isPending}
                   onClick={() => again.mutate(false)}
                 >
-                  {GLOSSARY.runAgain}
+                  {setupFailed ? GLOSSARY.setUpAgain : GLOSSARY.runAgain}
                 </Button>
               </>
             )}

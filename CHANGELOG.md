@@ -103,7 +103,8 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   earlier setup (`reused`) and, if so, when that line was built
   (`HostSetupCommand.built_at`). The run page marks such a line "reused ·
   built 12 min ago" with no log, and says first which lines were reused and
-  where this set up started.
+  where this set up started. A host's run that stopped in its setup offers
+  "Set up again" instead of "Run again" (and no "Run again on failed").
 - Runs a server waits to approve: a run there can wait for approval before
   anything of it runs (status `approval`). Its page says who caused it, which
   secrets and internet access it would get, and offers Approve and Reject to

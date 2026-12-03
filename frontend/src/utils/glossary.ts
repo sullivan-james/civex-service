@@ -14,6 +14,7 @@ export const GLOSSARY = {
   stop: 'Stop',
   runAgain: 'Run again',
   runAgainOnFailed: 'Run again on failed',
+  setUpAgain: 'Set up again',
   runFresh: 'Run fresh',
   /** What a step printed. */
   output: 'Output',
