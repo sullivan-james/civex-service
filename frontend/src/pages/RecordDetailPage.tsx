@@ -477,11 +477,7 @@ export default function RecordDetailPage() {
                     </div>
                     <RecordFieldGrid
                       stacked={false}
-                      fields={
-                        foldFields
-                          ? allFields.slice(0, FIELDS_FIRST)
-                          : allFields
-                      }
+                      fields={allFields}
                       data={record.data}
                       computed={{
                         values: record.derived,
@@ -501,19 +497,6 @@ export default function RecordDetailPage() {
                       marked={conflictLayout.marked}
                       extra={(field) => clashView(field.name)}
                     />
-                    {canFold && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="mt-2"
-                        aria-expanded={allFieldsShown}
-                        onClick={() => setAllFieldsShown((on) => !on)}
-                      >
-                        {allFieldsShown
-                          ? 'Show fewer'
-                          : `Show all ${allFields.length} fields`}
-                      </Button>
-                    )}
                     {showDeleted && (
                       <DeletedFieldValues
                         fields={record.deleted_fields ?? []}
