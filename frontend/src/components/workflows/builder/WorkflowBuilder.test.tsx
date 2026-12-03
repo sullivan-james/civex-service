@@ -397,16 +397,40 @@ describe('the editor: Starts when, Runs for, steps', () => {
     expect(latest.steps[0].id).toBe('run')
   })
 
-  it('shows Triggers and Environment on the start page; the rest is in Settings', () => {
+  it('opens what starts it and its set up beside the flow; the rest is in Settings', () => {
+    const draft = { ...emptyDraft(), name: 'Stats', schema: 'recording' }
+    const first = renderIt(draft, undefined, { view: 'start' })
+    const starts = screen.getByRole('region', { name: 'Starts' })
+    expect(within(starts).getByText('Triggers')).toBeInTheDocument()
+    expect(within(starts).queryByText('Environment')).toBeNull()
+    for (const t of ['About', 'Permissions'])
+      expect(screen.queryByText(t)).toBeNull()
+    first.unmount()
+    renderIt(draft, undefined, { view: 'setup' })
+    const setup = screen.getByRole('region', { name: 'Set up' })
+    expect(within(setup).getByText('Environment')).toBeInTheDocument()
+    expect(within(setup).queryByText('Triggers')).toBeNull()
+  })
+
+  it('shows Starts and Set up first in the flow, each with its Edit', () => {
     renderIt(
       { ...emptyDraft(), name: 'Stats', schema: 'recording' },
       undefined,
-      { view: 'start' },
+      {
+        view: 'pipeline',
+        test: { canRun: true },
+      },
     )
-    for (const t of ['Triggers', 'Environment'])
-      expect(screen.getByText(t)).toBeInTheDocument()
-    for (const t of ['About', 'Permissions'])
-      expect(screen.queryByText(t)).toBeNull()
+    const flow = screen.getByRole('region', { name: 'Flow' })
+    expect(
+      within(flow).getByRole('link', { name: 'Edit starts' }),
+    ).toHaveAttribute('href', '/start')
+    expect(
+      within(flow).getByRole('link', { name: 'Edit set up' }),
+    ).toHaveAttribute('href', '/setup')
+    // With nothing open, the right is the test.
+    expect(screen.getByRole('region', { name: 'Test' })).toBeInTheDocument()
+    expect(within(flow).getByText('Nothing to set up')).toBeInTheDocument()
   })
 
   it('turns on a schedule, which needs a host, and says so beside the field', async () => {
@@ -509,7 +533,7 @@ describe('the editor: Starts when, Runs for, steps', () => {
     expect(screen.getAllByText(/· when you start it/).length).toBeGreaterThan(0)
   })
 
-  it('builds on the left and tests on the right, saying a test saves nothing', async () => {
+  it('edits on the right, and tests there too, saying a test saves nothing', async () => {
     const user = userEvent.setup()
     const first = renderIt({
       ...emptyDraft(),
@@ -519,12 +543,19 @@ describe('the editor: Starts when, Runs for, steps', () => {
     await add(user, 'Command')
     first.unmount()
     renderIt(latest, undefined, { view: { step: 0 }, test: { canRun: true } })
-    const build = screen.getByRole('region', { name: 'Build' })
-    const test = screen.getByRole('region', { name: 'Test' })
-    // The open step's editor is in its card, in Build.
+    const flow = screen.getByRole('region', { name: 'Flow' })
+    const pane = screen.getByRole('region', { name: /^1 · / })
+    // The open step's editor is in the pane, not the flow.
     expect(
-      within(build).getByRole('link', { name: 'Close' }),
+      within(pane).getByRole('link', { name: 'Close' }),
     ).toBeInTheDocument()
+    expect(
+      within(pane).getByRole('textbox', { name: 'Run' }),
+    ).toBeInTheDocument()
+    expect(within(flow).queryByRole('textbox', { name: 'Run' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Test' })).toBeNull()
+    await user.click(within(pane).getByRole('radio', { name: 'Test' }))
+    const test = within(pane).getByRole('region', { name: 'Test' })
     expect(
       within(test).getByText('Test run · nothing is saved'),
     ).toBeInTheDocument()
@@ -539,10 +570,12 @@ describe('the editor: Starts when, Runs for, steps', () => {
         name: /Test this step|then this one/,
       }),
     ).toBeInTheDocument()
-    expect(
-      within(build).queryByRole('button', { name: /Test this step/ }),
-    ).toBeNull()
+    expect(within(pane).queryByRole('textbox', { name: 'Run' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Run/ })).toBeNull()
+    await user.click(within(pane).getByRole('radio', { name: 'Edit' }))
+    expect(
+      within(pane).getByRole('textbox', { name: 'Run' }),
+    ).toBeInTheDocument()
   })
 
   it('has no on/off switch: that lives in Settings', () => {

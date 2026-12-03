@@ -323,17 +323,19 @@ export default function WorkflowEditorPage({
   const [added, setAdded] = useState<string | null>(null)
   const viewRef = useRef<EditorView | null>(null)
   const closeOrBack = useCloseOrBack('/workflows')
-  // The pipeline is the page; the Start card and each step open their own page
-  // below it (`<base>/start`, `<base>/steps/<n>`), and the draft is held here
-  // so edits survive moving between them.
+  // The flow is the page; what starts it, its set up and each step open
+  // beside it (`<base>/start`, `<base>/setup`, `<base>/steps/<n>`), and the
+  // draft is held here so edits survive moving between them.
   const { pathname } = useLocation()
   const stepAt = /\/steps\/(\d+)$/.exec(pathname)
   const choosing = pathname.endsWith('/sample')
   const view: BuilderView = pathname.endsWith('/start')
     ? 'start'
-    : stepAt
-      ? { step: Number(stepAt[1]) - 1 }
-      : 'pipeline'
+    : pathname.endsWith('/setup')
+      ? 'setup'
+      : stepAt
+        ? { step: Number(stepAt[1]) - 1 }
+        : 'pipeline'
 
   const { data: plugins = [] } = useSteps()
   const { data: schemas = [] } = useSchemas()

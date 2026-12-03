@@ -8,9 +8,11 @@ import {
   FormGrid,
   IconButton,
   Input,
+  SegmentedControl,
   Textarea,
 } from '../../ui'
-import { Plus } from '../../ui/icons'
+import { Plus, X } from '../../ui/icons'
+import { stepTitle } from '../../../utils/workflowFlow'
 import {
   autoWire,
   missingSettings,
@@ -36,7 +38,7 @@ import { failedPlace } from '../../../utils/editorLanguages'
 import { RunThisStep, failedLine } from '../editor/RunThisStep'
 import { DEFAULT_ENVIRONMENT } from '../../../utils/workflowEnvironments'
 import { LiveLog, TestOutcome, TestPane } from './TestPane'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { StartCard } from './StartCard'
 import { PermissionsSection } from './PermissionsSection'
 import { EnvironmentSection, ResourcesFields } from './EnvironmentSection'
@@ -64,8 +66,9 @@ interface Props {
   scripts?: Record<string, string>
   /** The saved workflow, whose step folders (`step.yaml`) steps can use. */
   stem?: string
-  /** What to show: the pipeline (default), the Start page or one step's page
-   * (`step`, from 0). `'all'` is the whole form on one page. */
+  /** What to show: the flow (default), with what starts it, its set up or
+   * one step (`step`, from 0) open beside it. `'all'` is the whole form on
+   * one page. */
   view?: BuilderView
   /** The editor's own path, which the pages hang from. */
   base?: string
@@ -89,7 +92,11 @@ interface Props {
   }
 }
 
-export type BuilderView = 'pipeline' | 'start' | 'all' | { step: number }
+/** The problem keys (`utils/workflowChecks.ts`) shown on Starts. */
+const START_KEYS = ['schema', 'cron', 'after', 'onlyWhere', 'when']
+
+export type BuilderView =
+  'pipeline' | 'start' | 'setup' | 'all' | { step: number }
 
 /** `steps` with every reference to step `from` pointing at `to` instead. */
 function renameStep(steps: DraftStep[], from: string, to: string): DraftStep[] {
@@ -255,6 +262,19 @@ export function WorkflowBuilder({
 
   // The open step is named by its place: it follows the step when that moves.
   const navigate = useNavigate()
+  // Edit or Test in the pane, for what is open; a newly
+  // opened item starts on Edit.
+  const [paneMode, setPaneMode] = useState<{
+    of: string | null
+    mode: 'edit' | 'test'
+  }>({ of: null, mode: 'edit' })
+  // What is opened is brought into sight: under the flow on a narrow screen.
+  const paneRef = useRef<HTMLElement | null>(null)
+  const openKey = typeof view === 'object' ? view.step : view
+  useEffect(() => {
+    if (openKey !== 'pipeline' && openKey !== 'all')
+      paneRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [openKey])
   const openAt = typeof view === 'object' ? view.step : null
   const reopen = (at: number) =>
     navigate(`${base}/steps/${at + 1}`, { replace: true })
@@ -530,16 +550,19 @@ export function WorkflowBuilder({
   }
 
   const selected =
-    view === 'start' ? 'start' : typeof view === 'object' ? view.step : null
+    view === 'start' || view === 'setup'
+      ? view
+      : typeof view === 'object'
+        ? view.step
+        : null
   const at = typeof view === 'object' ? view.step : null
   const openStep = at !== null ? draft.steps[at] : undefined
-  // What is being edited opens inside its own card, at the column's width.
+  // The editor of what is open, beside the flow.
   const open =
     view === 'start' ? (
-      <>
-        {startCard}
-        {environment}
-      </>
+      startCard
+    ) : view === 'setup' ? (
+      environment
     ) : openStep && at !== null ? (
       <>
         {stepCard(at)}
@@ -553,6 +576,14 @@ export function WorkflowBuilder({
         )}
       </>
     ) : null
+  const openTitle =
+    view === 'start'
+      ? 'Starts'
+      : view === 'setup'
+        ? 'Set up'
+        : openStep && at !== null
+          ? `${at + 1} · ${stepTitle(openStep, plugins)}`
+          : null
   const pipeline = (
     <div className="flex min-w-0 flex-col gap-4">
       <PipelineView
@@ -561,7 +592,8 @@ export function WorkflowBuilder({
         plugins={plugins}
         flows={flows}
         needs={needsStep}
-        startNeeds={!draft.name.trim() || !draft.schema}
+        startNeeds={!draft.schema || START_KEYS.some((k) => !!problems[k])}
+        setupNeeds={!!problems.image}
         focus={focus}
         onFocus={setFocus}
         base={base}
@@ -576,57 +608,98 @@ export function WorkflowBuilder({
         highlight={highlight}
         result={result}
         selected={selected}
-        open={open}
         onTest={test ? (step) => runTest(step) : undefined}
       />
       {generalErrors}
     </div>
   )
   if (view === 'all') return everything()
-  if (!test || readOnly) return pipeline
-  // Build on the left, Test on the right (under Build on a narrow screen):
-  // plainly two things, so testing is never taken for running.
+  if (readOnly) return pipeline
   const label = (name: string) => {
     const t = schemas.find((x) => x.name === name)
     return t ? displayLabel(t.name, t.label) : name
   }
+  // Testing is plainly apart from editing, so it is never taken for running.
+  const testing = test && (
+    <TestPane>
+      <SampleBar
+        base={base}
+        content={content ?? ''}
+        scripts={scripts ?? {}}
+        canRun={test.canRun}
+        labelOf={test.labelOf}
+        onRun={() => runTest()}
+      />
+      <LiveLog step={openStep?.id} index={at ?? undefined} />
+      <TestOutcome
+        content={content ?? ''}
+        scripts={scripts ?? {}}
+        plugins={plugins}
+        label={label}
+        onAllow={gaps.length === 0 ? undefined : allowAll}
+      />
+      {openStep && at !== null && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <h3 className="text-sm font-semibold">Step {at + 1}</h3>
+          <RunThisStep
+            step={openStep.id}
+            index={at}
+            content={content ?? ''}
+            scripts={scripts ?? {}}
+            plugins={plugins}
+            onTest={(id) => runTest(id)}
+          />
+        </div>
+      )}
+    </TestPane>
+  )
+  const testOpen =
+    test && paneMode.of === String(openKey) && paneMode.mode === 'test'
+  // The flow on the left; what is open on the right, or the test when nothing
+  // is (under the flow on a narrow screen).
   return (
     <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(20rem,2fr)]">
-      <section aria-label="Build" className="flex min-w-0 flex-col gap-2">
-        <h2 className="text-sm font-semibold">Build</h2>
+      <section aria-label="Flow" className="flex min-w-0 flex-col gap-2">
         {pipeline}
       </section>
-      <TestPane>
-        <SampleBar
-          base={base}
-          content={content ?? ''}
-          scripts={scripts ?? {}}
-          canRun={test.canRun}
-          labelOf={test.labelOf}
-          onRun={() => runTest()}
-        />
-        <LiveLog step={openStep?.id} index={at ?? undefined} />
-        <TestOutcome
-          content={content ?? ''}
-          scripts={scripts ?? {}}
-          plugins={plugins}
-          label={label}
-          onAllow={readOnly || gaps.length === 0 ? undefined : allowAll}
-        />
-        {openStep && at !== null && (
-          <div className="space-y-2 border-t border-border pt-3">
-            <h3 className="text-sm font-semibold">Step {at + 1}</h3>
-            <RunThisStep
-              step={openStep.id}
-              index={at}
-              content={content ?? ''}
-              scripts={scripts ?? {}}
-              plugins={plugins}
-              onTest={(id) => runTest(id)}
-            />
+      {openTitle ? (
+        <section
+          ref={paneRef}
+          aria-label={openTitle}
+          className="flex min-w-0 flex-col rounded-lg border border-border bg-canvas"
+        >
+          <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+            <h2 className="min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere]">
+              {openTitle}
+            </h2>
+            {test && (
+              <SegmentedControl
+                size="sm"
+                label="Edit or test"
+                options={[
+                  { value: 'edit', label: 'Edit' },
+                  { value: 'test', label: 'Test' },
+                ]}
+                value={testOpen ? 'test' : 'edit'}
+                onChange={(mode) => setPaneMode({ of: String(openKey), mode })}
+              />
+            )}
+            <Link
+              to={base}
+              aria-label="Close"
+              title="Close"
+              className="flex h-8 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-canvas-subtle"
+            >
+              <X size={16} />
+            </Link>
+          </header>
+          <div className="flex min-w-0 flex-col gap-4 p-3">
+            {testOpen ? testing : open}
           </div>
-        )}
-      </TestPane>
+        </section>
+      ) : (
+        testing
+      )}
     </div>
   )
   function everything() {

@@ -78,9 +78,9 @@ describe('a new workflow stays in the builder', () => {
     })
   }
 
-  it('after Change on the start and Edit on a step', async () => {
+  it('after Edit on what starts it and Edit on a step', async () => {
     const user = await pick('Fill a field from a file’s name')
-    await user.click(screen.getByRole('link', { name: 'Change' }))
+    await user.click(screen.getByRole('link', { name: 'Edit starts' }))
     expect(picker()).toBeNull()
     expect(screen.getByRole('link', { name: 'Close' })).toBeInTheDocument()
     await user.click(screen.getAllByRole('link', { name: 'Edit' })[0])

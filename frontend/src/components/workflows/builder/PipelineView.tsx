@@ -4,7 +4,7 @@ import type { TrialStage } from '../../../api/workflows'
 import type { StepInfo } from '../../../api/steps'
 import { Badge, Card, IconButton, Input } from '../../ui'
 import { Menu, type MenuItem } from '../../ui/Menu'
-import { ArrowDown, MoreVertical, Play } from '../../ui/icons'
+import { ArrowDown, MoreVertical, Play, Settings } from '../../ui/icons'
 import type { DraftStep, WorkflowDraft } from '../../../utils/workflowModel'
 import { isCode } from '../../../utils/workflowModel'
 import {
@@ -206,11 +206,31 @@ const NEEDS = (
   </Badge>
 )
 
-/** The workflow as a pipeline: a line saying what it runs on and when, and a
- * card for each step. The one open (`selected`) shows its editor (`open`)
- * inside the card, at the column's width. Test on a card tests up to that
- * step on the sample; between two cards is what the upper one gave in the
- * last test. */
+/** What is set up before the steps, in a line: the hub's image and how many
+ * commands each place runs. */
+function setupLine(draft: WorkflowDraft): string {
+  const lines = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`
+  const { hub, computer } = draft.setup
+  const parts = [
+    ...(hub
+      ? [
+          hub.commands.length
+            ? `${hub.image} · ${lines(hub.commands.length)}`
+            : hub.image,
+        ]
+      : []),
+    ...(computer.commands.length
+      ? [`on a computer: ${lines(computer.commands.length)}`]
+      : []),
+  ]
+  return parts.join(' · ') || 'Nothing to set up'
+}
+
+/** The workflow as a flow, top to bottom: what starts it, what is set up,
+ * then a card for each step. Each links to its editor, which opens beside
+ * the flow; the one open (`selected`) is marked. Test on a card tests up to
+ * that step on the sample; between two cards is what the upper one gave in
+ * the last test. */
 export function PipelineView({
   draft,
   kind,
@@ -219,6 +239,7 @@ export function PipelineView({
   loopOf,
   needs,
   startNeeds,
+  setupNeeds = false,
   focus,
   onFocus,
   base,
@@ -229,15 +250,12 @@ export function PipelineView({
   result,
   highlight = null,
   selected = null,
-  open = null,
   onTest,
   readOnly = false,
   onMove,
   onRename,
   onRemove,
 }: {
-  /** The editor of what is selected, shown in its card. */
-  open?: ReactNode
   /** Test up to a step (or every step); the sample's own run when not given. */
   onTest?: (step: string) => void
   /** Move step `i` up (-1) or down (1); steps are named by id, so what refers
@@ -248,8 +266,8 @@ export function PipelineView({
   onRename?: (i: number, name: string) => void
   /** Remove step `i`. */
   onRemove?: (i: number) => void
-  /** What is open beside the pipeline: `start`, or a step's place from 0. */
-  selected?: 'start' | number | null
+  /** What is open beside the flow: `start`, `setup`, or a step's place from 0. */
+  selected?: 'start' | 'setup' | number | null
   /** The step to mark for a moment (the one just added). */
   highlight?: string | null
   /** What the latest run did at a step, shown when its card is clicked. */
@@ -269,9 +287,12 @@ export function PipelineView({
   /** Whether step `i` still needs something chosen. */
   needs: (i: number) => boolean
   startNeeds: boolean
+  /** Whether the set up still needs something chosen. */
+  setupNeeds?: boolean
   focus: FlowFocus | null
   onFocus: (f: FlowFocus | null) => void
-  /** The editor's own path; each card links to `<base>/start` or `<base>/steps/<n>`. */
+  /** The editor's own path; each card links to `<base>/start`, `<base>/setup`
+   * or `<base>/steps/<n>`. */
   base: string
   /** What goes at place `at` (from 0) to add a step there: before each step
    * and after the last. None when not given. */
@@ -350,36 +371,54 @@ export function PipelineView({
   }, [selected])
   return (
     <div className="flex flex-col gap-1">
-      <div
-        ref={selected === 'start' ? openRef : undefined}
-        className={selected === 'start' ? 'rounded-md ring-2 ring-accent' : ''}
-      >
-        <Card
-          title={
-            <span className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="min-w-0 text-sm font-normal [overflow-wrap:anywhere]">
-                {sentence}
-              </span>
-              {startNeeds && NEEDS}
-            </span>
-          }
-          action={
-            readOnly ? undefined : (
-              <Link
-                to={selected === 'start' ? base : `${base}/start`}
-                className="text-sm text-accent"
-                aria-current={selected === 'start' ? 'true' : undefined}
-              >
-                {selected === 'start' ? 'Close' : 'Change'}
-              </Link>
-            )
-          }
-        >
-          {selected === 'start' && open && (
-            <div className="flex flex-col gap-4">{open}</div>
-          )}
-        </Card>
-      </div>
+      {(
+        [
+          ['start', 'Starts', Play, sentence, startNeeds],
+          ['setup', 'Set up', Settings, setupLine(draft), setupNeeds],
+        ] as const
+      ).map(([id, name, Icon, line, toFix], n) => (
+        <div key={id} className="flex flex-col gap-1">
+          {n > 0 && <Arrow />}
+          <div
+            ref={selected === id ? openRef : undefined}
+            className={`rounded-md ${selected === id ? 'ring-2 ring-accent' : ''}`}
+          >
+            <Card
+              title={
+                <span className="flex min-w-0 items-start gap-2">
+                  <span
+                    aria-hidden
+                    className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-canvas-subtle text-fg-muted"
+                  >
+                    <Icon size={12} />
+                  </span>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="flex flex-wrap items-center gap-2">
+                      {name}
+                      {toFix && NEEDS}
+                    </span>
+                    <span className="min-w-0 text-sm font-normal text-fg-muted [overflow-wrap:anywhere]">
+                      {line}
+                    </span>
+                  </span>
+                </span>
+              }
+              action={
+                readOnly ? undefined : (
+                  <Link
+                    to={`${base}/${id}`}
+                    className="text-sm text-accent"
+                    aria-label={`Edit ${name.toLowerCase()}`}
+                    aria-current={selected === id ? 'true' : undefined}
+                  >
+                    Edit
+                  </Link>
+                )
+              }
+            />
+          </div>
+        </div>
+      ))}
       {draft.steps.length === 0 && (
         <p className="text-sm text-fg-muted">
           No steps yet. A step runs commands, reads a file, sets a field or
@@ -517,11 +556,11 @@ export function PipelineView({
                           }
                         />
                         <Link
-                          to={selected === i ? base : `${base}/steps/${i + 1}`}
+                          to={`${base}/steps/${i + 1}`}
                           className="text-sm text-accent"
                           aria-current={selected === i ? 'true' : undefined}
                         >
-                          {selected === i ? 'Close' : 'Edit'}
+                          Edit
                         </Link>
                         {(onMove || onRename || onRemove) && (
                           <Menu
@@ -574,23 +613,19 @@ export function PipelineView({
                       </p>
                     )}
                     {readOnly && shown === step.id && result?.(step)}
-                    {selected === i && open ? (
-                      <div className="flex flex-col gap-4">{open}</div>
-                    ) : (
-                      <StepFlow
-                        step={step.id}
-                        flow={flows[i]}
-                        flows={flows}
-                        steps={draft.steps}
-                        preview={readOnly ? preview : undefined}
-                        saves={
-                          savesOf(step) ? `Saves ${savesOf(step)}s` : undefined
-                        }
-                        updates={isCode(step) ? 'Changes' : undefined}
-                        focus={focus}
-                        onFocus={onFocus}
-                      />
-                    )}
+                    <StepFlow
+                      step={step.id}
+                      flow={flows[i]}
+                      flows={flows}
+                      steps={draft.steps}
+                      preview={readOnly ? preview : undefined}
+                      saves={
+                        savesOf(step) ? `Saves ${savesOf(step)}s` : undefined
+                      }
+                      updates={isCode(step) ? 'Changes' : undefined}
+                      focus={focus}
+                      onFocus={onFocus}
+                    />
                   </div>
                 </Card>
               </div>
