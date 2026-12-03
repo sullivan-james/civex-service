@@ -1087,8 +1087,6 @@ export function RecordsExplorer({
             <SplitPane
               storageKey="explorer.charts.width"
               label="Charts"
-              // Inside a record the list is beside the fields: charts go above it.
-              stack={inside}
               // Charts alone: the records step aside (the count stays above).
               sideOnly={chartsOnly && !aside}
               side={
