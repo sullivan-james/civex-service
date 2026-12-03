@@ -450,7 +450,7 @@ describe('RunPage', () => {
       )
       const why = within(third).getByLabelText('Not saved')
       expect(why).toHaveTextContent('2 files not saved:')
-      expect(why).toHaveTextContent('e.g. x_sel_01.ctr (and 1 more)')
+      expect(why).toHaveTextContent('x_sel_01.ctr… and 1 more')
       expect(within(third).getByLabelText('Problems')).toBeInTheDocument()
       expect(
         within(within(third).getByLabelText('Log')).getByText(

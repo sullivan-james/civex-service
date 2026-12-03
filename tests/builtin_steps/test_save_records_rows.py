@@ -347,8 +347,8 @@ def test_a_text_cell_that_is_not_a_number_skips_the_row_and_warns(ctx, place):
     (warning,) = _with_skip_warning(out.outputs)["warnings"]
     assert warning["level"] == "warn"
     assert warning["message"] == (
-        "5 rows not saved: number: … is not a whole number"
-        " · e.g. row 1 ('x0') (and 4 more)"
+        "5 rows not saved: number: … is not a whole number:"
+        + "".join(f"\n  row {n + 1} ('x{n}')" for n in range(5))
     )
 
 

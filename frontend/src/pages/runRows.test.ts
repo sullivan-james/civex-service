@@ -27,6 +27,32 @@ const step = (
 ) => ({ step_id, status, duration_seconds: 0, ...over })
 
 describe('runRows', () => {
+  it('a step that ended with a warning or something not saved is amber', () => {
+    const rows = runRows(
+      run({
+        status: 'completed',
+        warnings: [
+          { level: 'warn', step: 'files', message: 'odd', record: null },
+        ],
+        steps: [
+          step('files', 'completed', { plugin: 'civex.step' }),
+          step('rows', 'completed', {
+            plugin: 'civex.step',
+            saved: { created: 1, updated: 0, unchanged: 0, not_saved: 2 },
+          }),
+          step('tidy', 'completed', { plugin: 'civex.step' }),
+        ],
+      }) as RunRow,
+    )
+    expect(
+      rows.filter((r) => r.kind === 'step').map((r) => [r.label, r.state]),
+    ).toEqual([
+      ['Files', 'warning'],
+      ['Rows', 'warning'],
+      ['Tidy', 'done'],
+    ])
+  })
+
   it('lists every step from the start, the one going counted on the records', () => {
     const rows = runRows(
       run({

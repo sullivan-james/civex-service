@@ -75,10 +75,14 @@ export function ProblemLine({
       </span>{' '}
       {problem.reason}
       {shown.length > 0 && (
-        <span className="block font-mono text-xs text-fg-muted">
-          e.g. {shown.join(', ')}
-          {more > 0 && ` (and ${more.toLocaleString()} more)`}
-        </span>
+        <ul className="mt-1 max-h-60 overflow-auto font-mono text-xs text-fg-muted">
+          {shown.map((name, i) => (
+            <li key={i} className="[overflow-wrap:anywhere]">
+              {name}
+            </li>
+          ))}
+          {more > 0 && <li>… and {more.toLocaleString()} more</li>}
+        </ul>
       )}
     </li>
   )

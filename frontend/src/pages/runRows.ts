@@ -62,6 +62,15 @@ const recordsOf = (st: RunStepDetail) =>
 /** The rows of a run's page, top to bottom: Summary, Set up environment (when
  * a step runs in one), each step in the workflow's order, then Save changes
  * (or Waiting for review). */
+/** Whether a step that ended left a warning or something not saved. */
+function warned(run: RunRow, st: RunStepDetail): boolean {
+  return (
+    (run.warnings ?? []).some((n) => n.step === st.step_id) ||
+    (st.problems ?? []).length > 0 ||
+    (st.saved?.not_saved ?? 0) > 0
+  )
+}
+
 export function runRows(run: RunRow): RunPageRow[] {
   const active = run.status === 'pending' || run.status === 'running'
   const all = run.steps ?? []
@@ -111,7 +120,9 @@ export function runRows(run: RunRow): RunPageRow[] {
         ? 'skipped'
         : preparing && st.status === 'running'
           ? 'waiting'
-          : raw
+          : raw === 'done' && warned(run, st)
+            ? 'warning'
+            : raw
     const n = recordsOf(st)
     rows.push({
       id: `step:${st.step_id}`,

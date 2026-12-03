@@ -54,6 +54,7 @@ import {
 } from './runSummary'
 import { livePoll } from '../hooks/useLiveUpdates'
 import { autoPick, notStarted, runRows, SAVE, SUMMARY } from './runRows'
+const NOT_SAVED = /^[\d,]+ (rows?|files?) not saved/
 
 const POLL_MS = 2000
 
@@ -306,20 +307,22 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
           </p>
         )}
         {run.error && run.status === 'failed' && run.error.includes('\n') && (
-          <Disclosure summary="Why it failed">
-            <pre className="whitespace-pre-wrap break-words p-3 text-xs text-danger">
+          <section aria-label="Why it failed" className="flex flex-col gap-1">
+            <h2 className="text-sm font-semibold text-fg">Why it failed</h2>
+            <pre className="whitespace-pre-wrap break-words rounded-md border border-danger-muted bg-danger-subtle p-3 text-xs text-danger">
               {run.error}
             </pre>
-          </Disclosure>
+          </section>
         )}
         {warnings.length > 0 && (
-          <Disclosure
-            summary={`Warnings (${(run.warning_count || warnings.length).toLocaleString()})`}
-          >
-            <div className="p-3">
-              <RunWarnings notes={warnings} />
-            </div>
-          </Disclosure>
+          <section className="flex flex-col gap-1">
+            <h2 className="text-sm font-semibold text-fg">
+              {(run.warning_count || warnings.length) === 1
+                ? 'A warning'
+                : `${(run.warning_count || warnings.length).toLocaleString()} warnings`}
+            </h2>
+            <RunWarnings notes={warnings} />
+          </section>
         )}
       </section>
       <ChainStrip run={run} />
@@ -481,6 +484,19 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
     ) : (
       <div className="flex flex-col gap-3">
         {onRecord}
+        {row.step && (
+          <RunWarnings
+            notes={warnings.filter(
+              (n) =>
+                n.step === row.step?.step_id &&
+                // what the step left out is listed in full just below
+                !(
+                  (row.step?.problems ?? []).length > 0 &&
+                  NOT_SAVED.test(n.message)
+                ),
+            )}
+          />
+        )}
         {row.step && (
           <RunSteps
             steps={steps}

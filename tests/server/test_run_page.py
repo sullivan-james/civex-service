@@ -133,7 +133,7 @@ def test_each_step_says_what_it_got_gave_and_left_out(client: TestClient) -> Non
         "unmatched": names,
         "ambiguous": [],
         "skipped_rows": [],
-        "not_saved": [{"reason": reason, "count": 8, "examples": names[:3]}],
+        "not_saved": [{"reason": reason, "count": 8, "examples": names}],
         "not_for_step": 0,
     }
     contours["warnings"] = [{"level": "warn", "message": not_saved.summary(contours)}]
@@ -197,10 +197,10 @@ def test_each_step_says_what_it_got_gave_and_left_out(client: TestClient) -> Non
     assert wavs["problems"] == []
     assert contour_step["saved"]["not_saved"] == 8
     assert contour_step["problems"] == [
-        {"reason": reason, "count": 8, "examples": names[:3]}
+        {"reason": reason, "count": 8, "examples": names}
     ]
     assert run["warnings"][0]["message"] == (
-        f"8 files not saved: {reason} · e.g. a_sel_01.wav (and 7 more)"
+        f"8 files not saved: {reason}:" + "".join(f"\n  {n}" for n in names)
     )
 
 
