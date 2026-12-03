@@ -131,7 +131,7 @@ export default function RecordDetailPage() {
     (j) => j.status === 'pending' || j.status === 'running',
   )
 
-  // Opened records feed Home's "pick up where you left off".
+  // Opened records feed the command palette's recent list.
   const recordKey = record?.id
   const recordLabel = record?.natural_name
   useEffect(() => {
