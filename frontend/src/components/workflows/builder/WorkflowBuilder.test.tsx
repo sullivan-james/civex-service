@@ -406,8 +406,9 @@ describe('the editor: Starts when, Runs for, steps', () => {
     const starts = screen.getByRole('region', { name: 'Starts' })
     expect(within(starts).getByText('Triggers')).toBeInTheDocument()
     expect(within(starts).queryByText('Environment')).toBeNull()
-    for (const t of ['About', 'Permissions'])
-      expect(screen.queryByText(t)).toBeNull()
+    expect(screen.queryByText('About')).toBeNull()
+    // The permissions only glance: each line links to its Settings page.
+    expect(screen.getByText('Permissions')).toBeInTheDocument()
     first.unmount()
     renderIt(draft, undefined, { view: 'setup' })
     const setup = screen.getByRole('region', { name: 'Set up' })

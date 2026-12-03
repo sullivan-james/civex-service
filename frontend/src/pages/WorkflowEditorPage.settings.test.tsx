@@ -132,17 +132,19 @@ describe('the Settings tab', () => {
         .map((t) => t.textContent),
     ).toEqual([
       'General',
-      'Access',
+      'Permissions',
       'Internet',
       'Secrets',
       'Files on this computer',
     ])
     expect(screen.getByRole('textbox', { name: /Name/ })).toHaveValue('Tidy')
 
-    await user.click(within(pages).getByRole('tab', { name: 'Access' }))
-    expect(screen.getByText('Changes what its steps say')).toBeInTheDocument()
+    await user.click(within(pages).getByRole('tab', { name: 'Permissions' }))
     expect(
-      screen.getByRole('checkbox', { name: 'Ask before saving' }),
+      screen.getByText(/only changes what its steps say/),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('radiogroup', { name: 'Saving changes' }),
     ).toBeInTheDocument()
     await user.click(within(pages).getByRole('tab', { name: 'Internet' }))
     expect(

@@ -41,6 +41,7 @@ import { DEFAULT_ENVIRONMENT } from '../../../utils/workflowEnvironments'
 import { LiveLog, TestOutcome, TestPane } from './TestPane'
 import { Link, useNavigate } from 'react-router'
 import { StartCard } from './StartCard'
+import { PermissionsGlance } from './PermissionsGlance'
 import { PermissionsSection } from './PermissionsSection'
 import { EnvironmentSection, ResourcesFields } from './EnvironmentSection'
 import { SETTINGS_PAGE_PARAM } from './WorkflowSettings'
@@ -488,7 +489,8 @@ export function WorkflowBuilder({
         g.ops,
       )
     onChange(next)
-    if (base) navigate(`${base}?tab=settings&${SETTINGS_PAGE_PARAM}=access`)
+    if (base)
+      navigate(`${base}?tab=settings&${SETTINGS_PAGE_PARAM}=permissions`)
   }
   const permissions = (
     <PermissionsSection
@@ -611,6 +613,7 @@ export function WorkflowBuilder({
         selected={selected}
         onTest={test ? (step) => runTest(step) : undefined}
       />
+      <PermissionsGlance permissions={draft.permissions} base={base} />
       {generalErrors}
     </div>
   )

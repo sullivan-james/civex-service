@@ -4,8 +4,7 @@ import type { Collection } from '../../../api/collections'
 import {
   Button,
   Card,
-  CheckRow,
-  Checkbox,
+  Chip,
   IconButton,
   Input,
   SegmentedControl,
@@ -28,10 +27,10 @@ import type { PermissionGap } from '../../../utils/permissionGaps'
 import { stepName } from '../../../utils/workflowFlow'
 
 const OP_LABEL: Record<ChangeOp, string> = {
-  add: 'Add',
-  update: 'Edit',
-  delete: 'Delete',
-  add_files: 'Add files',
+  add: 'Add new records',
+  update: 'Edit existing records',
+  delete: 'Delete records',
+  add_files: 'Attach files',
   remove_files: 'Remove files',
 }
 /** The operations a field list limits. */
@@ -140,10 +139,12 @@ export function DataAccess({
     onChange({ data: rules.map((r, j) => (j === i ? rule : r)) })
   const firstKind = schemas[0]?.name
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       {rules.length === 0 && (
         <p className="text-sm text-fg-muted">
-          {builtinsOnly ? 'Changes what its steps say' : 'Can’t change data'}
+          {builtinsOnly
+            ? 'It only changes what its steps say, so it needs no rules here.'
+            : 'It can’t change any records yet. Add a rule to let it.'}
         </p>
       )}
       {rules.map((rule, i) => (
@@ -193,17 +194,28 @@ export function DataAccess({
               })
             }
           >
-            <Plus size={14} /> Add
+            <Plus size={14} /> Add a rule
           </Button>
         </div>
       )}
-      <CheckRow
-        compact
-        checked={permissions.review}
-        disabled={readOnly}
-        onChange={(on) => onChange({ review: on })}
-        title="Ask before saving"
-      />
+      <div className="flex flex-col gap-1">
+        <Subheading as="h3">When it has changes to save</Subheading>
+        <SegmentedControl<'now' | 'ask'>
+          size="sm"
+          label="Saving changes"
+          value={permissions.review ? 'ask' : 'now'}
+          options={[
+            { value: 'now', label: 'Save straight away' },
+            { value: 'ask', label: 'Wait for approval' },
+          ]}
+          onChange={(v) => !readOnly && onChange({ review: v === 'ask' })}
+        />
+        <p className="text-xs text-fg-muted">
+          {permissions.review
+            ? 'Its changes are held until someone looks them over and approves them.'
+            : 'Its changes are saved as soon as a run makes them.'}
+        </p>
+      </div>
     </div>
   )
 }
@@ -343,7 +355,8 @@ export function InternetChoice({
         />
       )}
       <p className="text-xs text-fg-muted">
-        Package sites such as PyPI are always open while setting up.
+        Setting up and running steps share this. Package sites such as PyPI stay
+        open.
         {onComputers &&
           reach === 'sites' &&
           ' On a computer, steps get no internet unless this is Any site.'}
@@ -486,13 +499,25 @@ function RuleRow({
       fields: on ? [...now, name] : now.filter((f) => f !== name),
     })
   }
+  const summary = (() => {
+    if (rule.can.length === 0) return 'It can’t change anything here.'
+    const what = rule.can.map((o) => OP_LABEL[o].toLowerCase()).join(', ')
+    const scope =
+      limitsFields && rule.fields !== undefined
+        ? rule.fields.length === 0
+          ? ' (no fields chosen yet)'
+          : ` (only ${rule.fields.join(', ')})`
+        : ''
+    return `It may ${what}${scope}.`
+  })()
   return (
     <div
       role="group"
       aria-label={`Rule ${index + 1}`}
-      className="flex flex-col gap-2 rounded-md border border-border p-3"
+      className="flex flex-col gap-3 rounded-md border border-border p-3"
     >
       <div className="flex items-center gap-2">
+        <span className="text-sm text-fg-muted">For</span>
         <Select
           size="sm"
           aria-label="Records"
@@ -541,61 +566,71 @@ function RuleRow({
           />
         )}
       </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-        {CHANGE_OPS.map((op) => (
-          <label key={op} className="flex items-center gap-1.5">
-            <Checkbox
-              checked={rule.can.includes(op)}
+      <div className="flex flex-col gap-1">
+        <Subheading as="h4">It may</Subheading>
+        <div
+          role="group"
+          aria-label="What it may do"
+          className="flex flex-wrap gap-2"
+        >
+          {CHANGE_OPS.map((op) => (
+            <Chip
+              key={op}
+              selected={rule.can.includes(op)}
               disabled={readOnly}
-              onChange={(e) => toggleOp(op, e.target.checked)}
-            />
-            {OP_LABEL[op]}
-          </label>
-        ))}
+              onClick={() => toggleOp(op, !rule.can.includes(op))}
+            >
+              {OP_LABEL[op]}
+            </Chip>
+          ))}
+        </div>
       </div>
       {limitsFields && (
-        <div className="flex flex-col gap-1 text-sm">
-          <label className="flex items-center gap-1.5">
-            <Checkbox
-              checked={rule.fields === undefined}
-              disabled={readOnly}
-              onChange={(e) =>
-                onChange(
-                  e.target.checked
-                    ? (({ fields: _f, ...r }) => r)(rule)
-                    : { ...rule, fields: [] },
-                )
-              }
-            />
-            All fields
-          </label>
+        <div className="flex flex-col gap-1">
+          <Subheading as="h4">Which fields it may change</Subheading>
+          <SegmentedControl<'all' | 'some'>
+            size="sm"
+            label="Fields"
+            value={rule.fields === undefined ? 'all' : 'some'}
+            options={[
+              { value: 'all', label: 'Any field' },
+              { value: 'some', label: 'Only some fields' },
+            ]}
+            onChange={(v) =>
+              !readOnly &&
+              onChange(
+                v === 'all'
+                  ? (({ fields: _f, ...r }) => r)(rule)
+                  : { ...rule, fields: rule.fields ?? [] },
+              )
+            }
+          />
           {rule.fields !== undefined && (
-            <div className="flex flex-wrap gap-x-4 gap-y-1 pl-5">
-              {fields.map((f) => (
-                <label key={f.name} className="flex items-center gap-1.5">
-                  <Checkbox
-                    checked={rule.fields!.includes(f.name)}
-                    disabled={readOnly}
-                    onChange={(e) => toggleField(f.name, e.target.checked)}
-                  />
+            <div
+              role="group"
+              aria-label="Fields it may change"
+              className="flex flex-wrap gap-2"
+            >
+              {(fields.length > 0
+                ? fields.map((f) => ({ name: f.name, label: f.label }))
+                : rule.fields.map((n) => ({ name: n, label: n }))
+              ).map((f) => (
+                <Chip
+                  key={f.name}
+                  selected={rule.fields!.includes(f.name)}
+                  disabled={readOnly}
+                  onClick={() =>
+                    toggleField(f.name, !rule.fields!.includes(f.name))
+                  }
+                >
                   {f.label}
-                </label>
+                </Chip>
               ))}
-              {fields.length === 0 &&
-                rule.fields.map((name) => (
-                  <label key={name} className="flex items-center gap-1.5">
-                    <Checkbox
-                      checked
-                      disabled={readOnly}
-                      onChange={() => toggleField(name, false)}
-                    />
-                    {name}
-                  </label>
-                ))}
             </div>
           )}
         </div>
       )}
+      <p className="text-xs text-fg-muted">{summary}</p>
     </div>
   )
 }

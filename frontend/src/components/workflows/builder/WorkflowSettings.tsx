@@ -30,11 +30,18 @@ import { SecretsPage } from './SecretsPage'
 import { ResourcesFields } from './EnvironmentSection'
 
 export type SettingsPage =
-  'general' | 'access' | 'internet' | 'secrets' | 'resources' | 'computer'
+  | 'general'
+  | 'access'
+  | 'permissions'
+  | 'internet'
+  | 'secrets'
+  | 'resources'
+  | 'computer'
 
 const TITLES: Record<SettingsPage, string> = {
   general: 'General',
   access: 'Access',
+  permissions: 'Permissions',
   internet: 'Internet',
   secrets: 'Secrets',
   resources: 'Resources',
@@ -108,8 +115,8 @@ export function WorkflowSettings({
   // A page is listed only when it has something on it.
   const shown: SettingsPage[] = [
     ...(draft || onOff || extras.general ? (['general'] as const) : []),
-    ...(draft || extras.access ? (['access'] as const) : []),
-    ...(draft ? (['internet', 'secrets'] as const) : []),
+    ...(extras.access ? (['access'] as const) : []),
+    ...(draft ? (['permissions', 'internet', 'secrets'] as const) : []),
     ...(draft?.setup.hub ? (['resources'] as const) : []),
     ...(draft && places.includes('computers') ? (['computer'] as const) : []),
   ]
@@ -169,29 +176,31 @@ export function WorkflowSettings({
               {extras.general}
             </>
           )}
-          {page === 'access' && (
+          {page === 'access' && extras.access}
+          {page === 'permissions' && draft && (
             <>
-              {draft && (
-                <DataAccess
-                  permissions={draft.permissions}
-                  schemas={schemas}
-                  collections={collections}
-                  builtinsOnly={!draft.steps.some(isCode)}
-                  gaps={gaps}
-                  onAllow={(g) =>
-                    onChange(
-                      allowRule(
-                        draft,
-                        { kind: g.kind, collection: g.collection },
-                        g.fields,
-                        g.ops,
-                      ),
-                    )
-                  }
-                  onChange={perms}
-                />
-              )}
-              {extras.access}
+              <p className="text-sm text-fg-muted">
+                What this workflow is allowed to do when it runs. Who may edit,
+                run or approve it is set under Access.
+              </p>
+              <DataAccess
+                permissions={draft.permissions}
+                schemas={schemas}
+                collections={collections}
+                builtinsOnly={!draft.steps.some(isCode)}
+                gaps={gaps}
+                onAllow={(g) =>
+                  onChange(
+                    allowRule(
+                      draft,
+                      { kind: g.kind, collection: g.collection },
+                      g.fields,
+                      g.ops,
+                    ),
+                  )
+                }
+                onChange={perms}
+              />
             </>
           )}
           {page === 'internet' && draft && (
