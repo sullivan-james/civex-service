@@ -3,7 +3,7 @@ import { ApiError } from '../../api/client'
 import { workflowsApi, type WorkflowRules as Rules } from '../../api/workflows'
 import { errorMessage } from '../../lib/errors'
 import { useHasFeature } from '../../hooks/useFeatures'
-import { CheckRow } from '../ui'
+import { Chip } from '../ui'
 
 /** The host's rules for a workflow (who may run it, whose runs wait for
  * approval), or undefined where the host keeps none. */
@@ -39,16 +39,27 @@ export function WorkflowRules({ stem, rules }: { stem: string; rules: Rules }) {
             <p className="text-sm text-fg-muted">{rule.help}</p>
           )}
           {rules.choices.length > 0 && (
-            <div className="flex flex-col gap-1">
+            <div
+              role="group"
+              aria-label={rule.label}
+              className="flex flex-wrap gap-2"
+            >
               {rules.choices.map((c) => (
-                <CheckRow
+                <Chip
                   key={c.id}
-                  compact
-                  title={c.count == null ? c.name : `${c.name} (${c.count})`}
-                  checked={rule.chosen.includes(c.id)}
+                  selected={rule.chosen.includes(c.id)}
                   disabled={!rules.can_edit || save.isPending}
-                  onChange={(on) => toggle(rule.key, rule.chosen, c.id, on)}
-                />
+                  onClick={() =>
+                    toggle(
+                      rule.key,
+                      rule.chosen,
+                      c.id,
+                      !rule.chosen.includes(c.id),
+                    )
+                  }
+                >
+                  {c.count == null ? c.name : `${c.name} (${c.count})`}
+                </Chip>
               ))}
             </div>
           )}

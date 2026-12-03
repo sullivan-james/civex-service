@@ -30,7 +30,7 @@ describe('WorkflowRules', () => {
     expect(screen.getByText('Anyone who can edit')).toBeInTheDocument()
     await userEvent
       .setup()
-      .click(screen.getByRole('checkbox', { name: 'Leads (2)' }))
+      .click(screen.getByRole('button', { name: 'Leads (2)' }))
     expect(workflowsApi.setRules).toHaveBeenCalledWith('w', { run: ['l1'] })
     expect(
       screen.getByRole('link', { name: 'Change who is in each' }),

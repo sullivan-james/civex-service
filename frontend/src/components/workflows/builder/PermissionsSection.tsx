@@ -331,19 +331,46 @@ export function InternetChoice({
       set({ steps: sites.length ? sites : 'none', setup: sites })
     else set({ steps: r, setup: [] })
   }
+  const options: { value: StepsReach; title: string; text: string }[] = [
+    {
+      value: 'none',
+      title: 'Package sites only',
+      text: 'Setup and steps reach only the sites that package managers use.',
+    },
+    {
+      value: 'sites',
+      title: 'Package sites and these sites',
+      text: 'Also the sites you list, such as an API it calls.',
+    },
+    {
+      value: 'any',
+      title: 'Any site',
+      text: 'Anything on the public internet.',
+    },
+  ]
   return (
-    <div className="flex flex-col gap-2">
-      <SegmentedControl<StepsReach>
-        size="sm"
-        label="Internet"
-        value={reach}
-        options={[
-          { value: 'none', label: 'Package sites only' },
-          { value: 'sites', label: 'Only these sites' },
-          { value: 'any', label: 'Any site' },
-        ]}
-        onChange={choose}
-      />
+    <div className="flex flex-col gap-3">
+      <div
+        role="radiogroup"
+        aria-label="Internet"
+        className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+      >
+        {options.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={reach === o.value}
+            aria-label={o.value === 'sites' ? 'Only these sites' : o.title}
+            disabled={readOnly}
+            onClick={() => choose(o.value)}
+            className={`flex flex-col gap-1 rounded-md border p-3 text-left text-sm ${reach === o.value ? 'border-accent bg-accent-subtle' : 'border-border hover:bg-canvas-subtle'}`}
+          >
+            <span className="font-semibold">{o.title}</span>
+            <span className="text-xs text-fg-muted">{o.text}</span>
+          </button>
+        ))}
+      </div>
       {reach === 'sites' && (
         <SiteList
           label="Sites it may reach"
@@ -355,8 +382,8 @@ export function InternetChoice({
         />
       )}
       <p className="text-xs text-fg-muted">
-        Setting up and running steps share this. Package sites such as PyPI stay
-        open.
+        Always allowed, whichever you choose: package sites such as PyPI and
+        CRAN. Setting up and running steps share this.
         {onComputers &&
           reach === 'sites' &&
           ' On a computer, steps get no internet unless this is Any site.'}
