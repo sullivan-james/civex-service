@@ -32,6 +32,7 @@ export const notStarted = (run: RunRow) =>
   (run.status === 'pending' || run.status === 'running') &&
   (run.stage === 'queued' ||
     run.stage === 'gathering' ||
+    run.stage === 'no_runner' ||
     run.stage === 'waiting_for_runner')
 
 const PROGRAM = 'civex.step'

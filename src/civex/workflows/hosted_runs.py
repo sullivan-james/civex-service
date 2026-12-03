@@ -199,9 +199,17 @@ STAGE_WAITING = "waiting_for_runner"
 STAGE_GATHERING = (
     "gathering"  # the host is getting records and inputs ready for the first step
 )
+STAGE_NO_RUNNER = "no_runner"  # a step waits and no runner is online to take it
 STAGE_PREPARING = "preparing"
 STAGE_RUNNING = "running"
-STAGES = (STAGE_QUEUED, STAGE_GATHERING, STAGE_WAITING, STAGE_PREPARING, STAGE_RUNNING)
+STAGES = (
+    STAGE_QUEUED,
+    STAGE_GATHERING,
+    STAGE_WAITING,
+    STAGE_NO_RUNNER,
+    STAGE_PREPARING,
+    STAGE_RUNNING,
+)
 
 
 @dataclass(frozen=True)

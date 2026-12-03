@@ -72,6 +72,8 @@ export function runStateText(r: RunRow): string {
   switch (r.stage ?? (r.status === 'running' ? 'running' : 'queued')) {
     case 'waiting_for_runner':
       return 'Waiting for a runner'
+    case 'no_runner':
+      return 'No runner is online'
     case 'gathering':
       return 'Preparing'
     case 'preparing':
