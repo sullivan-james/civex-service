@@ -338,7 +338,7 @@ export function InternetChoice({
         label="Internet"
         value={reach}
         options={[
-          { value: 'none', label: 'No internet' },
+          { value: 'none', label: 'Package sites only' },
           { value: 'sites', label: 'Only these sites' },
           { value: 'any', label: 'Any site' },
         ]}

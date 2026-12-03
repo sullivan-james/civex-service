@@ -19,7 +19,7 @@ export function PermissionsGlance({
       ? 'Any site'
       : Array.isArray(net.steps)
         ? `Only ${net.steps.length} site${net.steps.length === 1 ? '' : 's'}`
-        : 'No internet'
+        : 'Package sites only'
   const rules = permissions.data.length
   const rows: [string, string, string][] = [
     [
