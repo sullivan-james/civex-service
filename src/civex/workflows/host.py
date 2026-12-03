@@ -144,7 +144,7 @@ from civex.workflows.artifacts import (
     keep as keep_artifacts,
     list_artifacts,
 )
-from civex.workflows.may_change import REVIEW_DAYS
+from civex.workflows.may_change import REVIEW_DAYS, parse_rules, save_actions
 from civex.workflows.review import (
     approve_for_host as approve_held,
     expire_for_host as expire_held,
@@ -173,6 +173,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "env_name",
+    "save_capabilities",
     "ARTIFACT_FILES",
     "ARTIFACT_MANIFEST",
     "MAX_FAILED_RECORDS",
@@ -322,6 +323,18 @@ def _summary(
         places=wf.places,
         permissions=wf.permissions.model_dump(),
     )
+
+
+def save_capabilities(d: Definition) -> list[str] | None:
+    """What whoever saves `d`'s runs needs: its `needs.capabilities` (what its
+    steps may ask while running) plus the actions saving what its
+    `permissions.data` allows takes (`update` needs `write_records`). None
+    when it declares no capabilities (nothing is narrowed)."""
+    caps = (d.needs or {}).get("capabilities")
+    if caps is None:
+        return None
+    rules = parse_rules((d.permissions or {}).get("data") or [])
+    return sorted(set(caps) | save_actions(rules))
 
 
 def list_definitions(

@@ -31,6 +31,7 @@ declaration only narrows what the run may do within them.
 from __future__ import annotations
 
 from datetime import timedelta
+from collections.abc import Iterable
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -318,6 +319,22 @@ def field_ops(dtype: str | None, before: Any, after: Any) -> list[str]:
     if was - now:
         ops.append("remove_files")
     return ops or ["update"]
+
+
+#: The permission action each operation a rule allows needs when it saves.
+_OP_ACTIONS: dict[str, tuple[str, ...]] = {
+    "add": ("write_records",),
+    "update": ("write_records",),
+    "delete": ("delete",),
+    "add_files": ("write_records", "add_files"),
+    "remove_files": ("write_records", "delete_files"),
+}
+
+
+def save_actions(rules: Iterable[ChangeRule]) -> set[str]:
+    """The permission actions saving what `rules` allow needs: `update` on a
+    kind needs `write_records`, `delete` needs `delete`, and so on."""
+    return {a for r in rules for op in r.can for a in _OP_ACTIONS.get(op, ())}
 
 
 def parse_rules(raw: Any) -> list[ChangeRule]:

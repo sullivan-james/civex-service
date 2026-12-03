@@ -17,6 +17,7 @@ from civex.workflows.host import (
     next_fire,
     passing,
     run_pending,
+    save_capabilities,
 )
 
 _WF = """
@@ -46,6 +47,22 @@ def test_definitions_have_summary_and_a_stable_hash() -> None:
     assert again[0].sha256 == tag.sha256
     changed, _ = list_definitions({"tag": _WF + "# x\n"})
     assert changed[0].sha256 != tag.sha256
+
+
+def test_saving_needs_what_the_data_rules_allow_not_only_the_capabilities() -> None:
+    # A step that only finds records while it runs, but whose changes update
+    # one kind: whoever saves them must be able to write records.
+    wf = _WF.replace(
+        "permissions: {secrets: [T]}",
+        "permissions:\n  data:\n    - {kind: doc, fields: [a], can: [update]}\n"
+        "    - {collection: old, can: [delete]}",
+    ).replace("capabilities: [read]", "capabilities: [find_records]")
+    (d,), _ = list_definitions({"tag": wf})
+    assert save_capabilities(d) == ["delete", "find_records", "write_records"]
+    (plain,), _ = list_definitions({"tag": _WF})
+    assert save_capabilities(plain) == ["read"]
+    (open_,), _ = list_definitions({"tag": _WF.replace("needs: {capabilities: [read]}\n", "")})
+    assert save_capabilities(open_) is None
 
 
 def test_next_fire() -> None:

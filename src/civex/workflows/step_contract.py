@@ -1327,8 +1327,8 @@ def propose_changes(
     changes.updates = summarize_updates(changes, records)
     if changes.delete and not _may_delete(ctx):
         raise StepContractError(
-            "the step deleted records, but the workflow's `needs.capabilities` "
-            "doesn't allow it: add 'delete' (or 'delete_record')"
+            "the step deleted records, but the workflow doesn't allow it: "
+            "allow 'delete' in its data permissions"
         )
     patches: dict[str, dict[str, Any]] = {
         rid: dict(f) for rid, f in changes.set.items()
@@ -1467,10 +1467,18 @@ def apply_changes(
 
 
 def _may_delete(ctx: Any) -> bool:
-    """Whether the workflow's `needs.capabilities` lets its steps delete: not
-    declared, or granting `delete_record` (`delete` does). What may be deleted
-    is the workflow's `may_change`, checked as the run saves."""
+    """Whether the workflow lets its steps delete: its `needs.capabilities`
+    are not declared or grant `delete_record` (`delete` does), or its
+    `permissions.data` allows `delete` somewhere. What may be deleted is that
+    `permissions.data`, checked as the run saves."""
     from civex.workflows.host_api import granted
+    from civex.workflows.may_change import save_actions
 
     caps = getattr(ctx, "capabilities", None)
-    return caps is None or "delete_record" in granted(caps)
+    gate = getattr(ctx, "gate", None)
+    rules = getattr(gate, "rules", None) or []
+    return (
+        caps is None
+        or "delete_record" in granted(caps)
+        or "delete" in save_actions(rules)
+    )

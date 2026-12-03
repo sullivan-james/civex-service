@@ -816,12 +816,28 @@ def test_deleting_needs_may_change_and_any_capabilities_declared(world) -> None:
             'civex records delete "$CIVEX_RECORD_ID"\n',
         }
     ]
-    with pytest.raises(Exception, match="needs.capabilities"):
-        go(step, needs={"capabilities": ["read", "write_records"]})
+    with pytest.raises(Exception, match="doesn't allow it"):
+        go(
+            step,
+            needs={"capabilities": ["read", "write_records"]},
+            may_change=[{"kind": "doc", "can": ["update"]}],
+        )
     assert ctx.record_svc.get(str(recs[0].id)).data.get("note") is None
     _, wf_ctx = go(step, may_change=[{"kind": "doc", "can": ["update"]}])
     assert ctx.record_svc.get(str(recs[0].id)).data["note"] == "x"  # not deleted
     assert [r["op"] for r in wf_ctx.gate.refused] == ["delete"]
+
+
+def test_data_rules_that_allow_delete_are_enough_to_delete(world) -> None:
+    # Capabilities say what a step may ask while it runs; what its changes
+    # may do is its data permissions.
+    go, recs, ctx = world
+    out, _ = go(
+        [{"id": "a", "run": 'civex records delete "$CIVEX_RECORD_ID"\n'}],
+        needs={"capabilities": ["read"]},
+        may_change=[{"kind": "doc", "can": ["delete"]}],
+    )
+    assert out[0]["outputs"]["records_deleted"] == 1
 
 
 def test_a_step_cannot_delete_a_record_it_was_not_given(world) -> None:
