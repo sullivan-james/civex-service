@@ -22,12 +22,6 @@ import { RecordPageFrame } from '../components/records/RecordPageFrame'
 import { fieldSaveErrors } from '../components/records/saveErrors'
 import { recordTrail } from '../utils/recordTrail'
 import { RecordFieldGrid } from '../components/records/RecordFieldGrid'
-import {
-  FilenameExtractor,
-  EXTRACTABLE_TYPES,
-  collectFileSources,
-} from '../components/records/FilenameExtractor'
-import { ScanText } from '../components/ui/icons'
 import { displayLabel } from '../utils/naming'
 import { FromFilenameFill } from '../components/records/FromFilenameFill'
 import { errorMessage } from '../lib/errors'
@@ -47,7 +41,6 @@ export default function NewRecordPage() {
   const schemaName = params.get('schema')
   const parentParam = params.get('parent')
   const [values, setValues] = useState<Record<string, unknown>>({})
-  const [extracting, setExtracting] = useState<string | null>(null)
   // Bumped after "Add and add another", so every field starts again blank.
   const [round, setRound] = useState(0)
   // Files go in as they are chosen; adding the record waits for them.
@@ -139,7 +132,6 @@ export default function NewRecordPage() {
 
   const label = displayLabel(schema.name, schema.label)
   const fields = parentField ? [parentField, ...schema.fields] : schema.fields
-  const fileSources = collectFileSources(values, schema.fields)
   // Anything the server didn't pin to a field goes on the first row, where
   // it is seen alongside the Add button.
   const errors = fieldSaveErrors(
@@ -168,7 +160,6 @@ export default function NewRecordPage() {
             setValues(
               values[PARENT] !== undefined ? { [PARENT]: values[PARENT] } : {},
             )
-            setExtracting(null)
             setRound((r) => r + 1)
             toast.success(
               `Added ${created.natural_name ?? label.toLowerCase()}.`,
@@ -216,44 +207,16 @@ export default function NewRecordPage() {
                 errors={errors}
                 onDismissError={() => createRecord.reset()}
                 footer={<AddFieldRow schema={schema} allSchemas={schemas} />}
-                extra={(field) => {
-                  if (
-                    field.name === PARENT ||
-                    !EXTRACTABLE_TYPES.has(field.type) ||
-                    fileSources.length === 0
+                extra={(field) =>
+                  field.name === PARENT ? null : (
+                    // Filled from the attached file's name, if it has a rule.
+                    <FromFilenameFill
+                      field={field}
+                      values={values}
+                      onFill={(v) => fill(field.name, v)}
+                    />
                   )
-                    return null
-                  // A field with a from-filename rule is filled from the
-                  // attached file's name as soon as there is one.
-                  const open = extracting === field.name
-                  return (
-                    <>
-                      <FromFilenameFill
-                        field={field}
-                        values={values}
-                        onFill={(v) => fill(field.name, v)}
-                      />
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="mt-1"
-                        onClick={() => setExtracting(open ? null : field.name)}
-                      >
-                        <ScanText size={14} /> Fill from filename
-                      </Button>
-                      {open && (
-                        <FilenameExtractor
-                          sources={fileSources}
-                          fieldType={field.type}
-                          onApply={(v) =>
-                            setValues((prev) => ({ ...prev, [field.name]: v }))
-                          }
-                          onClose={() => setExtracting(null)}
-                        />
-                      )}
-                    </>
-                  )
-                }}
+                }
               />
             </Card>
           </UploadsBusyContext.Provider>
