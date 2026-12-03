@@ -267,7 +267,8 @@ class Definition:
     #: Where this version can run: "hub" and/or "computers".
     places: list[str] = field(default_factory=list)
     #: What its runs are allowed (`definition.Permissions`), as a dict:
-    #: `data`, `review`, `network` (none | setup | full), `secrets`, `computer`.
+    #: `data`, `review`, `network` ({setup: [sites], steps: none | any | [sites]}),
+    #: `secrets`, `computer`.
     permissions: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

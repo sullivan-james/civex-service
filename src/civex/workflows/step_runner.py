@@ -694,9 +694,11 @@ class LocalStepRunner:
     def _docker_argv(
         self, spec, request, work, name: str, tty: bool = False
     ) -> list[str]:
+        # "none", "full" or a list of sites. A computer cannot limit a step to
+        # some sites, so only "full" gives it the internet here.
         net = request["context"].get("network", "none")
         argv = [self._docker(), "run", "-it" if tty else "-i", "--rm", "--name", name]
-        if net == "none":
+        if net != "full":
             argv += ["--network", "none"]
         argv += ["--volume", f"{work / 'in'}:/work/in:ro"]
         # What the step gets (`$CIVEX_IN`).

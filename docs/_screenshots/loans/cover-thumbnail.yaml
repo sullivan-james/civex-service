@@ -7,7 +7,6 @@ setup:
   computer:
     commands: [pip install pillow]
 permissions:
-  network: setup
   data:
     - kind: book
       fields: [thumbnail]

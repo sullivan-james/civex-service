@@ -79,7 +79,7 @@ _MOVED = {
     "working-directory": "`cd` in the command",
     "may_change": "it is `permissions: {data: [...]}`",
     "review": "it is `permissions: {review: true}`",
-    "network": "it is `permissions: {network: none | setup | full}`",
+    "network": "it is `permissions: {network: {setup: [sites], steps: none | any | [sites]}}`",
     "secrets": "it is `permissions: {secrets: [...]}`",
     "runs_on": "a workflow runs wherever it can: the hub with a `setup.hub`, computers always",
 }
@@ -400,13 +400,94 @@ class ComputerSetup(BaseModel):
     _each = field_validator("commands")(_one_line_each)
 
 
+#: A site a workflow may reach: a host name (`example.com`), every name under
+#: one (`*.example.com`), either with an optional port (`example.com:8443`).
+_SITE = re.compile(
+    r"^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}(:\d{1,5})?$"
+)
+MAX_SITES = 50
+
+
+def _sites(v: Any) -> list[str]:
+    """Site names, cleaned: lower case, a pasted `https://` and trailing slash
+    dropped, each once. Anything else (a path, an address, a bare `*`) is
+    refused with what a site looks like."""
+    if v is None:
+        return []
+    if isinstance(v, str):
+        v = [v]
+    if not isinstance(v, list):
+        raise ValueError("sites are a list, like [example.com]")
+    out: list[str] = []
+    for raw in v:
+        site = re.sub(r"^[a-z]+://", "", str(raw).strip().lower()).rstrip("/")
+        if "/" in site:
+            raise ValueError(f"{raw!r}: give the site's name only, like example.com")
+        if not _SITE.match(site):
+            raise ValueError(
+                f"{raw!r} is not a site name: use one like example.com or *.example.com"
+            )
+        if site not in out:
+            out.append(site)
+    if len(out) > MAX_SITES:
+        raise ValueError(f"at most {MAX_SITES} sites")
+    return out
+
+
+class Network(BaseModel):
+    """What a workflow's runs may reach on the internet. `setup`: sites its
+    setup may reach besides the package sites a host always allows there.
+    `steps`: `none`, `any` site, or only the sites listed. The old single
+    words still read: `none` and `setup` (no internet for the steps), `full`
+    (any site)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    setup: list[str] = []
+    steps: Literal["none", "any"] | list[str] = "none"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _shorthand(cls, v: Any) -> Any:
+        if v is None:
+            return {}
+        if isinstance(v, str):
+            if v in ("none", "setup"):
+                return {}
+            if v == "full":
+                return {"steps": "any"}
+            raise ValueError(
+                f"{v!r}: network is none, full, or {{setup: [sites], steps: none | any | [sites]}}"
+            )
+        return v
+
+    @field_validator("setup", mode="before")
+    @classmethod
+    def _setup_sites(cls, v: Any) -> list[str]:
+        return _sites(v)
+
+    @field_validator("steps", mode="before")
+    @classmethod
+    def _step_sites(cls, v: Any) -> Any:
+        if v in (None, "none", "any"):
+            return v or "none"
+        if isinstance(v, str) and v in ("full", "*"):
+            return "any"
+        sites = _sites(v)
+        return sites or "none"
+
+    @property
+    def is_none(self) -> bool:
+        return not self.setup and self.steps == "none"
+
+
 class Permissions(BaseModel):
     """What a workflow's runs are allowed, in one place, shared by every place
     it runs. `data`: what its runs change (`workflows.may_change`); None (left
     out): built-in steps save what their settings name, code nothing; empty:
     nothing. `review`: hold what a run would save until someone approves it.
-    `network`: none, only while setting up (`setup`), or `full` (the steps
-    too); a hub keeps its own allowlist for setting up. `secrets`: names of
+    `network`: what its setup and steps may reach (`Network`); a host always
+    lets setup reach its package sites. `secrets`: names of
     values a hub gives its steps (a computer has none). `computer`: on a
     computer, the steps see only the workflow's own folder (`own_folder`) or
     `everything` (always so on Windows)."""
@@ -415,7 +496,7 @@ class Permissions(BaseModel):
 
     data: list[ChangeRule] | None = None
     review: bool = False
-    network: Literal["none", "setup", "full"] = "none"
+    network: Network = Network()
     secrets: list[str] = []
     computer: Literal["own_folder", "everything"] = "own_folder"
 
@@ -501,9 +582,16 @@ class WorkflowDef(BaseModel):
         return self.needs.resources
 
     @property
-    def step_network(self) -> str:
-        """The network a step gets: "full", else "none"."""
-        return "full" if self.permissions.network == "full" else "none"
+    def step_network(self) -> str | list[str]:
+        """What a step may reach: "full" (any site), "none", or only these
+        sites (a list of site names)."""
+        steps = self.permissions.network.steps
+        return "full" if steps == "any" else steps
+
+    @property
+    def setup_sites(self) -> list[str]:
+        """Sites the setup may reach besides a host's package sites."""
+        return list(self.permissions.network.setup)
 
     @property
     def hub_setup(self) -> HubSetup | None:

@@ -113,7 +113,9 @@ needs:
   capabilities: [read, write_records]   # the most its steps can ask for
   resources: {cpu: 1, memory: 512m, timeout: 300}
 permissions:
-  network: setup                         # none (default), setup or full
+  network:
+    setup: [downloads.example.org]       # sites setup may reach, besides package sites
+    steps: [api.example.org]             # none (default), any, or only these sites
   secrets: [REPORT_TOKEN]                # on a host only
   data:
     - kind: sample
@@ -185,7 +187,7 @@ One `permissions:` block holds everything a run is allowed, for every place:
 |---|---|
 | `data` | What a run can change: a list of entries with a `kind` or `collection`, `fields` (left out: every field) and `can` (`add`, `update`, `delete`, `add_files`, `remove_files`). See [Saving](#saving-and-what-a-workflow-can-change) |
 | `review` | `true` holds what a run would save until someone approves it |
-| `network` | `none` (the default), `setup` (only while setting up) or `full` (the steps too). A host keeps its own list of places setup can reach |
+| `network` | `setup`: sites setup may reach besides the package sites a host always allows there. `steps`: `none` (the default), `any` site, or a list of sites (`example.org`, `*.example.org`, optionally with `:port`). A computer cannot limit a step to some sites: there a list means no internet. The single words `none`, `setup` and `full` still read (`full` is `steps: any`) |
 | `secrets` | Names of values a host gives the steps, as variables of those names. A workflow that lists any needs a `setup: hub:` |
 | `computer` | On a computer, whether steps see only the workflow's own folder (`own_folder`, the default) or `everything` (always so on Windows) |
 
@@ -402,7 +404,6 @@ setup:
   hub: {image: python:3.12-slim, commands: [pip install -r requirements.txt]}
   computer: {commands: [pip install -r requirements.txt]}
 permissions:
-  network: setup
   data:
     - kind: delivery
       can: [update]

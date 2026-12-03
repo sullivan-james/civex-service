@@ -76,8 +76,8 @@ puts it in the book's `thumbnail` field.
 ```
 
 `setup:` lists what is installed before the steps run, for each place (here,
-Pillow), which is why `network: setup` lets the workflow reach the internet
-while it sets up and not afterwards. `files: [cover]` brings the cover file to
+Pillow); setup may always reach package sites, and the steps have no
+internet. `files: [cover]` brings the cover file to
 the step. `permissions: data:` says what a run may save: only a book's
 `thumbnail` file. The script, `thumbnail.py`:
 
@@ -99,8 +99,8 @@ change) or **unchanged**.
 ## Fill in a book from its ISBN, and retry the ones that failed
 
 When a book's ISBN changes, a step looks it up on Open Library and fills in the
-publisher and year. `network: full` lets the step reach the internet; without
-it a step has none.
+publisher and year. `network: steps: [openlibrary.org]` lets the step reach
+that one site; without it a step has no internet.
 
 ```yaml
 --8<-- "_screenshots/loans/fill-from-isbn.yaml"

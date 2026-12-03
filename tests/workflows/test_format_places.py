@@ -19,7 +19,8 @@ def _wf(**extra) -> WorkflowDef:
 def test_defaults_are_todays_behaviour() -> None:
     wf = _wf()
     assert wf.batch is False
-    assert wf.permissions.network == "none" and wf.permissions.secrets == []
+    assert wf.permissions.network.is_none and wf.permissions.secrets == []
+    assert wf.step_network == "none" and wf.setup_sites == []
     assert wf.needs.capabilities is None
 
 
@@ -61,6 +62,11 @@ steps: []
         {"needs": {"secrets": ["X"]}},  # moved to permissions
         {"needs": {"resources": {"memory": "lots"}}},
         {"permissions": {"network": "all"}},
+        {"permissions": {"network": {"steps": ["https://example.com/data"]}}},
+        {"permissions": {"network": {"steps": ["10.0.0.1"]}}},
+        {"permissions": {"network": {"setup": ["*"]}}},
+        {"permissions": {"network": {"steps": "some"}}},
+        {"permissions": {"network": {"wifi": True}}},
     ],
 )
 def test_refused(extra) -> None:
@@ -100,3 +106,32 @@ def test_declared_capabilities_cap_the_plugins() -> None:
     assert "write_records" in errs[0].message
     assert _check_needs(_wf(steps=wf.steps), wf.steps[0], _Reg(["delete"])) == []
     assert validate_workflow_contracts  # imported for the module's public use
+
+
+@pytest.mark.parametrize(
+    ("network", "steps", "setup"),
+    [
+        ("none", "none", []),
+        ("setup", "none", []),
+        ("full", "full", []),
+        ({"steps": "any"}, "full", []),
+        ({"steps": []}, "none", []),
+        (
+            {
+                "setup": ["Downloads.Example.org"],
+                "steps": ["api.example.com", "*.tiles.example.net:8443"],
+            },
+            ["api.example.com", "*.tiles.example.net:8443"],
+            ["downloads.example.org"],
+        ),
+        (
+            {"steps": ["https://api.example.com/", "api.example.com"]},
+            ["api.example.com"],
+            [],
+        ),
+    ],
+)
+def test_network_reads_the_old_words_and_the_new_shape(network, steps, setup) -> None:
+    wf = _wf(permissions={"network": network})
+    assert wf.step_network == steps
+    assert wf.setup_sites == setup

@@ -24,8 +24,8 @@ builds it once and reuses it until a line changes; a computer runs the lines in
 the workflow's own folder of tools, never in the system. A place with no setup
 uses its own tools. Use `needs: resources:` for the time, memory and disk a step
 can use, and `permissions:` for what a run does: save changes (`data`), wait
-for review (`review`), reach the internet (`network`: `none`, `setup` or
-`full`), use secrets (`secrets: [NAMES]`, on a host only) and, on a computer,
+for review (`review`), reach the internet (`network`: sites for setup, and
+`none`, `any` or a list of sites for the steps), use secrets (`secrets: [NAMES]`, on a host only) and, on a computer,
 whether steps see only the workflow's folder or everything (`computer`). A step
 has no image, variables, working folder or cache of its own.
 

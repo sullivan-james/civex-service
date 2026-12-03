@@ -3,7 +3,8 @@ description: Fill in a new book's publisher and year from its ISBN.
 setup:
   hub: {image: python:3.12-slim}
 permissions:
-  network: full
+  network:
+    steps: [openlibrary.org]
   data:
     - kind: book
       fields: [publisher, year]
