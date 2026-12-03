@@ -142,11 +142,11 @@ describe('the runs bar', () => {
     ])
     cancel.mockResolvedValue(run({ status: 'cancelled' }))
     show()
-    const bar = await screen.findByRole('status', { name: 'Runs' })
+    const bar = await screen.findByRole('status', { name: 'Activity' })
     expect(bar).toHaveTextContent(
       'Classify whistles · Setting up · 0 of 120 records',
     )
-    expect(bar).toHaveClass('bg-accent-subtle')
+    expect(bar).toHaveTextContent('1 running')
     expect(
       screen.getByRole('progressbar', { name: 'Classify whistles progress' }),
     ).toHaveAttribute('aria-valuemax', '120')
@@ -166,11 +166,11 @@ describe('the runs bar', () => {
     noteRunsStarted(['local'])
     await qc.invalidateQueries({ queryKey: ['hosted-runs'] })
     expect(
-      await screen.findByRole('status', { name: 'Runs' }),
+      await screen.findByRole('status', { name: 'Activity' }),
     ).toHaveTextContent('Queued')
   })
 
-  it('keeps a failed run until it is closed, and folds many runs into one line', async () => {
+  it('counts what is going on, keeps a failed run until it is closed, and caps the rows at three', async () => {
     noteRunsStarted(['a', 'b', 'c', 'd'])
     list.mockResolvedValue([
       run({ id: 'a' }),
@@ -179,18 +179,18 @@ describe('the runs bar', () => {
       run({ id: 'd', status: 'failed' }),
     ])
     show()
-    expect(
-      await screen.findByText('1 running · 2 waiting · 1 failed'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('3 running')).toBeInTheDocument()
+    expect(screen.getByText('1 failed')).toBeInTheDocument()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Show' }))
+    expect(screen.getAllByRole('link', { name: /^View/ })).toHaveLength(3)
+    await user.click(screen.getByRole('button', { name: 'Show all (1 more)' }))
     await user.click(
       screen.getAllByRole('button', { name: 'Close Classify whistles' })[3],
     )
-    expect(screen.queryByText(/Failed/)).toBeNull()
+    expect(screen.queryByText('1 failed')).toBeNull()
   })
 
-  it('closes many runs at once', async () => {
+  it('hides the whole card with Hide', async () => {
     noteRunsStarted(['a', 'b', 'c', 'd'])
     list.mockResolvedValue(
       ['a', 'b', 'c', 'd'].map((id) => run({ id, status: 'pending' })),
@@ -198,8 +198,8 @@ describe('the runs bar', () => {
     show()
     await userEvent
       .setup()
-      .click(await screen.findByRole('button', { name: 'Close all' }))
-    expect(screen.queryByRole('status', { name: 'Runs' })).toBeNull()
+      .click(await screen.findByRole('button', { name: 'Hide' }))
+    expect(screen.queryByRole('status', { name: 'Activity' })).toBeNull()
   })
 
   it('closes a run that is still going, and it stays closed', async () => {
@@ -211,19 +211,19 @@ describe('the runs bar', () => {
       .click(
         await screen.findByRole('button', { name: 'Close Classify whistles' }),
       )
-    expect(screen.queryByRole('status', { name: 'Runs' })).toBeNull()
+    expect(screen.queryByRole('status', { name: 'Activity' })).toBeNull()
     list.mockResolvedValue([run({ id: 'g', status: 'failed' })])
     await qc.invalidateQueries({ queryKey: ['hosted-runs'] })
-    expect(screen.queryByRole('status', { name: 'Runs' })).toBeNull()
+    expect(screen.queryByRole('status', { name: 'Activity' })).toBeNull()
   })
 
-  it('turns red for a failure', async () => {
+  it('shows a failed run in red on its own, the card stays plain', async () => {
     noteRunsStarted(['f'])
     list.mockResolvedValue([run({ id: 'f', status: 'failed' })])
     show()
-    expect(await screen.findByRole('status', { name: 'Runs' })).toHaveClass(
-      'bg-danger-subtle',
-    )
+    const bar = await screen.findByRole('status', { name: 'Activity' })
+    expect(bar).not.toHaveClass('bg-danger-subtle')
+    expect(bar.querySelector('.bg-danger-subtle')).not.toBeNull()
     expect(
       screen.getByRole('link', { name: 'View Classify whistles' }),
     ).toHaveAttribute('href', '/runs/f')

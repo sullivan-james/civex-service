@@ -650,6 +650,9 @@ export function RecordsExplorer({
       trigger={({ toggle, open }) => (
         <Button size="sm" onClick={toggle} aria-expanded={open}>
           <Columns3 size={14} /> Columns
+          <span className="text-xs font-normal text-fg-muted">
+            {x.columnNames.length} of {x.baseFields.length}
+          </span>
         </Button>
       )}
     >
@@ -730,7 +733,7 @@ export function RecordsExplorer({
 
   return (
     <div>
-      <div className="min-w-0 space-y-3">
+      <div className={`min-w-0 ${inside ? 'space-y-2' : 'space-y-3'}`}>
         {/* Under a record's own heading ("Inside this …") its name and the
             kind listed would only repeat it: the chips say the kind. */}
         {(!inside || !!state.within) && (
@@ -951,6 +954,8 @@ export function RecordsExplorer({
             <SplitPane
               storageKey="explorer.charts.width"
               label="Charts"
+              // Inside a record the list is beside the fields: charts go above it.
+              stack={inside}
               // Charts alone: the records step aside (the count stays above).
               sideOnly={chartsOnly && !aside}
               side={

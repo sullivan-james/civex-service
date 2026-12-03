@@ -20,7 +20,6 @@ const ENDED_SHOWN_MS = 60000
 const shownFor = (r: RunRow) =>
   r.status === 'completed' ? DONE_SHOWN_MS : ENDED_SHOWN_MS
 const POLL_MS = 3000
-const MOST_LINES = 3
 
 const KEY = 'civex.runs.bar'
 
@@ -101,29 +100,6 @@ export function runProgressText(r: RunRow): string {
   return parts.join(' · ')
 }
 
-/** What several runs come to in a few words: "2 running · 1 waiting". */
-function summary(runs: RunRow[]): string {
-  const n = (f: (r: RunRow) => boolean) => runs.filter(f).length
-  const running = n(
-    (r) =>
-      isLive(r) &&
-      ['Running', 'Preparing', 'Setting up'].includes(runStateText(r)),
-  )
-  const waiting = n((r) => isLive(r)) - running
-  const failed = n((r) => r.status === 'failed')
-  const stopped = n((r) => r.status === 'cancelled')
-  const done = n((r) => r.status === 'completed')
-  return [
-    running && `${running} running`,
-    waiting && `${waiting} waiting`,
-    failed && `${failed} failed`,
-    stopped && `${stopped} stopped`,
-    done && `${done} done`,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
-
 /** When each run this tab has watched was first seen ended. */
 const endedAt = new Map<string, number>()
 let wasLive = new Set<string>()
@@ -145,7 +121,6 @@ export function RunsBar() {
   const qc = useQueryClient()
   const [mem, setMem] = useState<Kept>(kept)
   const [open, setOpen] = useState(false)
-  const [heldAll, setHeldAll] = useState(false)
   const has = useHasFeature()
   const { data } = useQuery({
     queryKey: ['hosted-runs', 'bar'],
@@ -236,19 +211,8 @@ export function RunsBar() {
     keep(next)
     setMem(next)
   }
-  const many = shown.length > MOST_LINES
-  const lines = many && !open ? [] : shown
-  // The bar takes a colour only when every run in it agrees; a mix stays
-  // plain and each run says how it went (a failed one in red).
-  const tone = shown.every((r) => r.status === 'failed')
-    ? 'border-danger-muted bg-danger-subtle'
-    : shown.every(isLive)
-      ? 'border-accent-muted bg-accent-subtle'
-      : shown.every((r) => r.status === 'completed' && !warned(r))
-        ? 'border-success-muted bg-success-subtle'
-        : 'border-border bg-canvas-subtle'
-  // What waits for you, one row per workflow however many runs hold changes,
-  // at most three rows; the rest are one "Show all" away.
+  // What waits for you, one row per workflow however many of its runs hold
+  // changes.
   const heldGroups = [...new Set(held.map((r) => r.workflow))].map((w) => {
     const runs = held.filter((r) => r.workflow === w)
     return {
@@ -257,182 +221,232 @@ export function RunsBar() {
       changes: runs.reduce((n, r) => n + (r.held_count ?? 0), 0),
     }
   })
-  const heldRows = heldAll ? heldGroups : heldGroups.slice(0, 3)
-  const heldBar = held.length > 0 && (
+  const count = (f: (r: RunRow) => boolean) => shown.filter(f).length
+  const counts = [
+    {
+      n: count(isLive),
+      text: 'running',
+      tone: 'bg-accent-subtle text-accent',
+    },
+    {
+      n: heldGroups.reduce((n, g) => n + g.runs.length, 0),
+      text: 'for you',
+      tone: 'bg-attention-subtle text-attention',
+    },
+    {
+      n: count((r) => r.status === 'failed'),
+      text: 'failed',
+      tone: 'bg-danger-subtle text-danger',
+    },
+    {
+      n: count((r) => r.status === 'completed'),
+      text: 'done',
+      tone: 'bg-success-subtle text-success',
+    },
+  ].filter((c) => c.n > 0)
+  // At most three rows; the rest are one "Show all" away.
+  const rows = [
+    ...heldGroups.map((g) => ({
+      key: `held:${g.workflow}`,
+      held: g as (typeof heldGroups)[number] | null,
+      run: null as RunRow | null,
+    })),
+    ...shown.map((r) => ({
+      key: r.id,
+      held: null as (typeof heldGroups)[number] | null,
+      run: r as RunRow | null,
+    })),
+  ]
+  const visible = open ? rows : rows.slice(0, 3)
+  const hidden = rows.length - visible.length
+  const anyLive = shown.some(isLive)
+
+  return (
     <div
-      role="region"
-      aria-label="Changes waiting for you"
-      className="w-full rounded-lg border border-attention-muted bg-attention-subtle px-3 py-2 text-sm"
+      role="status"
+      aria-label="Activity"
+      className="w-full rounded-lg border border-border bg-canvas text-sm"
     >
-      {heldRows.map((g) => (
-        <div
-          key={g.workflow}
-          className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1"
-        >
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            <span className="font-medium">{g.workflow}</span>
-            <span className="text-fg-muted">
-              {' · '}
-              {g.changes > 0
-                ? `${g.changes.toLocaleString()} change${g.changes === 1 ? '' : 's'} wait for your approval`
-                : 'changes wait for your approval'}
-              {g.runs.length > 1 && ` (${g.runs.length} runs)`}
-            </span>
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+        <span className="font-semibold">Activity</span>
+        {anyLive && <Loader2 size={14} className="animate-spin text-accent" />}
+        {counts.map((c) => (
+          <span
+            key={c.text}
+            className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${c.tone}`}
+          >
+            {c.n.toLocaleString()} {c.text}
           </span>
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              size="sm"
-              variant="default"
-              disabled={decide.isPending}
-              onClick={() =>
-                decide.mutate({ ids: g.runs.map((r) => r.id), approve: true })
-              }
-            >
-              {g.runs.length > 1 ? 'Approve all' : 'Approve'}
-            </Button>
-            <Button
-              size="sm"
-              disabled={decide.isPending}
-              onClick={() =>
-                decide.mutate({ ids: g.runs.map((r) => r.id), approve: false })
-              }
-            >
-              {g.runs.length > 1 ? 'Reject all' : 'Reject'}
-            </Button>
-            <Button
-              size="sm"
-              variant="link"
-              to={`/runs/${encodeURIComponent(g.runs[0].id)}`}
-              aria-label={`Review ${g.workflow}`}
-            >
-              Review
-            </Button>
-          </div>
-        </div>
-      ))}
-      {heldGroups.length > 3 && (
-        <Button size="sm" variant="link" onClick={() => setHeldAll((o) => !o)}>
-          {heldAll ? 'Show fewer' : `Show all (${heldGroups.length - 3} more)`}
+        ))}
+        <span className="flex-1" />
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => dismiss(shown.map((r) => r.id))}
+        >
+          Hide
         </Button>
+      </div>
+      {visible.map((row) => {
+        const held = row.held
+        return held ? (
+          <div
+            key={row.key}
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-muted px-3 py-2"
+          >
+            <span
+              aria-hidden
+              className="h-2 w-2 shrink-0 rounded-full bg-attention"
+            />
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+              <span className="font-medium">{held.workflow}</span>
+              <span className="text-fg-muted">
+                {' · '}
+                {held.changes > 0
+                  ? `${held.changes.toLocaleString()} change${held.changes === 1 ? '' : 's'} wait for your approval`
+                  : 'changes wait for your approval'}
+                {held.runs.length > 1 && ` (${held.runs.length} runs)`}
+              </span>
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                size="sm"
+                variant="default"
+                disabled={decide.isPending}
+                onClick={() =>
+                  decide.mutate({
+                    ids: held.runs.map((r) => r.id),
+                    approve: true,
+                  })
+                }
+              >
+                {held.runs.length > 1 ? 'Approve all' : 'Approve'}
+              </Button>
+              <Button
+                size="sm"
+                disabled={decide.isPending}
+                onClick={() =>
+                  decide.mutate({
+                    ids: held.runs.map((r) => r.id),
+                    approve: false,
+                  })
+                }
+              >
+                {held.runs.length > 1 ? 'Reject all' : 'Reject'}
+              </Button>
+              <Button
+                size="sm"
+                variant="link"
+                to={`/runs/${encodeURIComponent(held.runs[0].id)}`}
+                aria-label={`Review ${held.workflow}`}
+              >
+                Review
+              </Button>
+            </div>
+          </div>
+        ) : row.run ? (
+          <RunLine
+            key={row.key}
+            r={row.run}
+            stopping={stop.isPending}
+            onStop={(id) => stop.mutate(id)}
+            onClose={(id) => dismiss([id])}
+          />
+        ) : null
+      })}
+      {(hidden > 0 || (open && rows.length > 3)) && (
+        <div className="border-t border-border-muted px-3 py-1.5">
+          <Button size="sm" variant="link" onClick={() => setOpen((o) => !o)}>
+            {open ? 'Show fewer' : `Show all (${hidden} more)`}
+          </Button>
+        </div>
       )}
       {decide.error && (
-        <p role="alert" className="text-sm text-danger">
+        <p role="alert" className="px-3 pb-2 text-sm text-danger">
           {errorMessage(decide.error)}
         </p>
       )}
     </div>
   )
+}
+
+/** One run on the Activity card: where it stands, its progress, View, Stop. */
+function RunLine({
+  r,
+  stopping,
+  onStop,
+  onClose,
+}: {
+  r: RunRow
+  stopping: boolean
+  onStop: (id: string) => void
+  onClose: (id: string) => void
+}) {
+  const progress = runProgressText(r)
+  const share =
+    isLive(r) && r.total && r.total > 1
+      ? Math.min(1, (r.done ?? 0) / r.total)
+      : null
   return (
-    <>
-      {heldBar}
-      {shown.length > 0 && (
-        <div
-          role="status"
-          aria-label="Runs"
-          className={`w-full rounded-lg border px-3 py-2 text-sm ${tone}`}
+    <div
+      className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-muted px-3 py-2 ${
+        r.status === 'failed' ? 'bg-danger-subtle' : ''
+      }`}
+    >
+      {isLive(r) ? (
+        <Loader2 size={16} className="shrink-0 animate-spin text-accent" />
+      ) : warned(r) ? (
+        <AlertTriangle size={16} className="shrink-0 text-attention" />
+      ) : r.status === 'completed' ? (
+        <Check size={16} className="shrink-0 text-success" />
+      ) : r.status === 'failed' ? (
+        <XCircle size={16} className="shrink-0 text-danger" />
+      ) : null}
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <span className="font-medium">{r.workflow}</span>
+        <span
+          className={r.status === 'failed' ? 'text-danger' : 'text-fg-muted'}
         >
-          {many && (
-            <div className="flex flex-wrap items-center gap-2">
-              {shown.some(isLive) && (
-                <Loader2
-                  size={16}
-                  className="shrink-0 animate-spin text-accent"
-                />
-              )}
-              <span className="min-w-0 flex-1 font-medium">
-                {summary(shown)}
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setOpen((o) => !o)}
-              >
-                {open ? 'Hide' : 'Show'}
-              </Button>
-              <IconButton
-                icon={X}
-                aria-label="Close all"
-                onClick={() => dismiss(shown.map((r) => r.id))}
-              />
-            </div>
-          )}
-          {lines.map((r) => {
-            const progress = runProgressText(r)
-            const share =
-              isLive(r) && r.total && r.total > 1
-                ? Math.min(1, (r.done ?? 0) / r.total)
-                : null
-            return (
-              <div
-                key={r.id}
-                className={`flex flex-wrap items-center gap-x-3 gap-y-1 py-1 ${many ? 'border-t border-border first:border-t-0' : ''} ${r.status === 'failed' && !shown.every((x) => x.status === 'failed') ? 'rounded bg-danger-subtle px-2' : ''}`}
-              >
-                {isLive(r) ? (
-                  <Loader2
-                    size={16}
-                    className="shrink-0 animate-spin text-accent"
-                  />
-                ) : r.status === 'completed' ? (
-                  <Check size={16} className="shrink-0 text-success" />
-                ) : r.status === 'failed' ? (
-                  <XCircle size={16} className="shrink-0 text-danger" />
-                ) : null}
-                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                  <span className="font-medium">{r.workflow}</span>
-                  <span
-                    className={
-                      r.status === 'failed' ? 'text-danger' : 'text-fg-muted'
-                    }
-                  >
-                    {' · '}
-                    {runStateText(r)}
-                    {progress && ` · ${progress}`}
-                  </span>
-                </span>
-                {share !== null && (
-                  <span
-                    role="progressbar"
-                    aria-label={`${r.workflow} progress`}
-                    aria-valuemin={0}
-                    aria-valuemax={r.total ?? 0}
-                    aria-valuenow={r.done ?? 0}
-                    className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-canvas-inset"
-                  >
-                    <span
-                      className="block h-full rounded-full bg-accent transition-[width]"
-                      style={{ width: `${Math.round(share * 100)}%` }}
-                    />
-                  </span>
-                )}
-                <div className="flex shrink-0 items-center gap-1">
-                  <Button
-                    size="sm"
-                    variant="link"
-                    to={`/runs/${encodeURIComponent(r.id)}`}
-                    aria-label={`View ${r.workflow}`}
-                  >
-                    View
-                  </Button>
-                  {isLive(r) && (
-                    <Button
-                      size="sm"
-                      disabled={stop.isPending}
-                      onClick={() => stop.mutate(r.id)}
-                    >
-                      Stop
-                    </Button>
-                  )}
-                  <IconButton
-                    icon={X}
-                    aria-label={`Close ${r.workflow}`}
-                    onClick={() => dismiss([r.id])}
-                  />
-                </div>
-              </div>
-            )
-          })}
-        </div>
+          {' · '}
+          {runStateText(r)}
+          {progress && ` · ${progress}`}
+        </span>
+      </span>
+      {share !== null && (
+        <span
+          role="progressbar"
+          aria-label={`${r.workflow} progress`}
+          aria-valuemin={0}
+          aria-valuemax={r.total ?? 0}
+          aria-valuenow={r.done ?? 0}
+          className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-canvas-inset"
+        >
+          <span
+            className="block h-full rounded-full bg-accent transition-[width]"
+            style={{ width: `${Math.round(share * 100)}%` }}
+          />
+        </span>
       )}
-    </>
+      <div className="flex shrink-0 items-center gap-1">
+        <Button
+          size="sm"
+          variant="link"
+          to={`/runs/${encodeURIComponent(r.id)}`}
+          aria-label={`View ${r.workflow}`}
+        >
+          View
+        </Button>
+        {isLive(r) && (
+          <Button size="sm" disabled={stopping} onClick={() => onStop(r.id)}>
+            Stop
+          </Button>
+        )}
+        <IconButton
+          icon={X}
+          aria-label={`Close ${r.workflow}`}
+          onClick={() => onClose(r.id)}
+        />
+      </div>
+    </div>
   )
 }

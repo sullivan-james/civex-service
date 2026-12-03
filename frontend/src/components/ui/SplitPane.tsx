@@ -10,6 +10,7 @@ export function SplitPane({
   main,
   side,
   sideOnly = false,
+  stack = false,
   storageKey,
   label,
   initial = 340,
@@ -20,6 +21,9 @@ export function SplitPane({
   side?: ReactNode
   /** Show the side pane alone, at full width. */
   sideOnly?: boolean
+  /** Put the side pane above the main one at every width (the main pane is
+   * already narrow, in a column beside something else). */
+  stack?: boolean
   /** Where the width is remembered. */
   storageKey: string
   /** What the divider resizes, for a screen reader ("Charts"). */
@@ -46,6 +50,13 @@ export function SplitPane({
 
   if (!side) return <div className="min-w-0">{main}</div>
   if (sideOnly) return <div className="min-w-0">{side}</div>
+  if (stack)
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="min-w-0">{side}</div>
+        <div className="min-w-0">{main}</div>
+      </div>
+    )
   return (
     <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:gap-0">
       <div className="min-w-0 flex-1">{main}</div>
