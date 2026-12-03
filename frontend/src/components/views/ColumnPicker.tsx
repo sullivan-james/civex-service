@@ -103,6 +103,13 @@ export function ColumnPicker({
     notShown.flatMap((g) => g.items.map((i) => i.value)),
   )
 
+  // Shift-click in the shown list takes out everything between two boxes.
+  const shownRange = useRangeSelect(columns)
+  function take(col: string) {
+    const ids = shownRange.rangeFor(col) ?? [col]
+    onChange(columns.filter((c) => !ids.includes(c)))
+  }
+
   function add(col: string) {
     // Shift-click: everything from the last box clicked to this one comes in.
     const ids = range.rangeFor(col) ?? [col]
@@ -152,11 +159,15 @@ export function ColumnPicker({
               moveButtons="always"
               onReorder={(next) => onChange(next)}
               renderItem={(col) => (
-                <label className="flex cursor-pointer select-none items-center gap-2 px-2 py-2 text-sm text-fg">
+                <label
+                  onClick={shownRange.onClick}
+                  className="flex cursor-pointer select-none items-center gap-2 px-2 py-2 text-sm text-fg"
+                >
                   <Checkbox
                     checked
                     aria-label={`Show ${label(col)}`}
-                    onChange={() => onChange(columns.filter((c) => c !== col))}
+                    onClick={shownRange.onClick}
+                    onChange={() => take(col)}
                   />
                   {label(col)}
                 </label>
