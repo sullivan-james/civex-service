@@ -172,4 +172,76 @@ describe('runRows', () => {
     expect(rows.map((r) => r.label)).toEqual(['Summary', 'A', 'Save changes'])
     expect(last(rows).step?.step_id).toBe('apply')
   })
+
+  it('a queued run with program steps shows Set up environment waiting', () => {
+    const rows = runRows(
+      run({ status: 'pending', stage: 'queued', has_setup: true, steps: [] }),
+    )
+    expect(rows.find((r) => r.id === SETUP)?.state).toBe('waiting')
+    const waiting = runRows(
+      run({
+        stage: 'waiting_for_runner',
+        has_setup: true,
+        steps: [step('a', 'pending')],
+      }),
+    )
+    expect(waiting.find((r) => r.id === SETUP)?.state).toBe('waiting')
+  })
+
+  it('a setup command that failed: setup red, its step skipped, picked', () => {
+    const rows = runRows(
+      run({
+        status: 'failed',
+        steps: [
+          step('a', 'failed', {
+            plugin: 'civex.step',
+            built: {
+              setup: [{ command: 'fetch deps', exit_code: 22 }],
+              packages: [],
+              packages_more: 0,
+            },
+          }),
+          step('b', 'skipped', { plugin: 'civex.step' }),
+        ],
+      }),
+    )
+    expect(rows.map((r) => [r.label, r.state])).toEqual([
+      ['Summary', 'failed'],
+      ['Set up environment', 'failed'],
+      ['A', 'skipped'],
+      ['B', 'skipped'],
+      ['Save changes', 'skipped'],
+    ])
+    expect(autoPick(rows, true)).toBe(SETUP)
+  })
+
+  it('a step that ended in error is red', () => {
+    const rows = runRows(run({ status: 'failed', steps: [step('a', 'error')] }))
+    expect(rows[1].state).toBe('failed')
+    expect(autoPick(rows, true)).toBe('step:a')
+  })
+
+  it('saving says how far it has got', () => {
+    const rows = runRows(
+      run({
+        stage: 'running',
+        steps: [step('a', 'completed')],
+        saving_progress: { done: 1200, total: 5000 },
+      }),
+    )
+    expect(last(rows).state).toBe('running')
+    expect(last(rows).detail).toBe('1,200 of 5,000 records')
+    expect(autoPick(rows, false)).toBe('save')
+  })
+
+  it("one record's save while the steps go on leaves Save changes waiting", () => {
+    const rows = runRows(
+      run({
+        stage: 'running',
+        steps: [step('a', 'running')],
+        saving_progress: { done: 0, total: 1 },
+      }),
+    )
+    expect(last(rows).state).toBe('waiting')
+  })
 })

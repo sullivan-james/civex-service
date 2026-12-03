@@ -659,3 +659,60 @@ def test_a_local_run_lists_its_workflows_steps_before_they_run(
         ("t", "pending"),
     ]
     assert run["steps"][1]["name"] == "Tidy" and run["stage"] == "queued"
+    assert run["has_setup"] is True
+
+
+def test_a_going_host_run_says_how_far_its_save_has_got(
+    project_dir: Path, client: TestClient
+) -> None:
+    from civex.workflows.hosted_runs import SavingProgress
+
+    ids = _world(client)
+    save = {"rows": [], "more_rows": 0, "saved": 3, "not_allowed": 0, "unchanged": 0}
+
+    class Saving(LiveHost):
+        def _run(self) -> HostRun:
+            return dataclasses.replace(
+                super()._run(), saving_progress=SavingProgress(1200, 5000, save)
+            )
+
+    body = _hosted(project_dir, Saving([_job(ids[0])])).get("/api/runs/r1").json()
+    assert body["saving_progress"]["done"] == 1200
+    assert body["saving_progress"]["total"] == 5000
+    assert body["saving_progress"]["save"]["saved"] == 3
+
+
+def test_a_local_run_that_is_saving_says_how_far_and_its_steps_are_done(
+    client: TestClient,
+) -> None:
+    from civex.workflows.definition import WorkflowDef
+    from civex.workflows.pending import APPLY_STEP, with_implicit_apply
+    from civex.workflows.progress import RUNS
+
+    rid = _world(client)[0]
+    two = WF + "  - id: t\n    run: echo ok\n"
+    assert client.put("/api/workflows/w", json={"content": two}).status_code == 200
+    ctx = build_context(Project.local(load_config()))
+    try:
+        job = ctx.job_svc.enqueue_manual("w", ctx.record_svc.get(rid))
+        ctx.commit()
+        assert ctx.job_svc.claim_pending("device", None, [job.id]) is not None
+        ctx.commit()
+        job_id = str(job.id)
+    finally:
+        ctx.close()
+    import yaml
+
+    wf = with_implicit_apply(WorkflowDef.model_validate(yaml.safe_load(two)))
+    apply_id = next(s.id for s in wf.steps if s.plugin == APPLY_STEP)
+    RUNS.step_started(job_id, "w", apply_id, APPLY_STEP)
+    RUNS.saving(job_id, {"done": 2, "total": 7, "save": None})
+    try:
+        run = client.get(f"/api/runs/{job_id}").json()
+    finally:
+        RUNS.finished(job_id)
+    assert [(s["step_id"], s["status"]) for s in run["steps"]] == [
+        ("s", "completed"),
+        ("t", "completed"),
+    ]
+    assert run["saving_progress"] == {"done": 2, "total": 7, "save": None}

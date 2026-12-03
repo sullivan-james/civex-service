@@ -34,6 +34,7 @@ __all__ = [
     "RerunOptions",
     "RerunsRuns",
     "RunRequest",
+    "SavingProgress",
     "TRIAL_FINISHED",
     "HostTrial",
     "HostTrialRecord",
@@ -75,6 +76,31 @@ class HostApproval:
     network: str | None = None
     # When it lapses unapproved.
     until: datetime | None = None
+
+
+@dataclass(frozen=True)
+class SavingProgress:
+    """How far a run's save has got while it saves: what a host is told
+    (`run_job(..., on_saving=...)`, as a dict) and gives back on its run."""
+
+    # Record changes (a record's fields set, a record made or deleted) gone
+    # through so far, saved or left out, of those the save holds.
+    done: int
+    total: int
+    # The save stage so far (`ChangeGate.save_stage`); None: not known.
+    save: dict[str, Any] | None = None
+
+    @classmethod
+    def from_report(cls, report: Any) -> SavingProgress | None:
+        """What `on_saving` was told, as kept by a host; None for anything else."""
+        if not isinstance(report, dict):
+            return None
+        try:
+            done, total = int(report.get("done") or 0), int(report.get("total") or 0)
+        except (TypeError, ValueError):
+            return None
+        save = report.get("save")
+        return cls(done, total, save if isinstance(save, dict) else None)
 
 
 @dataclass(frozen=True)
@@ -147,6 +173,13 @@ class HostRun:
     # for, waiting since its step was queued for a runner, ...): a page counts
     # the time in the current stage from it. None: not known.
     stage_since: datetime | None = None
+    # While the run saves what its steps proposed (a run of many records
+    # saves once per record, or per chunk: this is the save going now). None:
+    # not saving, or the host does not say.
+    saving_progress: SavingProgress | None = None
+    # Whether the run sets up an environment before its steps (a step runs a
+    # program), so a page shows that stage from the start.
+    has_setup: bool = False
 
 
 # Statuses a host may give a run beside civex's own: `approval` (waiting for

@@ -114,6 +114,9 @@ class WorkflowContext:
     saving_step: str | None = None
     # Time spent saving what the steps proposed (the run's last phase).
     saving_seconds: float = 0.0
+    # Told how far that save has got as it goes (`progress.SaveProgress`): a
+    # host keeps it where its run page reads it. None: nobody is told.
+    on_saving: Callable[[dict[str, Any]], None] | None = None
     # Where this run is: "server" for a host. A run on a server never falls back
     # to running program steps on the machine it happens to be in.
     place: str = "device"

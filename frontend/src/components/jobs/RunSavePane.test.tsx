@@ -108,4 +108,49 @@ describe('SavePane', () => {
       within(table).getAllByText('not in what it may change'),
     ).toHaveLength(2)
   })
+
+  it('while saving: how far, a bar, and what it has saved so far', () => {
+    const save = {
+      rows: [
+        {
+          kind: 'sample',
+          collection: null,
+          op: 'update',
+          field: 'Name',
+          saved: 1200,
+          not_allowed: 0,
+          unchanged: 0,
+          reason: null,
+        },
+      ],
+      more_rows: 0,
+      saved: 1200,
+      not_allowed: 0,
+      unchanged: 0,
+    }
+    render(
+      <MemoryRouter>
+        <SavePane
+          run={
+            {
+              id: 'r1',
+              workflow: 'Tidy',
+              status: 'running',
+              stage: 'running',
+              steps: [{ step_id: 'a', status: 'completed' }],
+              saving_progress: { done: 1200, total: 5000, save },
+            } as unknown as RunRow
+          }
+          changes={undefined}
+          unchanged={null}
+        />
+      </MemoryRouter>,
+    )
+    expect(
+      screen.getByText('Saving 1,200 of 5,000 records'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toBeInTheDocument()
+    const table = screen.getByRole('table', { name: 'Saved by field' })
+    expect(within(table).getByText('1,200')).toBeInTheDocument()
+  })
 })

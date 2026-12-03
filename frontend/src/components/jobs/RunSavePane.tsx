@@ -1,8 +1,9 @@
 import { Link } from 'react-router'
 import type { RunChanges, RunRow } from '../../api/workflows'
 import { saveLine, saveOf, type SaveStage } from '../../api/saveStage'
-import { Spinner } from '../ui'
+import { ProgressBar, Spinner } from '../ui'
 import { ReviewBar } from './RunSaving'
+import { APPLY_PLUGIN } from '../../pages/runSummary'
 
 const plural = (n: number, one: string) =>
   `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`
@@ -94,13 +95,53 @@ export function SavePane({
   const lines = savedByField(changes, stage).filter((l) => l.saved || l.refused)
   const listed = stage ? 0 : (changes?.not_allowed ?? []).length
   if (run.status === 'review') return <ReviewBar run={run} />
+  const stepsDone =
+    run.stage === 'running' &&
+    (run.steps ?? []).every(
+      (s) =>
+        s.plugin === APPLY_PLUGIN ||
+        ['completed', 'success', 'skipped'].includes(s.status),
+    )
+  // One record's save while the steps go on (a run of many records) is not
+  // shown: the step rows count those.
+  const going =
+    active &&
+    run.saving_progress &&
+    (run.saving_progress.total > 1 || stepsDone)
+      ? run.saving_progress
+      : null
+  if (going) {
+    const now = going.save ?? null
+    return (
+      <div className="flex flex-col gap-4 text-sm">
+        <div className="flex flex-col gap-2">
+          <p className="flex items-center gap-2 font-medium text-fg">
+            <Spinner />
+            {going.total > 1
+              ? `Saving ${Math.min(going.done, going.total).toLocaleString()} of ${plural(going.total, 'record')}`
+              : 'Saving…'}
+          </p>
+          {going.total > 1 && (
+            <ProgressBar
+              fraction={going.done / going.total}
+              label="Saving"
+              className="w-full max-w-md"
+            />
+          )}
+        </div>
+        <SaveTable
+          lines={savedByField(undefined, now).filter(
+            (l) => l.saved || l.refused,
+          )}
+          stage={now}
+        />
+      </div>
+    )
+  }
   if (active)
     return (
       <p className="flex items-center gap-2 text-sm text-fg-muted">
-        {run.stage === 'running' &&
-        (run.steps ?? []).every((s) =>
-          ['completed', 'success', 'skipped'].includes(s.status),
-        ) ? (
+        {stepsDone ? (
           <>
             <Spinner /> Saving…
           </>
@@ -146,6 +187,26 @@ export function SavePane({
           )}
         </div>
       )}
+      <SaveTable lines={lines} stage={stage} />
+      {refused > listed && listed > 0 && (
+        <p className="text-xs text-fg-muted">
+          Counted from the first {listed.toLocaleString()} left out.
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** Per kind and field, what was saved and what was not allowed. */
+function SaveTable({
+  lines,
+  stage,
+}: {
+  lines: Line[]
+  stage: SaveStage | null
+}) {
+  return (
+    <>
       {lines.length > 0 && (
         // eslint-disable-next-line no-restricted-syntax -- a few rows of counts
         <table aria-label="Saved by field" className="w-full text-left text-sm">
@@ -190,11 +251,6 @@ export function SavePane({
           and {plural(stage.more_rows, 'more field')}
         </p>
       )}
-      {refused > listed && listed > 0 && (
-        <p className="text-xs text-fg-muted">
-          Counted from the first {listed.toLocaleString()} left out.
-        </p>
-      )}
-    </div>
+    </>
   )
 }

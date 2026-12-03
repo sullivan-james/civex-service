@@ -221,3 +221,21 @@ def test_a_run_log_starts_with_the_run_not_its_definition_or_the_schema_check(
     assert "name='tag'" not in run.log and "WorkflowDef" not in run.log
     assert "[s] ✓" in run.log and "▶ workflow" not in run.log
     assert "civex.workflows" not in run.log and "INFO" not in run.log
+
+
+def test_a_host_hears_how_far_a_runs_save_has_got(host) -> None:
+    from civex.workflows.host import run_job
+
+    owner, recs, project, _ = host
+    wf = WorkflowDef.model_validate(_WF)
+    perms = Permissions.of(p.READ, p.WRITE_RECORDS)
+    ctx = build_context(project(perms))
+    job = ctx.job_svc.enqueue_run(wf, recs, place="server")
+    ctx.commit()
+    ctx.close()
+
+    told: list[dict] = []
+    done = run_job(project(perms), job.id, workflows={"tag": wf}, on_saving=told.append)
+    assert done is not None and done.status == "completed"
+    assert told and told[0]["done"] == 0
+    assert told[-1]["done"] == told[-1]["total"] > 0

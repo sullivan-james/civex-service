@@ -40,6 +40,9 @@ const STATE: Record<string, RowState> = {
   completed: 'done',
   success: 'done',
   failed: 'failed',
+  error: 'failed',
+  timed_out: 'failed',
+  timeout: 'failed',
   skipped: 'skipped',
   cancelled: 'skipped',
 }
@@ -48,6 +51,10 @@ const hasEnv = (st: RunStepDetail) =>
   !!st.built ||
   Object.keys(st.environment ?? {}).length > 0 ||
   (st.setup_log?.length ?? 0) > 0
+
+/** A setup command that exited non-zero: the step never ran. */
+const setupFailed = (st: RunStepDetail) =>
+  (st.built?.setup ?? []).some((c) => c.exit_code != null && c.exit_code !== 0)
 
 const recordsOf = (st: RunStepDetail) =>
   Object.values(st.records ?? {}).reduce((a, b) => a + b, 0)
@@ -71,22 +78,25 @@ export function runRows(run: RunRow): RunPageRow[] {
   ]
 
   const started = steps.some((s) => s.status !== 'pending')
-  const env = steps.find(hasEnv)
+  const broken = steps.find(setupFailed)
+  const env = broken ?? steps.find(hasEnv)
   // While the environment is set up, a step a runner has claimed has not
   // started: only the Set up environment row goes.
   const preparing = active && run.stage === 'preparing'
-  if (env || steps.some((s) => s.plugin === PROGRAM)) {
+  if (env || run.has_setup || steps.some((s) => s.plugin === PROGRAM)) {
     rows.push({
       id: SETUP,
       kind: 'setup',
       label: preparing ? 'Setting up environment' : 'Set up environment',
-      state: preparing
-        ? 'running'
-        : env || started
-          ? 'done'
-          : active
-            ? 'waiting'
-            : 'skipped',
+      state: broken
+        ? 'failed'
+        : preparing
+          ? 'running'
+          : env || started
+            ? 'done'
+            : active
+              ? 'waiting'
+              : 'skipped',
       seconds: env ? (env.prepared_seconds ?? env.built?.setup_seconds) : null,
       since: preparing ? (run.stage_since ?? null) : null,
       step: env,
@@ -94,10 +104,14 @@ export function runRows(run: RunRow): RunPageRow[] {
   }
 
   for (const st of steps) {
-    const state =
-      preparing && st.status === 'running'
-        ? 'waiting'
-        : (STATE[st.status] ?? 'waiting')
+    const raw: RowState = STATE[st.status] ?? 'waiting'
+    // A step whose environment could not be set up never ran.
+    const state: RowState =
+      setupFailed(st) && raw !== 'done'
+        ? 'skipped'
+        : preparing && st.status === 'running'
+          ? 'waiting'
+          : raw
     const n = recordsOf(st)
     rows.push({
       id: `step:${st.step_id}`,
@@ -143,13 +157,25 @@ function saveRow(
   const label = 'Save changes'
   if (!active && (run.not_allowed_count ?? 0) > 0)
     return { ...base, label, state: 'warning' }
+  const going = active ? run.saving_progress : null
+  const stepsDone =
+    steps.length > 0 && steps.every((s) => STATE[s.status] === 'done')
+  // A run of many records saves one record at a time while its steps go on:
+  // its count is the step rows', not this one's.
+  if (going && (going.total > 1 || stepsDone))
+    return {
+      ...base,
+      label,
+      state: 'running',
+      detail:
+        going.total > 1
+          ? `${Math.min(going.done, going.total).toLocaleString()} of ${going.total.toLocaleString()} records`
+          : undefined,
+    }
   if (apply && apply.status !== 'pending')
     return { ...base, label, state: STATE[apply.status] ?? 'waiting' }
-  if (active) {
-    const stepsDone =
-      steps.length > 0 && steps.every((s) => STATE[s.status] === 'done')
+  if (active)
     return { ...base, label, state: stepsDone ? 'running' : 'waiting' }
-  }
   if (run.status === 'completed') return { ...base, label, state: 'done' }
   return { ...base, label, state: 'skipped' }
 }

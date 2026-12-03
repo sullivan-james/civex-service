@@ -140,3 +140,73 @@ def test_save_stages_of_one_run_add_up() -> None:
         merged.rows[0].not_allowed == 5 and merged.rows[0].reason == "book: can't edit"
     )
     assert SaveStageResponse.merged([]) is None
+
+
+def test_save_progress_says_at_the_start_about_once_a_second_and_at_the_end() -> None:
+    from civex.workflows.progress import SaveProgress
+
+    now = [0.0]
+    told: list[tuple[int, int]] = []
+    going = SaveProgress(
+        5, lambda r: told.append((r["done"], r["total"])), clock=lambda: now[0]
+    )
+    going.tick()
+    now[0] = 1.5
+    going.tick()
+    going.tick()
+    going.end()
+    assert told == [(0, 5), (2, 5), (5, 5)]
+
+
+@pytest.fixture
+def items(ctx, make_collection, make_schema, make_record):
+    make_collection("things")
+    make_schema("item", fields=[("label", "string"), ("state", "string")])
+    out = [make_record("things", "item", {"label": f"n{i}"}) for i in range(3)]
+    ctx.commit()
+    return out
+
+
+def test_a_save_says_how_far_it_has_got_and_still_saves_all(ctx, items) -> None:
+    wf_ctx = WorkflowContext(
+        record=items[0], dataset=None, _app_ctx=ctx, workflow_name="w"
+    )
+    wf_ctx.gate = ChangeGate([ChangeRule(kind="item", can=["update"])])
+    pending = Pending()
+    pending.add(
+        Proposal(
+            step="mark",
+            set={str(r.id): {"state": "seen"} for r in items},
+            create=[],
+            delete=[],
+            anchor={},
+        )
+    )
+    told: list[dict] = []
+    pending.apply(wf_ctx, told.append)
+    assert [(r["done"], r["total"]) for r in told] == [(0, 3), (3, 3)]
+    assert told[-1]["save"]["saved"] == 3
+    assert all(ctx.record_svc.get(str(r.id)).data["state"] == "seen" for r in items)
+
+
+def test_a_listener_that_fails_never_fails_the_save(ctx, items) -> None:
+    wf_ctx = WorkflowContext(
+        record=items[0], dataset=None, _app_ctx=ctx, workflow_name="w"
+    )
+    wf_ctx.gate = ChangeGate([ChangeRule(kind="item", can=["update"])])
+    pending = Pending()
+    pending.add(
+        Proposal(
+            step="mark",
+            set={str(items[0].id): {"state": "x"}},
+            create=[],
+            delete=[],
+            anchor={},
+        )
+    )
+
+    def broken(_report: dict) -> None:
+        raise RuntimeError("looking on failed")
+
+    pending.apply(wf_ctx, broken)
+    assert ctx.record_svc.get(str(items[0].id)).data["state"] == "x"

@@ -361,6 +361,26 @@ def _started(job_id: str | None, wf: WorkflowDef, step: StepDef) -> None:
     live.say(step.id, "running")
 
 
+def _saving_sink(
+    job_id: str | None, wf: WorkflowDef, step: StepDef, ctx: WorkflowContext
+) -> Callable[[dict[str, Any]], None] | None:
+    """Who is told how far the run's save has got: the run's progress here
+    (a run page on this machine) and the host's `on_saving`. None: nobody."""
+    host = getattr(ctx, "on_saving", None)
+    if job_id is None and host is None:
+        return None
+    if job_id is not None:
+        RUNS.step_started(job_id, wf.name, step.id, step.plugin)
+
+    def sink(report: dict[str, Any]) -> None:
+        if job_id is not None:
+            RUNS.saving(job_id, report)
+        if host is not None:
+            host(report)
+
+    return sink
+
+
 def _keep_artifacts(ctx: WorkflowContext) -> None:
     """Hand the run's artifacts to the host's keeper; a failure to keep them is a
     log line, not the run's failure."""
@@ -902,7 +922,7 @@ def _run(
             # step that reads them back, and at the end).
             t = time.perf_counter()
             try:
-                ctx.pending.apply(ctx)
+                ctx.pending.apply(ctx, _saving_sink(job_id, wf, step, ctx))
             except Exception as e:
                 e.step_executions = step_executions  # type: ignore[attr-defined]
                 raise

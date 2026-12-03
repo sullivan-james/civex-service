@@ -1362,12 +1362,15 @@ def propose_changes(
     )
 
 
-def apply_proposal(ctx: Any, proposal: Proposal) -> None:
+def apply_proposal(
+    ctx: Any, proposal: Proposal, tick: Callable[[], None] | None = None
+) -> None:
     """Write what `proposal` holds through the run's context (validation,
     history, triggers): fields, then new records, then deletes. A refusal
-    names the step that proposed the change."""
+    names the step that proposed the change. `tick` is called once for each
+    record change, whether it was saved or left out."""
     try:
-        _apply_proposal(ctx, proposal)
+        _apply_proposal(ctx, proposal, tick or _no_tick)
     except Exception as e:
         if not proposal.step:
             raise
@@ -1376,7 +1379,11 @@ def apply_proposal(ctx: Any, proposal: Proposal) -> None:
         ) from e
 
 
-def _apply_proposal(ctx: Any, proposal: Proposal) -> None:
+def _no_tick() -> None:
+    pass
+
+
+def _apply_proposal(ctx: Any, proposal: Proposal, tick: Callable[[], None]) -> None:
     """Each change on its own: one the workflow's `may_change` refuses
     (`NotInMayChange`, noted by the gate) is left out and the rest still save;
     a record made under a refused one is refused with it."""
@@ -1390,11 +1397,13 @@ def _apply_proposal(ctx: Any, proposal: Proposal) -> None:
         may_delete = getattr(ctx, "may_delete", lambda rid: True)
         going = {rid for rid in proposal.delete if may_delete(rid)}
         for rid, fields in proposal.set.items():
+            tick()
             if rid in going:  # no use setting what is about to go
                 continue
             ctx.patch_record(rid, fields)
         made: dict[str, str | None] = {}  # `@ref` -> the id made (None: refused)
         for c in proposal.create:
+            tick()
             dataset = c.get("collection")
             parent = c.get("parent")
             if parent and parent.startswith("@"):
@@ -1423,6 +1432,7 @@ def _apply_proposal(ctx: Any, proposal: Proposal) -> None:
             if c.get("ref") is not None:
                 made["@" + str(c["ref"])] = str(rec.id) if rec is not None else None
         for rid in proposal.delete:
+            tick()
             try:
                 ctx.delete_record(rid)
             except NotInMayChange:

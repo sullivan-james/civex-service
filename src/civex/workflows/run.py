@@ -162,12 +162,14 @@ def process_job(
     *,
     place: str = "device",
     ran: Callable[[list[dict] | None], None] | None = None,
+    on_saving: Callable[[dict], None] | None = None,
 ) -> bool:
     """Run one claimed job to the end and record how it went (completed,
     failed or cancelled), committing. False when that record could not be
     written (the caller stops draining: the job is retried next time).
     `ran` is told what each step took in and gave, as the run made it (not
-    as kept: a host that keeps it itself keeps none in the run)."""
+    as kept: a host that keeps it itself keeps none in the run). `on_saving`
+    is told how far the run's save has got as it goes (`progress.SaveProgress`)."""
     from civex.workflows import executor
 
     wf_ctx: WorkflowContext | None = None
@@ -185,6 +187,7 @@ def process_job(
                 raise ValueError(_not_here(wf_def, place))
             wf_ctx = prepare_context(ctx, job)
             wf_ctx.place = place
+            wf_ctx.on_saving = on_saving
             bring_files_here(ctx, wf_def, wf_ctx)
             if wf_ctx.step_runner is None and ctx.project.step_runner is None:
                 # Run here: what its jobs leave as artifacts stays here, beside
@@ -271,6 +274,7 @@ def run_pending(
     place: str = "device",
     max_jobs: int | None = None,
     job_ids: Collection[str | uuid.UUID] | None = None,
+    on_saving: Callable[[dict], None] | None = None,
 ) -> list[WorkflowJobDTO]:
     """Drain the waiting runs of `project` and return them as finished.
 
@@ -284,7 +288,11 @@ def run_pending(
     waiting (a host runs exactly what it queued, with this project's
     `step_runner`); a name filter can't take another run's job. Where the host
     keeps each step's flow itself (`Project.keeps_step_flow`), the runs keep
-    none and each returned run carries its steps as they ran.
+    none and each returned run carries its steps as they ran. `on_saving` is
+    told how far each run's save has got while it saves
+    (`progress.SaveProgress.report`: `done` of `total` record changes and the
+    save stage so far), about once a second: progress only, the save still
+    commits all or nothing.
     """
     from civex.context import build_context
 
@@ -314,7 +322,9 @@ def run_pending(
                 break
             ctx.commit()  # the claim: other drainers must see it as running
             steps: list[list[dict] | None] = []
-            if not process_job(ctx, job, find, place=place, ran=steps.append):
+            if not process_job(
+                ctx, job, find, place=place, ran=steps.append, on_saving=on_saving
+            ):
                 break
             finished = ctx.job_svc.get_job(job.id) or job
             if keeps_flow and steps:
@@ -332,10 +342,17 @@ def run_job(
     *,
     workflows: Mapping[str, WorkflowDef] | None = None,
     place: str = "server",
+    on_saving: Callable[[dict], None] | None = None,
 ) -> WorkflowJobDTO | None:
     """Run exactly the run `job_id` (if it is waiting) and return it finished;
-    None when it was not waiting (already taken, cancelled, or paused)."""
+    None when it was not waiting (already taken, cancelled, or paused).
+    `on_saving`: as for `run_pending`."""
     done = run_pending(
-        project, workflows=workflows, place=place, max_jobs=1, job_ids=[job_id]
+        project,
+        workflows=workflows,
+        place=place,
+        max_jobs=1,
+        job_ids=[job_id],
+        on_saving=on_saving,
     )
     return done[0] if done else None

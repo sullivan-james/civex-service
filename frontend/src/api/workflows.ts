@@ -1,6 +1,7 @@
 import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { BatchRevert } from './audit'
+import type { SaveStage } from './saveStage'
 import type { DataRule } from '../utils/workflowModel'
 import { queryBody, type FileUpload, type RecordSelection } from './records'
 import { apiUrl, hostFetch } from '../utils/host'
@@ -836,6 +837,11 @@ export interface RunRow {
   approval?: RunApproval | null
   /** How long saving what the steps changed took. */
   saving_seconds?: number | null
+  /** While it saves: how far (`done` of `total` records) and what it has
+   * saved so far, per kind and field. */
+  saving_progress?: SavingProgress | null
+  /** It sets up an environment before its steps (a step runs a program). */
+  has_setup?: boolean
   /** What the host lets this page do with the run. */
   can_cancel?: boolean
   can_rerun?: boolean
@@ -922,6 +928,13 @@ export interface RunChainLink {
   workflow: string
   run_id: string | null
   status: string
+}
+
+/** How far a run's save has got. */
+export interface SavingProgress {
+  done: number
+  total: number
+  save?: SaveStage | null
 }
 
 /** How a step's environment was made; each part null when not known. */

@@ -56,6 +56,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **A run's save shows how far it has got.** While a run saves what its
+  steps proposed, its page's Save changes row counts the records saved and
+  its pane shows a bar and, per kind and field, what has been saved so far,
+  on a computer and on a host (`saving_progress` on the run;
+  `HostRun.saving_progress`, `run_job(on_saving=...)`). The save stays all
+  or nothing.
+- **Set up environment shows from the start** of a run whose steps run a
+  program (`has_setup`), and a setup command that fails marks it failed and
+  its step skipped.
 - **Steps reach related records.** Every record in `$CIVEX_RECORDS` and every
   `civex records find` result carries `parent` (the id of the record it sits
   inside, or `null`). With `find_records` (or `read`) in

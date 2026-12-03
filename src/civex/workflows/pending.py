@@ -14,6 +14,7 @@ A run that fails before it saves keeps nothing of what is pending.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 from typing import Any
 
 from civex.workflows.definition import StepDef, WorkflowDef
@@ -76,16 +77,28 @@ class Pending:
             seen.append(r)
         return seen
 
-    def apply(self, ctx: Any) -> dict[str, int]:
-        """Write everything pending, in the order the steps proposed it."""
+    def apply(
+        self, ctx: Any, on_progress: Callable[[dict[str, Any]], None] | None = None
+    ) -> dict[str, int]:
+        """Write everything pending, in the order the steps proposed it.
+        `on_progress` is told how far it has got as it goes
+        (`progress.SaveProgress`)."""
         from civex.workflows.may_change import said_of_save
+        from civex.workflows.progress import SaveProgress
 
         counts = self.counts()
         proposals, self.proposals = self.proposals, []
         gate = getattr(ctx, "gate", None)
         before = gate.tally() if gate is not None else {}
+        going = (
+            SaveProgress(sum(_size(p) for p in proposals), on_progress, gate)
+            if on_progress is not None and proposals
+            else None
+        )
         for p in proposals:
-            apply_proposal(ctx, p)
+            apply_proposal(ctx, p, tick=going.tick if going is not None else None)
+        if going is not None:
+            going.end()
         said = (
             said_of_save(
                 before,
@@ -97,6 +110,11 @@ class Pending:
         )
         self.said = said or ["Nothing to save"]
         return counts
+
+
+def _size(p: Proposal) -> int:
+    """How many record changes applying `p` makes (`apply_proposal` ticks)."""
+    return len(p.set) + len(p.create) + len(p.delete)
 
 
 def _records(n: int) -> str:

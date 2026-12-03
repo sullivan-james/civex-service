@@ -19,6 +19,7 @@ from civex.workflows.trial import clip_value
 from civex.workflows.logs import collapse, in_step_order
 from civex.workflows.step_environment import bounded as bounded_environment
 from civex.workflows.hosted_runs import (
+    SavingProgress,
     STAGES,
     MAX_SETUP_LOG_LINES,
     MAX_STEP_LOG_LINES,
@@ -2636,6 +2637,33 @@ class SaveStageResponse(BaseModel):
         )
 
 
+class SavingProgressResponse(BaseModel):
+    """How far a run's save has got while it saves."""
+
+    done: int = Field(
+        description="Record changes gone through so far (saved or left out)."
+    )
+    total: int = Field(description="Record changes the save holds.")
+    save: SaveStageResponse | None = Field(
+        default=None, description="The save stage so far, per kind and field."
+    )
+
+    @classmethod
+    def of(cls, got: Any) -> SavingProgressResponse | None:
+        """From a `SavingProgress`, or a report dict (`SaveProgress.report`)."""
+        if got is None:
+            return None
+        if isinstance(got, dict):
+            got = SavingProgress.from_report(got)
+            if got is None:
+                return None
+        return cls(
+            done=got.done,
+            total=got.total,
+            save=SaveStageResponse.from_saved(got.save),
+        )
+
+
 class WorkflowTrialResponse(BaseModel):
     ok: bool = Field(description="False when a step failed; `error` says which.")
     steps: list[dict] = Field(
@@ -3327,6 +3355,15 @@ class WorkflowRunResponse(BaseModel):
     saving_seconds: float | None = Field(
         default=None, description="How long saving its changes took, when known."
     )
+    saving_progress: SavingProgressResponse | None = Field(
+        default=None,
+        description="While it saves its changes: how far the save has got.",
+    )
+    has_setup: bool = Field(
+        default=False,
+        description="Whether it sets up an environment before its steps (a "
+        "step runs a program).",
+    )
     save: SaveStageResponse | None = Field(
         default=None,
         description="Its save stage, per kind and field (a run on this device; a "
@@ -3471,6 +3508,10 @@ class WorkflowRunResponse(BaseModel):
             if run.approval is not None
             else None,
             saving_seconds=run.saving_seconds,
+            saving_progress=SavingProgressResponse.of(run.saving_progress)
+            if run.status in ("pending", "running")
+            else None,
+            has_setup=run.has_setup,
             stage_since=run.stage_since if run.stage in STAGES else None,
             after=RunChainLinkResponse.from_host(detail.after)
             if detail is not None and detail.after is not None
