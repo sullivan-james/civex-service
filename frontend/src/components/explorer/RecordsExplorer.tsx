@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useLocation, useSearchParams } from 'react-router'
 import { hostRelease } from '../../utils/host'
 import {
@@ -127,6 +128,12 @@ export interface RecordsExplorerProps extends ExplorerScope {
   onPick?: (row: RecordsTableRow) => void
   /** Leave the runs bar to the page around (a record page shows it at the top). */
   runsBarOutside?: boolean
+  /** Where the charts go, when the page around draws them as a panel of its own
+   * (a record page); the list then has the whole width. */
+  chartsHost?: HTMLElement | null
+  /** Where the search, saved filters and filter conditions go, above the
+   * charts they also decide (a record page draws both in one place). */
+  filterHost?: HTMLElement | null
   /** The label of each row's button when `onPick` is set. */
   pickLabel?: string
 }
@@ -155,6 +162,8 @@ export function RecordsExplorer({
   toolbarActions,
   onPick,
   runsBarOutside = false,
+  chartsHost = null,
+  filterHost = null,
   pickLabel = 'Choose',
   ...scope
 }: RecordsExplorerProps) {
@@ -484,6 +493,27 @@ export function RecordsExplorer({
       ? 'Record'
       : ''
 
+  const chartsElement =
+    listed && !aside && !x.page.error ? (
+      <ChartsColumn
+        model={charts}
+        listed={listed}
+        schemas={x.schemas}
+        kind={listedLabel}
+        records={records}
+        scope={{
+          collection: collection?.id ?? null,
+          within: x.rootId ?? null,
+        }}
+        onFilter={setFilter}
+        enabled={chartsHost ? rowsIn : chartsOn}
+        onShow={() => setChartsAsked(true)}
+        onExpand={chartsOnly ? undefined : () => setLayout('charts')}
+        onCollapse={chartsOnly ? undefined : () => setLayout('records')}
+        onBack={chartsOnly ? () => setLayout('both') : undefined}
+      />
+    ) : undefined
+
   // What the star pins: the saved filter when one is applied as saved,
   // otherwise this place in the explorer exactly as the address bar has it.
   const placeLabel = [
@@ -731,8 +761,127 @@ export function RecordsExplorer({
     )
   }
 
+  const searchBox = (
+    <div className="w-full sm:w-auto sm:min-w-[14rem] sm:max-w-xl sm:flex-1">
+      <Field label="Search records" hideLabel>
+        <Input
+          type="search"
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          placeholder={
+            showFiles
+              ? 'Search files…'
+              : `Search ${listedLabel.toLowerCase() || 'records'}…`
+          }
+          className="w-full"
+        />
+      </Field>
+    </div>
+  )
+  const viewsBar = (
+    <div className="flex flex-wrap items-start gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10">
+      <div className="w-full min-w-0 sm:w-auto sm:flex-1">
+        {/* A saved filter belongs to one kind of record. */}
+        {!allKinds && (
+          <SavedViewBar
+            views={x.views}
+            activeView={x.activeView}
+            modified={x.modified}
+            hasSelection={x.hasSelection}
+            onApply={openView}
+            onClear={() =>
+              patch({ view: null, filter: null, sort: [], cols: null })
+            }
+            onSave={() =>
+              updateView.mutate({
+                columns: x.columnNames,
+                filter_tree: x.filter,
+                sort: x.sort,
+              })
+            }
+            onSaveAs={(name, done) =>
+              createView.mutate(
+                {
+                  name,
+                  columns: x.columnNames,
+                  filter_tree: x.filter,
+                  sort: x.sort,
+                },
+                {
+                  onSuccess: (created) => {
+                    done()
+                    patch({ view: created.name })
+                  },
+                },
+              )
+            }
+            onRename={(name, done) =>
+              updateView.mutate(
+                { rename: name },
+                {
+                  onSuccess: (updated) => {
+                    done()
+                    patch({ view: updated.name })
+                  },
+                },
+              )
+            }
+            onDelete={(done) =>
+              deleteView.mutate(x.activeView!.name, {
+                onSuccess: () => {
+                  done()
+                  patch({ view: null })
+                },
+              })
+            }
+            filesLayout={hasFiles ? x.activeView?.files_layout : undefined}
+            onFilesLayout={
+              hasFiles && x.activeView
+                ? (files_layout) => updateView.mutate({ files_layout })
+                : undefined
+            }
+            pending={
+              createView.isPending ||
+              updateView.isPending ||
+              deleteView.isPending
+            }
+            error={createView.error ?? updateView.error ?? deleteView.error}
+          />
+        )}
+      </div>
+    </div>
+  )
+  const filterControls = (
+    <>
+      {(listed || allKinds) && (
+        <FilterControls
+          wire={x.filter}
+          fields={x.filterFields}
+          listedSchema={listed?.name ?? ''}
+          records={listed ? records : undefined}
+          onChange={(filter) => patch({ filter })}
+        />
+      )}
+      {x.ignoredConditions > 0 && (
+        <p className="text-xs text-fg-muted">
+          {pluralise(x.ignoredConditions, 'filter')} not used here
+        </p>
+      )}
+    </>
+  )
+
   return (
     <div>
+      {chartsHost && chartsElement && createPortal(chartsElement, chartsHost)}
+      {filterHost &&
+        createPortal(
+          <div className="space-y-2">
+            {searchBox}
+            {viewsBar}
+            {filterControls}
+          </div>,
+          filterHost,
+        )}
       <div className={`min-w-0 ${inside ? 'space-y-2' : 'space-y-3'}`}>
         {/* Under a record's own heading ("Inside this …") its name and the
             kind listed would only repeat it: the chips say the kind. */}
@@ -778,31 +927,19 @@ export function RecordsExplorer({
               </span>
             </Subheading>
           )}
-          <div className="w-full sm:w-auto sm:min-w-[14rem] sm:max-w-xl sm:flex-1">
-            <Field label="Search records" hideLabel>
-              <Input
-                type="search"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder={
-                  showFiles
-                    ? 'Search files…'
-                    : `Search ${listedLabel.toLowerCase() || 'records'}…`
-                }
-                className="w-full"
-              />
-            </Field>
-          </div>
+          {!filterHost && searchBox}
           {inside && listed && !aside && (
             <>
               {columnsButton}
-              <Button
-                size="sm"
-                aria-pressed={!chartsHidden}
-                onClick={() => setLayout(chartsHidden ? 'both' : 'records')}
-              >
-                <BarChart3 size={14} /> Charts
-              </Button>
+              {!chartsHost && (
+                <Button
+                  size="sm"
+                  aria-pressed={!chartsHidden}
+                  onClick={() => setLayout(chartsHidden ? 'both' : 'records')}
+                >
+                  <BarChart3 size={14} /> Charts
+                </Button>
+              )}
               {!onPick && exportActions}
             </>
           )}
@@ -826,97 +963,23 @@ export function RecordsExplorer({
 
         {/* The view's own controls: which rows (saved filters and the conditions
             below), which columns, and Export of what that leaves. */}
-        <div className="flex flex-wrap items-start gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10">
-          <div className="w-full min-w-0 sm:w-auto sm:flex-1">
-            {/* A saved filter belongs to one kind of record. */}
-            {!allKinds && (
-              <SavedViewBar
-                views={x.views}
-                activeView={x.activeView}
-                modified={x.modified}
-                hasSelection={x.hasSelection}
-                onApply={openView}
-                onClear={() =>
-                  patch({ view: null, filter: null, sort: [], cols: null })
-                }
-                onSave={() =>
-                  updateView.mutate({
-                    columns: x.columnNames,
-                    filter_tree: x.filter,
-                    sort: x.sort,
-                  })
-                }
-                onSaveAs={(name, done) =>
-                  createView.mutate(
-                    {
-                      name,
-                      columns: x.columnNames,
-                      filter_tree: x.filter,
-                      sort: x.sort,
-                    },
-                    {
-                      onSuccess: (created) => {
-                        done()
-                        patch({ view: created.name })
-                      },
-                    },
-                  )
-                }
-                onRename={(name, done) =>
-                  updateView.mutate(
-                    { rename: name },
-                    {
-                      onSuccess: (updated) => {
-                        done()
-                        patch({ view: updated.name })
-                      },
-                    },
-                  )
-                }
-                onDelete={(done) =>
-                  deleteView.mutate(x.activeView!.name, {
-                    onSuccess: () => {
-                      done()
-                      patch({ view: null })
-                    },
-                  })
-                }
-                filesLayout={hasFiles ? x.activeView?.files_layout : undefined}
-                onFilesLayout={
-                  hasFiles && x.activeView
-                    ? (files_layout) => updateView.mutate({ files_layout })
-                    : undefined
-                }
-                pending={
-                  createView.isPending ||
-                  updateView.isPending ||
-                  deleteView.isPending
-                }
-                error={createView.error ?? updateView.error ?? deleteView.error}
-              />
+        {!filterHost && (
+          <div className="flex flex-wrap items-start gap-2">
+            <div className="min-w-0 flex-1">{viewsBar}</div>
+            {!(inside && listed && !aside) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {!onPick && exportActions}
+              </div>
             )}
           </div>
-          {!(inside && listed && !aside) && (
-            <div className="flex flex-wrap items-center gap-2">
-              {!onPick && exportActions}
-            </div>
-          )}
-        </div>
+        )}
+        {filterHost && !(inside && listed && !aside) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {!onPick && exportActions}
+          </div>
+        )}
 
-        {(listed || allKinds) && (
-          <FilterControls
-            wire={x.filter}
-            fields={x.filterFields}
-            listedSchema={listed?.name ?? ''}
-            records={listed ? records : undefined}
-            onChange={(filter) => patch({ filter })}
-          />
-        )}
-        {x.ignoredConditions > 0 && (
-          <p className="text-xs text-fg-muted">
-            {pluralise(x.ignoredConditions, 'filter')} not used here
-          </p>
-        )}
+        {!filterHost && filterControls}
 
         {(charts.building || charts.editing) && listed && !aside && (
           <NewChart
@@ -959,29 +1022,9 @@ export function RecordsExplorer({
               // Charts alone: the records step aside (the count stays above).
               sideOnly={chartsOnly && !aside}
               side={
-                chartsHidden || aside || x.page.error ? undefined : listed ? (
-                  <ChartsColumn
-                    model={charts}
-                    listed={listed}
-                    schemas={x.schemas}
-                    kind={listedLabel}
-                    records={records}
-                    scope={{
-                      collection: collection?.id ?? null,
-                      within: x.rootId ?? null,
-                    }}
-                    onFilter={setFilter}
-                    enabled={chartsOn}
-                    onShow={() => setChartsAsked(true)}
-                    onExpand={
-                      chartsOnly ? undefined : () => setLayout('charts')
-                    }
-                    onCollapse={
-                      chartsOnly ? undefined : () => setLayout('records')
-                    }
-                    onBack={chartsOnly ? () => setLayout('both') : undefined}
-                  />
-                ) : undefined
+                chartsHost || chartsHidden || aside || x.page.error
+                  ? undefined
+                  : chartsElement
               }
               main={
                 <div className="min-w-0 space-y-3">

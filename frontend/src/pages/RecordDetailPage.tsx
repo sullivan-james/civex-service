@@ -1,5 +1,12 @@
 import RecordSyncBadge from '../components/records/RecordSyncBadge'
 import { useEffect, useState } from 'react'
+import { useStored } from '../hooks/useStored'
+import {
+  Panel,
+  normalPanels,
+  panelRows,
+  type PanelId,
+} from '../components/records/Panel'
 import { Link, useParams, useNavigate } from 'react-router'
 import {
   useRecord,
@@ -96,6 +103,31 @@ export default function RecordDetailPage() {
     record ? { schema: record.schema_name } : null,
   )
   const { data: workflows } = useWorkflows()
+  // Which panels a record page shows and in what order, for this kind of
+  // record, kept in this browser for this project.
+  const [savedPanels, setSavedPanels] = useStored<{
+    order?: string[]
+    hidden?: string[]
+  }>(`record.panels.${record?.schema_name ?? 'record'}`, {})
+  const layout = normalPanels(savedPanels)
+  const togglePanel = (id: PanelId) =>
+    setSavedPanels({
+      ...layout,
+      hidden: layout.hidden.includes(id)
+        ? layout.hidden.filter((h) => h !== id)
+        : [...layout.hidden, id],
+    })
+  const movePanel = (id: PanelId, by: -1 | 1) => {
+    const at = layout.order.indexOf(id)
+    const to = at + by
+    if (to < 0 || to >= layout.order.length) return
+    const order = [...layout.order]
+    ;[order[at], order[to]] = [order[to], order[at]]
+    setSavedPanels({ ...layout, order })
+  }
+  // Where the charts and the filters that decide them are drawn.
+  const [chartsEl, setChartsEl] = useState<HTMLElement | null>(null)
+  const [filterEl, setFilterEl] = useState<HTMLElement | null>(null)
   const { data: recordJobs } = useJobs(undefined, id)
   const [savingField, setSavingField] = useState<string | null>(null)
   // A save refused because someone else changed that field meanwhile.
@@ -172,6 +204,7 @@ export default function RecordDetailPage() {
       !wf.cant_read &&
       (!wf.record_schema || wf.record_schema === record.schema_name),
   )
+  const listTitle = 'Contains'
   const showContains = (hasChildSchemas || descendantTotal > 0) && !!collection
   // The Resolve tab is there while there is something to settle, and stays while
   // the rows just settled are still on screen.
@@ -431,22 +464,139 @@ export default function RecordDetailPage() {
           />
         </TabPanel>
         <TabPanel id="fields" value={shownTab}>
-          {/* With records inside: the fields in a rail beside them; without,
-              the fields have the whole width. */}
-          <div
-            className={
-              showContains && collection
-                ? 'flex flex-col gap-6 lg:flex-row lg:items-start'
-                : ''
-            }
-          >
-            <div
-              className={
-                showContains && collection
-                  ? 'min-w-0 rounded-lg border border-border bg-canvas p-4 lg:w-96 lg:shrink-0'
-                  : 'min-w-0'
-              }
-            >
+          {showContains && collection ? (
+            <div className="flex flex-col gap-3">
+              {/* The filters that decide the charts and the list, above both. */}
+              <div
+                ref={setFilterEl}
+                role="search"
+                aria-label="Filter what is inside"
+                className={
+                  layout.hidden.includes('list')
+                    ? 'hidden'
+                    : 'rounded-lg border border-border bg-canvas p-3'
+                }
+              />
+              {panelRows(layout.order).map((row) => (
+                <div
+                  key={row.join()}
+                  className={
+                    row.length > 1
+                      ? 'grid grid-cols-1 items-stretch gap-3 lg:grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)]'
+                      : ''
+                  }
+                >
+                  {row.map((id) => {
+                    const at = layout.order.indexOf(id)
+                    const common = {
+                      hidden: layout.hidden.includes(id),
+                      onToggle: () => togglePanel(id),
+                      onMove: (by: -1 | 1) => movePanel(id, by),
+                      canMoveEarlier: at > 0,
+                      canMoveLater: at < layout.order.length - 1,
+                    }
+                    if (id === 'fields')
+                      return (
+                        <Panel
+                          key={id}
+                          title="Fields"
+                          {...common}
+                          bodyClassName="max-h-[28rem] overflow-y-auto"
+                        >
+                          <UploadCollectionContext.Provider
+                            value={record.dataset_id}
+                          >
+                            <div className="mb-3">
+                              <RecordStorageSummary
+                                recordId={record.id}
+                                name={
+                                  record.natural_name ?? record.id.slice(0, 8)
+                                }
+                                filesHref={
+                                  showContains ? '?show=files' : undefined
+                                }
+                              />
+                            </div>
+                            <RecordFieldGrid
+                              stacked={!!(showContains && collection)}
+                              fields={
+                                foldFields
+                                  ? allFields.slice(0, FIELDS_FIRST)
+                                  : allFields
+                              }
+                              data={record.data}
+                              computed={{
+                                values: record.derived,
+                                errors: record.formula_errors,
+                              }}
+                              referenceLabels={record.reference_labels}
+                              referenceCollections={
+                                record.reference_collections
+                              }
+                              onSave={saveField}
+                              fileSaver={saveFile}
+                              readOnly={
+                                can('write_records', record.dataset_id)
+                                  ? undefined
+                                  : why('write_records')
+                              }
+                              errors={saveErrors}
+                              onDismissError={() => updateRecord.reset()}
+                              marked={conflictLayout.marked}
+                              extra={(field) => clashView(field.name)}
+                            />
+                            {canFold && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="mt-2"
+                                aria-expanded={allFieldsShown}
+                                onClick={() => setAllFieldsShown((on) => !on)}
+                              >
+                                {allFieldsShown
+                                  ? 'Show fewer'
+                                  : `Show all ${allFields.length} fields`}
+                              </Button>
+                            )}
+                            {showDeleted && (
+                              <DeletedFieldValues
+                                fields={record.deleted_fields ?? []}
+                              />
+                            )}
+                          </UploadCollectionContext.Provider>
+                        </Panel>
+                      )
+                    if (id === 'charts')
+                      return (
+                        <Panel
+                          key={id}
+                          title="Charts"
+                          {...common}
+                          bodyClassName="max-h-[28rem] space-y-3 overflow-y-auto"
+                        >
+                          <div ref={setChartsEl} />
+                        </Panel>
+                      )
+                    return (
+                      <Panel key={id} title={listTitle} {...common}>
+                        <RecordsExplorer
+                          dataset={collection.name}
+                          root={{ id: record.id }}
+                          pollMs={hasActiveJobs ? 2000 : 5000}
+                          runsBarOutside
+                          chartsHost={
+                            layout.hidden.includes('charts') ? null : chartsEl
+                          }
+                          filterHost={filterEl}
+                        />
+                      </Panel>
+                    )
+                  })}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="min-w-0">
               <UploadCollectionContext.Provider value={record.dataset_id}>
                 <div className="mb-3">
                   <RecordStorageSummary
@@ -497,20 +647,7 @@ export default function RecordDetailPage() {
                 )}
               </UploadCollectionContext.Provider>
             </div>
-            {showContains && collection && (
-              <section
-                aria-label="Inside this record"
-                className="min-w-0 flex-1 rounded-lg border border-border bg-canvas p-4"
-              >
-                <RecordsExplorer
-                  dataset={collection.name}
-                  root={{ id: record.id }}
-                  pollMs={hasActiveJobs ? 2000 : 5000}
-                  runsBarOutside
-                />
-              </section>
-            )}
-          </div>
+          )}
         </TabPanel>
 
         <TabPanel id="notes" value={shownTab}>
