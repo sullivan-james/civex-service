@@ -254,8 +254,11 @@ class HostSetupCommand:
     # None: not known (the setup ran as one script and only its whole time is
     # known, or it stopped before this command).
     exit_code: int | None = None
-    # The host kept this line's result from an earlier run (nothing ran now).
+    # The host kept this line's result from an earlier run (nothing ran now:
+    # `seconds` and `exit_code` stay None).
     reused: bool = False
+    # When a reused line was built, if the host knows.
+    built_at: datetime | None = None
 
 
 @dataclass(frozen=True)

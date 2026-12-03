@@ -100,7 +100,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   and "Use this version" makes one the running version. A run's page links
   to the version it ran.
 - A host's setup commands each report whether they were reused from an
-  earlier setup (`reused`).
+  earlier setup (`reused`) and, if so, when that line was built
+  (`HostSetupCommand.built_at`). The run page marks such a line "reused ·
+  built 12 min ago" with no log, and says first which lines were reused and
+  where this set up started.
 - Runs a server waits to approve: a run there can wait for approval before
   anything of it runs (status `approval`). Its page says who caused it, which
   secrets and internet access it would get, and offers Approve and Reject to

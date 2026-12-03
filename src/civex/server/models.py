@@ -3049,6 +3049,9 @@ class SetupCommandResponse(BaseModel):
     seconds: float | None = None
     exit_code: int | None = None
     reused: bool = False
+    built_at: datetime | None = Field(
+        default=None, description="When a reused line was built, if known."
+    )
 
 
 class StepBuiltResponse(BaseModel):
@@ -3106,6 +3109,7 @@ class StepBuiltResponse(BaseModel):
                     seconds=c.seconds,
                     exit_code=c.exit_code,
                     reused=c.reused,
+                    built_at=c.built_at,
                 )
                 for c in e.setup[:MAX_SETUP_COMMANDS]
             ],

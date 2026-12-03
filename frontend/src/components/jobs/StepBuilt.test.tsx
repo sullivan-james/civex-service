@@ -66,6 +66,49 @@ describe('StepBuilt', () => {
     expect(screen.queryByText('pip install numpy')).toBeNull()
   })
 
+  it('marks reused setup lines and says where this set up started', () => {
+    const at = new Date(Date.now() - 12 * 60_000).toISOString()
+    const logs: string[] = []
+    render(
+      <StepBuilt
+        built={{
+          ...built,
+          setup: [
+            { command: 'apt-get update', reused: true, built_at: at },
+            { command: 'pip install numpy', seconds: 30, exit_code: 0 },
+          ],
+        }}
+        onSetupLog={(c) => logs.push(c)}
+      />,
+    )
+    expect(
+      screen.getByText(
+        'Line 1 reused from an earlier set up (built 12 min ago); set up from line 2',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('reused · built 12 min ago')).toBeInTheDocument()
+    // only the line this run ran has a log
+    expect(screen.getAllByRole('button', { name: 'Log' })).toHaveLength(1)
+  })
+
+  it('reads an older all-reused report from its flag alone', () => {
+    render(
+      <StepBuilt
+        built={{
+          ...built,
+          setup_reused_from: new Date(Date.now() - 2 * 3600_000).toISOString(),
+          setup: [{ command: 'pip install numpy', seconds: 16, exit_code: 0 }],
+        }}
+        onSetupLog={() => {}}
+      />,
+    )
+    expect(
+      screen.getByText('Reused from an earlier set up (built 2 h ago)'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/exit 0/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Log' })).toBeNull()
+  })
+
   it('leaves out what was not said', () => {
     expect(preparedText({ setup: [], packages: [], packages_more: 0 })).toBe('')
     const { container } = render(<StepBuilt facts={{}} />)

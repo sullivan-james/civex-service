@@ -3,6 +3,7 @@ import type { StepBuilt as Built } from '../../api/workflows'
 import { Button } from '../ui'
 import { formatTimestamp } from '../../utils/dates'
 import { cpuTimeText, resourcesText, secs } from '../../utils/stepBuilt'
+import { ago } from '../../utils/syncState'
 
 /** Packages shown before "+N more". */
 const SHOWN_PACKAGES = 12
@@ -16,6 +17,26 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
       <div className="min-w-0 [overflow-wrap:anywhere]">{children}</div>
     </li>
   )
+}
+
+type SetupLine = Built['setup'][number]
+
+/** A line taken from an earlier set up. A report that says the whole setup
+ * was reused but marks no line (older hosts) means every line was. */
+const isReused = (b: Built, c: SetupLine) =>
+  c.reused === true || (!!b.setup_reused_from && !b.setup.some((x) => x.reused))
+
+/** Before the lines, when some came from an earlier set up: which ones, when
+ * they were built, and where this one started. */
+function setupLead(b: Built): string | null {
+  const n = b.setup.findIndex((c) => !isReused(b, c))
+  const count = n === -1 ? b.setup.length : n
+  if (count === 0) return null
+  const when = b.setup[0].built_at ?? b.setup_reused_from
+  const built = when ? ` (built ${ago(when)})` : ''
+  if (n === -1) return `Reused from an earlier set up${built}`
+  const lines = count === 1 ? 'Line 1' : `Lines 1–${count}`
+  return `${lines} reused from an earlier set up${built}; set up from line ${count + 1}`
 }
 
 /** How a step's environment was made, in the order it happened: the image,
@@ -55,6 +76,7 @@ export default function StepBuilt({
     ? b.packages
     : b.packages.slice(0, SHOWN_PACKAGES)
   const hidden = b.packages.length - packages.length
+  const lead = setupLead(b)
   const resources = resourcesText(b)
   // What it used, said only when the host measured something; a part it did
   // not measure is "not measured", never 0.
@@ -116,43 +138,63 @@ export default function StepBuilt({
             )}
           </Row>
         )}
-        {b.setup_reused_from ? (
+        {b.setup.length > 0 ? (
           <Row label="Setup">
-            Reused an environment prepared{' '}
-            {formatTimestamp(b.setup_reused_from, { seconds: false })}
-          </Row>
-        ) : (
-          b.setup.length > 0 && (
-            <Row label="Setup">
-              <ol className="flex flex-col gap-0.5">
-                {b.setup.map((c, i) => (
+            {lead && <p className="text-fg-muted">{lead}</p>}
+            <ol className="flex flex-col gap-0.5">
+              {b.setup.map((c, i) => {
+                const reused = isReused(b, c)
+                const built = c.built_at ?? b.setup_reused_from
+                return (
                   <li key={i} className="flex gap-2">
                     <span className="min-w-0 flex-1 font-mono">
                       {c.command}
                     </span>
-                    <span className="shrink-0 text-fg-muted">
-                      {secs(c.seconds)}
-                      {c.exit_code != null && (
-                        <span
-                          className={c.exit_code === 0 ? '' : 'text-danger'}
-                        >
-                          {' '}
-                          exit {c.exit_code}
-                        </span>
-                      )}
-                    </span>
-                    {onSetupLog && (
-                      <Button
-                        variant="link"
-                        size="sm"
-                        onClick={() => onSetupLog(c.command)}
+                    {reused ? (
+                      <span
+                        className="shrink-0 text-fg-muted"
+                        title={
+                          built
+                            ? formatTimestamp(built, { seconds: false })
+                            : undefined
+                        }
                       >
-                        Log
-                      </Button>
+                        reused{built && ` · built ${ago(built)}`}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="shrink-0 text-fg-muted">
+                          {secs(c.seconds)}
+                          {c.exit_code != null && (
+                            <span
+                              className={c.exit_code === 0 ? '' : 'text-danger'}
+                            >
+                              {' '}
+                              exit {c.exit_code}
+                            </span>
+                          )}
+                        </span>
+                        {onSetupLog && (
+                          <Button
+                            variant="link"
+                            size="sm"
+                            onClick={() => onSetupLog(c.command)}
+                          >
+                            Log
+                          </Button>
+                        )}
+                      </>
                     )}
                   </li>
-                ))}
-              </ol>
+                )
+              })}
+            </ol>
+          </Row>
+        ) : (
+          b.setup_reused_from && (
+            <Row label="Setup">
+              Reused an environment prepared{' '}
+              {formatTimestamp(b.setup_reused_from, { seconds: false })}
             </Row>
           )
         )}
