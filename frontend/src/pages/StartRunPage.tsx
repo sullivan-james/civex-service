@@ -17,7 +17,7 @@ export default function StartRunPage() {
   const { data: record } = useRecord(id)
   const { data: collection } = useCollection(record?.dataset_id ?? '')
   const { data: workflows, isLoading } = useWorkflows()
-  const workflow = workflows?.find((w) => w.stem === stem)
+  const workflow = workflows?.find((w) => w.stem === stem && !w.cant_read)
   const back = `/records/${id}?tab=runs`
   const crumbs = record
     ? recordTrail(collection, [...(record.ancestors ?? []), record])

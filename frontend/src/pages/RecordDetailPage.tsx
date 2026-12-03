@@ -167,7 +167,9 @@ export default function RecordDetailPage() {
     (s) => s.parent_id === schema?.id,
   )
   const applicableWorkflows = (workflows ?? []).filter(
-    (wf) => !wf.record_schema || wf.record_schema === record.schema_name,
+    (wf) =>
+      !wf.cant_read &&
+      (!wf.record_schema || wf.record_schema === record.schema_name),
   )
   const showContains = (hasChildSchemas || descendantTotal > 0) && !!collection
   // The Resolve tab is there while there is something to settle, and stays while
