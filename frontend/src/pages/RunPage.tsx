@@ -356,6 +356,10 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
         )}
         {cost && <div>{cost}</div>}
       </dl>
+      <RunArtifacts
+        runId={run.id}
+        artifacts={(hosted ? run.artifacts : localArtifacts) ?? []}
+      />
       {records ? (
         <section aria-label="What changed">
           <H2>What changed</H2>
@@ -394,10 +398,6 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
         !live &&
         details && <RunImpact runId={run.id} canUndo={!!run.can_undo} />
       )}
-      <RunArtifacts
-        runId={run.id}
-        artifacts={(hosted ? run.artifacts : localArtifacts) ?? []}
-      />
       {run.log &&
         // Open while it goes, and when no step has a log of its own.
         (live || steps.length === 0 ? (

@@ -37,16 +37,21 @@ const show = (v: unknown): string => {
   return s.length > 60 ? `${s.slice(0, 60)}…` : s
 }
 
-/** What a record's run changed: old → new for a few fields, else a count
- * that opens to the fields' names. */
-function Changes({ row }: { row: RunRecordRow }) {
-  const [open, setOpen] = useState(false)
-  // A change that names no field says nothing ("X changed:"): left out.
-  const changes = row.changes.filter(
+// A change that names no field says nothing ("X changed:"): left out.
+const changesOf = (row: RunRecordRow) =>
+  row.changes.filter(
     (c) => c.action !== 'changed' || c.field_count > 0 || c.fields.length > 0,
   )
-  if (changes.length === 0 && row.more_changes === 0)
-    return <span className="text-fg-muted">No change</span>
+
+const changedAny = (row: RunRecordRow) =>
+  changesOf(row).length > 0 || row.more_changes > 0
+
+/** What a record's run changed: old → new for a few fields, else a count
+ * that opens to the fields' names. Nothing for a record it left as it was. */
+function Changes({ row }: { row: RunRecordRow }) {
+  const [open, setOpen] = useState(false)
+  const changes = changesOf(row)
+  if (!changedAny(row)) return null
   return (
     <ul className="flex flex-col gap-0.5">
       {changes.map((c) => {
@@ -148,6 +153,18 @@ export default function RunRecords({
   }
   // A batch's records have no time of their own: no empty column for them.
   const timed = rows.some((r) => r.seconds != null)
+  const changesColumn: DataTableColumn<RunRecordRow> = {
+    key: 'changes',
+    header: 'Changes',
+    // The table sizes to its content: a cap makes long values wrap.
+    render: (r) => (
+      <div className="max-w-[22rem] whitespace-normal">
+        <Changes row={r} />
+      </div>
+    ),
+  }
+  // Nothing changed on this page: no column of empty cells.
+  const changed = rows.some(changedAny)
   const columns: DataTableColumn<RunRecordRow>[] = [
     {
       key: 'record',
@@ -178,16 +195,7 @@ export default function RunRecords({
       ),
     },
     ...(timed ? [timeColumn] : []),
-    {
-      key: 'changes',
-      header: 'Changes',
-      // The table sizes to its content: a cap makes long values wrap.
-      render: (r) => (
-        <div className="max-w-[22rem] whitespace-normal">
-          <Changes row={r} />
-        </div>
-      ),
-    },
+    ...(changed ? [changesColumn] : []),
     {
       key: 'said',
       header: 'Said',
