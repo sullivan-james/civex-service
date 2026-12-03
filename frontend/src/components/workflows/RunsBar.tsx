@@ -145,6 +145,7 @@ export function RunsBar() {
   const qc = useQueryClient()
   const [mem, setMem] = useState<Kept>(kept)
   const [open, setOpen] = useState(false)
+  const [heldAll, setHeldAll] = useState(false)
   const has = useHasFeature()
   const { data } = useQuery({
     queryKey: ['hosted-runs', 'bar'],
@@ -195,8 +196,17 @@ export function RunsBar() {
     },
   })
   const decide = useMutation({
-    mutationFn: ({ id, approve }: { id: string; approve: boolean }) =>
-      approve ? runsApi.approve(id) : runsApi.reject(id),
+    // One at a time: each is checked and applied on its own.
+    mutationFn: async ({
+      ids,
+      approve,
+    }: {
+      ids: string[]
+      approve: boolean
+    }) => {
+      for (const id of ids)
+        await (approve ? runsApi.approve(id) : runsApi.reject(id))
+    },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['hosted-runs'] })
       void qc.invalidateQueries({ queryKey: ['records'] })
@@ -237,24 +247,36 @@ export function RunsBar() {
       : shown.every((r) => r.status === 'completed' && !warned(r))
         ? 'border-success-muted bg-success-subtle'
         : 'border-border bg-canvas-subtle'
+  // What waits for you, one row per workflow however many runs hold changes,
+  // at most three rows; the rest are one "Show all" away.
+  const heldGroups = [...new Set(held.map((r) => r.workflow))].map((w) => {
+    const runs = held.filter((r) => r.workflow === w)
+    return {
+      workflow: w,
+      runs,
+      changes: runs.reduce((n, r) => n + (r.held_count ?? 0), 0),
+    }
+  })
+  const heldRows = heldAll ? heldGroups : heldGroups.slice(0, 3)
   const heldBar = held.length > 0 && (
     <div
       role="region"
       aria-label="Changes waiting for you"
       className="w-full rounded-lg border border-attention-muted bg-attention-subtle px-3 py-2 text-sm"
     >
-      {held.map((r) => (
+      {heldRows.map((g) => (
         <div
-          key={r.id}
+          key={g.workflow}
           className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1"
         >
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            <span className="font-medium">{r.workflow}</span>
+            <span className="font-medium">{g.workflow}</span>
             <span className="text-fg-muted">
               {' · '}
-              {r.held_count != null
-                ? `${r.held_count.toLocaleString()} change${r.held_count === 1 ? '' : 's'} wait for your approval`
+              {g.changes > 0
+                ? `${g.changes.toLocaleString()} change${g.changes === 1 ? '' : 's'} wait for your approval`
                 : 'changes wait for your approval'}
+              {g.runs.length > 1 && ` (${g.runs.length} runs)`}
             </span>
           </span>
           <div className="flex shrink-0 items-center gap-1">
@@ -262,28 +284,37 @@ export function RunsBar() {
               size="sm"
               variant="default"
               disabled={decide.isPending}
-              onClick={() => decide.mutate({ id: r.id, approve: true })}
+              onClick={() =>
+                decide.mutate({ ids: g.runs.map((r) => r.id), approve: true })
+              }
             >
-              Approve
+              {g.runs.length > 1 ? 'Approve all' : 'Approve'}
             </Button>
             <Button
               size="sm"
               disabled={decide.isPending}
-              onClick={() => decide.mutate({ id: r.id, approve: false })}
+              onClick={() =>
+                decide.mutate({ ids: g.runs.map((r) => r.id), approve: false })
+              }
             >
-              Reject
+              {g.runs.length > 1 ? 'Reject all' : 'Reject'}
             </Button>
             <Button
               size="sm"
               variant="link"
-              to={`/runs/${encodeURIComponent(r.id)}`}
-              aria-label={`Review ${r.workflow}`}
+              to={`/runs/${encodeURIComponent(g.runs[0].id)}`}
+              aria-label={`Review ${g.workflow}`}
             >
               Review
             </Button>
           </div>
         </div>
       ))}
+      {heldGroups.length > 3 && (
+        <Button size="sm" variant="link" onClick={() => setHeldAll((o) => !o)}>
+          {heldAll ? 'Show fewer' : `Show all (${heldGroups.length - 3} more)`}
+        </Button>
+      )}
       {decide.error && (
         <p role="alert" className="text-sm text-danger">
           {errorMessage(decide.error)}

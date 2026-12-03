@@ -125,6 +125,8 @@ export interface RecordsExplorerProps extends ExplorerScope {
    * and each row's own button call this instead of opening the record, and
    * the tools that change, export, release or pin records are hidden. */
   onPick?: (row: RecordsTableRow) => void
+  /** Leave the runs bar to the page around (a record page shows it at the top). */
+  runsBarOutside?: boolean
   /** The label of each row's button when `onPick` is set. */
   pickLabel?: string
 }
@@ -152,6 +154,7 @@ export function RecordsExplorer({
   scopeLabel,
   toolbarActions,
   onPick,
+  runsBarOutside = false,
   pickLabel = 'Choose',
   ...scope
 }: RecordsExplorerProps) {
@@ -722,7 +725,7 @@ export function RecordsExplorer({
           <ScopeTrail items={trail} heading={listedLabel} />
         )}
         {/* Runs you started, under the heading and above the list. */}
-        {!onPick && <RunsBar />}
+        {!onPick && !runsBarOutside && <RunsBar />}
         {inside && kindsInside.length > 0 && (
           // What it contains, a kind at a time: the section's own heading.
           <div

@@ -81,14 +81,20 @@ describe('changes waiting for approval', () => {
     list.mockResolvedValue([
       run({ status: 'review', mine: true, held_count: 10 }),
       run({ id: 'r2', status: 'review', mine: false, held_count: 3 }),
+      run({ id: 'r3', status: 'review', mine: true, held_count: 5 }),
     ])
     show()
+    // One row for the workflow, however many of its runs hold changes.
     expect(
-      await screen.findByText(/10 changes wait for your approval/),
+      await screen.findByText(/15 changes wait for your approval/),
     ).toBeInTheDocument()
     expect(screen.queryByText(/3 changes/)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Approve all' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Reject all' }),
+    ).toBeInTheDocument()
     expect(
       screen.getByRole('link', { name: 'Review Classify whistles' }),
     ).toBeInTheDocument()

@@ -34,6 +34,7 @@ import {
 import { ReferencedBy } from '../components/records/ReferencedBy'
 import { displayLabel } from '../utils/naming'
 import { RecordsExplorer } from '../components/explorer/RecordsExplorer'
+import { RunsBar } from '../components/workflows/RunsBar'
 import { CollectionTimeZone } from '../components/records/CollectionTimeZone'
 import { RecordPageFrame } from '../components/records/RecordPageFrame'
 import { fieldSaveErrors } from '../components/records/saveErrors'
@@ -407,6 +408,7 @@ export default function RecordDetailPage() {
           </>
         }
       >
+        <RunsBar />
         <ReviewStepper recordId={record.id} active={shownTab === 'resolve'} />
         <OrphanBanner record={record} onDelete={() => setConfirmDelete(true)} />
         {shownTab === 'fields' && (
@@ -429,64 +431,85 @@ export default function RecordDetailPage() {
           />
         </TabPanel>
         <TabPanel id="fields" value={shownTab}>
-          <UploadCollectionContext.Provider value={record.dataset_id}>
-            <div className="mb-3">
-              <RecordStorageSummary
-                recordId={record.id}
-                name={record.natural_name ?? record.id.slice(0, 8)}
-                filesHref={showContains ? '?show=files' : undefined}
-              />
-            </div>
-            <RecordFieldGrid
-              fields={foldFields ? allFields.slice(0, FIELDS_FIRST) : allFields}
-              data={record.data}
-              computed={{
-                values: record.derived,
-                errors: record.formula_errors,
-              }}
-              referenceLabels={record.reference_labels}
-              referenceCollections={record.reference_collections}
-              onSave={saveField}
-              fileSaver={saveFile}
-              readOnly={
-                can('write_records', record.dataset_id)
-                  ? undefined
-                  : why('write_records')
+          {/* With records inside: the fields in a rail beside them; without,
+              the fields have the whole width. */}
+          <div
+            className={
+              showContains && collection
+                ? 'flex flex-col gap-6 lg:flex-row lg:items-start'
+                : ''
+            }
+          >
+            <div
+              className={
+                showContains && collection
+                  ? 'min-w-0 lg:w-80 lg:shrink-0'
+                  : 'min-w-0'
               }
-              errors={saveErrors}
-              onDismissError={() => updateRecord.reset()}
-              marked={conflictLayout.marked}
-              extra={(field) => clashView(field.name)}
-            />
-            {canFold && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="mt-2"
-                aria-expanded={allFieldsShown}
-                onClick={() => setAllFieldsShown((on) => !on)}
-              >
-                {allFieldsShown
-                  ? 'Show fewer'
-                  : `Show all ${allFields.length} fields`}
-              </Button>
-            )}
-            {showDeleted && (
-              <DeletedFieldValues fields={record.deleted_fields ?? []} />
-            )}
-          </UploadCollectionContext.Provider>
-          {showContains && collection && (
-            <section
-              aria-label="Inside this record"
-              className="mt-8 space-y-3 border-t border-border pt-6"
             >
-              <RecordsExplorer
-                dataset={collection.name}
-                root={{ id: record.id }}
-                pollMs={hasActiveJobs ? 2000 : 5000}
-              />
-            </section>
-          )}
+              <UploadCollectionContext.Provider value={record.dataset_id}>
+                <div className="mb-3">
+                  <RecordStorageSummary
+                    recordId={record.id}
+                    name={record.natural_name ?? record.id.slice(0, 8)}
+                    filesHref={showContains ? '?show=files' : undefined}
+                  />
+                </div>
+                <RecordFieldGrid
+                  fields={
+                    foldFields ? allFields.slice(0, FIELDS_FIRST) : allFields
+                  }
+                  data={record.data}
+                  computed={{
+                    values: record.derived,
+                    errors: record.formula_errors,
+                  }}
+                  referenceLabels={record.reference_labels}
+                  referenceCollections={record.reference_collections}
+                  onSave={saveField}
+                  fileSaver={saveFile}
+                  readOnly={
+                    can('write_records', record.dataset_id)
+                      ? undefined
+                      : why('write_records')
+                  }
+                  errors={saveErrors}
+                  onDismissError={() => updateRecord.reset()}
+                  marked={conflictLayout.marked}
+                  extra={(field) => clashView(field.name)}
+                />
+                {canFold && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="mt-2"
+                    aria-expanded={allFieldsShown}
+                    onClick={() => setAllFieldsShown((on) => !on)}
+                  >
+                    {allFieldsShown
+                      ? 'Show fewer'
+                      : `Show all ${allFields.length} fields`}
+                  </Button>
+                )}
+                {showDeleted && (
+                  <DeletedFieldValues fields={record.deleted_fields ?? []} />
+                )}
+              </UploadCollectionContext.Provider>
+            </div>
+            {showContains && collection && (
+              <section
+                aria-label="Inside this record"
+                className="min-w-0 flex-1"
+              >
+                <RecordsExplorer
+                  dataset={collection.name}
+                  root={{ id: record.id }}
+                  pollMs={hasActiveJobs ? 2000 : 5000}
+                  runsBarOutside
+                />
+              </section>
+            )}
+          </div>
         </TabPanel>
 
         <TabPanel id="notes" value={shownTab}>
