@@ -16,8 +16,6 @@ setup:
     image: python:3.12-slim
     commands:
       - pip install numpy
-  computer:
-    commands: [pip install numpy]
 needs:
   resources: {cpu: 2, timeout: 120}
 permissions:
@@ -50,7 +48,6 @@ describe('the editor model', () => {
     const d = draft(RUN_FLOW)
     expect(d.setup).toEqual({
       hub: { image: 'python:3.12-slim', commands: ['pip install numpy'] },
-      computer: { commands: ['pip install numpy'] },
     })
     expect(d.resources).toEqual({ cpu: 2, timeout: 120 })
     expect(d.permissions).toEqual({
@@ -85,9 +82,7 @@ describe('the editor model', () => {
   it('runs on computers only without a hub setup', () => {
     const d = draft(RUN_FLOW)
     const out = writeDraft(RUN_FLOW, { ...d, setup: { ...d.setup, hub: null } })
-    expect(parse(out).setup).toEqual({
-      computer: { commands: ['pip install numpy'] },
-    })
+    expect(parse(out).setup).toBeUndefined()
     expect(placesOf(draft(out))).toEqual(['computers'])
   })
 

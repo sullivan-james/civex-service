@@ -168,7 +168,6 @@ describe('the Settings tab', () => {
       nightly({
         setup: {
           hub: { image: 'python:3.12-slim', commands: [] },
-          computer: { commands: [] },
         },
       }),
     )

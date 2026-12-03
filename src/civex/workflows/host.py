@@ -267,8 +267,8 @@ class Definition:
     needs: dict[str, Any] = field(default_factory=dict)
     steps: list[dict[str, Any]] = field(default_factory=list)
     image: str | None = None  # the hub setup's image
-    #: Per place, what is prepared before the steps run:
-    #: `{"hub": {"image", "commands"} | None, "computer": {"commands"} | None}`.
+    #: What a host prepares before the steps run:
+    #: `{"hub": {"image", "commands"}}` (empty when it has none).
     setup: dict[str, Any] = field(default_factory=dict)
     #: Where this version can run: "hub" and/or "computers".
     places: list[str] = field(default_factory=list)

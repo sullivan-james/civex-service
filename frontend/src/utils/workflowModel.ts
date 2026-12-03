@@ -44,8 +44,6 @@ export interface DraftSetup {
   /** On the hub: a pinned base image and commands on top; null = none (a
    * workflow with commands then can't run on the hub). */
   hub: { image: string; commands: string[] } | null
-  /** On computers: commands run in the workflow's folder (no root). */
-  computer: { commands: string[] }
 }
 
 /** What it reaches on the internet (`permissions.network`): `setup` the
@@ -280,7 +278,7 @@ export function emptyDraft(): WorkflowDraft {
     schedule: null,
     after: null,
     onlyWhere: null,
-    setup: { hub: null, computer: { commands: [] } },
+    setup: { hub: null },
     resources: {},
     permissions: emptyPermissions(),
     inputs: [],
@@ -325,7 +323,6 @@ function readSetup(raw: unknown): DraftSetup {
     hub: hub
       ? { image: text(hub.image), commands: strings(hub.commands) }
       : null,
-    computer: { commands: strings(plain(setup.computer).commands) },
   }
 }
 
@@ -532,17 +529,13 @@ function writeRun(doc: Doc, node: YAMLMap, run: DraftRun) {
 /** `setup:` with a place's map only when it says something. */
 function writeSetup(doc: Doc, root: YAMLMap, setup: DraftSetup) {
   const hub = setup.hub
-  const computer = setup.computer.commands
-  if (!hub && computer.length === 0) return void root.delete('setup')
+  if (!hub) return void root.delete('setup')
   const map = mapAt(doc, root, 'setup')
   if (hub) {
     const h = mapAt(doc, map, 'hub')
     put(doc, h, 'image', hub.image || undefined)
     putList(doc, h, 'commands', hub.commands)
   } else map.delete('hub')
-  if (computer.length)
-    putList(doc, mapAt(doc, map, 'computer'), 'commands', computer)
-  else map.delete('computer')
 }
 
 /** `needs.resources`, only the keys set; other `needs` keys stay. */
@@ -668,7 +661,7 @@ export function writeDraft(content: string, draft: WorkflowDraft): string {
     if (triggers.items.length === 0) root.delete('triggers')
   }
 
-  if (draft.setup.hub || draft.setup.computer.commands.length) addTop('setup')
+  if (draft.setup.hub) addTop('setup')
   writeSetup(doc, root, draft.setup)
   if (Object.keys(draft.resources).length) addTop('needs')
   writeResources(doc, root, draft.resources)

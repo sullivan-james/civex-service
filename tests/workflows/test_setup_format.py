@@ -1,6 +1,6 @@
 """The workflow format: a command step is a name, one `run:` line and its
 `files:`; per-place setup sits beside the shared steps (`setup.hub`: a base
-image and lines; `setup.computer`: lines); a built-ins-only workflow needs no
+image and lines); a built-ins-only workflow needs no
 setup and runs anywhere. Old custom-code forms are refused with a short
 message."""
 
@@ -49,9 +49,6 @@ setup:
     image: {PINNED}
     commands:
       - R -e 'install.packages("jsonlite")'
-  computer:
-    commands:
-      - Rscript -e 'renv::restore()'
 steps:
   - id: fit
     run: Rscript fit.R
@@ -67,9 +64,6 @@ steps:
 def test_commands_without_hub_setup_run_on_computers_only() -> None:
     wf = _wf("""
 name: fit
-setup:
-  computer:
-    commands: [pip install pandas]
 steps:
   - id: fit
     run: python fit.py

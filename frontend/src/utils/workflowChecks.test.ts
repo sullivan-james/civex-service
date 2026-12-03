@@ -21,7 +21,6 @@ describe('checkDraft', () => {
       schedule: { cron: '* *', records: true, where: null, limit: null },
       setup: {
         hub: { image: 'a b', commands: [] },
-        computer: { commands: [] },
       },
       steps: [runStep({ command: ' ' })],
     }
@@ -36,7 +35,7 @@ describe('checkDraft', () => {
       ...emptyDraft(),
       name: 'A',
       schema: 'rec',
-      setup: { hub: { image: ' ', commands: [] }, computer: { commands: [] } },
+      setup: { hub: { image: ' ', commands: [] } },
       steps: [runStep({ command: 'a\nb', files: ['nope'] })],
     }
     const p = checkDraft(d, ['audio'])

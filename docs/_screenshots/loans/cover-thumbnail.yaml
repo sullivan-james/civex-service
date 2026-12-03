@@ -4,8 +4,6 @@ setup:
   hub:
     image: python:3.12-slim
     commands: [pip install pillow]
-  computer:
-    commands: [pip install pillow]
 permissions:
   data:
     - kind: book

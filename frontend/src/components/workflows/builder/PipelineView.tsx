@@ -210,7 +210,7 @@ const NEEDS = (
  * commands each place runs. */
 function setupLine(draft: WorkflowDraft): string {
   const lines = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`
-  const { hub, computer } = draft.setup
+  const { hub } = draft.setup
   const parts = [
     ...(hub
       ? [
@@ -218,9 +218,6 @@ function setupLine(draft: WorkflowDraft): string {
             ? `${hub.image} · ${lines(hub.commands.length)}`
             : hub.image,
         ]
-      : []),
-    ...(computer.commands.length
-      ? [`on a computer: ${lines(computer.commands.length)}`]
       : []),
   ]
   return parts.join(' · ') || 'Nothing to set up'

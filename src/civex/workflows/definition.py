@@ -61,7 +61,7 @@ STEP_KEYS = {"command", "files"}
 #: Where the settings a step or workflow once had went.
 _MOVED = {
     "image": "the image goes in `setup: {hub: {image: ...}}`",
-    "setup": "setup commands go in the workflow's `setup:` (`hub:` or `computer:`)",
+    "setup": "setup commands go in the workflow's `setup:` (`hub:` with an `image` and `commands`)",
     "env": "set variables in the command or a script",
     "cache": "setup is kept between runs by itself; there is no `cache`",
     "children": "`children` was removed",
@@ -387,19 +387,6 @@ class HubSetup(BaseModel):
     _each = field_validator("commands")(_one_line_each)
 
 
-class ComputerSetup(BaseModel):
-    """How a computer prepares for the workflow's `run:` steps: `commands` run
-    in order, each one line run with bash, that install into the workflow's own
-    folder of tools (never the system)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    commands: list[str] = []
-
-    _lines = field_validator("commands", mode="before")(_setup_lines)
-    _each = field_validator("commands")(_one_line_each)
-
-
 #: A site a workflow may reach: a host name (`example.com`), every name under
 #: one (`*.example.com`), either with an optional port (`example.com:8443`).
 _SITE = re.compile(
@@ -517,13 +504,12 @@ class Permissions(BaseModel):
 
 
 class Setup(BaseModel):
-    """Per place, in the same version: what is prepared before the steps run.
-    A place with none uses its own tools."""
+    """What is prepared before the steps run on a host. A computer uses its own
+    tools: whoever installs the workflow there sets that up."""
 
     model_config = ConfigDict(extra="forbid")
 
     hub: HubSetup | None = None
-    computer: ComputerSetup | None = None
 
 
 class WorkflowDef(BaseModel):

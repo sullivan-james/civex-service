@@ -335,11 +335,7 @@ export function WorkflowBuilder({
     // The first commands step of a workflow with no setup runs on the hub,
     // in the default environment, until someone chooses otherwise.
     const firstCode = pick.kind === 'code' && !draft.steps.some((s) => s.run)
-    if (
-      firstCode &&
-      !draft.setup.hub &&
-      draft.setup.computer.commands.length === 0
-    )
+    if (firstCode && !draft.setup.hub)
       set({
         steps,
         setup: {
