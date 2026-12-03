@@ -40,15 +40,6 @@ export function resourcesLine(r: DraftResources): string {
   return `Up to ${cpu} CPU core${cpu === 1 ? '' : 's'} · ${mem.toLocaleString('en')} MB memory · ${scratch.toLocaleString('en')} MB scratch · ${time}`
 }
 
-/** The setup lines a run of this workflow made: done (set up or kept). */
-export function doneLines(built: StepBuilt | null | undefined): Set<string> {
-  return new Set(
-    (built?.setup ?? [])
-      .filter((s) => s.reused || s.exit_code === 0)
-      .map((s) => s.command.trim()),
-  )
-}
-
 /** The setup commands in a code window, one per line (blank lines and
  * unchanged text are kept as typed; the saved list drops blank lines). */
 function CommandRows({
