@@ -402,9 +402,9 @@ describe('warnings on a host run', () => {
         '/runs/w1',
       ),
     )
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Warnings (2)' }),
-    )
+    expect(
+      await screen.findByRole('heading', { name: '2 warnings' }),
+    ).toBeInTheDocument()
     const section = screen.getByLabelText('Warnings')
     expect(within(section).getByText(/odd rate/)).toBeInTheDocument()
     expect(within(section).getByText(/no name/)).toBeInTheDocument()
