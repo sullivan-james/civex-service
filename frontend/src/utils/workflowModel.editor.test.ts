@@ -25,7 +25,7 @@ permissions:
     - kind: Selection
       fields: [mean]
       can: [update]
-  network: setup
+  network: {steps: [api.example.com]}
   secrets: [API_KEY]
 triggers:
   record_updated:
@@ -56,7 +56,7 @@ describe('the editor model', () => {
     expect(d.permissions).toEqual({
       data: [{ kind: 'Selection', fields: ['mean'], can: ['update'] }],
       review: false,
-      network: 'setup',
+      network: { setup: [], steps: ['api.example.com'] },
       secrets: ['API_KEY'],
       computer: 'own_folder',
     })

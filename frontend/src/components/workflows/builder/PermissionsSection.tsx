@@ -10,12 +10,14 @@ import {
   Input,
   SegmentedControl,
   Select,
+  Subheading,
 } from '../../ui'
 import { Plus, X } from '../../ui/icons'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
 import { displayLabel } from '../../../utils/naming'
 import {
   CHANGE_OPS,
+  cleanSite,
   type ChangeOp,
   type ComputerAccess,
   type DataRule,
@@ -206,28 +208,154 @@ export function DataAccess({
   )
 }
 
-/** How much of the internet its steps reach. */
+/** Sites, added one at a time: a list of names, each removable. */
+export function SiteList({
+  sites,
+  label,
+  onChange,
+  readOnly = false,
+}: {
+  sites: string[]
+  label: string
+  onChange: (sites: string[]) => void
+  readOnly?: boolean
+}) {
+  const [typed, setTyped] = useState('')
+  const [bad, setBad] = useState(false)
+  const add = () => {
+    const site = cleanSite(typed)
+    if (!site) return setBad(true)
+    if (!sites.includes(site)) onChange([...sites, site])
+    setTyped('')
+    setBad(false)
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {sites.length > 0 && (
+        <ul className="flex flex-wrap gap-2" aria-label={label}>
+          {sites.map((site) => (
+            <li
+              key={site}
+              className="flex items-center gap-1 rounded border border-border px-2 py-0.5 font-mono text-xs"
+            >
+              {site}
+              {!readOnly && (
+                <IconButton
+                  icon={X}
+                  size="sm"
+                  aria-label={`Remove ${site}`}
+                  onClick={() => onChange(sites.filter((x) => x !== site))}
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!readOnly && (
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            add()
+          }}
+        >
+          <Input
+            size="sm"
+            aria-label={`Add a site: ${label}`}
+            className="w-64 font-mono"
+            placeholder="example.com"
+            value={typed}
+            onChange={(e) => {
+              setTyped(e.target.value)
+              setBad(false)
+            }}
+          />
+          <Button size="sm" type="submit" disabled={!typed.trim()}>
+            Add
+          </Button>
+          {bad && (
+            <span className="text-sm text-danger">
+              A site's name only, like example.com or *.example.com
+            </span>
+          )}
+        </form>
+      )}
+    </div>
+  )
+}
+
+type StepsReach = 'none' | 'sites' | 'any'
+
+/** What it reaches on the internet: while setting up (package sites always,
+ * plus these) and while its steps run (none, these sites, or any). */
 export function InternetChoice({
   permissions,
   onChange,
+  onComputers = false,
   readOnly = false,
 }: {
   permissions: DraftPermissions
   onChange: (next: Partial<DraftPermissions>) => void
+  /** It also runs on computers, where only "any site" gives steps internet. */
+  onComputers?: boolean
   readOnly?: boolean
 }) {
+  const net = permissions.network
+  const set = (next: Partial<Network>) =>
+    !readOnly && onChange({ network: { ...net, ...next } })
+  // "Only these sites" with none added yet writes nothing, so it is held here.
+  const [choosing, setChoosing] = useState(false)
+  const reach: StepsReach = Array.isArray(net.steps)
+    ? 'sites'
+    : choosing && net.steps === 'none'
+      ? 'sites'
+      : net.steps
+  const sites = Array.isArray(net.steps) ? net.steps : []
   return (
-    <SegmentedControl<Network>
-      size="sm"
-      label="Internet"
-      value={permissions.network}
-      options={[
-        { value: 'none', label: 'None' },
-        { value: 'setup', label: 'Installing only' },
-        { value: 'full', label: 'Full' },
-      ]}
-      onChange={(network) => !readOnly && onChange({ network })}
-    />
+    <div className="flex flex-col gap-5">
+      <section className="flex flex-col gap-2">
+        <Subheading as="h3">While setting up</Subheading>
+        <p className="text-sm text-fg-muted">
+          Package sites are always allowed. Add any other site setup needs.
+        </p>
+        <SiteList
+          label="Sites while setting up"
+          sites={net.setup}
+          readOnly={readOnly}
+          onChange={(setup) => set({ setup })}
+        />
+      </section>
+      <section className="flex flex-col gap-2">
+        <Subheading as="h3">While steps run</Subheading>
+        <SegmentedControl<StepsReach>
+          size="sm"
+          label="While steps run"
+          value={reach}
+          options={[
+            { value: 'none', label: 'No internet' },
+            { value: 'sites', label: 'Only these sites' },
+            { value: 'any', label: 'Any site' },
+          ]}
+          onChange={(r) => {
+            setChoosing(r === 'sites')
+            set({ steps: r === 'sites' ? (sites.length ? sites : 'none') : r })
+          }}
+        />
+        {reach === 'sites' && (
+          <SiteList
+            label="Sites while steps run"
+            sites={sites}
+            readOnly={readOnly}
+            onChange={(steps) => set({ steps: steps.length ? steps : 'none' })}
+          />
+        )}
+        {onComputers && reach === 'sites' && (
+          <p className="text-sm text-fg-muted">
+            On a computer, steps get no internet unless this is Any site.
+          </p>
+        )}
+      </section>
+    </div>
   )
 }
 

@@ -8,7 +8,7 @@ function networkText(network: string | null): string | null {
   if (!network || network === 'none') return null
   if (network === 'full') return 'Full internet'
   if (network === 'setup') return 'Internet while setting up'
-  return `Internet: ${network}`
+  return `Internet: only ${network}`
 }
 
 /** Who caused a run and what it would get, one line each. */

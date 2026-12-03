@@ -48,7 +48,61 @@ export interface DraftSetup {
   computer: { commands: string[] }
 }
 
-export type Network = 'none' | 'setup' | 'full'
+/** What it reaches on the internet (`permissions.network`): `setup` the
+ * sites its setup may reach besides package sites (always allowed), `steps`
+ * none, any site, or only these sites. */
+export interface Network {
+  setup: string[]
+  steps: 'none' | 'any' | string[]
+}
+
+const SITE =
+  /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}(:\d{1,5})?$/
+
+/** A typed site cleaned as civex cleans it (lower case, no `https://` or
+ * trailing slash), or null when it isn't a site's name. */
+export function cleanSite(typed: string): string | null {
+  const site = typed
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z]+:\/\//, '')
+    .replace(/\/+$/, '')
+  return SITE.test(site) ? site : null
+}
+
+export function noNetwork(): Network {
+  return { setup: [], steps: 'none' }
+}
+
+/** `network:` as written: the old single words are shorthand. */
+function readNetwork(raw: unknown): Network {
+  if (raw === 'full') return { setup: [], steps: 'any' }
+  if (typeof raw === 'string' || raw == null) return noNetwork()
+  const n = plain(raw)
+  const steps = n.steps
+  return {
+    setup: strings(n.setup),
+    steps:
+      steps === 'any'
+        ? 'any'
+        : Array.isArray(steps)
+          ? strings(steps)
+          : typeof steps === 'string' && steps !== 'none'
+            ? [steps]
+            : 'none',
+  }
+}
+
+/** `network:` with only what differs from no internet; null for none. */
+function networkNode(n: Network): Record<string, unknown> | null {
+  const steps =
+    Array.isArray(n.steps) && n.steps.length === 0 ? 'none' : n.steps
+  const out: Record<string, unknown> = {
+    ...(n.setup.length ? { setup: n.setup } : {}),
+    ...(steps !== 'none' ? { steps } : {}),
+  }
+  return Object.keys(out).length ? out : null
+}
 export type ComputerAccess = 'own_folder' | 'everything'
 
 /** What its runs are allowed (`permissions:`). */
@@ -238,7 +292,7 @@ export function emptyPermissions(): DraftPermissions {
   return {
     data: [],
     review: false,
-    network: 'none',
+    network: noNetwork(),
     secrets: [],
     computer: 'own_folder',
   }
@@ -290,7 +344,7 @@ function readPermissions(raw: unknown): DraftPermissions {
   return {
     data: readData(p.data),
     review: p.review === true,
-    network: p.network === 'setup' || p.network === 'full' ? p.network : 'none',
+    network: readNetwork(p.network),
     secrets: strings(p.secrets),
     computer: p.computer === 'everything' ? 'everything' : 'own_folder',
   }
@@ -513,7 +567,7 @@ function writePermissions(doc: Doc, root: YAMLMap, p: DraftPermissions) {
   const values: Record<string, unknown> = {
     ...(rules.length ? { data: rules.map(ruleNode) } : {}),
     ...(p.review ? { review: true } : {}),
-    ...(p.network !== 'none' ? { network: p.network } : {}),
+    ...(networkNode(p.network) ? { network: networkNode(p.network) } : {}),
     ...(p.secrets.length ? { secrets: p.secrets } : {}),
     ...(p.computer !== 'own_folder' ? { computer: p.computer } : {}),
   }

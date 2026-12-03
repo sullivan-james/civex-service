@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import {
+  cleanSite,
   newStepId,
   readDraft,
   renameRef,
@@ -254,5 +255,46 @@ steps: []
       }),
     )
     expect(none.triggers).toBeUndefined()
+  })
+})
+
+describe('network', () => {
+  const withNet = (net: string) =>
+    `name: n\nsteps:\n  - id: s\n    run: "true"\npermissions:\n  network: ${net}\n`
+
+  it.each([
+    ['none', { setup: [], steps: 'none' }],
+    ['setup', { setup: [], steps: 'none' }],
+    ['full', { setup: [], steps: 'any' }],
+    [
+      '{setup: [a.org], steps: [b.org]}',
+      { setup: ['a.org'], steps: ['b.org'] },
+    ],
+    ['{steps: any}', { setup: [], steps: 'any' }],
+  ])('reads %s', (net, want) => {
+    expect(draftOf(withNet(net)).permissions.network).toEqual(want)
+  })
+
+  it('writes only what differs from no internet', () => {
+    const base = withNet('full')
+    const d = draftOf(base)
+    d.permissions.network = {
+      setup: ['files.example.com'],
+      steps: ['api.example.com'],
+    }
+    expect(parse(writeDraft(base, d)).permissions.network).toEqual({
+      setup: ['files.example.com'],
+      steps: ['api.example.com'],
+    })
+    d.permissions.network = { setup: [], steps: [] }
+    expect(parse(writeDraft(base, d)).permissions).toBeUndefined()
+  })
+
+  it('cleans a pasted site and refuses what is not one', () => {
+    expect(cleanSite(' HTTPS://Example.com/ ')).toBe('example.com')
+    expect(cleanSite('*.example.com:8443')).toBe('*.example.com:8443')
+    expect(cleanSite('example.com/path')).toBeNull()
+    expect(cleanSite('10.0.0.1')).toBeNull()
+    expect(cleanSite('*')).toBeNull()
   })
 })

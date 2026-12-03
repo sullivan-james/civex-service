@@ -199,6 +199,7 @@ export function WorkflowSettings({
               <InternetChoice
                 permissions={draft.permissions}
                 onChange={perms}
+                onComputers={places.includes('computers')}
               />
               {problems.network && (
                 <p className="text-sm text-danger">{problems.network}</p>

@@ -128,7 +128,7 @@ describe('the Settings tab', () => {
     ).toBeInTheDocument()
     await user.click(within(pages).getByRole('tab', { name: 'Internet' }))
     expect(
-      screen.getByRole('radiogroup', { name: 'Internet' }),
+      screen.getByRole('radiogroup', { name: 'While steps run' }),
     ).toBeInTheDocument()
     await user.click(within(pages).getByRole('tab', { name: 'Secrets' }))
     expect(
@@ -173,7 +173,7 @@ describe('the Settings tab', () => {
     await user.clear(name)
     await user.type(name, 'Tidy up')
     await user.click(screen.getByRole('tab', { name: 'Internet' }))
-    await user.click(screen.getByRole('radio', { name: 'Full' }))
+    await user.click(screen.getByRole('radio', { name: 'Any site' }))
     await user.click(screen.getByRole('tab', { name: 'Steps' }))
     expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -182,7 +182,42 @@ describe('the Settings tab', () => {
     )
     const r = server.saved()
     expect(r.ok && r.draft.name).toBe('Tidy up')
-    expect(r.ok && r.draft.permissions.network).toBe('full')
+    expect(r.ok && r.draft.permissions.network).toEqual({
+      setup: [],
+      steps: 'any',
+    })
+  })
+})
+
+describe('the Internet page', () => {
+  it('adds sites for setup and for the steps', async () => {
+    const user = userEvent.setup()
+    const server = open(nightly())
+    await user.click(await settingsTab())
+    await user.click(screen.getByRole('tab', { name: 'Internet' }))
+    await user.type(
+      screen.getByRole('textbox', {
+        name: 'Add a site: Sites while setting up',
+      }),
+      'https://Files.example.com/{Enter}',
+    )
+    await user.click(screen.getByRole('radio', { name: 'Only these sites' }))
+    const steps = screen.getByRole('textbox', {
+      name: 'Add a site: Sites while steps run',
+    })
+    await user.type(steps, 'example.com/api{Enter}')
+    expect(screen.getByText(/A site's name only/)).toBeInTheDocument()
+    await user.clear(steps)
+    await user.type(steps, 'api.example.com{Enter}')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(server.calls.filter((c) => c.method === 'PUT').length).toBe(1),
+    )
+    const r = server.saved()
+    expect(r.ok && r.draft.permissions.network).toEqual({
+      setup: ['files.example.com'],
+      steps: ['api.example.com'],
+    })
   })
 })
 
