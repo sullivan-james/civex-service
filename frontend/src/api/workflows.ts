@@ -230,7 +230,20 @@ export interface WorkflowRules {
   can_edit: boolean
 }
 
+/** A secret the host keeps for this project's workflows (never its value). */
+export interface WorkflowSecret {
+  name: string
+  updated_at: string | null
+}
+
 export const workflowsApi = {
+  /** The secrets that have a value; 501 where no host keeps them. */
+  secrets: () =>
+    api.get<{ secrets: WorkflowSecret[] }>('/workflows/secrets').then((r) => r.secrets),
+  setSecret: (name: string, value: string) =>
+    api.put<void>(`/workflows/secrets/${encodeURIComponent(name)}`, { value }),
+  deleteSecret: (name: string) =>
+    api.delete<void>(`/workflows/secrets/${encodeURIComponent(name)}`),
   /** The host's rules for it (who may run it, whose runs wait for approval). */
   rules: (stem: string) =>
     api.get<WorkflowRules>(`/workflows/${encodeURIComponent(stem)}/rules`),
