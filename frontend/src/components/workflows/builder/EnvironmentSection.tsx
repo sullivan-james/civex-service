@@ -1,18 +1,8 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import {
-  Button,
-  Card,
-  Field,
-  IconButton,
-  Input,
-  SortableList,
-  Textarea,
-} from '../../ui'
-import { Plus, X } from '../../ui/icons'
-import { runsApi, type StepBuilt } from '../../../api/workflows'
+import { Button, Card, Field, Input } from '../../ui'
 import type { DraftResources, DraftSetup } from '../../../utils/workflowModel'
 import { DEFAULT_ENVIRONMENT } from '../../../utils/workflowEnvironments'
+import { CommandEditor } from '../editor/CommandEditor'
 import { EnvironmentSelect } from '../editor/EnvironmentSelect'
 
 const h = 'text-xs font-semibold uppercase text-fg-subtle'
@@ -59,140 +49,39 @@ export function doneLines(built: StepBuilt | null | undefined): Set<string> {
   )
 }
 
-/** The last run's environment, as the host reports it. */
-function useLastBuilt(stem: string | null): StepBuilt | null {
-  const { data } = useQuery({
-    queryKey: ['workflow-last-built', stem],
-    enabled: !!stem,
-    queryFn: async () => {
-      const runs = await runsApi.list(stem!)
-      const last = runs[0]
-      if (!last) return null
-      const run = await runsApi.get(last.id)
-      return run.steps?.find((s) => s.built)?.built ?? null
-    },
-    staleTime: 30_000,
-  })
-  return data ?? null
-}
-
-/** Command rows: drag to reorder, remove, add; or all of it as text. Each row
- * shows ✓ when it was set up, a dot when it will be on the next run. */
+/** The setup commands in a code window, one per line (blank lines and
+ * unchanged text are kept as typed; the saved list drops blank lines). */
 function CommandRows({
   label,
   commands,
-  done,
   readOnly,
   onChange,
 }: {
   label: string
   commands: string[]
-  /** null: nothing to say per row (computers). */
-  done: Set<string> | null
   readOnly: boolean
   onChange: (commands: string[]) => void
 }) {
-  const [asText, setAsText] = useState(false)
-  const [text, setText] = useState('')
-  const rows = commands.map((c, i) => ({ c, i }))
-  if (asText)
-    return (
-      <div className="space-y-1">
-        <Textarea
-          rows={Math.max(3, commands.length + 1)}
-          className="font-mono text-xs"
-          aria-label={label}
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value)
-            onChange(
-              e.target.value
-                .split('\n')
-                .map((l) => l.trim())
-                .filter(Boolean),
-            )
-          }}
-        />
-        <Button size="sm" variant="link" onClick={() => setAsText(false)}>
-          Edit as rows
-        </Button>
-      </div>
-    )
+  const key = commands.join('\n')
+  const [typed, setTyped] = useState({ text: key, key })
+  // A change from outside (another version, a reset) replaces what was typed;
+  // our own typing keeps its blank lines.
+  if (typed.key !== key) setTyped({ text: key, key })
   return (
-    <div className="space-y-1">
-      {commands.length > 0 && (
-        <SortableList
-          label={label}
-          items={rows}
-          getKey={(r) => String(r.i)}
-          getLabel={(r) => r.c || `Command ${r.i + 1}`}
-          disabled={readOnly}
-          onReorder={(next) => onChange(next.map((r) => r.c))}
-          renderItem={(r) => (
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              {done && (
-                <span
-                  className={`w-3 shrink-0 text-center text-xs ${done.has(r.c.trim()) ? 'text-success' : 'text-fg-subtle'}`}
-                  title={
-                    done.has(r.c.trim())
-                      ? 'Set up'
-                      : 'Will set up on the next run'
-                  }
-                  aria-label={
-                    done.has(r.c.trim())
-                      ? 'Set up'
-                      : 'Will set up on the next run'
-                  }
-                >
-                  {done.has(r.c.trim()) ? '✓' : '•'}
-                </span>
-              )}
-              <Input
-                size="sm"
-                className="min-w-0 flex-1 font-mono"
-                aria-label={`Command ${r.i + 1}`}
-                value={r.c}
-                disabled={readOnly}
-                onChange={(e) =>
-                  onChange(
-                    commands.map((c, j) => (j === r.i ? e.target.value : c)),
-                  )
-                }
-              />
-              {!readOnly && (
-                <IconButton
-                  icon={X}
-                  size="sm"
-                  aria-label={`Remove command ${r.i + 1}`}
-                  onClick={() => onChange(commands.filter((_, j) => j !== r.i))}
-                />
-              )}
-            </div>
-          )}
-        />
-      )}
-      {!readOnly && (
-        <p className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="default"
-            onClick={() => onChange([...commands, ''])}
-          >
-            <Plus size={14} /> Add command
-          </Button>
-          <Button
-            size="sm"
-            variant="link"
-            onClick={() => {
-              setText(commands.join('\n'))
-              setAsText(true)
-            }}
-          >
-            Edit as text
-          </Button>
-        </p>
-      )}
-    </div>
+    <CommandEditor
+      label={label}
+      value={typed.text}
+      placeholder="pip install pandas"
+      onChange={(v) => {
+        if (readOnly) return
+        const list = v
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+        setTyped({ text: v, key: list.join('\n') })
+        onChange(list)
+      }}
+    />
   )
 }
 
@@ -278,7 +167,6 @@ export function ResourcesFields({
 
 /** Environment: what is set up before the steps run, per place. */
 export function EnvironmentSection({
-  stem,
   setup,
   problems = {},
   hasCommands,
@@ -299,8 +187,6 @@ export function EnvironmentSection({
   onChange: (next: { setup?: DraftSetup }) => void
   readOnly?: boolean
 }) {
-  const built = useLastBuilt(stem)
-  const done = doneLines(built)
   const hub = setup.hub
   return (
     <Card title="Environment">
@@ -322,7 +208,6 @@ export function EnvironmentSection({
               <CommandRows
                 label="Commands on the hub"
                 commands={hub.commands}
-                done={done}
                 readOnly={readOnly}
                 onChange={(commands) =>
                   onChange({ setup: { ...setup, hub: { ...hub, commands } } })
@@ -373,7 +258,6 @@ export function EnvironmentSection({
           <CommandRows
             label="Commands on computers"
             commands={setup.computer.commands}
-            done={null}
             readOnly={readOnly}
             onChange={(commands) =>
               onChange({ setup: { ...setup, computer: { commands } } })
