@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { isHostedRun, type Workflow } from '../../api/workflows'
 import { useRunWorkflow } from '../../hooks/useWorkflows'
 import { Button, Menu, useToast } from '../ui'
@@ -28,6 +28,7 @@ export function RunWorkflowButton({
   const toast = useToast()
   const run = useRunWorkflow()
   const navigate = useNavigate()
+  const location = useLocation()
 
   if (workflows.length === 0) return null
 
@@ -57,6 +58,8 @@ export function RunWorkflowButton({
     if (asks(wf)) {
       navigate(
         `/records/${encodeURIComponent(recordId)}/run/${encodeURIComponent(wf.stem)}`,
+        // the form returns here once the run starts
+        { state: { from: location.pathname + location.search } },
       )
       return
     }

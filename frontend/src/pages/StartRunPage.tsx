@@ -1,4 +1,4 @@
-import { useNavigate, useParams } from 'react-router'
+import { useLocation, useNavigate, useParams } from 'react-router'
 import { Page, useToast } from '../components/ui'
 import { ErrorState, LoadingState } from '../components/ui/States'
 import { StartRunForm } from '../components/workflows/StartRunForm'
@@ -13,12 +13,15 @@ import { recordTrail } from '../utils/recordTrail'
 export default function StartRunPage() {
   const { id = '', stem = '' } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const toast = useToast()
   const { data: record } = useRecord(id)
   const { data: collection } = useCollection(record?.dataset_id ?? '')
   const { data: workflows, isLoading } = useWorkflows()
   const workflow = workflows?.find((w) => w.stem === stem && !w.cant_read)
-  const back = `/records/${id}?tab=runs`
+  // Back to where the run was asked for (the record, a list), not its Runs tab.
+  const from = (location.state as { from?: unknown } | null)?.from
+  const back = typeof from === 'string' ? from : `/records/${id}`
   const crumbs = record
     ? recordTrail(collection, [...(record.ancestors ?? []), record])
     : []
@@ -39,10 +42,10 @@ export default function StartRunPage() {
       <StartRunForm
         workflow={workflow}
         recordId={id}
-        onCancel={() => navigate(`/records/${id}`)}
+        onCancel={() => navigate(back)}
         onStarted={() => {
           toast.success(`Started ${workflow.name}.`)
-          navigate(back)
+          navigate(back, { replace: true })
         }}
       />
     </Page>
