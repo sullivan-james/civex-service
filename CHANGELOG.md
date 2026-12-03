@@ -56,6 +56,18 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **Steps reach related records.** Every record in `$CIVEX_RECORDS` and every
+  `civex records find` result carries `parent` (the id of the record it sits
+  inside, or `null`). With `find_records` (or `read`) in
+  `needs.capabilities`, `civex records get ID` reads any record the workflow's
+  account may read, not only the step's own (`--parent` reads the record's
+  parent), and `civex file get ID FIELD` fetches such a record's file to the
+  step's temporary folder (or `--to`), in pieces of 4 MiB checked against its
+  sha256, at most 2 GiB. A record the account may not read answers as missing.
+  Both work on a computer and on a host's runners: the step's socket gains the
+  `get` and `file` requests (protocol version 1; an older host refuses them by
+  name).
+
 - **A step proposes, the save shows.** A step's log says "Proposed: …"; the
   save after the steps is its own stage ("Save changes", in a test "Would
   save") listing per kind and field what was saved, what the workflow's

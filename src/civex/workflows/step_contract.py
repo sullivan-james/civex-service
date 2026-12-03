@@ -129,6 +129,7 @@ REQUEST_SCHEMA: dict[str, Any] = {
                 "properties": {
                     "id": _STR,
                     "schema": _STR,
+                    "parent": {"type": ["string", "null"]},
                     "fields": _OBJ,
                     "files": {"type": "object", "additionalProperties": _STR},
                     "context": _OBJ,
@@ -635,6 +636,11 @@ def _is_kept_file(src: Path, keep: Path | None, work: Path) -> bool:
     return any(r.resolve() in resolved.parents for r in roots)
 
 
+def _parent_id(rec: Any) -> str | None:
+    parent = getattr(rec, "parent_record_id", None)
+    return str(parent) if parent else None
+
+
 def _is_file_ref(v: Any) -> bool:
     return isinstance(v, dict) and "sha256" in v and "filename" in v
 
@@ -683,7 +689,7 @@ def build_request(
     item: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The request for `records`, their files staged under `work/in/<id>/`.
-    `records_file`: also `in/_records.jsonl`, one record per line (`$CIVEX_RECORDS`: `id`, `schema`, `fields`, `context`, and `lookup` as paths relative to the folder holding `in/`).
+    `records_file`: also `in/_records.jsonl`, one record per line (`$CIVEX_RECORDS`: `id`, `schema`, `parent` (the id of the record it sits inside, or null), `fields`, `context`, and `lookup` as paths relative to the folder holding `in/`).
     `find`: the offer of `step_find` for this step, in `context.find`; the
     schemas and the collections the run may write to are staged beside the
     records (`in/_schemas.json`, `in/_collections.json`).
@@ -704,6 +710,7 @@ def build_request(
             {
                 "id": str(rec.id),
                 "schema": rec.schema_name,
+                "parent": _parent_id(rec),
                 "fields": rec.data,
                 "files": files,
                 "context": (extras or {}).get(str(rec.id), {}).get("context", {}),
@@ -719,7 +726,14 @@ def build_request(
                     json.dumps(
                         {
                             k: r[k]
-                            for k in ("id", "schema", "fields", "context", "lookup")
+                            for k in (
+                                "id",
+                                "schema",
+                                "parent",
+                                "fields",
+                                "context",
+                                "lookup",
+                            )
                         },
                         default=str,
                     )

@@ -58,7 +58,7 @@ samples.dtypes
 # site_name           string      (a field of the site each sample is inside)
 # place               object      (the location as GeoJSON)
 # place_lat, place_lon float64    (for points)
-# audio               string      (where the file is on this computer)
+# scan                string      (where the file is on this computer)
 ```
 
 What each kind of field becomes:
@@ -92,16 +92,16 @@ with civex.open() as project:
     df = project.frame(
         "survey-2024",
         "sample",
-        columns=["id", "site_name", "place", "depth", "audio", "lab.title"],
+        columns=["id", "site_name", "place", "depth", "scan", "lab.title"],
         where={"field": "depth", "op": "gt", "value": 10},
     )
 
 df.attrs["units"]   # {"depth": "m"}: each decimal field's unit
 df.attrs["types"]   # {"depth": "float", "place": "geo", ...}: each column's civex type
 
-import soundfile
-for path in df.audio.dropna():
-    signal, rate = soundfile.read(path)
+from PIL import Image
+for path in df.scan.dropna():
+    width, height = Image.open(path).size
 ```
 
 A decimal field with a unit keeps its name as the column's; every value is in

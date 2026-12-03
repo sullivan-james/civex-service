@@ -14,8 +14,8 @@ setup:
   computer: {commands: [Rscript -e 'install.packages("jsonlite")']}
 steps:
   - id: analyse
-    name: Analyse the recording
-    files: [audio]            # only these file fields are given to the step
+    name: Analyse the inventory sheet
+    files: [sheet]            # only these file fields are given to the step
     run: Rscript analysis.R
 ```
 
@@ -43,9 +43,9 @@ A plugin that read the table in a file field and returned values for
 `civex.set_fields`:
 
 ```python
-# _civex/plugins/calculate_contour_statistics.py (before)
+# _civex/plugins/calculate_loan_statistics.py (before)
 class Plugin(PluginBase):
-    id = "project.calculate_contour_statistics"
+    id = "project.calculate_loan_statistics"
     inputs = [IOSpec(name="table", type="table")]
 
     def invoke(self, inputs, config, ctx):
@@ -57,19 +57,19 @@ with `parse-csv` (`civex.table@1`) before it and `civex.set_fields@1` after,
 becomes one step that keeps the algorithm in a file next to the workflow:
 
 ```yaml
-name: Calculate Contour Statistics
-record_schema: Selection
+name: Calculate Loan Statistics
+record_schema: Book
 triggers:
-  record_updated: {schema: Selection, fields: [contour_file]}
+  record_updated: {schema: Book, fields: [loans_file]}
 steps:
   - id: statistics
-    files: [contour_file]
-    run: python3 contour_statistics.py
+    files: [loans_file]
+    run: python3 loan_statistics.py
 ```
 
-where `contour_statistics.py`, in the workflow's folder, is the old file with the `Plugin` class
+where `loan_statistics.py`, in the workflow's folder, is the old file with the `Plugin` class
 removed: its functions (`calculate_statistics` and what it uses) stay, and a
-`main` finds the CSV with `civex file get "$CIVEX_RECORD_ID" contour_file`, reads it with pandas, calls `calculate_statistics` and writes
+`main` finds the CSV with `civex file get "$CIVEX_RECORD_ID" loans_file`, reads it with pandas, calls `calculate_statistics` and writes
 `{"<record id>": {"field": value}}` to `$CIVEX_OUT/set.json`
 (`os.environ["CIVEX_RECORD_ID"]`, `os.environ["CIVEX_OUT"]`). civex saves it
 like `civex records set` would, with the same validation and history, if the
@@ -81,6 +81,7 @@ What changes from a plugin:
 |---|---|
 | `inputs["table"]` from `civex.table@1` | read the file yourself: `civex file get ID FIELD` |
 | `ctx.get_context_record()["id"]` | `$CIVEX_RECORD_ID` |
+| `ctx.get_record(id)`, `ctx.find_records(...)` | `civex records get ID`, `civex records find SCHEMA` ([related records](#related-records)) |
 | `ctx.patch_record(id, fields)` | `civex records set ID field=value`, or `set.json` |
 | `ctx.create_record(...)` | `civex records create SCHEMA field=value` |
 | `{"updates": ...}` into `civex.set_fields@1` | the script sets the fields itself |
@@ -93,7 +94,7 @@ changes in a folder of its own:
 
 | Variable | What it is |
 |---|---|
-| `CIVEX_RECORDS` | a file with the records the run is on, one JSON record (`id`, `schema`, `fields`) per line |
+| `CIVEX_RECORDS` | a file with the records the run is on, one JSON record (`id`, `schema`, `parent`, `fields`) per line; `parent` is the id of the record it sits inside, or `null` |
 | `CIVEX_IN` | a folder of what the step is given |
 | `CIVEX_OUT` | a folder for what the step leaves: `set.json`, files to attach, and the `civex` command's own notes |
 | `CIVEX_PRIOR_OUT` | the folders earlier steps of the run left, so a step can read what they asked for |
@@ -128,7 +129,7 @@ steps:
 
 `civex records find SCHEMA [--where field=value ...] [--limit N] [--fields a,b]`
 prints the project's records of that schema, live, one JSON line each
-(`{"id", "schema", "fields"}`, like `$CIVEX_RECORDS`, plus `collection`). `--where`
+(`{"id", "schema", "parent", "fields"}`, like `$CIVEX_RECORDS`, plus `collection`). `--where`
 is the same `field=value` as `civex record find`, repeatable; `--limit` defaults
 to 1000. It reads what civex has stored: changes not saved yet
 (its own or an earlier step's) are not in it: they are saved when the run ends.
@@ -140,6 +141,43 @@ command says so. The command talks to a unix socket the host serves for the step
 one request per connection and one line of JSON each way (version 1); a page holds
 at most 500 records and 8 MiB, and the command asks for the next until it has
 `--limit`. No network port is involved.
+
+## Related records
+
+With the same capability a step reads any record the workflow's account may
+read, not only its own, and that record's files. In a library where each `Copy`
+sits inside its `Book`:
+
+```yaml
+name: Label the copy
+record_schema: Copy
+needs:
+  capabilities: [find_records]
+steps:
+  - id: label
+    run: bash label.sh
+```
+
+```bash
+# label.sh: the book this copy belongs to, then the cover of another edition
+title=$(civex records get "$CIVEX_RECORD_ID" --parent --field title)
+isbn=$(civex records get "$CIVEX_RECORD_ID" --parent --field first_edition_isbn)
+id=$(civex records find Book --where "isbn=$isbn" --limit 1 \
+       | python3 -c 'import json, sys; print(json.loads(sys.stdin.readline())["id"])')
+cover=$(civex file get "$id" cover)
+```
+
+- `civex records get ID` prints a record as one JSON line. One of the step's
+  own comes from `$CIVEX_RECORDS` (with earlier steps' changes); any other is
+  read live. `--parent` prints the record's parent instead (the record named by
+  its `parent`); `--field NAME` prints one field's value.
+- `civex file get ID FIELD` prints the path of the file in that field. One of
+  the step's own records' files is already there; any other record's is fetched
+  to the step's temporary folder, or to `--to PATH`, and kept there for the
+  rest of the step. It comes in pieces, so memory stays small however large it
+  is; a file over 2 GiB is refused. A field that holds several files is refused.
+- A record the account may not read answers as if it did not exist, and so do
+  its files. Reads are live: changes not saved yet are not in them.
 
 ## Deleting records
 

@@ -5,10 +5,10 @@ Bring files into a workflow. **Where the files come from** (`source`) is one of:
 - **Chosen when the workflow is run** (`run`): whoever runs it drops files in, or
   points at a folder on this computer. This replaces the old workflow-level
   `inputs: {x: {type: files}}`. The step's `id` names it in the run dialog, the
-  command line (`--input <id>=*.wav`) and the API; **What to ask for** (`label`)
+  command line (`--input <id>=*.jpg`) and the API; **What to ask for** (`label`)
   is what the person sees.
 - **A folder on this computer** (`folder`): the files of `folder` that match `glob`
-  (`*.wav`), optionally with `subfolders`. The computer running civex reads them
+  (`*.jpg`), optionally with `subfolders`. The computer running civex reads them
   itself, so **nothing is uploaded** and a run shows how far it has got. Files
   whose content is already stored are not copied again, so reading the same
   folder twice is quick. Hidden files (names starting with a dot) are skipped.
@@ -20,19 +20,19 @@ Bring files into a workflow. **Where the files come from** (`source`) is one of:
 <!-- civex:tables -->
 
 ```yaml
-- id: wavs
+- id: photos
   plugin: civex.files@1
   config:
     source: run
-    label: Sequence WAV files
+    label: Product photos
 
 - id: put
   plugin: civex.save_records@1
   config:
-    schema: sequence_selection
-    match_on: [selection_number]
-    filename_pattern: 'sel_(\d+)'
-    file_field: seq_wav_file
+    schema: item
+    match_on: [item_number]
+    filename_pattern: 'item_(\d+)'
+    file_field: photo
   inputs:
-    files: wavs.files
+    files: photos.files
 ```

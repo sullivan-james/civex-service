@@ -31,8 +31,8 @@ R1, R2 = "rec-one", "rec-two"
 @pytest.fixture
 def step_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A step's world: records.jsonl, input files, an out folder, the env."""
-    (tmp_path / "in" / R1 / "audio").mkdir(parents=True)
-    (tmp_path / "in" / R1 / "audio" / "a.wav").write_bytes(b"wav")
+    (tmp_path / "in" / R1 / "scan").mkdir(parents=True)
+    (tmp_path / "in" / R1 / "scan" / "a.pdf").write_bytes(b"pdf")
     with (tmp_path / "in" / "_records.jsonl").open("w") as f:
         for rid, title in ((R1, "one"), (R2, "two")):
             f.write(
@@ -111,24 +111,24 @@ def test_there_is_no_output_command(step_dir) -> None:
 def test_file_put_and_get(step_dir, tmp_path, capsys) -> None:
     src = tmp_path / "t.txt"
     src.write_text("words")
-    assert cli("file", "put", R1, "transcript_file", str(src), "--name", "x.txt") == 0
-    stored = step_dir / "out" / "step-0" / "files" / R1 / "transcript_file" / "x.txt"
+    assert cli("file", "put", R1, "summary_file", str(src), "--name", "x.txt") == 0
+    stored = step_dir / "out" / "step-0" / "files" / R1 / "summary_file" / "x.txt"
     assert stored.read_text() == "words"
     assert changes(step_dir) == [
         {
             "op": "attach",
             "record": R1,
-            "field": "transcript_file",
-            "path": f"files/{R1}/transcript_file/x.txt",
+            "field": "summary_file",
+            "path": f"files/{R1}/summary_file/x.txt",
             "filename": "x.txt",
         }
     ]
     capsys.readouterr()
-    assert cli("file", "get", R1, "audio") == 0
-    assert capsys.readouterr().out.strip().endswith(f"{R1}/audio/a.wav")
-    assert cli("file", "get", R1, "transcript_file") == 0  # its own pending file
+    assert cli("file", "get", R1, "scan") == 0
+    assert capsys.readouterr().out.strip().endswith(f"{R1}/scan/a.pdf")
+    assert cli("file", "get", R1, "summary_file") == 0  # its own pending file
     assert capsys.readouterr().out.strip() == str(stored)
-    assert cli("file", "get", R2, "audio") == 1
+    assert cli("file", "get", R2, "scan") == 1
     assert cli("file", "put", R1, "f", str(tmp_path / "missing")) == 1
 
 
@@ -155,7 +155,7 @@ def test_a_later_step_sees_the_earlier_ones_changes(
 def test_plain_files_are_an_answer_too(tmp_path) -> None:
     out = tmp_path / "out"
     (out / R1).mkdir(parents=True)
-    (out / R1 / "transcript_file.txt").write_text("hi")
+    (out / R1 / "summary_file.txt").write_text("hi")
     (out / "scratch").mkdir()
     (out / "scratch" / "x.txt").write_text("not an answer")
     (out / "loose.txt").write_text("not an answer")
@@ -169,9 +169,9 @@ def test_plain_files_are_an_answer_too(tmp_path) -> None:
     assert answer["files"] == [
         {
             "record": R1,
-            "field": "transcript_file",
-            "path": f"{R1}/transcript_file.txt",
-            "filename": "transcript_file.txt",
+            "field": "summary_file",
+            "path": f"{R1}/summary_file.txt",
+            "filename": "summary_file.txt",
         }
     ]
 
@@ -903,14 +903,14 @@ def test_a_warning_lets_the_step_go_on_and_is_recorded(world) -> None:
 
 def test_a_failure_stops_the_step_with_its_own_message(world) -> None:
     go, recs, ctx = world
-    with pytest.raises(StepExecutionError, match="bad audio") as e:
+    with pytest.raises(StepExecutionError, match="bad scan") as e:
         go(
             [
                 {
                     "id": "a",
                     "run": 'civex records set "$CIVEX_RECORD_ID" note=x\n'
                     'civex warn "earlier"\n'
-                    'civex fail "bad audio" --record "$CIVEX_RECORD_ID"\n'
+                    'civex fail "bad scan" --record "$CIVEX_RECORD_ID"\n'
                     "echo not-reached > /dev/null\n",
                 }
             ]
@@ -920,7 +920,7 @@ def test_a_failure_stops_the_step_with_its_own_message(world) -> None:
     steps = e.value.step_executions  # type: ignore[attr-defined]
     assert _notes(steps[0]["outputs"]) == [
         ("warn", "earlier", None),
-        ("fail", "bad audio", str(recs[0].id)),
+        ("fail", "bad scan", str(recs[0].id)),
     ]
 
 
@@ -1062,3 +1062,174 @@ def test_a_change_outside_may_change_is_not_saved_and_the_rest_is(world) -> None
     [refused] = wf_ctx.gate.refused
     assert refused["field"] == "title" and refused["op"] == "update"
     assert refused["reason"] == "changes Title, which this workflow may not change"
+
+
+# -- related records: a parent, any readable record, its file -------------------------------
+
+
+def _through_host(app_ctx, record, *args: str) -> int:
+    """`civex <args>` in a step whose host serves the socket for `record`'s
+    run, as the run's account (`app_ctx`)."""
+    import shutil
+    import tempfile
+
+    from civex.workflows import step_find
+
+    wf_ctx = WorkflowContext(record=record, dataset=None, _app_ctx=app_ctx)
+    wf_ctx.capabilities = ["find_records"]
+    folder = Path(tempfile.mkdtemp(prefix="cvx-", dir="/tmp"))
+    try:
+        with step_find.offered(wf_ctx) as token:
+            request = {"context": {"find": token}}
+
+            def run() -> int:
+                os.environ["CIVEX_SOCKET"] = str(folder / "s")
+                try:
+                    return cli(*args)
+                finally:
+                    del os.environ["CIVEX_SOCKET"]
+
+            return step_find.serve_find(request, folder / "s", run)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_a_step_reads_its_parent_and_sees_parent_in_every_record(
+    world, make_schema
+) -> None:
+    go, recs, ctx = world
+    make_schema("part", fields=[("title", "string")], parent="doc")
+    child = ctx.record_svc.add(
+        "study", "part", {"title": "inside"}, parent_record_id=str(recs[1].id)
+    )
+    ctx.commit()
+    out, _ = go(
+        [
+            {
+                "id": "a",
+                "run": 'civex records get "$CIVEX_RECORD_ID" --parent --field title\n'
+                "civex records find part --where title=inside\n"
+                'head -c 2000 "$CIVEX_RECORDS"\n',
+            }
+        ],
+        record=child,
+        needs={"capabilities": ["find_records"]},
+    )
+    log = out[0]["outputs"]["log"]
+    assert log[0] == "t1"  # the parent's title, read live
+    docs = [json.loads(x) for x in log if x.startswith("{")]
+    assert [d["parent"] for d in docs] == [str(recs[1].id)] * 2  # found, staged
+
+
+def test_get_falls_back_to_the_host_for_another_record(world, step_dir, capsys) -> None:
+    go, recs, ctx = world
+    rid = str(recs[1].id)
+    assert _through_host(ctx, recs[0], "records", "get", rid) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["id"] == rid and doc["fields"]["title"] == "t1"
+    assert doc["parent"] is None
+    assert _through_host(ctx, recs[0], "records", "get", rid, "--parent") == 1
+    assert "has no parent" in capsys.readouterr().err
+    missing = "0" * 32
+    assert _through_host(ctx, recs[0], "records", "get", missing) == 1
+    assert f"no record {missing}" in capsys.readouterr().err
+    assert cli("records", "get", rid) == 1  # no socket: says what it needs
+    assert "find_records" in capsys.readouterr().err
+
+
+def test_file_get_fetches_another_records_file_in_pieces(
+    world, step_dir, monkeypatch, tmp_path, capsys
+) -> None:
+    import hashlib
+    import tempfile
+
+    go, recs, ctx = world
+    body = bytes(range(256)) * 41 + b"\n\r\x00end"  # not a multiple of the piece
+    ref = ctx.file_svc.store_bytes(body, "../list.bin").to_dict()
+    ctx.record_svc.update(str(recs[1].id), {"att": ref})
+    ctx.commit()
+    monkeypatch.setattr(step_cli, "FILE_CHUNK", 1000)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    rid = str(recs[1].id)
+    assert _through_host(ctx, recs[0], "file", "get", rid, "att") == 0
+    got = Path(capsys.readouterr().out.strip())
+    assert got.read_bytes() == body and got.name == "list.bin"
+    assert got.parent.name == hashlib.sha256(body).hexdigest()
+    assert got.is_relative_to(tmp_path / "tmp" / step_cli.FETCHED_DIR)
+    assert not list(got.parent.glob("*.part"))
+    to = tmp_path / "copy.bin"
+    assert _through_host(ctx, recs[0], "file", "get", rid, "att", "--to", str(to)) == 0
+    assert to.read_bytes() == body
+    assert _through_host(ctx, recs[0], "file", "get", rid, "title") == 1
+    assert "no file in 'title'" in capsys.readouterr().err
+
+
+def test_file_get_refuses_a_file_over_the_cap(
+    world, step_dir, monkeypatch, tmp_path, capsys
+) -> None:
+    go, recs, ctx = world
+    ref = ctx.file_svc.store_bytes(b"0123456789", "big.bin").to_dict()
+    ctx.record_svc.update(str(recs[1].id), {"att": ref})
+    ctx.commit()
+    monkeypatch.setattr(step_cli, "MAX_FILE_BYTES", 9)
+    to = tmp_path / "big.bin"
+    rid = str(recs[1].id)
+    assert _through_host(ctx, recs[0], "file", "get", rid, "att", "--to", str(to)) == 1
+    assert "the most a step may fetch is 9" in capsys.readouterr().err
+    assert not to.exists() and not (tmp_path / "big.bin.part").exists()
+
+
+def test_file_get_refuses_bad_ids_and_field_names(world, step_dir, capsys) -> None:
+    go, recs, ctx = world
+    for args in (("../../etc", "att"), (str(recs[1].id), "../x"), (R1, "a/b")):
+        assert _through_host(ctx, recs[0], "file", "get", *args) == 1
+        err = capsys.readouterr().err
+        assert "isn't a record id" in err or "isn't a field name" in err
+
+
+def test_a_record_the_account_cannot_read_is_not_there(
+    tmp_path, step_dir, capsys
+) -> None:
+    from civex.config import FileConfigStore, load_config_at
+    from civex.context import build_context, build_local_context
+    from civex.domain import permissions as p
+    from civex.domain.permissions import Permissions
+    from civex.project import Project, scaffold_project
+
+    root = tmp_path / "proj"
+    scaffold_project(root)
+    owner = build_local_context(load_config_at(root))
+    owner.schema_svc.create("item")
+    owner.schema_svc.add_field("item", "label", "string")
+    owner.schema_svc.add_field("item", "att", "file")
+    mine = owner.dataset_svc.create("mine")
+    owner.dataset_svc.create("theirs")
+    ref = owner.file_svc.store_bytes(b"secret", "s.txt").to_dict()
+    seen = owner.record_svc.add("mine", "item", {"label": "seen", "att": ref})
+    hidden = owner.record_svc.add("theirs", "item", {"label": "hidden", "att": ref})
+    owner.commit()
+    reader = build_context(
+        Project(
+            config=load_config_at(root),
+            config_store=FileConfigStore(root),
+            actor="someone",
+            permissions=Permissions.of(p.READ, read_collections=[mine.id]),
+        )
+    )
+    try:
+        out = tmp_path / "out.txt"
+        assert _through_host(reader, seen, "records", "get", str(seen.id)) == 0
+        assert json.loads(capsys.readouterr().out)["fields"]["label"] == "seen"
+        for args in (
+            ("records", "get", str(hidden.id)),
+            ("file", "get", str(hidden.id), "att", "--to", str(out)),
+        ):
+            assert _through_host(reader, seen, *args) == 1
+            assert "can't read it" in capsys.readouterr().err
+        assert not out.exists()
+        assert _through_host(reader, seen, "records", "find", "item") == 0
+        found = capsys.readouterr().out.splitlines()
+        assert [json.loads(x)["id"] for x in found] == [str(seen.id)]
+    finally:
+        reader.close()
+        owner.close()

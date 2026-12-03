@@ -26,7 +26,7 @@ A release has:
   SPDX id such as `CC-BY-4.0`, or any other), keywords and, if it has one, a
   DOI;
 - what it **covers**: the whole project, some collections, a saved list, or
-  records chosen in the explorer (each with the records above it and everything inside it, so an encounter comes with its recordings and it reads
+  records chosen in the explorer (each with the records above it and everything inside it, so a book comes with its copies and it reads
   back whole);
 - a small **bundle of records**: schemas, collections and records with their
   ids (and, only if you tick **Include workflows**, their code:

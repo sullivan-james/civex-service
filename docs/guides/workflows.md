@@ -107,7 +107,7 @@ setup:
   hub: {image: python:3.12-slim, commands: [pip install -r requirements.txt]}
   computer: {commands: [pip install -r requirements.txt]}
 triggers:
-  record_created: {schema: recording}
+  record_created: {schema: delivery}
   schedule: {cron: "0 2 * * *"}   # UTC; on a host only
 needs:
   capabilities: [read, write_records]   # the most its steps can ask for
@@ -143,16 +143,16 @@ multi-line `run:` is refused. Put the commands in a script file in the
 workflow's folder and run that.
 
 ```yaml
-name: transcribe
+name: read-invoices
 setup:
   hub: {image: python:3.12-slim, commands: [pip install -r requirements.txt]}
   computer: {commands: [pip install -r requirements.txt]}
 needs: {resources: {timeout: 600}}
 steps:
-  - id: transcribe
-    name: Transcribe the recording
-    files: [audio]                       # only these file fields are given
-    run: python3 tools/transcribe.py --model small
+  - id: read
+    name: Read the invoice
+    files: [invoice]                     # only these file fields are given
+    run: python3 tools/read_invoice.py --currency EUR
 ```
 
 stdout and stderr are the step's log; exit 0 passes and any other code fails the
@@ -238,7 +238,7 @@ A command step is told where its records are by environment variables:
 
 | Variable | What it is |
 |---|---|
-| `CIVEX_RECORDS` | `records.jsonl`: one `{"id", "schema", "fields"}` per line, as they were when the run began |
+| `CIVEX_RECORDS` | `records.jsonl`: one `{"id", "schema", "parent", "fields"}` per line, as they were when the run began (`parent`: the id of the record it sits inside, or `null`) |
 | `CIVEX_RECORD_ID` | the record's id, when the step has exactly one record |
 | `CIVEX_RECORD_COUNT` | how many records |
 | `CIVEX_INPUT_DIR` | the staged files, `<record id>/<field>/<filename>` (only the fields the step's `files:` names) |
@@ -254,7 +254,8 @@ environment needs `python3`; a step with no Python can use the plain files below
 
 ```text
 civex records list [--schema S] [--ids]
-civex records get ID [--field F]
+civex records get ID [--parent] [--field F]
+civex records find SCHEMA [--where F=V ...] [--limit N] [--fields A,B]
 civex records set ID field=text field:=json field@=file
 civex records create SCHEMA field=value ... [--collection C] [--parent ID]
 civex file get ID FIELD [--to PATH]         civex file put ID FIELD PATH [--name N]
@@ -264,7 +265,11 @@ civex artifact upload NAME PATH...          civex artifact get NAME [DEST]
 ```
 
 The command never talks to a server: it reads the files above and appends to
-`$CIVEX_OUT/changes.json` and `$CIVEX_OUT/files/`. After the step, civex reads
+`$CIVEX_OUT/changes.json` and `$CIVEX_OUT/files/`. Only its live reads ask
+anything, of a socket the host serves for the step when `needs.capabilities`
+lists `find_records` (or `read`): `records find`, and `records get` and
+`file get` of a record that isn't one of the step's own (any record the
+workflow's account may read; see [Steps](steps.md#related-records)). After the step, civex reads
 and checks them (a record the step wasn't given, a file that isn't there, an
 `@ref` nothing made fails that step with the reason), and keeps them. Nothing is
 written yet.
@@ -392,30 +397,30 @@ and shows them in the run it reports (`HostRunDetail.artifacts`: name, size and
 a download address each), which civex lists on the same page.
 
 ```yaml
-name: transcribe-recordings
+name: read-invoices
 setup:
   hub: {image: python:3.12-slim, commands: [pip install -r requirements.txt]}
   computer: {commands: [pip install -r requirements.txt]}
 permissions:
   network: setup
   data:
-    - kind: recording
+    - kind: delivery
       can: [update]
 steps:
-  - id: transcribe
-    name: Transcribe
-    run: bash transcribe.sh
+  - id: read
+    name: Read the invoices
+    run: bash read_invoices.sh
 ```
 
-with `transcribe.sh` in the workflow's folder:
+with `read_invoices.sh` in the workflow's folder:
 
 ```bash
-for id in $(civex records list --schema recording --ids); do
-  audio=$(civex file get "$id" audio)
-  python3 tools/transcribe.py "$audio" --model small > "$CIVEX_OUT/$id.txt"
-  civex records set "$id" transcript@="$CIVEX_OUT/$id.txt" status=transcribed
+for id in $(civex records list --schema delivery --ids); do
+  invoice=$(civex file get "$id" invoice)
+  python3 tools/read_invoice.py "$invoice" --currency EUR > "$CIVEX_OUT/$id.txt"
+  civex records set "$id" lines@="$CIVEX_OUT/$id.txt" status=checked
 done
-civex artifact upload transcripts "$CIVEX_OUT"/*.txt   # kept with the run
+civex artifact upload invoices "$CIVEX_OUT"/*.txt   # kept with the run
 ```
 
 The same command and variables are there when a computer runs the workflow
@@ -432,7 +437,7 @@ run page.
 
 A host may run steps itself by giving the project a `step_runner`; civex's own
 runs them on this machine. A step names only the file fields it reads
-(`files: [audio]`). If the workflow's folder (`_civex/steps/<workflow>/`) holds
+(`files: [invoice]`). If the workflow's folder (`_civex/steps/<workflow>/`) holds
 `requirements.txt`, install it in `setup:` (`pip install -r requirements.txt`);
 a changed setup line builds again from that line. Installed workflows start off
 until you turn them on. `needs.resources.timeout` and a step's `timeout` are one
@@ -442,7 +447,7 @@ disk a run's staged and written files can use.
 ## What a run logs
 
 A run's log is kept short. Each step says what it read and what it saved in a line
-("Read 4 rows and 11 columns from selections.txt", "Saved Selection: 1 added, 3
+("Read 4 rows and 11 columns from stock.csv", "Saved Item: 1 added, 3
 changed, 0 unchanged"), rows a save left out are named once with their reason, and a
 failed commands step ends with the file and line it stopped at. A line repeated in a
 row is written once with `×N`; lines that differ only by a record id count as the
@@ -599,7 +604,7 @@ nothing) and opens the **builder**. The builder is a form:
 
 A workflow has one page, where it is looked at, changed and tested: tabs
 **Steps**, **Runs** and **Settings**. The first line says what it runs on and
-what starts it ("Runs on Selections · when you start it, or when Contour File
+what starts it ("Runs on Deliveries · when you start it, or when Invoice
 changes"). **Edit** on a card opens that step beside the pipeline (under it on
 a narrow screen), so the other steps stay in sight. **Save** and **Discard**
 appear once something has changed. **See as text** in the page's menu shows the
@@ -623,7 +628,7 @@ card. **Test**, on the right (under Build on a narrow screen), is headed
 "Test run · nothing is saved": a test tries the workflow on one record and
 shows what it would do, and your project is not changed.
 
-The test record is named on screen: "Test on: *2021-02-18_0810*". It is the
+The test record is named on screen: "Test on: *Delivery 1042*". It is the
 record you last used for this workflow, else the newest one that holds what
 the workflow starts on; the menu has the recent ones and **Choose…**. A
 workflow that is started with files asks for them in the Test pane and keeps
@@ -632,10 +637,10 @@ them while the page is open (not on a host yet).
 **Make one up…** in the same menu opens the usual record form for the
 workflow's kind inside the Test pane, every field included: files, and
 references that pick a real record. **Test on it** makes it the test record,
-"A made-up Selection · not saved". Each test makes it inside the test, runs on
+"A made-up Delivery · not saved". Each test makes it inside the test, runs on
 it and throws it away with everything else, so it is never in your project,
 and what making it would start is not counted; results read "would change …
-on the made-up Selection". It is kept while the page is open, not saved with
+on the made-up Delivery". It is kept while the page is open, not saved with
 the workflow. Where a host runs the test, its files (and the files the
 workflow is started with) are sent to the project once, before the first test
 that needs them. Making one up needs your own right to add that kind of
@@ -649,9 +654,9 @@ terminal in its sandbox. Nothing runs by itself and nothing is saved. While a
 test runs, the cards read Testing… (with a timer); then each says how long it
 took or the first line of why it failed. Between two cards a strip marked
 "test" says what the upper step gave ("table · 4 rows × 11 columns", "3 files",
-"Annotation: Y", "would add 1 Selection, change 3"); a click opens the first
+"Status: checked", "would add 1 Item, change 3"); a click opens the first
 rows, the file names or the value. The Test pane says what the whole test
-would do ("Would change 56 fields on Selection 2, create 3 Calls"). After an
+would do ("Would change 56 fields on Delivery 2, create 3 Items"). After an
 edit these are greyed and marked out of date until the next test. Something a
 step needs fixed before anything can be tested is shown in red on its card.
 

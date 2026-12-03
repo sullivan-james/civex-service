@@ -48,7 +48,8 @@ One module, so a host never reaches into civex's internals:
   (`ARTIFACT_MANIFEST`, `ARTIFACT_FILES`), `list_artifacts(store)` reads the
   manifests back, and `HostRunDetail.artifacts` shows them on the run's page.
   What a run keeps, where and for how long is the host's.
-- Live lookups for a step (`civex records find`, `workflows.step_find`): when
+- Live lookups for a step (`civex records find`, and `records get` and
+  `file get` of a record that isn't one of the step's own; `workflows.step_find`): when
   the workflow's `needs.capabilities` lists `find_records` (or `read`), the
   request carries `context["find"]`. A runner of a host's own then calls
   `find_wanted(request)` and, around the process it starts,
@@ -59,7 +60,12 @@ One module, so a host never reaches into civex's internals:
   where the step can reach it (a bind mount, a relay) and names that path
   `CIVEX_SOCKET` in the step's environment. Answers carry the run's own
   permissions; no network port is opened. A step with no such environment
-  variable gets a clear error from the command.
+  variable gets a clear error from the command. Every answer is one request
+  and one answer of at most `MAX_RESPONSE_BYTES` (a file comes in pieces of
+  `FILE_CHUNK` bytes, each its own request: a JSON line, then raw bytes), so a
+  relay that carries each answer whole in one buffer is enough; it must carry
+  bytes unchanged. A file is fetched into the step's temporary folder: point
+  `TMPDIR` at disk, not memory.
 - The step command also reads `CIVEX_SCHEMAS` and `CIVEX_COLLECTIONS` (staged
   by civex in `in/_schemas.json` and `in/_collections.json`: set them when the
   files exist, as for `CIVEX_RECORDS`), and a step may delete the records it was
