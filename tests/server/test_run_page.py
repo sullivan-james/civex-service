@@ -19,9 +19,7 @@ from civex.server.app import create_app
 from civex.workflows.hosted_runs import HostRun, HostRunDetail, HostStep
 
 HOSTED = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.HOSTED_RUNS, f.ACCOUNTS})
-WF = (
-    "name: w\nrecord_schema: doc\nsteps:\n  - id: s\n    run:\n      command: echo ok\n"
-)
+WF = "name: w\nrecord_schema: doc\nsteps:\n  - id: s\n    run: echo ok\n"
 
 
 def _world(c: TestClient) -> list[str]:
@@ -41,7 +39,11 @@ def _world(c: TestClient) -> list[str]:
 
 
 def _job(
-    rid: str, status: str = "success", error: str | None = None, keeps: bool = False
+    rid: str,
+    status: str = "success",
+    error: str | None = None,
+    keeps: bool = False,
+    writes: bool = True,
 ) -> str:
     """A finished civex run of `w` on one record that retitled it (`keeps`: for
     a host that keeps the steps' flow itself)."""
@@ -74,8 +76,9 @@ def _job(
                 }
             ],
         )
-        with ctx.history_svc.batch("workflow", "w", str(job.id)):
-            ctx.record_svc.update(rid, {"title": f"new {rid[:4]}"})
+        if writes:
+            with ctx.history_svc.batch("workflow", "w", str(job.id)):
+                ctx.record_svc.update(rid, {"title": f"new {rid[:4]}"})
         ctx.commit()
         return str(job.id)
     finally:
@@ -130,7 +133,7 @@ def test_each_step_says_what_it_got_gave_and_left_out(client: TestClient) -> Non
         "unmatched": names,
         "ambiguous": [],
         "skipped_rows": [],
-        "not_saved": [{"reason": reason, "count": 8, "examples": names[:3]}],
+        "not_saved": [{"reason": reason, "count": 8, "examples": names}],
         "not_for_step": 0,
     }
     contours["warnings"] = [{"level": "warn", "message": not_saved.summary(contours)}]
@@ -194,10 +197,10 @@ def test_each_step_says_what_it_got_gave_and_left_out(client: TestClient) -> Non
     assert wavs["problems"] == []
     assert contour_step["saved"]["not_saved"] == 8
     assert contour_step["problems"] == [
-        {"reason": reason, "count": 8, "examples": names[:3]}
+        {"reason": reason, "count": 8, "examples": names}
     ]
     assert run["warnings"][0]["message"] == (
-        f"8 files not saved: {reason} · e.g. a_sel_01.wav (and 7 more)"
+        f"8 files not saved: {reason}:" + "".join(f"\n  {n}" for n in names)
     )
 
 
@@ -326,6 +329,27 @@ def test_a_host_run_lists_its_records_with_names_status_and_changes(
     assert c.get("/api/runs/r1/records", params={"limit": 101}).status_code == 422
 
 
+def test_what_changed_lists_only_the_records_a_run_changed_or_that_failed(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    c = _hosted(project_dir, JobsHost([_job(ids[0]), _job(ids[1], writes=False)]))
+    every = c.get("/api/runs/r1/records").json()
+    assert every["total"] == 2 and every["changed"] == 1
+    page = c.get("/api/runs/r1/records", params={"changed": True}).json()
+    assert [r["record_id"] for r in page["rows"]] == [ids[0]]
+    assert page["total"] == 1 and page["changed"] == 1
+
+
+def test_a_batch_runs_unchanged_records_are_left_out_of_what_changed(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    c = _hosted(project_dir, BatchHost([_batch_job(ids, skip=ids[1])]))
+    page = c.get("/api/runs/r1/records", params={"changed": True}).json()
+    assert [r["record_id"] for r in page["rows"]] == [ids[0]]
+
+
 def test_a_host_run_says_what_each_step_gave_across_its_records(
     project_dir: Path, client: TestClient
 ) -> None:
@@ -362,7 +386,14 @@ class KeepingHost(JobsHost):
             image="python:3.12",
             digest="sha256:abc",
             image_pulled=False,
-            setup=[HostSetupCommand("pip install x", 4.0, 0)],
+            setup=[
+                HostSetupCommand(
+                    "apt-get update",
+                    reused=True,
+                    built_at=datetime(2026, 12, 1, 10, tzinfo=UTC),
+                ),
+                HostSetupCommand("pip install x", 4.0, 0),
+            ],
             packages=[f"p{i}==1" for i in range(300)],
         )
         return dataclasses.replace(
@@ -398,7 +429,11 @@ def test_a_hosts_kept_flow_answers_the_step_route_and_says_when_it_is_gone(
     run = c.get("/api/runs/r1").json()
     assert run["flow_hours"] == 6 and run["flow_kept"] is True
     built = run["steps"][0]["built"]
-    assert built["image"] == "python:3.12" and built["setup"][0]["seconds"] == 4.0
+    reused, ran = built["setup"]
+    assert reused["reused"] and reused["seconds"] is None
+    assert reused["built_at"].startswith("2026-12-01T10:00:00")
+    assert built["image"] == "python:3.12" and ran["seconds"] == 4.0
+    assert ran["built_at"] is None
     assert len(built["packages"]) == 200 and built["packages_more"] == 100
     one = c.get("/api/runs/r1/steps/s", params={"record": ids[0]}).json()
     assert one["inputs"] == {"a": "1"} and one["names_only"] is True
@@ -420,7 +455,9 @@ def test_the_kept_flow_is_refused_like_the_rest_when_details_are_hidden(
     assert host.asked == []
 
 
-def _batch_job(rids: list[str], failed: str | None = None) -> str:
+def _batch_job(
+    rids: list[str], failed: str | None = None, skip: str | None = None
+) -> str:
     """One finished civex run of `w` on all of `rids` (a batch) that retitled
     each and left a note on the first."""
     ctx = build_local_context(load_config())
@@ -455,7 +492,8 @@ def _batch_job(rids: list[str], failed: str | None = None) -> str:
         )
         with ctx.history_svc.batch("workflow", "w", str(job.id)):
             for rid in rids:
-                ctx.record_svc.update(rid, {"title": f"new {rid[:4]}"})
+                if rid != skip:
+                    ctx.record_svc.update(rid, {"title": f"new {rid[:4]}"})
         ctx.commit()
         return str(job.id)
     finally:
@@ -574,3 +612,147 @@ def test_a_step_is_not_shown_to_a_caller_limited_to_some_collections(
     # Runs read the whole project, so a caller limited to some collections is
     # refused the page outright; `readable_given` is the second line.
     assert c.get("/api/runs/r1/steps/s").status_code == 403
+
+
+class LiveHost(JobsHost):
+    """A host whose run is going: its own step done, Apply not reached."""
+
+    def _run(self) -> HostRun:
+        return dataclasses.replace(
+            super()._run(),
+            status="running",
+            stage="running",
+            stage_since=datetime(2026, 1, 1, tzinfo=UTC),
+            total=4,
+        )
+
+    def get_run(self, run_id: str) -> HostRunDetail | None:
+        if run_id != "r1":
+            return None
+        from civex.workflows.hosted_runs import HostChainLink
+
+        return HostRunDetail(
+            self._run(),
+            [],
+            steps=[
+                HostStep(
+                    id="s", status="pending", duration_seconds=0.0, name="Retitle"
+                ),
+                HostStep(id="later", status="pending", duration_seconds=0.0),
+            ],
+            may_see_details=True,
+            after=HostChainLink("fetch", "r0", "completed"),
+            then=[HostChainLink("report")],
+        )
+
+
+def test_a_going_host_run_lists_every_step_in_order_with_its_chain(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    c = _hosted(project_dir, LiveHost([_job(ids[0])]))
+    run = c.get("/api/runs/r1").json()
+    # Done on 1 record of 4: running for the run; the next still waiting.
+    assert [(s["step_id"], s["status"]) for s in run["steps"]] == [
+        ("s", "running"),
+        ("later", "pending"),
+    ]
+    assert run["steps"][0]["name"] == "Retitle"
+    assert run["stage"] == "running" and run["stage_since"].startswith("2026-01-01")
+    assert run["after"] == {"workflow": "fetch", "run_id": "r0", "status": "completed"}
+    assert run["then"] == [{"workflow": "report", "run_id": None, "status": "pending"}]
+
+
+def test_an_ended_host_run_shows_steps_it_never_reached_as_skipped(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+
+    class Ended(LiveHost):
+        def _run(self) -> HostRun:
+            return dataclasses.replace(super()._run(), status="failed", stage=None)
+
+    run = Ended([_job(ids[0], "failed", "boom")])
+    body = _hosted(project_dir, run).get("/api/runs/r1").json()
+    assert [(s["step_id"], s["status"]) for s in body["steps"]] == [
+        ("s", "failed"),
+        ("later", "skipped"),
+    ]
+
+
+def test_a_local_run_lists_its_workflows_steps_before_they_run(
+    client: TestClient,
+) -> None:
+    rid = _world(client)[0]
+    two = WF + "  - id: t\n    name: Tidy\n    run: echo ok\n"
+    assert client.put("/api/workflows/w", json={"content": two}).status_code == 200
+    ctx = build_context(Project.local(load_config()))
+    try:
+        job = ctx.job_svc.enqueue_manual("w", ctx.record_svc.get(rid))
+        ctx.commit()
+        job_id = str(job.id)
+    finally:
+        ctx.close()
+    run = client.get(f"/api/runs/{job_id}").json()
+    assert [(s["step_id"], s["status"]) for s in run["steps"]] == [
+        ("s", "pending"),
+        ("t", "pending"),
+    ]
+    assert run["steps"][1]["name"] == "Tidy" and run["stage"] == "queued"
+    assert run["has_setup"] is True
+
+
+def test_a_going_host_run_says_how_far_its_save_has_got(
+    project_dir: Path, client: TestClient
+) -> None:
+    from civex.workflows.hosted_runs import SavingProgress
+
+    ids = _world(client)
+    save = {"rows": [], "more_rows": 0, "saved": 3, "not_allowed": 0, "unchanged": 0}
+
+    class Saving(LiveHost):
+        def _run(self) -> HostRun:
+            return dataclasses.replace(
+                super()._run(), saving_progress=SavingProgress(1200, 5000, save)
+            )
+
+    body = _hosted(project_dir, Saving([_job(ids[0])])).get("/api/runs/r1").json()
+    assert body["saving_progress"]["done"] == 1200
+    assert body["saving_progress"]["total"] == 5000
+    assert body["saving_progress"]["save"]["saved"] == 3
+
+
+def test_a_local_run_that_is_saving_says_how_far_and_its_steps_are_done(
+    client: TestClient,
+) -> None:
+    from civex.workflows.definition import WorkflowDef
+    from civex.workflows.pending import APPLY_STEP, with_implicit_apply
+    from civex.workflows.progress import RUNS
+
+    rid = _world(client)[0]
+    two = WF + "  - id: t\n    run: echo ok\n"
+    assert client.put("/api/workflows/w", json={"content": two}).status_code == 200
+    ctx = build_context(Project.local(load_config()))
+    try:
+        job = ctx.job_svc.enqueue_manual("w", ctx.record_svc.get(rid))
+        ctx.commit()
+        assert ctx.job_svc.claim_pending("device", None, [job.id]) is not None
+        ctx.commit()
+        job_id = str(job.id)
+    finally:
+        ctx.close()
+    import yaml
+
+    wf = with_implicit_apply(WorkflowDef.model_validate(yaml.safe_load(two)))
+    apply_id = next(s.id for s in wf.steps if s.plugin == APPLY_STEP)
+    RUNS.step_started(job_id, "w", apply_id, APPLY_STEP)
+    RUNS.saving(job_id, {"done": 2, "total": 7, "save": None})
+    try:
+        run = client.get(f"/api/runs/{job_id}").json()
+    finally:
+        RUNS.finished(job_id)
+    assert [(s["step_id"], s["status"]) for s in run["steps"]] == [
+        ("s", "completed"),
+        ("t", "completed"),
+    ]
+    assert run["saving_progress"] == {"done": 2, "total": 7, "save": None}

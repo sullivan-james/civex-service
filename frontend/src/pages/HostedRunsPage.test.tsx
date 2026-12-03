@@ -256,6 +256,15 @@ describe('RunPage with what the host offers', () => {
       ),
     )
     page()
+    // A failed run opens on the failed step; the Summary is the first row.
+    expect(
+      await screen.findByRole('region', { name: 'Fit' }),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Run' })).getAllByRole(
+        'button',
+      )[0],
+    )
     expect(await screen.findByText('Failed on 1 record')).toBeInTheDocument()
     expect(screen.getAllByText('Fit').length).toBeGreaterThan(0)
     expect(await screen.findByText('bad wav')).toBeInTheDocument()
@@ -280,6 +289,11 @@ describe('RunPage with what the host offers', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
     page()
+    await userEvent.click(
+      within(
+        await screen.findByRole('navigation', { name: 'Run' }),
+      ).getAllByRole('button')[0],
+    )
     await userEvent.click(await screen.findByLabelText('Run fresh'))
     await userEvent.click(
       await screen.findByRole('button', { name: 'Run again on failed' }),
@@ -388,9 +402,9 @@ describe('warnings on a host run', () => {
         '/runs/w1',
       ),
     )
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Warnings (2)' }),
-    )
+    expect(
+      await screen.findByRole('heading', { name: '2 warnings' }),
+    ).toBeInTheDocument()
     const section = screen.getByLabelText('Warnings')
     expect(within(section).getByText(/odd rate/)).toBeInTheDocument()
     expect(within(section).getByText(/no name/)).toBeInTheDocument()

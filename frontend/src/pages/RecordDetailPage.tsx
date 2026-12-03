@@ -1,8 +1,10 @@
 import RecordSyncBadge from '../components/records/RecordSyncBadge'
 import { useEffect, useState } from 'react'
+import { SiblingArrows } from '../components/records/SiblingArrows'
 import { Link, useParams, useNavigate } from 'react-router'
 import {
   useRecord,
+  useRecords,
   useRecordCounts,
   useRecordFileSaver,
   useUpdateRecord,
@@ -34,6 +36,7 @@ import {
 import { ReferencedBy } from '../components/records/ReferencedBy'
 import { displayLabel } from '../utils/naming'
 import { RecordsExplorer } from '../components/explorer/RecordsExplorer'
+import { RunsBar } from '../components/workflows/RunsBar'
 import { CollectionTimeZone } from '../components/records/CollectionTimeZone'
 import { RecordPageFrame } from '../components/records/RecordPageFrame'
 import { fieldSaveErrors } from '../components/records/saveErrors'
@@ -67,7 +70,7 @@ import { Slot } from '../components/host/Slot'
 import { NotesPanel } from '../components/notes/NotesPanel'
 
 /** How many fields a record with things inside it shows before "Show all". */
-const FIELDS_FIRST = 6
+const FIELDS_FIRST = 5
 
 const RECORD_TABS = [
   { id: 'fields' },
@@ -90,6 +93,20 @@ export default function RecordDetailPage() {
   const { data: record, isLoading, error } = useRecord(id, 3000)
   const { data: collection } = useCollection(record?.dataset_id ?? '')
   const { can, why } = usePermissions()
+  // The records beside this one (same kind, same parent), for previous and next.
+  const parentId = record?.ancestors?.length
+    ? record.ancestors[record.ancestors.length - 1].id
+    : null
+  const { data: siblingPage } = useRecords(
+    parentId && record ? (collection?.name ?? '') : '',
+    parentId && record
+      ? {
+          schema: record.schema_name,
+          parent_record_id: parentId,
+          limit: 500,
+        }
+      : undefined,
+  )
   const { data: schemas } = useSchemas()
   const { data: presets } = useAvailableExports(
     record ? { schema: record.schema_name } : null,
@@ -131,7 +148,7 @@ export default function RecordDetailPage() {
     (j) => j.status === 'pending' || j.status === 'running',
   )
 
-  // Opened records feed Home's "pick up where you left off".
+  // Opened records feed the command palette's recent list.
   const recordKey = record?.id
   const recordLabel = record?.natural_name
   useEffect(() => {
@@ -167,7 +184,9 @@ export default function RecordDetailPage() {
     (s) => s.parent_id === schema?.id,
   )
   const applicableWorkflows = (workflows ?? []).filter(
-    (wf) => !wf.record_schema || wf.record_schema === record.schema_name,
+    (wf) =>
+      !wf.cant_read &&
+      (!wf.record_schema || wf.record_schema === record.schema_name),
   )
   const showContains = (hasChildSchemas || descendantTotal > 0) && !!collection
   // The Resolve tab is there while there is something to settle, and stays while
@@ -399,12 +418,18 @@ export default function RecordDetailPage() {
         }
         meta={
           <>
+            <SiblingArrows
+              records={siblingPage?.items ?? []}
+              currentId={record.id}
+              to={(rid) => `/records/${rid}`}
+            />
             Added {formatRecent(record.created_at)}
             {record.created_at !== record.updated_at &&
               ` · Updated ${formatRecent(record.updated_at)}`}
           </>
         }
       >
+        <RunsBar />
         <ReviewStepper recordId={record.id} active={shownTab === 'resolve'} />
         <OrphanBanner record={record} onDelete={() => setConfirmDelete(true)} />
         {shownTab === 'fields' && (
@@ -427,63 +452,137 @@ export default function RecordDetailPage() {
           />
         </TabPanel>
         <TabPanel id="fields" value={shownTab}>
-          <UploadCollectionContext.Provider value={record.dataset_id}>
-            <div className="mb-3">
-              <RecordStorageSummary
-                recordId={record.id}
-                name={record.natural_name ?? record.id.slice(0, 8)}
-                filesHref={showContains ? '?show=files' : undefined}
-              />
-            </div>
-            <RecordFieldGrid
-              fields={foldFields ? allFields.slice(0, FIELDS_FIRST) : allFields}
-              data={record.data}
-              computed={{
-                values: record.derived,
-                errors: record.formula_errors,
-              }}
-              referenceLabels={record.reference_labels}
-              referenceCollections={record.reference_collections}
-              onSave={saveField}
-              fileSaver={saveFile}
-              readOnly={
-                can('write_records', record.dataset_id)
-                  ? undefined
-                  : why('write_records')
-              }
-              errors={saveErrors}
-              onDismissError={() => updateRecord.reset()}
-              marked={conflictLayout.marked}
-              extra={(field) => clashView(field.name)}
-            />
-            {canFold && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="mt-2"
-                aria-expanded={allFieldsShown}
-                onClick={() => setAllFieldsShown((on) => !on)}
+          {showContains && collection ? (
+            <div className="flex flex-col gap-5">
+              <section
+                aria-label="Fields"
+                className="overflow-hidden rounded-lg border border-border bg-canvas"
               >
-                {allFieldsShown
-                  ? 'Show fewer'
-                  : `Show all ${allFields.length} fields`}
-              </Button>
-            )}
-            {showDeleted && (
-              <DeletedFieldValues fields={record.deleted_fields ?? []} />
-            )}
-          </UploadCollectionContext.Provider>
-          {showContains && collection && (
-            <section
-              aria-label="Inside this record"
-              className="mt-8 space-y-3 border-t border-border pt-6"
-            >
-              <RecordsExplorer
-                dataset={collection.name}
-                root={{ id: record.id }}
-                pollMs={hasActiveJobs ? 2000 : 5000}
-              />
-            </section>
+                <header className="flex items-center border-b border-border px-4 py-2.5">
+                  <h2 className="flex-1 text-sm font-semibold text-fg">
+                    Fields
+                  </h2>
+                  {canFold && (
+                    <Button
+                      size="sm"
+                      variant="link"
+                      aria-expanded={allFieldsShown}
+                      onClick={() => setAllFieldsShown((on) => !on)}
+                    >
+                      {allFieldsShown
+                        ? 'Show fewer'
+                        : `Show all ${allFields.length} fields`}
+                    </Button>
+                  )}
+                </header>
+                <div className="min-w-0 p-4">
+                  <UploadCollectionContext.Provider value={record.dataset_id}>
+                    <div className="mb-3">
+                      <RecordStorageSummary
+                        recordId={record.id}
+                        name={record.natural_name ?? record.id.slice(0, 8)}
+                        filesHref={showContains ? '?show=files' : undefined}
+                      />
+                    </div>
+                    <RecordFieldGrid
+                      stacked={false}
+                      fields={
+                        foldFields
+                          ? allFields.slice(0, FIELDS_FIRST)
+                          : allFields
+                      }
+                      data={record.data}
+                      computed={{
+                        values: record.derived,
+                        errors: record.formula_errors,
+                      }}
+                      referenceLabels={record.reference_labels}
+                      referenceCollections={record.reference_collections}
+                      onSave={saveField}
+                      fileSaver={saveFile}
+                      readOnly={
+                        can('write_records', record.dataset_id)
+                          ? undefined
+                          : why('write_records')
+                      }
+                      errors={saveErrors}
+                      onDismissError={() => updateRecord.reset()}
+                      marked={conflictLayout.marked}
+                      extra={(field) => clashView(field.name)}
+                    />
+                    {showDeleted && (
+                      <DeletedFieldValues
+                        fields={record.deleted_fields ?? []}
+                      />
+                    )}
+                  </UploadCollectionContext.Provider>
+                </div>
+              </section>
+              <section
+                aria-label="Contains"
+                className="min-w-0 rounded-lg border border-border bg-canvas p-4"
+              >
+                <RecordsExplorer
+                  panel
+                  dataset={collection.name}
+                  root={{ id: record.id }}
+                  pollMs={hasActiveJobs ? 2000 : 5000}
+                  runsBarOutside
+                />
+              </section>
+            </div>
+          ) : (
+            <div className="min-w-0">
+              <UploadCollectionContext.Provider value={record.dataset_id}>
+                <div className="mb-3">
+                  <RecordStorageSummary
+                    recordId={record.id}
+                    name={record.natural_name ?? record.id.slice(0, 8)}
+                    filesHref={showContains ? '?show=files' : undefined}
+                  />
+                </div>
+                <RecordFieldGrid
+                  stacked={!!(showContains && collection)}
+                  fields={
+                    foldFields ? allFields.slice(0, FIELDS_FIRST) : allFields
+                  }
+                  data={record.data}
+                  computed={{
+                    values: record.derived,
+                    errors: record.formula_errors,
+                  }}
+                  referenceLabels={record.reference_labels}
+                  referenceCollections={record.reference_collections}
+                  onSave={saveField}
+                  fileSaver={saveFile}
+                  readOnly={
+                    can('write_records', record.dataset_id)
+                      ? undefined
+                      : why('write_records')
+                  }
+                  errors={saveErrors}
+                  onDismissError={() => updateRecord.reset()}
+                  marked={conflictLayout.marked}
+                  extra={(field) => clashView(field.name)}
+                />
+                {canFold && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="mt-2"
+                    aria-expanded={allFieldsShown}
+                    onClick={() => setAllFieldsShown((on) => !on)}
+                  >
+                    {allFieldsShown
+                      ? 'Show fewer'
+                      : `Show all ${allFields.length} fields`}
+                  </Button>
+                )}
+                {showDeleted && (
+                  <DeletedFieldValues fields={record.deleted_fields ?? []} />
+                )}
+              </UploadCollectionContext.Provider>
+            </div>
           )}
         </TabPanel>
 

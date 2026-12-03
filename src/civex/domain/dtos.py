@@ -1806,7 +1806,7 @@ class WorkflowJobDTO:
     trigger: (
         str  # record_created | record_updated | schedule | workflow_finished | manual
     )
-    status: str  # pending | running | completed | failed
+    status: str  # pending | running | completed | failed | cancelled | review | rejected | expired
     error: str | None  # human-readable message; == error_details["message"] when set
     error_details: dict[str, Any] | None  # ErrorEnvelope.to_dict(), when known
     log: str | None  # captured stdout/stderr from execution
@@ -1834,6 +1834,9 @@ class WorkflowJobDTO:
     # warnings. A completed run with some is "completed with warnings".
     warnings: list[dict[str, Any]] = field(default_factory=list)
     warning_count: int = 0
+    # How its saving went (`WorkflowJob.saving`): changes the workflow's
+    # `may_change` refused, and changes held for review. None: nothing to say.
+    saving: dict[str, Any] | None = None
 
     @property
     def outcome(self) -> str:

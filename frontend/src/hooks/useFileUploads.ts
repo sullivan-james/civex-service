@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { UploadsBusyContext } from './uploadCollection'
 import {
   fileBatches,
   filesApi,
@@ -94,12 +95,20 @@ function fileAt(sizes: number[], loaded: number): number {
 export function useFileUploads(collectionId?: string, sender?: FileSender) {
   const [current, setCurrent] = useState<UploadProgressState | null>(null)
   const [stopped, setStopped] = useState<UploadStop | null>(null)
+  const [running, setRunning] = useState(false)
   const controller = useRef<AbortController | null>(null)
+  const busy = useContext(UploadsBusyContext)
+  useEffect(() => {
+    if (!running || !busy) return
+    busy(1)
+    return () => busy(-1)
+  }, [running, busy])
 
   const run = useCallback(
     async (files: File[]): Promise<UploadOutcome> => {
       const abort = new AbortController()
       controller.current = abort
+      setRunning(true)
       setStopped(null)
       const refs: FileRef[] = []
       const size = files.reduce((n, f) => n + f.size, 0)
@@ -191,6 +200,7 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
       } finally {
         controller.current = null
         setCurrent(null)
+        setRunning(false)
       }
     },
     [collectionId, sender],
@@ -199,5 +209,5 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
   const cancel = useCallback(() => controller.current?.abort(), [])
   const dismiss = useCallback(() => setStopped(null), [])
 
-  return { current, uploading: current !== null, run, cancel, stopped, dismiss }
+  return { current, uploading: running, run, cancel, stopped, dismiss }
 }

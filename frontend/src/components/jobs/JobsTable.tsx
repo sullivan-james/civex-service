@@ -373,6 +373,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
             status={job.status}
             problems={runProblems(job).total}
             warnings={job.warning_count ?? 0}
+            notAllowed={job.not_allowed_count ?? 0}
           />
           <span className="text-xs">
             <WhatHappened job={job} />

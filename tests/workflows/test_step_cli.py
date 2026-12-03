@@ -15,10 +15,12 @@ from typing import Any
 
 import pytest
 
-from civex.domain.exceptions import StepExecutionError
+from civex.domain.exceptions import StepContractError, StepExecutionError
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows import executor, step_cli
 from civex.workflows.definition import StepRun, WorkflowDef
+
+from workflows.may import anything_in, one_line_runs
 from civex.workflows.step_contract import parse_response, preview_step
 from civex.workflows.step_runner import LocalStepRunner
 from civex.workflows.step_sdk import CLI_PATH, sdk_files
@@ -29,8 +31,8 @@ R1, R2 = "rec-one", "rec-two"
 @pytest.fixture
 def step_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A step's world: records.jsonl, input files, an out folder, the env."""
-    (tmp_path / "in" / R1 / "audio").mkdir(parents=True)
-    (tmp_path / "in" / R1 / "audio" / "a.wav").write_bytes(b"wav")
+    (tmp_path / "in" / R1 / "scan").mkdir(parents=True)
+    (tmp_path / "in" / R1 / "scan" / "a.pdf").write_bytes(b"pdf")
     with (tmp_path / "in" / "_records.jsonl").open("w") as f:
         for rid, title in ((R1, "one"), (R2, "two")):
             f.write(
@@ -109,24 +111,24 @@ def test_there_is_no_output_command(step_dir) -> None:
 def test_file_put_and_get(step_dir, tmp_path, capsys) -> None:
     src = tmp_path / "t.txt"
     src.write_text("words")
-    assert cli("file", "put", R1, "transcript_file", str(src), "--name", "x.txt") == 0
-    stored = step_dir / "out" / "step-0" / "files" / R1 / "transcript_file" / "x.txt"
+    assert cli("file", "put", R1, "summary_file", str(src), "--name", "x.txt") == 0
+    stored = step_dir / "out" / "step-0" / "files" / R1 / "summary_file" / "x.txt"
     assert stored.read_text() == "words"
     assert changes(step_dir) == [
         {
             "op": "attach",
             "record": R1,
-            "field": "transcript_file",
-            "path": f"files/{R1}/transcript_file/x.txt",
+            "field": "summary_file",
+            "path": f"files/{R1}/summary_file/x.txt",
             "filename": "x.txt",
         }
     ]
     capsys.readouterr()
-    assert cli("file", "get", R1, "audio") == 0
-    assert capsys.readouterr().out.strip().endswith(f"{R1}/audio/a.wav")
-    assert cli("file", "get", R1, "transcript_file") == 0  # its own pending file
+    assert cli("file", "get", R1, "scan") == 0
+    assert capsys.readouterr().out.strip().endswith(f"{R1}/scan/a.pdf")
+    assert cli("file", "get", R1, "summary_file") == 0  # its own pending file
     assert capsys.readouterr().out.strip() == str(stored)
-    assert cli("file", "get", R2, "audio") == 1
+    assert cli("file", "get", R2, "scan") == 1
     assert cli("file", "put", R1, "f", str(tmp_path / "missing")) == 1
 
 
@@ -153,7 +155,7 @@ def test_a_later_step_sees_the_earlier_ones_changes(
 def test_plain_files_are_an_answer_too(tmp_path) -> None:
     out = tmp_path / "out"
     (out / R1).mkdir(parents=True)
-    (out / R1 / "transcript_file.txt").write_text("hi")
+    (out / R1 / "summary_file.txt").write_text("hi")
     (out / "scratch").mkdir()
     (out / "scratch" / "x.txt").write_text("not an answer")
     (out / "loose.txt").write_text("not an answer")
@@ -167,9 +169,9 @@ def test_plain_files_are_an_answer_too(tmp_path) -> None:
     assert answer["files"] == [
         {
             "record": R1,
-            "field": "transcript_file",
-            "path": f"{R1}/transcript_file.txt",
-            "filename": "transcript_file.txt",
+            "field": "summary_file",
+            "path": f"{R1}/summary_file.txt",
+            "filename": "summary_file.txt",
         }
     ]
 
@@ -243,6 +245,7 @@ def world(ctx, make_schema, make_collection):
         record: Any = None,
         batch: Any = None,
         needs: dict[str, Any] | None = None,
+        may_change: list[dict[str, Any]] | None = None,
     ):
         (ctx.config.civex_dir / "steps" / "w").mkdir(parents=True, exist_ok=True)
         for st in steps:  # declare what the commands write for later steps
@@ -252,7 +255,14 @@ def world(ctx, make_schema, make_collection):
             if isinstance(run, dict) and names and "outputs" not in run:
                 run["outputs"] = list(dict.fromkeys(names))
         wf = WorkflowDef.model_validate(
-            {"name": "w", "steps": steps, **({"needs": needs} if needs else {})}
+            {
+                "name": "w",
+                "steps": one_line_runs(steps),
+                "permissions": {
+                    "data": anything_in("study") if may_change is None else may_change
+                },
+                **({"needs": needs} if needs else {}),
+            }
         )
         wf_ctx = WorkflowContext(
             record=record or recs[0],
@@ -277,20 +287,14 @@ def test_a_shell_step_sets_a_field_and_attaches_a_file(world) -> None:
         [
             {
                 "id": "a",
-                "run": {
-                    "command": (
-                        'echo "words" > "$CIVEX_OUT/t.txt"\n'
-                        'civex records set "$CIVEX_RECORD_ID" note="$(cat "$CIVEX_OUT/t.txt")"\n'
-                        'civex file put "$CIVEX_RECORD_ID" att "$CIVEX_OUT/t.txt"\n'
-                        'printf %s 5 > "$CIVEX_OUT/size"\n'
-                    )
-                },
+                "run": 'echo "words" > "$CIVEX_OUT/t.txt"\n'
+                'civex records set "$CIVEX_RECORD_ID" note="$(cat "$CIVEX_OUT/t.txt")"\n'
+                'civex file put "$CIVEX_RECORD_ID" att "$CIVEX_OUT/t.txt"\n',
             }
         ]
     )
     assert out[0]["status"] == "success"
     assert out[0]["outputs"]["records_set"] == 1
-    assert out[0]["outputs"]["size"] == "5"
     data = _data(ctx, recs[0])
     assert data["note"] == "words"
     assert data["att"]["filename"] == "t.txt"
@@ -312,13 +316,9 @@ def test_changes_json_unsets_creates_by_ref_and_attaches_to_the_new_record(
         [
             {
                 "id": "a",
-                "run": {
-                    "command": (
-                        'echo hi > "$CIVEX_OUT/t.txt"\n'
-                        f"cat > \"$CIVEX_OUT/changes.json\" <<'EOF'\n"
-                        f"{json.dumps(ops)}\nEOF\n"
-                    )
-                },
+                "run": 'echo hi > "$CIVEX_OUT/t.txt"\n'
+                f"cat > \"$CIVEX_OUT/changes.json\" <<'EOF'\n"
+                f"{json.dumps(ops)}\nEOF\n",
             }
         ]
     )
@@ -380,23 +380,16 @@ def test_the_env_describes_the_records(world, tmp_path) -> None:
         [
             {
                 "id": "a",
-                "run": {
-                    "command": (
-                        'echo "count=$CIVEX_RECORD_COUNT id=$CIVEX_RECORD_ID"\n'
-                        'wc -l < "$CIVEX_RECORDS"\n'
-                        'test -d "$CIVEX_INPUT_DIR" && echo input-ok\n'
-                        'echo "params=$CIVEX_PARAMS"\n'
-                        'case "$CIVEX_OUT" in */out/step-0) echo out-ok;; esac\n'
-                    ),
-                    "params": {"k": "v"},
-                },
+                "run": 'echo "count=$CIVEX_RECORD_COUNT id=$CIVEX_RECORD_ID"\n'
+                'wc -l < "$CIVEX_RECORDS"\n'
+                'test -d "$CIVEX_INPUT_DIR" && echo input-ok\n'
+                'case "$CIVEX_OUT" in */out/step-0) echo out-ok;; esac\n',
             }
         ]
     )
     log = out[0]["outputs"]["log"]
     assert f"count=1 id={recs[0].id}" in log
     assert "1" in log and "input-ok" in log and "out-ok" in log
-    assert 'params={"k": "v"}' in log
 
 
 def test_batch_runs_get_every_record_and_no_single_id(world) -> None:
@@ -405,12 +398,8 @@ def test_batch_runs_get_every_record_and_no_single_id(world) -> None:
         [
             {
                 "id": "a",
-                "run": {
-                    "command": (
-                        'echo "count=$CIVEX_RECORD_COUNT id=[${CIVEX_RECORD_ID:-}]"\n'
-                        'for id in $(civex records list --ids); do civex records set "$id" note="done $id"; done\n'
-                    )
-                },
+                "run": 'echo "count=$CIVEX_RECORD_COUNT id=[${CIVEX_RECORD_ID:-}]"\n'
+                'for id in $(civex records list --ids); do civex records set "$id" note="done $id"; done\n',
             }
         ],
         batch=recs,
@@ -426,21 +415,17 @@ def test_step_two_sees_step_ones_changes(world) -> None:
         [
             {
                 "id": "a",
-                "run": {"command": 'civex records set "$CIVEX_RECORD_ID" note=first'},
+                "run": 'civex records set "$CIVEX_RECORD_ID" note=first',
             },
             {
                 "id": "b",
-                "run": {
-                    "command": (
-                        'echo "saw=$(civex records get "$CIVEX_RECORD_ID" --field note)"\n'
-                        'echo "file still: $(grep -c first "$CIVEX_RECORDS")"\n'
-                        'civex records set "$CIVEX_RECORD_ID" note="second after $(civex records get "$CIVEX_RECORD_ID" --field note)"'
-                    )
-                },
+                "run": 'echo "saw=$(civex records get "$CIVEX_RECORD_ID" --field note)"\n'
+                'echo "file still: $(grep -c first "$CIVEX_RECORDS")"\n'
+                'civex records set "$CIVEX_RECORD_ID" note="second after $(civex records get "$CIVEX_RECORD_ID" --field note)"',
             },
         ]
     )
-    assert [o["status"] for o in out] == ["success"] * 3  # with the Apply
+    assert [o["status"] for o in out] == ["success"] * 2  # saving is not a step
     assert out[1]["outputs"]["log"][:2] == ["saw=first", "file still: 0"]
     assert (
         out[0]["outputs"]["records_set"] == 1 and out[1]["outputs"]["records_set"] == 1
@@ -454,13 +439,11 @@ def test_step_two_sees_step_ones_attached_file(world) -> None:
         [
             {
                 "id": "a",
-                "run": {
-                    "command": 'echo payload > f.bin; civex file put "$CIVEX_RECORD_ID" att f.bin'
-                },
+                "run": 'echo payload > f.bin; civex file put "$CIVEX_RECORD_ID" att f.bin',
             },
             {
                 "id": "b",
-                "run": {"command": 'cat "$(civex file get "$CIVEX_RECORD_ID" att)"'},
+                "run": 'cat "$(civex file get "$CIVEX_RECORD_ID" att)"',
             },
         ]
     )
@@ -473,13 +456,9 @@ def test_plain_files_set_and_attach_with_no_command(world) -> None:
         [
             {
                 "id": "a",
-                "run": {
-                    "command": (
-                        'echo \'{"\'"$CIVEX_RECORD_ID"\'": {"note": "from set.json"}}\' > "$CIVEX_OUT/set.json"\n'
-                        'mkdir "$CIVEX_OUT/$CIVEX_RECORD_ID"\n'
-                        'echo hi > "$CIVEX_OUT/$CIVEX_RECORD_ID/att.txt"\n'
-                    )
-                },
+                "run": 'echo \'{"\'"$CIVEX_RECORD_ID"\'": {"note": "from set.json"}}\' > "$CIVEX_OUT/set.json"\n'
+                'mkdir "$CIVEX_OUT/$CIVEX_RECORD_ID"\n'
+                'echo hi > "$CIVEX_OUT/$CIVEX_RECORD_ID/att.txt"\n',
             }
         ]
     )
@@ -496,9 +475,7 @@ def test_a_failed_step_applies_nothing(world) -> None:
             [
                 {
                     "id": "a",
-                    "run": {
-                        "command": 'civex records set "$CIVEX_RECORD_ID" note=x; exit 2'
-                    },
+                    "run": 'civex records set "$CIVEX_RECORD_ID" note=x; exit 2',
                 }
             ]
         )
@@ -507,24 +484,20 @@ def test_a_failed_step_applies_nothing(world) -> None:
 
 def test_an_invalid_change_names_the_step_and_the_reason(world) -> None:
     go, recs, ctx = world
-    with pytest.raises(StepExecutionError, match=r"step 'b'.*refused") as raised:
+    with pytest.raises(StepContractError, match=r"step 'b'.*refused") as raised:
         go(
             [
                 {
                     "id": "a",
-                    "run": {"command": 'civex records set "$CIVEX_RECORD_ID" note=ok'},
+                    "run": 'civex records set "$CIVEX_RECORD_ID" note=ok',
                 },
                 {
                     "id": "b",
-                    "run": {
-                        "command": 'civex records set "$CIVEX_RECORD_ID" n=notanumber'
-                    },
+                    "run": 'civex records set "$CIVEX_RECORD_ID" n=notanumber',
                 },
                 {
                     "id": "c",
-                    "run": {
-                        "command": 'civex records set "$CIVEX_RECORD_ID" note=never'
-                    },
+                    "run": 'civex records set "$CIVEX_RECORD_ID" note=never',
                 },
             ]
         )
@@ -532,27 +505,7 @@ def test_an_invalid_change_names_the_step_and_the_reason(world) -> None:
     assert [(e["step_id"], e["status"]) for e in done] == [
         ("a", "success"),
         ("b", "success"),
-        ("c", "success"),
-        ("apply", "failed"),  # names b (a real run then keeps nothing)
-    ]
-
-
-def test_outputs_reach_later_segments(world) -> None:
-    go, recs, ctx = world
-    out, _ = go(
-        [
-            {"id": "a", "run": {"command": 'printf %s 7 > "$CIVEX_OUT/version"'}},
-            {
-                "id": "b",
-                "run": {"command": "echo hello"},
-                "if": "a.version == '7'",
-            },
-        ]
-    )
-    assert [(o["step_id"], o["status"]) for o in out] == [
-        ("a", "success"),
-        ("b", "success"),
-        ("apply", "success"),
+        ("c", "success"),  # saving then names b (a real run keeps nothing)
     ]
 
 
@@ -563,13 +516,11 @@ def test_a_preview_shows_what_a_shell_step_would_change(world) -> None:
         wf_ctx,
         LocalStepRunner(),
         StepRun(
-            command='civex records set "$CIVEX_RECORD_ID" note=peek\nprintf %s v > "$CIVEX_OUT/k"',
-            outputs=["k"],
+            command='civex records set "$CIVEX_RECORD_ID" note=peek',
         ),
         [recs[0]],
     )
     assert changes.set == {str(recs[0].id): {"note": "peek"}}
-    assert changes.outputs == {"k": "v"}
     assert "note" not in _data(ctx, recs[0])
 
 
@@ -759,21 +710,39 @@ def test_find_reports_a_refusal_and_a_dead_socket(
     assert cli("records", "find", "doc", "-n", "0") == 1
 
 
+def test_an_older_host_says_so(step_dir, sock_dir, monkeypatch, capsys) -> None:
+    """A host before `get` and `file` refuses them by name; the step is told
+    the host is older, not that the record is missing."""
+
+    def old(req: dict[str, Any]) -> list[str]:
+        if req.get("op") != "find":
+            return [json.dumps({"v": 1, "ok": False, "error": f"unknown request '{req.get('op')}'"})]
+        return [json.dumps({"v": 1, "ok": True, "count": 0, "next": None})]
+
+    server = _fake_host(sock_dir / "s", old, [])
+    monkeypatch.setenv("CIVEX_SOCKET", str(sock_dir / "s"))
+    rid = "0" * 32
+    try:
+        assert cli("records", "get", rid) == 1
+        assert "older civex" in capsys.readouterr().err
+        assert cli("file", "get", rid, "att") == 1
+        assert "older civex" in capsys.readouterr().err
+    finally:
+        server.close()
+
+
 # -- through civex: find and delete in a shell step
 
-FIND = (
-    'civex records find doc --where "title=t1" --fields title > "$CIVEX_OUT/found.txt"\n'
-    'printf %s "$(cat "$CIVEX_OUT/found.txt")" > "$CIVEX_OUT/found"\n'
-)
+FIND = 'civex records find doc --where "title=t1" --fields title'
 
 
 def test_a_shell_step_finds_records_live_through_the_socket(world) -> None:
     go, recs, ctx = world
     out, _ = go(
-        [{"id": "a", "run": {"command": FIND}}],
+        [{"id": "a", "run": FIND}],
         needs={"capabilities": ["find_records"]},
     )
-    found = [json.loads(x) for x in out[0]["outputs"]["found"].splitlines()]
+    found = [json.loads(x) for x in out[0]["outputs"]["log"] if x.startswith("{")]
     assert [f["id"] for f in found] == [str(recs[1].id)]
     assert found[0]["fields"] == {"title": "t1"}
     assert found[0]["schema"] == "doc"
@@ -781,7 +750,7 @@ def test_a_shell_step_finds_records_live_through_the_socket(world) -> None:
 
 def test_find_needs_the_capability(world) -> None:
     go, recs, ctx = world
-    step = [{"id": "a", "run": {"command": FIND}}]
+    step = [{"id": "a", "run": FIND}]
     with pytest.raises(StepExecutionError, match="find_records"):
         go(step)  # not declared
     with pytest.raises(StepExecutionError, match="find_records"):
@@ -792,14 +761,12 @@ def test_find_needs_the_capability(world) -> None:
 
 def test_find_refuses_a_bad_query_without_ending_the_run(world) -> None:
     go, recs, ctx = world
-    cmd = (
-        'civex records find doc --fields nope || printf %s refused > "$CIVEX_OUT/err"\n'
-    )
+    cmd = "civex records find doc --fields nope || echo refused"
     out, _ = go(
-        [{"id": "a", "run": {"command": cmd}}],
+        [{"id": "a", "run": cmd}],
         needs={"capabilities": ["find_records"]},
     )
-    assert out[0]["outputs"]["err"] == "refused"
+    assert "refused" in out[0]["outputs"]["log"]
 
 
 def test_a_shell_step_reads_the_staged_schemas_and_collections(world) -> None:
@@ -808,19 +775,14 @@ def test_a_shell_step_reads_the_staged_schemas_and_collections(world) -> None:
         [
             {
                 "id": "a",
-                "run": {
-                    "command": (
-                        'printf %s "$(civex schemas --names)" > "$CIVEX_OUT/kinds"\n'
-                        'printf %s "$(civex schemas get doc | tr "," "\\n" | grep -c title)" > "$CIVEX_OUT/title"\n'
-                        'printf %s "$(civex collections --names)" > "$CIVEX_OUT/places"\n'
-                    )
-                },
+                "run": 'echo "kinds: $(civex schemas --names)"; '
+                'echo "places: $(civex collections --names)"',
             }
         ]
     )
-    assert "doc" in out[0]["outputs"]["kinds"].split()
-    assert out[0]["outputs"]["places"] == "study"
-    assert int(out[0]["outputs"]["title"]) >= 1
+    log = out[0]["outputs"]["log"]
+    assert any(x.startswith("kinds:") and "doc" in x.split() for x in log)
+    assert "places: study" in log
 
 
 def test_a_shell_step_deletes_its_records_through_civex(world) -> None:
@@ -829,12 +791,8 @@ def test_a_shell_step_deletes_its_records_through_civex(world) -> None:
         [
             {
                 "id": "a",
-                "run": {
-                    "command": (
-                        'civex records set "$CIVEX_RECORD_ID" note=gone\n'
-                        'civex records delete "$CIVEX_RECORD_ID"\n'
-                    )
-                },
+                "run": 'civex records set "$CIVEX_RECORD_ID" note=gone\n'
+                'civex records delete "$CIVEX_RECORD_ID"\n',
             }
         ],
         needs={"capabilities": ["delete"]},
@@ -849,29 +807,44 @@ def test_a_shell_step_deletes_its_records_through_civex(world) -> None:
     )
 
 
-def test_deleting_needs_the_capability_and_applies_nothing_without_it(world) -> None:
+def test_deleting_needs_may_change_and_any_capabilities_declared(world) -> None:
     go, recs, ctx = world
     step = [
         {
             "id": "a",
-            "run": {
-                "command": 'civex records set "$CIVEX_RECORD_ID" note=x\n'
-                'civex records delete "$CIVEX_RECORD_ID"\n'
-            },
+            "run": 'civex records set "$CIVEX_RECORD_ID" note=x\n'
+            'civex records delete "$CIVEX_RECORD_ID"\n',
         }
     ]
-    with pytest.raises(Exception, match="needs.capabilities"):
-        go(step)
-    with pytest.raises(Exception, match="needs.capabilities"):
-        go(step, needs={"capabilities": ["read", "write_records"]})
+    with pytest.raises(Exception, match="doesn't allow it"):
+        go(
+            step,
+            needs={"capabilities": ["read", "write_records"]},
+            may_change=[{"kind": "doc", "can": ["update"]}],
+        )
     assert ctx.record_svc.get(str(recs[0].id)).data.get("note") is None
+    _, wf_ctx = go(step, may_change=[{"kind": "doc", "can": ["update"]}])
+    assert ctx.record_svc.get(str(recs[0].id)).data["note"] == "x"  # not deleted
+    assert [r["op"] for r in wf_ctx.gate.refused] == ["delete"]
+
+
+def test_data_rules_that_allow_delete_are_enough_to_delete(world) -> None:
+    # Capabilities say what a step may ask while it runs; what its changes
+    # may do is its data permissions.
+    go, recs, ctx = world
+    out, _ = go(
+        [{"id": "a", "run": 'civex records delete "$CIVEX_RECORD_ID"\n'}],
+        needs={"capabilities": ["read"]},
+        may_change=[{"kind": "doc", "can": ["delete"]}],
+    )
+    assert out[0]["outputs"]["records_deleted"] == 1
 
 
 def test_a_step_cannot_delete_a_record_it_was_not_given(world) -> None:
     go, recs, ctx = world
     cmd = f"civex records delete {recs[1].id}\n"
     with pytest.raises(StepExecutionError, match="no record"):
-        go([{"id": "a", "run": {"command": cmd}}], needs={"capabilities": ["delete"]})
+        go([{"id": "a", "run": cmd}], needs={"capabilities": ["delete"]})
     assert ctx.record_svc.get(str(recs[1].id)).data["title"] == "t1"
 
 
@@ -951,13 +924,9 @@ def test_a_warning_lets_the_step_go_on_and_is_recorded(world) -> None:
         [
             {
                 "id": "a",
-                "run": {
-                    "command": (
-                        'civex warn "careful"\n'
-                        'civex warn "this one" --record "$CIVEX_RECORD_ID"\n'
-                        'civex records set "$CIVEX_RECORD_ID" note=kept\n'
-                    )
-                },
+                "run": 'civex warn "careful"\n'
+                'civex warn "this one" --record "$CIVEX_RECORD_ID"\n'
+                'civex records set "$CIVEX_RECORD_ID" note=kept\n',
             }
         ]
     )
@@ -971,19 +940,15 @@ def test_a_warning_lets_the_step_go_on_and_is_recorded(world) -> None:
 
 def test_a_failure_stops_the_step_with_its_own_message(world) -> None:
     go, recs, ctx = world
-    with pytest.raises(StepExecutionError, match="bad audio") as e:
+    with pytest.raises(StepExecutionError, match="bad scan") as e:
         go(
             [
                 {
                     "id": "a",
-                    "run": {
-                        "command": (
-                            'civex records set "$CIVEX_RECORD_ID" note=x\n'
-                            'civex warn "earlier"\n'
-                            'civex fail "bad audio" --record "$CIVEX_RECORD_ID"\n'
-                            "echo not-reached > /dev/null\n"
-                        )
-                    },
+                    "run": 'civex records set "$CIVEX_RECORD_ID" note=x\n'
+                    'civex warn "earlier"\n'
+                    'civex fail "bad scan" --record "$CIVEX_RECORD_ID"\n'
+                    "echo not-reached > /dev/null\n",
                 }
             ]
         )
@@ -992,56 +957,14 @@ def test_a_failure_stops_the_step_with_its_own_message(world) -> None:
     steps = e.value.step_executions  # type: ignore[attr-defined]
     assert _notes(steps[0]["outputs"]) == [
         ("warn", "earlier", None),
-        ("fail", "bad audio", str(recs[0].id)),
+        ("fail", "bad scan", str(recs[0].id)),
     ]
 
 
 def test_a_failure_counts_even_if_the_script_carries_on(world) -> None:
     go, recs, ctx = world
     with pytest.raises(StepExecutionError, match="stop here"):
-        go([{"id": "a", "run": {"command": 'civex fail "stop here" || true'}}])
-
-
-def test_a_failure_under_continue_on_error_goes_on(world) -> None:
-    go, recs, ctx = world
-    out, _ = go(
-        [
-            {
-                "id": "a",
-                "run": {"command": 'civex fail "meh"', "continue-on-error": True},
-            },
-            {"id": "b", "run": {"command": "true"}},
-        ]
-    )
-    assert [s["status"] for s in out] == ["failed", "success", "success"]
-    assert _notes(out[0]["outputs"]) == [("fail", "meh", None)]
-
-
-def test_a_lookup_that_skips_a_record_leaves_a_warning(world, make_collection) -> None:
-    go, recs, ctx = world
-    out, _ = go(
-        [
-            {
-                "id": "a",
-                "run": {
-                    "command": "true",
-                    "lookup": {
-                        "m": {
-                            "from": "study",
-                            "where": {"title": "nothing-has-this"},
-                            "file": "att",
-                            "schema": "doc",
-                            "missing": "skip",
-                        }
-                    },
-                },
-            }
-        ]
-    )
-    assert out[0]["status"] == "success"
-    [(level, message, record)] = _notes(out[0]["outputs"])
-    assert (level, record) == ("warn", str(recs[0].id))
-    assert message.startswith("skipped: no ")
+        go([{"id": "a", "run": 'civex fail "stop here" || true'}])
 
 
 def test_a_run_with_warnings_is_its_own_outcome_and_notes_are_kept(
@@ -1085,10 +1008,8 @@ def test_a_file_whose_bytes_are_not_here_skips_its_record_with_a_warning(world) 
         [
             {
                 "id": "a",
-                "run": {
-                    "command": 'civex records set "$CIVEX_RECORD_ID" note=ran',
-                    "files": ["att"],
-                },
+                "run": 'civex records set "$CIVEX_RECORD_ID" note=ran',
+                "files": ["att"],
             }
         ],
         record=ctx.record_svc.get(str(recs[0].id)),
@@ -1109,10 +1030,8 @@ def test_a_file_that_is_here_is_staged_as_always(world) -> None:
         [
             {
                 "id": "a",
-                "run": {
-                    "command": 'civex records set "$CIVEX_RECORD_ID" note=ran',
-                    "files": ["att"],
-                },
+                "run": 'civex records set "$CIVEX_RECORD_ID" note=ran',
+                "files": ["att"],
             }
         ],
         record=ctx.record_svc.get(str(recs[0].id)),
@@ -1121,7 +1040,7 @@ def test_a_file_that_is_here_is_staged_as_always(world) -> None:
     assert _data(ctx, recs[0])["note"] == "ran"
 
 
-def test_nothing_is_written_until_apply_and_later_steps_see_it(world) -> None:
+def test_nothing_is_written_until_the_end_and_later_steps_see_it(world) -> None:
     go, recs, ctx = world
     with pytest.raises(StepExecutionError) as raised:
         go(
@@ -1131,34 +1050,18 @@ def test_nothing_is_written_until_apply_and_later_steps_see_it(world) -> None:
                 {
                     "id": "b",
                     "if": "a.records_set == 1",
-                    "run": {
-                        "command": 'civex records get "$CIVEX_RECORD_ID"'
-                        ' --field note > "$CIVEX_OUT/seen"'
-                    },
+                    "run": 'civex records get "$CIVEX_RECORD_ID" --field note',
                 },
                 {"id": "c", "if": "a.records_set == 1", "run": "exit 3"},
-                {"id": "save", "plugin": "civex.apply@1"},
             ]
         )
     out = raised.value.step_executions
-    assert out[1]["outputs"]["seen"].strip() == "first"
+    assert "first" in [x.strip() for x in out[1]["outputs"]["log"]]
     assert out[2]["status"] != "success"
-    assert _data(ctx, recs[0]).get("note") is None  # failed before Apply
+    assert _data(ctx, recs[0]).get("note") is None  # failed before the run's end
 
 
-def test_an_apply_step_writes_what_is_pending(world) -> None:
-    go, recs, ctx = world
-    out, _ = go(
-        [
-            {"id": "a", "run": 'civex records set "$CIVEX_RECORD_ID" note=kept'},
-            {"id": "save", "plugin": "civex.apply@1"},
-        ]
-    )
-    assert out[-1]["outputs"]["records_set"] == 1
-    assert _data(ctx, recs[0])["note"] == "kept"
-
-
-def test_apply_logs_what_it_saved(world) -> None:
+def test_saving_is_logged_after_the_steps(world) -> None:
     from civex.workflows.logs import capture_output
 
     go, recs, ctx = world
@@ -1167,17 +1070,213 @@ def test_apply_logs_what_it_saved(world) -> None:
             [
                 {
                     "id": "a",
-                    "run": {
-                        "command": 'civex records set "$CIVEX_RECORD_ID" note=hi\n'
-                    },
+                    "run": 'civex records set "$CIVEX_RECORD_ID" note=hi\n',
                 }
             ]
         )
-    assert out[-1]["status"] == "success"
+    assert [o["step_id"] for o in out] == ["a"]
     lines = [line.strip() for line in buf.getvalue().splitlines()]
-    apply = out[-1]["step_id"]
-    said = f"[{apply}] Saved from a: changed 1 record (note)"
+    said = "[saving] Saved 1 change"
     assert said in lines
-    assert lines.index(said) < lines.index(
-        next(x for x in lines if x.startswith(f"[{apply}] ✓"))
+    assert lines.index(said) > lines.index(
+        next(x for x in lines if x.startswith("[a] ✓"))
     )
+
+
+def test_a_change_outside_may_change_is_not_saved_and_the_rest_is(world) -> None:
+    go, recs, ctx = world
+    out, wf_ctx = go(
+        [
+            {
+                "id": "a",
+                "run": 'civex records set "$CIVEX_RECORD_ID" note=kept title=nope',
+            }
+        ],
+        may_change=[{"kind": "doc", "fields": ["note"], "can": ["update"]}],
+    )
+    data = _data(ctx, recs[0])
+    assert data["note"] == "kept" and data["title"] == "t0"
+    [refused] = wf_ctx.gate.refused
+    assert refused["field"] == "title" and refused["op"] == "update"
+    assert refused["reason"] == "changes Title, which this workflow may not change"
+
+
+# -- related records: a parent, any readable record, its file -------------------------------
+
+
+def _through_host(app_ctx, record, *args: str) -> int:
+    """`civex <args>` in a step whose host serves the socket for `record`'s
+    run, as the run's account (`app_ctx`)."""
+    import shutil
+    import tempfile
+
+    from civex.workflows import step_find
+
+    wf_ctx = WorkflowContext(record=record, dataset=None, _app_ctx=app_ctx)
+    wf_ctx.capabilities = ["find_records"]
+    folder = Path(tempfile.mkdtemp(prefix="cvx-", dir="/tmp"))
+    try:
+        with step_find.offered(wf_ctx) as token:
+            request = {"context": {"find": token}}
+
+            def run() -> int:
+                os.environ["CIVEX_SOCKET"] = str(folder / "s")
+                try:
+                    return cli(*args)
+                finally:
+                    del os.environ["CIVEX_SOCKET"]
+
+            return step_find.serve_find(request, folder / "s", run)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_a_step_reads_its_parent_and_sees_parent_in_every_record(
+    world, make_schema
+) -> None:
+    go, recs, ctx = world
+    make_schema("part", fields=[("title", "string")], parent="doc")
+    child = ctx.record_svc.add(
+        "study", "part", {"title": "inside"}, parent_record_id=str(recs[1].id)
+    )
+    body = b"the parent's file\n\x00"
+    ref = ctx.file_svc.store_bytes(body, "p.bin").to_dict()
+    ctx.record_svc.update(str(recs[1].id), {"title": "t1", "att": ref})
+    ctx.commit()
+    pid = str(recs[1].id)
+    out, _ = go(
+        [
+            {
+                "id": "a",
+                "run": 'civex records get "$CIVEX_RECORD_ID" --parent --field title\n'
+                "civex records find part --where title=inside\n"
+                'head -c 2000 "$CIVEX_RECORDS"\n'
+                f'f=$(civex file get {pid} att)\n'
+                'case "$f" in "$TMPDIR"/*) echo in-step-tmp;; *) echo "elsewhere: $f";; esac\n'
+                'wc -c < "$f"\n',
+            }
+        ],
+        record=child,
+        needs={"capabilities": ["find_records"]},
+    )
+    log = out[0]["outputs"]["log"]
+    assert log[0] == "t1"  # the parent's title, read live
+    docs = [json.loads(x) for x in log if x.startswith("{")]
+    assert [d["parent"] for d in docs] == [str(recs[1].id)] * 2  # found, staged
+    # the parent's file, fetched into the step's own temporary folder
+    assert "in-step-tmp" in log, log
+    assert log[-1].strip() == str(len(body))
+
+
+def test_get_falls_back_to_the_host_for_another_record(world, step_dir, capsys) -> None:
+    go, recs, ctx = world
+    rid = str(recs[1].id)
+    assert _through_host(ctx, recs[0], "records", "get", rid) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["id"] == rid and doc["fields"]["title"] == "t1"
+    assert doc["parent"] is None
+    assert _through_host(ctx, recs[0], "records", "get", rid, "--parent") == 1
+    assert "has no parent" in capsys.readouterr().err
+    missing = "0" * 32
+    assert _through_host(ctx, recs[0], "records", "get", missing) == 1
+    assert f"no record {missing}" in capsys.readouterr().err
+    assert cli("records", "get", rid) == 1  # no socket: says what it needs
+    assert "find_records" in capsys.readouterr().err
+
+
+def test_file_get_fetches_another_records_file_in_pieces(
+    world, step_dir, monkeypatch, tmp_path, capsys
+) -> None:
+    import hashlib
+    import tempfile
+
+    go, recs, ctx = world
+    body = bytes(range(256)) * 41 + b"\n\r\x00end"  # not a multiple of the piece
+    ref = ctx.file_svc.store_bytes(body, "../list.bin").to_dict()
+    ctx.record_svc.update(str(recs[1].id), {"att": ref})
+    ctx.commit()
+    monkeypatch.setattr(step_cli, "FILE_CHUNK", 1000)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    rid = str(recs[1].id)
+    assert _through_host(ctx, recs[0], "file", "get", rid, "att") == 0
+    got = Path(capsys.readouterr().out.strip())
+    assert got.read_bytes() == body and got.name == "list.bin"
+    assert got.parent.name == hashlib.sha256(body).hexdigest()
+    assert got.is_relative_to(tmp_path / "tmp" / step_cli.FETCHED_DIR)
+    assert not list(got.parent.glob("*.part"))
+    to = tmp_path / "copy.bin"
+    assert _through_host(ctx, recs[0], "file", "get", rid, "att", "--to", str(to)) == 0
+    assert to.read_bytes() == body
+    assert _through_host(ctx, recs[0], "file", "get", rid, "title") == 1
+    assert "no file in 'title'" in capsys.readouterr().err
+
+
+def test_file_get_refuses_a_file_over_the_cap(
+    world, step_dir, monkeypatch, tmp_path, capsys
+) -> None:
+    go, recs, ctx = world
+    ref = ctx.file_svc.store_bytes(b"0123456789", "big.bin").to_dict()
+    ctx.record_svc.update(str(recs[1].id), {"att": ref})
+    ctx.commit()
+    monkeypatch.setattr(step_cli, "MAX_FILE_BYTES", 9)
+    to = tmp_path / "big.bin"
+    rid = str(recs[1].id)
+    assert _through_host(ctx, recs[0], "file", "get", rid, "att", "--to", str(to)) == 1
+    assert "the most a step may fetch is 9" in capsys.readouterr().err
+    assert not to.exists() and not (tmp_path / "big.bin.part").exists()
+
+
+def test_file_get_refuses_bad_ids_and_field_names(world, step_dir, capsys) -> None:
+    go, recs, ctx = world
+    for args in (("../../etc", "att"), (str(recs[1].id), "../x"), (R1, "a/b")):
+        assert _through_host(ctx, recs[0], "file", "get", *args) == 1
+        err = capsys.readouterr().err
+        assert "isn't a record id" in err or "isn't a field name" in err
+
+
+def test_a_record_the_account_cannot_read_is_not_there(
+    tmp_path, step_dir, capsys
+) -> None:
+    from civex.config import FileConfigStore, load_config_at
+    from civex.context import build_context, build_local_context
+    from civex.domain import permissions as p
+    from civex.domain.permissions import Permissions
+    from civex.project import Project, scaffold_project
+
+    root = tmp_path / "proj"
+    scaffold_project(root)
+    owner = build_local_context(load_config_at(root))
+    owner.schema_svc.create("item")
+    owner.schema_svc.add_field("item", "label", "string")
+    owner.schema_svc.add_field("item", "att", "file")
+    mine = owner.dataset_svc.create("mine")
+    owner.dataset_svc.create("theirs")
+    ref = owner.file_svc.store_bytes(b"secret", "s.txt").to_dict()
+    seen = owner.record_svc.add("mine", "item", {"label": "seen", "att": ref})
+    hidden = owner.record_svc.add("theirs", "item", {"label": "hidden", "att": ref})
+    owner.commit()
+    reader = build_context(
+        Project(
+            config=load_config_at(root),
+            config_store=FileConfigStore(root),
+            actor="someone",
+            permissions=Permissions.of(p.READ, read_collections=[mine.id]),
+        )
+    )
+    try:
+        out = tmp_path / "out.txt"
+        assert _through_host(reader, seen, "records", "get", str(seen.id)) == 0
+        assert json.loads(capsys.readouterr().out)["fields"]["label"] == "seen"
+        for args in (
+            ("records", "get", str(hidden.id)),
+            ("file", "get", str(hidden.id), "att", "--to", str(out)),
+        ):
+            assert _through_host(reader, seen, *args) == 1
+            assert "can't read it" in capsys.readouterr().err
+        assert not out.exists()
+        assert _through_host(reader, seen, "records", "find", "item") == 0
+        found = capsys.readouterr().out.splitlines()
+        assert [json.loads(x)["id"] for x in found] == [str(seen.id)]
+    finally:
+        reader.close()
+        owner.close()

@@ -6,11 +6,11 @@ while it fits, and the page can narrow a step to one record."""
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
+from workflows.may import on_this_machine, python_line
 from civex.config import FileConfigStore, load_config_at
 from civex.context import build_context, build_local_context
 from civex.domain import features, permissions as p
@@ -45,19 +45,18 @@ def _wf() -> WorkflowDef:
     return WorkflowDef.model_validate(
         {
             "name": "shelve",
-            "runs_on": "server",
+            "setup": {"hub": {"image": "img:1"}},
             "triggers": {"record_created": {"schema": "book"}},
             "batch": True,
             "steps": [
                 {
                     "id": "mark",
-                    "run": {
-                        "command": f"{sys.executable} - <<'PY'\n{_CODE}PY\n",
-                        "outputs": ["shelves"],
-                    },
+                    "run": python_line(_CODE),
                 },
-                {"id": "apply", "plugin": "civex.apply@1"},
             ],
+            "permissions": {
+                "data": [{"kind": "book", "fields": ["shelf"], "can": ["update"]}]
+            },
         }
     )
 
@@ -90,7 +89,7 @@ def library(tmp_path: Path):
         actor="bot",
         permissions=Permissions.of(p.READ, p.WRITE_RECORDS),
         features=frozenset({features.WORKFLOW_RUNS}),
-        step_runner=LocalStepRunner(root / "_civex"),
+        step_runner=on_this_machine(LocalStepRunner(root / "_civex")),
     )
     yield books, project
     owner.close()
@@ -111,11 +110,13 @@ def test_a_batch_run_keeps_what_each_step_got_and_gave(library) -> None:
     assert given["count"] == BOOKS
     assert given["records"][0]["fields"]["author"] == "Author 0"
     assert given["files"] == [] and given["staged"] == 0
-    saved = steps["apply"]["inputs"][GIVEN_KEY]
-    assert saved["count"] == BOOKS
-    assert saved["changes"] == [
-        {"step": "mark", "set": BOOKS, "created": 0, "deleted": 0, "fields": ["shelf"]}
-    ]
+    assert set(steps) == {"mark"}  # saving is the run's last phase, not a step
+    ctx = build_context(project)
+    try:
+        shelves = [ctx.record_svc.get(str(b.id)).data.get("shelf") for b in books]
+    finally:
+        ctx.close()
+    assert all(str(s).startswith("B-") for s in shelves)
 
     # Kept for the page: every book and every proposed value, nothing cut.
     kept = {s["step_id"]: s for s in step_flow(run.step_executions)}
@@ -141,7 +142,6 @@ def test_a_batch_run_keeps_what_each_step_got_and_gave(library) -> None:
         ctx.close()
     got = {g.name: g.count for g in cards["mark"]["got"]}
     assert got["records"] == BOOKS
-    assert {g.name: g.count for g in cards["apply"]["got"]}["records"] == BOOKS
 
 
 def test_a_step_over_its_budget_is_cut_and_says_so() -> None:
@@ -202,7 +202,11 @@ def test_records_from_collections_the_caller_cannot_read_are_left_out() -> None:
             }
         ],
     }
-    step = {"step_id": "s", "inputs": {GIVEN_KEY: given}, "outputs": {"updates": updates}}
+    step = {
+        "step_id": "s",
+        "inputs": {GIVEN_KEY: given},
+        "outputs": {"updates": updates},
+    }
     kept = readable_given(step, lambda c: c == "open")
     shown = kept["inputs"][GIVEN_KEY]
     assert [r["id"] for r in shown["records"]] == ["a"] and shown["count"] == 2

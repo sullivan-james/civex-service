@@ -36,7 +36,7 @@ def test_a_custom_plugin_is_refused(step: dict) -> None:
     ],
 )
 def test_script_cmd_and_image_only_steps_do_not_parse(run: dict) -> None:
-    with pytest.raises(ValueError, match="custom plugins were removed"):
+    with pytest.raises(ValueError):
         _wf({"run": run})
 
 

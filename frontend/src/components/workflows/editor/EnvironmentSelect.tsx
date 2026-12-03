@@ -43,7 +43,7 @@ export function EnvironmentSelect({
               {e.label}
             </option>
           ))}
-          <option value="own">My own image…</option>
+          <option value="own">Other</option>
         </Select>
       </Field>
       {own && (

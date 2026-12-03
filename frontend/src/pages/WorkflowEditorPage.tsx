@@ -21,6 +21,7 @@ import CodeMirror, {
 import { yaml } from '@codemirror/lang-yaml'
 import {
   useSaveWorkflow,
+  useSetWorkflowEnabled,
   useWorkflow,
   useWorkflows,
 } from '../hooks/useWorkflows'
@@ -30,6 +31,7 @@ import { useCollections } from '../hooks/useCollections'
 import { useCloseOrBack } from '../hooks/useCloseOrBack'
 import {
   Button,
+  CheckRow,
   Input,
   Page,
   SegmentedControl,
@@ -52,10 +54,13 @@ import {
   runKey,
 } from '../components/workflows/Sample'
 import { TestPane } from '../components/workflows/builder/TestPane'
+import {
+  WithProblems,
+  WorkflowSettings,
+  settingsProblemCount,
+} from '../components/workflows/builder/WorkflowSettings'
 import { displayLabel } from '../utils/naming'
-import { saveScripts, runsOn, defaultToServer } from '../utils/stepScripts'
-import { useFeatures } from '../hooks/useFeatures'
-import { workflowsInLibrary } from '../utils/features'
+import { saveScripts } from '../utils/stepScripts'
 import {
   getAutocompleteContext,
   getSuggestions,
@@ -80,6 +85,9 @@ import { missingSettings } from '../utils/pluginSettings'
 import type { StepInfo } from '../api/steps'
 import { ApiError } from '../api/client'
 import { useTheme } from '../hooks/useTheme'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { workflowsApi } from '../api/workflows'
+import { errorMessage } from '../lib/errors'
 
 type Mode = 'builder' | 'yaml'
 
@@ -98,8 +106,6 @@ function unfinished(
   ).length
   for (const step of draft.steps) {
     if (step.run !== undefined) continue
-    // A step folder's options are checked when it is saved.
-    if (step.uses !== undefined) continue
     const plugin = plugins.find((p) => p.id === step.plugin)
     if (!step.plugin) {
       n++
@@ -268,17 +274,23 @@ function YamlEditor({
 export interface WorkflowShell {
   /** Facts under the title (stopped, how it stands with the library). */
   meta?: ReactNode
-  /** The on/off switch, beside Save. */
-  toggle?: ReactNode
+  /** What the host adds beside Save. */
+  actions?: ReactNode
+  /** How the saved workflow stands, for the on/off switch while the text on
+   * screen can't be read as steps. */
+  saved?: { enabled: boolean; starts: boolean; title?: string }
   secondary: PageMenuAction[]
   runs: ReactNode
-  /** Nothing: no Settings tab. */
-  settings?: ReactNode
+  /** What the page adds to the Settings pages (sharing, who may run it). */
+  settings?: { general?: ReactNode; access?: ReactNode }
+  /** Its versions, on a host. Nothing: no History tab. */
+  history?: ReactNode
 }
 
 const TABS = [
   { id: 'steps', label: 'Steps' },
   { id: 'runs', label: 'Runs' },
+  { id: 'history', label: 'History' },
   { id: 'settings', label: 'Settings' },
 ] as const
 
@@ -309,17 +321,19 @@ export default function WorkflowEditorPage({
   const [added, setAdded] = useState<string | null>(null)
   const viewRef = useRef<EditorView | null>(null)
   const closeOrBack = useCloseOrBack('/workflows')
-  // The pipeline is the page; the Start card and each step open their own page
-  // below it (`<base>/start`, `<base>/steps/<n>`), and the draft is held here
-  // so edits survive moving between them.
+  // The flow is the page; what starts it, its set up and each step open
+  // beside it (`<base>/start`, `<base>/setup`, `<base>/steps/<n>`), and the
+  // draft is held here so edits survive moving between them.
   const { pathname } = useLocation()
   const stepAt = /\/steps\/(\d+)$/.exec(pathname)
   const choosing = pathname.endsWith('/sample')
   const view: BuilderView = pathname.endsWith('/start')
     ? 'start'
-    : stepAt
-      ? { step: Number(stepAt[1]) - 1 }
-      : 'pipeline'
+    : pathname.endsWith('/setup')
+      ? 'setup'
+      : stepAt
+        ? { step: Number(stepAt[1]) - 1 }
+        : 'pipeline'
 
   const { data: plugins = [] } = useSteps()
   const { data: schemas = [] } = useSchemas()
@@ -339,14 +353,21 @@ export default function WorkflowEditorPage({
   const { data: existing = [] } = useWorkflows()
   const { data: detail, isLoading } = useWorkflow(isNew ? '' : initialStem)
   const save = useSaveWorkflow()
-  const inLibrary = workflowsInLibrary(useFeatures())
+  const setEnabled = useSetWorkflowEnabled()
+  // The version the switch's own save made: Save builds on it, even before
+  // the workflow is asked for again.
+  const [switchedVersion, setSwitchedVersion] = useState<number | null>(null)
   const [scripts, setScripts] = useState<Record<string, string>>({})
 
   const template = WORKFLOW_TEMPLATES.find(
     (t) => t.id === params.get('template'),
   )
   // What is saved, to tell whether anything has changed since.
-  const [savedKey, setSavedKey] = useState<string | null>(null)
+  const [saved, setSaved] = useState<{
+    content: string
+    scripts: Record<string, string>
+  } | null>(null)
+  const savedKey = saved ? runKey(saved.content, saved.scripts) : null
   // Leaving asks first while something is unsaved (a made-up record is not).
   const leaveQuestion = useLeaveGuard(
     content !== null && runKey(content, scripts) !== savedKey,
@@ -354,14 +375,16 @@ export default function WorkflowEditorPage({
   )
   if (!isNew && detail && content === null) {
     setContent(detail.content)
-    setSavedKey(runKey(detail.content, {}))
+    setSaved({ content: detail.content, scripts: {} })
   }
   if (isNew && template && content === null) {
     setContent(template.build(params.get('schema') ?? ''))
   }
 
   const read = useMemo(() => readDraft(content ?? ''), [content])
-  const draft = read.ok ? read.draft : null
+  // One civex can't read (an older format): fixed as text, never run, until saved.
+  const cantRead = isNew ? null : (detail?.cant_read ?? null)
+  const draft = read.ok && !cantRead ? read.draft : null
   // The builder shows only what it can read; otherwise the YAML is the way.
   const effectiveMode: Mode = draft ? mode : 'yaml'
 
@@ -423,18 +446,19 @@ export default function WorkflowEditorPage({
     setIssues(null)
     try {
       await saveScripts(scripts)
-      // A workflow made on a host runs there, unless it says otherwise.
-      const toSave = isNew && inLibrary ? defaultToServer(content) : content
       const saved = await save.mutateAsync({
         stem: stem.trim(),
-        content: toSave,
-        baseVersion: isNew ? undefined : detail?.version,
+        content,
+        baseVersion: isNew
+          ? undefined
+          : Math.max(detail?.version ?? 0, switchedVersion ?? 0) ||
+            detail?.version,
       })
       if (isNew)
         navigate(`/workflows/${encodeURIComponent(saved.stem)}`, {
           replace: true,
         })
-      else setSavedKey(runKey(content, scripts))
+      else setSaved({ content, scripts })
     } catch (err) {
       // Contract violations (CIVEX-109) arrive as structured per-step
       // issues; anything else (bad stem, unparseable YAML) is a plain
@@ -524,9 +548,78 @@ export default function WorkflowEditorPage({
     setShowMissing(false)
     setScripts({})
     setContent(detail?.content ?? null)
-    setSavedKey(runKey(detail?.content ?? '', {}))
+    setSaved({ content: detail?.content ?? '', scripts: {} })
   }
-  const onSteps = !shell || tab === 'steps' || !pipeline
+  // On or off: whether it starts by itself. The server's switch rewrites
+  // only the saved file's `enabled:` line, so it is used at once, even with
+  // changes open (turning a workflow off must never wait on finishing an
+  // edit); the same answer is carried into the text on screen, so the next
+  // Save keeps it instead of putting the old one back.
+  const starts = draft
+    ? draft.onCreated || draft.onUpdated || !!draft.schedule || !!draft.after
+    : (shell?.saved?.starts ?? false)
+  const on = draft ? draft.enabled : (shell?.saved?.enabled ?? true)
+  // Unreadable text can't carry the answer: it waits for Save or Discard.
+  const switchBlocked = dirty && !draft && !isNew
+  function turn(next: boolean) {
+    if (isNew || !shell) {
+      if (draft) setDraft({ ...draft, enabled: next })
+      return
+    }
+    const before = saved?.content ?? null
+    setEnabled.mutate(
+      { stem: initialStem, enabled: next },
+      {
+        onSuccess: (fresh) => {
+          if (fresh.version != null) setSwitchedVersion(fresh.version)
+          setContent((prev) => {
+            if (prev === null || prev === before) return fresh.content
+            const r = readDraft(prev)
+            return r.ok ? writeDraft(prev, { ...r.draft, enabled: next }) : prev
+          })
+          setSaved((prev) => ({
+            content: fresh.content,
+            scripts: prev?.scripts ?? {},
+          }))
+        },
+      },
+    )
+  }
+  const switchTitle = switchBlocked
+    ? 'Save or discard your changes first'
+    : shell?.saved?.title
+  const onOffButton = starts && !isNew && shell && (
+    <Button
+      aria-pressed={on}
+      title={switchTitle}
+      disabled={setEnabled.isPending || switchBlocked}
+      onClick={() => turn(!on)}
+    >
+      {on ? 'On · Turn off' : 'Off · Turn on'}
+    </Button>
+  )
+  const onOffRow = starts ? (
+    <CheckRow
+      checked={on}
+      disabled={setEnabled.isPending || switchBlocked}
+      onChange={turn}
+      title="Starts by itself"
+      description={
+        switchBlocked
+          ? switchTitle
+          : on
+            ? undefined
+            : 'Off: it runs only when started by hand.'
+      }
+    />
+  ) : (
+    <p className="text-sm text-fg-muted">
+      It starts only when you start it. Choose what else starts it under Steps.
+    </p>
+  )
+  const settingsProblems = draft ? settingsProblemCount(problems) : 0
+  const hasSettings = !!draft || !!shell?.settings || starts
+  const onSteps = tab === 'steps' || !pipeline
   const secondary: PageMenuAction[] = [
     ...(shell && draft
       ? [
@@ -578,10 +671,26 @@ export default function WorkflowEditorPage({
           meta={shell?.meta}
           secondaryActions={secondary}
           tabs={
-            shell && pipeline ? (
+            pipeline && (shell || hasSettings) ? (
               <TabNav
                 label="Workflow"
-                tabs={TABS.filter((t) => t.id !== 'settings' || shell.settings)}
+                tabs={TABS.filter(
+                  (t) =>
+                    (t.id !== 'runs' || shell) &&
+                    (t.id !== 'settings' || hasSettings) &&
+                    (t.id !== 'history' || shell?.history),
+                ).map((t) =>
+                  t.id === 'settings' && settingsProblems > 0
+                    ? {
+                        ...t,
+                        label: (
+                          <WithProblems count={settingsProblems}>
+                            {t.label}
+                          </WithProblems>
+                        ),
+                      }
+                    : t,
+                )}
                 value={tab}
                 onChange={setTab}
                 hrefFor={tabHref}
@@ -595,7 +704,8 @@ export default function WorkflowEditorPage({
                   {toFinish} thing{toFinish === 1 ? '' : 's'} to choose
                 </span>
               )}
-              {!dirty && pipeline && shell?.toggle}
+              {pipeline && shell?.actions}
+              {onOffButton}
               {dirty && (
                 <>
                   <Button onClick={discard}>
@@ -614,7 +724,25 @@ export default function WorkflowEditorPage({
           }
         >
           {shell && pipeline && tab === 'runs' && shell.runs}
-          {shell && pipeline && tab === 'settings' && shell.settings}
+          {pipeline && tab === 'settings' && hasSettings && (
+            <WorkflowSettings
+              draft={draft}
+              onChange={setDraft}
+              schemas={schemas}
+              collections={collections}
+              problems={problems}
+              onOff={onOffRow}
+              extras={shell?.settings}
+            />
+          )}
+          {shell && pipeline && tab === 'history' && shell.history}
+          {shell && detail && (
+            <NewerVersion
+              stem={initialStem}
+              detail={detail}
+              onSee={() => setTab('history')}
+            />
+          )}
           {!onSteps ? null : isLoading ? (
             <p className="text-sm text-fg-muted">Loading…</p>
           ) : (
@@ -645,7 +773,16 @@ export default function WorkflowEditorPage({
                     ]}
                   />
                 </div>
-                {!read.ok && (
+                {cantRead && (
+                  <p
+                    role="alert"
+                    className="rounded-md border border-danger-subtle-border bg-danger-subtle p-3 text-sm"
+                  >
+                    Can't be read: {cantRead}. Fix it here and save; it doesn't
+                    run until then.
+                  </p>
+                )}
+                {!read.ok && !cantRead && (
                   <p className="rounded-md border border-attention-muted bg-attention-subtle p-3 text-sm">
                     The builder can’t show this workflow ({read.problem}). Fix
                     it in the YAML and the builder comes back.
@@ -713,14 +850,6 @@ export default function WorkflowEditorPage({
                       names={names}
                       viewRef={viewRef}
                     />
-                    {inLibrary &&
-                      runsOn(content ?? '') === 'device' &&
-                      !isNew && (
-                        <p className="text-sm text-attention">
-                          This workflow runs on a device, so it won’t run here.
-                          Add runs_on: server to the YAML.
-                        </p>
-                      )}
                     <StepScripts
                       content={content ?? ''}
                       scripts={scripts}
@@ -767,5 +896,44 @@ export default function WorkflowEditorPage({
       </WorkflowFilesProvider>
       {leaveQuestion}
     </SampleProvider>
+  )
+}
+
+/** A newer version waits (published from a computer): use it, or see what
+ * changed first. */
+function NewerVersion({
+  stem,
+  detail,
+  onSee,
+}: {
+  stem: string
+  detail: { version?: number | null; newest_version?: number | null }
+  onSee: () => void
+}) {
+  const qc = useQueryClient()
+  const use = useMutation({
+    mutationFn: (v: number) => workflowsApi.use(stem, v),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['workflows'] }),
+  })
+  const newest = detail.newest_version
+  if (!newest || newest === detail.version) return null
+  return (
+    <p className="mb-3 flex flex-wrap items-center gap-x-2 rounded-md border border-border bg-canvas-subtle px-3 py-2 text-sm">
+      <span>Version {newest} available</span>
+      <Button
+        size="sm"
+        variant="link"
+        disabled={use.isPending}
+        onClick={() => use.mutate(newest)}
+      >
+        Update
+      </Button>
+      <Button size="sm" variant="link" onClick={onSee}>
+        See changes
+      </Button>
+      {use.error && (
+        <span className="text-danger">{errorMessage(use.error)}</span>
+      )}
+    </p>
   )
 }

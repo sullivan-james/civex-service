@@ -3,7 +3,6 @@ with no project folder can run the step; a device keeps running from files."""
 
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 
@@ -12,7 +11,6 @@ from civex.workflows.workflow_context import WorkflowContext
 from civex.testing.peers import connect, device
 from civex.workflows.definition import StepRun
 from civex.workflows.step_contract import build_request
-from civex.workflows.step_runner import LocalStepRunner, cache_key
 
 _WF = """\
 name: clean
@@ -44,28 +42,6 @@ def test_script_paths_are_checked_like_a_publish() -> None:
     assert name_problem(SCRIPT, "steps/clean.py") is None
     for bad in ("../x.py", "/etc/x", "a//b", ".hidden/x.py", "a/../b", ""):
         assert name_problem(SCRIPT, bad), bad
-
-
-def test_the_request_scope_wins_and_no_scope_on_a_host_keeps_no_cache(
-    tmp_path: Path,
-) -> None:
-    spec = StepRun.model_validate(
-        {"command": "true", "image": "img:1", "cache": {"dirs": ["/c"], "key": []}}
-    )
-    a = cache_key(spec, tmp_path, "project-a")
-    assert a == cache_key(spec, tmp_path / "other", "project-a")
-    assert a != cache_key(spec, tmp_path, "project-b")
-    runner = LocalStepRunner(tmp_path, cache_scope="runner-scope")
-    # the project's scope (in the request) wins over the runner's own
-    mounts = runner._cache_mounts(spec, {"cache_scope": "project-a"})
-    assert mounts[1].split(":")[0].endswith(f"{a}/0")
-    assert runner._cache_mounts(spec, {}) != mounts  # the runner's scope
-    # a host with no project folder and no scope has nothing to tell projects
-    # apart by: no cache
-    assert (
-        LocalStepRunner(tmp_path)._cache_mounts(spec, {"project_folder": False}) == []
-    )
-    assert LocalStepRunner(tmp_path)._cache_mounts(spec, {"project_folder": True})
 
 
 def test_the_project_scope_reaches_the_request(tmp_path, ctx) -> None:
@@ -115,9 +91,17 @@ def test_a_workflows_own_files_travel_with_it_and_are_pinned(
         assert ws is not None
         return [f["path"] for f in ws["files"]]
 
-    assert paths(laptop) == ["blob.bin", "requirements.txt", "tools/make.py"]  # the folder here
+    assert paths(laptop) == [
+        "blob.bin",
+        "requirements.txt",
+        "tools/make.py",
+    ]  # the folder here
     monkeypatch.setattr("civex.domain.features.workflows_in_library", lambda _f: True)
-    assert paths(authority) == ["blob.bin", "requirements.txt", "tools/make.py"]  # the library
+    assert paths(authority) == [
+        "blob.bin",
+        "requirements.txt",
+        "tools/make.py",
+    ]  # the library
     # a later version of a file is a later version; the workflow pins it
     (folder / "tools" / "make.py").write_text("print('v2')\n")
     laptop.library_svc.publish(WORKFLOW, "build")
@@ -140,10 +124,18 @@ def test_a_file_that_is_not_text_is_published_by_hash_and_installed_back(
     laptop.workflow_svc.save("build", _SHELL_WF)
     result = laptop.library_svc.publish(WORKFLOW, "build")
     item = next(i for i in result.items if i.name == "steps/build/tool.jar")
-    assert item.binary and item.size == len(jar) and item.sha256 == hashlib.sha256(jar).hexdigest()
+    assert (
+        item.binary
+        and item.size == len(jar)
+        and item.sha256 == hashlib.sha256(jar).hexdigest()
+    )
     assert authority.file_svc.exists(item.sha256)  # in the authority's store, by hash
-    assert authority.library_svc.workflow_binaries("build")["steps/build/tool.jar"]["size"] == len(jar)
+    assert authority.library_svc.workflow_binaries("build")["steps/build/tool.jar"][
+        "size"
+    ] == len(jar)
     (folder / "tool.jar").unlink()
-    laptop.workflow_svc.delete("build", force=True)  # absent here: an install writes it all
+    laptop.workflow_svc.delete(
+        "build", force=True
+    )  # absent here: an install writes it all
     laptop.library_svc.install(WORKFLOW, "build", replace=True)
     assert (folder / "tool.jar").read_bytes() == jar

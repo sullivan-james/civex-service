@@ -118,6 +118,13 @@ export function wouldDo(
   return parts.length ? `Would ${parts.join(', ')}` : 'Would change nothing'
 }
 
+/** What a test's save stage leaves out, after `wouldDo`: " · 56 changes not
+ * allowed" (empty when nothing is). */
+export function notAllowedTail(stage: { not_allowed: number } | null) {
+  const k = stage?.not_allowed ?? 0
+  return k > 0 ? ` · ${n(k, 'change')} not allowed` : ''
+}
+
 /** A step that saves records says what it would do to them: "1 Selection
  * added, 3 changed" (`kind` is what it saves). Null when it saves nothing. */
 export function savedLine(

@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from civex.db.live_notes import note_transfer
 from civex.db.models import StorageTransfer
 from civex.domain.transfers import (
     STATUS_PAUSED,
@@ -135,6 +136,7 @@ class LocalTransferRepository:
             .values(control=value)
         )
         self._s.flush()
+        note_transfer(self._s)
 
     def running(self) -> list[TransferRecord]:
         rows = self._s.execute(
@@ -187,3 +189,4 @@ class LocalTransferRepository:
             )
         )
         self._s.flush()
+        note_transfer(self._s)

@@ -13,11 +13,14 @@ import {
 } from '../ui'
 import { stepStatusLabel } from '../../utils/glossary'
 import { formatElapsed } from '../../pages/hostedRuns'
+import { livePoll } from '../../hooks/useLiveUpdates'
 
 /** Rows a page. */
 export const RECORDS_PAGE = 50
 /** Fields shown as old → new before they become a count. */
 const SHOWN_FIELDS = 3
+/** The filter for records the run changed or that failed. */
+const CHANGED = 'changed'
 
 const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
   completed: 'success',
@@ -36,16 +39,21 @@ const show = (v: unknown): string => {
   return s.length > 60 ? `${s.slice(0, 60)}…` : s
 }
 
-/** What a record's run changed: old → new for a few fields, else a count
- * that opens to the fields' names. */
-function Changes({ row }: { row: RunRecordRow }) {
-  const [open, setOpen] = useState(false)
-  // A change that names no field says nothing ("X changed:"): left out.
-  const changes = row.changes.filter(
+// A change that names no field says nothing ("X changed:"): left out.
+const changesOf = (row: RunRecordRow) =>
+  row.changes.filter(
     (c) => c.action !== 'changed' || c.field_count > 0 || c.fields.length > 0,
   )
-  if (changes.length === 0 && row.more_changes === 0)
-    return <span className="text-fg-muted">No change</span>
+
+const changedAny = (row: RunRecordRow) =>
+  changesOf(row).length > 0 || row.more_changes > 0
+
+/** What a record's run changed: old → new for a few fields, else a count
+ * that opens to the fields' names. Nothing for a record it left as it was. */
+function Changes({ row }: { row: RunRecordRow }) {
+  const [open, setOpen] = useState(false)
+  const changes = changesOf(row)
+  if (!changedAny(row)) return null
   return (
     <ul className="flex flex-col gap-0.5">
       {changes.map((c) => {
@@ -114,20 +122,22 @@ export default function RunRecords({
   /** Beside the filter (Run again on failed). */
   action?: React.ReactNode
 }) {
-  const [status, setStatus] = useState('')
+  // What changed (and what failed) first; '' is every record.
+  const [status, setStatus] = useState(CHANGED)
   const [sort, setSort] = useState('order')
   const [page, setPage] = useState(0)
   const { data, error, isLoading } = useQuery({
     queryKey: ['run-records', runId, status, sort, page],
     queryFn: () =>
       runsApi.records(runId, {
-        status,
+        status: status === CHANGED ? undefined : status,
+        changed: status === CHANGED || undefined,
         sort,
         offset: page * RECORDS_PAGE,
         limit: RECORDS_PAGE,
       }),
     placeholderData: keepPreviousData,
-    refetchInterval: live ? 4000 : false,
+    refetchInterval: live ? () => livePoll(4000) : false,
   })
   if (isLoading) return <Spinner />
   if (error || !data)
@@ -147,6 +157,18 @@ export default function RunRecords({
   }
   // A batch's records have no time of their own: no empty column for them.
   const timed = rows.some((r) => r.seconds != null)
+  const changesColumn: DataTableColumn<RunRecordRow> = {
+    key: 'changes',
+    header: 'Changes',
+    // The table sizes to its content: a cap makes long values wrap.
+    render: (r) => (
+      <div className="max-w-[22rem] whitespace-normal">
+        <Changes row={r} />
+      </div>
+    ),
+  }
+  // Nothing changed on this page: no column of empty cells.
+  const changed = rows.some(changedAny)
   const columns: DataTableColumn<RunRecordRow>[] = [
     {
       key: 'record',
@@ -177,21 +199,12 @@ export default function RunRecords({
       ),
     },
     ...(timed ? [timeColumn] : []),
-    {
-      key: 'changes',
-      header: 'Changes',
-      // The table sizes to its content: a cap makes long values wrap.
-      render: (r) => (
-        <div className="max-w-[22rem] whitespace-normal">
-          <Changes row={r} />
-        </div>
-      ),
-    },
+    ...(changed ? [changesColumn] : []),
     {
       key: 'said',
       header: 'Said',
       render: (r) =>
-        r.error ? (
+        r.error && r.error !== shared ? (
           <span className="block max-w-[16rem] whitespace-normal text-danger [overflow-wrap:anywhere]">
             {r.error}
           </span>
@@ -204,10 +217,15 @@ export default function RunRecords({
   ]
   if (total === 0)
     return <p className="text-sm text-fg-muted">No records yet.</p>
+  // The same reason on every failed record is said once, not on each row.
+  const reasons = new Set(rows.filter((r) => r.error).map((r) => r.error))
+  const failedHere = rows.filter((r) => r.error).length
+  const shared = reasons.size === 1 && failedHere > 1 ? [...reasons][0] : null
+  const none = status === CHANGED && data.total === 0
   return (
     <div className="flex flex-col gap-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        {statuses.length > 1 && (
+        {(statuses.length > 1 || data.changed < total) && (
           <Select
             aria-label="Show"
             value={status}
@@ -216,6 +234,9 @@ export default function RunRecords({
               setPage(0)
             }}
           >
+            <option value={CHANGED}>
+              Changed or failed ({data.changed.toLocaleString()})
+            </option>
             <option value="">All {total.toLocaleString()}</option>
             {statuses.map(([s, n]) => (
               <option key={s} value={s}>
@@ -240,27 +261,43 @@ export default function RunRecords({
         )}
         {action}
       </div>
-      <div role="region" aria-label="Records">
-        <DataTable
-          columns={columns}
-          rows={rows}
-          getRowId={(r) => `${r.job_id}:${r.record_id ?? ''}`}
-          layout="auto"
-          dense
-          onRowClick={
-            onSelect
-              ? (r) =>
-                  r.record_id &&
-                  (r.record_id === selected
-                    ? onSelect(null)
-                    : onSelect(r.record_id, r.name))
-              : undefined
-          }
-          rowClassName={(r) =>
-            r.record_id && r.record_id === selected ? 'bg-accent-subtle' : ''
-          }
-        />
-      </div>
+      {shared && (
+        <p
+          role="note"
+          className="rounded-md border border-danger-muted bg-danger-subtle px-3 py-2 text-danger [overflow-wrap:anywhere]"
+        >
+          {(statuses.find(([s]) => s === 'failed')?.[1] ?? failedHere) ===
+          failedHere
+            ? `${failedHere === total ? 'Every record' : `${failedHere.toLocaleString()} records`} failed for the same reason: `
+            : 'These failed for the same reason: '}
+          {shared}
+        </p>
+      )}
+      {none ? (
+        <p className="text-fg-muted">Nothing changed.</p>
+      ) : (
+        <div role="region" aria-label="Records">
+          <DataTable
+            columns={columns}
+            rows={rows}
+            getRowId={(r) => `${r.job_id}:${r.record_id ?? ''}`}
+            layout="auto"
+            dense
+            onRowClick={
+              onSelect
+                ? (r) =>
+                    r.record_id &&
+                    (r.record_id === selected
+                      ? onSelect(null)
+                      : onSelect(r.record_id, r.name))
+                : undefined
+            }
+            rowClassName={(r) =>
+              r.record_id && r.record_id === selected ? 'bg-accent-subtle' : ''
+            }
+          />
+        </div>
+      )}
       {data.total > RECORDS_PAGE && (
         <Pagination
           page={page}

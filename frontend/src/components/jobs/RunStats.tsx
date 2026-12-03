@@ -1,7 +1,7 @@
 import { CHART_PALETTE } from '../analytics/chartTheme'
 import { formatElapsed } from '../../pages/hostedRuns'
 import { stepName } from '../../utils/workflowFlow'
-import { runnerTime } from '../../utils/stepBuilt'
+import { cpuAverageText, runnerTime } from '../../utils/stepBuilt'
 import type { RunPhases, RunStats as Stats } from '../../pages/runSummary'
 
 const PHASES: [keyof RunPhases, string][] = [
@@ -98,25 +98,36 @@ function Phases({ phases }: { phases: RunPhases }) {
   )
 }
 
-/** The run's figures in one row under its tiles: runner minutes, where the
- * steps' time went, records a minute, the slowest step, and the most memory
- * and CPU a step used of what it was given. Only what is known. */
+/** Not known yet: a dash, while the run goes on. */
+const Pending = () => (
+  <span className="text-fg-muted" aria-label="Not known yet">
+    —
+  </span>
+)
+
+/** The run's figures in one row: runner minutes, where the steps' time went,
+ * records a minute, the slowest step, and the most memory and CPU a step used
+ * of what it was given. Finished, only what is known; `live` (queued or
+ * running), every cell is there from the start and fills in as it becomes
+ * known, so the layout does not move. */
 export default function RunStats({
   stats,
   runnerClass,
+  live = false,
 }: {
   stats: Stats
   runnerClass?: string | null
+  live?: boolean
 }) {
   const { minutes, phases, perMinute, slowest, memory, cpu } = stats
-  if (!minutes && !phases && !perMinute && !slowest && !memory && !cpu)
+  if (!live && !minutes && !phases && !perMinute && !slowest && !memory && !cpu)
     return null
   return (
     <dl
       aria-label="Figures"
       className="flex flex-wrap gap-x-6 gap-y-3 rounded-md border border-border px-3 py-2"
     >
-      {minutes != null && minutes > 0 && (
+      {minutes != null && minutes > 0 ? (
         <Cell label="Runner time">
           <span>
             {runnerTime(minutes)}
@@ -125,8 +136,14 @@ export default function RunStats({
             )}
           </span>
         </Cell>
+      ) : (
+        live && (
+          <Cell label="Runner time">
+            <Pending />
+          </Cell>
+        )
       )}
-      {phases && (
+      {phases ? (
         <div className="flex min-w-56 flex-1 flex-col gap-1">
           <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">
             Time in steps
@@ -135,23 +152,47 @@ export default function RunStats({
             <Phases phases={phases} />
           </dd>
         </div>
+      ) : (
+        live && (
+          <div className="flex min-w-56 flex-1 flex-col gap-1">
+            <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">
+              Time in steps
+            </dt>
+            <dd className="flex flex-col gap-1">
+              <div className="h-1.5 w-full rounded-full bg-border-muted" />
+              <Pending />
+            </dd>
+          </div>
+        )
       )}
-      {perMinute != null && (
+      {perMinute != null ? (
         <Cell label="Records a minute">
           {perMinute < 10
             ? perMinute.toFixed(1)
             : Math.round(perMinute).toLocaleString()}
         </Cell>
+      ) : (
+        live && (
+          <Cell label="Records a minute">
+            <Pending />
+          </Cell>
+        )
       )}
-      {slowest && (
+      {slowest ? (
         <Cell label="Slowest step">
           <span>
             {stepName(slowest.step)}{' '}
             <span className="text-fg-muted">{secs(slowest.seconds)}</span>
           </span>
         </Cell>
+      ) : (
+        live && (
+          <Cell label="Slowest step">
+            <Pending />
+          </Cell>
+        )
       )}
-      {memory && (
+      {memory ? (
         <Cell label="Peak memory">
           <span>
             {Math.round(memory.peak).toLocaleString()} MB
@@ -170,15 +211,17 @@ export default function RunStats({
             />
           ) : null}
         </Cell>
+      ) : (
+        live && (
+          <Cell label="Peak memory">
+            <Pending />
+          </Cell>
+        )
       )}
-      {cpu && (
+      {cpu ? (
         <Cell label="CPU">
-          <span>
-            {cpu.used.toFixed(2)}
-            {cpu.given && (
-              <span className="text-fg-muted"> of {cpu.given}</span>
-            )}
-          </span>
+          <span>{cpuAverageText(cpu.used, cpu.given)}</span>
+          <span className="text-xs text-fg-muted">in its busiest step</span>
           {cpu.given ? (
             <Meter
               value={cpu.used}
@@ -187,6 +230,12 @@ export default function RunStats({
             />
           ) : null}
         </Cell>
+      ) : (
+        live && (
+          <Cell label="CPU">
+            <Pending />
+          </Cell>
+        )
       )}
     </dl>
   )

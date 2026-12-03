@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react'
 import type { StepBuilt as Built } from '../../api/workflows'
 import { Button } from '../ui'
 import { formatTimestamp } from '../../utils/dates'
-import { secs } from '../../utils/stepBuilt'
+import { cpuTimeText, resourcesText, secs } from '../../utils/stepBuilt'
+import { ago } from '../../utils/syncState'
 
 /** Packages shown before "+N more". */
 const SHOWN_PACKAGES = 12
@@ -18,6 +19,25 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
+type SetupLine = Built['setup'][number]
+
+/** A line taken from an earlier set up. A report that says the whole setup
+ * was reused but marks no line (older hosts) means every line was. */
+const isReused = (b: Built, c: SetupLine) =>
+  c.reused === true || (!!b.setup_reused_from && !b.setup.some((x) => x.reused))
+
+/** Before the lines, when this set up started part way: which lines came
+ * from an earlier one and when they were built. (When all did, each line
+ * says so.) */
+function setupLead(b: Built): string | null {
+  const n = b.setup.findIndex((c) => !isReused(b, c))
+  if (n <= 0) return null
+  const when = b.setup[0].built_at ?? b.setup_reused_from
+  const built = when ? ` (built ${ago(when)})` : ''
+  const lines = n === 1 ? 'Line 1' : `Lines 1–${n}`
+  return `${lines} reused from an earlier set up${built}; set up from line ${n + 1}`
+}
+
 /** How a step's environment was made, in the order it happened: the image,
  * the setup commands (or the earlier environment it reused), the packages,
  * the cache, the resources it had and used, and where it ran. Only what the
@@ -26,8 +46,11 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 export default function StepBuilt({
   built,
   facts,
+  seconds,
   onSetupLog,
 }: {
+  /** How long the step ran, for its average CPU. */
+  seconds?: number | null
   built?: Built | null
   facts?: Record<string, string>
   /** Show the part of the step's log a setup command printed. */
@@ -52,11 +75,8 @@ export default function StepBuilt({
     ? b.packages
     : b.packages.slice(0, SHOWN_PACKAGES)
   const hidden = b.packages.length - packages.length
-  const resources = [
-    b.cpu != null && `${b.cpu} CPU`,
-    b.memory_mb != null && `${b.memory_mb.toLocaleString()} MB memory`,
-    b.scratch_mb != null && `${b.scratch_mb.toLocaleString()} MB scratch`,
-  ].filter(Boolean)
+  const lead = setupLead(b)
+  const resources = resourcesText(b)
   // What it used, said only when the host measured something; a part it did
   // not measure is "not measured", never 0.
   const of = (limit: number | null | undefined) =>
@@ -67,15 +87,15 @@ export default function StepBuilt({
     b.peak_memory_mb != null || b.cpu_seconds != null || scratch != null
   const used = measured
     ? [
-        `Memory ${
+        `Peak memory ${
           b.peak_memory_mb != null
             ? `${mb(b.peak_memory_mb)} MB${of(b.memory_mb)}`
             : 'not measured'
         }`,
-        `CPU ${
-          b.cpu_seconds != null ? secs(b.cpu_seconds) || '0s' : 'not measured'
-        }`,
-        `Scratch ${
+        b.cpu_seconds != null
+          ? cpuTimeText(b.cpu_seconds, seconds, b.cpu)
+          : 'CPU time not measured',
+        `Peak scratch ${
           scratch != null
             ? `${mb(scratch)} MB${of(b.scratch_mb)}`
             : 'not measured'
@@ -117,43 +137,63 @@ export default function StepBuilt({
             )}
           </Row>
         )}
-        {b.setup_reused_from ? (
+        {b.setup.length > 0 ? (
           <Row label="Setup">
-            Reused an environment prepared{' '}
-            {formatTimestamp(b.setup_reused_from, { seconds: false })}
-          </Row>
-        ) : (
-          b.setup.length > 0 && (
-            <Row label="Setup">
-              <ol className="flex flex-col gap-0.5">
-                {b.setup.map((c, i) => (
+            {lead && <p className="text-fg-muted">{lead}</p>}
+            <ol className="flex flex-col gap-0.5">
+              {b.setup.map((c, i) => {
+                const reused = isReused(b, c)
+                const built = c.built_at ?? b.setup_reused_from
+                return (
                   <li key={i} className="flex gap-2">
                     <span className="min-w-0 flex-1 font-mono">
                       {c.command}
                     </span>
-                    <span className="shrink-0 text-fg-muted">
-                      {secs(c.seconds)}
-                      {c.exit_code != null && (
-                        <span
-                          className={c.exit_code === 0 ? '' : 'text-danger'}
-                        >
-                          {' '}
-                          exit {c.exit_code}
-                        </span>
-                      )}
-                    </span>
-                    {onSetupLog && (
-                      <Button
-                        variant="link"
-                        size="sm"
-                        onClick={() => onSetupLog(c.command)}
+                    {reused ? (
+                      <span
+                        className="shrink-0 text-fg-muted"
+                        title={
+                          built
+                            ? formatTimestamp(built, { seconds: false })
+                            : undefined
+                        }
                       >
-                        Log
-                      </Button>
+                        reused{built && ` · built ${ago(built)}`}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="shrink-0 text-fg-muted">
+                          {secs(c.seconds)}
+                          {c.exit_code != null && (
+                            <span
+                              className={c.exit_code === 0 ? '' : 'text-danger'}
+                            >
+                              {' '}
+                              exit {c.exit_code}
+                            </span>
+                          )}
+                        </span>
+                        {onSetupLog && (
+                          <Button
+                            variant="link"
+                            size="sm"
+                            onClick={() => onSetupLog(c.command)}
+                          >
+                            Log
+                          </Button>
+                        )}
+                      </>
                     )}
                   </li>
-                ))}
-              </ol>
+                )
+              })}
+            </ol>
+          </Row>
+        ) : (
+          b.setup_reused_from && (
+            <Row label="Setup">
+              Reused an environment prepared{' '}
+              {formatTimestamp(b.setup_reused_from, { seconds: false })}
             </Row>
           )
         )}
@@ -186,9 +226,7 @@ export default function StepBuilt({
             )}
           </Row>
         )}
-        {resources.length > 0 && (
-          <Row label="Resources">{resources.join(' · ')}</Row>
-        )}
+        {resources && <Row label="Resources">{resources}</Row>}
         {used.length > 0 && <Row label="Used">{used.join(' · ')}</Row>}
         {(b.runner || b.sandbox) && (
           <Row label="Ran on">

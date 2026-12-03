@@ -6,10 +6,39 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
-## Unreleased
+## Unreleased (the next release is v2.5.0)
 
 ### Upgrading
 
+- **Workflow format.** A command step is a name, one `run:` line (run with
+  `bash -e`; a multi-line `run:` is refused, put the commands in a file of the
+  workflow's folder) and its `files:`. Setup sits beside the steps per place:
+  `setup: {hub: {image, commands}}` (a computer uses its own tools: there is no
+  per-computer list, and a file that still has one reads, the list dropped at
+  the next save); resources stay in `needs.resources`. One `permissions:` block holds `data` (what used to be
+  `may_change`), `review`, `network` (`{setup: [sites], steps: none | any | [sites]}`; a host gives setup the
+  same sites as the steps, besides the package sites that are always open), `secrets`
+  and `computer` (`own_folder` | `everything`). Removed, and refused: `runs_on`
+  (a workflow runs wherever it can, `places`: a host one with no commands or a
+  hub setup, a computer any), `may_change`, `needs.network`, `needs.secrets`,
+  step images, `env`, working directories, `cache:`, `continue_on_error`,
+  outputs, params, context, lookups, `group_by`, children, `for_each`, `uses:`
+  step folders, `shell:` and `file:` steps, and requirements auto-install.
+  Built-in steps are unchanged, and a workflow of built-in steps only loads
+  and runs as before. Rewrite other workflows in the editor or by hand.
+- A workflow saves only what its `permissions.data` allows (collections or
+  kinds, their fields, and `add`, `update`, `delete`, `add_files`,
+  `remove_files`). Without it, built-in steps still save what they are set
+  to, but code steps' changes are not saved. A test is held to the same rules,
+  so it shows what a run would save. The Save to record step
+  (`civex.apply@1`) is gone; a run saves when it ends.
+- On a host, the version of a workflow that runs is chosen: a device's
+  publish adds a version that waits until someone uses it (`POST
+  /workflows/{name}/use`), a workflow new to the host arrives off, and a save
+  in the host's editor becomes the running version. A host's
+  `list_definitions` hands over the running version and its number, and
+  `HostRun.version` carries it back. New tables `workflow_running` and
+  `workflow_changes`.
 - `POST /records/delete-preview` no longer returns `confirm`. Every record
   delete goes to Recently Deleted, so a plain confirmation is always enough; a
   host or client that read `confirm` should just ask for one.
@@ -28,6 +57,72 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   set. A new `sync_meta.stores_files` column (migration `a4c7e2b9d6f3`).
 
 ### Added
+
+- **A run's save shows how far it has got.** While a run saves what its
+  steps proposed, its page's Save changes row counts the records saved and
+  its pane shows a bar and, per kind and field, what has been saved so far,
+  on a computer and on a host (`saving_progress` on the run;
+  `HostRun.saving_progress`, `run_job(on_saving=...)`). The save stays all
+  or nothing.
+- **Set up environment shows from the start** of a run whose steps run a
+  program (`has_setup`), and a setup command that fails marks it failed and
+  its step skipped.
+- **Steps reach related records.** Every record in `$CIVEX_RECORDS` and every
+  `civex records find` result carries `parent` (the id of the record it sits
+  inside, or `null`). With `find_records` (or `read`) in
+  `needs.capabilities`, `civex records get ID` reads any record the workflow's
+  account may read, not only the step's own (`--parent` reads the record's
+  parent), and `civex file get ID FIELD` fetches such a record's file to the
+  step's temporary folder (or `--to`), in pieces of 4 MiB checked against its
+  sha256, at most 2 GiB. A record the account may not read answers as missing.
+  Both work on a computer and on a host's runners: the step's socket gains the
+  `get` and `file` requests (protocol version 1; an older host refuses them by
+  name).
+
+- **A step proposes, the save shows.** A step's log says "Proposed: …"; the
+  save after the steps is its own stage ("Save changes", in a test "Would
+  save") listing per kind and field what was saved, what the workflow's
+  permissions did not allow (with the reason) and what was already so. Runs,
+  their changes, tests and a host's trial records carry it as `save`. A test's
+  summary agrees ("Would change nothing · 56 changes not allowed"), and Allow
+  these fills Permissions → Data.
+- **Workflow editor.** The Steps tab is the flow (Starts, Set up, each step)
+  with the open one beside it, the width of that side panel dragged and
+  remembered, and a Permissions card whose lines link to their Settings pages.
+  Settings are pages: General, Access (a host's rules for people, where it
+  offers them), Permissions (what the workflow may do: data rules as sentences
+  and chips, and whether changes wait for approval), Internet (one choice for
+  setup and steps: package sites only, these sites, or any site), Secrets,
+  Resources and, where it can run on a computer, Files on this computer.
+  Environment is one image and one code window of setup commands, with Set up
+  now. New script makes a starter R, Python or shell file in the workflow's
+  folder and fills in Run; a test uses the unsaved text. "What your script
+  gets" lists its environment variables with their values after a test.
+- **Workflow history.** `GET /workflows/{name}/history` lists versions (who,
+  when, runs on each) and on/off changes; `GET
+  /workflows/{name}/versions/{n}` gives a version's text and files. The
+  History tab compares versions (side by side, stacked on a narrow screen),
+  and "Use this version" makes one the running version. A run's page links
+  to the version it ran.
+- A host's setup commands each report whether they were reused from an
+  earlier setup (`reused`) and, if so, when that line was built
+  (`HostSetupCommand.built_at`). The run page marks such a line "reused ·
+  built 12 min ago" with no log, and says first which lines were reused and
+  where this set up started. A host's run that stopped in its setup offers
+  "Set up again" instead of "Run again" (and no "Run again on failed").
+- Runs a server waits to approve: a run there can wait for approval before
+  anything of it runs (status `approval`). Its page says who caused it, which
+  secrets and internet access it would get, and offers Approve and Reject to
+  whoever may; the Runs list has a *Waiting for approval* filter. A computer
+  connected to such a server lists what waits for its person (on Home and the
+  Runs page) and approves or rejects from there. For a host: `HostRun.approval`
+  (`HostApproval`), the `ListsReviews` hook (`reviews()`), the sync routes
+  `GET /sync/v1/reviews` and `POST /sync/v1/reviews/{id}/approve|reject`, and
+  `TriggerMatch.causes` (who made the entries that started a run).
+- A workflow's Settings show a host's rules for it (who may run it, whose
+  runs wait for approval) and change them: the `SetsWorkflowRules` hook
+  (`workflow_rules`, `set_workflow_rules`) behind
+  `GET/PUT /api/workflows/{stem}/rules`.
 
 - A run's page shows what each step got and gave: the records it was handed
   (with their fields, or by name for a batch), the files staged for it, what
@@ -49,7 +144,22 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 - The run page says until when a host keeps step details, and that they were
   removed once they are. The link to the workflow shows only where its page
   opens.
+- Pages update as things change: `GET /api/live` streams what each commit
+  changed (records and collections, with kinds and ids when few; runs and
+  trials; transfers), never the data, filtered to what the reader may see.
+  The app refreshes just the matching views and polls far less while the
+  stream is open (and as before without it). A host passes `Project.live`
+  (`civex.domain.live.LiveChannel`) to carry changes between its processes;
+  a channel with `publish_in` is told within the commit's transaction. A
+  plain `civex serve` uses an in-process channel.
 
+- `may_change:` on a workflow, checked as each change saves, on a desktop
+  and on a host alike. A change it doesn't allow is not saved; the run lists
+  it under "What changed" as *Not allowed*, with the reason, and counts it.
+- `review: true`: a run ends *Waiting for review* and holds its changes until
+  someone who may edit records approves (each change checked again) or
+  rejects them (`POST /runs/{id}/approve|reject`; a host answers them through
+  its `HostedRuns`). Held changes expire after 14 days.
 - `civex clone` and `civex sync connect` without an invite open your browser at
   the server's sign-in page to approve this computer, and print the link and
   code as well, for another device such as a phone. `--no-browser` only prints;
@@ -86,8 +196,48 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   once a rule is set. It applies to new uploads only: nothing already stored
   is removed. A host stores the setting through the project's config store.
 
+- **A run says where it is, in two stages.** A host's `stage` gains
+  `gathering` (the host is getting the first step ready: "Preparing", with
+  `preparing_done` of `preparing_total` records read) and `no_runner` (a step
+  waits and no runner is online: "No runner is online"). `preparing` stays the
+  runner setting up its sandbox ("Setting up"), so the time of one is not
+  taken for the other.
+- **One Activity card** on a record page and over a list: counts of what is
+  running, waiting for you, failed and done; at most three rows, then "Show
+  all (N more)". Runs held for approval are one row per workflow with
+  Approve all and Reject all; a failed run is red on its own row, a run done
+  with warnings or unsaved records is not a green tick, and a run of yours
+  that ended just before the page opened still shows. Failed-run groups under
+  Runs can be dismissed until they fail again.
+- **The record page** is panels with dividers: the Fields (the first five,
+  then Show all N fields; files are fields too) and what is inside as a simple
+  table whose controls are one title row and one toolbar row (search, saved
+  filters, filter conditions). Charts are a split sidebar beside the table
+  with one switch: Records, Both or Charts. Previous and next move among the
+  records of the same kind under the same parent ("2 of 5").
+- **Columns.** A list opens with the first 8 fields until a person picks their
+  own (the button says "Columns 8 of 72"); shift-click ticks or unticks a
+  range of columns in the picker.
+- **The run page's chain** (the workflow before and those after) sits in the
+  left list with the steps, each a link with its status.
+
 ### Changed
 
+- A run's page is laid out like a CI job: a list on the left (Summary, Set
+  up environment, every step of the workflow from the start, Save changes or
+  Waiting for review), each with its state (waiting, in progress with a
+  spinner, done, failed, skipped) and a time that counts while it goes; the
+  row picked shows its log, following live. The page follows the step in
+  progress until another row is picked, and opens a finished run on its
+  failed step. Queued and waiting for a runner show in the header. A chain
+  (the run that started this one, those it starts) shows on the Summary.
+  A host's run detail lists every defined
+  step with its name and start time (`HostStep.name`, `started_at`) and when
+  the stage began (`HostRun.stage_since`); civex's own runs do the same.
+- A run that finished with changes the workflow may not make says so in
+  its header, on the runs list ("Saved 12 · 479 not allowed") and on Save
+  changes, which lists the save stage by kind and field (saved, not allowed
+  with the reason, unchanged) and links to the workflow's Permissions.
 - Changing a record now keeps its required fields filled and its unique
   fields unique, as adding one does: an edit, a bulk edit, a workflow's save,
   a spreadsheet import into existing records and the assistant's update are
@@ -212,6 +362,16 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- The workflow editor no longer adds `runs_on: server` to a new workflow or warns
+  that a workflow "runs on a device" (the key is gone from the format).
+
+- A workflow this civex can't read (one in an older format, say with
+  `runs_on` or a step `image`, or with a mistake in it) no longer disappears
+  from the workflows list, on a computer or on a host. It is listed with its
+  name, "Can't be read" and the first problem (`cant_read` on
+  `GET /workflows` and `GET /workflows/{stem}`), opens as text so it can be
+  fixed and saved, and never runs or starts by itself until then. A host's
+  `list_definitions` gives that same one-line problem.
 - Connecting to a host that has a sign-in page: Settings → Sync now opens
   that page and offers it ("Open the sign-in page"), with the code to check
   there, as the Connect page does, instead of only naming the code. Its status

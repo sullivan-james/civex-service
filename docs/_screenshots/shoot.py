@@ -25,6 +25,7 @@ import contextlib
 import datetime
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -678,6 +679,13 @@ def guide_automate(page: Page, base: str) -> None:
     weekly = LOANS / "overdue-report-weekly.yaml"
     for wf in sorted(LOANS.glob("*.yaml")):
         if wf != weekly:
+            # Each step's script goes in its workflow's folder before the workflow.
+            for script in re.findall(r"run: python3 (\S+)", wf.read_text()):
+                api.call(
+                    "PUT",
+                    f"/workflows/scripts/steps/{wf.stem}/{script}",
+                    {"content": (LOANS / "scripts" / script).read_text()},
+                )
             api.call("PUT", f"/workflows/{wf.stem}", {"content": wf.read_text()})
 
     today = datetime.date.today()

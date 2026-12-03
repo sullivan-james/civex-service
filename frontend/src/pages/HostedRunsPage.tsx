@@ -18,6 +18,7 @@ import {
   useNow,
 } from './hostedRuns'
 import { triggerText } from '../utils/startsText'
+import { livePoll } from '../hooks/useLiveUpdates'
 
 const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
   completed: 'success',
@@ -25,12 +26,17 @@ const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
   running: 'accent',
 }
 
-type Filter = 'all' | 'active' | 'completed' | 'failed'
+type Filter = 'all' | 'active' | 'approval' | 'completed' | 'failed'
 
 const FILTERS: { id: Filter; label: string; match: (r: RunRow) => boolean }[] =
   [
     { id: 'all', label: 'All', match: () => true },
     { id: 'active', label: 'In progress', match: isActive },
+    {
+      id: 'approval',
+      label: 'Waiting for approval',
+      match: (r) => r.status === 'approval' || r.status === 'review',
+    },
     {
       id: 'completed',
       label: 'Completed',
@@ -71,6 +77,16 @@ function Progress({ run, now }: { run: RunRow; now: number }) {
 
 /** The status, with "completed with N warnings" as its own badge. */
 export function RunBadge({ run }: { run: RunRow }) {
+  const refused = run.not_allowed_count ?? 0
+  if (run.status === 'completed' && refused > 0)
+    return (
+      <Badge variant="attention">
+        {run.counts?.changed != null
+          ? `Saved ${run.counts.changed.toLocaleString()} · `
+          : ''}
+        {refused.toLocaleString()} not allowed
+      </Badge>
+    )
   if (run.status === 'completed' && (run.warning_count ?? 0) > 0)
     return <JobStatusBadge status="completed" warnings={run.warning_count} />
   return (
@@ -117,7 +133,8 @@ export default function HostedRunsPage() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['hosted-runs', workflow],
     queryFn: () => runsApi.list(workflow),
-    refetchInterval: (q) => (q.state.data?.some(isActive) ? FAST_MS : SLOW_MS),
+    refetchInterval: (q) =>
+      livePoll(q.state.data?.some(isActive) ? FAST_MS : SLOW_MS),
   })
   const runs = data ?? []
   const anyActive = runs.some(isActive)

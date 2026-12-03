@@ -21,24 +21,6 @@ describe('scriptPaths', () => {
   })
 })
 
-import { defaultToServer, runsOn } from './stepScripts'
-
-describe('where a workflow runs', () => {
-  it('reads runs_on, a device when it says nothing', () => {
-    expect(runsOn('name: a\nruns_on: server\nsteps: []')).toBe('server')
-    expect(runsOn('name: a\nsteps: []')).toBe('device')
-    expect(runsOn('name: a\nruns_on: device\n')).toBe('device')
-  })
-  it('adds the server only where no place is named', () => {
-    expect(defaultToServer('name: a\nsteps: []')).toBe(
-      'name: a\nruns_on: server\nsteps: []',
-    )
-    expect(defaultToServer('name: a\nruns_on: device\n')).toBe(
-      'name: a\nruns_on: device\n',
-    )
-  })
-})
-
 describe('flow style', () => {
   it('finds scripts inside braces', () => {
     expect(
@@ -46,8 +28,5 @@ describe('flow style', () => {
         'steps:\n  - id: a\n    run: {script: steps/x.py}\n  - {id: b, run: {script: "steps/y.py", x: 1}}\n  # script: steps/no.py',
       ),
     ).toEqual(['steps/x.py', 'steps/y.py'])
-  })
-  it('reads a flow-style runs_on', () => {
-    expect(runsOn('{name: a, runs_on: server}')).toBe('server')
   })
 })

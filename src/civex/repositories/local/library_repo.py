@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session, defer
 
-from civex.db.models import FileReference, LibraryItem
+from civex.db.models import FileReference, LibraryItem, WorkflowChange, WorkflowRunning
 from civex.domain.library import WORKFLOW, LibraryItemDTO
 
 
@@ -56,13 +56,33 @@ class LocalLibraryRepository:
             )
         return out
 
-    def version_of(self, kind: str, name: str, sha256: str) -> int | None:
-        row = (
-            self._s.query(LibraryItem.version)
+    def version_of(
+        self, kind: str, name: str, sha256: str, pins: dict | None = None
+    ) -> int | None:
+        """The version holding this text; for a workflow given `pins`, also
+        saved with those files (the same text with other files is another
+        version: code lives in the files)."""
+        rows = (
+            self._s.query(LibraryItem.version, LibraryItem.pins)
             .filter_by(kind=kind, name=name, sha256=sha256)
+            .order_by(LibraryItem.version.desc())
+            .all()
+        )
+        for version, row_pins in rows:
+            if kind != WORKFLOW or pins is None or dict(row_pins or {}) == dict(pins):
+                return version
+        return None
+
+    def _newest_pins(self, kind: str, name: str) -> dict:
+        if kind != WORKFLOW:
+            return {}
+        row = (
+            self._s.query(LibraryItem.pins)
+            .filter_by(kind=kind, name=name)
+            .order_by(LibraryItem.version.desc())
             .first()
         )
-        return row[0] if row else None
+        return dict(row[0] or {}) if row else {}
 
     def count(self) -> int:
         return self._s.query(func.count(LibraryItem.id)).scalar() or 0
@@ -86,8 +106,9 @@ class LocalLibraryRepository:
         last is what is served; only the newest being the same is nothing new."""
         if latest:
             same = (
-                self.version_of(item.kind, item.name, item.sha256)
+                self.version_of(item.kind, item.name, item.sha256, item.pins)
                 if self.newest_sha(item.kind, item.name) == item.sha256
+                and self._newest_pins(item.kind, item.name) == dict(item.pins)
                 else None
             )
             if same is not None:
@@ -98,7 +119,7 @@ class LocalLibraryRepository:
                 )
                 same = newest_row
         else:
-            same = self.version_of(item.kind, item.name, item.sha256)
+            same = self.version_of(item.kind, item.name, item.sha256, item.pins)
         version = same
         if version is None:
             newest = (
@@ -177,6 +198,85 @@ class LocalLibraryRepository:
         removed = q.delete()
         self._s.flush()
         return removed
+
+    # ------------------------------------------------------------------
+    # Which version runs (a host's `workflow_running`) and its History
+    # ------------------------------------------------------------------
+
+    def running(self, name: str) -> dict[str, Any] | None:
+        """`{version, enabled, changed_by, changed_at}` of the version of
+        `name` that runs, or None (no version chosen)."""
+        row = self._s.get(WorkflowRunning, name)
+        return _running(row) if row else None
+
+    def all_running(self) -> dict[str, dict[str, Any]]:
+        return {r.name: _running(r) for r in self._s.query(WorkflowRunning)}
+
+    def set_running(
+        self, name: str, version: int, enabled: bool, by: str | None
+    ) -> None:
+        row = self._s.get(WorkflowRunning, name)
+        if row is None:
+            row = WorkflowRunning(name=name)
+            self._s.add(row)
+        row.version = version
+        row.enabled = enabled
+        row.changed_by = by
+        row.changed_at = datetime.now(timezone.utc)
+        self._s.flush()
+
+    def forget_running(self, name: str) -> None:
+        self._s.query(WorkflowRunning).filter_by(name=name).delete()
+        self._s.query(WorkflowChange).filter_by(name=name).delete()
+        self._s.flush()
+
+    def add_change(
+        self,
+        name: str,
+        kind: str,
+        from_version: int | None,
+        to_version: int | None,
+        by: str | None,
+    ) -> None:
+        self._s.add(
+            WorkflowChange(
+                name=name,
+                kind=kind,
+                from_version=from_version,
+                to_version=to_version,
+                by=by,
+                at=datetime.now(timezone.utc),
+            )
+        )
+        self._s.flush()
+
+    def changes(self, name: str) -> list[dict[str, Any]]:
+        """Every change of what runs, newest first."""
+        rows = (
+            self._s.query(WorkflowChange)
+            .filter_by(name=name)
+            .order_by(WorkflowChange.at.desc())
+            .all()
+        )
+        return [
+            {
+                "kind": r.kind,
+                "from_version": r.from_version,
+                "to_version": r.to_version,
+                "by": r.by,
+                "at": r.at.isoformat() if r.at else None,
+            }
+            for r in rows
+        ]
+
+
+def _running(row: WorkflowRunning) -> dict[str, Any]:
+    return {
+        "version": row.version,
+        "enabled": bool(row.enabled),
+        "changed_by": row.changed_by,
+        "changed_at": row.changed_at.isoformat() if row.changed_at else None,
+    }
 
 
 def _when(row: LibraryItem) -> str | None:

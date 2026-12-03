@@ -71,4 +71,4 @@ def test_authoring_api(project_dir, ctx, docs) -> None:
     assert "class Doc(TypedDict" in types["source"]
     assert client.get("/api/workflows/types/doc?language=ruby").status_code == 422
     detail = client.get("/api/workflows/tidy").json()
-    assert detail["place"] == "device" and detail["batch"] is False
+    assert detail["places"] == ["hub", "computers"] and detail["batch"] is False

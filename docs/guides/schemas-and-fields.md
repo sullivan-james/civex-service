@@ -87,7 +87,7 @@ imports and workflows.
 | `--bbox` | `geo` | `--bbox "-12,48,4,62"` (west,south,east,north) |
 | `--accept` | `file`, `file_list` | `--accept ".jpg,.png"` |
 | `--max-size` | `file`, `file_list` | `--max-size 10485760` (bytes) |
-| `--references` | `reference`, `reference_list` | `--references species` |
+| `--references` | `reference`, `reference_list` | `--references supplier` |
 | `--from-file` + `--filename-pattern` | `string`, `integer`, `float`, `date`, `datetime` | `--from-file reading --filename-pattern "YYYYMMDD[-_]HHmmSS"` (read from the file's name when the file is attached or replaced; see [Fill fields from file names](../how-to/fill-fields-from-filenames.md)) |
 
 Changing a rule doesn't re-check the values already stored. Before you save,
@@ -180,7 +180,7 @@ A record's name comes from its record type's **template**. It shows in lists,
 breadcrumbs, references and export folder names.
 
 ```bash
-civex schema update sample --display-template "{species.common}-{taken_at:YYYY-MM}-{number:03}"
+civex schema update sample --display-template "{supplier.name}-{taken_at:YYYY-MM}-{number:03}"
 civex schema update sample --clear-display-template
 ```
 
@@ -192,7 +192,7 @@ civex schema update sample --clear-display-template
 | `{team:trunc(3)}` | `Nor` |
 | `{visited_on:YYYY-MM-DD}` | a date pattern (`YYYY MM DD HH mm SS`) |
 | `{number:03}`, `{depth:.1f}` | `007`, `12.5` |
-| `{species.common}` | a field of the record the reference `species` points at |
+| `{supplier.name}` | a field of the record the reference `supplier` points at |
 | `{schema}`, `{id}` | the record type's name, the record's short id |
 | `{{`, `}}` | literal braces |
 
@@ -207,7 +207,7 @@ civex schema update sample --clear-display-template
 A file field's **download name** (set on the field in the app) uses the same
 builder. It names the stem, keeps the file's own extension, and may use fields of
 records above and through any reference:
-`{species.common}_{name}_{number:02}`.
+`{supplier.name}_{name}_{number:02}`.
 
 ## Formulas
 

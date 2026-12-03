@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 
 import pytest
 
@@ -15,14 +16,13 @@ from civex.workflows.trial import try_workflow
 
 _WF = """
 name: w
-runs_on: server
+setup: {hub: {image: img:1}}
 record_schema: doc
 steps:
   - id: a
-    run: {command: first, image: img:1, outputs: [out]}
+    run: first
   - id: b
-    inputs: {x: a.out}
-    run: {command: second, image: img:1}
+    run: second
 """
 
 
@@ -58,26 +58,6 @@ def test_one_step_uses_what_the_last_try_gave(world) -> None:
     result = try_workflow(ctx, wf, str(rec.id), only_step="b")
     assert result.ok and ran == ["b"]
     assert [s["step_id"] for s in result.steps] == ["b"]
-
-
-def test_without_a_try_the_earlier_steps_run_first(world) -> None:
-    ctx, rec, ran = world
-    result = try_workflow(
-        ctx,
-        parse_workflow(_WF.replace("w\n", "fresh\n", 1)),
-        str(rec.id),
-        only_step="b",
-    )
-    assert result.ok and ran == ["a", "b"]
-
-
-def test_changing_an_earlier_step_drops_what_was_kept(world) -> None:
-    ctx, rec, ran = world
-    try_workflow(ctx, parse_workflow(_WF), str(rec.id))
-    ran.clear()
-    changed = parse_workflow(_WF.replace("first", "first --more"))
-    try_workflow(ctx, changed, str(rec.id), only_step="b")
-    assert ran == ["a", "b"]
 
 
 def test_a_step_that_is_not_there_is_refused(world) -> None:
@@ -162,43 +142,6 @@ def test_a_set_of_files_from_the_last_try_is_there_for_one_step_and_is_freed(
     assert not os.path.exists(path)  # replaced: its files went with it
 
 
-def test_what_a_step_could_refer_to_and_the_columns_of_a_kept_table(world) -> None:
-    from civex.workflows import sources
-
-    ctx, rec, ran = world
-    wf = parse_workflow(_WF)
-    assert try_workflow(ctx, wf, str(rec.id)).ok
-    from civex.workflows import trial_cache
-
-    kept = trial_cache.seed(
-        ("w", str(rec.id)), wf, trial_cache.fingerprints(wf, rec, {})
-    )
-    groups = sources.sources_for(
-        wf,
-        1,
-        record=rec,
-        schema=ctx.schema_svc.get("doc"),
-        plugins={},
-        kept=kept,
-        want="table",
-    )
-    step_a = next(g for g in groups if g.get("id") == "a")
-    (out,) = step_a["entries"]
-    assert out["ref"] == "a.out" and out["kind"] == "value" and out["preview"] == "v"
-    assert out["used_by"] == 1 and not out["available"]  # a value, a table is wanted
-    assert out["reason"] == "needs a table" and out["sees"] == "$CIVEX_IN/out"
-    table = {
-        "encoding": "inline",
-        "columns": ["n", "x"],
-        "dtypes": {"n": "string", "x": "string"},
-        "data": {"n": ["1", "2", "3", "4"], "x": ["a", "b", "c", "d"]},
-    }
-    got = sources.sample_columns(table)
-    assert got["rows"] == 4
-    assert got["columns"][0] == {"heading": "n", "values": ["1", "2", "3"]}
-    assert sources.preview_of(table) == "4 rows · columns n, x"
-
-
 def test_what_the_workflow_asks_for_at_start_is_offered() -> None:
     from civex.workflows import sources
 
@@ -241,43 +184,6 @@ def test_a_step_is_out_of_date_when_something_before_it_changed(world) -> None:
     assert states["a"]["state"] == "stale" and states["b"]["state"] == "stale"
 
 
-def test_a_workflow_is_built_up_step_by_step_on_one_sample(world) -> None:
-    """Step 2 runs step 1 first (nothing is kept for it yet); then step 3 from
-    step 2's kept result: each later run touches only the step asked for."""
-    from civex.workflows import trial_cache
-
-    ctx, rec, ran = world
-    yaml = """
-name: notebook
-runs_on: server
-record_schema: doc
-steps:
-  - id: read
-    run: {command: read, image: img:1, outputs: [out]}
-  - id: clean
-    inputs: {x: read.out}
-    run: {command: clean, image: img:1, outputs: [out]}
-  - id: save
-    inputs: {x: clean.out}
-    run: {command: save, image: img:1}
-"""
-    wf = parse_workflow(yaml)
-    key = ("notebook", str(rec.id))
-    if True:
-        assert try_workflow(ctx, wf, str(rec.id), only_step="clean").ok
-        assert ran == ["read", "clean"]
-        ran.clear()
-        assert try_workflow(ctx, wf, str(rec.id), only_step="save").ok
-        assert ran == ["save"]  # clean's result was kept: nothing before it reruns
-        fps = trial_cache.fingerprints(wf, rec, {})
-        states = trial_cache.status(key, wf, fps)
-        assert [states[s]["state"] for s in ("read", "clean", "save")] == [
-            "ran",
-            "ran",
-            "ran",
-        ]
-
-
 def test_a_shared_folder_keeps_a_try_for_another_process(world, tmp_path) -> None:
     """With `Project.trial_cache_dir`, what a Try gave is read back from the folder
     even by a process that has none in memory (a fresh module state stands in)."""
@@ -305,7 +211,7 @@ def test_a_shared_folder_keeps_a_try_for_another_process(world, tmp_path) -> Non
     )
 
 
-def test_one_code_step_shows_what_it_would_change_before_any_apply(ctx) -> None:
+def test_a_try_shows_what_a_code_step_would_change(ctx) -> None:
     ctx.schema_svc.create("doc")
     ctx.schema_svc.add_field("doc", "title", "string")
     ctx.dataset_svc.create("c")
@@ -314,10 +220,12 @@ def test_one_code_step_shows_what_it_would_change_before_any_apply(ctx) -> None:
 
     class Runner:
         def run(self, spec, request, work, timeout):
-            (work / request["context"]["out"] / "out").write_text("v")
-            if request["context"]["step"] == "a":
-                return {"contract": 1, "set": {}}
-            return {"contract": 1, "set": {str(rec.id): {"title": "new"}}}
+            if request["context"]["step"] == "b":
+                line = {"op": "update", "record": str(rec.id), "set": {"title": "new"}}
+                (work / request["context"]["out"] / "changes.json").write_text(
+                    json.dumps(line)
+                )
+            return {"contract": 1, "set": {}}
 
     project = dataclasses.replace(
         Project.local(ctx.config),
@@ -325,13 +233,11 @@ def test_one_code_step_shows_what_it_would_change_before_any_apply(ctx) -> None:
         step_runner=Runner(),
     )
     here = build_context(project)
-    wf = parse_workflow(_WF.replace("w\n", "pending\n", 1))
-    result = try_workflow(here, wf, str(rec.id), only_step="b")
-    assert result.ok and result.unapplied
-    assert [(f.field, f.after) for c in result.changes for f in c.fields] == [
-        ("title", "new")
-    ]
-    # the whole workflow reaches its Apply: written as a run would
+    wf = parse_workflow(
+        _WF.replace("w\n", "pending\n", 1).replace(
+            "steps:", "permissions: {data: [{kind: doc, can: [update]}]}\nsteps:"
+        )
+    )
     whole = try_workflow(here, wf, str(rec.id))
     assert whole.ok and not whole.unapplied
     assert [(f.field, f.after) for c in whole.changes for f in c.fields] == [

@@ -4,15 +4,16 @@ import type { Collection } from '../../../api/collections'
 import {
   Button,
   Card,
-  CheckRow,
-  Disclosure,
   Field,
   FormGrid,
   IconButton,
   Input,
+  SegmentedControl,
   Textarea,
 } from '../../ui'
-import { ArrowDown, Plus } from '../../ui/icons'
+import { Plus, X } from '../../ui/icons'
+import { SplitPane } from '../../ui'
+import { stepTitle } from '../../../utils/workflowFlow'
 import {
   autoWire,
   missingSettings,
@@ -21,24 +22,30 @@ import {
 import { fieldsWithInherited } from '../../../utils/schemaFields'
 import { displayLabel } from '../../../utils/naming'
 import {
+  allowRule,
+  isCode,
   newStepId,
+  placesOf,
   type DraftStep,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { workflowsApi } from '../../../api/workflows'
+import { useEffect, useRef, useState } from 'react'
 import { StepCard } from './StepCard'
-import { Arrow, Loop, PipelineView } from './PipelineView'
+import { Arrow, PipelineView } from './PipelineView'
 import { StepScripts } from '../StepScripts'
 import { SampleBar, useSample } from '../Sample'
 import { useWorkflowFiles } from '../WorkflowFiles'
 import { failedPlace } from '../../../utils/editorLanguages'
 import { RunThisStep, failedLine } from '../editor/RunThisStep'
+import { DEFAULT_ENVIRONMENT } from '../../../utils/workflowEnvironments'
 import { LiveLog, TestOutcome, TestPane } from './TestPane'
 import { Link, useNavigate } from 'react-router'
 import { StartCard } from './StartCard'
-import { NetworkField } from '../editor/NetworkField'
+import { PermissionsGlance } from './PermissionsGlance'
+import { PermissionsSection } from './PermissionsSection'
+import { EnvironmentSection, ResourcesFields } from './EnvironmentSection'
+import { SETTINGS_PAGE_PARAM } from './WorkflowSettings'
+import { permissionGaps } from '../../../utils/permissionGaps'
 import { flowOf } from '../../../utils/workflowFlow'
 import type { FlowFocus } from './StepFlow'
 import { StepChooser, type StepKind } from './StepChooser'
@@ -61,8 +68,9 @@ interface Props {
   scripts?: Record<string, string>
   /** The saved workflow, whose step folders (`step.yaml`) steps can use. */
   stem?: string
-  /** What to show: the pipeline (default), the Start page or one step's page
-   * (`step`, from 0). `'all'` is the whole form on one page. */
+  /** What to show: the flow (default), with what starts it, its set up or
+   * one step (`step`, from 0) open beside it. `'all'` is the whole form on
+   * one page. */
   view?: BuilderView
   /** The editor's own path, which the pages hang from. */
   base?: string
@@ -86,7 +94,11 @@ interface Props {
   }
 }
 
-export type BuilderView = 'pipeline' | 'start' | 'all' | { step: number }
+/** The problem keys (`utils/workflowChecks.ts`) shown on Starts. */
+const START_KEYS = ['schema', 'cron', 'after', 'onlyWhere', 'when']
+
+export type BuilderView =
+  'pipeline' | 'start' | 'setup' | 'all' | { step: number }
 
 /** `steps` with every reference to step `from` pointing at `to` instead. */
 function renameStep(steps: DraftStep[], from: string, to: string): DraftStep[] {
@@ -150,6 +162,8 @@ export function WorkflowBuilder({
   const sample = useSample()
   const { files: openFiles, setFailure } = useWorkflowFiles()
   // The line of a commands step the last test failed on, by step.
+  /** What each command step's script was given in the last test. */
+  const [given, setGiven] = useState<Record<string, Record<string, string>>>({})
   const [failed, setFailed] = useState<{ step: string; line: number } | null>(
     null,
   )
@@ -160,33 +174,24 @@ export function WorkflowBuilder({
     latest.current = draft
   })
   /** Test every step (no `step`) or up to one; then keep what it found: the
-   * results a commands step left without declaring them, the line it failed
-   * on, and the file an error names. */
+   * line a commands step failed on and the file an error names. */
   const runTest = (step?: string) =>
-    void sample.run(content ?? '', scripts ?? {}, step).then((data) => {
+    sample.run(content ?? '', scripts ?? {}, step).then((data) => {
       const result = data?.trials[0]?.result
-      if (!result) return
-      const adopt: Record<string, string[]> = {}
-      for (const ex of result.steps) {
-        const left = ex.outputs?.undeclared
-        if (!Array.isArray(left)) continue
-        adopt[ex.step_id] = (left as { name: string; adoptable?: boolean }[])
-          .filter((u) => u?.adoptable)
-          .map((u) => u.name)
-      }
-      const now = latest.current
-      const grown = now.steps.map((s) => {
-        const add = (adopt[s.id] ?? []).filter(
-          (k) => s.run && !s.run.outputs.includes(k),
-        )
-        return add.length && s.run
-          ? { ...s, run: { ...s.run, outputs: [...s.run.outputs, ...add] } }
-          : s
-      })
-      if (grown.some((s, i) => s !== now.steps[i]))
-        onChange({ ...now, steps: grown })
+      if (!result) return result
       const bad = result.steps.find((x) => x.status === 'failed')
       const line = failedLine(result)
+      setGiven((was) => ({
+        ...was,
+        ...Object.fromEntries(
+          result.steps
+            .filter((x) => x.outputs?.variables)
+            .map((x) => [
+              x.step_id,
+              x.outputs?.variables as Record<string, string>,
+            ]),
+        ),
+      }))
       setFailed(bad && line !== null ? { step: bad.step_id, line } : null)
       const logs = result.steps
         .flatMap((x) => (x.outputs?.log as string[] | undefined) ?? [])
@@ -196,12 +201,8 @@ export function WorkflowBuilder({
           ? failedPlace(`${result.error.message}\n${logs}`, openFiles)
           : null,
       )
+      return result
     })
-  const { data: folders = [] } = useQuery({
-    queryKey: ['workflows', stem, 'step-folders'],
-    queryFn: () => workflowsApi.stepFolders(stem ?? ''),
-    enabled: !!stem,
-  })
   const set = (patch: Partial<WorkflowDraft>) =>
     onChange({ ...draft, ...patch })
   const schema = schemas.find((s) => s.name === draft.schema)
@@ -230,30 +231,6 @@ export function WorkflowBuilder({
   }
 
   function changePlugin(index: number, pluginId: string) {
-    if (pluginId.startsWith('uses:')) {
-      // A step folder: the step runs it, its options in `with`.
-      const uses = pluginId.slice(5)
-      const steps = draft.steps.map((s, i) =>
-        i === index
-          ? { ...s, plugin: '', config: {}, inputs: {}, uses, with: {} }
-          : s,
-      )
-      const folder = folders.find((f) => `./${f.path}` === uses)
-      const old = draft.steps[index]
-      setSteps(
-        folder && madeUp(old.id)
-          ? renameStep(
-              steps,
-              old.id,
-              newStepId(
-                folder.name || folder.path,
-                steps.filter((_, i) => i !== index).map((s) => s.id),
-              ),
-            )
-          : steps,
-      )
-      return
-    }
     const plugin = plugins.find((p) => p.id === pluginId)
     const old = draft.steps[index]
     const keys = new Set(settingsOf(plugin).map((s) => s.key))
@@ -263,8 +240,6 @@ export function WorkflowBuilder({
         ? {
             ...s,
             plugin: pluginId,
-            uses: undefined,
-            with: undefined,
             config: Object.fromEntries(
               Object.entries(s.config).filter(([k]) => keys.has(k)),
             ),
@@ -289,6 +264,19 @@ export function WorkflowBuilder({
 
   // The open step is named by its place: it follows the step when that moves.
   const navigate = useNavigate()
+  // Edit or Test in the pane, for what is open; a newly
+  // opened item starts on Edit.
+  const [paneMode, setPaneMode] = useState<{
+    of: string | null
+    mode: 'edit' | 'test'
+  }>({ of: null, mode: 'edit' })
+  // What is opened is brought into sight: under the flow on a narrow screen.
+  const paneRef = useRef<HTMLElement | null>(null)
+  const openKey = typeof view === 'object' ? view.step : view
+  useEffect(() => {
+    if (openKey !== 'pipeline' && openKey !== 'all')
+      paneRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [openKey])
   const openAt = typeof view === 'object' ? view.step : null
   const reopen = (at: number) =>
     navigate(`${base}/steps/${at + 1}`, { replace: true })
@@ -322,26 +310,13 @@ export function WorkflowBuilder({
     const taken = draft.steps.map((s) => s.id)
     let step: DraftStep
     if (pick.kind === 'code') {
-      // Its code file runs in its language's environment: nobody has to
-      // choose one to get started.
       step = {
         id: newStepId('run', taken),
         plugin: '',
         config: {},
         inputs: {},
         condition: '',
-        run: { command: '', image: '', setup: [], files: [], outputs: [] },
-      }
-    } else if (pick.kind === 'folder') {
-      const f = folders.find((x) => x.path === pick.path)
-      step = {
-        id: newStepId(f?.name || pick.path, taken),
-        plugin: '',
-        config: {},
-        inputs: {},
-        condition: '',
-        uses: `./${pick.path}`,
-        with: {},
+        run: { command: '', files: [] },
       }
     } else {
       const plugin = plugins.find((p) => p.id === pick.id)
@@ -357,7 +332,18 @@ export function WorkflowBuilder({
     steps.splice(at, 0, step)
     steps[at] = autoWire(step, at, steps, draft.inputs, plugins)
     setChooserAt(null)
-    setSteps(steps)
+    // The first commands step of a workflow with no setup runs on the hub,
+    // in the default environment, until someone chooses otherwise.
+    const firstCode = pick.kind === 'code' && !draft.steps.some((s) => s.run)
+    if (firstCode && !draft.setup.hub)
+      set({
+        steps,
+        setup: {
+          ...draft.setup,
+          hub: { image: DEFAULT_ENVIRONMENT, commands: [] },
+        },
+      })
+    else setSteps(steps)
     onAdded?.(step.id, at)
   }
 
@@ -367,35 +353,17 @@ export function WorkflowBuilder({
         .filter((f) => f.dtype === 'file' || f.dtype === 'file_list')
         .map((f) => ({ value: f.name, label: f.label }))
     : []
-  const childLabel = (name: string) => {
-    const c = schemas.find((x) => x.name === name)
-    return c ? displayLabel(c.name, c.label) : name
-  }
   const flows = flowOf(
     draft,
     plugins,
     fileFields.map((f) => f.value),
-    draft.children.map((c) => `${childLabel(c.schema)} of this ${kind}`),
   )
-  // A step that repeats: over an earlier step's output (`for_each`), or, for
-  // commands, over each child record the workflow brings (`children:`).
-  const loopOf = (step: DraftStep): string | null => {
-    if (step.forEach) {
-      const [from, output] = step.forEach.split('.')
-      const n = draft.steps.findIndex((s) => s.id === from) + 1
-      return `For each row of ${output} · step ${n}`
-    }
-    return step.run !== undefined && draft.children.length > 0
-      ? `For each ${draft.children.map((c) => childLabel(c.schema)).join(' and ')} of this ${kind}`
-      : null
-  }
   // What the form says of a field only once it is touched or saved.
   const need = (key: string) => (showMissing ? problems[key] : undefined)
 
   const needsStep = (i: number) => {
     const st = draft.steps[i]
     if (st.run) return !st.run.command.trim()
-    if (st.uses !== undefined) return false
     const pl = plugins.find((p) => p.id === st.plugin)
     return !st.plugin || missingSettings(st, pl).length > 0
   }
@@ -405,7 +373,6 @@ export function WorkflowBuilder({
     chooserAt === at ? (
       <StepChooser
         plugins={plugins}
-        folders={folders}
         onPick={(pick) => insertStep(at, pick)}
         onCancel={() => setChooserAt(null)}
       />
@@ -461,30 +428,87 @@ export function WorkflowBuilder({
       onChange={set}
     />
   )
-  const moreOptions = (
-    <Disclosure summary="More options">
-      <div className="space-y-2 p-3">
-        <CheckRow
-          compact
-          checked={draft.runsOn === 'server'}
-          onChange={(on) => set({ runsOn: on ? 'server' : 'device' })}
-          title="Keep running when my computer is off"
-          description="A host runs it, not this computer."
-        />
-        <CheckRow
-          compact
-          checked={draft.network !== null}
-          onChange={(on) => set({ network: on ? [] : null })}
-          title="Allow internet access"
-        >
-          <NetworkField
-            hosts={draft.network ?? []}
-            error={problems.network}
-            onChange={(network) => set({ network })}
-          />
-        </CheckRow>
-      </div>
-    </Disclosure>
+  const places = placesOf(draft)
+  const hasCommands = draft.steps.some(isCode)
+  const firstCode = draft.steps.find(isCode)
+  const [setUp, setSetUp] = useState<{
+    running: boolean
+    output: string | null
+    ok: boolean | null
+  }>({ running: false, output: null, ok: null })
+  const runSetUp = () => {
+    if (!firstCode) return
+    setSetUp({ running: true, output: null, ok: null })
+    void runTest(firstCode.id).then(
+      (result) => {
+        const ex = result?.steps.find((x) => x.step_id === firstCode.id)
+        const lines =
+          (ex?.outputs?.setup_log as string[] | undefined) ??
+          (ex?.outputs?.log as string[] | undefined) ??
+          []
+        setSetUp({
+          running: false,
+          output: lines.join('\n') || (ex?.error ?? 'Done'),
+          ok: !!result && !result.error,
+        })
+      },
+      (e: unknown) =>
+        setSetUp({
+          running: false,
+          output: e instanceof Error ? e.message : String(e),
+          ok: false,
+        }),
+    )
+  }
+  const environment = (
+    <EnvironmentSection
+      stem={stem ?? null}
+      setup={draft.setup}
+      problems={{ image: need('image') ?? '' }}
+      hasCommands={hasCommands}
+      setUp={setUp}
+      onSetUp={sample.onHost && test?.canRun ? runSetUp : undefined}
+      readOnly={readOnly}
+      onChange={set}
+    />
+  )
+  const gaps = permissionGaps(sample.last?.result)
+  /** Every gap the last test found, allowed at once; then the Access
+   * settings, where they now show. */
+  function allowAll() {
+    let next = draft
+    for (const g of gaps)
+      next = allowRule(
+        next,
+        { kind: g.kind, collection: g.collection },
+        g.fields,
+        g.ops,
+      )
+    onChange(next)
+    if (base)
+      navigate(`${base}?tab=settings&${SETTINGS_PAGE_PARAM}=permissions`)
+  }
+  const permissions = (
+    <PermissionsSection
+      permissions={draft.permissions}
+      schemas={schemas}
+      collections={collections}
+      builtinsOnly={!hasCommands}
+      onComputers={places.includes('computers')}
+      gaps={gaps}
+      onAllow={(g) =>
+        onChange(
+          allowRule(
+            draft,
+            { kind: g.kind, collection: g.collection },
+            g.fields,
+            g.ops,
+          ),
+        )
+      }
+      readOnly={readOnly}
+      onChange={(p) => set({ permissions: { ...draft.permissions, ...p } })}
+    />
   )
   const stepCard = (i: number) => {
     const step = draft.steps[i]
@@ -499,10 +523,9 @@ export function WorkflowBuilder({
         inputs={draft.inputs}
         plugins={plugins}
         ctx={{ schema: draft.schema, schemas, collections, takesFiles }}
-        folders={folders}
         runCtx={{
-          workflowImage: draft.image,
           fileFields,
+          secrets: draft.permissions.secrets,
           kind,
           problems: Object.fromEntries(
             Object.entries(problems).filter(
@@ -513,6 +536,7 @@ export function WorkflowBuilder({
         errors={errors.get(step.id) ?? []}
         showMissing={showMissing}
         failedLine={failed?.step === step.id ? failed.line : null}
+        given={given[step.id]}
         onFailedLine={(line) =>
           setFailed(line === null ? null : { step: step.id, line })
         }
@@ -520,33 +544,24 @@ export function WorkflowBuilder({
           setSteps(draft.steps.map((s, j) => (j === i ? next : s)))
         }
         onChangePlugin={(pid) => changePlugin(i, pid)}
-        children={draft.children}
-        onUseForAll={(image) =>
-          onChange({
-            ...draft,
-            image,
-            steps: draft.steps.map((s) =>
-              s.run ? { ...s, run: { ...s.run, image: '' } } : s,
-            ),
-          })
-        }
-        onChildren={(next) => set({ children: next })}
       />
     )
   }
 
   const selected =
-    view === 'start' ? 'start' : typeof view === 'object' ? view.step : null
+    view === 'start' || view === 'setup'
+      ? view
+      : typeof view === 'object'
+        ? view.step
+        : null
   const at = typeof view === 'object' ? view.step : null
   const openStep = at !== null ? draft.steps[at] : undefined
-  // What is being edited opens inside its own card, at the column's width.
+  // The editor of what is open, beside the flow.
   const open =
     view === 'start' ? (
-      <>
-        {about}
-        {startCard}
-        {moreOptions}
-      </>
+      startCard
+    ) : view === 'setup' ? (
+      environment
     ) : openStep && at !== null ? (
       <>
         {stepCard(at)}
@@ -560,6 +575,14 @@ export function WorkflowBuilder({
         )}
       </>
     ) : null
+  const openTitle =
+    view === 'start'
+      ? 'Starts'
+      : view === 'setup'
+        ? 'Set up'
+        : openStep && at !== null
+          ? `${at + 1} · ${stepTitle(openStep, plugins)}`
+          : null
   const pipeline = (
     <div className="flex min-w-0 flex-col gap-4">
       <PipelineView
@@ -567,9 +590,9 @@ export function WorkflowBuilder({
         kind={kind}
         plugins={plugins}
         flows={flows}
-        loopOf={loopOf}
         needs={needsStep}
-        startNeeds={!draft.name.trim() || !draft.schema}
+        startNeeds={!draft.schema || START_KEYS.some((k) => !!problems[k])}
+        setupNeeds={!!problems.image}
         focus={focus}
         onFocus={setFocus}
         base={base}
@@ -584,57 +607,113 @@ export function WorkflowBuilder({
         highlight={highlight}
         result={result}
         selected={selected}
-        open={open}
         onTest={test ? (step) => runTest(step) : undefined}
       />
+      <PermissionsGlance permissions={draft.permissions} base={base} />
       {generalErrors}
     </div>
   )
   if (view === 'all') return everything()
-  if (!test || readOnly) return pipeline
-  // Build on the left, Test on the right (under Build on a narrow screen):
-  // plainly two things, so testing is never taken for running.
+  if (readOnly) return pipeline
   const label = (name: string) => {
     const t = schemas.find((x) => x.name === name)
     return t ? displayLabel(t.name, t.label) : name
   }
+  // Testing is plainly apart from editing, so it is never taken for running.
+  const testing = test && (
+    <TestPane>
+      <SampleBar
+        base={base}
+        content={content ?? ''}
+        scripts={scripts ?? {}}
+        canRun={test.canRun}
+        labelOf={test.labelOf}
+        onRun={() => runTest()}
+      />
+      <LiveLog step={openStep?.id} index={at ?? undefined} />
+      <TestOutcome
+        content={content ?? ''}
+        scripts={scripts ?? {}}
+        plugins={plugins}
+        label={label}
+        onAllow={gaps.length === 0 ? undefined : allowAll}
+      />
+      {openStep && at !== null && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <h3 className="text-sm font-semibold">Step {at + 1}</h3>
+          <RunThisStep
+            step={openStep.id}
+            index={at}
+            content={content ?? ''}
+            scripts={scripts ?? {}}
+            plugins={plugins}
+            onTest={(id) => runTest(id)}
+          />
+        </div>
+      )}
+    </TestPane>
+  )
+  const testOpen =
+    test && paneMode.of === String(openKey) && paneMode.mode === 'test'
+  // The flow on the left; what is open on the right, or the test when nothing
+  // is (under the flow on a narrow screen).
   return (
-    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(20rem,2fr)]">
-      <section aria-label="Build" className="flex min-w-0 flex-col gap-2">
-        <h2 className="text-sm font-semibold">Build</h2>
-        {pipeline}
-      </section>
-      <TestPane>
-        <SampleBar
-          base={base}
-          content={content ?? ''}
-          scripts={scripts ?? {}}
-          canRun={test.canRun}
-          labelOf={test.labelOf}
-          onRun={() => runTest()}
-        />
-        <LiveLog step={openStep?.id} index={at ?? undefined} />
-        <TestOutcome
-          content={content ?? ''}
-          scripts={scripts ?? {}}
-          plugins={plugins}
-          label={label}
-        />
-        {openStep && at !== null && (
-          <div className="space-y-2 border-t border-border pt-3">
-            <h3 className="text-sm font-semibold">Step {at + 1}</h3>
-            <RunThisStep
-              step={openStep.id}
-              index={at}
-              content={content ?? ''}
-              scripts={scripts ?? {}}
-              plugins={plugins}
-              onTest={(id) => runTest(id)}
-            />
-          </div>
-        )}
-      </TestPane>
-    </div>
+    <SplitPane
+      storageKey="workflow.builder.width"
+      label="the step panel"
+      initial={520}
+      min={320}
+      max={1000}
+      main={
+        <section aria-label="Flow" className="flex min-w-0 flex-col gap-2">
+          {pipeline}
+        </section>
+      }
+      side={
+        <>
+          {openTitle ? (
+            <section
+              ref={paneRef}
+              aria-label={openTitle}
+              className="flex min-w-0 flex-col rounded-lg border border-border bg-canvas"
+            >
+              <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+                <h2 className="min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere]">
+                  {openTitle}
+                </h2>
+                {test && (
+                  <SegmentedControl
+                    size="sm"
+                    label="Edit or test"
+                    options={[
+                      { value: 'edit', label: 'Edit' },
+                      { value: 'test', label: 'Test' },
+                    ]}
+                    value={testOpen ? 'test' : 'edit'}
+                    onChange={(mode) =>
+                      setPaneMode({ of: String(openKey), mode })
+                    }
+                  />
+                )}
+                <Link
+                  to={base}
+                  aria-label="Close"
+                  title="Close"
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-fg-muted hover:bg-canvas-subtle"
+                >
+                  <X size={16} />
+                </Link>
+              </header>
+              <div className="flex min-w-0 flex-col gap-4 p-3">
+                {testOpen ? testing : open}
+              </div>
+            </section>
+          ) : (
+            testing
+          )}
+        </>
+      }
+    />
   )
   function everything() {
     return (
@@ -651,13 +730,18 @@ export function WorkflowBuilder({
           {draft.steps.map((step, i) => (
             <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
               <Arrow />
-              <Loop label={loopOf(step)}>{stepCard(i)}</Loop>
+              {stepCard(i)}
             </div>
           ))}
           <Arrow />
           {addAt(draft.steps.length)}
         </section>
-        {moreOptions}
+        {environment}
+        <ResourcesFields
+          resources={draft.resources}
+          onChange={(resources) => set({ resources })}
+        />
+        {permissions}
         {generalErrors}
       </div>
     )

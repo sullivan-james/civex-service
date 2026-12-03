@@ -152,6 +152,8 @@ def _add_sync_state(ctx: AppContext) -> None:
         "workflow", "tidy", "name: tidy\nsteps:\n  - id: a\n    plugin: civex.noop\n"
     )
     ctx.library_svc.accept(None, [shared])
+    # The version that runs, and its History (a version chosen, then on).
+    ctx.library_svc.use_version("tidy", 1, "alice", enabled=True)
     record = ctx.record_svc.find("study", "patient")[0]
     op = SyncEntry(
         id=uuid.uuid4(),

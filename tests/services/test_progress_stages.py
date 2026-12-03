@@ -120,7 +120,9 @@ def test_the_first_plan_wins():
 def many(ctx, make_schema, make_collection):
     make_schema("site", fields=[("name", "string")])
     make_collection("a")
-    ids = [str(ctx.record_svc.add("a", "site", {"name": f"s{i}"}).id) for i in range(12)]
+    ids = [
+        str(ctx.record_svc.add("a", "site", {"name": f"s{i}"}).id) for i in range(12)
+    ]
     ctx.commit()
     return ids
 

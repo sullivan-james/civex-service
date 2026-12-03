@@ -84,17 +84,13 @@ export function StepFlow({
   preview,
   saves,
   updates,
-  takes,
   start = 'the record',
 }: {
-  /** A code step's changes to records, given to Apply ("Changes"): shown, never picked. */
+  /** A code step's changes to records, saved when the run ends ("Changes"): shown, never picked. */
   updates?: string
   /** What something not from a step comes from ("the record", "the
    * upload"). */
   start?: string
-  /** What a Save to record step takes, in one line ("Saves what step 1
-   * (ctr) made: 54 fields"). */
-  takes?: string
   /** The last Try's short preview of `step.output` ("18 rows"), if any. */
   preview?: (ref: string) => string | null
   /** A built-in step that saves records says so in one chip ("Saves Selections"). */
@@ -106,7 +102,7 @@ export function StepFlow({
   focus: FlowFocus | null
   onFocus: (focus: FlowFocus | null) => void
 }) {
-  if (flow.gets.length === 0 && flow.gives.length === 0 && !takes) return null
+  if (flow.gets.length === 0 && flow.gives.length === 0) return null
   const used = usedOutputs(flows, steps)
   const at = (id: string) => steps.findIndex((s) => s.id === id)
   // The colour of the step something comes from (the record: neutral).
@@ -161,7 +157,6 @@ export function StepFlow({
           }}
         />
       )}
-      {takes && <p className="[overflow-wrap:anywhere]">{takes}</p>}
       {updates && !saves && (
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           <span className="w-16 shrink-0">Gives</span>

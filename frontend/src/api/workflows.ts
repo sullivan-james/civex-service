@@ -1,8 +1,11 @@
 import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { BatchRevert } from './audit'
+import type { SaveStage } from './saveStage'
+import type { DataRule } from '../utils/workflowModel'
 import { queryBody, type FileUpload, type RecordSelection } from './records'
 import { apiUrl, hostFetch } from '../utils/host'
+import { livePoll, onRunChanged } from '../hooks/useLiveUpdates'
 import { fileBatches, filesApi, type FileRef } from './files'
 
 export interface WorkflowInput {
@@ -28,6 +31,9 @@ export interface Workflow {
   /** Why the host no longer starts it by itself ("Stopped after 5 failures");
    * null or absent while it starts as usual. */
   stopped?: string | null
+  /** Set when civex can't read it (an older format, a mistake in it): the first
+   * problem. It is listed and opens as text to be fixed, but never runs. */
+  cant_read?: string | null
 }
 
 export interface WorkflowTrigger {
@@ -61,6 +67,10 @@ export interface WorkflowDetail extends Workflow {
   triggers: Record<string, WorkflowTrigger> | null
   /** On a host: the library version this is, sent back as `base_version`. */
   version?: number | null
+  /** A newer version that waits to be used (published from a computer). */
+  newest_version?: number | null
+  /** Where it can run. */
+  places?: string[]
 }
 
 export interface StepExecution {
@@ -152,6 +162,8 @@ export interface WorkflowJob {
   warning_count?: number
   /** What the steps flagged, in order. */
   warnings?: RunNote[]
+  /** Changes the workflow may not make, left out. */
+  not_allowed_count?: number
 }
 
 export interface WorkflowTemplate {
@@ -162,34 +174,97 @@ export interface WorkflowTemplate {
   script: string | null
 }
 
-/** One option of a reusable step (`step.yaml`), shown as a form field. */
-export interface StepOption {
-  name: string
-  type: 'string' | 'number' | 'integer' | 'boolean' | 'choice'
-  label: string
-  description?: string | null
-  default?: unknown
-  required: boolean
-  choices: (string | number)[]
+/** One version of a workflow kept on a host. */
+export interface WorkflowVersionRow {
+  version: number
+  by: string | null
+  at: string
+  runs: number
 }
 
-/** A folder of a workflow's files holding a `step.yaml`. */
-export interface StepFolder {
+/** A change of what runs: a version used, or switched on or off. */
+export interface WorkflowChange {
+  kind: 'version' | 'on' | 'off'
+  from_version: number | null
+  to_version: number | null
+  by: string | null
+  at: string
+}
+
+export interface WorkflowHistory {
+  /** The version that runs. */
+  running: number | null
+  newest: number | null
+  enabled: boolean
+  versions: WorkflowVersionRow[]
+  changes: WorkflowChange[]
+}
+
+export interface WorkflowVersionFile {
   path: string
-  name?: string | null
-  description?: string | null
-  image?: string | null
-  options: StepOption[]
-  /** Why its `step.yaml` can't be used. */
-  error?: string | null
+  version: number
+  /** Null for a file that is not text. */
+  text: string | null
+  sha256: string
+  size: number
+}
+
+export interface WorkflowVersion {
+  version: number
+  content: string
+  files: WorkflowVersionFile[]
+}
+
+export interface WorkflowRule {
+  key: string
+  label: string
+  /** What choosing nothing means. */
+  help: string
+  chosen: string[]
+}
+
+export interface WorkflowRules {
+  rules: WorkflowRule[]
+  choices: { id: string; name: string; count: number | null }[]
+  manage_url: string | null
+  can_edit: boolean
+}
+
+/** A secret the host keeps for this project's workflows (never its value). */
+export interface WorkflowSecret {
+  name: string
+  updated_at: string | null
 }
 
 export const workflowsApi = {
-  /** The folders of the workflow's files that hold a `step.yaml`. */
-  stepFolders: (stem: string) =>
-    api.get<StepFolder[]>(
-      `/workflows/${encodeURIComponent(stem)}/step-folders`,
+  /** The secrets that have a value; 501 where no host keeps them. */
+  secrets: () =>
+    api
+      .get<{ secrets: WorkflowSecret[] }>('/workflows/secrets')
+      .then((r) => r.secrets),
+  setSecret: (name: string, value: string) =>
+    api.put<void>(`/workflows/secrets/${encodeURIComponent(name)}`, { value }),
+  deleteSecret: (name: string) =>
+    api.delete<void>(`/workflows/secrets/${encodeURIComponent(name)}`),
+  /** The host's rules for it (who may run it, whose runs wait for approval). */
+  rules: (stem: string) =>
+    api.get<WorkflowRules>(`/workflows/${encodeURIComponent(stem)}/rules`),
+  setRules: (stem: string, chosen: Record<string, string[]>) =>
+    api.put<WorkflowRules>(`/workflows/${encodeURIComponent(stem)}/rules`, {
+      chosen,
+    }),
+  /** Its versions and every change of which one runs. */
+  history: (stem: string) =>
+    api.get<WorkflowHistory>(`/workflows/${encodeURIComponent(stem)}/history`),
+  version: (stem: string, version: number) =>
+    api.get<WorkflowVersion>(
+      `/workflows/${encodeURIComponent(stem)}/versions/${version}`,
     ),
+  /** Make `version` the one that runs. */
+  use: (stem: string, version: number) =>
+    api.post<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}/use`, {
+      version,
+    }),
   templates: () => api.get<WorkflowTemplate[]>('/workflows/templates'),
   /** Source typing a record of `schema`, for completion in step code. */
   types: (schema: string, language: 'python' | 'typescript' = 'python') =>
@@ -350,7 +425,18 @@ export const workflowsApi = {
           sampled: started.sampled,
         }
       }
-      await new Promise((resolve) => setTimeout(resolve, pollMs))
+      // Asked again when the server says it changed, else every so often.
+      await new Promise<void>((resolve) => {
+        const stop = onRunChanged((changed) => {
+          if (changed === started.id) finish()
+        })
+        const timer = setTimeout(finish, livePoll(pollMs, 5_000))
+        function finish() {
+          clearTimeout(timer)
+          stop()
+          resolve()
+        }
+      })
     }
   },
 
@@ -509,7 +595,12 @@ export interface HostedTrial {
 }
 
 export type TrialStage =
-  'queued' | 'waiting_for_runner' | 'preparing' | 'running'
+  | 'queued'
+  | 'gathering'
+  | 'waiting_for_runner'
+  | 'no_runner'
+  | 'preparing'
+  | 'running'
 
 /** Where a step of a test is: not started, handed to a runner that hasn't
  * taken it, getting ready, running, or over. */
@@ -625,10 +716,14 @@ export interface TrialResult {
   changes: TrialRecordChange[]
   /** Records it touched beyond `changes` (only the first are listed). */
   more_changes?: number
-  /** `changes` are pending: no Apply step ran after the steps tried. */
+  /** `changes` are what one step tried would leave, before a run saves. */
   unapplied?: boolean
   /** Runs its saves would start, by workflow name. */
   would_start: Record<string, number>
+  /** What the workflow's `may_change` would leave out of a run. */
+  not_allowed?: RunNotAllowed[]
+  /** `may_change` entries that would allow all it changed. */
+  wanted?: DataRule[]
   error: ErrorDetails | null
   log: string | null
   /** Files the steps need that are only on the server: the test didn't run
@@ -714,6 +809,8 @@ export interface RunArtifact {
 export interface RunRow {
   id: string
   workflow: string
+  /** The workflow's version it ran, on a host. */
+  workflow_version?: number | null
   status: string
   trigger: string
   batch_size: number
@@ -736,12 +833,38 @@ export interface RunRow {
   /** Where a run that has not ended stands: `queued`, `waiting_for_runner`,
    * `preparing` or `running`; null when the host cannot say. */
   stage?: string | null
+  /** Since when it has stood there. */
+  stage_since?: string | null
+  /** The run whose end started this one, and the runs this one's end
+   * started (or will: no `run_id` yet). */
+  after?: RunChainLink | null
+  then?: RunChainLink[]
   /** Whether the person asking started it; null when not known. */
   mine?: boolean | null
   /** Records it did not get done so far, when counted. */
   failed?: number | null
   chunks_done?: number | null
   chunks_total?: number | null
+  /** Changes left out because the workflow may not make them. */
+  not_allowed_count?: number
+  /** A run waiting for review (`status` `review`): how many changes it
+   * holds, until when, and whether the caller may approve or reject them. */
+  held_count?: number | null
+  held_until?: string | null
+  can_review?: boolean
+  /** A run waiting for approval to run (`status` `approval`): who caused it
+   * and what it would get. Approve and reject are `can_review`'s. */
+  approval?: RunApproval | null
+  /** How long saving what the steps changed took. */
+  saving_seconds?: number | null
+  /** While it saves: how far (`done` of `total` records) and what it has
+   * saved so far, per kind and field. */
+  saving_progress?: SavingProgress | null
+  /** While the host gets the first step ready: records read in so far. */
+  preparing_done?: number | null
+  preparing_total?: number | null
+  /** It sets up an environment before its steps (a step runs a program). */
+  has_setup?: boolean
   /** What the host lets this page do with the run. */
   can_cancel?: boolean
   can_rerun?: boolean
@@ -761,7 +884,11 @@ export interface RunRow {
   steps?:
     | {
         step_id: string
+        /** Its name in the workflow, when it has one. */
+        name?: string | null
         status: string
+        /** When it started on the run's first record. */
+        started_at?: string | null
         duration_seconds: number
         /** What the step printed, a line each. */
         log?: string[]
@@ -819,6 +946,20 @@ export interface RunRow {
   flow_kept?: boolean
 }
 
+/** A run before or after another in a chain of workflows. */
+export interface RunChainLink {
+  workflow: string
+  run_id: string | null
+  status: string
+}
+
+/** How far a run's save has got. */
+export interface SavingProgress {
+  done: number
+  total: number
+  save?: SaveStage | null
+}
+
 /** How a step's environment was made; each part null when not known. */
 export interface StepBuilt {
   image?: string | null
@@ -829,6 +970,10 @@ export interface StepBuilt {
     command: string
     seconds?: number | null
     exit_code?: number | null
+    /** the host kept this line's result from an earlier run */
+    reused?: boolean
+    /** when a reused line was built, if the host knows */
+    built_at?: string | null
   }[]
   setup_seconds?: number | null
   setup_reused_from?: string | null
@@ -880,6 +1025,8 @@ export interface RunRecords {
   rows: RunRecordRow[]
   total: number
   statuses: Record<string, number>
+  /** Records the run changed or that failed, the whole run. */
+  changed: number
   offset: number
   limit: number
 }
@@ -933,6 +1080,35 @@ export interface RunChanges {
   }[]
   more_records: number
   total: number
+  /** Changes left out: the workflow may not make them (at most 200). */
+  not_allowed?: RunNotAllowed[]
+  not_allowed_count?: number
+  /** A run waiting for review: the changes it holds (at most 50). */
+  held?: RunHeldChange[]
+  held_count?: number
+}
+
+/** A change a run left out: its workflow may not make it. */
+export interface RunNotAllowed {
+  record_id: string | null
+  name: string | null
+  kind: string | null
+  collection: string | null
+  op: string
+  field: string | null
+  reason: string
+  step: string | null
+}
+
+/** A change a run waiting for review holds. */
+export interface RunHeldChange {
+  action: string
+  record_id: string | null
+  name: string | null
+  kind: string | null
+  collection: string | null
+  fields: { name: string; before: unknown; after: unknown }[]
+  more_fields: number
 }
 
 export interface RunFailedRecord {
@@ -971,6 +1147,11 @@ export const runsApi = {
     api.post<RunRow>(`/runs/${encodeURIComponent(id)}/cancel`, {}),
   rerun: (id: string, options: RerunOptions = {}) =>
     api.post<RunRow>(`/runs/${encodeURIComponent(id)}/rerun`, options),
+  /** Save, or drop, what a run waiting for review holds. */
+  approve: (id: string) =>
+    api.post<RunRow>(`/runs/${encodeURIComponent(id)}/approve`, {}),
+  reject: (id: string) =>
+    api.post<RunRow>(`/runs/${encodeURIComponent(id)}/reject`, {}),
   list: (workflow?: string) =>
     api.get<RunRow[]>(
       `/runs${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`,
@@ -980,7 +1161,13 @@ export const runsApi = {
   /** A run's records, a page at a time. */
   records: (
     id: string,
-    q: { offset?: number; limit?: number; status?: string; sort?: string } = {},
+    q: {
+      offset?: number
+      limit?: number
+      status?: string
+      sort?: string
+      changed?: boolean
+    } = {},
   ) => {
     const p = new URLSearchParams()
     for (const [k, v] of Object.entries(q))
@@ -1197,4 +1384,11 @@ export interface SourceGroup {
   id?: string
   name?: string
   entries: SourceEntry[]
+}
+
+export interface RunApproval {
+  caused_by: string[]
+  secrets: string[]
+  network: string | null
+  until: string | null
 }

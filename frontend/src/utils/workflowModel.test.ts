@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import {
+  cleanSite,
   newStepId,
   readDraft,
   renameRef,
@@ -151,73 +152,6 @@ describe('names', () => {
   })
 })
 
-describe('a step that uses a folder', () => {
-  it('reads and writes uses and with, and no plugin', () => {
-    const text =
-      'name: x\nsteps:\n  - id: s\n    uses: ./c\n    with: {n: 1}\n    timeout: 9\n'
-    const read = readDraft(text)
-    if (!read.ok) throw new Error(read.problem)
-    expect(read.draft.steps[0]).toMatchObject({ uses: './c', with: { n: 1 } })
-    const d = {
-      ...read.draft,
-      steps: [{ ...read.draft.steps[0], with: { n: 2, mode: 'full' } }],
-    }
-    const out = parse(writeDraft(text, d))
-    expect(out.steps[0]).toEqual({
-      id: 's',
-      uses: './c',
-      with: { n: 2, mode: 'full' },
-      timeout: 9,
-    })
-  })
-
-  it('drops uses and with when the step becomes an action', () => {
-    const text = 'name: x\nsteps:\n  - id: s\n    uses: ./c\n    with: {n: 1}\n'
-    const read = readDraft(text)
-    if (!read.ok) throw new Error(read.problem)
-    const step = {
-      ...read.draft.steps[0],
-      plugin: 'civex.load_file',
-      uses: undefined,
-      with: undefined,
-    }
-    const out = parse(writeDraft(text, { ...read.draft, steps: [step] }))
-    expect(out.steps[0]).toEqual({ id: 's', plugin: 'civex.load_file' })
-  })
-})
-
-describe('a step whose code is a file', () => {
-  const yaml = 'name: w\nsteps:\n  - id: clean\n    file: clean.py\n'
-
-  it('reads `file:` as a commands step with the line civex runs', () => {
-    const run = draftOf(yaml).steps[0].run
-    expect(run).toMatchObject({ file: 'clean.py', command: 'python clean.py' })
-  })
-
-  it('writes `file:` and no run line, and back again', () => {
-    const draft = draftOf(yaml)
-    const out = writeDraft(yaml, draft)
-    expect(parse(out).steps[0]).toEqual({ id: 'clean', file: 'clean.py' })
-    const run = { ...draft.steps[0].run!, file: undefined, command: 'echo hi' }
-    const back = writeDraft(yaml, {
-      ...draft,
-      steps: [{ ...draft.steps[0], run }],
-    })
-    expect(parse(back).steps[0]).toEqual({ id: 'clean', run: 'echo hi' })
-  })
-
-  it('turns a run line into `file:`', () => {
-    const hand = 'name: w\nsteps:\n  - id: clean\n    run: python clean.py\n'
-    const draft = draftOf(hand)
-    const run = { ...draft.steps[0].run!, file: 'clean.py' }
-    const out = writeDraft(hand, {
-      ...draft,
-      steps: [{ ...draft.steps[0], run }],
-    })
-    expect(parse(out).steps[0]).toEqual({ id: 'clean', file: 'clean.py' })
-  })
-})
-
 describe('values asked for at start', () => {
   it('reads and writes a default, keeping its type', () => {
     const yaml =
@@ -252,10 +186,10 @@ inputs:
   cut: {type: value, default: 1}
 steps:
   - id: save
-    uses: civex.set_fields@1
+    plugin: civex.set_fields
     if: __input__.cut > 3 and __input__.cut_2 < 1
     inputs: {x: __input__.cut}
-    with:
+    config:
       fields: {note: "over __input__.cut"}
 `
     const read = readDraft(yaml)
@@ -321,5 +255,46 @@ steps: []
       }),
     )
     expect(none.triggers).toBeUndefined()
+  })
+})
+
+describe('network', () => {
+  const withNet = (net: string) =>
+    `name: n\nsteps:\n  - id: s\n    run: "true"\npermissions:\n  network: ${net}\n`
+
+  it.each([
+    ['none', { setup: [], steps: 'none' }],
+    ['setup', { setup: [], steps: 'none' }],
+    ['full', { setup: [], steps: 'any' }],
+    [
+      '{setup: [a.org], steps: [b.org]}',
+      { setup: ['a.org'], steps: ['b.org'] },
+    ],
+    ['{steps: any}', { setup: [], steps: 'any' }],
+  ])('reads %s', (net, want) => {
+    expect(draftOf(withNet(net)).permissions.network).toEqual(want)
+  })
+
+  it('writes only what differs from no internet', () => {
+    const base = withNet('full')
+    const d = draftOf(base)
+    d.permissions.network = {
+      setup: ['files.example.com'],
+      steps: ['api.example.com'],
+    }
+    expect(parse(writeDraft(base, d)).permissions.network).toEqual({
+      setup: ['files.example.com'],
+      steps: ['api.example.com'],
+    })
+    d.permissions.network = { setup: [], steps: [] }
+    expect(parse(writeDraft(base, d)).permissions).toBeUndefined()
+  })
+
+  it('cleans a pasted site and refuses what is not one', () => {
+    expect(cleanSite(' HTTPS://Example.com/ ')).toBe('example.com')
+    expect(cleanSite('*.example.com:8443')).toBe('*.example.com:8443')
+    expect(cleanSite('example.com/path')).toBeNull()
+    expect(cleanSite('10.0.0.1')).toBeNull()
+    expect(cleanSite('*')).toBeNull()
   })
 })

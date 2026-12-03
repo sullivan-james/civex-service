@@ -83,10 +83,6 @@ class Project:
     # a host sharing one cache store between projects keeps them apart: its
     # project id. None: the project's folder.
     cache_scope: str | None = None
-    # Supplies the files of a step folder of another project, for a step's
-    # `uses: owner/repo/folder@v1` (`workflows.step_folders.StepSource`); None:
-    # only the workflow's own folders (`uses: ./folder`) can be used.
-    step_source: Any = None
     # A host that runs steps in containers of its own sets this: a workflow
     # whose `run:` step names no `image` is then refused when saved or tried
     # (`WorkflowService.check`), since the host has no environment to run the
@@ -104,6 +100,11 @@ class Project:
     # them to the host on the runs `run_pending` returns. A `hosted_runs` that
     # is a `KeepsStepFlow` says the same. False: kept with the run.
     keeps_step_flow: bool = False
+    # Carries what changes in the project to the pages showing it
+    # (`domain.live.LiveChannel`): a host serving it from several processes
+    # supplies one that reaches them all. None: this process tells its own
+    # pages (`domain.live.local_channel`).
+    live: Any = None
 
     @classmethod
     def local(cls, config: Config) -> Project:
@@ -122,6 +123,16 @@ class Project:
             if config.project.read_only
             else EVERYTHING,
         )
+
+
+def live_channel(project: Project) -> Any:
+    """Where `project`'s changes are told (`Project.live`, else this process's
+    channel for its database)."""
+    if project.live is not None:
+        return project.live
+    from civex.domain.live import local_channel
+
+    return local_channel(project.config.db.url)
 
 
 def local_features(config: Config) -> frozenset[str]:

@@ -8,6 +8,7 @@ import { LoadingState } from './components/ui/States'
 import { Gated, GatedFollowsRemote } from './components/FeatureGate'
 import { useHasFeature } from './hooks/useFeatures'
 import { SETTINGS_SECTION_FEATURES } from './utils/features'
+import { useLiveUpdates } from './hooks/useLiveUpdates'
 
 const CollectionsPage = lazy(() => import('./pages/CollectionsPage'))
 const CollectionDetailPage = lazy(() => import('./pages/CollectionDetailPage'))
@@ -104,6 +105,8 @@ export default function App() {
   // Every date on screen is written in the chosen pattern; reading it here
   // re-renders the whole app when it changes (nothing below is memoised).
   useDateFormat()
+  // One stream of what changes, for every page (`hooks/useLiveUpdates`).
+  useLiveUpdates()
   return (
     <Layout>
       <RouteErrorBoundary>
@@ -155,6 +158,7 @@ export default function App() {
               }
             >
               <Route path="start" element={null} />
+              <Route path="setup" element={null} />
               <Route path="sample" element={null} />
               <Route path="steps/:n" element={null} />
             </Route>
@@ -167,6 +171,7 @@ export default function App() {
               }
             >
               <Route path="start" element={null} />
+              <Route path="setup" element={null} />
               <Route path="sample" element={null} />
               <Route path="steps/:n" element={null} />
             </Route>

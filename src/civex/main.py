@@ -314,6 +314,8 @@ def serve(
         reload=reload,
         reload_dirs=reload_dirs,
         log_config=None,
+        # Open pages hold a live-updates stream: don't wait for them to stop.
+        timeout_graceful_shutdown=3,
     )
 
 

@@ -32,7 +32,7 @@ __all__ = [
 COUNTS_KEY = "civex:counts"
 
 _REASON_CHARS = 200
-_EXAMPLES = 3
+_EXAMPLES = not_saved.EXAMPLES
 
 # What a step's outputs carry besides what it gave (the page's `MACHINERY`,
 # and every `records_*` count).

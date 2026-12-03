@@ -40,7 +40,7 @@ const run = (id: string): DraftStep => ({
   config: {},
   inputs: {},
   condition: '',
-  run: { command: 'x', image: '', setup: [], files: [], outputs: ['table'] },
+  run: { command: 'x', files: [] },
 })
 
 const exec = (step_id: string, outputs: Record<string, unknown>) => ({
@@ -200,7 +200,7 @@ describe('running on the sample from the pipeline', () => {
     expect(await screen.findByText('2021-02-18_0810')).toBeInTheDocument()
     expect(screen.queryByText(/rows ×/)).toBeNull()
     expect(
-      screen.getByText('Runs on Recordings · when you start it'),
+      screen.getByText(/^Runs on Recordings · when you start it/),
     ).toBeInTheDocument()
     expect(screen.queryByText(/match now/)).toBeNull()
     await waitFor(() =>
@@ -245,7 +245,7 @@ describe('running on the sample from the pipeline', () => {
 })
 
 describe('a test as it goes', () => {
-  it('says where each step is while it runs, then marks a built step prepared', async () => {
+  it('says where each step is while it runs, then shows it done', async () => {
     window.matchMedia ??= ((q: string) => ({
       matches: false,
       media: q,
@@ -274,7 +274,7 @@ describe('a test as it goes', () => {
     )
     await user.click(screen.getByRole('button', { name: /^Test$/ }))
     expect(
-      await screen.findByText(/Preparing… .*\(first run only\)/, undefined, {
+      await screen.findByText(/Setting up.*\(first run only\)/, undefined, {
         timeout: 3000,
       }),
     ).toBeInTheDocument()
@@ -299,7 +299,6 @@ describe('a test as it goes', () => {
         },
       ],
     })
-    expect(await screen.findByText('prepared')).toBeInTheDocument()
-    expect(screen.queryByText(/Preparing…/)).toBeNull()
+    await waitFor(() => expect(screen.queryByText(/Setting up/)).toBeNull())
   })
 })

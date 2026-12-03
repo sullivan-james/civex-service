@@ -36,7 +36,7 @@ export default function RunWarnings({ notes }: { notes: RunNote[] }) {
                 >
                   {n.level === 'fail' ? 'failed' : 'warning'}
                 </Badge>
-                <span className="min-w-0">
+                <span className="min-w-0 whitespace-pre-line [overflow-wrap:anywhere]">
                   {n.message}{' '}
                   <span className="text-xs text-fg-subtle">({n.step})</span>
                 </span>

@@ -34,26 +34,19 @@ failed applies nothing.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any
 
 from civex.workflows import artifacts
 
-from civex.workflows.definition import JobCache, StepDef, WorkflowDef, effective_run
+from civex.workflows.definition import StepDef, WorkflowDef, effective_run
 
 
 def _signature(wf: WorkflowDef, step: StepDef) -> str:
     run = effective_run(wf, step.run)  # type: ignore[arg-type]
     return json.dumps(
-        [
-            run.image,
-            run.files,
-            run.context,
-            {k: v.model_dump() for k, v in run.children.items()},
-            {k: v.model_dump() for k, v in run.lookup.items()},
-        ],
+        [run.image, run.setup, run.files],
         sort_keys=True,
         default=str,
     )
@@ -61,12 +54,7 @@ def _signature(wf: WorkflowDef, step: StepDef) -> str:
 
 def groupable(step: StepDef) -> bool:
     """Whether the step can share a sandbox: commands, run once for all records."""
-    return (
-        step.run is not None
-        and step.for_each is None
-        and step.run.command is not None
-        and step.run.group_by is None
-    )
+    return step.run is not None
 
 
 def segments(
@@ -98,25 +86,6 @@ def segments(
     return found
 
 
-def cache_key(
-    cache: JobCache, image: str | None, workspace: dict[str, Any] | None
-) -> str:
-    """What names a job's cache: its image, its folders and the contents of its
-    `key` files (read from the request's workspace, the workflow's own files; a
-    missing file counts as empty). Pure and scope-free: a host adds its own
-    scope (the project), so no two projects share one."""
-    hashes = {
-        e.get("path"): e.get("sha256")
-        for e in (workspace or {}).get("files") or []
-        if isinstance(e, dict)
-    }
-    h = hashlib.sha256()
-    h.update(json.dumps([image or "", cache.paths], separators=(",", ":")).encode())
-    for rel in cache.key:
-        h.update(b"\0" + rel.encode() + b"\0" + str(hashes.get(rel) or "").encode())
-    return h.hexdigest()[:32]
-
-
 @dataclass
 class JobStep:
     """One step of a job, as a host's runner is told of it."""
@@ -126,7 +95,6 @@ class JobStep:
         str, Any
     ]  # the step's `run:` block (`StepRun.model_dump()`), image and env resolved
     timeout: float
-    continue_on_error: bool = False
     params: dict[str, Any] | None = None
     inputs: dict[str, Any] | None = None
     #: The step's out folder under `out/` (`out_name`).
@@ -137,7 +105,6 @@ class JobStep:
             "id": self.id,
             "spec": self.spec,
             "timeout": self.timeout,
-            "continue_on_error": self.continue_on_error,
             "params": self.params or {},
             "inputs": self.inputs or {},
             "out": self.out,
@@ -159,16 +126,12 @@ class JobRunner:
         runner: Any,
         steps: list[JobStep],
         image: str | None,
-        cache: JobCache | None,
+        setup: list[str] | None = None,
         ctx: Any = None,
         records: list[Any] | None = None,
     ):
-        self._runner, self._steps, self._image, self._cache = (
-            runner,
-            steps,
-            image,
-            cache,
-        )
+        self._runner, self._steps, self._image = runner, steps, image
+        self._setup = list(setup or [])
         self._ctx, self._records = ctx, records or []
         self.result: dict[str, Any] | None = None
         #: What each step that passed changed, applied (by step id).
@@ -195,16 +158,9 @@ class JobRunner:
         job = {
             "image": self._image,
             "steps": steps,
-            "cache": (
-                {
-                    "paths": list(self._cache.paths),
-                    "key": cache_key(
-                        self._cache, self._image, request.get("workspace")
-                    ),
-                }
-                if self._cache is not None
-                else None
-            ),
+            # The environment's setup lines, run in order in the image (each
+            # a layer a host's runner may keep), the workflow's folder at hand.
+            "setup": self._setup,
         }
         run_dir = getattr(self._ctx, "run_dir", None)
         if run_dir is not None:  # what earlier jobs of this run kept
@@ -219,8 +175,7 @@ class JobRunner:
     def _apply(self, request: dict[str, Any], work: Any) -> None:
         """Each step that passed, in order: read what it left in its out folder and
         apply it through the context. The first that can't be applied (what it
-        asked is invalid) is marked failed with the reason, `fatal` (even under
-        `continue-on-error`), and the steps after it are dropped, unapplied."""
+        asked is invalid) is marked failed with the reason, `fatal`, and the steps after it are dropped, unapplied."""
         from civex.workflows.step_contract import (
             hold_changes,
             failure_of,
@@ -259,10 +214,8 @@ class JobRunner:
                     r["status"] = "failed"
                     r["error"] = why
                     r["warnings"] = changes.warnings
-                    if not step.continue_on_error:
-                        del results[i + 1 :]
-                        return
-                    continue
+                    del results[i + 1 :]
+                    return
                 take_products(
                     changes,
                     out,

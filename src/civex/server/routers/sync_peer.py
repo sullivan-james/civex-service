@@ -89,6 +89,7 @@ from civex.domain.sync import (
     snapshot_for,
 )
 from civex.server.deps import current_project, get_ctx
+from civex.server.models import WorkflowRunResponse
 from civex.server.sync_policy import (
     SyncRoute,
     deadlines,
@@ -1176,6 +1177,49 @@ def _library_call(call):
         raise HTTPException(422, detail=str(e))
 
 
+# -- reviews: what waits for the person behind this device -----------------
+
+
+def _reviews_host(call: Peer):
+    """The host's reviews (`workflows.hosted_runs.ListsReviews`), or None."""
+    from civex.domain.features import HOSTED_RUNS
+    from civex.workflows.hosted_runs import ListsReviews
+
+    hosted = call.ctx.project.hosted_runs
+    if HOSTED_RUNS in call.ctx.project.features and isinstance(hosted, ListsReviews):
+        return hosted
+    return None
+
+
+class ReviewsResponse(BaseModel):
+    items: list[WorkflowRunResponse] = Field(default_factory=list)
+
+
+@router.get("/reviews", response_model=ReviewsResponse)
+def reviews(call: Peer = Depends(peer)):
+    """The runs waiting for the person this device belongs to: to be approved
+    before they run, or to have their changes saved. Empty where the server
+    keeps none."""
+    hosted = _reviews_host(call)
+    if hosted is None:
+        return ReviewsResponse()
+    return ReviewsResponse(
+        items=[WorkflowRunResponse.from_host(r) for r in _library_call(hosted.reviews)]
+    )
+
+
+@router.post("/reviews/{run_id}/{decision}", response_model=WorkflowRunResponse)
+def decide_review(run_id: str, decision: str, call: Peer = Depends(peer)):
+    """Approve or reject one of `GET /reviews`."""
+    if decision not in ("approve", "reject"):
+        raise HTTPException(404, detail="Not found")
+    hosted = _reviews_host(call)
+    if hosted is None:
+        raise HTTPException(404, detail="Nothing waits for review here.")
+    act = hosted.approve if decision == "approve" else hosted.reject
+    return WorkflowRunResponse.from_host(_library_call(lambda: act(run_id)))
+
+
 @router.get("/library", response_model=LibraryListResponse)
 def library(call: Peer = Depends(peer)):
     """The workflows shared through this server: the newest version
@@ -1223,30 +1267,23 @@ def _require_edit_workflows(call: Peer) -> None:
 def _hosted_library_items(
     call: Peer, items: list[LibraryItemDTO]
 ) -> list[LibraryItemDTO]:
-    """On such a host: refuse workflows and scripts without `EDIT_WORKFLOWS`,
-    and store a published workflow switched off, for a person there to turn on."""
-    from civex.domain.features import workflows_in_library
-    from civex.workflows.definition import set_enabled_text
+    """On such a host: refuse workflows and scripts without `EDIT_WORKFLOWS`."""
+    if any(i.kind in _CODE_KINDS for i in items):
+        _require_edit_workflows(call)
+    return items
 
-    if not any(i.kind in _CODE_KINDS for i in items):
-        return items
-    _require_edit_workflows(call)
+
+def _adopt_workflows(call: Peer, items: list[LibraryItemDTO]) -> None:
+    """On a host that keeps workflows in its library, what a device publishes
+    is a new version that waits for a person there to use it; a workflow new
+    to the host arrives installed and off."""
+    from civex.domain.features import workflows_in_library
+
     if not workflows_in_library(call.ctx.project.features):
-        return items
-    out = []
+        return
     for i in items:
-        if i.kind == WORKFLOW and isinstance(i.content, str):
-            try:
-                off = LibraryItemDTO.of(
-                    WORKFLOW, i.name, set_enabled_text(i.content, False)
-                )
-            except Exception:
-                out.append(i)  # the library says why it can't be read
-                continue
-            out.append(off)
-        else:
-            out.append(i)
-    return out
+        if i.kind == WORKFLOW:
+            call.ctx.library_svc.adopt(i.name, call.who.name if call.who else None)
 
 
 @router.post("/library", response_model=LibraryPublishResponse)
@@ -1271,6 +1308,7 @@ def publish(body: LibraryPublishRequest, call: Peer = Depends(peer)):
     result = _library_call(
         lambda: call.ctx.library_svc.accept(call.who, items, by_person=hosted)
     )
+    _adopt_workflows(call, items)
     return LibraryPublishResponse(**result.to_dict())
 
 

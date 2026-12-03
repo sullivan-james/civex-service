@@ -128,6 +128,13 @@ class TrialResult:
     # (`{record_id, sha256, filename, size}`): the test didn't run, since
     # downloading them is a change the person chooses.
     files_not_here: list[dict[str, Any]] = field(default_factory=list)
+    # Changes the workflow's `permissions.data` does not let a run save (left
+    # out of `changes`, as a run leaves them out), and what the trial wanted to change, as
+    # `may_change` entries ("Use what the test changed").
+    not_allowed: list[dict[str, Any]] = field(default_factory=list)
+    wanted: list[dict[str, Any]] = field(default_factory=list)
+    # What a run would save, per kind and field (`ChangeGate.save_stage`).
+    save: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -140,6 +147,9 @@ class TrialResult:
             "error": self.error,
             "log": self.log,
             "files_not_here": self.files_not_here,
+            "not_allowed": self.not_allowed,
+            "wanted": self.wanted,
+            "save": self.save,
         }
 
 
@@ -242,10 +252,8 @@ def try_workflow(
                 # A server workflow tried here runs its built-in steps; its
                 # program steps wait for a host's runner (see `runner_for`).
                 # (a host that runs nothing on its own machine never falls
-                # back to it, whatever `runs_on` says).
-                place=wf.runs_on
-                if LOCAL_WORKFLOWS in ctx.project.features
-                else "server",
+                # back to it, whatever the workflow says).
+                place="device" if LOCAL_WORKFLOWS in ctx.project.features else "server",
                 script_overrides=dict(scripts or {}),
                 trial_scope=scope,
                 # Files the caller stored for the run's inputs are not yet
@@ -301,6 +309,9 @@ def try_workflow(
         error=error,
         log=concise(log_buf.getvalue()) or None,
         more_changes=more_changes,
+        not_allowed=wf_ctx.gate.refused if wf_ctx.gate is not None else [],
+        wanted=wf_ctx.gate.wanted() if wf_ctx.gate is not None else [],
+        save=wf_ctx.gate.save_stage() if wf_ctx.gate is not None else None,
     )
 
 

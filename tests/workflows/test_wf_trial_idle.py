@@ -13,15 +13,15 @@ from civex.workflows.trial import try_workflow
 
 _WF = """
 name: w
-runs_on: server
+setup: {hub: {image: img:1}}
 record_schema: doc
 steps:
   - id: s
-    run: {command: ls, image: img:1}
+    run: ls
 """
 _WRITES_FIRST = """
 name: w
-runs_on: server
+setup: {hub: {image: img:1}}
 record_schema: doc
 steps:
   - id: read
@@ -31,7 +31,7 @@ steps:
     plugin: civex.set_fields@1
     config: {fields: {title: changed}}
   - id: s
-    run: {command: ls, image: img:1}
+    run: ls
 """
 
 

@@ -12,14 +12,14 @@ from civex.workflows import host
 
 _WF = """
 name: w
-runs_on: server
+setup: {hub: {image: img:1}}
 record_schema: doc
 steps:
   - id: save
     plugin: civex.set_fields@1
     config: {fields: {title: changed}}
   - id: go
-    run: {command: 'true', image: img:1}
+    run: 'true'
 """
 
 
@@ -110,11 +110,10 @@ def test_stopping_leaves_out_the_records_not_yet_tried(ctx) -> None:
 
 _SHELL = """
 name: w
-runs_on: server
+setup: {hub: {image: img:1}}
 record_schema: doc
 steps:
   - id: go
-    image: img:1
     run: python go.py
 """
 
@@ -194,6 +193,6 @@ def test_the_host_is_told_each_step_as_it_starts_and_ends(ctx) -> None:
     )
     assert {rid for rid, _ in told} == {str(a.id)}
     states = [steps for _, steps in told]
-    assert states[0] == [("save", "waiting"), ("go", "waiting"), ("apply", "waiting")]
+    assert states[0] == [("save", "waiting"), ("go", "waiting")]
     assert ("save", "running") in states[1]
-    assert states[-1] == [("save", "done"), ("go", "done"), ("apply", "done")]
+    assert states[-1] == [("save", "done"), ("go", "done")]

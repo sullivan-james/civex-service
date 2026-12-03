@@ -11,6 +11,7 @@ import {
   type TransferSpec,
 } from '../api/transfers'
 import { isBusy } from '../utils/transfers'
+import { livePoll } from './useLiveUpdates'
 
 const KEY = ['store', 'transfers']
 
@@ -44,7 +45,8 @@ export function useTransfers() {
       if (someEnded(before, now)) refreshStorage(qc)
       return now
     },
-    refetchInterval: (q) => (q.state.data?.some(isBusy) ? 1000 : 15_000),
+    refetchInterval: (q) =>
+      livePoll(q.state.data?.some(isBusy) ? 1000 : 15_000),
   })
 }
 

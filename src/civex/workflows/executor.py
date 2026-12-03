@@ -5,7 +5,7 @@ import logging
 import shutil
 import time
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
 
@@ -27,9 +27,16 @@ from civex.workflows.conditions import (
     evaluate_condition,
 )
 from civex.workflows.contract_validation import validate_workflow_contracts
-from civex.workflows.definition import StepDef, WorkflowDef, effective_run, size_bytes
+from civex.workflows.definition import (
+    StepDef,
+    StepRun,
+    WorkflowDef,
+    effective_run,
+    size_bytes,
+)
 from civex.workflows import jobs as jobs_mod
 from civex.workflows.artifacts import ARTIFACTS_FOLDER
+from civex.workflows.may_change import ChangeGate
 from civex.workflows.pending import APPLY_STEP, with_implicit_apply
 from civex.workflows.progress import RUNS
 from civex.workflows.step_flow import GIVEN_KEY, given_of
@@ -38,18 +45,9 @@ from civex.workflows import live
 log = logging.getLogger(__name__)
 
 
-def run_as_given(wf: Any, spec: Any, ctx: Any) -> Any:
-    """The step's `run:` as it is run (`effective_run`), with the workflow
-    folder's `requirements.txt` installed in its setup (`with_requirements`)."""
-    from civex.domain.library import workflow_folder
-    from civex.workflows.definition import REQUIREMENTS, with_requirements
-
-    spec = effective_run(wf, spec)
-    files = getattr(ctx, "workspace_files", None)
-    name = getattr(ctx, "workflow_folder", None)
-    if spec.image is None or spec.command is None or files is None or not name:
-        return spec
-    return with_requirements(spec, files().get(workflow_folder(name) + REQUIREMENTS))
+def run_as_given(wf: WorkflowDef, spec: StepRun, ctx: Any) -> StepRun:
+    """The step's `run:` as it is run (`effective_run`)."""
+    return effective_run(wf, spec)
 
 
 def _build_dependency_graph(
@@ -68,7 +66,7 @@ def _build_dependency_graph(
 
     deps: dict[str, set[str]] = {s.id: set() for s in steps}
     for step in steps:
-        for ref in [*step.inputs.values(), *([step.for_each] if step.for_each else [])]:
+        for ref in step.inputs.values():
             source_id = ref.split(".")[0]
             if source_id not in known_ids:
                 raise ValueError(
@@ -287,13 +285,13 @@ def run(
     needed steps named in `initial_outputs` (a step id's earlier outputs) being
     taken as already run; nothing after it runs.
     """
-    from civex.workflows.step_folders import resolve_for_run
-
-    # `uses:` steps become the `run:` steps they stand for, before anything
-    # (segments, requests, a host's runner) looks at the steps.
-    wf = with_implicit_apply(resolve_for_run(wf, ctx))
+    wf = with_implicit_apply(wf)
     job_id = getattr(ctx, "job_id", None)
     ctx.capabilities = wf.needs.capabilities
+    if getattr(ctx, "gate", False) is None:
+        # Every change the run saves is held to its `permissions.data`; a
+        # trial too, so what it shows is what a run would save.
+        ctx.gate = ChangeGate(wf.permissions.data)
     # One folder for the whole run: files plugins ask for and values too
     # large to send inline are kept here, so a later step can read what an
     # earlier one wrote; removed when the run ends, however it ends.
@@ -363,6 +361,26 @@ def _started(job_id: str | None, wf: WorkflowDef, step: StepDef) -> None:
     live.say(step.id, "running")
 
 
+def _saving_sink(
+    job_id: str | None, wf: WorkflowDef, step: StepDef, ctx: WorkflowContext
+) -> Callable[[dict[str, Any]], None] | None:
+    """Who is told how far the run's save has got: the run's progress here
+    (a run page on this machine) and the host's `on_saving`. None: nobody."""
+    host = getattr(ctx, "on_saving", None)
+    if job_id is None and host is None:
+        return None
+    if job_id is not None:
+        RUNS.step_started(job_id, wf.name, step.id, step.plugin)
+
+    def sink(report: dict[str, Any]) -> None:
+        if job_id is not None:
+            RUNS.saving(job_id, report)
+        if host is not None:
+            host(report)
+
+    return sink
+
+
 def _keep_artifacts(ctx: WorkflowContext) -> None:
     """Hand the run's artifacts to the host's keeper; a failure to keep them is a
     log line, not the run's failure."""
@@ -378,9 +396,6 @@ def _keep_artifacts(ctx: WorkflowContext) -> None:
         log.exception("could not keep the run's artifacts")
 
 
-#: The most rows of a table a `for_each` gathers from all its items.
-MAX_GATHERED_ROWS = 10_000
-
 #: How many records' resolved context/lookups a program step's output keeps.
 _RESOLVED_SHOWN = 50
 
@@ -391,24 +406,13 @@ def runner_for(ctx: WorkflowContext) -> Any:
     runner = ctx.step_runner or getattr(ctx._app_ctx.project, "step_runner", None)
     if runner is None and ctx.place == "server":
         raise StepExecutionError(
-            "This host supplied no step runner, so program steps can't run here "
-            "(to try the workflow on this device, change `runs_on` to device)."
+            "This host supplied no step runner, so program steps can't run here."
         )
     if runner is None:
         from civex.workflows.step_runner import LocalStepRunner
 
         runner = LocalStepRunner(ctx._app_ctx.config.civex_dir)
     return runner
-
-
-def _has_from_field(value: Any) -> bool:
-    if _is_from_field(value):
-        return True
-    if isinstance(value, dict):
-        return any(_has_from_field(v) for v in value.values())
-    if isinstance(value, list):
-        return any(_has_from_field(v) for v in value)
-    return False
 
 
 def _program_call(
@@ -419,8 +423,7 @@ def _program_call(
     timeout: float,
 ) -> tuple[Any, list[Any], dict[str, Any]]:
     """What `execute_step` takes for the program `step`: its spec as it is run
-    (the workflow's `image` for a step that names none, its `env` first and the
-    step's own over it), the run's records (the whole batch of a batch run), and
+    (in the workflow's hub setup), the run's records (the whole batch of a batch run), and
     the rest of its arguments."""
     records = ctx.pending.overlay(
         ctx.batch or ([ctx.record] if ctx.record is not None else [])
@@ -428,27 +431,19 @@ def _program_call(
     spec = step.run
     assert spec is not None
     spec = run_as_given(wf, spec, ctx)
-    if ctx.batch and _has_from_field(spec.params):
-        # `{from_field: x}` is one record's field; a batch has many.
-        raise ValueError(
-            f"step '{step.id}': `from_field` in params needs one record, and this "
-            f"run holds {len(ctx.batch)}. Use `context:` or read the field in the step."
-        )
     return (
         spec,
         records,
         dict(
             workflow=wf.name,
             step=step.id,
-            params=resolve_from_fields(spec.params, ctx),
+            params={},
             inputs=inputs,
-            network=wf.needs.network,
-            resources=wf.needs.resources.model_dump(exclude_none=True),
+            network=wf.step_network,
+            resources=wf.resources.model_dump(exclude_none=True),
             timeout=timeout,
             scratch_bytes=(
-                size_bytes(wf.needs.resources.scratch)
-                if wf.needs.resources.scratch
-                else None
+                size_bytes(wf.resources.scratch) if wf.resources.scratch else None
             ),
         ),
     )
@@ -465,9 +460,6 @@ def _where(error: str, lines: list[str]) -> str:
 
 def _program_result(step: StepDef, changes: Any) -> StepResult:
     """What a program step's `changes` come to for the steps after it."""
-    undelivered = _undelivered(step, changes)
-    if undelivered:
-        raise StepExecutionError(undelivered, kind="output_missing")
     for line in changes.log:
         log.info("  [%s] %s", step.id, line)
     return StepResult(
@@ -503,45 +495,6 @@ def _run_program_step(
     return _program_result(
         step, execute_step(ctx, runner_for(ctx), spec, records, item=None, **kw)
     )
-
-
-def _item_outcomes(
-    wf: WorkflowDef,
-    step: StepDef,
-    ctx: WorkflowContext,
-    inputs: dict[str, Any],
-    timeout: float,
-    items: list[Any],
-) -> Iterator[tuple[int, StepResult | Exception]]:
-    """`_run_program_step` for each item, in item order: with the processes
-    running side by side (up to `workflows.item_parallel`) when the runner can
-    be given several at once and the step needs no live lookups on the run's
-    session, else one at a time. A step that failed is the error, not raised."""
-    from civex.workflows import step_find
-    from civex.workflows.step_contract import execute_items, execute_step
-
-    spec, records, kw = _program_call(wf, step, ctx, inputs, timeout)
-    runner = runner_for(ctx)
-    parallel = min(len(items), ctx._app_ctx.config.workflows.item_parallel)
-    if parallel > 1 and not step_find.find_allowed(ctx):
-        for n, got in execute_items(
-            ctx, runner, spec, records, items, parallel=parallel, **kw
-        ):
-            yield n, (got if isinstance(got, Exception) else _result_of(step, got))
-        return
-    for n, value in enumerate(items):
-        try:
-            changes = execute_step(
-                ctx,
-                runner,
-                spec,
-                records,
-                item={"value": value, "index": n, "count": len(items)},
-                **kw,
-            )
-            yield n, _program_result(step, changes)
-        except (StepExecutionError, StepContractError) as e:
-            yield n, e
 
 
 def _with_input_defaults(
@@ -604,99 +557,6 @@ def _result_of(step: StepDef, changes: Any) -> StepResult | Exception:
         return _program_result(step, changes)
     except (StepExecutionError, StepContractError) as e:
         return e
-
-
-def _undelivered(step: StepDef, changes: Any) -> str | None:
-    """The message for a step that declared `outputs:` and left one out, or None."""
-    assert step.run is not None
-    for name in step.run.outputs:
-        if name not in changes.outputs and name not in changes.tables:
-            return (
-                f"step '{step.id}' declares output '{name}' (`outputs:`) but "
-                f"left nothing for it: write `$CIVEX_OUT/{name}` (a value), "
-                f"`$CIVEX_OUT/{name}.csv` (a table) or files in `$CIVEX_OUT/{name}/`"
-            )
-    return None
-
-
-def _run_for_each(
-    wf: WorkflowDef,
-    step: StepDef,
-    ctx: WorkflowContext,
-    inputs: dict[str, Any],
-    timeout: float,
-    step_outputs: dict[str, dict[str, Any]],
-) -> StepResult:
-    """A `for_each` step: `_run_program_step` once per item of the output it
-    names, one item at a time. An item that fails is a `fail` warning on the
-    step (the others go on); every item failing fails the step. What the items
-    gave is gathered for later steps: a text output becomes the list of each
-    item's (null where it failed), tables are joined row after row, counts add."""
-    from civex.workflows.io_convert import table_rows, to_wire_form
-    from civex.workflows.items import ItemsError, items_of
-
-    assert step.for_each is not None
-    source, _, name = step.for_each.partition(".")
-    if source not in step_outputs or name not in step_outputs[source]:
-        raise ValueError(
-            f"step '{step.id}': `for_each` finds no output '{step.for_each}'"
-        )
-    try:
-        items = items_of(step_outputs[source][name], step.for_each)
-    except ItemsError as e:
-        raise StepExecutionError(f"step '{step.id}': {e}", kind="for_each") from e
-    gathered: dict[str, list[Any]] = {}
-    rows: dict[str, list[Any]] = {}
-    counts: dict[str, int] = {}
-    lines: list[str] = []
-    warnings: list[dict[str, Any]] = []
-    failed = 0
-    last: Exception | None = None
-    for n, outcome in _item_outcomes(wf, step, ctx, inputs, timeout, items):
-        if isinstance(outcome, Exception):
-            failed += 1
-            last = outcome
-            warnings.append(
-                {"level": "fail", "message": f"item {n + 1} of {len(items)}: {outcome}"}
-            )
-            for k in gathered:
-                gathered[k].append(None)
-            continue
-        got = outcome.outputs
-        for k, v in got.items():
-            if k in ("log", "warnings", "resolved"):
-                continue
-            if k in ("records_set", "records_created", "records_deleted", "files"):
-                counts[k] = counts.get(k, 0) + int(v or 0)
-            elif (r := table_rows(v)) is not None:
-                rows.setdefault(k, []).extend(
-                    r[: MAX_GATHERED_ROWS - len(rows.get(k, []))]
-                )
-            else:
-                gathered.setdefault(k, [None] * n).append(v)
-        for k in gathered:  # a name this item left out
-            if len(gathered[k]) <= n:
-                gathered[k].append(None)
-        lines += [f"[{n + 1}/{len(items)}] {x}" for x in got.get("log") or []]
-        warnings += got.get("warnings") or []
-    if items and failed == len(items) and last is not None:
-        raise last
-    return StepResult(
-        outputs={
-            **gathered,
-            **{
-                k: to_wire_form("table", v, getattr(ctx, "run_dir", None))
-                for k, v in rows.items()
-            },
-            **counts,
-            "items": len(items),
-            "items_failed": failed,
-            "log": lines,
-            "warnings": warnings,
-            "resolved": {},
-        },
-        logs=lines,
-    )
 
 
 def _out_of_time(
@@ -814,7 +674,7 @@ def _run_segment(
     lead = live[0]
     t0 = time.perf_counter()
     _started(job_id, wf, lead)
-    budget = wf.needs.resources.timeout
+    budget = wf.resources.timeout
     left = None
     if budget is not None:
         left = budget - (time.perf_counter() - wf_start)
@@ -842,8 +702,6 @@ def _run_segment(
                     id=step.id,
                     spec=spec.model_dump(),
                     timeout=float(timeout),
-                    continue_on_error=spec.continue_on_error,
-                    params=resolve_from_fields(spec.params, ctx),
                     inputs=_json_safe(step_inputs),
                     out=jobs_mod.out_name(n),
                 )
@@ -853,7 +711,7 @@ def _run_segment(
             total = min(total, left)
         lead_spec = run_as_given(wf, lead.run, ctx)  # type: ignore[arg-type]
         adapter = jobs_mod.JobRunner(
-            runner_for(ctx), job_steps, lead_spec.image, wf.cache, ctx, records
+            runner_for(ctx), job_steps, lead_spec.image, lead_spec.setup, ctx, records
         )
         staged = execute_step(
             ctx,
@@ -862,15 +720,13 @@ def _run_segment(
             records,
             workflow=wf.name,
             step=lead.id,
-            params=job_steps[0].params or {},
+            params={},
             inputs=inputs,
-            network=wf.needs.network,
-            resources=wf.needs.resources.model_dump(exclude_none=True),
+            network=wf.step_network,
+            resources=wf.resources.model_dump(exclude_none=True),
             timeout=total,
             scratch_bytes=(
-                size_bytes(wf.needs.resources.scratch)
-                if wf.needs.resources.scratch
-                else None
+                size_bytes(wf.resources.scratch) if wf.resources.scratch else None
             ),
         )
     except Exception as e:
@@ -907,11 +763,6 @@ def _run_segment(
         lines = [str(x) for x in (r or {}).get("log") or []]
         took = float((r or {}).get("seconds") or 0.0)
         failed = r is not None and r.get("status") != "success"
-        tolerated = (
-            step.run is not None
-            and step.run.continue_on_error
-            and not (r or {}).get("fatal")
-        )
         if failed:
             err = str((r or {}).get("error") or "the step failed")
             exc = StepExecutionError(f"step '{step.id}': {err}")
@@ -936,52 +787,27 @@ def _run_segment(
                     status="failed",
                     inputs=taken.get(step.id, {}),
                     outputs=(
-                        _json_safe(outputs)
-                        if tolerated
-                        else (
-                            {
-                                k: v
-                                for k, v in (
-                                    ("warnings", notes),
-                                    ("log", lines),
-                                    ("environment", env),
-                                )
-                                if v
-                            }
-                            or None
-                        )
+                        {
+                            k: v
+                            for k, v in (
+                                ("warnings", notes),
+                                ("log", lines),
+                                ("environment", env),
+                            )
+                            if v
+                        }
+                        or None
                     ),
                     duration_seconds=took,
                     error=err,
                     depends_on=sorted(dependency_graph[step.id]),
                 ),
             )
-            if tolerated:
-                continue
             exc.step_executions = step_executions  # type: ignore[attr-defined]
             raise exc
         for line in lines:
             log.info("  [%s] %s", step.id, line)
         changes = adapter.applied.get(step.id, StepChanges())
-        undelivered = _undelivered(step, changes)
-        if undelivered:
-            exc = StepExecutionError(undelivered, kind="output_missing")
-            exc.envelope = ErrorEnvelope.from_exception(exc, step=step.id)  # type: ignore[attr-defined]
-            _kept(
-                step_executions,
-                StepExecution(
-                    step_id=step.id,
-                    plugin=step.plugin,
-                    status="failed",
-                    inputs=taken.get(step.id, {}),
-                    outputs=None,
-                    duration_seconds=took,
-                    error=undelivered,
-                    depends_on=sorted(dependency_graph[step.id]),
-                ),
-            )
-            exc.step_executions = step_executions  # type: ignore[attr-defined]
-            raise exc
         # What the step gave in `$CIVEX_OUT` is read by later steps as
         # `<step>.<name>` (`if:`, `inputs:`), beside the keys every step has.
         env_said = (r or {}).get("environment")
@@ -1001,6 +827,11 @@ def _run_segment(
             ],
             "resolved": {},
             **({"environment": env_said} if env_said else {}),
+            **(
+                {"variables": (r or {})["variables"]}
+                if (r or {}).get("variables")
+                else {}
+            ),
         }
         step_outputs[step.id] = outputs
         log.info("  [%s] ✓ %.3fs", step.id, took)
@@ -1028,10 +859,6 @@ def _run(
     job_id: str | None,
     only_step: str | None = None,
 ) -> list[dict[str, Any]]:
-    if APPLY_STEP not in plugins:  # always offered, whatever else is
-        from civex.workflows.builtins import BUILTINS
-
-        plugins = {**plugins, APPLY_STEP: BUILTINS[APPLY_STEP]}
     _validate_contracts(wf, plugins)
     initial_outputs = _with_input_defaults(wf, initial_outputs)
     virtual_ids = {*(initial_outputs or {}), "__record__"}
@@ -1042,7 +869,7 @@ def _run(
     log.debug("Execution order: %s", [s.id for s in order])
     watched = live.current()
     if watched is not None:
-        watched.plan([s.id for s in order])
+        watched.plan([s.id for s in order if s.plugin != APPLY_STEP])
     step_outputs: dict[str, dict[str, Any]] = dict(initial_outputs or {})
     # `__record__.<field>`: the record's own fields (and files) as step inputs.
     step_outputs["__record__"] = dict(getattr(ctx.record, "data", None) or {})
@@ -1090,6 +917,21 @@ def _run(
                 )
                 done_ids.update(st.id for st in job_segments[step.id])
                 continue
+        if step.plugin == APPLY_STEP:
+            # Not a step: where the changes proposed so far are saved (before a
+            # step that reads them back, and at the end).
+            t = time.perf_counter()
+            try:
+                ctx.pending.apply(ctx, _saving_sink(job_id, wf, step, ctx))
+            except Exception as e:
+                e.step_executions = step_executions  # type: ignore[attr-defined]
+                raise
+            for line in ctx.pending.said:
+                log.info("  [saving] %s", line)
+            ctx.pending.said = []
+            ctx.saving_seconds += time.perf_counter() - t
+            step_outputs[step.id] = {}
+            continue
         registration = plugins.get(step.plugin) if step.run is None else None
         if registration is None and step.run is None:
             raise ValueError(f"Unknown plugin '{step.plugin}'")
@@ -1115,7 +957,7 @@ def _run(
         _started(job_id, wf, step)
         t = time.perf_counter()
         timeout = step.timeout if step.timeout is not None else default_timeout_seconds
-        budget = wf.needs.resources.timeout
+        budget = wf.resources.timeout
         if budget is not None:
             # `needs.resources.timeout` is the whole run's wall-clock budget:
             # no step gets more than what is left of it.
@@ -1129,7 +971,7 @@ def _run(
             inputs = _resolve_inputs(step.inputs, step_outputs)
             given = _given(step, ctx)
             if step.run is not None:
-                run_it = _run_for_each if step.for_each else _run_program_step
+                run_it = _run_program_step
                 result = run_it(wf, step, ctx, inputs, timeout, step_outputs)
                 _assert_json_safe_outputs(step.id, step.plugin, result.outputs)
                 step_outputs[step.id] = result.outputs
@@ -1180,29 +1022,6 @@ def _run(
                 e.envelope.kind,  # type: ignore[attr-defined]
                 e,
             )
-            if (
-                step.run is not None
-                and step.run.continue_on_error
-                and isinstance(e, StepExecutionError)
-            ):
-                # `continue-on-error`: reported as failed, the run goes on.
-                step_outputs[step.id] = _failed_outputs(
-                    e, warnings=getattr(e, "warnings", None)
-                )
-                _kept(
-                    step_executions,
-                    StepExecution(
-                        step_id=step.id,
-                        plugin=step.plugin,
-                        status="failed",
-                        inputs=_with_given(inputs, given),
-                        outputs=_json_safe(step_outputs[step.id]),
-                        duration_seconds=time.perf_counter() - t,
-                        error=str(e),
-                        depends_on=sorted(dependency_graph[step.id]),
-                    ),
-                )
-                continue
             _kept(
                 step_executions,
                 StepExecution(
@@ -1225,10 +1044,6 @@ def _run(
             e.step_executions = step_executions  # type: ignore[attr-defined]
             raise
         step_outputs[step.id] = result.outputs
-        if step.plugin == APPLY_STEP:
-            for line in ctx.pending.said:
-                log.info("  [%s] %s", step.id, line)
-            ctx.pending.said = []
         log.info("  [%s] ✓ %.3fs", step.id, time.perf_counter() - t)
         _kept(
             step_executions,

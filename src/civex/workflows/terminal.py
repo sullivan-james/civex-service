@@ -66,7 +66,6 @@ def stage(
     from civex.workflows.definition import given_values
     from civex.workflows.run_folder import new_run_dir
     from civex.workflows.step_contract import _propose_step_gen
-    from civex.workflows.step_folders import resolve_for_run
     from civex.workflows.workflow_context import WorkflowContext
 
     wf = ctx.workflow_svc.check(content)
@@ -86,9 +85,8 @@ def stage(
         _app_ctx=ctx,
         workflow_name=wf.name,
         script_overrides=dict(scripts),
-        place=wf.runs_on,
+        place="device",
     )
-    wf = resolve_for_run(wf, wf_ctx)
     step = next((s for s in wf.steps if s.id == step_id), None)
     if step is None or step.run is None:
         raise ValidationError("Only a step that runs commands has a terminal.")
