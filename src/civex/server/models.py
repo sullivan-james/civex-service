@@ -3383,6 +3383,13 @@ class WorkflowRunResponse(BaseModel):
         default=None,
         description="While it saves its changes: how far the save has got.",
     )
+    preparing_done: int | None = Field(
+        default=None,
+        description="While it is being prepared: records read in so far.",
+    )
+    preparing_total: int | None = Field(
+        default=None, description="Records to read in before its first step."
+    )
     has_setup: bool = Field(
         default=False,
         description="Whether it sets up an environment before its steps (a "
@@ -3475,6 +3482,8 @@ class WorkflowRunResponse(BaseModel):
             url=run.url,
             counts=dict(run.counts),
             stage=run.stage if run.stage in STAGES else None,
+            preparing_done=run.preparing_done,
+            preparing_total=run.preparing_total,
             mine=run.mine,
             failed=run.failed,
             chunks_done=run.chunks_done,

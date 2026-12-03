@@ -127,7 +127,9 @@ function StageBadge({ run, now }: { run: RunRow; now: number }) {
       {run.stage === 'waiting_for_runner'
         ? 'Waiting for a runner'
         : run.stage === 'gathering'
-          ? 'Preparing'
+          ? run.preparing_total
+            ? `Preparing · ${(run.preparing_done ?? 0).toLocaleString()} of ${run.preparing_total.toLocaleString()} records`
+            : 'Preparing'
           : 'Queued'}
       {' · '}
       {formatElapsed(now - new Date(since).getTime())}

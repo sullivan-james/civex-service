@@ -855,6 +855,9 @@ export interface RunRow {
   /** While it saves: how far (`done` of `total` records) and what it has
    * saved so far, per kind and field. */
   saving_progress?: SavingProgress | null
+  /** While the host gets the first step ready: records read in so far. */
+  preparing_done?: number | null
+  preparing_total?: number | null
   /** It sets up an environment before its steps (a step runs a program). */
   has_setup?: boolean
   /** What the host lets this page do with the run. */

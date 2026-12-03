@@ -85,6 +85,8 @@ export function runStateText(r: RunRow): string {
 
 /** "37 of 120 records", "chunk 2 of 5", and how many failed. */
 export function runProgressText(r: RunRow): string {
+  if (r.stage === 'gathering' && r.preparing_total)
+    return `${(r.preparing_done ?? 0).toLocaleString()} of ${r.preparing_total.toLocaleString()} records read`
   const parts: string[] = []
   if (r.chunks_total && r.chunks_total > 1) {
     const at = isLive(r)

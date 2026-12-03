@@ -179,6 +179,10 @@ class HostRun:
     # saves once per record, or per chunk: this is the save going now). None:
     # not saving, or the host does not say.
     saving_progress: SavingProgress | None = None
+    # While the host gets the first step ready (stage `gathering`): how many
+    # of the run's records it has read so far, of how many. None: not known.
+    preparing_done: int | None = None
+    preparing_total: int | None = None
     # Whether the run sets up an environment before its steps (a step runs a
     # program), so a page shows that stage from the start.
     has_setup: bool = False
