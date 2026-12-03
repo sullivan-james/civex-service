@@ -85,9 +85,11 @@ describe('runRows', () => {
       run({
         stage: 'preparing',
         stage_since: '2026-12-02T10:00:10Z',
-        steps: [step('clean', 'pending', { plugin: 'civex.step' })],
+        // A runner has claimed the step, which is setting up its environment.
+        steps: [step('clean', 'running', { plugin: 'civex.step' })],
       }),
     )
+    expect(rows.find((x) => x.id === 'step:clean')!.state).toBe('waiting')
     const setup = rows.find((x) => x.id === SETUP)!
     expect(setup.label).toBe('Setting up environment')
     expect(setup.state).toBe('running')

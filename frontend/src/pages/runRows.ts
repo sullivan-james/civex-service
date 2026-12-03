@@ -72,8 +72,10 @@ export function runRows(run: RunRow): RunPageRow[] {
 
   const started = steps.some((s) => s.status !== 'pending')
   const env = steps.find(hasEnv)
+  // While the environment is set up, a step a runner has claimed has not
+  // started: only the Set up environment row goes.
+  const preparing = active && run.stage === 'preparing'
   if (env || steps.some((s) => s.plugin === PROGRAM)) {
-    const preparing = active && run.stage === 'preparing'
     rows.push({
       id: SETUP,
       kind: 'setup',
@@ -92,7 +94,10 @@ export function runRows(run: RunRow): RunPageRow[] {
   }
 
   for (const st of steps) {
-    const state = STATE[st.status] ?? 'waiting'
+    const state =
+      preparing && st.status === 'running'
+        ? 'waiting'
+        : (STATE[st.status] ?? 'waiting')
     const n = recordsOf(st)
     rows.push({
       id: `step:${st.step_id}`,
