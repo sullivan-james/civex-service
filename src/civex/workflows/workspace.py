@@ -98,8 +98,8 @@ def manifest(
 
 def _scan(civex_dir: Path, workflow: str):  # type: ignore[no-untyped-def]
     """`(path under _civex, file, is_binary)` of each file of a workflow's folder on
-    this machine: hidden files and links are left out (a link could name anything
-    on the machine). A file is binary by what it holds (`library.is_binary`: a NUL
+    this machine: hidden files, Python's bytecode caches (`__pycache__`, `.pyc`) and
+    links are left out (a link could name anything on the machine). A file is binary by what it holds (`library.is_binary`: a NUL
     byte, bytes that are not UTF-8, or too large to edit), never by its name."""
     base = civex_dir.resolve()
     prefix = workflow_folder(workflow)
@@ -109,7 +109,8 @@ def _scan(civex_dir: Path, workflow: str):  # type: ignore[no-untyped-def]
     for path in sorted(root.rglob("*")):
         rel = path.relative_to(root)
         if (
-            any(part.startswith(".") for part in rel.parts)
+            any(part.startswith(".") or part == "__pycache__" for part in rel.parts)
+            or path.suffix in (".pyc", ".pyo")
             or path.is_symlink()
             or not path.is_file()
         ):
