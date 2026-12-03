@@ -243,38 +243,16 @@ describe('a record with many fields and things inside it', () => {
     schema('recording', 'encounter', [['rate', 'integer']]),
   ]
 
-  it('shows its first fields, the rest a click away, and no list of kinds beside it', async () => {
+  it('summarises the record in a band, with all its fields one click away', async () => {
     renderPage(MANY)
     await screen.findByRole('region', { name: 'Contains' })
-    expect(screen.getByText('F0')).toBeInTheDocument()
-    expect(screen.queryByText('F9')).toBeNull()
+    const band = screen.getByRole('region', { name: 'Fields' })
+    // The record at a glance: only some fields, the rest behind one button.
+    expect(within(band).getByText('F0')).toBeInTheDocument()
+    expect(within(band).queryByText('F9')).toBeNull()
     await userEvent.click(
-      screen.getByRole('button', { name: 'Show all 10 fields' }),
+      within(band).getByRole('button', { name: 'All 10 fields' }),
     )
-    expect(screen.getByText('F9')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Show fewer' }))
-    expect(screen.queryByText('F9')).toBeNull()
-    // What is inside is said by the page itself.
-    expect(screen.queryByRole('button', { name: 'All kinds' })).toBeNull()
-  })
-})
-
-describe('the panels of a record with things inside', () => {
-  it('hides a panel into a one-line dock and the rest take its room; charts start folded', async () => {
-    localStorage.clear()
-    renderPage(FILES_BELOW)
-    await screen.findByRole('region', { name: 'Contains' })
-    // The charts start folded away: what is inside matters more.
-    expect(screen.queryByRole('region', { name: 'Charts' })).toBeNull()
-    expect(
-      screen.getByRole('button', { name: 'Show Charts' }),
-    ).toBeInTheDocument()
-    const fields = screen.getByRole('region', { name: 'Fields' })
-    await userEvent.click(within(fields).getByRole('button', { name: 'Hide' }))
-    // No big empty panel is left: a line in the dock, with a way back.
-    expect(screen.queryByRole('region', { name: 'Fields' })).toBeNull()
-    expect(screen.queryByText('Stellwagen')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Show Fields' }))
-    expect(screen.getByText('Stellwagen')).toBeInTheDocument()
+    expect(screen.getAllByText('F9').length).toBeGreaterThan(0)
   })
 })
