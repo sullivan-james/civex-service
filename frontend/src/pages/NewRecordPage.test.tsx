@@ -259,7 +259,12 @@ describe('NewRecordPage', () => {
         fields: [field('site', 'string'), field('reading', 'file')],
       },
     ]
-    const REF = { sha256: 'ab'.repeat(32), filename: 'a.csv', size: 3 }
+    const REF = {
+      sha256: 'ab'.repeat(32),
+      filename: 'a.csv',
+      size: 3,
+      volume: 'default',
+    }
     let sent: unknown
     let answer: Response
     let finish: () => void
