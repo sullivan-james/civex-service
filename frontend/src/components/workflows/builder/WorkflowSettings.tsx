@@ -38,7 +38,7 @@ const TITLES: Record<SettingsPage, string> = {
   internet: 'Internet',
   secrets: 'Secrets',
   resources: 'Resources',
-  computer: 'On a computer',
+  computer: 'Files on this computer',
 }
 
 /** The problem keys (`utils/workflowChecks.ts`) each page shows. */

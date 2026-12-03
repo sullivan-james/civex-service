@@ -130,7 +130,13 @@ describe('the Settings tab', () => {
       within(pages)
         .getAllByRole('tab')
         .map((t) => t.textContent),
-    ).toEqual(['General', 'Access', 'Internet', 'Secrets', 'On a computer'])
+    ).toEqual([
+      'General',
+      'Access',
+      'Internet',
+      'Secrets',
+      'Files on this computer',
+    ])
     expect(screen.getByRole('textbox', { name: /Name/ })).toHaveValue('Tidy')
 
     await user.click(within(pages).getByRole('tab', { name: 'Access' }))
@@ -140,13 +146,15 @@ describe('the Settings tab', () => {
     ).toBeInTheDocument()
     await user.click(within(pages).getByRole('tab', { name: 'Internet' }))
     expect(
-      screen.getByRole('radiogroup', { name: 'While steps run' }),
+      screen.getByRole('radiogroup', { name: 'Internet' }),
     ).toBeInTheDocument()
     await user.click(within(pages).getByRole('tab', { name: 'Secrets' }))
     expect(
       screen.getByRole('textbox', { name: 'Secret name' }),
     ).toBeInTheDocument()
-    await user.click(within(pages).getByRole('tab', { name: 'On a computer' }))
+    await user.click(
+      within(pages).getByRole('tab', { name: 'Files on this computer' }),
+    )
     expect(
       screen.getByRole('radiogroup', { name: 'This computer' }),
     ).toBeInTheDocument()
@@ -202,32 +210,26 @@ describe('the Settings tab', () => {
 })
 
 describe('the Internet page', () => {
-  it('adds sites for setup and for the steps', async () => {
+  it('one choice and one list of sites for setup and for the steps', async () => {
     const user = userEvent.setup()
     const server = open(nightly())
     await user.click(await settingsTab())
     await user.click(screen.getByRole('tab', { name: 'Internet' }))
-    await user.type(
-      screen.getByRole('textbox', {
-        name: 'Add a site: Sites while setting up',
-      }),
-      'https://Files.example.com/{Enter}',
-    )
     await user.click(screen.getByRole('radio', { name: 'Only these sites' }))
-    const steps = screen.getByRole('textbox', {
-      name: 'Add a site: Sites while steps run',
+    const sites = screen.getByRole('textbox', {
+      name: 'Add a site: Sites it may reach',
     })
-    await user.type(steps, 'example.com/api{Enter}')
+    await user.type(sites, 'example.com/api{Enter}')
     expect(screen.getByText(/A site's name only/)).toBeInTheDocument()
-    await user.clear(steps)
-    await user.type(steps, 'api.example.com{Enter}')
+    await user.clear(sites)
+    await user.type(sites, 'https://Api.example.com/{Enter}')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(server.calls.filter((c) => c.method === 'PUT').length).toBe(1),
     )
     const r = server.saved()
     expect(r.ok && r.draft.permissions.network).toEqual({
-      setup: ['files.example.com'],
+      setup: ['api.example.com'],
       steps: ['api.example.com'],
     })
   })

@@ -286,8 +286,8 @@ export function SiteList({
 
 type StepsReach = 'none' | 'sites' | 'any'
 
-/** What it reaches on the internet: while setting up (package sites always,
- * plus these) and while its steps run (none, these sites, or any). */
+/** What it reaches on the internet, in setup and in its steps: none, only
+ * these sites, or any. */
 export function InternetChoice({
   permissions,
   onChange,
@@ -311,50 +311,43 @@ export function InternetChoice({
       ? 'sites'
       : net.steps
   const sites = Array.isArray(net.steps) ? net.steps : []
+  // One choice for setting up and for running: package sites are always open
+  // while setting up; the sites chosen here are open in both.
+  const choose = (r: StepsReach) => {
+    setChoosing(r === 'sites')
+    if (r === 'sites')
+      set({ steps: sites.length ? sites : 'none', setup: sites })
+    else set({ steps: r, setup: [] })
+  }
   return (
-    <div className="flex flex-col gap-5">
-      <section className="flex flex-col gap-2">
-        <Subheading as="h3">While setting up</Subheading>
-        <p className="text-sm text-fg-muted">
-          Package sites are always allowed. Add any other site setup needs.
-        </p>
+    <div className="flex flex-col gap-2">
+      <SegmentedControl<StepsReach>
+        size="sm"
+        label="Internet"
+        value={reach}
+        options={[
+          { value: 'none', label: 'No internet' },
+          { value: 'sites', label: 'Only these sites' },
+          { value: 'any', label: 'Any site' },
+        ]}
+        onChange={choose}
+      />
+      {reach === 'sites' && (
         <SiteList
-          label="Sites while setting up"
-          sites={net.setup}
+          label="Sites it may reach"
+          sites={sites}
           readOnly={readOnly}
-          onChange={(setup) => set({ setup })}
+          onChange={(list) =>
+            set({ steps: list.length ? list : 'none', setup: list })
+          }
         />
-      </section>
-      <section className="flex flex-col gap-2">
-        <Subheading as="h3">While steps run</Subheading>
-        <SegmentedControl<StepsReach>
-          size="sm"
-          label="While steps run"
-          value={reach}
-          options={[
-            { value: 'none', label: 'No internet' },
-            { value: 'sites', label: 'Only these sites' },
-            { value: 'any', label: 'Any site' },
-          ]}
-          onChange={(r) => {
-            setChoosing(r === 'sites')
-            set({ steps: r === 'sites' ? (sites.length ? sites : 'none') : r })
-          }}
-        />
-        {reach === 'sites' && (
-          <SiteList
-            label="Sites while steps run"
-            sites={sites}
-            readOnly={readOnly}
-            onChange={(steps) => set({ steps: steps.length ? steps : 'none' })}
-          />
-        )}
-        {onComputers && reach === 'sites' && (
-          <p className="text-sm text-fg-muted">
-            On a computer, steps get no internet unless this is Any site.
-          </p>
-        )}
-      </section>
+      )}
+      <p className="text-xs text-fg-muted">
+        Package sites such as PyPI are always open while setting up.
+        {onComputers &&
+          reach === 'sites' &&
+          ' On a computer, steps get no internet unless this is Any site.'}
+      </p>
     </div>
   )
 }
