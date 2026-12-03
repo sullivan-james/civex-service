@@ -105,6 +105,16 @@ function renderIt(view: BuilderView = 'pipeline') {
 }
 
 describe('a step card', () => {
+  it('shows every setting at once: nothing folded under More', () => {
+    renderIt({ step: 1 })
+    const pane = screen.getByRole('region', { name: /^2 · / })
+    expect(
+      within(pane).getByRole('checkbox', { name: /Only run this step when/ }),
+    ).toBeVisible()
+    expect(within(pane).queryByText('More')).toBeNull()
+    expect(pane.querySelector('details')).toBeNull()
+  })
+
   it('open for editing has one header, its actions in the menu', async () => {
     renderIt({ step: 1 })
     expect(

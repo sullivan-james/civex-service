@@ -8,7 +8,6 @@ import {
   Button,
   Checkbox,
   CheckRow,
-  Disclosure,
   Field,
   Input,
   Modal,
@@ -380,18 +379,16 @@ function PatternControl(props: Props & { id?: string }) {
           ))}
         </ul>
       )}
-      <Disclosure summary="Advanced: the pattern">
-        <div className="p-3">
-          <Input
-            size="sm"
-            value={str(value)}
-            aria-label="Pattern"
-            className="font-mono"
-            placeholder="sel_(\\d+)"
-            onChange={(e) => onChange(e.target.value)}
-          />
-        </div>
-      </Disclosure>
+      <label className="flex flex-col gap-1 text-xs text-fg-muted">
+        Pattern
+        <Input
+          size="sm"
+          value={str(value)}
+          className="font-mono"
+          placeholder="sel_(\\d+)"
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </label>
       {open && (
         <PatternFromExampleDialog
           kind={readAs}

@@ -1,14 +1,7 @@
 import { useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import type { StepInfo, IOSpec } from '../../../api/steps'
-import {
-  CheckRow,
-  Disclosure,
-  Field,
-  Input,
-  SegmentedControl,
-  Select,
-} from '../../ui'
+import { CheckRow, Field, Input, SegmentedControl, Select } from '../../ui'
 import {
   brokenInputs,
   inputLabel,
@@ -454,36 +447,34 @@ export function StepCard(props: Props) {
           </>
         )}
 
-        <Disclosure summary="More">
-          <div className="space-y-3 p-3">
-            {advanced.map(control)}
-            {step.inputs.earlier && (
-              <p className="flex flex-wrap items-center gap-2 text-sm">
-                Also treat the rows of {step.inputs.earlier.split('.')[1]} as
-                already saved
-                <button
-                  type="button"
-                  className="text-accent"
-                  onClick={() => {
-                    const rest = { ...step.inputs }
-                    delete rest.earlier
-                    onChange({ ...step, inputs: rest })
-                  }}
-                >
-                  Remove
-                </button>
-              </p>
-            )}
-            <ConditionEditor
-              step={step}
-              index={index}
-              steps={steps}
-              inputs={inputs}
-              plugins={plugins}
-              onChange={onChange}
-            />
-          </div>
-        </Disclosure>
+        <div className="space-y-3">
+          {advanced.map(control)}
+          {step.inputs.earlier && (
+            <p className="flex flex-wrap items-center gap-2 text-sm">
+              Also treat the rows of {step.inputs.earlier.split('.')[1]} as
+              already saved
+              <button
+                type="button"
+                className="text-accent"
+                onClick={() => {
+                  const rest = { ...step.inputs }
+                  delete rest.earlier
+                  onChange({ ...step, inputs: rest })
+                }}
+              >
+                Remove
+              </button>
+            </p>
+          )}
+          <ConditionEditor
+            step={step}
+            index={index}
+            steps={steps}
+            inputs={inputs}
+            plugins={plugins}
+            onChange={onChange}
+          />
+        </div>
 
         {errors.length > 0 && (
           <ul className="list-disc pl-5 text-xs text-danger">

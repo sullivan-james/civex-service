@@ -273,7 +273,7 @@ describe('WorkflowBuilder', () => {
     expect(latest.steps[0].config).toEqual({ field: 'audio' })
   })
 
-  it('keeps rare settings under More settings and choices as a list', () => {
+  it('shows rare settings with the rest and choices as a list', () => {
     renderIt({
       ...emptyDraft(),
       name: 'x',
@@ -288,8 +288,8 @@ describe('WorkflowBuilder', () => {
         },
       ],
     })
-    expect(screen.queryByLabelText(/Text encoding/)).toBeNull()
-    expect(screen.getByRole('button', { name: /^More$/ })).toBeInTheDocument()
+    expect(screen.getByLabelText(/Text encoding/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /^More$/ })).toBeNull()
     // The default is shown by its name, not the character.
     expect(screen.getByLabelText(/Columns separated by/)).toHaveDisplayValue(
       'Commas',
@@ -340,7 +340,10 @@ describe('WorkflowBuilder', () => {
         }),
       )
       await user.click(screen.getByText('Write the pattern yourself'))
-      await user.type(screen.getByLabelText('Pattern'), 'YYYYMMDD')
+      await user.type(
+        within(screen.getByRole('dialog')).getByLabelText('Pattern'),
+        'YYYYMMDD',
+      )
       await user.click(screen.getByRole('button', { name: 'Use this pattern' }))
       // Both settings change in one update: neither undoes the other.
       expect(latest.steps[0].config).toEqual({
