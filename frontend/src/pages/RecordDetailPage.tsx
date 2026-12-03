@@ -5,6 +5,7 @@ import {
   Panel,
   normalPanels,
   panelRows,
+  PANEL_WIDTH,
   type PanelId,
 } from '../components/records/Panel'
 import { Link, useParams, useNavigate } from 'react-router'
@@ -477,19 +478,48 @@ export default function RecordDetailPage() {
                     : 'rounded-lg border border-border bg-canvas p-3'
                 }
               />
-              {panelRows(layout.order).map((row) => (
+              {layout.hidden.length > 0 && (
+                <div
+                  aria-label="Hidden panels"
+                  className="flex flex-wrap items-center gap-2 text-sm text-fg-muted"
+                >
+                  {layout.order
+                    .filter((p) => layout.hidden.includes(p))
+                    .map((p) => (
+                      <span
+                        key={p}
+                        className="flex items-center gap-2 rounded-lg border border-dashed border-border bg-canvas px-3 py-1.5"
+                      >
+                        {p === 'fields'
+                          ? 'Fields'
+                          : p === 'charts'
+                            ? 'Charts'
+                            : listTitle}
+                        <Button
+                          size="sm"
+                          variant="link"
+                          aria-label={`Show ${p === 'fields' ? 'Fields' : p === 'charts' ? 'Charts' : listTitle}`}
+                          onClick={() => togglePanel(p)}
+                        >
+                          Show
+                        </Button>
+                      </span>
+                    ))}
+                </div>
+              )}
+              {panelRows(layout.order, layout.hidden).map((row) => (
                 <div
                   key={row.join()}
-                  className={
-                    row.length > 1
-                      ? 'grid grid-cols-1 items-stretch gap-3 lg:grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)]'
-                      : ''
+                  className="grid grid-cols-1 items-stretch gap-3 lg:[grid-template-columns:var(--cols)]"
+                  style={
+                    {
+                      '--cols': row.map((id) => PANEL_WIDTH[id]).join(' '),
+                    } as React.CSSProperties
                   }
                 >
                   {row.map((id) => {
                     const at = layout.order.indexOf(id)
                     const common = {
-                      hidden: layout.hidden.includes(id),
                       onToggle: () => togglePanel(id),
                       onMove: (by: -1 | 1) => movePanel(id, by),
                       canMoveEarlier: at > 0,

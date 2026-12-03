@@ -260,21 +260,21 @@ describe('a record with many fields and things inside it', () => {
 })
 
 describe('the panels of a record with things inside', () => {
-  it('hides and shows a panel, and the choice is remembered', async () => {
+  it('hides a panel into a one-line dock and the rest take its room; charts start folded', async () => {
     localStorage.clear()
     renderPage(FILES_BELOW)
     await screen.findByRole('region', { name: 'Contains' })
+    // The charts start folded away: what is inside matters more.
+    expect(screen.queryByRole('region', { name: 'Charts' })).toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'Show Charts' }),
+    ).toBeInTheDocument()
     const fields = screen.getByRole('region', { name: 'Fields' })
     await userEvent.click(within(fields).getByRole('button', { name: 'Hide' }))
-    // One line is left, with a way back.
-    expect(
-      within(screen.getByRole('region', { name: 'Fields' })).getByRole(
-        'button',
-        { name: 'Show' },
-      ),
-    ).toBeInTheDocument()
+    // No big empty panel is left: a line in the dock, with a way back.
+    expect(screen.queryByRole('region', { name: 'Fields' })).toBeNull()
     expect(screen.queryByText('Stellwagen')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Show' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Show Fields' }))
     expect(screen.getByText('Stellwagen')).toBeInTheDocument()
   })
 })

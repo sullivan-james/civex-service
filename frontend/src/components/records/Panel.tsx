@@ -6,7 +6,6 @@ import { Button, IconButton } from '../ui'
  * content. Hidden, it is one line with Show. */
 export function Panel({
   title,
-  hidden,
   onToggle,
   onMove,
   canMoveEarlier,
@@ -16,7 +15,6 @@ export function Panel({
   children,
 }: {
   title: string
-  hidden: boolean
   onToggle: () => void
   onMove: (by: -1 | 1) => void
   canMoveEarlier: boolean
@@ -25,18 +23,6 @@ export function Panel({
   bodyClassName?: string
   children: ReactNode
 }) {
-  if (hidden)
-    return (
-      <section
-        aria-label={title}
-        className={`flex items-center justify-between rounded-lg border border-dashed border-border bg-canvas px-3 py-2 text-sm text-fg-muted ${className}`}
-      >
-        <span>{title}</span>
-        <Button size="sm" variant="link" onClick={onToggle}>
-          Show
-        </Button>
-      </section>
-    )
   return (
     <section
       aria-label={title}
@@ -70,9 +56,11 @@ export function Panel({
 }
 
 export type PanelId = 'fields' | 'charts' | 'list'
+/** What a record page opens with: the fields beside what is inside, the charts
+ * folded away until asked for. */
 export const DEFAULT_PANELS: { order: PanelId[]; hidden: PanelId[] } = {
-  order: ['fields', 'charts', 'list'],
-  hidden: [],
+  order: ['fields', 'list', 'charts'],
+  hidden: ['charts'],
 }
 
 /** The saved layout made whole: every panel once, in order. */
@@ -81,6 +69,7 @@ export function normalPanels(saved: { order?: string[]; hidden?: string[] }): {
   hidden: PanelId[]
 } {
   const known = DEFAULT_PANELS.order
+  const fresh = saved.order === undefined && saved.hidden === undefined
   const order = [
     ...(saved.order ?? []).filter((p): p is PanelId =>
       known.includes(p as PanelId),
@@ -89,20 +78,25 @@ export function normalPanels(saved: { order?: string[]; hidden?: string[] }): {
   for (const p of known) if (!order.includes(p)) order.push(p)
   return {
     order: [...new Set(order)],
-    hidden: (saved.hidden ?? []).filter((p): p is PanelId =>
-      known.includes(p as PanelId),
+    hidden: (fresh ? DEFAULT_PANELS.hidden : (saved.hidden ?? [])).filter(
+      (p): p is PanelId => known.includes(p as PanelId),
     ),
   }
 }
 
-/** Panels in rows: the list is a row of its own, the rest share one while
- * they sit together. */
-export function panelRows(order: PanelId[]): PanelId[][] {
+/** The shown panels in rows of at most two, in order. A hidden panel takes no
+ * room: the ones left share the width. */
+export function panelRows(order: PanelId[], hidden: PanelId[]): PanelId[][] {
+  const shown = order.filter((p) => !hidden.includes(p))
   const rows: PanelId[][] = []
-  for (const p of order) {
-    const last = rows[rows.length - 1]
-    if (p !== 'list' && last && last[0] !== 'list') last.push(p)
-    else rows.push([p])
-  }
+  for (let i = 0; i < shown.length; i += 2) rows.push(shown.slice(i, i + 2))
   return rows
+}
+
+/** The width of a panel in a row of two: the fields are a rail, what is
+ * inside gets most of the rest. */
+export const PANEL_WIDTH: Record<PanelId, string> = {
+  fields: 'minmax(20rem,26rem)',
+  list: 'minmax(0,2fr)',
+  charts: 'minmax(0,1fr)',
 }
