@@ -778,15 +778,36 @@ class LocalAuditRepository:
         base = self._audit_query(f)
         group = func.coalesce(AuditLog.batch_id, AuditLog.id)
         latest = func.max(AuditLog.timestamp)
-        total = base.with_entities(func.count(func.distinct(group))).scalar() or 0
-        rows = (
-            base.with_entities(group, latest, func.count(AuditLog.id))
-            .group_by(group)
-            .order_by(latest.desc() if newest_first else latest.asc(), group)
-            .offset(offset)
-            .limit(limit)
-            .all()
-        )
+        unfiltered = base.whereclause is None
+        if unfiltered:
+            # Entries outside a batch, plus the batches holding any: two index
+            # counts, not a pass over every entry grouping them.
+            singles = (
+                self._s.query(func.count())
+                .select_from(AuditLog)
+                .filter(AuditLog.batch_id.is_(None))
+                .scalar()
+            )
+            held = (
+                self._s.query(func.count())
+                .select_from(AuditBatch)
+                .filter(exists().where(AuditLog.batch_id == AuditBatch.id))
+                .scalar()
+            )
+            total = (singles or 0) + (held or 0)
+        else:
+            total = base.with_entities(func.count(func.distinct(group))).scalar() or 0
+        if newest_first:
+            rows = self._newest_events(base, offset, limit)
+        else:
+            rows = (
+                base.with_entities(group, latest, func.count(AuditLog.id))
+                .group_by(group)
+                .order_by(latest.asc(), group)
+                .offset(offset)
+                .limit(limit)
+                .all()
+            )
         keys = [r[0] for r in rows]
         batches = {
             b.id: _batch_dto(b)
@@ -841,6 +862,69 @@ class LocalAuditRepository:
             for key, ts, n in rows
         ]
         return events, total
+
+    # How many entries one step of `_newest_events` reads.
+    _EVENT_STEP = 2000
+
+    def _newest_events(
+        self, base, offset: int, limit: int
+    ) -> list[tuple[uuid.UUID, Any, int]]:
+        """The page of events, newest first: (event id, its latest entry's
+        time, matching entries), ordered by that time, then id, as grouping
+        every entry would order them. It walks the entries newest first along
+        the time index and stops once the page's last event is known (and any
+        event tied with it on time), so a page costs the entries it shows, not
+        the whole history. Entries of a batch already met are skipped."""
+        want = offset + limit
+        latest: dict[uuid.UUID, Any] = {}
+        batches: set[uuid.UUID] = set()
+        boundary = None
+        after: tuple[Any, uuid.UUID] | None = None
+        while True:
+            q = base.with_entities(
+                AuditLog.timestamp, AuditLog.id, AuditLog.batch_id
+            ).order_by(AuditLog.timestamp.desc(), AuditLog.id.desc())
+            if after is not None:
+                ts, eid = after
+                q = q.filter(
+                    or_(
+                        AuditLog.timestamp < ts,
+                        and_(AuditLog.timestamp == ts, AuditLog.id < eid),
+                    )
+                )
+            if boundary is not None:
+                q = q.filter(AuditLog.timestamp >= boundary)
+            if batches:
+                q = q.filter(
+                    or_(
+                        AuditLog.batch_id.is_(None),
+                        AuditLog.batch_id.not_in(list(batches)),
+                    )
+                )
+            step = q.limit(self._EVENT_STEP).all()
+            for ts, eid, bid in step:
+                key = bid or eid
+                if key not in latest:
+                    latest[key] = ts
+                    if bid is not None:
+                        batches.add(bid)
+                    if boundary is None and len(latest) >= want:
+                        boundary = ts
+            if len(step) < self._EVENT_STEP:
+                break
+            after = (step[-1][0], step[-1][1])
+        page = sorted(latest.items(), key=lambda kv: (-_stamp(kv[1]), kv[0]))
+        page = page[offset:want]
+        counts = {key: 1 for key, _ in page}
+        in_batches = [key for key, _ in page if key in batches]
+        if in_batches:
+            for bid, n in (
+                base.filter(AuditLog.batch_id.in_(in_batches))
+                .with_entities(AuditLog.batch_id, func.count(AuditLog.id))
+                .group_by(AuditLog.batch_id)
+            ):
+                counts[bid] = n
+        return [(key, ts, counts[key]) for key, ts in page]
 
     # ------------------------------------------------------------------
     # Forgetting records that were permanently deleted
@@ -1202,7 +1286,12 @@ class LocalAuditRepository:
                 AuditLog.entity_type == "record",
                 AuditLog.action == "delete",
                 flagged,
-                group.in_(keys),
+                # The same as `group.in_(keys)`, but in a form the batch and
+                # id indexes can answer, not a pass over every entry.
+                or_(
+                    AuditLog.batch_id.in_(keys),
+                    and_(AuditLog.batch_id.is_(None), AuditLog.id.in_(keys)),
+                ),
             )
             .with_entities(
                 group,
@@ -1322,6 +1411,11 @@ class LocalAuditRepository:
                 )
             )
         return q
+
+
+def _stamp(ts: Any) -> float:
+    """A sortable number for an entry's time (aware or naive)."""
+    return ts.timestamp() if hasattr(ts, "timestamp") else float(ts)
 
 
 def _take_off(parts: list[dict], n: int) -> None:
