@@ -55,3 +55,34 @@ def test_following_another_server_with_conflicts_open(
     assert connect(laptop, "https://server.test") == "seeded"
 
     assert [c for c in laptop.sync_svc.conflicts() if c.status == "open"] == []
+
+
+def test_following_another_server_clears_the_old_numbers_in_parts(
+    project, authority, pg_url, request, monkeypatch
+):
+    """The old server's numbers go a part at a time (several transactions),
+    and the first upload to the new one settles in parts too."""
+    from civex.services import sync_service
+
+    laptop = device(lambda name: project(name, db_url=pg_url), authority, "laptop")
+    request.addfinalizer(lambda: (laptop.close(), laptop._session.get_bind().dispose()))
+    build_study(laptop)
+    connect(laptop)
+    for depth in range(5):
+        laptop.record_svc.add("study", "encounter", {"site": "y", "depth": depth})
+    laptop.commit()
+    laptop.sync_svc.sync()
+    assert laptop.sync_repo.count_numbered() > 2
+
+    monkeypatch.setattr(sync_service, "CLEAR_BATCH", 2)
+    commits = []
+    real_commit = laptop.commit
+    service = object.__getattribute__(laptop.sync_svc, "_svc")
+    monkeypatch.setattr(service, "_commit", lambda: (commits.append(1), real_commit()))
+    server = project("server")
+    follow(laptop, server, "laptop")
+    assert connect(laptop, "https://server.test") == "seeded"
+
+    assert len(commits) > 4
+    assert len(server.record_svc.find("study", "encounter")) == 6
+    assert laptop.sync_repo.count_seeding() == 0
