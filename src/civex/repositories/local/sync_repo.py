@@ -237,16 +237,26 @@ class LocalSyncRepository:
             feed_floor=row.feed_floor or 0,
         )
 
-    def project_id_now(self) -> uuid.UUID:
+    def project_id_now(self, hold: bool = True) -> uuid.UUID:
         """The project's id as committed now (not as this session last saw it),
-        and, where the database can, held until this transaction ends: a
-        connect to another server, which changes the id and clears what the old
-        one said (`forget_numbers`, which takes the same hold first), waits for
-        it, so nothing noted from the old server outlives that clearing."""
-        query = select(SyncMeta.project_id).where(SyncMeta.id == 1)
-        if self._s.get_bind().dialect.name != "sqlite":
-            query = query.with_for_update()
-        return self._s.execute(query).scalar_one()
+        held until this transaction ends: a connect to another server, which
+        changes the id and clears what the old one said (`forget_numbers`,
+        which takes the same hold first), waits for it, so nothing noted from
+        the old server outlives that clearing. The hold is a write to the row
+        (one that changes nothing), so it is the row's lock on PostgreSQL and
+        the database's write lock on SQLite, taken before anything else is
+        written: every pass and the connect take it first, in one order.
+        `hold=False` only reads it (where a pass begins)."""
+        if hold:
+            self._s.execute(
+                update(SyncMeta)
+                .where(SyncMeta.id == 1)
+                .values(project_id=SyncMeta.project_id)
+                .execution_options(synchronize_session=False)
+            )
+        return self._s.execute(
+            select(SyncMeta.project_id).where(SyncMeta.id == 1)
+        ).scalar_one()
 
     def set_history_from(self, seq: int | None) -> None:
         self._meta_row().history_from = seq
