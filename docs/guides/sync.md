@@ -112,7 +112,11 @@ Files move in the background, on their own, beside syncing.
   authority, which puts them into the bucket several at once. Downloads ask for
   up to 100 links in one request (`POST /files/downloads`) and fetch each
   straight from the bucket, many at once; a big one comes in ranges. The
-  authority only says where and records what arrived. An authority with its
+  authority only says where and records what arrived. A big upload that is
+  interrupted asks the authority which parts the bucket holds
+  (`POST /files/{sha256}/upload/resume`) and sends only the rest, with fresh
+  links, and a big download is kept in `_civex/incoming` with the ranges that
+  arrived, so a try after a stop fetches only the others. An authority with its
   files on drives streams them as before.
 - **Packs and parts:** small files go many to a request (`file_packs`; about
   32 MiB or 100 files, four requests at a time, answered per file), and a big

@@ -512,6 +512,27 @@ class DirectUpload:
         )
 
 
+@dataclass
+class ResumedUpload:
+    """A multipart direct upload picked up again (`ObjectStore.resume_upload`):
+    the parts storage already holds (`held`, with their tags) and fresh URLs
+    for the parts still to send (`parts`), at the part size the upload began
+    with."""
+
+    part_size: int
+    parts: list[DirectPart]
+    held: list[UploadedPart]
+    expires_at: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "part_size": self.part_size,
+            "parts": [p.to_dict() for p in self.parts],
+            "held": [p.to_dict() for p in self.held],
+            "expires_at": self.expires_at,
+        }
+
+
 # Volume states. "online" is the only one that accepts writes.
 VOLUME_ONLINE = "online"
 VOLUME_OFFLINE = "offline"  # the path isn't there (drive not plugged in)
