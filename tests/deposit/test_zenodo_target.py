@@ -1,0 +1,160 @@
+"""The Zenodo client against a local fake InvenioRDM server (never the real one)."""
+
+import hashlib
+
+import pytest
+
+from civex.domain import deposit as d
+from civex.domain import release as rules
+from civex.domain.exceptions import ValidationError
+from civex.services.deposit_target import (
+    CHECKSUM,
+    GONE,
+    TOKEN,
+    UNAVAILABLE,
+    DepositError,
+    UploadFile,
+)
+from civex.services.deposit_zenodo import ZenodoTarget
+from .fake_zenodo import TOKEN as GOOD, FakeZenodo
+
+
+def _meta():
+    return d.metadata_from(
+        rules.CitationFacts(
+            name="v1", title="T", authors=[{"name": "Ada Lovelace"}], year="2026",
+            date="2026-12-04", content_hash="sha256:x", licence="CC BY 4.0",
+        )
+    )
+
+
+def _file(tmp_path, key="a.txt", data=b"hello world"):
+    p = tmp_path / key
+    p.write_bytes(data)
+    return UploadFile(key, p, len(data), hashlib.md5(data).hexdigest(), hashlib.sha256(data).hexdigest())
+
+
+@pytest.fixture
+def fake():
+    with FakeZenodo() as f:
+        yield f
+
+
+def _target(fake, token=GOOD, **kw):
+    return ZenodoTarget(token, fake.url, sleep=lambda s: None, **kw)
+
+
+def test_the_whole_flow(fake, tmp_path):
+    z = _target(fake)
+    z.account()
+    draft = z.create(_meta())
+    draft = z.reserve_doi(draft)
+    assert draft.doi == f"10.5072/zenodo.{draft.id}"
+    seen = []
+    assert z.upload(draft, _file(tmp_path), seen.append) == "md5:" + hashlib.md5(b"hello world").hexdigest()
+    assert sum(seen) == 11
+    z.set_metadata(draft, _meta())
+    assert z.state(draft) == "draft"
+    done = z.publish(draft)
+    assert done.doi == draft.doi  # the reserved DOI survived the metadata update
+    assert z.state(draft) == "published"
+
+
+def test_a_file_already_there_is_not_sent_again(fake, tmp_path):
+    z = _target(fake)
+    draft = z.create(_meta())
+    f = _file(tmp_path)
+    z.upload(draft, f)
+    z.upload(draft, f)
+    assert fake.calls("PUT", "/content") == 1
+
+
+def test_a_half_sent_file_is_sent_again_without_a_second_start(fake, tmp_path):
+    z = _target(fake)
+    draft = z.create(_meta())
+    fake.fail.append(("POST", "/commit", 400))
+    with pytest.raises(DepositError):
+        z.upload(draft, _file(tmp_path))
+    z.upload(draft, _file(tmp_path))
+    starts = [p for m, p in fake.log if m == "POST" and p.endswith("/draft/files")]
+    assert len(starts) == 1
+
+
+def test_busy_answers_are_waited_out_then_given_up(fake, tmp_path):
+    waits = []
+    z = ZenodoTarget(GOOD, fake.url, sleep=waits.append, attempts=3)
+    fake.fail += [("GET", "/api/user/records", 429), ("GET", "/api/user/records", 503)]
+    z.account()
+    assert len(waits) == 2
+    fake.fail += [("GET", "/api/user/records", 503)] * 3
+    with pytest.raises(DepositError) as e:
+        z.account()
+    assert e.value.code == UNAVAILABLE
+
+
+def test_a_dropped_put_repeats_but_a_create_does_not(fake, tmp_path):
+    z = _target(fake)
+    fake.fail.append(("POST", "/api/records", 502))
+    with pytest.raises(DepositError):
+        z.create(_meta())
+    assert fake.calls("POST", "/api/records") == 1
+    draft = z.create(_meta())
+    fake.fail.append(("PUT", "/content", 502))
+    seen = []
+    z.upload(draft, _file(tmp_path), seen.append)
+    assert sum(seen) == 11  # the thrown-away attempt was taken back
+
+
+def test_a_bad_token_and_a_token_without_permission(fake):
+    with pytest.raises(DepositError) as e:
+        _target(fake, "wrong").account()
+    assert e.value.code == TOKEN and "wrong" not in str(e.value)
+    fake.scopes_ok = False
+    with pytest.raises(DepositError) as e:
+        _target(fake).create(_meta())
+    assert e.value.code == TOKEN and "deposit:actions" in str(e.value)
+
+
+def test_a_file_that_arrives_different_is_caught(fake, tmp_path):
+    z = _target(fake)
+    draft = z.create(_meta())
+    fake.corrupt = True
+    with pytest.raises(DepositError) as e:
+        z.upload(draft, _file(tmp_path))
+    assert e.value.code == CHECKSUM
+
+
+def test_publishing_says_why_it_was_refused(fake):
+    z = _target(fake)
+    meta = _meta()
+    meta.creators = []
+    draft = z.create(meta)
+    with pytest.raises(DepositError) as e:
+        z.publish(draft)
+    assert "metadata.creators" in str(e.value)
+
+
+def test_discard_and_a_draft_that_is_gone(fake):
+    z = _target(fake)
+    draft = z.create(_meta())
+    z.discard(draft)
+    z.discard(draft)  # already gone is fine
+    assert z.state(draft) == "gone"
+    with pytest.raises(DepositError) as e:
+        z.reserve_doi(draft)
+    assert e.value.code == GONE
+
+
+def test_a_second_reservation_returns_the_first_doi(fake):
+    z = _target(fake)
+    draft = z.create(_meta())
+    first = z.reserve_doi(draft)
+    assert z.reserve_doi(draft).doi == first.doi
+
+
+def test_addresses_and_secrets():
+    with pytest.raises(ValidationError):
+        ZenodoTarget(GOOD, "http://zenodo.org")
+    with pytest.raises(ValidationError):
+        ZenodoTarget("  ", "https://sandbox.zenodo.org")
+    assert GOOD not in repr(ZenodoTarget(GOOD, "https://sandbox.zenodo.org"))
