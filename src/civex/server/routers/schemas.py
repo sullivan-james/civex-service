@@ -215,7 +215,8 @@ def delete_schema(
     progress: Progress | None = Depends(report_progress),
 ):
     try:
-        ctx.schema_svc.delete(name, progress=progress)
+        with ctx.unlimited():
+            ctx.schema_svc.delete(name, progress=progress)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     ctx.commit()
@@ -240,8 +241,9 @@ def restore_schema(
     progress: Progress | None = Depends(report_progress),
 ):
     try:
-        dto = ctx.schema_svc.restore(name, progress=progress)
-        ctx.commit()
+        with ctx.unlimited():
+            dto = ctx.schema_svc.restore(name, progress=progress)
+            ctx.commit()
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:
