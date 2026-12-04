@@ -22,6 +22,7 @@ from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from starlette.datastructures import UploadFile
+from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
 
 from civex.context import AppContext, context_factory
@@ -162,6 +163,37 @@ async def attach_file(
     except CivexError:
         _undo_stores(ctx, [(ref, hashing.existed)])
         raise  # answered by the app's handler: 422 for a value refused, as PATCH
+    return _after(ctx, background_tasks, dto)
+
+
+class AttachStoredRequest(BaseModel):
+    sha256: str = Field(pattern="^[0-9a-f]{64}$", description="The file's SHA-256.")
+    filename: str = Field(default="upload", description="The file's name.")
+
+
+@router.post("/records/{record_id}/files/{field}/stored", response_model=RecordResponse)
+def attach_stored_file(
+    record_id: str,
+    field: str,
+    body: AttachStoredRequest,
+    background_tasks: BackgroundTasks,
+    ctx: AppContext = Depends(get_ctx),
+):
+    """Add a file already stored (one just sent straight to storage, `POST
+    /files/uploads/complete`) to a record's file field and save the record, as
+    `PUT /records/{id}/files/{field}` does with the bytes. 404 when the file
+    isn't stored (or isn't the caller's to have)."""
+    try:
+        record = ctx.record_svc.get(record_id)
+        dtype = _file_field(ctx, record.schema_name, field)
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
+    ref = ctx.file_svc.held_ref(body.sha256, body.filename or "upload")
+    if ref is None:
+        raise HTTPException(404, detail="That file is not stored here")
+    dto = ctx.record_svc.patch(
+        record_id, {field: _with_file(record.data, field, dtype, ref)[field]}
+    )
     return _after(ctx, background_tasks, dto)
 
 

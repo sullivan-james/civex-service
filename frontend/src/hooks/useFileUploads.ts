@@ -4,9 +4,12 @@ import {
   fileBatches,
   filesApi,
   UploadConnectionError,
+  type BatchResult,
   type FileRef,
   type UploadInfo,
 } from '../api/files'
+import { DirectUnavailable, sendDirect, sendsDirect } from '../api/directUpload'
+import { offeredNow } from './useFeatures'
 
 /** Sends one file and answers its reference: given to `useFileUploads` where
  * each file is its own request (a record's field, saved with the file),
@@ -74,6 +77,29 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+/** A selection in requests, in order: big files alone, straight to storage
+ * (`direct`, where the server offers it), the rest in batches through civex. */
+export function uploadPlan(
+  files: File[],
+  direct: boolean,
+): { files: File[]; direct: boolean }[] {
+  const plan: { files: File[]; direct: boolean }[] = []
+  let small: File[] = []
+  const flush = () => {
+    for (const batch of fileBatches(small))
+      plan.push({ files: batch, direct: false })
+    small = []
+  }
+  for (const file of files) {
+    if (direct && sendsDirect(file)) {
+      flush()
+      plan.push({ files: [file], direct: true })
+    } else small.push(file)
+  }
+  flush()
+  return plan
+}
+
 /** Which file of `sizes` the `loaded`-th byte belongs to. */
 function fileAt(sizes: number[], loaded: number): number {
   let end = 0
@@ -103,6 +129,27 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
     busy(1)
     return () => busy(-1)
   }, [running, busy])
+
+  /** One big file straight to storage; through civex after all when
+   * storage can't be reached from this page. */
+  const sendStraight = useCallback(
+    async (
+      file: File,
+      report: (info: UploadInfo) => void,
+      signal: AbortSignal,
+    ): Promise<BatchResult> => {
+      try {
+        return {
+          files: [await sendDirect(file, report, signal)],
+          stopped: null,
+        }
+      } catch (err) {
+        if (!(err instanceof DirectUnavailable)) throw err
+        return filesApi.uploadBatch([file], report, collectionId, signal)
+      }
+    },
+    [collectionId],
+  )
 
   const run = useCallback(
     async (files: File[]): Promise<UploadOutcome> => {
@@ -155,8 +202,10 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
       }
 
       try {
-        const batches = sender ? files.map((f) => [f]) : fileBatches(files)
-        for (const batch of batches) {
+        const plan = sender
+          ? files.map((f) => ({ files: [f], direct: false }))
+          : uploadPlan(files, offeredNow('direct_files'))
+        for (const { files: batch, direct: straight } of plan) {
           const first = refs.length
           say(first, batch, 0, false)
           let result
@@ -166,12 +215,14 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
                 say(first, batch, info.loaded, info.saving)
               result = sender
                 ? { files: [await sender(batch[0], report, abort.signal)] }
-                : await filesApi.uploadBatch(
-                    batch,
-                    report,
-                    collectionId,
-                    abort.signal,
-                  )
+                : straight
+                  ? await sendStraight(batch[0], report, abort.signal)
+                  : await filesApi.uploadBatch(
+                      batch,
+                      report,
+                      collectionId,
+                      abort.signal,
+                    )
               break
             } catch (err) {
               if (err instanceof DOMException && err.name === 'AbortError')
@@ -203,7 +254,7 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
         setRunning(false)
       }
     },
-    [collectionId, sender],
+    [collectionId, sender, sendStraight],
   )
 
   const cancel = useCallback(() => controller.current?.abort(), [])

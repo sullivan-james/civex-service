@@ -736,3 +736,103 @@ def test_a_direct_upload_never_replaces_or_removes_a_stored_file(
         assert _staged(fake) == []
     finally:
         ctx.close()
+
+
+def test_the_web_app_sends_a_big_file_straight_to_the_bucket(
+    s3_project, fake: FakeS3, monkeypatch: pytest.MonkeyPatch
+):
+    """The app asks for a target, PUTs the parts to the bucket, then finishes
+    with the ticket and the hash it worked out: checked, then stored; a wrong
+    hash, a forged ticket or a stop store nothing."""
+    monkeypatch.setattr(s3_module, "PART_SIZE", 1024**2)
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    data = bytes(range(256)) * 8192 + b"tail"
+    sha = _sha(data)
+
+    def begin():
+        answer = client.post("/api/files/uploads", json={"size": len(data)})
+        assert answer.status_code == 200, answer.text
+        got = answer.json()
+        assert len(got["parts"]) == 3 and got["part_size"] == 1024**2
+        return got
+
+    def send(target, content: bytes) -> list[dict]:
+        parts = []
+        for part in target["parts"]:
+            n, size = part["number"], target["part_size"]
+            piece = content[(n - 1) * size : n * size]
+            with urllib.request.urlopen(_signed(part["url"], {}, piece)) as answer:
+                parts.append({"number": n, "etag": answer.headers["ETag"]})
+        return parts
+
+    # A hash that isn't the bytes': refused, nothing stored.
+    target = begin()
+    parts = send(target, data)
+    wrong = client.post(
+        "/api/files/uploads/complete",
+        json={"ticket": target["ticket"], "sha256": _sha(b"no"), "parts": parts},
+    )
+    assert wrong.status_code == 422 and _staged(fake) == []
+    assert ("b", f"projects/p1/{sha[:2]}/{sha[2:]}") not in fake.objects
+
+    # A ticket changed by the caller is no ticket.
+    target = begin()
+    forged = target["ticket"][:-2] + ("AA" if target["ticket"][-2:] != "AA" else "BB")
+    refused = client.post(
+        "/api/files/uploads/complete",
+        json={"ticket": forged, "sha256": sha, "parts": send(target, data)},
+    )
+    assert refused.status_code == 422
+    # Stopped: the parts and what was staged go.
+    stop = client.post("/api/files/uploads/abort", json={"ticket": target["ticket"]})
+    assert stop.status_code == 204 and not fake.uploads and _staged(fake) == []
+
+    target = begin()
+    parts = send(target, data)
+    done = client.post(
+        "/api/files/uploads/complete",
+        json={
+            "ticket": target["ticket"],
+            "sha256": sha,
+            "filename": "big.bin",
+            "parts": parts,
+        },
+    )
+    assert done.status_code == 201, done.text
+    assert done.json()["sha256"] == sha and done.json()["size"] == len(data)
+    assert fake.objects[("b", f"projects/p1/{sha[:2]}/{sha[2:]}")][0] == data
+    assert _staged(fake) == []
+    again = client.post(
+        "/api/files/uploads/complete",
+        json={"ticket": target["ticket"], "sha256": sha, "parts": parts},
+    )
+    assert again.status_code == 201 and again.json()["sha256"] == sha
+
+    # And onto a record's file field, as the bytes would have gone.
+    ctx = build_local_context(load_config_at(s3_project))
+    try:
+        from civex.testing import build_study
+
+        record = build_study(ctx)
+        ctx.schema_svc.add_field("encounter", "raw", "file")
+        ctx.commit()
+    finally:
+        ctx.close()
+    attached = client.post(
+        f"/api/records/{record.id}/files/raw/stored",
+        json={"sha256": sha, "filename": "big.bin"},
+    )
+    assert attached.status_code == 200, attached.text
+    assert attached.json()["data"]["raw"]["sha256"] == sha
+    missing = client.post(
+        f"/api/records/{record.id}/files/raw/stored",
+        json={"sha256": _sha(b"never sent"), "filename": "x"},
+    )
+    assert missing.status_code == 404
+
+
+def test_without_direct_the_app_is_told_to_send_through_civex(s3_project):
+    toml = s3_project / "_civex" / "config.toml"
+    toml.write_text(toml.read_text() + "direct = false\n")
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    assert client.post("/api/files/uploads", json={"size": 10}).status_code == 501
