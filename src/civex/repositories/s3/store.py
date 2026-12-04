@@ -83,6 +83,21 @@ _RECONCILE_BATCH = 500
 # number per request, like a drive's `_LOCATE_DISK_FALLBACK`.
 _LOCATE_FALLBACK = 20
 _KEY_RE = re.compile(r"^([0-9a-f]{2})/([0-9a-f]{62})$")
+_UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+# Direct uploads are staged here (under the prefix) until checked and copied
+# to their own key; a staging object never completed is swept by the host.
+STAGING_DIR = "incoming"
+
+
+def _is_code(error: Exception, *codes: str) -> bool:
+    """A client error carrying one of these codes."""
+    response = getattr(error, "response", None)
+    if not isinstance(response, dict):
+        cause = error.__cause__
+        response = getattr(cause, "response", None)
+    if not isinstance(response, dict):
+        return False
+    return str(response.get("Error", {}).get("Code", "")) in codes
 
 
 def _is_missing(error: Exception) -> bool:
@@ -302,10 +317,14 @@ class S3ObjectStore:
         shard = f"{sha256[:2]}/{sha256[2:]}"
         return f"{self._cfg.prefix}/{shard}" if self._cfg.prefix else shard
 
-    def _discard_key(self, sha256: str) -> str:
-        """Where an upload of a file already held is sent: never the stored
-        object, and outside the layout the inventory reads."""
-        key = f".discard/{sha256}"
+    def staging_key(self, upload_id: str) -> str:
+        """Where a direct upload lands until it is checked (`complete_upload`):
+        never a stored object's key, and outside the layout the inventory
+        reads. Made here from the upload id alone, never from what an uploader
+        sent."""
+        if not _UPLOAD_ID_RE.match(upload_id):
+            raise ValidationError("That is not an upload id")
+        key = f"{STAGING_DIR}/{upload_id}"
         return f"{self._cfg.prefix}/{key}" if self._cfg.prefix else key
 
     def _sha_of(self, key: str) -> str | None:
@@ -874,17 +893,24 @@ class S3ObjectStore:
     def finish_parts(self, *args: Any, **kwargs: Any) -> FileRef:
         raise VolumeUnavailableError("This store takes parts straight (direct_files)")
 
-    def upload_target(self, sha256: str, size: int) -> DirectUpload | None:
+    def upload_target(
+        self,
+        upload_id: str,
+        size: int,
+        sha256: str | None = None,
+        parts: bool = False,
+    ) -> DirectUpload | None:
         if not self._cfg.direct:
             return None
-        bucket, key = self._cfg.bucket, self.key_of(sha256)
-        if self._session is not None and self.exists(sha256):
-            # Offered to a device that may not read it (as if missing): its
-            # bytes must never land on the stored object, whatever they are.
-            key = self._discard_key(sha256)
+        bucket, key = self._cfg.bucket, self.staging_key(upload_id)
         expires = int(time.time()) + UPLOAD_SECONDS
-        if size <= min(SINGLE_PUT_MAX, MULTIPART_MIN):
-            # S3 checks the whole object against this hash before keeping it.
+        if (
+            sha256 is not None
+            and not parts
+            and size <= min(SINGLE_PUT_MAX, MULTIPART_MIN)
+        ):
+            # S3 checks the whole object against this hash before keeping it
+            # (and says so in its checksum, `complete_upload`).
             url = self._call(
                 self.client.generate_presigned_url,
                 "put_object",
@@ -903,8 +929,8 @@ class S3ObjectStore:
         part_size = max(PART_SIZE, math.ceil(size / MAX_PARTS))
         part_size = math.ceil(part_size / (1024**2)) * 1024**2
         begun = self._call(self.client.create_multipart_upload, Bucket=bucket, Key=key)
-        upload_id = begun["UploadId"]
-        parts = [
+        multipart_id = begun["UploadId"]
+        urls = [
             DirectPart(
                 number=n,
                 url=self._call(
@@ -913,84 +939,162 @@ class S3ObjectStore:
                     Params={
                         "Bucket": bucket,
                         "Key": key,
-                        "UploadId": upload_id,
+                        "UploadId": multipart_id,
                         "PartNumber": n,
                     },
                     ExpiresIn=UPLOAD_SECONDS,
                     HttpMethod="PUT",
                 ),
             )
-            for n in range(1, math.ceil(size / part_size) + 1)
+            for n in range(1, max(1, math.ceil(size / part_size)) + 1)
         ]
         return DirectUpload(
             url=None,
             headers={},
-            upload_id=upload_id,
+            upload_id=multipart_id,
             part_size=part_size,
-            parts=parts,
+            parts=urls,
             expires_at=expires,
         )
 
     def complete_upload(
         self,
-        sha256: str,
+        upload_id: str,
         size: int,
+        sha256: str,
         original_filename: str,
-        upload_id: str | None = None,
+        multipart_id: str | None = None,
         parts: list[UploadedPart] | None = None,
     ) -> FileRef:
-        bucket, key = self._cfg.bucket, self.key_of(sha256)
-        # A file already held is never replaced or removed here: finishing a
-        # multipart upload would overwrite it with whatever the parts hold (they
-        # carry no checksum), and a wrong size would delete it. The upload is
-        # dropped instead and the copy that was already verified stays.
-        held = self._session is not None and self.exists(sha256)
-        if held:
-            # The target was signed for the discard key (`upload_target`).
-            discard = self._discard_key(sha256)
-            if upload_id is not None:
-                self._abort(discard, upload_id)
-            else:
-                self._drop(discard)
-            known = self.size_of(sha256)
-            if known != size:
-                raise ValidationError(
-                    f"The upload is announced as {size} bytes, but this file "
-                    f"is {known}; the stored file was kept"
+        """Check a staged upload and promote it: its size must be `size` and
+        its bytes must hash to `sha256` (storage's own full-object checksum
+        where it gives one, else read back here, a chunk at a time). Only then
+        is it copied to the file's own key, if the file isn't held already,
+        and recorded as verified; the staging object is removed either way. A
+        file already held is never touched. Asking again after it was done
+        answers the same."""
+        bucket, staging = self._cfg.bucket, self.staging_key(upload_id)
+        if multipart_id is not None:
+            try:
+                self._call(
+                    self.client.complete_multipart_upload,
+                    Bucket=bucket,
+                    Key=staging,
+                    UploadId=multipart_id,
+                    MultipartUpload={
+                        "Parts": [
+                            {"ETag": p.etag, "PartNumber": p.number}
+                            for p in sorted(parts or [], key=lambda p: p.number)
+                        ]
+                    },
                 )
-            return self._ref(sha256, original_filename, size)
-        if upload_id is not None:
-            self._call(
-                self.client.complete_multipart_upload,
-                Bucket=bucket,
-                Key=key,
-                UploadId=upload_id,
-                MultipartUpload={
-                    "Parts": [
-                        {"ETag": p.etag, "PartNumber": p.number}
-                        for p in sorted(parts or [], key=lambda p: p.number)
-                    ]
-                },
-            )
-        found = self._head(sha256)
-        if found is None:
-            raise ValidationError("The upload did not arrive in the bucket")
+            except Exception as e:
+                # Finished before (this is a repeat), or never begun: what is
+                # staged, or already held, says which.
+                if not _is_code(e, "NoSuchUpload"):
+                    if _is_code(e, "InvalidPart", "InvalidPartOrder", "EntityTooSmall"):
+                        raise ValidationError(
+                            "The parts sent don't make up the file: send it again"
+                        ) from e
+                    raise
+        head = self._head_key(staging, checksum=True)
+        if head is None:
+            if self._held_at(sha256, size):
+                return self._ref(sha256, original_filename, size)  # done before
+            raise ValidationError("The upload did not arrive: send the file again")
+        found, checksum = head
         if found != size:
-            self._call(self.client.delete_object, Bucket=bucket, Key=key)
+            self._drop(staging)
             raise ValidationError(
-                f"The upload is {found} bytes, not the {size} announced; it was removed"
+                f"The upload is {found} bytes, not the {size} announced; "
+                "it was not kept"
             )
-        # One PUT was checked against the hash by S3 itself; a file in parts is
-        # not (the part URLs carry no checksum): the whole waits for a read-back
-        # (`verify`).
-        self._register(sha256, size, verified=upload_id is None)
+        if checksum != _b64(sha256):
+            try:
+                digest = self._hash_key(staging, size)
+            except FileNotFoundError:
+                # Another finish of the same upload took it meanwhile.
+                if self._held_at(sha256, size):
+                    return self._ref(sha256, original_filename, size)
+                raise ValidationError(
+                    "The upload did not arrive: send the file again"
+                ) from None
+            if digest != sha256:
+                self._drop(staging)
+                raise ValidationError(
+                    "The file that arrived doesn't match its hash; it was not kept"
+                )
+        if not self._held_at(sha256, size):
+            origin = {"Bucket": bucket, "Key": staging}
+            key = self.key_of(sha256)
+            if size <= SINGLE_PUT_MAX:
+                self._call(
+                    self.client.copy_object, Bucket=bucket, Key=key, CopySource=origin
+                )
+            else:
+                self._copy_in_parts(bucket, key, origin, size)
+            if self._head(sha256) != size:
+                raise VolumeUnavailableError(
+                    f"The bucket '{bucket}' did not keep the copy; try again"
+                )
+            self._register(sha256, size, verified=True)
+        self._drop(staging)
         return self._ref(sha256, original_filename, size)
 
+    def abort_upload(self, upload_id: str, multipart_id: str | None = None) -> None:
+        """Drop a staged upload: its multipart upload, and what was staged."""
+        staging = self.staging_key(upload_id)
+        if multipart_id is not None:
+            self._abort(staging, multipart_id)
+        self._drop(staging)
+
+    def _held_at(self, sha256: str, size: int) -> bool:
+        """Whether the file is held (inventory, else the bucket) at `size`."""
+        if self._session is not None:
+            rows = self.copies([sha256]).get(sha256) or []
+            return bool(rows) and rows[0][1] == size
+        return self._head(sha256) == size
+
+    def _head_key(
+        self, key: str, checksum: bool = False
+    ) -> tuple[int, str | None] | None:
+        """An object's size and, with `checksum`, its full-object SHA-256 as
+        storage gives it (base64; None when it gives none, or only a checksum
+        of parts, which is not the file's), or None when it isn't there."""
+        extra = {"ChecksumMode": "ENABLED"} if checksum else {}
+        try:
+            answer = self._call(
+                self.client.head_object, Bucket=self._cfg.bucket, Key=key, **extra
+            )
+        except Exception as e:
+            if _is_missing(e):
+                return None
+            raise
+        value = answer.get("ChecksumSHA256") if checksum else None
+        if value and ("-" in str(value) or answer.get("ChecksumType") == "COMPOSITE"):
+            value = None  # a checksum of the parts' checksums
+        return int(answer["ContentLength"]), (str(value) if value else None)
+
+    def _hash_key(self, key: str, size: int) -> str:
+        """The SHA-256 of an object, read back a chunk at a time."""
+        hasher = hashlib.sha256()
+        reader = _Reader(self.client, self._cfg.bucket, key, size)
+        try:
+            while chunk := reader.read(_CHUNK):
+                hasher.update(chunk)
+        except Exception as e:
+            if _is_missing(e):
+                raise FileNotFoundError(key) from e
+            raise
+        finally:
+            reader.close()
+        return hasher.hexdigest()
+
     def _drop(self, key: str) -> None:
-        """Remove a discarded upload; already gone is fine."""
+        """Remove a staging object; already gone is fine."""
         try:
             self.client.delete_object(Bucket=self._cfg.bucket, Key=key)
-        except Exception as e:  # noqa: BLE001 - nothing reads the discard keys
+        except Exception as e:  # noqa: BLE001 - the host sweeps what is left
             log.debug("Could not drop %s: %s", key, e)
 
     def _abort(self, key: str, upload_id: str) -> None:

@@ -75,6 +75,7 @@ from civex.domain.sync import (
     PROTOCOL_MAX,
     PROTOCOL_MIN,
     SCOPED_PROTOCOL,
+    STAGED_PROTOCOL,
     FeedPage,
     PushAccepted,
     PushResult,
@@ -302,6 +303,10 @@ class SyncUploadTargetResponse(BaseModel):
     part_size: int = Field(description="Bytes per part (the last may be shorter).")
     parts: list[SyncDirectPart] = Field(description="A URL per part, in order.")
     expires_at: int = Field(description="Unix time after which the URLs stop working.")
+    ticket: str = Field(
+        description="Send it back to `POST /files/{sha256}/complete`: it names "
+        "the upload and what was promised."
+    )
 
 
 class SyncUploadedPart(BaseModel):
@@ -311,6 +316,9 @@ class SyncUploadedPart(BaseModel):
 
 class SyncCompleteUploadRequest(BaseModel):
     size: int = Field(ge=0, description="How many bytes went in.")
+    ticket: str | None = Field(
+        default=None, description="The ticket the upload target came with."
+    )
     filename: str | None = Field(default=None, description="The file's name, if known.")
     upload_id: str | None = Field(
         default=None, description="From the target, for parts."
@@ -992,32 +1000,51 @@ def upload_target(
     _a_sha(sha256)
     if DIRECT_FILES not in call.ctx.features:
         raise FeatureUnavailableError(DIRECT_FILES)
+    _needs_staged(call)
     # (A file this device may not read is offered an upload like a missing one.)
     if call.ctx.file_svc.exists(sha256) and call.ctx.file_svc.readable(sha256):
         return Response(status_code=204)
     _stored_here(sha256, call)
-    target = call.ctx.file_svc.upload_target(sha256, body.size)
-    if target is None:
+    offered = call.ctx.file_svc.upload_target(body.size, sha256)
+    if offered is None:
         raise FeatureUnavailableError(DIRECT_FILES)
-    return SyncUploadTargetResponse(**target.to_dict())
+    target, ticket = offered
+    return SyncUploadTargetResponse(**target.to_dict(), ticket=ticket)
+
+
+def _needs_staged(call: Peer) -> None:
+    """A device too old to finish an upload with its ticket is refused before
+    it sends a byte (its upload could never be finished)."""
+    if call.protocol < STAGED_PROTOCOL:
+        raise HTTPException(
+            426,
+            detail={
+                "message": "Sending files to this server needs a newer Civex "
+                "Desktop on this computer: update it.",
+                "protocol_min": STAGED_PROTOCOL,
+                "protocol_max": PROTOCOL_MAX,
+            },
+        )
 
 
 @router.post("/files/{sha256}/complete", status_code=204)
 def complete_upload(
     sha256: str, body: SyncCompleteUploadRequest, call: Peer = Depends(peer)
 ):
-    """Tell the authority a direct upload is done: it checks the object is in
-    storage at the size announced and records it. A file that went in parts
-    is finished here and checked against its hash later."""
+    """Tell the authority a direct upload is done: it checks what was staged
+    against the ticket's size and the file's hash (storage's checksum, else a
+    read back), and only then stores it. Asking again answers the same."""
     _a_sha(sha256)
     if DIRECT_FILES not in call.ctx.features:
         raise FeatureUnavailableError(DIRECT_FILES)
+    _needs_staged(call)
+    if not body.ticket:
+        raise HTTPException(422, detail="An upload is finished with its ticket")
     try:
         call.ctx.file_svc.complete_upload(
+            body.ticket,
             sha256,
-            body.size,
             body.filename or sha256,
-            body.upload_id,
             [UploadedPart(p.number, p.etag) for p in body.parts],
         )
     except ValidationError as e:

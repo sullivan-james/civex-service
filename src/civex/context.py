@@ -793,6 +793,7 @@ def build_context(
     from civex.repositories.local.db_space import LocalDbSpace
     from civex.services.history_compaction import HistoryCompactionService
     from civex.services.device_keys import DeviceKeys
+    from civex.services.upload_tickets import UploadTickets
     from civex.services.sync_authority import SyncAuthorityService
 
     from civex.domain.sync import CAPABILITIES, DIRECT_FILES
@@ -809,6 +810,10 @@ def build_context(
     quality_svc.partial = lambda: sync_repo.readable() is not None
     applier = SyncApplier(sync_repo, audit_repo)
     device_keys = DeviceKeys(sync_repo)
+    file_svc.tickets = UploadTickets(
+        secret=lambda: device_keys.derived_secret("upload-ticket"),
+        project=lambda: str(sync_repo.meta().project_id),
+    )
     authority_svc = SyncAuthorityService(
         sync_repo,
         applier,
