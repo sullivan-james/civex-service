@@ -126,6 +126,8 @@ def test_volumes_report_files_no_collection_uses(
     _api_setup(client)
     ctx = _setup(tmp_path)
     _file_record(ctx, "one", b"x" * 100, "used.bin", "a")
+    _file_record(ctx, "one", b"s" * 30, "shared.bin", "a")
+    _file_record(ctx, "two", b"s" * 30, "shared.bin", "a")  # two collections use it
     ctx.store_svc.set_queue(["a"])
     ctx.file_svc._store.put(b"o" * 700, "orphan.bin")  # nothing refers to it
     history = ctx.file_svc._store.put(b"h" * 50, "input.bin")
@@ -139,6 +141,7 @@ def test_volumes_report_files_no_collection_uses(
 
     assert (by["a"]["unused_files"], by["a"]["unused_bytes"]) == (1, 700)
     assert (by["a"]["history_files"], by["a"]["history_bytes"]) == (1, 50)
+    assert (by["a"]["shared_files"], by["a"]["shared_bytes"]) == (1, 30)
     assert by["b"]["unused_files"] == 0 and by["b"]["history_files"] == 0
 
 
