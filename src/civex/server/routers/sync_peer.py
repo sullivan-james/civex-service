@@ -40,6 +40,7 @@ from pydantic import ValidationError as PydanticValidationError
 from starlette.concurrency import run_in_threadpool
 
 from civex.context import AppContext
+from civex.repositories.s3.store import DOWNLOAD_SECONDS as DOWNLOAD_LINK_SECONDS
 from civex.repositories.s3.store import PutLane
 from civex.domain.dtos import UploadedPart
 from civex.domain.exceptions import (
@@ -70,6 +71,7 @@ from civex.domain.sync import (
     PACK_DOWNLOAD_FILE_MAX,
     PACK_DOWNLOAD_MAX_BYTES,
     PACK_DOWNLOAD_MAX_FILES,
+    FILE_BATCH_MAX,
     FILE_PACK_DOWNLOADS,
     PACK_FILE_MAX,
     PACK_MAX_BYTES,
@@ -329,6 +331,91 @@ class SyncCompleteUploadRequest(BaseModel):
     parts: list[SyncUploadedPart] = Field(
         default_factory=list, description="Each part sent, with its ETag."
     )
+
+
+_Sha = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+class SyncUploadAsk(BaseModel):
+    sha256: _Sha = Field(description="The file's content hash.")
+    size: int = Field(ge=0, description="How many bytes it is.")
+
+
+class SyncUploadsRequest(BaseModel):
+    files: list[SyncUploadAsk] = Field(
+        description="The files to send straight to storage.",
+        max_length=FILE_BATCH_MAX,
+    )
+
+
+class SyncUploadOffer(BaseModel):
+    """For one file: held already (`held`), refused (`error`, `code`), or
+    where to PUT it (as `POST /files/{sha256}/upload` answers) and its
+    `ticket`."""
+
+    sha256: str = Field(description="The file, as asked.")
+    held: bool = Field(default=False, description="The authority has it already.")
+    error: str | None = Field(default=None, description="Why it is not taken.")
+    code: str | None = Field(
+        default=None,
+        description="`file_not_stored` when this authority doesn't store files "
+        "of its kind: the device keeps it.",
+    )
+    url: str | None = Field(default=None, description="PUT the whole file here.")
+    headers: dict[str, str] = Field(
+        default_factory=dict, description="Headers the whole-file PUT must carry."
+    )
+    upload_id: str | None = Field(default=None, description="Set for parts.")
+    part_size: int = Field(default=0, description="Bytes per part.")
+    parts: list[SyncDirectPart] = Field(
+        default_factory=list, description="A URL per part, in order."
+    )
+    expires_at: int = Field(default=0, description="When the URLs stop working.")
+    ticket: str | None = Field(
+        default=None, description="Send it back to `POST /files/uploads/complete`."
+    )
+
+
+class SyncUploadsResponse(BaseModel):
+    files: list[SyncUploadOffer] = Field(description="One per file asked, in order.")
+
+
+class SyncUploadDone(BaseModel):
+    sha256: _Sha = Field(description="The file's content hash.")
+    ticket: str = Field(description="The ticket its target came with.")
+    filename: str | None = Field(default=None, description="Its name, if known.")
+    parts: list[SyncUploadedPart] = Field(
+        default_factory=list, description="Each part sent, with its ETag."
+    )
+
+
+class SyncUploadsCompleteRequest(BaseModel):
+    files: list[SyncUploadDone] = Field(
+        description="Uploads that are done.", max_length=FILE_BATCH_MAX
+    )
+
+
+class SyncDownloadsRequest(BaseModel):
+    sha256: list[_Sha] = Field(
+        description="Content hashes of the files wanted.", max_length=FILE_BATCH_MAX
+    )
+
+
+class SyncDownloadLink(BaseModel):
+    sha256: str = Field(description="The file, as asked.")
+    size: int | None = Field(
+        default=None, description="Its size; None when it is absent."
+    )
+    url: str | None = Field(
+        default=None,
+        description="Where to GET it (ranges work), until `expires_at`; None "
+        "when the authority has no copy the caller may read.",
+    )
+
+
+class SyncDownloadsResponse(BaseModel):
+    files: list[SyncDownloadLink] = Field(description="One per file asked, in order.")
+    expires_at: int = Field(description="When the URLs stop working, unix time.")
 
 
 class SyncJoinRequest(BaseModel):
@@ -1052,6 +1139,109 @@ async def _send_pack(
         lane.abandon()  # (what is on its way lands, and is recorded)
         landed()
         raise
+
+
+def _direct_ready(call: Peer) -> None:
+    if DIRECT_FILES not in call.ctx.features:
+        raise FeatureUnavailableError(DIRECT_FILES)
+    _needs_staged(call)
+
+
+@router.post("/files/uploads", response_model=SyncUploadsResponse)
+def begin_uploads(body: SyncUploadsRequest, call: Peer = Depends(peer)):
+    """Where to send up to FILE_BATCH_MAX files straight into storage, in one
+    request (capability `direct_files`): for each, held already, refused, or a
+    staging target and its ticket, as `POST /files/{sha256}/upload` answers
+    for one. Then `POST /files/uploads/complete`."""
+    _direct_ready(call)
+    svc = call.ctx.file_svc
+    shas = [f.sha256 for f in body.files]
+    held = svc.exists_many(shas)
+    held &= svc.readable_many(held)  # (one the device may not read: offered)
+    out: list[SyncUploadOffer | None] = []
+    wanted: list[int] = []
+    for f in body.files:
+        if f.sha256 in held:
+            out.append(SyncUploadOffer(sha256=f.sha256, held=True))
+        elif (why := call.ctx.authority_svc.refuses_file(f.sha256)) is not None:
+            out.append(
+                SyncUploadOffer(sha256=f.sha256, error=why, code=FILE_NOT_STORED)
+            )
+        else:
+            wanted.append(len(out))
+            out.append(None)
+    asked = [(body.files[i].size, body.files[i].sha256) for i in wanted]
+    try:
+        offered = svc.upload_targets(asked)
+    except VolumeUnavailableError as e:
+        raise HTTPException(507, detail=str(e))
+    for i, given in zip(wanted, offered):
+        if given is None:
+            raise FeatureUnavailableError(DIRECT_FILES)
+        target, ticket = given
+        out[i] = SyncUploadOffer(
+            sha256=body.files[i].sha256, **target.to_dict(), ticket=ticket
+        )
+    return SyncUploadsResponse(files=[o for o in out if o is not None])
+
+
+@router.post("/files/uploads/complete", response_model=SyncPackResponse)
+def complete_uploads(body: SyncUploadsCompleteRequest, call: Peer = Depends(peer)):
+    """Many direct uploads are done (each named by its ticket): each is
+    checked (size, then hash) and only then stored, several at once. The
+    answer says per file whether it went in, as a pack's does; one that fails
+    leaves the others stored. Asking again answers the same."""
+    _direct_ready(call)
+    try:
+        answers = call.ctx.file_svc.complete_uploads(
+            [
+                (
+                    f.ticket,
+                    f.sha256,
+                    f.filename or f.sha256,
+                    [UploadedPart(p.number, p.etag) for p in f.parts],
+                )
+                for f in body.files
+            ]
+        )
+    except VolumeUnavailableError as e:
+        raise HTTPException(507, detail=str(e))
+    call.ctx.commit()
+    return SyncPackResponse(
+        results=[
+            SyncPackedFile(sha256=f.sha256, stored=True)
+            if not isinstance(answer, Exception)
+            else SyncPackedFile(sha256=f.sha256, stored=False, error=str(answer))
+            for f, answer in zip(body.files, answers)
+        ]
+    )
+
+
+@router.post("/files/downloads", response_model=SyncDownloadsResponse)
+def download_links(body: SyncDownloadsRequest, call: Peer = Depends(peer)):
+    """Where to fetch up to FILE_BATCH_MAX files straight from storage, in one
+    request (capability `direct_files`): a URL and size for each the caller
+    may read; none for one the authority has not got or the caller may not
+    read (the two look the same, as on `GET /files/{sha}`)."""
+    if DIRECT_FILES not in call.ctx.features:
+        raise FeatureUnavailableError(DIRECT_FILES)
+    svc = call.ctx.file_svc
+    wanted = list(dict.fromkeys(body.sha256))
+    readable = svc.readable_many(wanted)
+    try:
+        sizes = svc.sizes_of([sha for sha in wanted if sha in readable])
+        urls = svc.download_urls(list(sizes))
+    except VolumeUnavailableError as e:
+        raise HTTPException(507, detail=str(e))
+    return SyncDownloadsResponse(
+        files=[
+            SyncDownloadLink(sha256=sha, size=sizes[sha], url=urls[sha])
+            if sha in urls
+            else SyncDownloadLink(sha256=sha)
+            for sha in body.sha256
+        ],
+        expires_at=int(time.time()) + DOWNLOAD_LINK_SECONDS,
+    )
 
 
 def _parts_ready(call: Peer) -> None:

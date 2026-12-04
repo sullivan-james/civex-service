@@ -59,6 +59,7 @@ from civex.domain.file_refs import without_file_locations
 from civex.domain.hosts import is_loopback
 from civex.domain.dtos import MissingFileGroupDTO, MissingFilesRemovalDTO
 from civex.domain.sync import (
+    FILE_BATCH_MAX,
     KEPT_STRUCTURE,
     PUSH_BUDGET_BYTES,
     SnapshotPage,
@@ -143,6 +144,11 @@ SMALL_FILE_GROUP_SECONDS = 2.0
 PACK_BYTES = 32 * 1024 * 1024
 PACK_FILES = 100
 PACKS_IN_FLIGHT = 4
+# Where files go straight to storage (`direct_files`), those too big for a pack
+# there (`pack_file_max`) go many to a handshake (`upload_direct_batch`): a
+# batch is closed at FILE_BATCH_MAX files or this many bytes, whichever comes
+# first (a bigger file is a batch of its own), and counts as a pack in flight.
+DIRECT_BATCH_BYTES = 256 * 1024 * 1024
 # The slice asked about at a time when sending in packs: the next slice is
 # asked about while the packs of this one are still on their way (there is no
 # pause between slices), the authority answers up to 5000 per request.
@@ -2759,6 +2765,14 @@ class SyncService:
         big_pool = ThreadPoolExecutor(lanes) if pool is not None and lanes > 1 else None
         accepts = getattr(transport, "accepts_packs", None)
         packing = pool is not None and callable(accepts) and bool(accepts())
+        # Where files go straight to storage: only the small in packs, the
+        # rest in batches of direct uploads.
+        limit = getattr(transport, "pack_file_max", None)
+        pack_max = (limit() if callable(limit) else None) if packing else None
+        batches = getattr(transport, "takes_direct_batches", None)
+        batching = packing and callable(batches) and bool(batches())
+        direct: list[tuple[str, BinaryIO, int]] = []
+        direct_bytes = 0
         arrived: list[str] = []
         # What is on its way: the hashes sent together, and the answer to come
         # (per hash: None when stored, else why not; a hash missing from it was
@@ -2808,6 +2822,25 @@ class SyncService:
                 ]
                 with budget.hold(transfer_budget.PACK_HELD_BYTES):
                     return transport.upload_pack(counted)  # type: ignore[attr-defined,arg-type]
+            except BaseException:
+                failed.set()
+                raise
+            finally:
+                for _, f, _ in items:
+                    f.close()
+
+        def run_direct(
+            items: list[tuple[str, BinaryIO, int]],
+        ) -> dict[str, str | None]:
+            try:
+                if failed.is_set() or switched.is_set():
+                    return {}
+                counted = [
+                    (sha, _Counting(f, went_in_pool), size) for sha, f, size in items
+                ]
+                return transport.upload_direct_batch(counted)  # type: ignore[attr-defined,arg-type]
+            except UploadStopped:
+                return {}  # left for the next pass
             except BaseException:
                 failed.set()
                 raise
@@ -2869,6 +2902,26 @@ class SyncService:
                     f.close()
                 raise
 
+        def send_direct() -> None:
+            nonlocal direct_bytes
+            items = list(direct)
+            direct.clear()
+            direct_bytes = 0
+            try:
+                while (
+                    pool is not None
+                    and sum(1 for *_, big in flying if not big) >= packs_cap
+                ):
+                    reap(False)
+                assert pool is not None
+                flying.append(
+                    ([s for s, _, _ in items], pool.submit(run_direct, items), False)
+                )
+            except BaseException:
+                for _, f, _ in items:
+                    f.close()
+                raise
+
         def send_big(sha: str, f: BinaryIO, size: int) -> None:
             try:
                 while sum(1 for *_, big in flying if big) >= lanes:
@@ -2907,7 +2960,7 @@ class SyncService:
             """Wait for the files in flight, then keep every one that arrived
             (confirmed and committed together), whatever happened to the
             others. The first failure is raised once that is done."""
-            nonlocal spent, pack_bytes, inflight
+            nonlocal spent, pack_bytes, inflight, direct_bytes
             error: BaseException | None = None
             if pack:
                 if quiet:
@@ -2917,6 +2970,14 @@ class SyncService:
                     pack_bytes = 0
                 else:
                     send_pack()
+            if direct:
+                if quiet:
+                    for _, f, _ in direct:
+                        f.close()
+                    direct.clear()
+                    direct_bytes = 0
+                else:
+                    send_direct()
             # Each one is kept as it finishes, not when the last does: small
             # files that are done are not held up by a big one still going.
             while flying:
@@ -2960,6 +3021,32 @@ class SyncService:
                 settle(sha, "its copy here couldn't be read")
                 return
             send_big(sha, f, size)
+
+        def add_direct(sha: str, size: int) -> None:
+            """Send a file straight to storage, in a batch with others."""
+            nonlocal tried, direct_bytes
+            tried += 1
+            if not group_began:
+                group_began.append(time.monotonic())
+            try:
+                f = self._files.open(sha)
+            except VolumeUnavailableError as e:
+                settle(sha, str(e))
+                return
+            except (FileNotFoundError, OSError):
+                settle(sha, "its copy here couldn't be read")
+                return
+            if f.seek(0, 2) != size:
+                f.close()
+                settle(sha, "its copy here is not the size recorded")
+                return
+            f.seek(0)
+            if direct and direct_bytes + size > DIRECT_BATCH_BYTES:
+                send_direct()
+            direct.append((sha, f, size))
+            direct_bytes += size
+            if direct_bytes >= DIRECT_BATCH_BYTES or len(direct) >= FILE_BATCH_MAX:
+                send_direct()
 
         def add(sha: str, size: int) -> None:
             nonlocal tried, inflight, pack_bytes
@@ -3092,6 +3179,9 @@ class SyncService:
                     if size is None:
                         # No copy here: owed, said why; nothing waits for it.
                         settle(sha, "it isn't on this computer")
+                        continue
+                    if batching and size > (pack_max or 0):
+                        add_direct(sha, size)  # straight to storage, batched
                         continue
                     if size <= LARGE_FILE_BYTES:
                         add(sha, size)

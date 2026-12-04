@@ -32,6 +32,8 @@ from civex.domain.sync import (
     FILE_NOT_STORED,
     NotStored,
     DIRECT_FILES,
+    DIRECT_PACK_FILE_MAX,
+    FILE_BATCH_MAX,
     FILE_PACK_DOWNLOADS,
     PACK_DOWNLOAD_FILE_MAX,
     PACK_DOWNLOAD_MAX_BYTES,
@@ -83,6 +85,13 @@ DOWNLOAD_PART_TRIES = 3
 # buffers, a download holds at most about 48 MB.
 PACK_SPOOL_BYTES = 2 * 1024 * 1024
 FILE_SPOOL_BYTES = 2 * 1024 * 1024
+# Files going straight to or from storage (`direct_files`) are sized by bytes
+# in flight, not by a fixed count: as many as fit in STORAGE_BYTES_IN_FLIGHT
+# (one always goes), at most STORAGE_FILES_IN_FLIGHT, all the transport's
+# batches together. Each request to a bucket waits a fixed time, so small
+# files need many at once to fill a line; big ones need few.
+STORAGE_FILES_IN_FLIGHT = 24
+STORAGE_BYTES_IN_FLIGHT = 64 * 1024 * 1024
 
 log = logging.getLogger(__name__)
 
@@ -207,12 +216,20 @@ class HttpSyncTransport:
         # URL the authority last pointed at), so each range goes straight
         # there; dropped once it expires, and asked for again.
         self._storage_urls: dict[str, str] = {}
+        # Download URLs a batch of links gave for files to be fetched alone
+        # (too big for the batch): the first range goes straight there.
+        self._linked: dict[str, str] = {}
+        self._storage_pool: ThreadPoolExecutor | None = None
+        self._window = _Window(STORAGE_FILES_IN_FLIGHT, STORAGE_BYTES_IN_FLIGHT)
 
     def close(self) -> None:
         """Close the connections this transport holds open."""
         parts, self._parts = self._parts, None
         if parts is not None:
             parts.shutdown(wait=False, cancel_futures=True)
+        storage, self._storage_pool = self._storage_pool, None
+        if storage is not None:
+            storage.shutdown(wait=False, cancel_futures=True)
         self._wire.close()
 
     def __del__(self) -> None:  # a backstop: whoever has it should close it
@@ -319,10 +336,144 @@ class HttpSyncTransport:
         return list(body["missing"])
 
     def accepts_packs(self) -> bool:
-        """Whether small files go to the authority many to a request. Not when
-        its files go straight to a bucket (`direct_files`): a pack streams the
-        bytes through the authority, and direct is what keeps them off it."""
-        return self._offers(FILE_PACKS) and not self._offers(DIRECT_FILES)
+        """Whether small files go to the authority many to a request. Where
+        its files go straight to a bucket (`direct_files`) too, but only those
+        up to `pack_file_max()`: the authority streams a pack into the bucket
+        several files at once, and the bigger ones go straight there."""
+        return self._offers(FILE_PACKS)
+
+    def pack_file_max(self) -> int | None:
+        """The biggest file that goes in a pack, when that is less than any
+        a pack takes: where files go straight to storage, only the small."""
+        return DIRECT_PACK_FILE_MAX if self._offers(DIRECT_FILES) else None
+
+    def takes_direct_batches(self) -> bool:
+        """Whether files go straight to storage many to a handshake (`POST
+        /files/uploads`, `upload_direct_batch`)."""
+        return self._offers(DIRECT_FILES)
+
+    def upload_direct_batch(
+        self, items: list[tuple[str, UploadSource, int]]
+    ) -> dict[str, str | None]:
+        """Send up to FILE_BATCH_MAX files straight to storage with one
+        handshake: one request for where (and a ticket each), the PUTs (as
+        many at once as the storage window lets: by bytes, `_Window`), and one
+        request to say they are done. Answers like `upload_pack`: per file,
+        None when the authority has it, else why not. A PUT that fails does not
+        stop the others being finished; the first such failure is raised once
+        they are."""
+        asked = self._json(
+            "POST",
+            "/files/uploads",
+            {"files": [{"sha256": sha, "size": size} for sha, _, size in items]},
+            idempotent=True,  # targets only; nothing is stored
+        )
+        offers = list(asked.get("files", []))
+        if len(offers) != len(items) or any(
+            o.get("sha256") != sha for o, (sha, _, _) in zip(offers, items)
+        ):
+            raise SyncError("The server's answer did not match the files asked")
+        answer: dict[str, str | None] = {}
+        sending: list[tuple[str, UploadSource, int, dict[str, Any]]] = []
+        for offer, (sha, source, size) in zip(offers, items):
+            if offer.get("held"):
+                answer[sha] = None
+            elif offer.get("error"):
+                answer[sha] = (
+                    NotStored(offer["error"])
+                    if offer.get("code") == FILE_NOT_STORED
+                    else str(offer["error"])
+                )
+            else:
+                sending.append((sha, source, size, offer))
+        done: list[dict[str, Any]] = []
+        failure: BaseException | None = None
+        flying: list[tuple[str, int, Future[tuple[list[dict[str, Any]], str]]]] = []
+        pool = self._storage()
+        try:
+            for sha, source, size, offer in sending:
+                if failure is not None or (self.cancel is not None and self.cancel()):
+                    break
+                self._window.take(size)
+                flying.append(
+                    (
+                        sha,
+                        size,
+                        pool.submit(
+                            self._window.giving_back(size, self._send_to_storage),
+                            source,
+                            size,
+                            offer,
+                        ),
+                    )
+                )
+                for entry in [f for f in flying if f[2].done()]:
+                    flying.remove(entry)
+                    failure = self._landed(entry, done) or failure
+        finally:
+            for entry in flying:
+                wait([entry[2]])
+                failure = self._landed(entry, done) or failure
+        for at in range(0, len(done), FILE_BATCH_MAX):
+            finished = self._json(
+                "POST",
+                "/files/uploads/complete",
+                {"files": done[at : at + FILE_BATCH_MAX]},
+                timeout=FINISH_SECONDS,
+                idempotent=True,  # a repeat answers the same
+            )
+            for r in finished.get("results", []):
+                answer[r["sha256"]] = (
+                    None if r.get("stored") else (r.get("error") or "refused")
+                )
+        if failure is not None:
+            raise failure
+        return answer
+
+    def _landed(
+        self,
+        entry: tuple[str, int, Future[tuple[list[dict[str, Any]], str]]],
+        done: list[dict[str, Any]],
+    ) -> BaseException | None:
+        sha, size, future = entry
+        try:
+            parts, ticket = future.result()
+        except UploadStopped:
+            return None  # left for the next pass
+        except BaseException as e:  # noqa: BLE001 - raised by the caller
+            return e.with_traceback(None)
+        done.append({"sha256": sha, "ticket": ticket, "parts": parts})
+        return None
+
+    def _send_to_storage(
+        self, source: UploadSource, size: int, offer: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], str]:
+        """PUT one file to the target it was given (whole, or its parts through
+        the shared part lane): its parts' ETags, and its ticket."""
+        target = DirectUpload.from_dict(offer)
+        if target.url is not None:
+            self._put_to_storage(target.url, target.headers, source, size)
+            return [], str(offer["ticket"])
+        urls = {p.number: p.url for p in target.parts}
+        etags: dict[int, str] = {}
+
+        def put(number: int, data: memoryview) -> None:
+            etags[number] = self._put_to_storage(urls[number], {}, data, len(data))
+
+        _in_parts(source, size, target.part_size, set(), put, self.cancel)
+        return [{"number": n, "etag": etags[n]} for n in sorted(etags)], str(
+            offer["ticket"]
+        )
+
+    def _storage(self) -> ThreadPoolExecutor:
+        """The threads that move files straight to and from storage: as wide as
+        the storage window lets files be in flight."""
+        with self._session_lock:
+            if self._storage_pool is None:
+                self._storage_pool = ThreadPoolExecutor(
+                    STORAGE_FILES_IN_FLIGHT, thread_name_prefix="civex-storage"
+                )
+            return self._storage_pool
 
     def upload_pack(
         self, items: list[tuple[str, UploadSource, int]]
@@ -511,13 +662,12 @@ class HttpSyncTransport:
         return reply.header("ETag")
 
     def accepts_pack_downloads(self) -> bool:
-        """Whether small files come down many to a request. Not when the
-        authority's files are in a bucket (`direct_files`): there each is a
-        presigned download that never touches the authority."""
-        return (
-            not self._no_pack_downloads
-            and self._offers(FILE_PACK_DOWNLOADS)
-            and not self._offers(DIRECT_FILES)
+        """Whether small files come down many to a request: in a pack from the
+        authority, or, where its files are in a bucket (`direct_files`), as a
+        batch of links (`POST /files/downloads`) fetched straight from the
+        bucket, many at once, never through the authority."""
+        return not self._no_pack_downloads and (
+            self._offers(FILE_PACK_DOWNLOADS) or self._offers(DIRECT_FILES)
         )
 
     def fetch_pack(
@@ -528,6 +678,8 @@ class HttpSyncTransport:
         caller to ask for one at a time: a request that fails before anything
         arrived raises `SyncError`, but one that is cut off part way (or
         garbled) costs only the files after the cut."""
+        if self._offers(DIRECT_FILES):
+            return self._fetch_linked(shas, stop)
         body = json.dumps({"sha256": shas}).encode("utf-8")
         answer = PackAnswer(
             spool=tempfile.SpooledTemporaryFile(max_size=PACK_SPOOL_BYTES)
@@ -587,6 +739,122 @@ class HttpSyncTransport:
                     log.debug("A pack was cut off: %s", e)
             # What the answer never got to is asked for alone.
             answer.alone += [s for s in shas if s in wanted and s not in answer.alone]
+            return answer
+        except BaseException:
+            answer.close()
+            raise
+
+    def _fetch_linked(
+        self, shas: list[str], stop: threading.Event | None = None
+    ) -> PackAnswer:
+        """Many files straight from storage: one request for where (`POST
+        /files/downloads`), then each small one fetched from its URL, as many
+        at once as the storage window lets, into one spool (a slice each, as a
+        pack's answer); a big one is left to be fetched alone (`alone`, in
+        ranges, its URL kept so the authority is not asked again). One that
+        storage won't give is fetched alone too. Raises `SyncError` only when
+        the request for links fails."""
+        answer = PackAnswer(
+            spool=tempfile.SpooledTemporaryFile(max_size=PACK_SPOOL_BYTES)
+        )
+        try:
+            try:
+                links = self._json(
+                    "POST",
+                    "/files/downloads",
+                    {"sha256": shas[:FILE_BATCH_MAX]},
+                    idempotent=True,  # it only reads
+                )
+            except SyncError as e:
+                log.debug("Download links refused (%s): one by one", e)
+                self._no_pack_downloads = True
+                answer.alone = list(shas)
+                return answer
+            wanted = set(shas)
+            plan: list[tuple[str, int, int, str]] = []
+            offset = 0
+            for link in links.get("files", []):
+                sha, url, size = link.get("sha256"), link.get("url"), link.get("size")
+                if sha not in wanted:
+                    continue
+                wanted.discard(sha)
+                if not url or size is None:
+                    answer.absent.add(sha)
+                elif not 0 <= int(size) <= PACK_DOWNLOAD_FILE_MAX:
+                    self._linked[sha] = str(url)
+                    answer.alone.append(sha)
+                else:
+                    plan.append((sha, offset, int(size), str(url)))
+                    offset += int(size)
+            answer.alone += [s for s in shas if s in wanted]
+            lock = threading.Lock()
+            spool = answer.spool
+
+            def fetch(sha: str, at: int, size: int, url: str) -> str | None:
+                if stop is not None and stop.is_set():
+                    return None
+                for attempt in range(1, DOWNLOAD_PART_TRIES + 1):
+                    digest = hashlib.sha256()
+                    got = 0
+                    try:
+                        with self._open_storage(url, sha) as reply:
+                            while chunk := reply.read(_CHUNK):
+                                if got + len(chunk) > size:
+                                    raise SyncError("A file came down too long")
+                                digest.update(chunk)
+                                with lock:
+                                    spool.seek(at + got)
+                                    spool.write(chunk)
+                                got += len(chunk)
+                        if got == size:
+                            return digest.hexdigest()
+                    except FileNotFoundError:
+                        return None
+                    except (OSError, SyncError) as e:
+                        if isinstance(e, SyncError) and not e.retryable:
+                            return None  # (an expired URL: asked for alone)
+                        log.debug("fetching %s again: %s", sha[:12], e)
+                return None
+
+            pool = self._storage()
+            flying: list[tuple[str, int, int, Future[str | None]]] = []
+
+            def reap(entry: tuple[str, int, int, Future[str | None]]) -> None:
+                sha, at, size, future = entry
+                digest = future.result()
+                if digest is None:
+                    answer.alone.append(sha)
+                else:
+                    answer.files[sha] = (at, size, digest)
+
+            try:
+                for sha, at, size, url in plan:
+                    if stop is not None and stop.is_set():
+                        break
+                    self._window.take(size)
+                    flying.append(
+                        (
+                            sha,
+                            at,
+                            size,
+                            pool.submit(
+                                self._window.giving_back(size, fetch),
+                                sha,
+                                at,
+                                size,
+                                url,
+                            ),
+                        )
+                    )
+                    for entry in [f for f in flying if f[3].done()]:
+                        flying.remove(entry)
+                        reap(entry)
+            finally:
+                for entry in flying:
+                    wait([entry[3]])
+                    reap(entry)
+            took = set(answer.files) | set(answer.alone) | answer.absent
+            answer.alone += [sha for sha, *_ in plan if sha not in took]
             return answer
         except BaseException:
             answer.close()
@@ -655,8 +923,19 @@ class HttpSyncTransport:
             self._storage_urls.pop(sha256, None)
 
     def _fetch_file(self, sha256: str, stop: threading.Event | None) -> Any:
+        reply: Reply | None = None
+        if url := self._linked.pop(sha256, None):
+            # A batch of links gave its URL: the first range straight there.
+            try:
+                reply = self._open_storage(url, sha256, (0, DOWNLOAD_PART_BYTES - 1))
+                reply.from_storage = True  # type: ignore[attr-defined]
+                self._storage_urls[sha256] = url
+            except (SyncError, FileNotFoundError) as e:
+                log.debug("link for %s not used: %s", sha256[:12], e)
+                reply = None
         try:
-            reply = self._open_file(sha256, (0, DOWNLOAD_PART_BYTES - 1))
+            if reply is None:
+                reply = self._open_file(sha256, (0, DOWNLOAD_PART_BYTES - 1))
         except FileNotFoundError:
             return None
         total = _range_total(reply) if reply.status == 206 else None
@@ -1053,6 +1332,48 @@ class HttpSyncTransport:
             retryable=retries(reply.status),
             status=reply.status,
         )
+
+
+class _Window:
+    """What is in flight to or from storage, by count and by bytes: `take`
+    waits until a file of that size fits (one always fits when nothing is in
+    flight), `give` hands it back."""
+
+    def __init__(self, files: int, budget: int) -> None:
+        self._files = files
+        self._budget = budget
+        self._count = 0
+        self._bytes = 0
+        self._cond = threading.Condition()
+        self.peak_count = 0
+
+    def take(self, size: int) -> None:
+        with self._cond:
+            while self._count and (
+                self._count >= self._files or self._bytes + size > self._budget
+            ):
+                self._cond.wait()
+            self._count += 1
+            self._bytes += size
+            self.peak_count = max(self.peak_count, self._count)
+
+    def giving_back(self, size: int, work: Callable[..., Any]) -> Callable[..., Any]:
+        """`work`, giving `size` back the moment it ends (on the thread that
+        ran it), so a caller waiting in `take` never waits on its own reaping."""
+
+        def run(*args: Any) -> Any:
+            try:
+                return work(*args)
+            finally:
+                self.give(size)
+
+        return run
+
+    def give(self, size: int) -> None:
+        with self._cond:
+            self._count -= 1
+            self._bytes -= size
+            self._cond.notify_all()
 
 
 def _range_total(reply: Reply) -> int | None:
