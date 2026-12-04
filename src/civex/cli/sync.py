@@ -27,6 +27,7 @@ from civex.services.sync_lock import SyncBusy
 from civex.domain.sync import (
     COPYING,
     FILLING,
+    FORGETTING,
     INVITE_HOURS,
     LoginStarted,
     PREPARING,
@@ -35,6 +36,7 @@ from civex.domain.sync import (
     SIGN_IN_REQUIRED,
     SyncError,
     SyncProgress,
+    WAITING,
 )
 
 app = typer.Typer(
@@ -55,6 +57,8 @@ _PHASES = {
     PULLING: "Getting changes from the server",
     PREPARING: "Preparing changes to send",
     PUSHING: "Sending changes to the server",
+    WAITING: "Waiting for the sync already running to finish",
+    FORGETTING: "Preparing to connect",
 }
 _KINDS = {"dataset": "collections"}
 
@@ -689,7 +693,11 @@ def disconnect() -> None:
     """Stop following the authority. The data here stays as it is."""
     c = _ctx()
     try:
-        c.sync_svc.disconnect()
+        c.sync_svc.disconnect(
+            on_wait=lambda: console.print(
+                "Waiting for the sync already running to finish..."
+            )
+        )
         c.commit()
     finally:
         c.close()
