@@ -23,6 +23,8 @@ from civex.domain.exceptions import ValidationError
 
 # Files and bytes recorded on each volume (`inventory.held`).
 Held = Callable[[], dict[str, tuple[int, int]]]
+# Name one volume for another in the inventory (`inventory.relocate`).
+Relocate = Callable[[str, str], int]
 ClientFor = Callable[[S3Config], Any]
 
 
@@ -102,12 +104,36 @@ class BucketService:
         config_store: ConfigStore,
         held: Held,
         client_for: ClientFor,
+        relocate: Relocate | None = None,
     ) -> None:
         """`held` reads the inventory; `client_for` makes an S3 client for
-        settings (`s3.store.boto_client`; tests give a fake)."""
+        settings (`s3.store.boto_client`; tests give a fake); `relocate`
+        renames a volume in the inventory."""
         self._config_store = config_store
         self._held = held
         self._client_for = client_for
+        self._relocate = relocate
+
+    # -- after a host moved the bytes ---------------------------------------
+
+    def relocate(self, from_volume: str, to_volume: str) -> int:
+        """Record that the project's files once on `from_volume` are now on
+        `to_volume`, where this project keeps its files: for a host that
+        copied the bytes itself (from a drive to a bucket, or back) and now
+        points the project at the new place. Only the inventory changes (what
+        is stored where, and which copy each record uses); records, history
+        and sync are untouched, since a file's place is never part of them.
+        Idempotent; returns how many copies were renamed. The caller commits.
+        Checking that the bytes really are there is the host's part."""
+        store = self._config_store.load().store_config
+        here = {S3_VOLUME} if store.s3 is not None else set(store.volumes)
+        if to_volume not in here:
+            raise ValidationError(
+                f"This project doesn't keep its files on '{to_volume}', so they can't be recorded there."
+            )
+        if from_volume == to_volume or self._relocate is None:
+            return 0
+        return self._relocate(from_volume, to_volume)
 
     # -- what is ------------------------------------------------------------
 

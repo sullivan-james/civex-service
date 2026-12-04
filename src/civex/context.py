@@ -972,6 +972,7 @@ def build_context(
             project.config_store,
             held=lambda: inventory.held(session),
             client_for=boto_client,
+            relocate=lambda a, b: inventory.relocate(session, a, b),
         ),
         project=project,
         _session=session,

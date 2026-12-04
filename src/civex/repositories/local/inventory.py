@@ -15,9 +15,10 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, delete, exists, func, select, update
+from sqlalchemy.orm import aliased
 
-from civex.db.models import StoredObject
+from civex.db.models import FileReference, StoredObject
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -239,3 +240,35 @@ def held(session: Session) -> dict[str, tuple[int, int]]:
         ).group_by(StoredObject.volume)
     ).all()
     return {str(volume): (int(files), int(size)) for volume, files, size in rows}
+
+
+def relocate(session: Session, from_volume: str, to_volume: str) -> int:
+    """Name `to_volume` wherever the inventory names `from_volume`: in
+    `stored_objects` and in what each owner points at (`file_references`).
+
+    For a host that has moved a project's bytes from one place to another
+    itself (a drive to a bucket, a bucket to a drive): the files are the same,
+    only the name of the place changed. A copy the inventory already records
+    at `to_volume` is kept and the old row dropped, so running it again changes
+    nothing. Returns how many inventory rows now name `to_volume` instead.
+    The caller commits."""
+    there = aliased(StoredObject)
+    session.execute(
+        delete(StoredObject).where(
+            StoredObject.volume == from_volume,
+            exists().where(
+                and_(there.sha256 == StoredObject.sha256, there.volume == to_volume)
+            ),
+        )
+    )
+    moved = session.execute(
+        update(StoredObject)
+        .where(StoredObject.volume == from_volume)
+        .values(volume=to_volume)
+    ).rowcount  # type: ignore[attr-defined]
+    session.execute(
+        update(FileReference)
+        .where(FileReference.volume == from_volume)
+        .values(volume=to_volume)
+    )
+    return int(moved or 0)
