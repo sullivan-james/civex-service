@@ -24,6 +24,7 @@ class FakeZenodo:
         self.fail: list[tuple[str, str, int]] = []
         self.corrupt = False
         self.scopes_ok = True
+        self._legacy = False
         self._next = 1000
         self._lock = threading.Lock()
         fake = self
@@ -67,6 +68,9 @@ class FakeZenodo:
 
     def _handle(self, method: str, path: str, headers: Any, raw: bytes):
         self.log.append((method, path))
+        # Plain application/json gets Zenodo's LEGACY deposit shape (no `pids`,
+        # the DOI at top-level `doi`); only the InvenioRDM media type gets pids.
+        self._legacy = "inveniordm" not in (headers.get("Accept") or "")
         if headers.get("Authorization") != f"Bearer {TOKEN}":
             return 401, {"message": "The server could not verify the credentials."}
         for i, (m, frag, status) in enumerate(self.fail):
@@ -178,6 +182,8 @@ class FakeZenodo:
             "links": {"self_html": f"{self.url}/uploads/{rid}"},
             "is_published": rec["published"],
         }
-        if rec["doi"]:
+        if self._legacy:
+            out["doi"] = rec["doi"] or ""
+        elif rec["doi"]:
             out["pids"] = {"doi": {"identifier": rec["doi"], "provider": "datacite", "client": "datacite"}}
         return out

@@ -158,3 +158,27 @@ def test_addresses_and_secrets():
     with pytest.raises(ValidationError):
         ZenodoTarget("  ", "https://sandbox.zenodo.org")
     assert GOOD not in repr(ZenodoTarget(GOOD, "https://sandbox.zenodo.org"))
+
+
+def test_the_fake_answers_the_legacy_shape_to_plain_json():
+    # What Zenodo does for `Accept: application/json`: no `pids`. The client
+    # must ask for the InvenioRDM type, or a reserved DOI is never seen.
+    import json
+    import urllib.request
+
+    with FakeZenodo() as z:
+        def ask(accept):
+            req = urllib.request.Request(
+                z.url + "/api/records",
+                data=b"{}",
+                method="POST",
+                headers={
+                    "Authorization": f"Bearer {GOOD}",
+                    "Accept": accept,
+                    "Content-Type": "application/json",
+                },
+            )
+            return json.load(urllib.request.urlopen(req))
+
+        assert "pids" not in ask("application/json")
+        assert ask("application/vnd.inveniordm.v1+json").get("doi") is None

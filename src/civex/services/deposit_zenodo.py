@@ -266,7 +266,7 @@ class ZenodoTarget:
         ok: tuple[int, ...] = (200, 201, 202, 204),
     ) -> dict[str, Any]:
         data = json.dumps(payload).encode() if payload is not None else None
-        headers = {"Accept": "application/json"}
+        headers = {"Accept": "application/vnd.inveniordm.v1+json"}
         if data is not None:
             headers["Content-Type"] = "application/json"
         raw = self._request(method, path, (lambda: data) if data else None, headers, ok)
