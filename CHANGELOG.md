@@ -25,6 +25,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 - **Release exactly what you mean to.** A release's scope can carry rules (`rules`): only some kinds of file (`.wav`, `image/*`), never some kinds, no file above a size, files only from chosen fields, and fields left out altogether (their values, files and data dictionary entries). A file left out leaves a note in the release (name, size, checksum, why), the release page and a deposit's README say what was left out, and the rules are saved with the release and covered by its content hash. `POST /releases/plan` takes the rules and answers with what stays and what goes by kind of file, and, given a target (`"zenodo"`, or `max_bytes` / `max_file_bytes`), whether it fits and which kinds to leave out, largest first. A host stores the scope as before (it now holds `rules`) and shows the controls itself.
 
+### Changed
+
+- **One index fewer on the change history.** The newest clock stamp, which every change made while a project syncs follows, is now kept in one row (`sync_meta.last_hlc`) instead of read from an index on `audit_log.hlc`. The migration fills it from the log and drops the index: about 50 MB less on a project with 1.4 million history entries, and one index entry fewer to write per change (on such a project, writing 100,000 entries took about a fifth less time).
+
 ### Fixed
 
 - **A file over 2 GiB from a bucket can be zipped.** Zips of files read from a bucket stopped at 2 GiB; they now carry on as zip64.

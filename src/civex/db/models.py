@@ -599,9 +599,6 @@ class AuditLog(Base):
             postgresql_where=text("op_id IS NOT NULL"),
             sqlite_where=text("op_id IS NOT NULL"),
         ),
-        # `max(hlc)`: the newest stamp, read whenever a change is stamped
-        # (migration d7a3c9e5f2b8).
-        Index("ix_audit_log_hlc", "hlc"),
         # The edits still stored whole (written before deltas), for converting
         # them: empty once they all are (migration a4d9e2c7f310).
         Index(
@@ -1292,6 +1289,9 @@ class SyncMeta(Base):
     last_error_at: Mapped[datetime | None] = mapped_column(
         _UTCDateTime(), nullable=True
     )
+    # The newest clock stamp (`audit_log.hlc`) held here, which every new stamp
+    # follows: stored so it is never read as `max(hlc)` (`db/newest_stamp.py`).
+    last_hlc: Mapped[str | None] = mapped_column(String(40), nullable=True)
     # Authority: its private key, which signs its answers to devices signing in
     # (and keys their sessions). Made when it first invites a device.
     authority_key: Mapped[str | None] = mapped_column(String(64), nullable=True)

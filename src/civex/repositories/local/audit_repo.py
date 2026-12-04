@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from collections.abc import Iterable, Mapping
 from typing import Iterator
 
+from civex.db import newest_stamp
 from civex.db.live_notes import note_change
 from civex.db.models import (
     SyncOp,
@@ -516,9 +517,10 @@ class LocalAuditRepository:
         if self._device_id is None:
             return None
         if self._last_hlc is None:
-            self._last_hlc = self._s.query(func.max(AuditLog.hlc)).scalar()
+            self._last_hlc = newest_stamp.newest(self._s)
         wall_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         self._last_hlc = hlc_tick(self._last_hlc, wall_ms)
+        newest_stamp.note(self._s, self._last_hlc)
         return self._last_hlc
 
     def _current_batch(self) -> uuid.UUID | None:
