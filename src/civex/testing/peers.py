@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from civex import keys, user_state
+from civex.db import write_guard
 from civex.domain.sync import (
     ENTITY_ORDER,
     PROTOCOL_MAX,
@@ -109,11 +110,20 @@ class Loopback:
         self._credentials = credentials
         self._token: str | None = None
         self.calls: list[str] = []
+        # The device's own database: the authority answers on the same thread,
+        # and its writes are not the device's (`_net`). Set by `_use`.
+        self.device_engine: Any = None
         # JSON bytes answered so far, as the HTTP transport counts them.
         self.bytes_received = 0
 
+    def _net(self, name: str) -> None:
+        """A request goes out: as over a network, the device must not hold a
+        write transaction open while it waits (`civex.db.write_guard`)."""
+        write_guard.check(f"the {name} request", only=self.device_engine)
+        self.calls.append(name)
+
     def join(self, invite):
-        self.calls.append("join")
+        self._net("join")
         creds = self._credentials
         joined = self._authority.device_keys.join(
             invite, creds.device_id, keys.public_of(creds.private_key)
@@ -124,7 +134,7 @@ class Loopback:
         return joined
 
     def request_login(self):
-        self.calls.append("request_login")
+        self._net("request_login")
         creds = self._credentials
         started = self._authority.device_keys.request_login(
             creds.device_id, keys.public_of(creds.private_key)
@@ -135,7 +145,7 @@ class Loopback:
         return LoginStarted.from_dict(wire(started.to_dict()))
 
     def poll_login(self, device_code):
-        self.calls.append("poll_login")
+        self._net("poll_login")
         joined = self._authority.device_keys.poll_login(device_code)
         self._authority.commit()
         if joined is None:
@@ -186,14 +196,14 @@ class Loopback:
     def hello(self):
         from civex.domain.sync import Hello
 
-        self.calls.append("hello")
+        self._net("hello")
         hello = self._svc().hello(self._device, PROTOCOL_MAX)
         return Hello.from_dict(self._done(hello.to_dict()))
 
     def push(self, entries):
         from civex.domain.sync import PushResult
 
-        self.calls.append("push")
+        self._net("push")
         svc = self._svc()
         sent = [SyncEntry.from_dict(wire(e.to_dict())) for e in entries]
         result = svc.push(self._device, sent)
@@ -202,24 +212,24 @@ class Loopback:
     def feed(self, after, limit):
         from civex.domain.sync import FeedPage
 
-        self.calls.append("feed")
+        self._net("feed")
         return FeedPage.from_dict(self._done(self._svc().feed(after, limit).to_dict()))
 
     def snapshot(self, kind, after, limit, dataset=None, left_after=None):
         from civex.domain.sync import SnapshotPage
 
-        self.calls.append("snapshot")
+        self._net("snapshot")
         page = self._svc().snapshot(
             kind, after, limit, uuid.UUID(dataset) if dataset else None, left_after
         )
         return SnapshotPage.from_dict(self._done(page.to_dict()))
 
     def missing_files(self, shas):
-        self.calls.append("missing_files")
+        self._net("missing_files")
         return self._done(self._svc().missing_files(list(shas)))
 
     def upload_file(self, sha256, source, size):
-        self.calls.append("upload_file")
+        self._net("upload_file")
         why = self._svc().refuses_file(sha256)
         if why is not None:  # as the peer API refuses it (415)
             from civex.domain.sync import FILE_NOT_STORED
@@ -230,7 +240,7 @@ class Loopback:
         self._authority.commit()
 
     def file_chunks(self, sha256):
-        self.calls.append("file_chunks")
+        self._net("file_chunks")
         self._svc()
         data = self._authority.file_svc.retrieve(sha256)  # FileNotFoundError
         return iter([data[i : i + 4096] for i in range(0, len(data), 4096)])
@@ -255,24 +265,24 @@ class Loopback:
             raise SyncError(str(e), retryable=False)
 
     def library(self):
-        self.calls.append("library")
+        self._net("library")
         return self._library(
             lambda lib: [i.to_dict(with_content=False) for i in lib.listing()]
         )
 
     def library_item(self, kind, name, version=None):
-        self.calls.append("library_item")
+        self._net("library_item")
         return self._library(lambda lib: lib.item(kind, name, version).to_dict())
 
     def publish(self, items):
         from civex.domain.library import LibraryItemDTO
 
-        self.calls.append("publish")
+        self._net("publish")
         sent = [LibraryItemDTO.from_dict(wire(i)) for i in items]
         return self._library(lambda lib: lib.accept(self._device, sent).to_dict())
 
     def unpublish(self, kind, name, version=None, force=False):
-        self.calls.append("unpublish")
+        self._net("unpublish")
         self._library(
             lambda lib: lib.withdraw(self._device, kind, name, version, force)
         )
@@ -377,6 +387,7 @@ def _use(ctx, authority, flaky: bool = False) -> None:
         # service asking for a fresh one each time it syncs.
         if holder.get("device_id") != credentials.device_id:
             inner = Loopback(authority, credentials)
+            inner.device_engine = ctx._session.get_bind()
             holder["inner"] = inner
             holder["transport"] = Flaky(inner) if flaky else inner
             holder["device_id"] = credentials.device_id
