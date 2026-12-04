@@ -10,7 +10,7 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
-- **Security: an upload straight to a bucket could replace or remove a stored file.** A device that may add files, but cannot read a file, is offered an upload for it as if it were missing. Finishing that upload replaced the stored file with the bytes sent, and announcing a wrong size removed it. Now, if the file is already stored, the upload is dropped unfinished, the stored file is kept, and a wrong size is refused without removing anything.
+- **Security: an upload straight to a bucket could replace or remove a stored file.** A device that may add files, but cannot read a file, is offered an upload for it as if it were missing. Finishing that upload replaced the stored file with the bytes sent, and announcing a wrong size removed it. Now an upload of a file already stored is sent to a throwaway place in the bucket and dropped, so its bytes never reach the stored file, and a wrong size is refused without removing anything.
 
 ## v2.5.2 — moving a project's files between a drive and a bucket (2026-12-04)
 

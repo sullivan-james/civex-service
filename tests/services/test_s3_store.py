@@ -662,6 +662,21 @@ def test_a_direct_upload_never_replaces_or_removes_a_stored_file(
         store.complete_upload(sha, len(data), "big.bin", target.upload_id, parts)
         assert store.get(sha) == data
         assert not fake.uploads  # the parts were dropped, not left in the bucket
+        assert all(".discard/" not in k for _, k in fake.objects)
+
+        # One PUT: the URL never names the stored object, so even a provider
+        # that ignores the checksum header cannot overwrite it.
+        small = b"small file"
+        small_sha = _sha(small)
+        ctx.file_svc.store_bytes(small, "s.txt")
+        ctx.commit()
+        one = store.upload_target(small_sha, len(small))
+        assert one.upload_id is None and store.key_of(small_sha) not in one.url
+        with urllib.request.urlopen(_signed(one.url, one.headers, small)):
+            pass
+        store.complete_upload(small_sha, len(small), "s.txt")
+        assert store.get(small_sha) == small
+        assert all(".discard/" not in k for _, k in fake.objects)
         with pytest.raises(Exception, match="stored file was kept"):
             store.complete_upload(sha, 7, "x")
         assert store.get(sha) == data
