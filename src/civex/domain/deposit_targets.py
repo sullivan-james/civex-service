@@ -56,10 +56,13 @@ def zenodo_creator(p: Person) -> dict[str, Any]:
     return out
 
 
-def zenodo_record(meta: DepositMetadata) -> dict[str, Any]:
+def zenodo_record(
+    meta: DepositMetadata, pids: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """The body of `POST /api/records` (and `PUT .../draft`) for a dataset.
-    `rights` is an id or a title, never both. A DOI the release already has is
-    declared as external; otherwise Zenodo's own is reserved separately."""
+    `rights` is an id or a title, never both. `pids` is the DOI Zenodo
+    reserved for the draft (kept in every update, or the update drops it); a
+    DOI the release already has and none reserved is declared as external."""
     rights: list[dict[str, Any]] = []
     if meta.licence:
         lid = meta.licence_id
@@ -93,6 +96,8 @@ def zenodo_record(meta: DepositMetadata) -> dict[str, Any]:
         "files": {"enabled": True},
         "metadata": metadata,
     }
-    if meta.doi:
+    if pids:
+        body["pids"] = pids
+    elif meta.doi:
         body["pids"] = {"doi": {"identifier": meta.doi, "provider": "external"}}
     return body
