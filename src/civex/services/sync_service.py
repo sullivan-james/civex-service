@@ -2508,7 +2508,9 @@ class SyncService:
         (a pause, a shutdown) is asked between slices; a file that can't be
         read is counted in `owed` and left for next time. Raises `SyncError`
         when the authority can't be reached. Takes no sync lock: uploading
-        changes no record, and the same file sent twice is stored once."""
+        changes no record, and the same file sent twice is stored once. A
+        connect to another server meanwhile stops it (`report.stopped`), and
+        nothing the old server answered is kept: the new one is asked afresh."""
         report = FileSendReport()
         if not self.fetches_files:
             return report
@@ -2518,16 +2520,22 @@ class SyncService:
         )
         if not first:
             return report
-        self._send_files(
-            self._transport(),
-            first,
-            report,
-            progress,
-            seconds,
-            after,
-            everything,
-            should_stop,
-        )
+        try:
+            self._send_files(
+                self._transport(),
+                first,
+                report,
+                progress,
+                seconds,
+                after,
+                everything,
+                should_stop,
+            )
+        except _ServerChanged:
+            log.info("sending files stopped: this project now follows another server")
+            report.stopped = True
+            report.resume_after = ""  # the new server: from the start
+            return report
         self._commit()
         if report.owed:
             self._log_owed(report)
@@ -2585,6 +2593,22 @@ class SyncService:
         owed (said why), so it never passes a file still on its way or one that
         was not answered."""
         self._commit()  # nothing written stays open over the uploads
+        # The server this pass talks to: what it answers is kept only while
+        # the project still follows it (`keep_noted`).
+        project = self._repo.project_id_now()
+        self._commit()
+        switched = threading.Event()
+
+        def keep_noted() -> None:
+            """Commit what was just noted about the server, or, when a connect
+            to another one came in between, drop it and stop the pass."""
+            if switched.is_set() or self._repo.project_id_now() != project:
+                switched.set()
+                failed.set()  # nothing more goes to the old server
+                self._repo.rollback()
+                raise _ServerChanged
+            self._commit()
+
         rate = RateWindow()
         # Of what is still unconfirmed after `after`: the files, and their bytes
         # where this computer holds a copy (the size the bar goes by).
@@ -2748,11 +2772,13 @@ class SyncService:
         # Between the parts of a big file: stop when another upload failed or
         # the caller is stopping (what was sent stays with the authority).
         if hasattr(transport, "cancel"):
-            transport.cancel = lambda: failed.is_set() or stopping()
+            transport.cancel = lambda: (
+                failed.is_set() or switched.is_set() or stopping()
+            )
 
         def run(f: BinaryIO, sha: str, size: int) -> dict[str, str | None]:
             try:
-                if failed.is_set():
+                if failed.is_set() or switched.is_set():
                     return {}  # a file before it failed: nothing more goes
                 transport.upload_file(sha, _Counting(f, went_in_pool), size)  # type: ignore[arg-type]
                 return {sha: None}
@@ -2775,7 +2801,7 @@ class SyncService:
 
         def run_pack(items: list[tuple[str, BinaryIO, int]]) -> dict[str, str | None]:
             try:
-                if failed.is_set():
+                if failed.is_set() or switched.is_set():
                     return {}
                 counted = [
                     (sha, _Counting(f, went_in_pool), size) for sha, f, size in items
@@ -2807,8 +2833,15 @@ class SyncService:
             """What arrived is confirmed and committed together."""
             if not arrived:
                 return
+            if switched.is_set():
+                arrived.clear()  # the old server's: not kept
+                return
             self._repo.confirm_on_server(arrived)
-            self._commit()
+            try:
+                keep_noted()
+            except _ServerChanged:
+                arrived.clear()
+                raise
             report.sent += len(arrived)
             for sha in arrived:
                 log.debug("sent file %s", sha[:12])
@@ -3019,13 +3052,13 @@ class SyncService:
                 missing = set(transport.missing_files(page))
                 self._repo.confirm_on_server(set(page) - missing)
                 self._repo.note_server_lacks(missing, backoff=False)
+                keep_noted()  # noted before the uploads, none held open over them
                 lacking = [sha for sha in page if sha in missing]
                 for sha in page:
                     entry = [sha, sha not in missing]
                     track.append(entry)
                     tracked[sha] = entry
                 trim()  # what the authority has already is passed at once
-                self._commit()  # noted before the uploads, none held open over them
                 # Where each is and how big, for the whole slice in one go.
                 skipped = pending - missing
                 sizes.update(
@@ -3075,7 +3108,7 @@ class SyncService:
                     spent += time.monotonic() - began
                     if why is None:
                         self._repo.confirm_on_server([sha])
-                        self._commit()  # each file's arrival is kept, whatever follows
+                        keep_noted()  # each file's arrival is kept, whatever follows
                         report.sent += 1
                         log.debug("sent file %s", sha[:12])
                     if isinstance(why, NotStored):
@@ -3661,6 +3694,8 @@ class SyncService:
         started = time.monotonic()
         settled, after = 0, ""
         self._commit()  # nothing written stays open over the requests below
+        project = self._repo.project_id_now()
+        self._commit()
         while page := self._repo.unprobed_files(after, FILE_CHECK_PAGE):
             if (seconds is not None and time.monotonic() - started >= seconds) or (
                 should_stop is not None and should_stop()
@@ -3670,6 +3705,11 @@ class SyncService:
             lacking = set(transport.missing_files(page))
             self._repo.confirm_on_server(set(page) - lacking)
             self._repo.note_server_lacks(lacking, backoff=False)
+            if self._repo.project_id_now() != project:
+                # Connected to another server meanwhile: its answer is not
+                # this one's, and the new one is asked afresh.
+                self._repo.rollback()
+                break
             self._commit()
             settled += len(page)
         return settled
@@ -3938,8 +3978,15 @@ class SyncService:
         batch: list[tuple[str, str | None]] = []
         alone: deque[tuple[str, str | None]] = deque()
         arrived: list[str] = []
+        lacked: list[str] = []
         group_began: list[float] = []
         stop = threading.Event()
+        # The server this pass talks to: what it says it holds or lacks is
+        # kept only while the project still follows it. (A file it sent is
+        # kept whatever: it was checked against its hash.)
+        project = self._repo.project_id_now()
+        self._commit()
+        switched = threading.Event()
 
         def pull(sha: str) -> Any:
             """The file's bytes in a spool, or None when the authority hasn't
@@ -3973,10 +4020,22 @@ class SyncService:
 
         def record() -> None:
             """What arrived is confirmed and committed together, with whatever
-            else was noted (files it lacks)."""
-            if arrived:
-                self._repo.confirm_on_server(arrived)  # it came from there
+            else was noted (files it lacks), unless a connect to another server
+            came in between: then the files stay, unconfirmed, and the pass
+            stops."""
+            if (arrived or lacked) and not switched.is_set():
+                if self._repo.project_id_now() != project:
+                    switched.set()
+                    stop.set()
+            if not switched.is_set():
+                if arrived:
+                    self._repo.confirm_on_server(arrived)  # it came from there
+                if lacked:
+                    # A file asked for by name (opened) doesn't lengthen the
+                    # background wait.
+                    self._repo.note_server_lacks(lacked, backoff=shas is None)
             self._commit()
+            lacked.clear()
             arrived.clear()
             group_began.clear()
 
@@ -4022,9 +4081,7 @@ class SyncService:
 
         def lacks(missing: list[str]) -> None:
             report.absent.extend(missing)
-            # A file asked for by name (opened) doesn't lengthen the
-            # background wait.
-            self._repo.note_server_lacks(missing, backoff=shas is None)
+            lacked.extend(missing)  # noted with the next confirm
 
         def fill() -> None:
             """Files a pack said to ask for alone go on their way as the window
@@ -4121,7 +4178,7 @@ class SyncService:
         try:
             after = ""
             stopped = False
-            while not stopped:
+            while not stopped and not switched.is_set():
                 page = self._repo.files_not_here(
                     after, FILE_CHECK_PAGE, shas, collections
                 )
@@ -4129,6 +4186,9 @@ class SyncService:
                     break
                 after = page[-1][0]
                 for sha, collection in page:
+                    if switched.is_set():
+                        report.stopped = True
+                        break
                     if skip and sha in skip:
                         continue
                     if (limit is not None and report.attempted >= limit) or (
@@ -4832,6 +4892,11 @@ def _field_id(conflict: SyncConflictDTO) -> str | None:
     """The field id a conflict is about (`data.<field id>`), if it is about one."""
     top, _, sub = (conflict.field or "").partition(".")
     return sub if top == "data" and sub else None
+
+
+class _ServerChanged(Exception):
+    """The project was connected to another server while a file pass was
+    talking to the one before: the pass stops, keeping nothing it answered."""
 
 
 class _NotYet(Exception):
