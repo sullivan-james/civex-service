@@ -237,6 +237,17 @@ class LocalSyncRepository:
             feed_floor=row.feed_floor or 0,
         )
 
+    def project_id_now(self) -> uuid.UUID:
+        """The project's id as committed now (not as this session last saw it),
+        and, where the database can, held until this transaction ends: a
+        connect to another server, which changes the id and clears what the old
+        one said (`forget_numbers`, which takes the same hold first), waits for
+        it, so nothing noted from the old server outlives that clearing."""
+        query = select(SyncMeta.project_id).where(SyncMeta.id == 1)
+        if self._s.get_bind().dialect.name != "sqlite":
+            query = query.with_for_update()
+        return self._s.execute(query).scalar_one()
+
     def set_history_from(self, seq: int | None) -> None:
         self._meta_row().history_from = seq
         self._s.flush()
@@ -2527,6 +2538,10 @@ class LocalSyncRepository:
         now follows a different one, whose numbers mean other changes), and the
         files it said it holds. A large history is cleared first with
         `clear_numbers`, a part per transaction."""
+        # First, the hold a file pass takes before it keeps what the old
+        # server said (`project_id_now`): one that is keeping waits for this,
+        # and one that comes after sees the new id.
+        self.project_id_now()
         self._s.execute(
             update(AuditLog)
             .where(AuditLog.hub_seq.is_not(None))
