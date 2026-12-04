@@ -174,3 +174,11 @@ def test_restricted_files_and_an_embargo_and_an_existing_doi():
     assert body["access"]["files"] == "restricted"
     assert body["access"]["embargo"]["until"] == "2027-06-01"
     assert body["pids"] == {"doi": {"identifier": "10.1234/x", "provider": "external"}}
+
+
+def test_a_title_under_three_characters_is_refused_before_depositing():
+    import dataclasses
+
+    meta = dataclasses.replace(d.metadata_from(_facts()), title=" a ")
+    assert d.readiness(meta) == ["Give the release a title of at least 3 characters."]
+    assert d.readiness(dataclasses.replace(meta, title="abc")) == []

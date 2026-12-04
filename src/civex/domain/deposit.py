@@ -232,6 +232,9 @@ def readiness(meta: DepositMetadata) -> list[str]:
     """What must be set before this can be deposited (a DOI is permanent, so a
     deposit without authors or a licence is refused, not guessed)."""
     out = []
+    if len((meta.title or "").strip()) < 3:
+        # Zenodo drops a shorter title without a word when the draft is saved.
+        out.append("Give the release a title of at least 3 characters.")
     if not meta.creators:
         out.append("Add at least one author to the release.")
     if not meta.licence:
