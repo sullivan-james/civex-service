@@ -168,6 +168,7 @@ def test_zenodo_record_for_a_dataset():
     m = body["metadata"]
     assert m["resource_type"] == {"id": "dataset"}
     assert m["version"] == "v1" and m["publication_date"] == "2026-12-04"
+    assert m["publisher"] == "Zenodo"  # required for DOI registration
     assert m["rights"] == [{"id": "cc-by-4.0"}]
     assert m["subjects"] == [{"subject": "lakes"}, {"subject": "cores"}]
     first = m["creators"][0]
