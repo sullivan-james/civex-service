@@ -42,3 +42,26 @@ def features(project: Project = Depends(current_project)) -> FeaturesResponse:
     machine, a terminal, updates and so on. A hosted project has fewer; the
     app reads this once and shows only what applies."""
     return FeaturesResponse(features=sorted(project.features), all=dict(FEATURES))
+
+
+class LastRunResponse(BaseModel):
+    ended_unexpectedly_at: str | None = Field(
+        description="When the last run of this server ended without stopping "
+        "cleanly (UTC, from its log); null if it stopped cleanly. Given once: "
+        "asking clears it."
+    )
+
+
+@router.post("/last-run", response_model=LastRunResponse)
+def last_run() -> LastRunResponse:
+    """Whether the last run of this server ended unexpectedly. The app asks
+    when it opens and says so once; a second ask answers null."""
+    from civex import crash
+    from civex.config import find_project_root
+
+    root = find_project_root()
+    return LastRunResponse(
+        ended_unexpectedly_at=crash.take_unexpected_stop(
+            root / "_civex" if root else None
+        )
+    )

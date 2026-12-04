@@ -1052,6 +1052,12 @@ class LocalSyncRepository:
             row.last_error_at = now
         self._s.flush()
 
+    def clear_error(self) -> None:
+        row = self._meta_row()
+        row.last_error = None
+        row.last_error_at = None
+        self._s.flush()
+
     # ------------------------------------------------------------------
     # Devices (authority)
     # ------------------------------------------------------------------
