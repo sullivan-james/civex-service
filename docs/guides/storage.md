@@ -108,10 +108,26 @@ to such a project: **Settings → Storage** shows the bucket instead.
 **Files go straight to the bucket.** Unless `direct = false`, downloads from
 the app are a redirect to the bucket, and a device syncing with an authority
 whose files are in a bucket sends and receives them by presigned URL, so the
-bytes never pass through civex. A file sent in parts is checked against its
-hash by a read-back during the next clean-up, and one that doesn't match is
-removed. Uploads from the browser still go through the server, which hashes
-them before putting them in the bucket.
+bytes never pass through civex. An upload lands in a holding area
+(`<prefix>/incoming/<upload id>`) and is checked before it joins the project:
+its size, then its contents against the file's SHA-256 (the bucket's own
+checksum where it keeps one, else read back by civex). Only then is it copied
+to its place, so wrong bytes never replace a stored file. Big files from the
+browser (8 MB and up) go the same way, in parts sent several at a time; small
+ones still go in batches through the server.
+
+For the browser to send parts to the bucket, the bucket's CORS rules must let
+the app's address `PUT` and must expose the `ETag` header, for example:
+
+```json
+[{"AllowedOrigins": ["https://civex.example.org"], "AllowedMethods": ["PUT", "GET"],
+  "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3600}]
+```
+
+Without them the browser sends files through the server instead. Uploads
+that are never finished stay in `incoming/`: a lifecycle rule that expires
+`incoming/` objects after a day, and aborts unfinished multipart uploads, clears
+them.
 
 ## Where new files go
 
