@@ -19,6 +19,7 @@ TOKEN = "test-token"
 
 class FakeZenodo:
     def __init__(self) -> None:
+        self.communities = {"birds"}
         self.records: dict[str, dict[str, Any]] = {}
         self.log: list[tuple[str, str]] = []
         self.fail: list[tuple[str, str, int]] = []
@@ -110,6 +111,17 @@ class FakeZenodo:
                 if rec["published"]
                 else (404, {"message": "not found"})
             )
+        if rest == "/communities" and method == "POST":
+            if not rec["published"]:
+                return 400, {"message": "not published"}
+            out, errors = [], []
+            for c in body["communities"]:
+                if c["id"] in self.communities:
+                    rec.setdefault("asked", []).append(c["id"])
+                    out.append({"community_id": c["id"], "request": {"status": "submitted"}})
+                else:
+                    errors.append({"community_id": c["id"], "message": "Community not found."})
+            return 201, {"processed": out, "errors": errors}
         if not rec["has_draft"]:
             return 404, {"message": "no draft"}
         if rest == "/draft":
