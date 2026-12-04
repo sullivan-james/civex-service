@@ -735,14 +735,8 @@ _WELCOME_HTML = """<!DOCTYPE html>
   /* ── Header ── */
   .header { text-align: center; margin-bottom: 36px; }
 
-  .logo {
-    width: 52px; height: 52px;
-    background: #0969da;
-    border-radius: 13px;
-    margin: 0 auto 14px;
-    display: flex; align-items: center; justify-content: center;
-    font-size: 26px; font-weight: 700; color: white; letter-spacing: -0.5px;
-  }
+  .logo { width: 52px; height: 52px; margin: 0 auto 14px; }
+  .logo svg { display: block; }
 
   h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
 
@@ -872,7 +866,7 @@ _WELCOME_HTML = """<!DOCTYPE html>
 
 <div class="wrap">
   <div class="header">
-    <div class="logo">c</div>
+    <div class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0.0 0.0 512.0 512.0" width="52" height="52" aria-hidden="true"><rect width="512" height="512" rx="113" fill="#14202B"/><g transform="translate(111.9 96.0) scale(3.2000)"><path d="M74.04 25.96A34 34 0 1 0 74.04 74.04" fill="none" stroke="#F5F5F0" stroke-width="16" stroke-linecap="round"/><circle cx="50" cy="50" r="10" fill="#1F8A70"/></g></svg></div>
     <h1>civex</h1>
     <p class="tagline">Research data management</p>
   </div>

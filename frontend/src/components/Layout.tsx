@@ -34,6 +34,7 @@ import { Button } from './ui/Button'
 import { IconButton } from './ui/IconButton'
 import { Menu as Dropdown, type MenuEntry } from './ui/Menu'
 import { basePath, brand, isEmbedded, isMounted } from '../utils/host'
+import { FullLogo } from './Logo'
 import { useNavigationEvents } from '../hooks/useNavigationEvents'
 import { Slot } from './host/Slot'
 import { HostProject } from './host/HostProject'
@@ -489,10 +490,15 @@ export default function Layout({ children }: { children: ReactNode }) {
             to="/"
             className="text-nav-fg font-semibold text-base tracking-tight"
           >
-            {brandLogo && (
+            {brandLogo ? (
               <img src={brandLogo} alt="" className="mr-2 inline h-5 w-auto" />
-            )}
-            {brandName}
+            ) : brandName.toLowerCase() === 'civex' ? (
+              <>
+                <FullLogo className="inline h-6 align-middle" />
+                <span className="sr-only">{brandName}</span>
+              </>
+            ) : null}
+            {(brandLogo || brandName.toLowerCase() !== 'civex') && brandName}
           </NavLink>
 
           <HostProject />
