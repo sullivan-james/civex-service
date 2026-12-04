@@ -176,9 +176,10 @@ def _limit_request(ctx: AppContext, project: Project, request: Request) -> None:
     """Deadlines for this request's database work (`civex.db.limits`), on an
     engine civex made itself: a statement that runs too long, or a transaction
     left idle too long, is ended by the server. A host's engine and a replica
-    are the host's to limit. A sync request may apply a large push and streams
-    file bodies with a transaction open, so it gets longer statements and no
-    idle deadline. Long work inside a request lifts both (`without_limits`)."""
+    are the host's to limit. A sync request may apply a large push, so it gets
+    longer statements; it holds no transaction while a body is read or the
+    bucket is called (`peer`, `AppContext.outside_transaction`), so the idle
+    deadline applies to it too. Long work inside a request lifts both (`without_limits`)."""
     if project.engine is not None or ctx.on_read_engine:
         return
     from civex.db.limits import limit_session
@@ -186,9 +187,9 @@ def _limit_request(ctx: AppContext, project: Project, request: Request) -> None:
     limits = DBLimits.for_config(project.config.db)
     if _is_sync(request):
         statement = limits.statement_timeout * SYNC_STATEMENT_FACTOR
-        idle: int | None = None
     else:
-        statement, idle = limits.statement_timeout, limits.idle_transaction_timeout
+        statement = limits.statement_timeout
+    idle: int | None = limits.idle_transaction_timeout
     limit_session(ctx._session, statement, idle)
 
 

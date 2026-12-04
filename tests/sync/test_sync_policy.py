@@ -252,6 +252,7 @@ _PG = os.environ.get("CIVEX_TEST_POSTGRES_URL")
 @pytest.mark.skipif(not _PG, reason="CIVEX_TEST_POSTGRES_URL not set")
 def test_postgres_deadlines_are_set_local_to_the_transaction(tmp_path):
     from sqlalchemy import text
+    from sqlalchemy.orm import Session
 
     from .test_postgres_authority import _pg_authority
 
@@ -263,11 +264,23 @@ def test_postgres_deadlines_are_set_local_to_the_transaction(tmp_path):
 
         sync_policy.deadlines(_Request("feed"), pg)
         assert shown("lock_timeout") == "30s" and shown("statement_timeout") == "15s"
-        pg.commit()  # SET LOCAL ends with the transaction: nothing leaks
+        # The request's own later transactions keep them (`peer` commits after
+        # it has authenticated, to hold no connection over a body): SET LOCAL,
+        # applied again as each begins ...
+        pg.commit()
+        assert shown("lock_timeout") == "30s" and shown("statement_timeout") == "15s"
+        # ... and nothing leaks: another session on the same engine (a pooled
+        # connection the request used) has none.
+        with Session(session.get_bind()) as other:
+            assert other.execute(text("SHOW lock_timeout")).scalar_one() == "0"
+        pg.commit()
+        session.info.clear()  # (a new request)
         assert shown("lock_timeout") == "0" and shown("statement_timeout") == "0"
+        pg.commit()
         sync_policy.deadlines(_Request("push"), pg)
         assert shown("lock_timeout") == "30s" and shown("statement_timeout") == "0"
         pg.commit()
+        session.info.clear()
         sync_policy.deadlines(_Request("download_file"), pg)
         assert shown("lock_timeout") == "0"
 

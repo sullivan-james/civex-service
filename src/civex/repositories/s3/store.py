@@ -30,12 +30,14 @@ import tempfile
 import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import AsyncIterable, Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import wait as futures_wait
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, BinaryIO, cast
+
+import anyio.to_thread
 
 from civex.config import S3_VOLUME, S3Config
 from civex.domain.exceptions import ConfigError
@@ -52,11 +54,13 @@ from civex.domain.dtos import (
     VolumeStatus,
 )
 from civex.domain.exceptions import (
+    BucketBusyError,
     GCAlreadyRunningError,
     ValidationError,
     VolumeUnavailableError,
 )
 from civex.repositories.local import inventory
+from civex.repositories.streaming import pump, release_connection
 from civex.server.files import attachment
 
 if TYPE_CHECKING:
@@ -110,6 +114,11 @@ S3_BUFFER_FILE_MAX = 8 * 1024**2
 S3_TRIES = 5
 S3_BACKOFF_SECONDS = 0.2
 S3_BACKOFF_MAX_SECONDS = 5.0
+# What a device is told to wait when the bucket stays busy past those tries.
+S3_BUSY_RETRY_AFTER_SECONDS = 5
+# Seconds to connect to the bucket, and to wait for its answer to a request.
+S3_CONNECT_TIMEOUT_SECONDS = 10
+S3_READ_TIMEOUT_SECONDS = 60
 _RETRY_CODES = (
     "SlowDown",
     "ServiceUnavailable",
@@ -307,8 +316,9 @@ def _env_credentials(config: S3Config) -> dict[str, str]:
     return out
 
 
-_CLIENTS: dict[tuple[Any, ...], Any] = {}
+_CLIENTS: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
 _CLIENTS_LOCK = threading.Lock()
+_CLIENT_BUILDING: dict[tuple[Any, ...], threading.Lock] = {}
 _CLIENTS_MAX = 64
 # What else decides which credentials a client finds (boto3 reads these when
 # the client is made): a change to any of them is another client.
@@ -326,26 +336,52 @@ _AMBIENT = (
 )
 
 
+def client_key(config: S3Config) -> tuple[Any, ...]:
+    """What makes one client differ from another: only what `_build_client`
+    reads (the endpoint, region, profile, which variables hold the keys and
+    their values, and the ambient credentials). Not the bucket, the prefix or
+    `direct`: a client talks to any bucket of its endpoint, so every project
+    on one bucket (or one account) shares one client, its connections and its
+    retry state."""
+    return (
+        config.endpoint,
+        config.region,
+        config.profile,
+        tuple(sorted(_env_credentials(config).items())),
+        tuple(os.environ.get(name) for name in _AMBIENT),
+    )
+
+
 def boto_client(config: S3Config) -> Any:
     """A boto3 S3 client for `config`: credentials from the environment
     variables it names (`access_key_env` ...), else the named profile or the
     default chain / machine's role; never from config.toml. One client is kept
-    for each config and set of credentials (a store is built for every request,
-    and making a client costs about 0.3 s of CPU; boto3 clients are safe to
-    share between threads), so configs with different variables stay
-    independent and a changed variable is a new client."""
-    key = (
-        dataclasses.astuple(config),
-        tuple(sorted(_env_credentials(config).items())),
-        tuple(os.environ.get(name) for name in _AMBIENT),
-    )
+    for each endpoint and set of credentials (`client_key`; a store is built
+    for every request, and making a client costs about 0.3 s of CPU; boto3
+    clients are safe to share between threads), so configs with different
+    variables stay independent and a changed variable is a new client. The
+    cache keeps the most recently used `_CLIENTS_MAX`; a client is made
+    outside the lock every caller shares, so one being made (0.3 s) holds up
+    only the callers that want that same client."""
+    key = client_key(config)
     with _CLIENTS_LOCK:
         client = _CLIENTS.get(key)
-        if client is None:
-            client = _build_client(config)
-            if len(_CLIENTS) >= _CLIENTS_MAX:
-                _CLIENTS.pop(next(iter(_CLIENTS)))
+        if client is not None:
+            _CLIENTS.move_to_end(key)
+            return client
+        building = _CLIENT_BUILDING.setdefault(key, threading.Lock())
+    with building:
+        with _CLIENTS_LOCK:
+            client = _CLIENTS.get(key)
+            if client is not None:
+                _CLIENTS.move_to_end(key)
+                return client
+        client = _build_client(config)
+        with _CLIENTS_LOCK:
             _CLIENTS[key] = client
+            _CLIENT_BUILDING.pop(key, None)
+            while len(_CLIENTS) > _CLIENTS_MAX:
+                _CLIENTS.popitem(last=False)
         return client
 
 
@@ -368,8 +404,14 @@ def _build_client(config: S3Config) -> Any:
         "signature_version": "s3v4",
         # Enough connections for every request civex sends side by side.
         "max_pool_connections": S3_POOL_CONNECTIONS,
-        # civex sends again itself (`_with_retries`): the two don't multiply.
-        "retries": {"mode": "standard", "total_max_attempts": 2},
+        # civex sends again itself (`_with_retries`, with its own pauses): one
+        # retry layer. "adaptive" adds what that one lacks, a rate limit this
+        # client puts on itself once the bucket says "slow down", shared by
+        # every project that uses the client.
+        "retries": {"mode": "adaptive", "total_max_attempts": 2},
+        "connect_timeout": S3_CONNECT_TIMEOUT_SECONDS,
+        "read_timeout": S3_READ_TIMEOUT_SECONDS,
+        "tcp_keepalive": True,
     }
     if config.endpoint:
         # MinIO and friends serve one host: the bucket is in the path.
@@ -520,17 +562,23 @@ class S3ObjectStore:
         collection_id: str | None = None,
     ) -> FileRef:
         """Hashed as it arrives into a scratch file (the key is the hash, so it
-        can't be known before the end), then sent to the bucket."""
+        can't be known before the end), then sent to the bucket. The disk and
+        the bucket are used on worker threads, so a slow one stops no other
+        request."""
         hasher = hashlib.sha256()
-        size = 0
         with self._scratch() as (path, f):
-            async for chunk in chunks:
-                if chunk:
-                    hasher.update(chunk)
-                    f.write(chunk)
-                    size += len(chunk)
-            f.close()
-            return self._upload(path, hasher.hexdigest(), size, original_filename)
+
+            def write(data: bytes | bytearray) -> None:
+                hasher.update(data)
+                f.write(data)
+
+            size = await pump(chunks, write)
+
+            def send() -> FileRef:
+                f.close()
+                return self._upload(path, hasher.hexdigest(), size, original_filename)
+
+            return await anyio.to_thread.run_sync(send)
 
     def put_chunks(
         self,
@@ -676,6 +724,7 @@ class S3ObjectStore:
 
         stored: list[str] = []
         error: Exception | None = None
+        self._idle()
         for (sha, size, _), done in in_parallel(
             lambda f: twin.put_known(f[0], f[2], f[1]), wanted(), workers
         ):
@@ -737,6 +786,7 @@ class S3ObjectStore:
         def cost(item: tuple[str, int]) -> int:
             return item[1] if item[1] <= S3_BUFFER_FILE_MAX else 0
 
+        self._idle()
         for (sha, _), done in in_parallel(fetch, files, workers, limit, cost):
             yield sha, done.result()
 
@@ -883,14 +933,30 @@ class S3ObjectStore:
     def _ref(self, sha256: str, filename: str, size: int) -> FileRef:
         return FileRef(sha256=sha256, filename=filename, size=size, volume=self.name)
 
+    def _idle(self) -> None:
+        """Before a call to the bucket in a request that moves bytes
+        (`AppContext.outside_transaction`): end the transaction the caller has
+        open, so no database connection waits idle on the bucket."""
+        release_connection(self._session)
+
     def _call(self, method: Any, *args: Any, **kwargs: Any) -> Any:
         """One call to the bucket, with a failure to reach it said in civex's
         terms (the volume isn't available; trying again may work)."""
+        self._idle()
         try:
             return _with_retries(method, *args, **kwargs)
         except Exception as e:
             if _is_missing(e):
                 raise
+            if _retryable(e):
+                # Slow down, a 5xx, a timeout, after civex asked again: the
+                # bucket is there and busy, not full or gone. The caller waits
+                # and asks again (503 + Retry-After), it does not give up.
+                raise BucketBusyError(
+                    f"The bucket '{self._cfg.bucket}' is busy: wait a moment and "
+                    f"try again ({_error_code(e) or type(e).__name__})",
+                    retry_after=S3_BUSY_RETRY_AFTER_SECONDS,
+                ) from e
             raise VolumeUnavailableError(
                 f"The bucket '{self._cfg.bucket}' can't be reached: {e}"
             ) from e
@@ -946,6 +1012,7 @@ class S3ObjectStore:
         """Each object's size, asked of the bucket several at once; those it
         hasn't got are left out."""
         out: dict[str, int] = {}
+        self._idle()
         for sha, done in in_parallel(self._head, shas):
             size = done.result()
             if size is not None:
@@ -1377,6 +1444,7 @@ class S3ObjectStore:
 
         out: list[FileRef | Exception] = []
         copied: list[StagedUpload] = []
+        self._idle()
         for i, done in in_parallel(promote, range(len(uploads)), workers):
             u = uploads[i]
             try:
@@ -1399,6 +1467,7 @@ class S3ObjectStore:
     ) -> list[DirectUpload | None]:
         """`upload_target` for many (upload id, size, sha256), several at once
         (a file in parts costs a request to begin its multipart upload)."""
+        self._idle()
         return [
             done.result()
             for _, done in in_parallel(

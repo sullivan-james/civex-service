@@ -28,6 +28,7 @@ from civex.domain.exceptions import (
     VolumeUnavailableError,
     WorkflowValidationError,
 )
+from civex.server.errors import volume_unavailable
 from civex.server.background import run_pending_jobs
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
@@ -955,7 +956,7 @@ async def _form_inputs(
                         input_collection,
                     )
                 except (AllVolumesFull, VolumeUnavailableError) as e:
-                    raise HTTPException(507, detail=str(e))
+                    raise volume_unavailable(e)
                 refs.append(ref.to_dict())
         if refs:
             resolved[input_name] = refs
@@ -1093,7 +1094,7 @@ async def _make_up(ctx: AppContext, form: Any, spec: MadeUpRecord) -> str:
                 str(dataset.id),
             )
         except (AllVolumesFull, VolumeUnavailableError) as e:
-            raise HTTPException(507, detail=str(e))
+            raise volume_unavailable(e)
         data = _with_file(data, field, dtype, ref)
     try:
         ctx.record_svc.get(str(record_id))
