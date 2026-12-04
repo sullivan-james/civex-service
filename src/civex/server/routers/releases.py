@@ -331,19 +331,20 @@ def create_release(
     permission to change the project's structure. Refused on a synced copy
     with changes the server hasn't got yet (sync first)."""
     values = body.values()
-    made = ctx.release_svc.create(
-        body.name,
-        body.title,
-        body.scope(),
-        description=values.get("description"),
-        authors=values.get("authors"),
-        licence=values.get("licence"),
-        doi=values.get("doi"),
-        keywords=values.get("keywords"),
-        include_workflows=body.include_workflows,
-        progress=progress,
-        publish=body.publish,
-    )
+    with ctx.unlimited():
+        made = ctx.release_svc.create(
+            body.name,
+            body.title,
+            body.scope(),
+            description=values.get("description"),
+            authors=values.get("authors"),
+            licence=values.get("licence"),
+            doi=values.get("doi"),
+            keywords=values.get("keywords"),
+            include_workflows=body.include_workflows,
+            progress=progress,
+            publish=body.publish,
+        )
     ctx.commit()
     return ReleaseResponse.from_dto(made)
 

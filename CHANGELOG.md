@@ -6,6 +6,16 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+### Fixed
+
+- **Settings › Data retention no longer slows a large PostgreSQL project to a crawl.** Counting and removing the history of records that no longer exist read the records again for every history entry once the project was large (hours for a million entries). It, and three other queries like it, now take seconds.
+
+### Added
+
+- **Time limits for PostgreSQL work.** A request to civex's own server stops a query after 30 seconds (two minutes for sync) and says it took too long, and the database cancels a query whose computer has gone away (checked every 10 seconds, PostgreSQL 14 and later). Imports, retention, releases, permanent deletes, file clean-up and database upgrades are exempt. Set them in `[db]` (`statement_timeout`, `idle_transaction_timeout`, off by default, and `client_check_interval`) or with `CIVEX_DB_*` environment variables. A host that passes its own engine sets its own limits on it.
+
 ## v2.5.3 — an upload never replaces a stored file (2026-12-04)
 
 ### Fixed

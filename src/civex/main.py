@@ -124,7 +124,7 @@ def _upgrade_database() -> None:
     is nothing to upgrade; a project or database that cannot be read is left
     for the server to report."""
     from civex.cli.utils import stderr_migration_progress
-    from civex.config import PartitionLayout, load_config
+    from civex.config import DBLimits, PartitionLayout, load_config
     from civex.context import _get_engine
     from civex.db.migrate import ensure_schema_current
     from civex.domain.exceptions import ConfigError, DatabaseTooNewError
@@ -132,7 +132,7 @@ def _upgrade_database() -> None:
 
     try:
         db = load_config().db
-        engine = _get_engine(db.url)
+        engine = _get_engine(db.url, DBLimits.for_config(db).client_check_interval)
         ensure_schema_current(
             engine, PartitionLayout.for_config(db), progress=stderr_migration_progress()
         )

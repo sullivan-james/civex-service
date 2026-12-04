@@ -241,12 +241,13 @@ async def import_bundle(
             while chunk := await file.read(1024 * 1024):
                 out.write(chunk)
         try:
-            result = ctx.bundle_svc.import_bundle(
-                path,
-                progress,
-                label=_label(file.filename),
-                install_code=install,
-            )
+            with ctx.unlimited():
+                result = ctx.bundle_svc.import_bundle(
+                    path,
+                    progress,
+                    label=_label(file.filename),
+                    install_code=install,
+                )
         except BundleError as e:
             raise HTTPException(status_code=400, detail=str(e))
         ctx.commit()

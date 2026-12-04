@@ -7,7 +7,7 @@ from dataclasses import replace
 from fastapi import Depends, Request
 from sqlalchemy.exc import OperationalError
 
-from civex.config import load_config
+from civex.config import SYNC_STATEMENT_FACTOR, DBLimits, load_config
 from civex.context import AppContext, build_context
 from civex.domain import features as features_
 from civex.domain.permissions import EDIT_WORKFLOWS
@@ -18,7 +18,7 @@ from civex.domain.exceptions import (
     FeatureUnavailableError,
 )
 from civex.project import Project
-from civex.server.errors import is_busy_error
+from civex.server.errors import BusyError, is_busy_error
 
 
 def _recovery_failure_message(result) -> str:  # noqa: ANN001 — ContainerRecoveryResult
@@ -168,23 +168,56 @@ def requires_any(*wanted: str):  # noqa: ANN201 - a FastAPI dependency marker
     return Depends(check)
 
 
+def _limit_request(ctx: AppContext, project: Project, request: Request) -> None:
+    """Deadlines for this request's database work (`civex.db.limits`), on an
+    engine civex made itself: a statement that runs too long, or a transaction
+    left idle too long, is ended by the server. A host's engine and a replica
+    are the host's to limit. A sync request may apply a large push and streams
+    file bodies with a transaction open, so it gets longer statements and no
+    idle deadline. Long work inside a request lifts both (`without_limits`)."""
+    if project.engine is not None or ctx.on_read_engine:
+        return
+    from civex.db.limits import limit_session
+
+    limits = DBLimits.for_config(project.config.db)
+    if "/sync/v1" in request.url.path:
+        statement = limits.statement_timeout * SYNC_STATEMENT_FACTOR
+        idle: int | None = None
+    else:
+        statement, idle = limits.statement_timeout, limits.idle_transaction_timeout
+    limit_session(ctx._session, statement, idle)
+
+
 def get_ctx(request: Request) -> Generator[AppContext, None, None]:
     project = current_project(request)
     ctx = _build_context_with_recovery(project)
+    _limit_request(ctx, project, request)
     _join_request_batch(ctx, request)
     try:
         yield ctx
         ctx.commit()
     except OperationalError as e:
         ctx._session.rollback()
-        if not is_busy_error(e):  # a wait that ran out is not a lost database
-            _recover_after_query_failure(project)
+        if is_busy_error(e):  # a wait that ran out is not a lost database
+            raise _busy(e) from e
+        _recover_after_query_failure(project)
         raise
     except Exception:
         ctx._session.rollback()
         raise
     finally:
         ctx.close()
+
+
+def _busy(error: OperationalError) -> BusyError:
+    """A wait or statement that ran past its deadline: answered 503 with
+    `Retry-After`, never as a lost database."""
+    if getattr(error.orig, "pgcode", None) == "57014":
+        return BusyError(
+            "The database stopped this because it took too long: nothing was "
+            "done. Try again, or ask for less at once"
+        )
+    return BusyError("The database is busy: nothing was done, try again")
 
 
 NEEDS_PRIMARY_STATE = "needs_primary"
@@ -212,6 +245,7 @@ def get_read_ctx(request: Request) -> Generator[AppContext, None, None]:
         # The replica is unreachable: the primary can answer.
         project = replace(project, needs_primary=True)
         ctx = _build_context_with_recovery(project, read_only=True)
+    _limit_request(ctx, project, request)
     if not ctx.on_read_engine:
         # Not served by a replica: exactly what `get_ctx` does.
         _join_request_batch(ctx, request)
@@ -223,8 +257,9 @@ def get_read_ctx(request: Request) -> Generator[AppContext, None, None]:
             ctx.commit()
     except OperationalError as e:
         ctx._session.rollback()
-        if not is_busy_error(e):  # a wait that ran out is not a lost database
-            _recover_after_query_failure(project)
+        if is_busy_error(e):  # a wait that ran out is not a lost database
+            raise _busy(e) from e
+        _recover_after_query_failure(project)
         raise
     except Exception:
         ctx._session.rollback()

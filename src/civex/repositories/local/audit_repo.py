@@ -889,11 +889,14 @@ class LocalAuditRepository:
         return entries or 0
 
     def _drop_empty_batches(self) -> int:
-        used = select(AuditLog.batch_id).where(AuditLog.batch_id.is_not(None))
+        # NOT EXISTS, never NOT IN (SELECT ...): PostgreSQL can't turn NOT IN
+        # into an anti-join, and past `work_mem` it rescans the subquery for
+        # every row (`tests/test_db_limits.py`).
+        used = select(AuditLog.id).where(AuditLog.batch_id == AuditBatch.id)
         return (
             self._s.execute(
                 delete(AuditBatch)
-                .where(AuditBatch.id.not_in(used))
+                .where(~used.exists())
                 .execution_options(synchronize_session=False)
             ).rowcount  # type: ignore[attr-defined]
             or 0
@@ -922,7 +925,10 @@ class LocalAuditRepository:
     def _orphaned(self):
         return (
             AuditLog.entity_type == "record",
-            AuditLog.entity_id.not_in(select(Record.id)),
+            # NOT EXISTS: an anti-join. NOT IN (SELECT ...) rescans `records`
+            # for every history row once it outgrows `work_mem` (hours, on a
+            # project with a million entries).
+            ~select(Record.id).where(Record.id == AuditLog.entity_id).exists(),
         )
 
     def count_orphaned_records(self) -> int:
