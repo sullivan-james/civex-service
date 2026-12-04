@@ -168,6 +168,10 @@ def requires_any(*wanted: str):  # noqa: ANN201 - a FastAPI dependency marker
     return Depends(check)
 
 
+def _is_sync(request: Request) -> bool:
+    return "/sync/v1" in request.url.path
+
+
 def _limit_request(ctx: AppContext, project: Project, request: Request) -> None:
     """Deadlines for this request's database work (`civex.db.limits`), on an
     engine civex made itself: a statement that runs too long, or a transaction
@@ -180,7 +184,7 @@ def _limit_request(ctx: AppContext, project: Project, request: Request) -> None:
     from civex.db.limits import limit_session
 
     limits = DBLimits.for_config(project.config.db)
-    if "/sync/v1" in request.url.path:
+    if _is_sync(request):
         statement = limits.statement_timeout * SYNC_STATEMENT_FACTOR
         idle: int | None = None
     else:
@@ -199,6 +203,8 @@ def get_ctx(request: Request) -> Generator[AppContext, None, None]:
     except OperationalError as e:
         ctx._session.rollback()
         if is_busy_error(e):  # a wait that ran out is not a lost database
+            if _is_sync(request):
+                raise  # sync_policy answers it in its own words
             raise _busy(e) from e
         _recover_after_query_failure(project)
         raise
@@ -258,6 +264,8 @@ def get_read_ctx(request: Request) -> Generator[AppContext, None, None]:
     except OperationalError as e:
         ctx._session.rollback()
         if is_busy_error(e):  # a wait that ran out is not a lost database
+            if _is_sync(request):
+                raise  # sync_policy answers it in its own words
             raise _busy(e) from e
         _recover_after_query_failure(project)
         raise
