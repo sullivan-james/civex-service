@@ -293,6 +293,18 @@ class FileService:
             parts,
         )
 
+    def held_ref(self, sha256: str, filename: str) -> FileRef | None:
+        """A reference to content already held (an upload just finished), as
+        storing it would have given; None when it isn't held or isn't the
+        caller's to have."""
+        if not self.readable(sha256):
+            return None
+        rows = self._store.copies([sha256]).get(sha256)
+        if not rows:
+            return None
+        volume, size = rows[0]
+        return FileRef(sha256=sha256, filename=filename, size=size, volume=volume)
+
     def abort_upload(self, ticket: str) -> None:
         """Drop a direct upload that will not be finished (a person stopped
         it): what was staged goes."""
