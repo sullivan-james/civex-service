@@ -203,6 +203,10 @@ class HttpSyncTransport:
         # Set once an authority has refused the pack download route.
         self._no_pack_downloads = False
         self._parts: ThreadPoolExecutor | None = None
+        # Where storage serves a file being fetched in ranges (the presigned
+        # URL the authority last pointed at), so each range goes straight
+        # there; dropped once it expires, and asked for again.
+        self._storage_urls: dict[str, str] = {}
 
     def close(self) -> None:
         """Close the connections this transport holds open."""
@@ -585,8 +589,10 @@ class HttpSyncTransport:
         """A file's answer, open: the authority's own (the bytes asked for, when
         it does ranges), or storage's when it sends the device there (a 307,
         fetched without the session: the URL is the leave, and the session must
-        not go to another host; `from_storage` is set on that answer, which is
-        the whole file). FileNotFoundError when it has not got the file."""
+        not go to another host; `from_storage` is set on that answer). Storage
+        is asked for the same range (S3 does ranges), and its URL is kept for
+        the file's other ranges (`_storage_urls`). FileNotFoundError when it
+        has not got the file."""
         extra = (
             {"Range": f"bytes={byte_range[0]}-{byte_range[1]}"} if byte_range else None
         )
@@ -599,8 +605,10 @@ class HttpSyncTransport:
             if response.status in (301, 302, 303, 307, 308):
                 location = response.header("Location")
                 response.close()
-                response = self._open_storage(location, sha256)
+                response = self._open_storage(location, sha256, byte_range)
                 response.from_storage = True  # type: ignore[attr-defined]
+                if byte_range is not None:
+                    self._storage_urls[sha256] = location
         except SyncError as e:
             if e.status == 404:  # the server answered: it doesn't have it
                 raise FileNotFoundError(sha256) from e
@@ -629,8 +637,15 @@ class HttpSyncTransport:
         says (Content-Range) how big it is, and the other ranges follow, several
         at a time, written into a temporary file where each belongs. An answer
         with the whole file (a server that does no ranges, or a bucket's
-        presigned download) is one stream, never asked for again. The caller
-        checks the hash of the whole, and closes the spool."""
+        presigned download that ignored the range) is one stream, never asked
+        for again. The caller checks the hash of the whole, and closes the
+        spool."""
+        try:
+            return self._fetch_file(sha256, stop)
+        finally:
+            self._storage_urls.pop(sha256, None)
+
+    def _fetch_file(self, sha256: str, stop: threading.Event | None) -> Any:
         try:
             reply = self._open_file(sha256, (0, DOWNLOAD_PART_BYTES - 1))
         except FileNotFoundError:
@@ -697,7 +712,21 @@ class HttpSyncTransport:
             raise
 
     def _open_range(self, sha256: str, first: int, last: int) -> Reply:
-        reply = self._open_file(sha256, (first, last))
+        """One range of a file: straight from storage when the authority sent
+        this file there (its URL, until it expires: then the authority is asked
+        again, and points at a fresh one), else from the authority."""
+        reply: Reply | None = None
+        if url := self._storage_urls.get(sha256):
+            try:
+                reply = self._open_storage(url, sha256, (first, last))
+            except SyncError as e:
+                if e.status not in (400, 403):  # expired (403; some say 400)
+                    raise
+                log.debug("storage URL for %s expired; asking again", sha256[:12])
+                if self._storage_urls.get(sha256) == url:
+                    self._storage_urls.pop(sha256, None)
+        if reply is None:
+            reply = self._open_file(sha256, (first, last))
         if reply.status != 206 or not reply.header("Content-Range").startswith(
             f"bytes {first}-{last}/"
         ):
@@ -984,14 +1013,22 @@ class HttpSyncTransport:
 
         return self._again_if_expired(call)
 
-    def _open_storage(self, url: str, sha256: str) -> Reply:
+    def _open_storage(
+        self, url: str, sha256: str, byte_range: tuple[int, int] | None = None
+    ) -> Reply:
         """GET from storage (a presigned URL), with none of the authority's
-        headers. Storage saying it hasn't the object is FileNotFoundError."""
+        headers but the range asked for. Storage saying it hasn't the object is
+        FileNotFoundError."""
         if not url:
             raise SyncError("The server pointed at storage without saying where")
         reply = self._wire.request(
             "GET",
             url,
+            headers=(
+                {"Range": f"bytes={byte_range[0]}-{byte_range[1]}"}
+                if byte_range
+                else None
+            ),
             timeout=self._timeout,
             stream=True,
             raise_for_status=False,
