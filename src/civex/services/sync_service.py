@@ -532,9 +532,25 @@ class SyncService:
             ),
             joined=joined,
             device_name=name,
-            last_error=meta.last_error,
-            last_error_at=meta.last_error_at,
+            **self._current_error(meta),
         )
+
+    def _current_error(self, meta: Any) -> dict[str, str | None]:
+        """The last sync's error, only while it is the latest word: one a
+        later successful sync (or leaving the server it came from) has
+        answered is never shown as current."""
+        stale = (
+            not self.configured
+            or not meta.last_error
+            or bool(
+                meta.last_synced_at
+                and meta.last_error_at
+                and meta.last_synced_at >= meta.last_error_at
+            )
+        )
+        if stale:
+            return {"last_error": None, "last_error_at": None}
+        return {"last_error": meta.last_error, "last_error_at": meta.last_error_at}
 
     def status(self) -> SyncStatus:
         meta = self._repo.meta()
@@ -556,8 +572,7 @@ class SyncService:
             open_conflicts=self._repo.count_conflicts("open"),
             cursor=meta.cursor,
             last_synced_at=meta.last_synced_at,
-            last_error=meta.last_error,
-            last_error_at=meta.last_error_at,
+            **self._current_error(meta),
             running=sync_running(self._config.civex_dir),
             interval_seconds=self._config.sync.interval_seconds,
             serving=self._config.sync.serve,
@@ -1322,6 +1337,11 @@ class SyncService:
         with sync_lock(self._config.civex_dir, wait=None, on_wait=waiting):
             self._config.sync.remote = None
             self._config_store.save(self._config)
+            try:  # what the server it left said is not about the next one
+                self._repo.clear_error()
+                self._commit()
+            except Exception:  # noqa: BLE001 - leaving is what matters
+                self._repo.rollback()
         if remote and forget:
             user_state.forget_authority(remote)
 
