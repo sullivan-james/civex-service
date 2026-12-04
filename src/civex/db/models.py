@@ -1364,6 +1364,11 @@ class ServerLack(Base):
         default=_now,
         server_default=func.current_timestamp(),
     )
+    # The server has the file but sent bytes that do not hash to its name: not
+    # missing, damaged (asked for again after its own, longer waits).
+    damaged: Mapped[bool] = mapped_column(
+        nullable=False, default=False, server_default=false()
+    )
 
 
 class SyncOp(Base):

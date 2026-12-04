@@ -85,6 +85,11 @@ DOWNLOAD_PART_TRIES = 3
 # How often a part's refused URL is asked for again before its upload is
 # given up for this pass.
 UPLOAD_URL_TRIES = 3
+# Answers that say the authority has no such route (and will not have it on
+# the next pack either).
+ABSENT_ROUTE = (404, 405, 501)
+# How long a report of a damaged file waits for the authority to check it.
+SUSPECT_SECONDS = 60.0
 # What a pack's answer, and a file's, is held in: memory up to this, then a
 # temporary file. With 6 packs and 12 files in hand, 6 ranges and their
 # buffers, a download holds at most about 48 MB.
@@ -834,10 +839,13 @@ class HttpSyncTransport:
                 )
             except SyncError as e:
                 # Whatever the reason (an authority without the route, one that
-                # refuses it, one that is busy), the files are asked for one at
-                # a time: a host that lags behind must not stop a download.
+                # refuses it, one that is busy), these files are asked for one
+                # at a time: a host that lags behind must not stop a download.
+                # Only an authority that has no such route is not asked again
+                # in this pass; a busy moment costs this pack alone.
                 log.debug("Pack download refused (%s): one by one", e)
-                self._no_pack_downloads = True
+                if e.status in ABSENT_ROUTE:
+                    self._no_pack_downloads = True
                 answer.alone = list(shas)
                 return answer
             wanted = set(shas)
@@ -900,7 +908,8 @@ class HttpSyncTransport:
                 )
             except SyncError as e:
                 log.debug("Download links refused (%s): one by one", e)
-                self._no_pack_downloads = True
+                if e.status in ABSENT_ROUTE:
+                    self._no_pack_downloads = True
                 answer.alone = list(shas)
                 return answer
             wanted = set(shas)
@@ -1026,6 +1035,23 @@ class HttpSyncTransport:
                 return self._open_file(sha256)
             raise
         return response
+
+    def suspect_file(self, sha256: str) -> None:
+        """Tell the authority a file came down with the wrong content, so it
+        reads its own copy back and drops it if it is damaged (the devices
+        that hold it send it again). Best effort: an authority that does not
+        have the route is not told."""
+        try:
+            self._json(
+                "POST",
+                f"/files/{sha256}/suspect",
+                {},
+                timeout=SUSPECT_SECONDS,
+                idempotent=True,
+            )
+        except SyncError as e:
+            if e.status not in (404, 405, 501):
+                raise
 
     def file_chunks(self, sha256: str) -> Iterator[bytes]:
         """A file's bytes from the server, as they arrive. Asks at once, so a

@@ -246,9 +246,9 @@ def test_a_pack_with_a_corrupt_file_is_refused_by_its_hash(
 ):
     _damage(monkeypatch, limit=10**9, flip=200)  # a byte inside a file
     phone, files = _phone(project, server, [2000 + i for i in range(10)])
-    with pytest.raises(SyncError, match="wrong content"):
-        phone.sync_svc.fetch_files()
+    report = phone.sync_svc.fetch_files()  # the bad one is skipped, not fatal
     phone.commit()
+    assert report.damaged and phone.sync_svc.status().files_damaged >= 1
     for sha, content in files.items():  # nothing half-written is kept
         if phone.file_svc.exists(sha):
             assert phone.file_svc.retrieve(sha) == content

@@ -1438,6 +1438,54 @@ def download_file(sha256: str, call: Peer = Depends(peer)):
     return StreamingResponse(svc.stream(sha256), media_type="application/octet-stream")
 
 
+class SyncSuspectResponse(BaseModel):
+    held: bool = Field(description="The authority holds the file.")
+    intact: bool = Field(
+        description="Its copy hashes to its name (false: it was damaged and has "
+        "been dropped; the devices that hold the file send it again)."
+    )
+
+
+# One check at a time per process, and a file once in a while: a check reads
+# the whole file.
+_suspect_lock = threading.Lock()
+_suspected: dict[tuple[str, str], tuple[float, bool | None]] = {}
+SUSPECT_RECHECK_SECONDS = 600.0
+
+
+@router.post("/files/{sha256}/suspect", response_model=SyncSuspectResponse)
+def suspect_file(sha256: str, call: Peer = Depends(peer)):
+    """A device downloaded this file and got bytes that do not hash to its
+    name: the authority reads its own copy back, drops it if it is damaged (a
+    device that holds the file then sends it again) and says what it found.
+    One check at a time, and a file already checked in the last ten minutes
+    answers as before."""
+    _a_sha(sha256)
+    now = time.monotonic()
+    memo = (call.ctx.file_svc.project_key(), sha256)
+    seen = _suspected.get(memo)
+    if seen is not None and now - seen[0] < SUSPECT_RECHECK_SECONDS:
+        found = seen[1]
+    else:
+        if not _suspect_lock.acquire(blocking=False):
+            raise HTTPException(
+                429,
+                detail="Another file is being checked",
+                headers={"Retry-After": "5"},
+            )
+        try:
+            try:
+                found = call.ctx.file_svc.recheck(sha256)
+            except VolumeUnavailableError as e:
+                raise HTTPException(507, detail=str(e))
+        finally:
+            _suspect_lock.release()
+        if len(_suspected) > 1000:
+            _suspected.clear()
+        _suspected[memo] = (now, found)
+    return SyncSuspectResponse(held=found is not None, intact=found is not False)
+
+
 @router.post(
     "/files/pack/download",
     response_class=StreamingResponse,
