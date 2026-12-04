@@ -14,7 +14,9 @@ documented in `docs/guides/sync.md`.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import tempfile
 import hashlib
 import threading
 import time
@@ -38,6 +40,7 @@ from pydantic import ValidationError as PydanticValidationError
 from starlette.concurrency import run_in_threadpool
 
 from civex.context import AppContext
+from civex.repositories.s3.store import PutLane
 from civex.domain.dtos import UploadedPart
 from civex.domain.exceptions import (
     ConfigError,
@@ -890,9 +893,13 @@ async def upload_pack(request: Request, call: Peer = Depends(peer)):
 
     pack = _PackStream(request.stream(), settle)
     results: list[SyncPackedFile] = []
+    lane = files.put_lane()
     with files.batched():
         try:
-            await _store_pack(pack, call, results, stored)
+            if lane is not None:
+                await _send_pack(pack, call, results, stored, lane, settle)
+            else:
+                await _store_pack(pack, call, results, stored)
         except VolumeUnavailableError as e:
             settle(force=True)  # what was stored stays; the sender backs off
             raise HTTPException(507, detail=str(e))
@@ -929,6 +936,122 @@ async def _store_pack(
         results.append(
             SyncPackedFile(sha256=sha, stored=error is None, error=error, code=code)
         )
+
+
+async def _send_pack(
+    pack: _PackStream,
+    call: Peer,
+    results: list[SyncPackedFile],
+    stored: list[int],
+    lane: PutLane,
+    settle: Callable[[], None],
+) -> None:
+    """A pack into a bucket: each file is read and hashed here, in order, and
+    then sent to its own key while the next is read (`PutLane`: so many at
+    once, so many bytes in memory; a big one waits in a temporary file). Only
+    bytes that hash to their name are sent. The answer for each is given once
+    it has landed; a bucket that can't be reached fails the pack (507) once
+    the files on their way have landed and been recorded."""
+    total = 0
+    waiting: dict[str, list[int]] = {}  # sent, not landed: where to answer
+
+    def landed() -> None:
+        for sha in lane.settled():
+            stored[0] += 1
+            for at in waiting.pop(sha, []):
+                results[at] = SyncPackedFile(sha256=sha, stored=True)
+
+    async def drain() -> None:
+        while (oldest := lane.oldest()) is not None:
+            settle()
+            await asyncio.wrap_future(oldest)
+            landed()
+
+    async def make_room(size: int) -> None:
+        while not lane.room(size):
+            oldest = lane.oldest()
+            assert oldest is not None
+            settle()  # nothing written stays open over the wait
+            await asyncio.wrap_future(oldest)
+            landed()
+
+    try:
+        while (head := await pack.header()) is not None:
+            sha, size = head
+            total += size
+            if len(results) >= PACK_MAX_FILES or total > PACK_MAX_BYTES:
+                raise HTTPException(413, detail="That pack is too big")
+            error: str | None = None
+            code: str | None = None
+            if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+                error = "Not a sha256"
+            elif (why := call.ctx.authority_svc.refuses_file(sha)) is not None:
+                error, code = why, FILE_NOT_STORED
+            elif size > PACK_FILE_MAX:
+                error = "That file is too big for a pack"
+            if error is not None:
+                await pack.skip()
+                results.append(
+                    SyncPackedFile(sha256=sha, stored=False, error=error, code=code)
+                )
+                continue
+            held = lane.holds(sha)
+            if not held:
+                await make_room(size)
+            digest = hashlib.sha256()
+            body: bytearray | None = None
+            spool: Any = None
+            if not held and lane.buffers(size):
+                body = bytearray()
+            elif not held:
+                spool = tempfile.NamedTemporaryFile(
+                    prefix="civex-pack-", suffix=".part", delete=False
+                )
+            try:
+                async for chunk in pack.body():
+                    digest.update(chunk)
+                    if body is not None:
+                        body += chunk
+                    elif spool is not None:
+                        spool.write(chunk)
+            except BaseException:
+                if spool is not None:
+                    spool.close()
+                    Path(spool.name).unlink(missing_ok=True)
+                raise
+            if spool is not None:
+                spool.close()
+            at = len(results)
+            if digest.hexdigest() != sha:
+                if spool is not None:
+                    Path(spool.name).unlink(missing_ok=True)
+                results.append(
+                    SyncPackedFile(
+                        sha256=sha,
+                        stored=False,
+                        error="The content does not match that hash",
+                    )
+                )
+            elif held:
+                results.append(SyncPackedFile(sha256=sha, stored=True))
+            else:
+                # Answered once it lands (a failure fails the whole pack).
+                results.append(SyncPackedFile(sha256=sha, stored=False))
+                waiting.setdefault(sha, []).append(at)
+                lane.send(
+                    sha, size, bytes(body) if body is not None else Path(spool.name)
+                )
+                body = None
+            landed()
+            if lane.failed() is not None:
+                break
+        await drain()
+        if (failure := lane.failed()) is not None:
+            raise failure
+    except BaseException:
+        lane.abandon()  # (what is on its way lands, and is recorded)
+        landed()
+        raise
 
 
 def _parts_ready(call: Peer) -> None:
@@ -1124,25 +1247,48 @@ def download_pack(body: SyncPackAsk, call: Peer = Depends(peer)):
             return f"{sha} absent\n".encode("ascii")
         return f"{sha} {size if packed else f'big {size}'}\n".encode("ascii")
 
+    # From a bucket the files are read ahead, several at once, within a byte
+    # budget (`read_many`), and sent in order: one at a time, each would cost
+    # the bucket's whole answer time.
+    ahead = svc.read_many(
+        [
+            (sha, size)
+            for sha, size, path, packed in plan
+            if packed and size and not path
+        ]
+    )
+
     def frames():
-        # File by file in small blocks: what is held is one block, whatever the
-        # size of the pack or of its files.
-        for sha, size, path, packed in plan:
-            yield head(sha, size, packed)
-            if not (packed and size):
-                continue
-            sent = 0
-            if path is not None:
-                with path.open("rb") as f:
-                    while block := f.read(PACK_BLOCK):
+        # File by file in small blocks: what is held is one block (or the
+        # read-ahead's budget), whatever the size of the pack or of its files.
+        try:
+            for sha, size, path, packed in plan:
+                yield head(sha, size, packed)
+                if not (packed and size):
+                    continue
+                sent = 0
+                if path is not None:
+                    with path.open("rb") as f:
+                        while block := f.read(PACK_BLOCK):
+                            sent += len(block)
+                            yield block
+                elif ahead is not None:
+                    got, reader = next(ahead)
+                    if got != sha or reader is None:
+                        raise OSError(f"{sha} could not be read")
+                    with reader:
+                        while block := reader.read(PACK_BLOCK):
+                            sent += len(block)
+                            yield block
+                else:
+                    for block in svc.stream(sha):
                         sent += len(block)
                         yield block
-            else:
-                for block in svc.stream(sha):
-                    sent += len(block)
-                    yield block
-            if sent != size:  # it changed under us: cut the stream, not lie
-                raise OSError(f"{sha} is not {size} bytes here")
+                if sent != size:  # it changed under us: cut the stream, not lie
+                    raise OSError(f"{sha} is not {size} bytes here")
+        finally:
+            if ahead is not None:
+                ahead.close()
 
     length = sum(
         len(head(sha, size, packed)) + (size or 0) * packed
