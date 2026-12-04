@@ -79,6 +79,7 @@ OS_SENSITIVE = {
     "test_subprocess_runtime.py",
     "test_subprocess_runtime_uv_e2e.py",
     "test_registry.py",
+    "test_pid_lock.py",
 }
 
 

@@ -13,12 +13,12 @@ import pytest
 from civex.pid_lock import LockBusy, held, owner, pid_lock
 
 _HOLD = """
-import sys, time
+import os, sys, time
 from pathlib import Path
 from civex.pid_lock import pid_lock
 
 with pid_lock(Path(sys.argv[1])):
-    Path(sys.argv[2]).touch()
+    Path(sys.argv[2]).write_text(str(os.getpid()))  # not the launcher's
     time.sleep(120)
 """
 
@@ -28,12 +28,12 @@ def test_a_killed_holders_lock_is_free(tmp_path: Path) -> None:
     child = subprocess.Popen([sys.executable, "-c", _HOLD, str(lock), str(ready)])
     try:
         deadline = time.monotonic() + 30
-        while not ready.exists():
+        while not (ready.exists() and ready.read_text()):
             assert child.poll() is None, "the holder did not start"
             assert time.monotonic() < deadline, "the holder never took the lock"
             time.sleep(0.05)
         assert held(lock)
-        assert owner(lock) == child.pid
+        assert owner(lock) == int(ready.read_text())
         with pytest.raises(LockBusy):
             with pid_lock(lock):
                 pass
@@ -41,6 +41,9 @@ def test_a_killed_holders_lock_is_free(tmp_path: Path) -> None:
         child.kill()  # SIGKILL: nothing of its own runs to let go
         child.wait()
     assert lock.exists()  # the file stays; only the lock went
+    deadline = time.monotonic() + 5  # (Windows lets go a moment after the end)
+    while held(lock) and time.monotonic() < deadline:
+        time.sleep(0.05)
     assert not held(lock)
     with pid_lock(lock):
         assert held(lock)
