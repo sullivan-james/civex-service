@@ -420,6 +420,19 @@ class FileService:
             raise ValidationError("This server takes no direct uploads")
         return self.tickets.read(ticket)
 
+    def download_urls(self, shas: list[str]) -> dict[str, str]:
+        """Where each of these held files can be fetched from directly (the
+        caller has checked they are held and readable); empty when civex must
+        serve them."""
+        many = getattr(self._store, "download_urls", None)
+        if many is not None:
+            return dict(many(shas))
+        out = {}
+        for sha in shas:
+            if (url := self._store.download_url(sha)) is not None:
+                out[sha] = url
+        return out
+
     def download_url(self, sha256: str, filename: str | None = None) -> str | None:
         """Where the bytes can be fetched from directly, or None when civex
         must serve them."""
