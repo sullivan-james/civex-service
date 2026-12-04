@@ -137,8 +137,11 @@ class RetentionService:
 
     def _thin(self, cutoff: datetime, chunk: int) -> Iterator[int]:
         after = None
+        cap = self._audit.first_recent_number(cutoff)
         while True:
-            done, after = self._audit.thin(cutoff, self._protect_unsynced, chunk, after)
+            done, after = self._audit.thin(
+                cutoff, self._protect_unsynced, chunk, after, cap
+            )
             if done:
                 yield done
             if after is None:
