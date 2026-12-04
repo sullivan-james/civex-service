@@ -1228,23 +1228,47 @@ class LocalAuditRepository:
     def _thinnable(self, before: datetime, protect_unsynced: bool) -> list:
         """A record change whose values may be dropped: old enough, not about a
         record that can still be restored (a restore needs them), not waiting
-        to be synced or settled, not a tombstone (it marks what is gone) and
-        not thinned already."""
+        to be synced or settled, not refused (a person may still review it or
+        send it again), not a tombstone (it marks what is gone) and not thinned
+        already."""
         return [
             *self._old_enough(before, protect_unsynced),
+            AuditLog.sync_state != "rejected",
             AuditLog.entity_type == "record",
             AuditLog.action != "purge",
             AuditLog.format != THINNED,
             AuditLog.apply_state.in_(("applied", "superseded")),
         ]
 
+    def first_recent_number(self, before: datetime) -> int | None:
+        """The lowest feed number (`hub_seq`) of an entry from `before` on: no
+        numbered entry at or above it is thinned, however old its time says it
+        is. Times come from the machines that made the changes (a wrong clock,
+        or a device that was away for a year), numbers from the authority; the
+        feed floor follows what is thinned, so thinning by time alone could
+        lift it to near the head and send every device to copy again."""
+        return self._s.scalar(
+            select(func.min(AuditLog.hub_seq)).where(
+                AuditLog.hub_seq.is_not(None), AuditLog.timestamp >= before
+            )
+        )
+
     def count_thinnable(self, before: datetime, protect_unsynced: bool) -> int:
         return (
             self._s.query(func.count(AuditLog.id))
-            .filter(*self._thinnable(before, protect_unsynced))
+            .filter(
+                *self._thinnable(before, protect_unsynced),
+                *self._below(self.first_recent_number(before)),
+            )
             .scalar()
             or 0
         )
+
+    @staticmethod
+    def _below(cap: int | None) -> list:
+        if cap is None:
+            return []
+        return [or_(AuditLog.hub_seq.is_(None), AuditLog.hub_seq < cap)]
 
     def thin(
         self,
@@ -1252,11 +1276,13 @@ class LocalAuditRepository:
         protect_unsynced: bool,
         limit: int,
         after: tuple[datetime, uuid.UUID] | None = None,
+        cap: int | None = None,
     ) -> tuple[int, tuple[datetime, uuid.UUID] | None]:
         """Drop the values of up to `limit` of the entries `count_thinnable`
         counts, oldest first from `after`: each keeps who, what and when and the
         thing's identity (what it was called, where it sat), as format
         `THINNED`. Returns how many, and where to go on from (None: done).
+        `cap` is `first_recent_number(before)`, read once for a pass.
 
         As with `prune`, a numbered entry thinned here can no longer be sent
         as a change, so the feed's floor moves up past it: a device that had
@@ -1267,7 +1293,7 @@ class LocalAuditRepository:
             AuditLog.old_data,
             AuditLog.new_data,
             AuditLog.hub_seq,
-        ).filter(*self._thinnable(before, protect_unsynced))
+        ).filter(*self._thinnable(before, protect_unsynced), *self._below(cap))
         if after is not None:
             at, last = after
             q = q.filter(

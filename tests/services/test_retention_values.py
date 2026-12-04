@@ -160,3 +160,43 @@ def test_the_daily_pass_thins_and_commits(
     assert ThinningJobs(make_context=local_context).run_once() == 2
     ctx._session.expire_all()
     assert {e.format for e in _entries(ctx, kept.id)} == {THINNED}
+
+
+def test_a_refused_change_keeps_its_values(
+    ctx, make_schema, make_collection, make_record
+):
+    """A person may still review it or send it again."""
+    kept, *_ = _setup(ctx, make_schema, make_collection, make_record)
+    _age_everything(ctx)
+    ctx._session.query(AuditLog).filter(AuditLog.entity_id == kept.id).update(
+        {"sync_state": "rejected"}
+    )
+    ctx.commit()
+    assert list(service(ctx).thin_values()) == []
+
+
+def test_an_old_time_with_a_recent_number_is_not_thinned_nor_lifts_the_floor(
+    ctx, make_schema, make_collection, make_record
+):
+    """Times come from the device that made a change; numbers from the
+    authority. A change numbered after a recent one is never thinned for its
+    old time, so the feed floor never jumps toward the head."""
+    make_schema("encounter", fields=[("site", "string")])
+    make_collection("humpback")
+    records = [make_record("humpback", "encounter", {"site": str(i)}) for i in range(3)]
+    ctx.sync_repo.meta()
+    ctx.commit()
+    s = ctx._session
+    for seq, rec in enumerate(records, start=1):
+        s.query(AuditLog).filter(AuditLog.entity_id == rec.id).update({"hub_seq": seq})
+    # 1: old; 2: recent; 3: old by its time (a wrong clock), numbered after 2
+    old = {"timestamp": TWO_YEARS_AGO}
+    s.query(AuditLog).filter(AuditLog.entity_id == records[0].id).update(old)
+    s.query(AuditLog).filter(AuditLog.entity_id == records[2].id).update(old)
+    ctx.commit()
+    svc = service(ctx)
+    assert svc.run(svc.settings_cutoffs()).values_thinned == 1
+    assert sum(svc.thin_values()) == 1
+    ctx.commit()
+    assert [e.format for e in _entries(ctx, records[2].id)] == [1]
+    assert s.get(SyncMeta, 1).feed_floor == 1
