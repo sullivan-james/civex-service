@@ -4,7 +4,7 @@ import contextlib
 import hashlib
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
-from typing import AsyncIterable
+from typing import TYPE_CHECKING, AsyncIterable, BinaryIO
 
 from civex.domain import permissions
 from civex.domain.dtos import DirectUpload, FileRef, UploadedPart
@@ -12,6 +12,9 @@ from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.permissions import EVERYTHING, Permissions
 from civex.repositories.protocols import ObjectStore, VolumeStore
 from civex.services.upload_tickets import UploadTicket, UploadTickets
+
+if TYPE_CHECKING:
+    from civex.repositories.s3.store import PutLane
 
 _CHUNK = 1024 * 1024
 
@@ -195,6 +198,9 @@ class FileService:
         """The size of each of these that is held, the inventory asked once
         for all (a file it doesn't know is looked for one at a time)."""
         wanted = list(dict.fromkeys(shas))
+        many = getattr(self._store, "sizes_of", None)
+        if many is not None:  # a bucket: the rest asked several at once
+            return dict(many(wanted))
         out = {
             sha: rows[0][1] for sha, rows in self._store.copies(wanted).items() if rows
         }
@@ -292,6 +298,103 @@ class FileService:
             promised.multipart_id,
             parts,
         )
+
+    def upload_targets(
+        self, wanted: list[tuple[int, str]]
+    ) -> list[tuple[DirectUpload, str] | None]:
+        """`upload_target` for many (size, sha256) at once: one request's worth
+        of targets, the multipart uploads among them begun side by side."""
+        self._permissions.require_somewhere(permissions.ADD_FILES)
+        if self.tickets is None or not wanted:
+            return [None] * len(wanted)
+        tickets = self.tickets
+        ids = [tickets.new_upload_id() for _ in wanted]
+        many = getattr(self._store, "upload_targets", None)
+        asked = [(upload_id, size, sha) for upload_id, (size, sha) in zip(ids, wanted)]
+        targets = (
+            many(asked)
+            if many is not None
+            else [self._store.upload_target(*a) for a in asked]
+        )
+        return [
+            None
+            if target is None
+            else (
+                target,
+                tickets.sign(upload_id, size, sha, target.upload_id, target.expires_at),
+            )
+            for target, (upload_id, size, sha) in zip(targets, asked)
+        ]
+
+    def complete_uploads(
+        self, done: list[tuple[str, str, str, list[UploadedPart]]]
+    ) -> list[FileRef | Exception]:
+        """`complete_upload` for many (ticket, sha256, filename, parts) at once:
+        in order, each one's FileRef or the error it met (a bad ticket, bytes
+        that don't match: a ValidationError, and nothing of it is stored)."""
+        from civex.repositories.s3.store import StagedUpload
+
+        self._permissions.require_somewhere(permissions.ADD_FILES)
+        out: list[FileRef | Exception | None] = []
+        staged: list[tuple[int, StagedUpload]] = []
+        for ticket, sha256, filename, parts in done:
+            try:
+                promised = self._ticket(ticket)
+                if promised.sha256 is not None and promised.sha256 != sha256:
+                    raise ValidationError("That upload ticket is for another file")
+            except ValidationError as e:
+                out.append(e)
+                continue
+            staged.append(
+                (
+                    len(out),
+                    StagedUpload(
+                        promised.upload_id,
+                        promised.size,
+                        sha256,
+                        filename,
+                        promised.multipart_id,
+                        parts,
+                    ),
+                )
+            )
+            out.append(None)
+        many = getattr(self._store, "complete_uploads", None)
+        if many is not None:
+            for (i, _), answer in zip(staged, many([u for _, u in staged])):
+                out[i] = answer
+        else:
+            for i, u in staged:
+                try:
+                    out[i] = self._store.complete_upload(
+                        u.upload_id,
+                        u.size,
+                        u.sha256,
+                        u.filename,
+                        u.multipart_id,
+                        u.parts,
+                    )
+                except ValidationError as e:
+                    out[i] = e
+        return [answer for answer in out if answer is not None]
+
+    def put_lane(self) -> PutLane | None:
+        """Where the store can send many files at once while a stream of them
+        is read (a bucket), a `PutLane` for that; None where files are stored
+        one at a time (`store_stream`). Checks the caller may add files."""
+        self._may_add(None)
+        lane = getattr(self._store, "lane", None)
+        return lane() if lane is not None else None
+
+    def read_many(
+        self, files: list[tuple[str, int]]
+    ) -> Iterator[tuple[str, BinaryIO | None]] | None:
+        """Where the store can read many files ahead at once (a bucket), an
+        iterator of (sha256, reader or None) in order (`S3ObjectStore.
+        read_many`); None where it reads them one at a time. No permission
+        check: the caller has decided what may be read."""
+        many = getattr(self._store, "read_many", None)
+        return many(files) if many is not None else None
 
     def held_ref(self, sha256: str, filename: str) -> FileRef | None:
         """A reference to content already held (an upload just finished), as
