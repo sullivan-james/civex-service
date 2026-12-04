@@ -6,6 +6,12 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## v2.5.3 — an upload never replaces a stored file (2026-12-04)
+
+### Fixed
+
+- **Security: an upload straight to a bucket could replace or remove a stored file.** A device that may add files, but cannot read a file, is offered an upload for it as if it were missing. Finishing that upload replaced the stored file with the bytes sent, and announcing a wrong size removed it. Now, if the file is already stored, the upload is dropped unfinished, the stored file is kept, and a wrong size is refused without removing anything.
+
 ## v2.5.2 — moving a project's files between a drive and a bucket (2026-12-04)
 
 ### Added
