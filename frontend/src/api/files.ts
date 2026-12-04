@@ -132,6 +132,13 @@ const collectionQuery = (collectionId?: string, first = false) =>
     : ''
 
 export const filesApi = {
+  /** How many more bytes of files the host will take for this project (null:
+   * no limit), so a file that will not fit is refused before it is sent. */
+  room: () =>
+    api
+      .get<{ room_bytes: number | null }>('/files/room')
+      .then((r) => r.room_bytes),
+
   info: (sha256: string) => api.get<FileInfo>(`/files/${sha256}/info`),
 
   /** Adds files to civex in one streamed request (`PUT /files/batch`): a

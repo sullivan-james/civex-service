@@ -45,7 +45,6 @@ import {
 import type { FileRef } from '../../api/files'
 import { FileLink, FileLocationChip } from './FileLocation'
 import { acceptProblem } from '../../utils/fileChecks'
-import { UploadProgress, UploadStopped } from './UploadProgress'
 import { fileListOf } from '../../utils/recordValues'
 
 export type { FileRef }
@@ -82,8 +81,7 @@ function FileField({
 }: Props) {
   const [error, setError] = useState<string | null>(null)
   const collectionId = useUploadCollection()
-  const { current, uploading, run, cancel, stopped, dismiss } =
-    useFileUploads(collectionId)
+  const { uploading, run } = useFileUploads(collectionId)
   const ref = value as FileRef | null | undefined
   const { accept, maxSize } = toInputProps(field)
 
@@ -100,7 +98,7 @@ function FileField({
     setError(null)
     try {
       // Cancelling just stops: there is nothing to say about what you chose.
-      const { refs } = await run([file])
+      const { refs } = await run([file], (rest) => void handleFiles(rest))
       if (refs[0]) onChange(refs[0])
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't add the file")
@@ -150,14 +148,6 @@ function FileField({
           </span>
         ) : undefined}
       </FileDropZone>
-      {current && <UploadProgress state={current} onCancel={cancel} />}
-      {stopped && !current && (
-        <UploadStopped
-          stop={stopped}
-          onRetry={(rest) => void handleFiles(rest)}
-          onDismiss={dismiss}
-        />
-      )}
       {error && (
         <p role="alert" className="text-xs text-danger">
           {error}
@@ -177,8 +167,7 @@ function FileListField({
 }: Props) {
   const [error, setError] = useState<string | null>(null)
   const collectionId = useUploadCollection()
-  const { current, uploading, run, cancel, stopped, dismiss } =
-    useFileUploads(collectionId)
+  const { uploading, run } = useFileUploads(collectionId)
   const existing = fileListOf<FileRef>(value)
   const { accept, maxSize } = toInputProps(field)
 
@@ -197,7 +186,7 @@ function FileListField({
     try {
       // Files that finished are kept, whether the batch was cancelled or
       // stopped on one that couldn't be added (`UploadStopped` offers the rest).
-      const { refs } = await run(files)
+      const { refs } = await run(files, (rest) => void handleFiles(rest))
       if (refs.length) onChange([...existing, ...refs])
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't add the file")
@@ -245,14 +234,6 @@ function FileListField({
         disabled={uploading}
         onFiles={(files) => void handleFiles(files)}
       />
-      {current && <UploadProgress state={current} onCancel={cancel} />}
-      {stopped && !current && (
-        <UploadStopped
-          stop={stopped}
-          onRetry={(rest) => void handleFiles(rest)}
-          onDismiss={dismiss}
-        />
-      )}
       {error && (
         <p role="alert" className="text-xs text-danger">
           {error}

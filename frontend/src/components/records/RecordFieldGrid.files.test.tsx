@@ -11,6 +11,8 @@ import { MemoryRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ComponentProps } from 'react'
 import { RecordFieldGrid } from './RecordFieldGrid'
+import { UploadPanel } from '../uploads/UploadPanel'
+import { resetUploads } from '../../uploads/uploadStore'
 import { filesApi, type FileRef } from '../../api/files'
 import { ApiError } from '../../api/client'
 import type { CivexRecord, FileSaver } from '../../api/records'
@@ -55,6 +57,7 @@ function renderGrid(
       }
     >
       <MemoryRouter>
+        <UploadPanel />
         <RecordFieldGrid
           fields={[fileField(type, restrictions)]}
           data={data}
@@ -82,6 +85,7 @@ const stored = (...files: FileRef[]) => ({ files, stopped: null })
 
 beforeEach(() => {
   upload.mockReset()
+  resetUploads()
 })
 
 describe('attaching files to a record', () => {
@@ -168,9 +172,9 @@ describe('attaching files to a record', () => {
 
     await pick('a.wav')
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'No space left on the drive',
-    )
+    expect(
+      await screen.findByText('No space left on the drive'),
+    ).toBeInTheDocument()
     expect(onSave).not.toHaveBeenCalled()
   })
 
@@ -188,17 +192,18 @@ describe('attaching files to a record', () => {
       new File(['c'], 'c.wav'),
     ])
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Added 1 of 3 files')
-    expect(alert).toHaveTextContent('Not added — b.wav')
+    const panel = await screen.findByRole('region', {
+      name: 'Files being added',
+    })
+    expect(await within(panel).findByText('2 files not added')).toBeVisible()
+    expect(within(panel).getByText('No space left on the drive')).toBeVisible()
+    expect(within(panel).getByText('Added')).toBeVisible()
     expect(onSave).toHaveBeenCalledWith('clip', [ref('a.wav', 'aa')], undefined)
 
     upload.mockImplementation(async (files) =>
       stored(...files.map((f) => ref(f.name, f.name))),
     )
-    await user.click(
-      within(alert).getByRole('button', { name: 'Add the remaining 2' }),
-    )
+    await user.click(within(panel).getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(upload).toHaveBeenCalledTimes(2))
     expect(upload.mock.calls[1][0].map((f) => f.name)).toEqual([
       'b.wav',
@@ -239,9 +244,10 @@ describe('saving the record with each file (a record page)', () => {
 
     await pick('a.wav')
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Not added — a.wav')
-    expect(alert).toHaveTextContent("'a.wav' isn't an accepted file type")
+    expect(await screen.findByText('1 file not added')).toBeVisible()
+    expect(
+      screen.getByText(/'a.wav' isn't an accepted file type/),
+    ).toBeVisible()
     expect(onSave).not.toHaveBeenCalled()
     expect(screen.getByText('Add file')).toBeInTheDocument()
   })
@@ -264,9 +270,7 @@ describe('saving the record with each file (a record page)', () => {
       new File(['c'], 'c.wav'),
     ])
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Added 1 of 3 files')
-    expect(alert).toHaveTextContent('Not added — b.wav')
+    expect(await screen.findByText('2 files not added')).toBeVisible()
     expect(fileSaver).toHaveBeenCalledTimes(2)
     expect(onSave).not.toHaveBeenCalled()
   })
@@ -408,7 +412,7 @@ describe('upload progress', () => {
     expect(screen.getByLabelText('Add Clip')).toBeDisabled()
 
     report?.({ loaded: 512, total: 1024, saving: false })
-    expect(await screen.findByText(/50%/)).toBeInTheDocument()
+    expect((await screen.findAllByText(/50%/)).length).toBeGreaterThan(0)
 
     report?.({ loaded: 1024, total: 1024, saving: true })
     expect(await screen.findByText('Saving to storage…')).toBeInTheDocument()
