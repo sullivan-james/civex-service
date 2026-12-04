@@ -12,6 +12,7 @@ mismatch cannot, and retrying them would only hammer a server that has said no.
 
 from __future__ import annotations
 
+import atexit
 import gzip
 import hashlib
 import json
@@ -62,6 +63,7 @@ from civex.domain.sync import (
 )
 from civex.services import transfer_budget
 from civex.services.transfer_notes import TransferNotes
+from civex.services import link_state
 from civex.services.http_wire import Reply, Wire, retries
 
 _CHUNK = 1024 * 1024
@@ -209,18 +211,13 @@ class HttpSyncTransport:
         self._timeout = timeout
         # One keep-alive client for everything this transport says (and the
         # presigned storage URLs it is sent to, which never get the session).
-        self._wire = Wire()
-        # Bytes of JSON answers read so far (feed and snapshot pages among
-        # them), so a pull or copy can say how much has arrived.
-        self.bytes_received = 0
+        self._shared = _shared_for(self._base, credentials)
+        self._wire = self._shared.wire.view()
+        self._wire.on_wait = link_state.waiting
         self._session: SessionGrant | None = None
         # Uploads run on several threads: signing in, and dropping a session the
         # server refused, are one at a time.
         self._session_lock = threading.RLock()
-        # What the authority said it offers (`Hello.capabilities`), once asked.
-        self._capabilities: frozenset[str] | None = None
-        # Set once an authority has refused the pack download route.
-        self._no_pack_downloads = False
         self._parts: ThreadPoolExecutor | None = None
         # Where storage serves a file being fetched in ranges (the presigned
         # URL the authority last pointed at), so each range goes straight
@@ -235,21 +232,56 @@ class HttpSyncTransport:
     # Where a transfer that did not finish leaves what it has (the project's
     # `_civex/incoming`), set by whoever owns the project; None keeps nothing.
     notes: TransferNotes | None = None
+    # Asked for each block of file bytes before it is sent: how the upload
+    # limit keeps a background upload from filling the link (`upload_pacer`).
+    pacer: Callable[[int], None] | None = None
+
+    # Bytes this transport has read off and put on the wire (its own calls,
+    # whatever they carried), so a pull, copy or fill can say how much moved.
+    @property
+    def bytes_received(self) -> int:
+        return self._wire.bytes_in
+
+    @property
+    def bytes_sent(self) -> int:
+        return self._wire.bytes_out
+
+    # What a pass learns about the server is kept for the next one
+    # (`_shared_for`). Its sign-in is not: every pass proves the server is the
+    # one this device joined before anything is sent to it.
+    @property
+    def _capabilities(self) -> frozenset[str] | None:
+        shared = self._shared
+        if shared.capabilities is not None and (
+            time.monotonic() - shared.capabilities_at > CAPABILITIES_TTL_SECONDS
+        ):
+            return None  # (asked again: the server may have been upgraded)
+        return shared.capabilities
+
+    @_capabilities.setter
+    def _capabilities(self, value: frozenset[str] | None) -> None:
+        self._shared.capabilities = value
+        self._shared.capabilities_at = time.monotonic()
+
+    @property
+    def _no_pack_downloads(self) -> bool:
+        return self._shared.no_pack_downloads
+
+    @_no_pack_downloads.setter
+    def _no_pack_downloads(self, value: bool) -> None:
+        self._shared.no_pack_downloads = value
 
     def close(self) -> None:
-        """Close the connections this transport holds open."""
+        """Let go of this transport: its threads stop, and connections nobody
+        will use again are closed. The rest stay open for the next pass (one
+        set of connections per process and server: `close_shared` ends them)."""
         parts, self._parts = self._parts, None
         if parts is not None:
             parts.shutdown(wait=False, cancel_futures=True)
         storage, self._storage_pool = self._storage_pool, None
         if storage is not None:
             storage.shutdown(wait=False, cancel_futures=True)
-        self._wire.close()
-
-    def __del__(self) -> None:  # a backstop: whoever has it should close it
-        wire = getattr(self, "_wire", None)
-        if wire is not None:
-            wire.close()
+        self._wire.release()
 
     # -- the protocol ----------------------------------------------------
 
@@ -526,6 +558,7 @@ class HttpSyncTransport:
                 prepare=body.rewind,
                 content_type="application/octet-stream",
                 length=body.length,
+                bulk=True,
                 timeout=UPLOAD_TIMEOUT_SECONDS,
                 idempotent=True,  # a file stored twice is stored once
             )
@@ -564,6 +597,7 @@ class HttpSyncTransport:
                 prepare=lambda: source.seek(start),
                 content_type="application/octet-stream",
                 length=size,
+                bulk=True,
                 timeout=UPLOAD_TIMEOUT_SECONDS,
             )
 
@@ -600,6 +634,7 @@ class HttpSyncTransport:
                     body=data,
                     content_type="application/octet-stream",
                     length=len(data),
+                    bulk=True,
                     timeout=UPLOAD_TIMEOUT_SECONDS,
                 )
 
@@ -790,6 +825,7 @@ class HttpSyncTransport:
             timeout=UPLOAD_TIMEOUT_SECONDS,
             raise_for_status=False,
             what="storage",
+            pacer=self.pacer,
         )
         if reply.status >= 300:
             raise SyncError(
@@ -1463,8 +1499,10 @@ class HttpSyncTransport:
         gzip: bool = True,
         extra: dict[str, str] | None = None,
         idempotent: bool | None = None,
+        bulk: bool = False,
     ) -> Reply:
-        """A signed-in call through the wire (the status table applies)."""
+        """A signed-in call through the wire (the status table applies). `bulk`
+        is file bytes in the background: it waits for the upload limit."""
         headers = self._headers(content_type)
         headers["Authorization"] = f"Bearer {self._token()}"
         if length is not None:
@@ -1481,6 +1519,7 @@ class HttpSyncTransport:
             follow="never" if stream else "same_host",
             accept_gzip=gzip and not stream,
             idempotent=idempotent,
+            pacer=self.pacer if bulk else None,
         )
 
     def _json(
@@ -1509,10 +1548,12 @@ class HttpSyncTransport:
                 extra=extra,
                 idempotent=idempotent,
             )
-            self.bytes_received += len(reply.body)
             # 204 (a removal) has no body.
             return dict(reply.json())
 
+        if timeout == FINISH_SECONDS:  # the server is putting a file together
+            with link_state.working("Finishing a big file on the server"):
+                return self._again_if_expired(call)
         return self._again_if_expired(call)
 
     def _open_storage(
@@ -1546,6 +1587,50 @@ class HttpSyncTransport:
             retryable=retries(reply.status),
             status=reply.status,
         )
+
+
+# What the server offers is asked again after this long (an upgrade may add to it).
+CAPABILITIES_TTL_SECONDS = 600.0
+
+
+class _Shared:
+    """What every transport to one server, as one device, has in common: the
+    connections (a new pass finds them open: no new TCP and TLS) and what the
+    server offers (no new `hello`). Not the session: each pass signs in, which
+    is what checks the server is the one this device joined."""
+
+    def __init__(self) -> None:
+        self.wire = Wire()
+        self.capabilities: frozenset[str] | None = None
+        self.capabilities_at = 0.0
+        # Set once an authority has refused the pack download route.
+        self.no_pack_downloads = False
+
+
+_SHARED: dict[tuple[str, str, str], _Shared] = {}
+_SHARED_LOCK = threading.Lock()
+
+
+def _shared_for(base: str, credentials: DeviceCredentials) -> _Shared:
+    key = (base, credentials.device_id, credentials.authority_key or "")
+    with _SHARED_LOCK:
+        shared = _SHARED.get(key)
+        if shared is None:
+            shared = _SHARED[key] = _Shared()
+        return shared
+
+
+def close_shared() -> None:
+    """Close every connection kept for the next pass, and forget the sessions
+    (at exit, and between tests)."""
+    with _SHARED_LOCK:
+        kept = list(_SHARED.values())
+        _SHARED.clear()
+    for shared in kept:
+        shared.wire.close()
+
+
+atexit.register(close_shared)
 
 
 class _Window:

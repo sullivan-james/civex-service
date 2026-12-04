@@ -344,10 +344,11 @@ def test_a_private_project_is_not_called_a_non_civex_server():
     assert "not a civex sync server" not in text
     assert "private" in text and "sign in" in text
 
-    from civex.services.sync_transport import HttpSyncTransport
+    from civex.services.sync_transport import HttpSyncTransport, _Shared
 
     for status in (401, 404):
         t = HttpSyncTransport.__new__(HttpSyncTransport)
+        t._shared = _Shared()
 
         def refuse(*a, status=status, **k):
             raise SyncError("x", retryable=False, status=status)

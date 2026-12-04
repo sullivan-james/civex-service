@@ -15,6 +15,7 @@ describe('describeSyncProgress', () => {
       detail: `records · ${(12000).toLocaleString()} of ${(48000).toLocaleString()}`,
       count: `${(12000).toLocaleString()} of ${(48000).toLocaleString()} records`,
       fraction: 0.25,
+      note: null,
     })
   })
 
@@ -27,6 +28,22 @@ describe('describeSyncProgress', () => {
     })
     expect(text.title).toBe('Downloading files from the server')
     expect(text.detail).toBe('files · 3 of 12')
+  })
+
+  it("carries what is holding it up, in the server's words", () => {
+    const note = 'waiting 30 s before trying again (the server is busy)'
+    const text = describeSyncProgress({
+      phase: 'sending',
+      done: 1,
+      total: 4,
+      kind: null,
+      note,
+    })
+    expect(text.note).toBe(note)
+    expect(
+      describeSyncProgress({ phase: 'files', done: 1, total: 4, kind: null })
+        .note,
+    ).toBeNull()
   })
 
   it('never goes past the end', () => {

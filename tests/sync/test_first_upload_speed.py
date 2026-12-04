@@ -315,9 +315,11 @@ def test_a_401_during_parallel_uploads_signs_in_once_more_and_confirms_all(
 ):
     import io
 
-    from civex.services.sync_transport import HttpSyncTransport
+    from civex.services.sync_transport import HttpSyncTransport, _Shared
 
     t = HttpSyncTransport.__new__(HttpSyncTransport)
+
+    t._shared = _Shared()
     t._session_lock = threading.RLock()
     t._session = object()
     t._base = "http://x"

@@ -633,7 +633,8 @@ def _outside_transaction(handler):
 
     @functools.wraps(handler)
     def run(*args, **kwargs):
-        with kwargs["call"].ctx.outside_transaction():
+        call = kwargs.get("call") or next(a for a in args if isinstance(a, Peer))
+        with call.ctx.outside_transaction():
             return handler(*args, **kwargs)
 
     return run
