@@ -4,8 +4,9 @@ export interface UISettings {
   show_advanced: boolean
 }
 
-/** How long this project keeps things. Nothing is removed by itself: a clean-up
- * applies these. Null keeps that kind forever. */
+/** How long this project keeps things. A clean-up applies these; only the
+ * details of old record changes (`values_days`) are dropped by themselves,
+ * daily. Null keeps that kind forever. */
 export interface RetentionSettings {
   /** Deleted items can be restored for this many days. */
   purge_after_days: number
@@ -13,6 +14,8 @@ export interface RetentionSettings {
   auto_purge_deleted: boolean
   audit_days: number | null
   run_days: number | null
+  /** After this many days a record change keeps only who, what and when. */
+  values_days: number | null
 }
 
 export interface MapSettings {

@@ -1045,7 +1045,9 @@ class AuditLogDTO:
     device: str | None = None
     # How the change is stored (`AuditLog.format`): 1 = whole `old_data` and
     # `new_data`; 2 = `delta` (only what changed) with `new_data` the thing's
-    # identity. Read the two sides with `audit_diff.entry_snapshots`.
+    # identity; 4 (`audit_diff.THINNED`) = values dropped by retention, only the
+    # identity left in `new_data`. Read the two sides with
+    # `audit_diff.entry_snapshots`.
     delta: dict[str, Any] | None = None
     format: int = 1
     # Response-only, like `changes`: what became of this change when it was sent
@@ -1064,6 +1066,8 @@ class AuditLogDTO:
             "new_data": self.new_data,
             "timestamp": self.timestamp.isoformat(),
             **({"delta": self.delta, "format": self.format} if self.delta else {}),
+            # A thinned entry says so, or a copy would read its identity as values.
+            **({"format": self.format} if self.format == 4 else {}),
         }
 
     @classmethod
@@ -1222,6 +1226,7 @@ class RetentionCutoffs:
     deleted_before: datetime | None = None  # things deleted before this, for good
     audit_before: datetime | None = None  # change history before this
     runs_before: datetime | None = None  # finished workflow runs before this
+    values_before: datetime | None = None  # the values of record changes before this
 
 
 @dataclass
@@ -1244,6 +1249,8 @@ class RetentionReportDTO:
     audit_kept_first_and_last: int = 0
     runs: int = 0
     run_steps: int = 0
+    # Record changes whose values were dropped (who, what and when kept).
+    values_thinned: int = 0
 
     @property
     def anything(self) -> bool:
@@ -1253,6 +1260,7 @@ class RetentionReportDTO:
             or self.deleted_schemas
             or self.audit_entries
             or self.runs
+            or self.values_thinned
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -1269,6 +1277,7 @@ class RetentionReportDTO:
             "audit_kept_first_and_last": self.audit_kept_first_and_last,
             "runs": self.runs,
             "run_steps": self.run_steps,
+            "values_thinned": self.values_thinned,
             "anything": self.anything,
         }
 

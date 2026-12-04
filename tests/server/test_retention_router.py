@@ -23,13 +23,23 @@ def _setup(client: TestClient) -> list[str]:
 
 
 def test_settings_default_to_keeping_everything(client: TestClient) -> None:
+    """Everything but the values of record changes, kept a year."""
     body = client.get("/api/settings/retention").json()
     assert body == {
         "purge_after_days": 30,
         "auto_purge_deleted": False,
         "audit_days": None,
         "run_days": None,
+        "values_days": 365,
     }
+
+
+def test_keeping_the_values_forever_survives_a_reload(client: TestClient) -> None:
+    off = client.patch("/api/settings/retention", json={"values_days": None}).json()
+    assert off["values_days"] is None
+    assert load_config().retention.values_days is None
+    client.patch("/api/settings/retention", json={"values_days": 90})
+    assert load_config().retention.values_days == 90
 
 
 def test_settings_are_saved_and_survive_a_reload(client: TestClient) -> None:

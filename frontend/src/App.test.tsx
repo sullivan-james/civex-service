@@ -41,6 +41,7 @@ function renderApp(
       auto_purge_deleted: false,
       audit_days: null,
       run_days: null,
+      values_days: 365,
     },
     ...routes,
   })

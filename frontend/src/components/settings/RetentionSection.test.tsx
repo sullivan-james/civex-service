@@ -42,6 +42,7 @@ beforeEach(() => {
     auto_purge_deleted: false,
     audit_days: null,
     run_days: null,
+    values_days: 365,
   }
   report = emptyReport
   purged = 0
@@ -82,6 +83,7 @@ function renderSection() {
 
 describe('RetentionSection', () => {
   it('starts as keep-forever for history and runs, so there is nothing to apply', async () => {
+    settings.values_days = null
     renderSection()
     expect(await screen.findByText('Change history')).toBeInTheDocument()
     expect(
@@ -110,6 +112,21 @@ describe('RetentionSection', () => {
         auto_purge_deleted: false,
         purge_after_days: 30,
       })
+    })
+  })
+
+  it('keeps the details of changes for a year unless told otherwise', async () => {
+    renderSection()
+    expect(
+      await screen.findByLabelText('Keep details of changes for (days), days'),
+    ).toHaveValue(365)
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: 'Keep details forever' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      const patch = calls.find((c) => c.method === 'PATCH')!
+      expect(patch.body).toMatchObject({ values_days: null, audit_days: null })
     })
   })
 

@@ -27,6 +27,8 @@ export interface RetentionReport {
   audit_kept_first_and_last?: number
   runs: number
   run_steps: number
+  /** Old record changes whose details were (or would be) dropped. */
+  values_thinned?: number
   anything: boolean
 }
 

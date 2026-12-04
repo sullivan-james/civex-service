@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from civex.domain.audit_diff import entry_snapshots
+from civex.domain.audit_diff import THINNED, entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
 from civex.domain.release_rules import ReleaseRules
@@ -4072,6 +4072,13 @@ class AuditLogResponse(BaseModel):
         "`/remote/conflicts`), open or settled. Empty for a change that went in as "
         "made, and when the project follows no authority.",
     )
+    thinned: bool = Field(
+        default=False,
+        description="Older than the project keeps the values of changes for "
+        "(retention's `values_days`): who, what and when are left, and the "
+        "thing's identity in `new_data`; `changes` is empty and it can't be "
+        "undone.",
+    )
     timestamp: datetime
 
     @classmethod
@@ -4091,6 +4098,7 @@ class AuditLogResponse(BaseModel):
             changes=[AuditChange(**c) for c in dto.changes],
             now=AuditNow(**dto.now) if dto.now else None,
             sync=dto.sync,
+            thinned=dto.format == THINNED,
             timestamp=dto.timestamp,
         )
 
@@ -4661,16 +4669,23 @@ class RetentionSettingsResponse(BaseModel):
         description="Finished workflow runs, with their step logs, older than "
         "this many days are removed by a clean-up. Null keeps them forever."
     )
+    values_days: int | None = Field(
+        description="The values of record changes older than this many days are "
+        "dropped, once a day: who changed what and when is kept, but the change "
+        "can no longer be shown field by field or undone. Null keeps them "
+        "forever. Default 365."
+    )
 
 
 class UpdateRetentionSettingsRequest(BaseModel):
-    """Only the fields sent are changed; send null for `audit_days` or
-    `run_days` to keep that kind forever."""
+    """Only the fields sent are changed; send null for `audit_days`,
+    `run_days` or `values_days` to keep that kind forever."""
 
     purge_after_days: int | None = Field(default=None, ge=1)
     auto_purge_deleted: bool | None = None
     audit_days: int | None = Field(default=None, ge=1)
     run_days: int | None = Field(default=None, ge=1)
+    values_days: int | None = Field(default=None, ge=1)
 
 
 class RetentionRunRequest(BaseModel):
@@ -4732,6 +4747,11 @@ class RetentionReportResponse(BaseModel):
     )
     runs: int
     run_steps: int
+    values_thinned: int = Field(
+        default=0,
+        description="Record changes older than `values_days` whose values were "
+        "dropped (who, what and when are kept).",
+    )
     anything: bool
 
     @classmethod
