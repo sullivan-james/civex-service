@@ -930,6 +930,21 @@ class S3ObjectStore:
         parts: list[UploadedPart] | None = None,
     ) -> FileRef:
         bucket, key = self._cfg.bucket, self.key_of(sha256)
+        # A file already held is never replaced or removed here: finishing a
+        # multipart upload would overwrite it with whatever the parts hold (they
+        # carry no checksum), and a wrong size would delete it. The upload is
+        # dropped instead and the copy that was already verified stays.
+        held = self._session is not None and self.exists(sha256)
+        if held:
+            if upload_id is not None:
+                self._abort(key, upload_id)
+            known = self.size_of(sha256)
+            if known != size:
+                raise ValidationError(
+                    f"The upload is announced as {size} bytes, but this file "
+                    f"is {known}; the stored file was kept"
+                )
+            return self._ref(sha256, original_filename, size)
         if upload_id is not None:
             self._call(
                 self.client.complete_multipart_upload,
@@ -956,6 +971,15 @@ class S3ObjectStore:
         # (`verify`).
         self._register(sha256, size, verified=upload_id is None)
         return self._ref(sha256, original_filename, size)
+
+    def _abort(self, key: str, upload_id: str) -> None:
+        """Drop an unfinished multipart upload; gone already is fine."""
+        try:
+            self.client.abort_multipart_upload(
+                Bucket=self._cfg.bucket, Key=key, UploadId=upload_id
+            )
+        except Exception as e:  # noqa: BLE001 - its parts expire with the sweep
+            log.debug("Could not drop upload %s: %s", upload_id, e)
 
     def download_url(self, sha256: str, filename: str | None = None) -> str | None:
         """None unless the bucket is known to hold the file: a redirect to a
