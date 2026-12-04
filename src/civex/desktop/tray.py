@@ -471,12 +471,12 @@ def _upgrade_before_serving(window, path: Path) -> str | None:
     here, before the server starts, so `_wait_for_server`'s 30 s allowance is
     not spent on it; the server's own startup upgrade is then a no-op."""
     try:
-        from civex.config import PartitionLayout, load_config
+        from civex.config import DBLimits, PartitionLayout, load_config
         from civex.context import _get_engine
         from civex.db.migrate import ensure_schema_current, pending_migrations
 
         db = load_config().db
-        engine = _get_engine(db.url)
+        engine = _get_engine(db.url, DBLimits.for_config(db).client_check_interval)
         if not pending_migrations(engine):
             return None
     except Exception:

@@ -77,6 +77,27 @@ New civex versions update the database structure the next time a project opens.
 **Settings → Database** shows the connection and offers **Update it** when an
 update is waiting.
 
+## Time limits
+
+On PostgreSQL, civex stops a request to its server whose query runs longer than
+30 seconds (two minutes for sync) and answers "took too long, try again", so one
+slow page can't hold the database. Imports, retention, releases, permanent
+deletes, file clean-up and database upgrades are exempt. The server also checks
+every 10 seconds that whoever asked is still there, and cancels the query if
+not. Change them in `_civex/config.toml`, in seconds, `0` or `"off"` to turn
+one off:
+
+```toml
+[db]
+statement_timeout = 30          # CIVEX_DB_STATEMENT_TIMEOUT
+idle_transaction_timeout = 0    # CIVEX_DB_IDLE_TRANSACTION_TIMEOUT (off by default)
+client_check_interval = 10      # CIVEX_DB_CLIENT_CHECK_INTERVAL (PostgreSQL 14+)
+```
+
+The environment variables apply where the file doesn't say. SQLite projects
+have none of these. A host that passes its own engine sets its own limits on
+it; civex still lifts them for the long work above.
+
 ## Measuring a project from a host
 
 A host that runs many projects against one PostgreSQL server (one schema each,

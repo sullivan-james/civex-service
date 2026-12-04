@@ -221,14 +221,14 @@ def _migrate_from_a_template(
 
 @pytest.fixture(autouse=True)
 def _forget_engines() -> Iterator[None]:
-    """`context._get_engine` keeps one engine per database URL for the life of
+    """`context._get_engine` keeps one engine per database URL (`_cached_engine`) for the life of
     the process, and every test's project has its own URL. Kept, each holds its
     pool and compiled statements, and a worker grows by megabytes a test until
     WSL runs out of memory, so drop them after each test."""
     yield
     from civex import context
 
-    context._get_engine.cache_clear()
+    context._cached_engine.cache_clear()
 
 
 @pytest.fixture()

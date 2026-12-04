@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 from civex.domain.dtos import RecordUse
 from civex.domain.file_types import FileTypeRule
 from civex.domain import release as release_rules
-from civex.config import Config, ConfigStore, PartitionLayout
+from civex.config import Config, ConfigStore, DBLimits, PartitionLayout
 from civex.domain import features
 from civex.domain.exceptions import FeatureUnavailableError
 from civex.domain.permissions import Permissions
@@ -77,14 +77,26 @@ if TYPE_CHECKING:
     from civex.services.workflow_service import WorkflowService
 
 
+def _get_engine(url: str, client_check_interval: int | None = None) -> Engine:
+    """Return a cached engine for the given DB URL. `client_check_interval`
+    (seconds; None: the environment's or the default, `DBLimits`) is how often
+    a PostgreSQL server checks this process is still there during a query."""
+
+    if client_check_interval is None:
+        client_check_interval = DBLimits.from_env().client_check_interval
+    return _cached_engine(url, client_check_interval)
+
+
 @lru_cache(maxsize=None)
-def _get_engine(url: str) -> Engine:
-    """Return a cached engine for the given DB URL."""
+def _cached_engine(url: str, client_check_interval: int) -> Engine:
     from sqlalchemy import create_engine
 
     from civex.db.engine import enable_sqlite_foreign_keys
+    from civex.db.limits import check_client_connection
 
-    return enable_sqlite_foreign_keys(create_engine(url))
+    return check_client_connection(
+        enable_sqlite_foreign_keys(create_engine(url)), client_check_interval
+    )
 
 
 @dataclass
@@ -174,6 +186,16 @@ class AppContext:
 
     def commit(self) -> None:
         self._session.commit()
+
+    @contextmanager
+    def unlimited(self) -> Iterator[None]:
+        """Long work a request may run (an import, retention, a release, a
+        permanent delete): without the request's database deadlines
+        (`civex.db.limits`), across every commit it makes."""
+        from civex.db.limits import without_limits
+
+        with without_limits(self._session):
+            yield
 
     def rollback(self) -> None:
         """Forget everything this context has changed since its last commit:
@@ -556,7 +578,9 @@ def build_context(
     from civex.repositories.s3.store import boto_client
 
     config = project.config
-    engine = project.engine or _get_engine(config.db.url)
+    engine = project.engine or _get_engine(
+        config.db.url, DBLimits.for_config(config.db).client_check_interval
+    )
     if not project.migrated:
         ensure_schema_current(engine, PartitionLayout.for_config(config.db))
     # A server that stays up for months needs next month's audit partition:

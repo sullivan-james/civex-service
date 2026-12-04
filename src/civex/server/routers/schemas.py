@@ -258,8 +258,9 @@ def purge_schema(
     try:
         if progress:
             progress.phase("Deleting for good")
-        ctx.schema_svc.purge(name)
-        ctx.commit()
+        with ctx.unlimited():
+            ctx.schema_svc.purge(name)
+            ctx.commit()
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:

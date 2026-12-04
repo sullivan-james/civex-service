@@ -464,7 +464,8 @@ def reclaim_history_storage(ctx: AppContext = Depends(get_ctx)):
             409, detail="History is still being converted; reclaim once it is done"
         )
     ctx.commit()  # nothing of this request may be open while the file is rewritten
-    skipped = ctx.compaction_svc.reclaim()
+    with ctx.unlimited():
+        skipped = ctx.compaction_svc.reclaim()
     return _storage(ctx, skipped)
 
 

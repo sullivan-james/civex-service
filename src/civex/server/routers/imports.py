@@ -48,6 +48,7 @@ def import_rows(body: ImportRunRequest, ctx: AppContext = Depends(get_ctx)):
     answer is what the same call without it will give. Send an `X-Civex-Batch`
     header (see `POST /audit/batches`) so the whole import is one event in
     history."""
-    return asdict(
-        ctx.import_svc.run(body.spec(), body.start, body.limit, check=body.check)
-    )
+    with ctx.unlimited():
+        return asdict(
+            ctx.import_svc.run(body.spec(), body.start, body.limit, check=body.check)
+        )
