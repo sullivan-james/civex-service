@@ -16,6 +16,7 @@ import gzip
 import hashlib
 import json
 import logging
+import os
 import tempfile
 import queue
 import threading
@@ -27,7 +28,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from civex import keys
-from civex.domain.dtos import DirectUpload
+from civex.domain.dtos import DirectPart, DirectUpload
 from civex.domain.sync import (
     FILE_NOT_STORED,
     NotStored,
@@ -60,6 +61,7 @@ from civex.domain.sync import (
     session_request,
 )
 from civex.services import transfer_budget
+from civex.services.transfer_notes import TransferNotes
 from civex.services.http_wire import Reply, Wire, retries
 
 _CHUNK = 1024 * 1024
@@ -80,6 +82,9 @@ DOWNLOAD_PART_BYTES = FILE_PART_BYTES
 DOWNLOAD_PARTS_MIN_BYTES = 2 * DOWNLOAD_PART_BYTES
 # A range that fails in the middle is asked for again, on its own, this often.
 DOWNLOAD_PART_TRIES = 3
+# How often a part's refused URL is asked for again before its upload is
+# given up for this pass.
+UPLOAD_URL_TRIES = 3
 # What a pack's answer, and a file's, is held in: memory up to this, then a
 # temporary file. With 6 packs and 12 files in hand, 6 ranges and their
 # buffers, a download holds at most about 48 MB.
@@ -222,6 +227,10 @@ class HttpSyncTransport:
         self._storage_pool: ThreadPoolExecutor | None = None
         self._window = _Window(STORAGE_FILES_IN_FLIGHT, STORAGE_BYTES_IN_FLIGHT)
 
+    # Where a transfer that did not finish leaves what it has (the project's
+    # `_civex/incoming`), set by whoever owns the project; None keeps nothing.
+    notes: TransferNotes | None = None
+
     def close(self) -> None:
         """Close the connections this transport holds open."""
         parts, self._parts = self._parts, None
@@ -362,20 +371,38 @@ class HttpSyncTransport:
         None when the authority has it, else why not. A PUT that fails does not
         stop the others being finished; the first such failure is raised once
         they are."""
-        asked = self._json(
-            "POST",
-            "/files/uploads",
-            {"files": [{"sha256": sha, "size": size} for sha, _, size in items]},
-            idempotent=True,  # targets only; nothing is stored
-        )
-        offers = list(asked.get("files", []))
-        if len(offers) != len(items) or any(
-            o.get("sha256") != sha for o, (sha, _, _) in zip(offers, items)
+        answer: dict[str, str | None] = {}
+        notes = self.notes
+        sending: list[
+            tuple[str, UploadSource, int, str, DirectUpload, dict[int, str]]
+        ] = []
+        # Uploads begun and not finished (a stop, a crash) are picked up where
+        # they are; the others are asked for in one handshake.
+        fresh_items = []
+        for item in items:
+            resumed = self._resumed(item[0], item[2]) if notes is not None else None
+            if resumed is None:
+                fresh_items.append(item)
+            else:
+                sending.append((item[0], item[1], item[2], *resumed))
+        offers: list[dict[str, Any]] = []
+        if fresh_items:
+            asked = self._json(
+                "POST",
+                "/files/uploads",
+                {
+                    "files": [
+                        {"sha256": sha, "size": size} for sha, _, size in fresh_items
+                    ]
+                },
+                idempotent=True,  # targets only; nothing is stored
+            )
+            offers = list(asked.get("files", []))
+        if len(offers) != len(fresh_items) or any(
+            o.get("sha256") != sha for o, (sha, _, _) in zip(offers, fresh_items)
         ):
             raise SyncError("The server's answer did not match the files asked")
-        answer: dict[str, str | None] = {}
-        sending: list[tuple[str, UploadSource, int, dict[str, Any]]] = []
-        for offer, (sha, source, size) in zip(offers, items):
+        for offer, (sha, source, size) in zip(offers, fresh_items):
             if offer.get("held"):
                 answer[sha] = None
             elif offer.get("error"):
@@ -385,13 +412,16 @@ class HttpSyncTransport:
                     else str(offer["error"])
                 )
             else:
-                sending.append((sha, source, size, offer))
+                target = DirectUpload.from_dict(offer)
+                if notes is not None and offer.get("ticket") and target.url is None:
+                    notes.keep_upload(sha, self._base, size, str(offer["ticket"]))
+                sending.append((sha, source, size, str(offer["ticket"]), target, {}))
         done: list[dict[str, Any]] = []
         failure: BaseException | None = None
         flying: list[tuple[str, int, Future[tuple[list[dict[str, Any]], str]]]] = []
         pool = self._storage()
         try:
-            for sha, source, size, offer in sending:
+            for sha, source, size, ticket, target, etags in sending:
                 if failure is not None or (self.cancel is not None and self.cancel()):
                     break
                 self._window.take(size)
@@ -401,9 +431,12 @@ class HttpSyncTransport:
                         size,
                         pool.submit(
                             self._window.giving_back(size, self._send_to_storage),
+                            sha,
                             source,
                             size,
-                            offer,
+                            ticket,
+                            target,
+                            etags,
                         ),
                     )
                 )
@@ -426,6 +459,8 @@ class HttpSyncTransport:
                 answer[r["sha256"]] = (
                     None if r.get("stored") else (r.get("error") or "refused")
                 )
+                if notes is not None:  # done, or refused: nothing to resume
+                    notes.drop_upload(r["sha256"])
         if failure is not None:
             raise failure
         return answer
@@ -446,24 +481,17 @@ class HttpSyncTransport:
         return None
 
     def _send_to_storage(
-        self, source: UploadSource, size: int, offer: dict[str, Any]
+        self,
+        sha256: str,
+        source: UploadSource,
+        size: int,
+        ticket: str,
+        target: DirectUpload,
+        etags: dict[int, str],
     ) -> tuple[list[dict[str, Any]], str]:
         """PUT one file to the target it was given (whole, or its parts through
         the shared part lane): its parts' ETags, and its ticket."""
-        target = DirectUpload.from_dict(offer)
-        if target.url is not None:
-            self._put_to_storage(target.url, target.headers, source, size)
-            return [], str(offer["ticket"])
-        urls = {p.number: p.url for p in target.parts}
-        etags: dict[int, str] = {}
-
-        def put(number: int, data: memoryview) -> None:
-            etags[number] = self._put_to_storage(urls[number], {}, data, len(data))
-
-        _in_parts(source, size, target.part_size, set(), put, self.cancel)
-        return [{"number": n, "etag": etags[n]} for n in sorted(etags)], str(
-            offer["ticket"]
-        )
+        return self._put_target(sha256, source, size, ticket, target, etags), ticket
 
     def _storage(self) -> ThreadPoolExecutor:
         """The threads that move files straight to and from storage: as wide as
@@ -585,48 +613,153 @@ class HttpSyncTransport:
         """Send the file straight to the authority's storage: ask where, PUT
         the bytes there (whole, or in parts several at a time), then say it is
         done. True when the authority has the file (it had it, or it went in);
-        False when it wants the bytes streamed to it after all."""
-        try:
-            answer = self._json(
-                "POST", f"/files/{sha256}/upload", {"size": size}, idempotent=True
-            )
-        except SyncError as e:
-            if e.status == 501:  # this authority doesn't do it: stream instead
-                return False
-            raise
-        if not answer:  # 204: it has the file already
-            return True
-        # Staged uploads are finished with their ticket (an authority before
-        # them sends none, and takes the upload id instead).
-        ticket = answer.get("ticket")
-        target = DirectUpload.from_dict(answer)
+        False when it wants the bytes streamed to it after all.
+
+        A file in parts keeps its ticket in a note (`notes`) until it is
+        finished: a try after a stop, a crash or a long wait picks the upload
+        up again and sends only the parts storage does not hold, however long
+        ago the rest went (`_resumed`)."""
+        notes = self.notes
         start = source.tell()
-        parts: list[dict[str, Any]] = []
-        if target.url is not None:
-            self._put_to_storage(target.url, target.headers, source, size)
+        resumed = self._resumed(sha256, size)
+        ticket: str | None
+        etags: dict[int, str]
+        if resumed is not None:
+            ticket, target, etags = resumed
         else:
-            urls = {p.number: p.url for p in target.parts}
-            etags: dict[int, str] = {}
-
-            def put(number: int, data: memoryview) -> None:
-                etags[number] = self._put_to_storage(urls[number], {}, data, len(data))
-
-            _in_parts(source, size, target.part_size, set(), put, self.cancel)
-            parts = [{"number": n, "etag": etags[n]} for n in sorted(etags)]
+            try:
+                answer = self._json(
+                    "POST", f"/files/{sha256}/upload", {"size": size}, idempotent=True
+                )
+            except SyncError as e:
+                if e.status == 501:  # this authority doesn't do it: stream instead
+                    return False
+                raise
+            if not answer:  # 204: it has the file already
+                return True
+            # Staged uploads are finished with their ticket.
+            ticket = answer.get("ticket")
+            target = DirectUpload.from_dict(answer)
+            etags = {}
+            if notes is not None and ticket and target.url is None:
+                notes.keep_upload(sha256, self._base, size, str(ticket))
+        parts = self._put_target(sha256, source, size, ticket, target, etags)
         done: dict[str, Any] = {"size": size, "parts": parts}
         if ticket:
             done["ticket"] = ticket
         else:
             done["upload_id"] = target.upload_id
-        self._json(
-            "POST",
-            f"/files/{sha256}/complete",
-            done,
-            timeout=FINISH_SECONDS,
-            idempotent=True,  # a repeat answers the same
-        )
+        try:
+            self._json(
+                "POST",
+                f"/files/{sha256}/complete",
+                done,
+                timeout=FINISH_SECONDS,
+                idempotent=True,  # a repeat answers the same
+            )
+        except SyncError as e:
+            if notes is not None and e.status == 422:
+                notes.drop_upload(sha256)  # what was staged was refused: start over
+            raise
+        if notes is not None:
+            notes.drop_upload(sha256)
         source.seek(start)
         return True
+
+    def _put_target(
+        self,
+        sha256: str,
+        source: UploadSource,
+        size: int,
+        ticket: str | None,
+        target: DirectUpload,
+        etags: dict[int, str],
+    ) -> list[dict[str, Any]]:
+        """PUT a file to the target it was given: whole, or its parts (those
+        in `etags` are held by storage already) through the shared part lane.
+        A part whose URL is refused (it expired) is asked for again under the
+        same ticket. The parts' ETags, as `complete` takes them (none for a
+        whole-file PUT)."""
+        if target.url is not None:
+            self._put_to_storage(target.url, target.headers, source, size)
+            return []
+        urls = {p.number: p.url for p in target.parts}
+        fresh = threading.Lock()
+
+        def again(number: int, stale: str) -> None:
+            """A part's URL was refused (it expired): fresh ones for the
+            parts not held, the same upload carries on."""
+            with fresh:
+                if urls.get(number) != stale:
+                    return  # another part got there first
+                got = self._json(
+                    "POST",
+                    f"/files/{sha256}/upload/resume",
+                    {"ticket": ticket},
+                    idempotent=True,
+                )
+                urls.update({p["number"]: p["url"] for p in got["parts"]})
+                etags.update({p["number"]: p["etag"] for p in got["held"]})
+
+        def put(number: int, data: memoryview) -> None:
+            for attempt in range(UPLOAD_URL_TRIES):
+                if number in etags:
+                    return  # (storage holds it: seen when asking again)
+                url = urls[number]
+                try:
+                    etags[number] = self._put_to_storage(url, {}, data, len(data))
+                    return
+                except SyncError as e:
+                    # (S3 says 403 for an expired URL; some stores say 400.)
+                    if e.status not in (400, 403) or not ticket:
+                        raise
+                    if attempt == UPLOAD_URL_TRIES - 1:
+                        raise
+                    log.debug("a part's URL was refused (%s): asking again", e)
+                    again(number, url)
+
+        _in_parts(source, size, target.part_size, set(etags), put, self.cancel)
+        return [{"number": n, "etag": etags[n]} for n in sorted(etags)]
+
+    def _resumed(
+        self, sha256: str, size: int
+    ) -> tuple[str, DirectUpload, dict[int, str]] | None:
+        """An upload of this file that was begun and not finished, picked up
+        again: its ticket, a target with fresh URLs for the parts storage
+        does not hold, and the ETags of those it does. None when there is no
+        such upload, or the authority no longer has it (the note is dropped)."""
+        notes = self.notes
+        note = notes.upload(sha256, self._base, size) if notes is not None else None
+        if notes is None or note is None:
+            return None
+        ticket = str(note["ticket"])
+        try:
+            got = self._json(
+                "POST",
+                f"/files/{sha256}/upload/resume",
+                {"ticket": ticket},
+                idempotent=True,
+            )
+        except SyncError as e:
+            if e.status in (404, 410, 422, 501, 426):  # gone, expired, not offered
+                notes.drop_upload(sha256)
+                return None
+            raise
+        target = DirectUpload(
+            url=None,
+            headers={},
+            upload_id=None,
+            part_size=int(got["part_size"]),
+            parts=[
+                DirectPart(number=int(p["number"]), url=str(p["url"]))
+                for p in got["parts"]
+            ],
+            expires_at=int(got["expires_at"]),
+        )
+        log.info(
+            "Picking up the upload of %s: %d parts held", sha256[:12], len(got["held"])
+        )
+        return ticket, target, {int(p["number"]): str(p["etag"]) for p in got["held"]}
 
     def _put_to_storage(
         self, url: str, headers: dict[str, str], body: Any, size: int
@@ -1032,9 +1165,20 @@ class HttpSyncTransport:
         """The ranges after the first (which `first` holds) are fetched by the
         shared pool, the first is read here; each goes where it belongs in one
         temporary file. A range that fails is asked for again, alone."""
-        out = tempfile.TemporaryFile()
+        out, done, keep = self._range_file(sha256, total)
         lock = threading.Lock()
         failed = threading.Event()
+
+        def arrived(begin: int) -> None:
+            """A range is on disk: noted, so a try after a stop or a crash
+            asks only for the others."""
+            if keep is None:
+                return
+            with lock:
+                out.flush()
+                os.fsync(out.fileno())
+                done.add(begin)
+                keep(done)
 
         def put(reply: Reply, at: int, last: int) -> None:
             with reply:
@@ -1051,6 +1195,10 @@ class HttpSyncTransport:
                 raise SyncError("A range came down cut short", retryable=True)
 
         def fetch(begin: int, answer: Reply | None = None) -> None:
+            if begin in done:  # arrived on an earlier try
+                if answer is not None:
+                    answer.close()
+                return
             last = min(total, begin + DOWNLOAD_PART_BYTES) - 1
             for attempt in range(1, DOWNLOAD_PART_TRIES + 1):
                 if failed.is_set() or (stop is not None and stop.is_set()):
@@ -1059,6 +1207,8 @@ class HttpSyncTransport:
                     return
                 try:
                     put(answer or self._open_range(sha256, begin, last), begin, last)
+                    if not (failed.is_set() or (stop is not None and stop.is_set())):
+                        arrived(begin)
                     return
                 except (OSError, SyncError) as e:
                     answer = None  # asked for again
@@ -1069,8 +1219,8 @@ class HttpSyncTransport:
                     ):
                         raise
 
+        complete = False
         try:
-            out.truncate(total)
             pool = self._part_pool()
             futures = [
                 pool.submit(fetch, begin)
@@ -1091,13 +1241,51 @@ class HttpSyncTransport:
             if error is not None:
                 raise error
             if stop is not None and stop.is_set():
-                out.close()  # not all of it came: nothing for the caller to keep
-                return None
+                return None  # not all of it came: what did stays for next time
+            complete = True
             out.seek(0)
             return out
-        except BaseException:
-            out.close()
-            raise
+        finally:
+            if not complete:
+                # Closed, and kept when it can be resumed (a stop, a failure:
+                # the ranges that arrived are noted); else gone.
+                getattr(out, "release", out.close)()
+
+    def _range_file(
+        self, sha256: str, total: int
+    ) -> tuple[Any, set[int], Callable[[set[int]], None] | None]:
+        """Where a big file's ranges are written: the project's incoming folder
+        when there is one (so they survive a stop or a crash, and the next try
+        asks only for those not yet here), else an anonymous temporary file.
+        The file answers `close()` by removing what was kept, once the caller
+        has checked it (after a failure it stays, for the next try)."""
+        notes = self.notes
+        if notes is None:
+            out = tempfile.TemporaryFile()
+            out.truncate(total)
+            return out, set(), None
+        done = notes.ranges(sha256, self._base, total, DOWNLOAD_PART_BYTES)
+        path = notes.part_path(sha256)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if done is None:
+                notes.drop_download(sha256)
+                done = set()
+                handle = open(path, "w+b")  # noqa: SIM115 - handed on
+                handle.truncate(total)
+            else:
+                handle = open(path, "r+b")  # noqa: SIM115
+        except OSError as e:
+            log.debug("no room to keep a download of %s: %s", sha256[:12], e)
+            out = tempfile.TemporaryFile()
+            out.truncate(total)
+            return out, set(), None
+
+        def keep(arrived: set[int]) -> None:
+            notes.keep_ranges(sha256, self._base, total, DOWNLOAD_PART_BYTES, arrived)
+
+        keep(done)
+        return _KeptFile(handle, lambda: notes.drop_download(sha256)), done, keep
 
     def _part_pool(self) -> ThreadPoolExecutor:
         with self._session_lock:
@@ -1374,6 +1562,27 @@ class _Window:
             self._count -= 1
             self._bytes -= size
             self._cond.notify_all()
+
+
+class _KeptFile:
+    """A file a download was written to, kept in the project so a try after a
+    stop could resume it. Used like a file; `close()` (the caller has taken
+    what it wanted, or found it wrong) removes it. Closing the handle without
+    removing it is `release()`."""
+
+    def __init__(self, handle: Any, remove: Callable[[], None]) -> None:
+        self._handle = handle
+        self._remove = remove
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._handle, name)
+
+    def release(self) -> None:
+        self._handle.close()
+
+    def close(self) -> None:
+        self._handle.close()
+        self._remove()
 
 
 def _range_total(reply: Reply) -> int | None:

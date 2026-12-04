@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, AsyncIterable, BinaryIO
 
 from civex.domain import permissions
-from civex.domain.dtos import DirectUpload, FileRef, UploadedPart
+from civex.domain.dtos import DirectUpload, FileRef, ResumedUpload, UploadedPart
 from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.permissions import EVERYTHING, Permissions
 from civex.repositories.protocols import ObjectStore, VolumeStore
@@ -407,6 +407,22 @@ class FileService:
             return None
         volume, size = rows[0]
         return FileRef(sha256=sha256, filename=filename, size=size, volume=volume)
+
+    def resume_upload(self, ticket: str, sha256: str) -> ResumedUpload | None:
+        """Pick a multipart direct upload up again: the parts storage holds
+        and fresh URLs for the others, under the same ticket. None when
+        storage no longer has the upload (or it was never in parts): ask for a
+        new target. ValidationError for a ticket that is not valid for this
+        file, or has expired."""
+        self._permissions.require_somewhere(permissions.ADD_FILES)
+        promised = self._ticket(ticket)
+        if promised.sha256 is not None and promised.sha256 != sha256:
+            raise ValidationError("That upload ticket is for another file")
+        if promised.multipart_id is None:
+            return None
+        return self._store.resume_upload(
+            promised.upload_id, promised.size, promised.multipart_id
+        )
 
     def abort_upload(self, ticket: str) -> None:
         """Drop a direct upload that will not be finished (a person stopped

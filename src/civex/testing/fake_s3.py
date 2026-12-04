@@ -113,6 +113,11 @@ class FakeS3:
         self.expired_below = 0
         # Each GET served over HTTP: (key, the Range asked, or None).
         self.gets: list[tuple[str, str | None]] = []
+        # Each part PUT over HTTP: the part's number (a refused one counts).
+        self.part_puts: list[int] = []
+        # When set, the part PUT with this number (counting from 1) finds
+        # every URL made so far expired, as `expire_at_get` does for reads.
+        self.expire_at_put: int | None = None
         # When set, the GET with this number (counting from 1) finds every URL
         # made so far expired: an expiry in the middle of a download.
         self.expire_at_get: int | None = None
@@ -255,6 +260,32 @@ class FakeS3:
             raise ClientError("NoSuchUpload", "The upload does not exist")
         self.uploads[UploadId]["parts"][int(PartNumber)] = data
         return {"ETag": _etag(data)}
+
+    @_api
+    def list_parts(
+        self,
+        Bucket: str,
+        Key: str,
+        UploadId: str,
+        PartNumberMarker: int = 0,
+        MaxParts: int = 2,
+    ) -> dict[str, Any]:
+        self.calls.append("list_parts")
+        if UploadId not in self.uploads:
+            raise ClientError("NoSuchUpload", "The upload does not exist")
+        parts = self.uploads[UploadId]["parts"]
+        numbers = [n for n in sorted(parts) if n > int(PartNumberMarker)]
+        page = numbers[:MaxParts]
+        answer: dict[str, Any] = {
+            "Parts": [
+                {"PartNumber": n, "ETag": _etag(parts[n]), "Size": len(parts[n])}
+                for n in page
+            ],
+            "IsTruncated": len(numbers) > len(page),
+        }
+        if answer["IsTruncated"]:
+            answer["NextPartNumberMarker"] = page[-1]
+        return answer
 
     @_api
     def complete_multipart_upload(
@@ -403,6 +434,13 @@ def _handler(fake: FakeS3) -> type[BaseHTTPRequestHandler]:
                 fake._keep(bucket, key, data, sent)
                 return self._answer(200, ETag=_etag(data))
             if query.get("op") == "part":
+                fake.part_puts.append(int(query["partNumber"]))
+                if fake.expire_at_put == len(fake.part_puts):
+                    fake.expire_urls()
+                if self._expired(query):
+                    return self._answer(
+                        403, b"<Code>AccessDenied</Code>Request has expired"
+                    )
                 try:
                     etag = fake.upload_part(
                         bucket, key, query["uploadId"], int(query["partNumber"]), data
