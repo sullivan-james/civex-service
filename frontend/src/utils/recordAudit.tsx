@@ -14,7 +14,11 @@ export function describeAuditEntry(entry: AuditLogEntry): AuditSummary {
   const changes = (
     <AuditChangeSummary changes={entry.changes} action={entry.action} />
   )
-  const detail = entry.changes.length ? changes : null
+  const detail = entry.thinned
+    ? 'Details no longer kept.'
+    : entry.changes.length
+      ? changes
+      : null
   switch (entry.action) {
     case 'create':
       return { title: 'Record created', detail }

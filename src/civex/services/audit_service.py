@@ -26,6 +26,7 @@ from civex.domain.audit_filters import parse_audit_filter
 from civex.domain.filters import FilterCondition, FilterGroup, FilterNode
 from civex.domain.audit_diff import (
     PLACEMENT_KEYS,
+    THINNED,
     Change,
     diff_entry,
     entry_snapshots,
@@ -58,6 +59,7 @@ from civex.services.restore_plans import restore_plans
 from civex.services.record_service import MAX_REPORTED, RESTORE_STAGES, RecordService
 from civex.services.schema_service import SchemaResolver, SchemaService
 
+TOO_OLD_TO_UNDO = "This change is too old to undo: its details are no longer kept."
 DELETED_AGAIN = "Deleted again by another change."
 
 # Bulk operations whose changes can be undone together (`revert_batch`), and
@@ -622,6 +624,8 @@ class AuditService:
         return where
 
     def _diff(self, entry: AuditLogDTO, shapes) -> list[Change]:
+        if entry.format == THINNED:
+            return []  # its values are no longer kept
         old, new = entry_snapshots(entry.old_data, entry.new_data, entry.delta)
         shape: ResolvedSchema | None = None
         if entry.entity_type == "record":
@@ -932,6 +936,9 @@ class AuditService:
             return plan
         if entry.action not in ("update", "create", "delete"):
             plan.blocked = f"A '{entry.action}' entry can't be reverted."
+            return plan
+        if entry.format == THINNED:
+            plan.blocked = TOO_OLD_TO_UNDO
             return plan
 
         if record is None:

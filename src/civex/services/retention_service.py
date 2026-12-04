@@ -2,8 +2,11 @@
 
 What is kept, and for how long, is the `[retention]` settings; a clean-up
 applies them, or deletes everything older than dates a person gives, per kind.
-It never runs by itself. Every kind defaults to keep-forever, so nothing is
-removed until someone asks.
+Every kind defaults to keep-forever, so nothing is removed until someone asks,
+except the values of old record changes: after `values_days` (a year by
+default) an entry keeps only who, what and when. The server drops them once a
+day (`thin_values`, which a host calls on its own schedule), and a clean-up
+from the settings does it too.
 
 The order matters: deleted collections and schemas go first (their records go
 with them, without a line each in history), then the records deleted on their
@@ -14,6 +17,7 @@ job (`GCService`); run it afterwards to reclaim the space.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 
 from civex.config import RetentionConfig
@@ -23,6 +27,10 @@ from civex.repositories.protocols import AuditRepository, WorkflowJobRepository
 from civex.services.dataset_service import DatasetService
 from civex.services.record_service import RecordService
 from civex.services.schema_service import SchemaService
+
+
+# Entries thinned per statement (and, from `thin_values`, per transaction).
+THIN_CHUNK = 2000
 
 
 def _utc(when: datetime) -> datetime:
@@ -61,6 +69,9 @@ class RetentionService:
             else None,
             audit_before=now - timedelta(days=r.audit_days) if r.audit_days else None,
             runs_before=now - timedelta(days=r.run_days) if r.run_days else None,
+            values_before=now - timedelta(days=r.values_days)
+            if r.values_days
+            else None,
         )
 
     def forget_purged(self, dry_run: bool = True) -> int:
@@ -86,6 +97,7 @@ class RetentionService:
             deleted_before=deleted_before or base.deleted_before,
             audit_before=audit_before or base.audit_before,
             runs_before=runs_before or base.runs_before,
+            values_before=base.values_before,
         )
 
     def run(
@@ -100,7 +112,37 @@ class RetentionService:
             self._history(_utc(cutoffs.audit_before), report, dry_run)
         if cutoffs.runs_before:
             self._runs(_utc(cutoffs.runs_before), report, dry_run)
+        if cutoffs.values_before:
+            cutoff = _utc(cutoffs.values_before)
+            if dry_run:
+                report.values_thinned = self._audit.count_thinnable(
+                    cutoff, self._protect_unsynced
+                )
+            else:
+                report.values_thinned = sum(self._thin(cutoff, THIN_CHUNK))
         return report
+
+    def thin_values(
+        self, now: datetime | None = None, chunk: int = THIN_CHUNK
+    ) -> Iterator[int]:
+        """Drop the values of record changes older than the settings'
+        `values_days` (nothing when it is off), a chunk at a time, oldest
+        first: yields how many each chunk thinned. The caller commits after
+        each, so a long first pass never holds one long transaction; stopping
+        between chunks is safe, and the next pass carries on."""
+        before = self.settings_cutoffs(now).values_before
+        if before is None:
+            return
+        yield from self._thin(_utc(before), chunk)
+
+    def _thin(self, cutoff: datetime, chunk: int) -> Iterator[int]:
+        after = None
+        while True:
+            done, after = self._audit.thin(cutoff, self._protect_unsynced, chunk, after)
+            if done:
+                yield done
+            if after is None:
+                return
 
     def _deleted(
         self, cutoff: datetime, report: RetentionReportDTO, dry_run: bool

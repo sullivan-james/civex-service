@@ -198,11 +198,16 @@ class AutomationConfig:
     paused: bool = False
 
 
+# How long the values of record changes are kept by default (a year).
+DEFAULT_VALUES_DAYS = 365
+
+
 @dataclass
 class RetentionConfig:
     """How long things are kept, for the clean-up pass (`RetentionService`) to
     work through. Nothing here runs by itself: a person or a schedule starts the
-    clean-up, and every default keeps everything, as before."""
+    clean-up, and every default keeps everything, as before, except the values
+    of old record changes (`values_days`), dropped daily after a year."""
 
     # Soft-deleted schemas/collections/records can be restored for this many
     # days. Only when `auto_purge_deleted` is on does a clean-up permanently
@@ -211,6 +216,10 @@ class RetentionConfig:
     auto_purge_deleted: bool = False
     # Keep change history (the audit log) this many days; None = forever.
     audit_days: int | None = None
+    # Keep the values of record changes this many days; after that an entry
+    # keeps only who, what and when ("thinned"). None = forever. On by
+    # default: it is what bounds a long-lived project's history.
+    values_days: int | None = DEFAULT_VALUES_DAYS
     # Keep finished workflow runs, with their step logs, this many days;
     # None = forever.
     run_days: int | None = None
@@ -699,6 +708,10 @@ def parse_config(data: dict, root: Path) -> Config:
         purge_after_days=int(retention_data.get("purge_after_days", 30)),
         auto_purge_deleted=bool(retention_data.get("auto_purge_deleted", False)),
         audit_days=_optional_days(retention_data.get("audit_days")),
+        # Absent is the default; 0 is kept forever (so "off" survives a save).
+        values_days=_optional_days(
+            retention_data.get("values_days", DEFAULT_VALUES_DAYS)
+        ),
         run_days=_optional_days(retention_data.get("run_days")),
     )
 
@@ -974,6 +987,8 @@ def render_config(config: Config) -> str:
         retention_lines.append(f"audit_days = {retention.audit_days}\n")
     if retention.run_days is not None:
         retention_lines.append(f"run_days = {retention.run_days}\n")
+    if retention.values_days != DEFAULT_VALUES_DAYS:
+        retention_lines.append(f"values_days = {retention.values_days or 0}\n")
     if retention_lines:
         lines += ["\n[retention]\n", *retention_lines]
 

@@ -179,6 +179,7 @@ def _retention_response(config) -> RetentionSettingsResponse:
         auto_purge_deleted=r.auto_purge_deleted,
         audit_days=r.audit_days,
         run_days=r.run_days,
+        values_days=r.values_days,
     )
 
 
@@ -188,7 +189,8 @@ def _retention_response(config) -> RetentionSettingsResponse:
 )
 def get_retention_settings(project: Project = Depends(current_project)):
     """Return how long this project keeps deleted items, change history and
-    workflow runs. Nothing is removed by itself: a clean-up applies these."""
+    workflow runs. Only the values of old record changes are dropped by
+    themselves (daily, `values_days`); a clean-up applies the rest."""
     return _retention_response(project.config)
 
 
@@ -201,7 +203,7 @@ def update_retention_settings(
     body: UpdateRetentionSettingsRequest, project: Project = Depends(current_project)
 ):
     """Change the retention settings. Only the fields sent change; a null
-    `audit_days` or `run_days` means keep that kind forever."""
+    `audit_days`, `run_days` or `values_days` means keep that kind forever."""
     config = project.config
     sent = body.model_fields_set
     r = config.retention
@@ -213,6 +215,8 @@ def update_retention_settings(
         r.audit_days = body.audit_days
     if "run_days" in sent:
         r.run_days = body.run_days
+    if "values_days" in sent:
+        r.values_days = body.values_days
     project.config_store.save(config)
     return _retention_response(config)
 

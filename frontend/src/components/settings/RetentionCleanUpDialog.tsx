@@ -38,6 +38,10 @@ function Lines({ report }: { report: RetentionReport }) {
     lines.push(
       `Change history removed: ${n(report.audit_entries, 'entry', 'entries')}.`,
     )
+  if (report.values_thinned)
+    lines.push(
+      `Details dropped: ${n(report.values_thinned, 'old change')} (who, what and when are kept).`,
+    )
   if (report.runs)
     lines.push(
       `Workflow runs removed: ${n(report.runs, 'run')}, with ${n(report.run_steps, 'step log')}.`,

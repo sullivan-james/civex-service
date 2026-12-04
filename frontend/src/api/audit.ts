@@ -64,6 +64,8 @@ export interface AuditLogEntry {
   /** What became of this change when it was sent to the authority, if it did
    * not go in as made: the same rows as the sync review, open or settled. */
   sync?: SyncConflict[]
+  /** Its details are no longer kept (retention): who, what and when only. */
+  thinned?: boolean
   timestamp: string
 }
 

@@ -175,6 +175,11 @@ IDENTITY_KEYS = frozenset(
 )
 BEFORE, AFTER = "before", "after"
 
+# `AuditLog.format` of an entry whose values were dropped by retention: only
+# who, what and when are left, with the thing's identity in `new_data` (see
+# `RetentionConfig.values_days`). It has no diff and can't be undone.
+THINNED = 4
+
 
 def identity(snapshot: dict[str, Any] | None) -> dict[str, Any]:
     """The part of a snapshot a delta entry keeps (see `IDENTITY_KEYS`)."""

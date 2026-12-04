@@ -15,8 +15,11 @@ from sqlalchemy import (
     and_,
     case,
     cast,
+    bindparam,
     delete,
     func,
+    null,
+    update,
     not_,
     or_,
     select,
@@ -42,7 +45,7 @@ from civex.db.models import (
     Schema,
     SyncMeta,
 )
-from civex.domain.audit_diff import stored_form, tombstone
+from civex.domain.audit_diff import THINNED, identity, stored_form, tombstone
 from civex.domain.hlc import tick as hlc_tick
 from civex.domain.ids import row_id
 from civex.domain.audit_filter import AuditFilter
@@ -1219,6 +1222,93 @@ class LocalAuditRepository:
         batches = self._drop_empty_batches()
         self._s.expire_all()
         return entries or 0, batches
+
+    # -- dropping the values of old changes (retention's `values_days`) --------
+
+    def _thinnable(self, before: datetime, protect_unsynced: bool) -> list:
+        """A record change whose values may be dropped: old enough, not about a
+        record that can still be restored (a restore needs them), not waiting
+        to be synced or settled, not a tombstone (it marks what is gone) and
+        not thinned already."""
+        return [
+            *self._old_enough(before, protect_unsynced),
+            AuditLog.entity_type == "record",
+            AuditLog.action != "purge",
+            AuditLog.format != THINNED,
+            AuditLog.apply_state.in_(("applied", "superseded")),
+        ]
+
+    def count_thinnable(self, before: datetime, protect_unsynced: bool) -> int:
+        return (
+            self._s.query(func.count(AuditLog.id))
+            .filter(*self._thinnable(before, protect_unsynced))
+            .scalar()
+            or 0
+        )
+
+    def thin(
+        self,
+        before: datetime,
+        protect_unsynced: bool,
+        limit: int,
+        after: tuple[datetime, uuid.UUID] | None = None,
+    ) -> tuple[int, tuple[datetime, uuid.UUID] | None]:
+        """Drop the values of up to `limit` of the entries `count_thinnable`
+        counts, oldest first from `after`: each keeps who, what and when and the
+        thing's identity (what it was called, where it sat), as format
+        `THINNED`. Returns how many, and where to go on from (None: done).
+
+        As with `prune`, a numbered entry thinned here can no longer be sent
+        as a change, so the feed's floor moves up past it: a device that had
+        not read that far copies the project again."""
+        q = self._s.query(
+            AuditLog.id,
+            AuditLog.timestamp,
+            AuditLog.old_data,
+            AuditLog.new_data,
+            AuditLog.hub_seq,
+        ).filter(*self._thinnable(before, protect_unsynced))
+        if after is not None:
+            at, last = after
+            q = q.filter(
+                or_(
+                    AuditLog.timestamp > at,
+                    and_(AuditLog.timestamp == at, AuditLog.id > last),
+                )
+            )
+        rows = q.order_by(AuditLog.timestamp, AuditLog.id).limit(limit).all()
+        if not rows:
+            return 0, None
+        top = max((r.hub_seq or 0) for r in rows)
+        if top:
+            meta = self._s.get(SyncMeta, 1)
+            if meta is not None and (meta.feed_floor or 0) < top:
+                meta.feed_floor = top
+        table: Any = AuditLog.__table__
+        self._s.execute(
+            update(table)
+            .where(table.c.id == bindparam("b_id"))
+            .where(table.c.timestamp == bindparam("b_at"))
+            .values(
+                old_data=null(),
+                new_data=bindparam("b_who"),
+                delta=null(),
+                format=THINNED,
+            )
+            .execution_options(synchronize_session=False),
+            [
+                {
+                    "b_id": r.id,
+                    "b_at": r.timestamp,
+                    "b_who": identity(r.new_data or r.old_data),
+                }
+                for r in rows
+            ],
+        )
+        self._s.expire_all()
+        last_row = rows[-1]
+        more = (last_row.timestamp, last_row.id) if len(rows) == limit else None
+        return len(rows), more
 
     def entities(
         self, f: AuditFilter, limit: int | None = None
