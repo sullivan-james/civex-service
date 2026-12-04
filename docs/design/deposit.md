@@ -61,3 +61,7 @@ not resolve yet is not a citation.
 Never against the real service. `tests/deposit/fake_zenodo.py` is a small
 InvenioRDM server on a local port (tokens, drafts, files, DOI, publish,
 failures on demand).
+
+## What leaves the project
+
+A deposit is made from allowlists (`domain/deposit.py`): `public_copy` writes the copy of the records member by member from named fields only (the structure, the records, the release's details; unknown members, the audit and workflows are left out), `release.json` is the release's name, title, description, authors (name, ORCID, affiliation), licence, DOI, keywords, scope, content hash, counts and dates, and nothing about people or where it is kept. Files go loose (flat names plus `files-index.csv`) when the whole package fits the repository's file limit, else in zip parts. How the data was processed is opt in (`processing.md`: step commands and built-in step settings, not triggers, setup, image, secrets, permissions, resources or logs) and a secret scan refuses a deposit whose steps look like they hold one.

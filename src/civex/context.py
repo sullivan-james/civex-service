@@ -969,7 +969,19 @@ def build_context(
 
     from civex.services.deposit_service import DepositService
 
-    deposit_svc = DepositService(release_svc, file_svc, may)
+    def _workflow_texts() -> dict[str, str]:
+        folder = config.civex_dir / "workflows"
+        if not folder.is_dir():
+            return {}
+        return {
+            p.name: p.read_text(encoding="utf-8")
+            for p in sorted(folder.iterdir())
+            if p.suffix in (".yaml", ".yml")
+        }
+
+    deposit_svc = DepositService(
+        release_svc, file_svc, may, workflow_texts=_workflow_texts
+    )
 
     from civex.repositories.local.library_repo import LocalLibraryRepository
     from civex.services.library_service import LibraryService
