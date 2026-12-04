@@ -340,12 +340,15 @@ def _migrate_on_startup() -> None:
     import structlog
 
     try:
-        from civex.config import PartitionLayout, load_config
+        from civex.config import DBLimits, PartitionLayout, load_config
         from civex.context import _get_engine
         from civex.db.migrate import ensure_schema_current
 
         db = load_config().db
-        ensure_schema_current(_get_engine(db.url), PartitionLayout.for_config(db))
+        ensure_schema_current(
+            _get_engine(db.url, DBLimits.for_config(db).client_check_interval),
+            PartitionLayout.for_config(db),
+        )
     except Exception as exc:
         from civex.domain.exceptions import DatabaseTooNewError
 

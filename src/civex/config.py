@@ -235,6 +235,12 @@ class DBConfig:
     # setting, never synced or in history, and kept when the database moves.
     indexed_fields: list[str] = field(default_factory=list)
 
+    # PostgreSQL deadlines, in seconds (`DBLimits`, `civex.db.limits`). None:
+    # the environment, else the default; 0 turns one off.
+    statement_timeout: int | None = None
+    idle_transaction_timeout: int | None = None
+    client_check_interval: int | None = None
+
 
 DEFAULT_RECORDS_PARTITIONS = 8
 DEFAULT_AUDIT_MONTHS_AHEAD = 2
@@ -313,6 +319,88 @@ class PartitionLayout:
         if db.records_partitions is not None:
             layout = replace(layout, records_partitions=db.records_partitions)
         return layout
+
+
+DEFAULT_STATEMENT_TIMEOUT = 30
+# Off until the sync stops holding a transaction across network calls: a
+# request that streams a file in or out keeps its transaction open meanwhile.
+DEFAULT_IDLE_TRANSACTION_TIMEOUT = 0
+DEFAULT_CLIENT_CHECK_INTERVAL = 10
+# A sync request may apply a large push: it gets this many times as long.
+SYNC_STATEMENT_FACTOR = 4
+
+ENV_STATEMENT_TIMEOUT = "CIVEX_DB_STATEMENT_TIMEOUT"
+ENV_IDLE_TRANSACTION_TIMEOUT = "CIVEX_DB_IDLE_TRANSACTION_TIMEOUT"
+ENV_CLIENT_CHECK_INTERVAL = "CIVEX_DB_CLIENT_CHECK_INTERVAL"
+
+_LIMIT_FIELDS = (
+    ("statement_timeout", ENV_STATEMENT_TIMEOUT, DEFAULT_STATEMENT_TIMEOUT),
+    (
+        "idle_transaction_timeout",
+        ENV_IDLE_TRANSACTION_TIMEOUT,
+        DEFAULT_IDLE_TRANSACTION_TIMEOUT,
+    ),
+    ("client_check_interval", ENV_CLIENT_CHECK_INTERVAL, DEFAULT_CLIENT_CHECK_INTERVAL),
+)
+
+
+def _seconds(value: object, source: str) -> int:
+    """A number of seconds from a config value or environment string: a whole
+    number of at least 0, or a word meaning "off" (0)."""
+    if isinstance(value, bool):
+        raise ConfigError(f"{source}: expected seconds or 'off', got {value!r}")
+    if isinstance(value, int):
+        number = value
+    else:
+        word = str(value).strip().lower()
+        if word in _OFF_WORDS:
+            return 0
+        try:
+            number = int(word)
+        except ValueError:
+            raise ConfigError(
+                f"{source}: expected seconds or 'off', got {value!r}"
+            ) from None
+    if number < 0:
+        raise ConfigError(f"{source}: expected seconds or 'off', got {value!r}")
+    return number
+
+
+@dataclass(frozen=True)
+class DBLimits:
+    """Deadlines for PostgreSQL work on engines civex makes itself
+    (`civex.db.limits`). The statement and idle-transaction deadlines apply to
+    requests to civex's own server; the client check to every connection.
+    Migrations, partition conversion, imports and other long work are exempt.
+    A host's own engine (`Project.engine`) gets none of them. SQLite ignores
+    them all. 0 turns one off."""
+
+    statement_timeout: int = DEFAULT_STATEMENT_TIMEOUT
+    idle_transaction_timeout: int = DEFAULT_IDLE_TRANSACTION_TIMEOUT
+    client_check_interval: int = DEFAULT_CLIENT_CHECK_INTERVAL
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> DBLimits:
+        env = os.environ if environ is None else environ
+        values: dict[str, int] = {}
+        for name, var, default in _LIMIT_FIELDS:
+            raw = env.get(var, "").strip()
+            values[name] = _seconds(raw, var) if raw else default
+        return cls(**values)
+
+    @classmethod
+    def for_config(
+        cls, db: "DBConfig", environ: Mapping[str, str] | None = None
+    ) -> DBLimits:
+        """The deadlines a project's `[db]` section sets, else the
+        environment's, else the defaults."""
+        limits = cls.from_env(environ)
+        chosen = {
+            name: getattr(db, name)
+            for name, _, _ in _LIMIT_FIELDS
+            if getattr(db, name) is not None
+        }
+        return replace(limits, **chosen) if chosen else limits
 
 
 @dataclass
@@ -655,6 +743,11 @@ def parse_config(data: dict, root: Path) -> Config:
                 if "records_partitions" in data["db"]
                 else None
             ),
+            **{
+                name: _seconds(data["db"][name], f"[db] {name}")
+                for name, _, _ in _LIMIT_FIELDS
+                if name in data["db"]
+            },
         ),
         store=store,
         ai=ai,
@@ -717,6 +810,9 @@ def render_config(config: Config) -> str:
         lines.append("docker_managed = true\n")
     if config.db.records_partitions is not None:
         lines.append(f"records_partitions = {int(config.db.records_partitions)}\n")
+    for name, _, _ in _LIMIT_FIELDS:
+        if getattr(config.db, name) is not None:
+            lines.append(f"{name} = {int(getattr(config.db, name))}\n")
     if config.db.indexed_fields:
         listed = ", ".join(_tv(f) for f in config.db.indexed_fields)
         lines.append(f"indexed_fields = [{listed}]\n")
