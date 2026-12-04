@@ -62,8 +62,11 @@ def test_the_next_project_does_not_show_the_last_ones_sync(
 
 
 def test_a_worker_still_busy_at_the_switch_is_not_revived_or_shown(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch
 ):
+    from civex.services import sync_jobs
+
+    monkeypatch.setattr(sync_jobs, "STOP_WAIT_SECONDS", 0.1)
     root = _project(tmp_path, "p")
     jobs = SyncJobs(lambda: load_config_at(root), build_local_context)
     release, busy = threading.Event(), threading.Event()

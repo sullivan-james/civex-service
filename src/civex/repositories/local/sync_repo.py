@@ -154,6 +154,15 @@ _ID_CHUNK = 500
 LACK_RETRY_MAX = timedelta(days=1)
 
 
+# A file the server sent with the wrong content is asked for again after an
+# hour, then six, then daily: the server is checking it meanwhile.
+DAMAGED_WAITS = (timedelta(hours=1), timedelta(hours=6), timedelta(days=1))
+
+
+def damaged_wait(times: int) -> timedelta:
+    return DAMAGED_WAITS[min(max(times, 1), len(DAMAGED_WAITS)) - 1]
+
+
 def lack_wait(misses: int) -> timedelta:
     """How long after the `misses`th time the authority said it hasn't got a
     file before it is asked for it again."""
@@ -434,9 +443,38 @@ class LocalSyncRepository:
                     # update every row, every time, and bloat the table).
                     continue
                 row.asked_at = now
+                if row.damaged:  # the server answered: it just lacks it now
+                    row.damaged = False
+                    row.misses = 0
                 if backoff or row.misses == 0:
                     row.misses += 1
                     row.retry_at = now + lack_wait(row.misses)
+        self._s.flush()
+
+    def note_server_damaged(self, shas: Iterable[str]) -> None:
+        """A download of these files came with content that does not hash to
+        their name: noted as damaged (not missing), and not fetched again until
+        later (`DAMAGED_WAITS`: an hour, six, then daily, a step each time it
+        happens again), so the other files keep coming."""
+        listed = sorted(set(shas))
+        now = datetime.now(timezone.utc)
+        for at in range(0, len(listed), _ID_CHUNK):
+            page = listed[at : at + _ID_CHUNK]
+            rows = {
+                r.sha256: r
+                for r in self._s.scalars(
+                    select(ServerLack).where(ServerLack.sha256.in_(page))
+                )
+            }
+            for sha in page:
+                row = rows.get(sha)
+                if row is None:
+                    row = ServerLack(sha256=sha, misses=0)
+                    self._s.add(row)
+                row.misses = (row.misses + 1) if row.damaged else 1
+                row.damaged = True
+                row.asked_at = now
+                row.retry_at = now + damaged_wait(row.misses)
         self._s.flush()
 
     def forget_lacks(self, shas: Iterable[str]) -> None:
@@ -619,7 +657,8 @@ class LocalSyncRepository:
             out.update(
                 self._s.scalars(
                     select(ServerLack.sha256).where(
-                        ServerLack.sha256.in_(listed[at : at + 500])
+                        ServerLack.sha256.in_(listed[at : at + 500]),
+                        ServerLack.damaged.is_(False),
                     )
                 )
             )
@@ -676,11 +715,14 @@ class LocalSyncRepository:
                 IgnoredMissingFile.sha256 == FileReference.sha256
             )
             query = query.where(~ignored.exists())
-            query = query.where(
-                ServerLack.sha256.is_not(None)
-                if lacks == "only"
-                else ServerLack.sha256.is_(None)
-            )
+            if lacks == "only":  # (a damaged one is not missing)
+                query = query.where(
+                    ServerLack.sha256.is_not(None) & ServerLack.damaged.is_(False)
+                )
+            elif lacks == "damaged":
+                query = query.where(ServerLack.damaged.is_(True))
+            else:
+                query = query.where(ServerLack.sha256.is_(None))
         return query.group_by(FileReference.sha256).subquery()
 
     def files_not_here(

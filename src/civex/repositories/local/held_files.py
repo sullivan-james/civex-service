@@ -258,7 +258,11 @@ def _with_server(session: Session, held: list[HeldFile]) -> list[HeldFile]:
     """What the server said of each file: that it holds it, or hasn't got it.
     Two statements (each list whole; a project's files, at most)."""
     has = set(session.execute(select(ServerFile.sha256)).scalars())
-    lacks = set(session.execute(select(ServerLack.sha256)).scalars())
+    lacks = set(
+        session.execute(
+            select(ServerLack.sha256).where(ServerLack.damaged.is_(False))
+        ).scalars()
+    )
     if not has and not lacks:
         return held
     return [

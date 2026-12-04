@@ -67,6 +67,9 @@ class UploadTickets:
         self._secret = secret
         self._project = project
 
+    def project(self) -> str:
+        return self._project()
+
     @staticmethod
     def new_upload_id() -> str:
         return uuid.uuid4().hex
