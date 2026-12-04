@@ -290,6 +290,14 @@ class DeviceKeys:
 
     # -- the authority's own key -------------------------------------------
 
+    def derived_secret(self, label: str) -> bytes:
+        """A secret for `label` made from the authority's key: the same on
+        every worker of a host (the key is kept in the project's database),
+        different for every purpose and every project."""
+        return hashlib.sha256(
+            f"civex-{label}\n".encode() + self._private_key().encode()
+        ).digest()
+
     def _private_key(self) -> str:
         key = self._repo.authority_key()
         if key is None:

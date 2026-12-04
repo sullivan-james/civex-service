@@ -58,6 +58,11 @@ class FakeS3:
     def __init__(self, serve: bool = False, page_size: int = 2) -> None:
         self.objects: dict[tuple[str, str], tuple[bytes, datetime]] = {}
         self.uploads: dict[str, dict[str, Any]] = {}
+        # The full-object SHA-256 (base64) S3 keeps for an object put whole
+        # with a checksum it checked; HeadObject gives it with ChecksumMode.
+        self.checksums: dict[tuple[str, str], str] = {}
+        # Whether it does (a provider that keeps no checksum: False).
+        self.keeps_checksums = True
         self.calls: list[str] = []
         self.page_size = page_size  # small, so paging is exercised
         # Presigned URLs are numbered as they are made; those numbered below
@@ -90,7 +95,7 @@ class FakeS3:
         data = Body if isinstance(Body, bytes) else Body.read()
         if ChecksumSHA256 is not None and _b64sha(data) != ChecksumSHA256:
             raise ClientError("BadDigest", "The SHA256 you specified did not match")
-        self.objects[(Bucket, Key)] = (data, _now())
+        self._keep(Bucket, Key, data, ChecksumSHA256)
         return {"ETag": _etag(data)}
 
     def upload_file(
@@ -105,7 +110,7 @@ class FakeS3:
     ) -> dict[str, Any]:
         self.calls.append("copy_object")
         data = self._get(CopySource["Bucket"], CopySource["Key"])
-        self.objects[(Bucket, Key)] = (data, _now())
+        self._keep(Bucket, Key, data)
         return {"CopyObjectResult": {"ETag": _etag(data)}}
 
     def upload_part_copy(
@@ -132,14 +137,22 @@ class FakeS3:
             data = data[int(start) : (int(end) + 1) if end else None]
         return {"Body": _Body(data), "ContentLength": len(data)}
 
-    def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+    def head_object(
+        self, Bucket: str, Key: str, ChecksumMode: str | None = None
+    ) -> dict[str, Any]:
         self.calls.append("head_object")
         data, modified = self._entry(Bucket, Key)
-        return {"ContentLength": len(data), "LastModified": modified}
+        answer: dict[str, Any] = {"ContentLength": len(data), "LastModified": modified}
+        checksum = self.checksums.get((Bucket, Key))
+        if ChecksumMode == "ENABLED" and checksum:
+            answer["ChecksumSHA256"] = checksum
+            answer["ChecksumType"] = "FULL_OBJECT"
+        return answer
 
     def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]:
         self.calls.append("delete_object")
         self.objects.pop((Bucket, Key), None)
+        self.checksums.pop((Bucket, Key), None)
         return {}
 
     def list_objects_v2(
@@ -187,6 +200,8 @@ class FakeS3:
         self, Bucket: str, Key: str, UploadId: str, PartNumber: int, Body: Any
     ) -> dict[str, Any]:
         data = Body if isinstance(Body, bytes) else Body.read()
+        if UploadId not in self.uploads:
+            raise ClientError("NoSuchUpload", "The upload does not exist")
         self.uploads[UploadId]["parts"][int(PartNumber)] = data
         return {"ETag": _etag(data)}
 
@@ -194,6 +209,8 @@ class FakeS3:
         self, Bucket: str, Key: str, UploadId: str, MultipartUpload: dict[str, Any]
     ) -> dict[str, Any]:
         self.calls.append("complete_multipart_upload")
+        if UploadId not in self.uploads:
+            raise ClientError("NoSuchUpload", "The upload does not exist")
         upload = self.uploads.pop(UploadId)
         data = b""
         for part in sorted(MultipartUpload["Parts"], key=lambda p: p["PartNumber"]):
@@ -201,7 +218,7 @@ class FakeS3:
             if _etag(stored) != part["ETag"]:
                 raise ClientError("InvalidPart", "ETag does not match")
             data += stored
-        self.objects[(Bucket, Key)] = (data, _now())
+        self._keep(Bucket, Key, data)
         return {}
 
     def abort_multipart_upload(self, Bucket: str, Key: str, UploadId: str) -> dict:
@@ -249,6 +266,15 @@ class FakeS3:
     def age_uploads(self, seconds: float) -> None:
         for upload in self.uploads.values():
             upload["initiated"] -= timedelta(seconds=seconds)
+
+    def _keep(
+        self, bucket: str, key: str, data: bytes, checksum: str | None = None
+    ) -> None:
+        self.objects[(bucket, key)] = (data, _now())
+        if checksum and self.keeps_checksums:
+            self.checksums[(bucket, key)] = checksum
+        else:
+            self.checksums.pop((bucket, key), None)
 
     def _entry(self, bucket: str, key: str) -> tuple[bytes, datetime]:
         try:
@@ -307,12 +333,15 @@ def _handler(fake: FakeS3) -> type[BaseHTTPRequestHandler]:
                     return self._answer(400, b"BadDigest")
                 if self.headers.get("Authorization"):
                     return self._answer(400, b"Only one auth mechanism allowed")
-                fake.objects[(bucket, key)] = (data, _now())
+                fake._keep(bucket, key, data, sent)
                 return self._answer(200, ETag=_etag(data))
             if query.get("op") == "part":
-                etag = fake.upload_part(
-                    bucket, key, query["uploadId"], int(query["partNumber"]), data
-                )["ETag"]
+                try:
+                    etag = fake.upload_part(
+                        bucket, key, query["uploadId"], int(query["partNumber"]), data
+                    )["ETag"]
+                except ClientError:
+                    return self._answer(404, b"NoSuchUpload")
                 return self._answer(200, ETag=etag)
             self._answer(400, b"unknown operation")
 

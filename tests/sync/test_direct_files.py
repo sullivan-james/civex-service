@@ -115,13 +115,11 @@ def test_files_go_between_a_device_and_the_bucket(project, server, bucket, monke
     unverified = inventory.unverified(authority._session, "s3", "", 10)
     if direct:
         assert "complete_multipart_upload" in bucket.calls
-        # In parts: each checked by storage, the whole by a read-back later.
-        assert unverified == [ref.sha256]
-        authority.gc_svc.run(dry_run=False, grace_days=0)
-        authority.commit()
-        assert inventory.unverified(authority._session, "s3", "", 10) == []
-    else:
-        assert unverified == []  # the authority hashed what it streamed in
+        # In parts, staged: read back and checked as a whole before it was
+        # copied to its own key, so nothing waits to be verified.
+        assert {"copy_object", "upload_part_copy"} & set(bucket.calls)
+        assert not [k for _, k in bucket.objects if "/incoming/" in k]
+    assert unverified == []
     assert laptop.sync_svc.status().files_to_send == 0
 
     # Another device gets the files back: from the bucket itself when the
@@ -182,3 +180,25 @@ def test_a_big_file_comes_from_the_bucket_in_ranges_at_once(
     # Those on their way when it expired were asked again, on a fresh URL.
     again = len(asked) - len(wanted)
     assert 1 <= again <= sync_transport.DOWNLOAD_PART_THREADS
+
+
+def test_an_older_desktop_is_refused_a_direct_upload_before_it_sends(
+    project, server, bucket, monkeypatch
+):
+    """A device from before staged uploads could never finish one (it sends no
+    ticket): it is told to update at once, not after sending the bytes."""
+    url, (invite, _), authority, direct = server
+    if not direct:
+        pytest.skip("only where uploads go straight to the bucket")
+    laptop = project("laptop")
+    record = build_study(laptop)
+    _with_file(laptop, record, b"a scan from an old desktop")
+    assert laptop.sync_svc.connect(url, invite) == "seeded"
+    laptop.commit()
+    laptop.sync_svc.sync()
+    monkeypatch.setattr(sync_transport, "protocol_header", lambda: "3-6")
+    # (An older desktop words it from the protocol range the server gives.)
+    with pytest.raises(sync_service.SyncError, match="Update civex on this computer"):
+        laptop.sync_svc.send_files()
+    assert not [k for _, k in bucket.objects if "/incoming/" in k]
+    assert laptop.sync_svc.status().files_to_send == 1

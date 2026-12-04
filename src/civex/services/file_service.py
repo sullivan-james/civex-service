@@ -8,9 +8,10 @@ from typing import AsyncIterable
 
 from civex.domain import permissions
 from civex.domain.dtos import DirectUpload, FileRef, UploadedPart
-from civex.domain.exceptions import NotFoundError
+from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.permissions import EVERYTHING, Permissions
 from civex.repositories.protocols import ObjectStore, VolumeStore
+from civex.services.upload_tickets import UploadTicket, UploadTickets
 
 _CHUNK = 1024 * 1024
 
@@ -32,6 +33,9 @@ class FileService:
         self.readable: Callable[[str], bool] = lambda sha256: True
         # The same for many at once: which of these may be given.
         self.readable_many: Callable[[Iterable[str]], set[str]] = lambda shas: set(shas)
+        # Signs the tickets of direct uploads (set by `context.py`; None where
+        # nothing can sign them, and then no direct upload is offered).
+        self.tickets: UploadTickets | None = None
 
     # `collection_id` (here and below) is the id of the collection the file is
     # for. It only steers where new content is written -- see
@@ -245,22 +249,61 @@ class FileService:
 
     # -- straight to and from storage (`direct_files`) ------------------------
 
-    def upload_target(self, sha256: str, size: int) -> DirectUpload | None:
-        """Where an uploader may put the bytes itself, or None when they must
-        be sent through civex (`store_stream`)."""
+    def upload_target(
+        self, size: int, sha256: str | None = None, parts: bool = False
+    ) -> tuple[DirectUpload, str] | None:
+        """Where an uploader may put the bytes itself (a staging object), and
+        the ticket that finishes it; None when they must be sent through civex
+        (`store_stream`). `sha256` when the uploader knows it before sending
+        (then a small file may go in one PUT); `parts` asks for a multipart
+        upload whatever the size."""
         self._permissions.require_somewhere(permissions.ADD_FILES)
-        return self._store.upload_target(sha256, size)
+        if self.tickets is None:
+            return None
+        upload_id = self.tickets.new_upload_id()
+        target = self._store.upload_target(upload_id, size, sha256, parts)
+        if target is None:
+            return None
+        ticket = self.tickets.sign(
+            upload_id, size, sha256, target.upload_id, target.expires_at
+        )
+        return target, ticket
 
     def complete_upload(
         self,
+        ticket: str,
         sha256: str,
-        size: int,
         filename: str,
-        upload_id: str | None = None,
         parts: list[UploadedPart] | None = None,
     ) -> FileRef:
+        """Finish a direct upload named by its ticket: the staged bytes are
+        checked against the size promised and `sha256` (which must be the
+        ticket's, when it names one), and only then stored. ValidationError
+        when they don't match: nothing is stored."""
         self._permissions.require_somewhere(permissions.ADD_FILES)
-        return self._store.complete_upload(sha256, size, filename, upload_id, parts)
+        promised = self._ticket(ticket)
+        if promised.sha256 is not None and promised.sha256 != sha256:
+            raise ValidationError("That upload ticket is for another file")
+        return self._store.complete_upload(
+            promised.upload_id,
+            promised.size,
+            sha256,
+            filename,
+            promised.multipart_id,
+            parts,
+        )
+
+    def abort_upload(self, ticket: str) -> None:
+        """Drop a direct upload that will not be finished (a person stopped
+        it): what was staged goes."""
+        self._permissions.require_somewhere(permissions.ADD_FILES)
+        promised = self._ticket(ticket)
+        self._store.abort_upload(promised.upload_id, promised.multipart_id)
+
+    def _ticket(self, ticket: str) -> UploadTicket:
+        if self.tickets is None:
+            raise ValidationError("This server takes no direct uploads")
+        return self.tickets.read(ticket)
 
     def download_url(self, sha256: str, filename: str | None = None) -> str | None:
         """Where the bytes can be fetched from directly, or None when civex
