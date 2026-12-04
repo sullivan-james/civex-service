@@ -302,6 +302,12 @@ class S3ObjectStore:
         shard = f"{sha256[:2]}/{sha256[2:]}"
         return f"{self._cfg.prefix}/{shard}" if self._cfg.prefix else shard
 
+    def _discard_key(self, sha256: str) -> str:
+        """Where an upload of a file already held is sent: never the stored
+        object, and outside the layout the inventory reads."""
+        key = f".discard/{sha256}"
+        return f"{self._cfg.prefix}/{key}" if self._cfg.prefix else key
+
     def _sha_of(self, key: str) -> str | None:
         prefix = f"{self._cfg.prefix}/" if self._cfg.prefix else ""
         if not key.startswith(prefix):
@@ -872,6 +878,10 @@ class S3ObjectStore:
         if not self._cfg.direct:
             return None
         bucket, key = self._cfg.bucket, self.key_of(sha256)
+        if self._session is not None and self.exists(sha256):
+            # Offered to a device that may not read it (as if missing): its
+            # bytes must never land on the stored object, whatever they are.
+            key = self._discard_key(sha256)
         expires = int(time.time()) + UPLOAD_SECONDS
         if size <= min(SINGLE_PUT_MAX, MULTIPART_MIN):
             # S3 checks the whole object against this hash before keeping it.
@@ -936,8 +946,12 @@ class S3ObjectStore:
         # dropped instead and the copy that was already verified stays.
         held = self._session is not None and self.exists(sha256)
         if held:
+            # The target was signed for the discard key (`upload_target`).
+            discard = self._discard_key(sha256)
             if upload_id is not None:
-                self._abort(key, upload_id)
+                self._abort(discard, upload_id)
+            else:
+                self._drop(discard)
             known = self.size_of(sha256)
             if known != size:
                 raise ValidationError(
@@ -971,6 +985,13 @@ class S3ObjectStore:
         # (`verify`).
         self._register(sha256, size, verified=upload_id is None)
         return self._ref(sha256, original_filename, size)
+
+    def _drop(self, key: str) -> None:
+        """Remove a discarded upload; already gone is fine."""
+        try:
+            self.client.delete_object(Bucket=self._cfg.bucket, Key=key)
+        except Exception as e:  # noqa: BLE001 - nothing reads the discard keys
+            log.debug("Could not drop %s: %s", key, e)
 
     def _abort(self, key: str, upload_id: str) -> None:
         """Drop an unfinished multipart upload; gone already is fine."""
