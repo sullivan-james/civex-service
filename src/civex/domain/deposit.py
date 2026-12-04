@@ -24,7 +24,8 @@ from civex.domain.exceptions import ValidationError
 
 README = "README.md"
 FIELDS_CSV = "fields.csv"
-DATA_DIR = "data"
+# Repositories keep files by name, with no folders: a table is `data-<name>.csv`.
+DATA_PREFIX = "data-"
 COPY_NAME = "civex-release.zip"
 # The files a release cites, zipped, because a repository takes a limited
 # number of files and a zip keeps the record folders. One zip when it is
@@ -40,17 +41,19 @@ def part_name(index: int, parts: int) -> str:
 
 
 def table_name(path: str, taken: set[str]) -> str:
-    """Where a table of the export goes in the package: loose under `data/`
+    """Where a table of the export goes in the package: loose, named `data-...`
     (so a repository can preview it), its folder folded into its name, never
     the same as another's (`taken` is added to)."""
     flat = " - ".join(p for p in path.split("/") if p) or "table.csv"
-    name = f"{DATA_DIR}/{flat}"
+    name = f"{DATA_PREFIX}{flat}"
     stem, dot, ext = flat.rpartition(".")
     n = 1
     while name.lower() in taken:
         n += 1
         name = (
-            f"{DATA_DIR}/{stem} ({n}){dot}{ext}" if dot else f"{DATA_DIR}/{flat} ({n})"
+            f"{DATA_PREFIX}{stem} ({n}){dot}{ext}"
+            if dot
+            else f"{DATA_PREFIX}{flat} ({n})"
         )
     taken.add(name.lower())
     return name

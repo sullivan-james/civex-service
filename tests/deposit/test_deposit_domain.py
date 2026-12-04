@@ -16,7 +16,11 @@ def _facts(**over):
         name="v1",
         title="Lake cores",
         authors=[
-            {"name": "Ada Lovelace", "orcid": "0000-0002-1825-0097", "affiliation": "Uni"},
+            {
+                "name": "Ada Lovelace",
+                "orcid": "0000-0002-1825-0097",
+                "affiliation": "Uni",
+            },
             {"name": "Nielsen, Lars Holm"},
             {"name": "Core Team"},
             {"name": "Cher"},
@@ -58,7 +62,11 @@ def test_licences_written_as_people_write_them(text, want):
 def test_authors_become_people_or_organisations():
     meta = d.metadata_from(_facts())
     ada, lars, team, cher = meta.creators
-    assert (ada.family, ada.given, ada.orcid) == ("Lovelace", "Ada", "0000-0002-1825-0097")
+    assert (ada.family, ada.given, ada.orcid) == (
+        "Lovelace",
+        "Ada",
+        "0000-0002-1825-0097",
+    )
     assert (lars.family, lars.given) == ("Nielsen", "Lars Holm")
     assert (team.family, team.given) == ("Team", "Core")  # two words read as a person
     assert not cher.is_person and cher.name == "Cher"
@@ -97,9 +105,9 @@ def test_part_and_table_names():
     assert d.part_name(1, 1) == "files.zip"
     assert d.part_name(2, 3) == "files-002.zip"
     taken: set[str] = set()
-    assert d.table_name("Samples.csv", taken) == "data/Samples.csv"
-    assert d.table_name("Samples.csv", taken) == "data/Samples (2).csv"
-    assert d.table_name("A/Cores/Samples.csv", taken) == "data/A - Cores - Samples.csv"
+    assert d.table_name("Samples.csv", taken) == "data-Samples.csv"
+    assert d.table_name("Samples.csv", taken) == "data-Samples (2).csv"
+    assert d.table_name("A/Cores/Samples.csv", taken) == "data-A - Cores - Samples.csv"
 
 
 def test_what_does_not_fit_is_said_in_plain_sentences():
@@ -117,10 +125,19 @@ def test_the_data_dictionary_lists_every_field():
                 "name": "core",
                 "label": "Cores",
                 "fields": [
-                    {"name": "depth", "label": "Depth", "type": "number", "required": True,
-                     "restrictions": {"unit": "m"}},
-                    {"name": "kind", "label": "Kind", "type": "choice",
-                     "restrictions": {"choices": ["peat", "clay"]}},
+                    {
+                        "name": "depth",
+                        "label": "Depth",
+                        "type": "number",
+                        "required": True,
+                        "restrictions": {"unit": "m"},
+                    },
+                    {
+                        "name": "kind",
+                        "label": "Kind",
+                        "type": "choice",
+                        "restrictions": {"choices": ["peat", "clay"]},
+                    },
                 ],
             }
         ]
@@ -135,13 +152,13 @@ def test_the_readme_cites_with_the_doi_and_names_what_is_inside():
     text = d.render_readme(
         _facts(doi="10.5072/zenodo.1"),
         {"records": 1200, "files": 3},
-        ["data/Cores.csv"],
+        ["data-Cores.csv"],
         ["files.zip"],
         True,
     )
     assert "https://doi.org/10.5072/zenodo.1" in text
     assert "1,200 records, 3 files" in text
-    assert "`data/Cores.csv`" in text and "`files.zip`" in text and "fields.csv" in text
+    assert "`data-Cores.csv`" in text and "`files.zip`" in text and "fields.csv" in text
     assert "civex-release.zip" in text and "sha256:abc" in text
     assert "hub" not in text.lower()
 
@@ -154,9 +171,14 @@ def test_zenodo_record_for_a_dataset():
     assert m["rights"] == [{"id": "cc-by-4.0"}]
     assert m["subjects"] == [{"subject": "lakes"}, {"subject": "cores"}]
     first = m["creators"][0]
-    assert first["person_or_org"]["identifiers"] == [{"scheme": "orcid", "identifier": "0000-0002-1825-0097"}]
+    assert first["person_or_org"]["identifiers"] == [
+        {"scheme": "orcid", "identifier": "0000-0002-1825-0097"}
+    ]
     assert first["affiliations"] == [{"name": "Uni"}]
-    assert m["creators"][3]["person_or_org"] == {"type": "organizational", "name": "Cher"}
+    assert m["creators"][3]["person_or_org"] == {
+        "type": "organizational",
+        "name": "Cher",
+    }
     assert body["access"] == {"record": "public", "files": "public"}
     assert "pids" not in body
 
