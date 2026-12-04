@@ -74,7 +74,7 @@ def note(
     if sending and rate > 0 and pacer.holding():
         left = eta_seconds(rate, bytes_done, bytes_total)
         text = f"Your connection is sending about {_speed(rate)}"
-        return f"{text}; about {_span(left)} left" if left else text
+        return f"{text}; about {span(left)} left" if left else text
     return None
 
 
@@ -84,7 +84,7 @@ def _speed(rate: float) -> str:
     return f"{max(rate / 1024, 0.1):.0f} KB/s"
 
 
-def _span(seconds: float) -> str:
+def span(seconds: float) -> str:
     minutes = round(seconds / 60)
     if seconds < 90:
         return f"{max(round(seconds), 1)} seconds"

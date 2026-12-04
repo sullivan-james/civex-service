@@ -95,15 +95,15 @@ def test_a_file_with_the_wrong_content_is_refused_and_the_rest_stays(pair, monke
 
     phone, files, line = _phone(pair, monkeypatch, make)
 
-    with pytest.raises(SyncError, match="wrong content"):
-        phone.sync_svc.fetch_files()
+    # A file with the wrong content is skipped and marked damaged; it does not
+    # stop the others.
+    phone.sync_svc.fetch_files()
     phone.commit()
 
     assert not phone.file_svc.exists(seen["bad"])
-    # Files in hash order before it were stored and confirmed, not lost.
-    before = sorted(files)[:20]
-    assert all(phone.file_svc.exists(s) for s in before)
-    assert phone.sync_svc.not_on_server(set(before)) == set()
+    others = [s for s in files if s != seen["bad"]]
+    assert all(phone.file_svc.exists(s) for s in others)
+    assert phone.sync_svc.not_on_server(set(others)) == set()
 
 
 def test_a_line_that_drops_loses_nothing_already_stored(pair, monkeypatch):
