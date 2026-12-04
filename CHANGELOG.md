@@ -8,6 +8,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+### Changed
+
+- The new Civex logo. Civex Desktop has a new app icon (Windows, macOS and the launcher), and its welcome screen shows it. The web app's header shows the logo, and the page has a favicon. A host's own name or logo is still shown in its place. The logo files are in `brand/`.
+
 ### Fixed
 
 - Publishing a workflow no longer takes Python's bytecode caches (`__pycache__`, `.pyc`) from its folder: a host answered "Request validation failed" to the publish and the workflow was not shared.
