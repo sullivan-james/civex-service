@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.query import RecordQuery
 from civex.domain.release import ReleaseScope
+from civex.domain.release_rules import ReleaseRules
 from civex.workflows import not_saved, step_counts
 from civex.workflows.failure_place import failed_at
 from civex.workflows.trial import clip_value
@@ -5531,6 +5532,30 @@ class FieldIndexReportResponse(BaseModel):
     )
 
 
+class ReleaseRulesRequest(BaseModel):
+    only_kinds: list[str] = Field(
+        default_factory=list,
+        description="Publish only these kinds of file: extensions (`.wav`) or `image/*`, `audio/*`, `video/*`. Empty: every kind.",
+    )
+    not_kinds: list[str] = Field(
+        default_factory=list, description="Leave out these kinds of file."
+    )
+    max_file_bytes: int | None = Field(
+        default=None, ge=0, description="Leave out files larger than this."
+    )
+    only_file_fields: list[str] = Field(
+        default_factory=list,
+        description="Publish files only from these fields (`field` or `kind.field`). Empty: every field.",
+    )
+    leave_out_fields: list[str] = Field(
+        default_factory=list,
+        description="Leave these fields out altogether, with the files in them and their place in the data dictionary (`field` or `kind.field`).",
+    )
+
+    def rules(self) -> ReleaseRules:
+        return ReleaseRules(**self.model_dump())
+
+
 class ReleaseScopeRequest(BaseModel):
     collections: list[str] | None = Field(
         default=None,
@@ -5550,6 +5575,10 @@ class ReleaseScopeRequest(BaseModel):
         "ones chosen (an encounter with its recordings). False takes only the "
         "records chosen and those above them.",
     )
+    rules: ReleaseRulesRequest | None = Field(
+        default=None,
+        description="What of those records is published: kinds and sizes of file, file fields, fields left out. Saved in the release's scope.",
+    )
     include_workflows: bool = Field(
         default=False,
         description="Also carry the project's workflows and plugins (their "
@@ -5563,6 +5592,7 @@ class ReleaseScopeRequest(BaseModel):
             query=self.query.to_query() if self.query else None,
             records=self.records or None,
             below=self.below and bool(self.query or self.records),
+            rules=self.rules.rules() if self.rules else None,
         )
 
 

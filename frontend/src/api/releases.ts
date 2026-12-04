@@ -57,11 +57,55 @@ export interface Release {
   compare_in_background: boolean
 }
 
+/** What of the chosen records a release publishes (`ReleaseRulesRequest`). */
+export interface ReleaseRulesBody {
+  only_kinds?: string[]
+  not_kinds?: string[]
+  max_file_bytes?: number | null
+  only_file_fields?: string[]
+  leave_out_fields?: string[]
+}
+
 export interface ReleaseScopeBody {
   collections?: string[] | null
   query?: Record<string, unknown> | null
   records?: string[] | null
+  rules?: ReleaseRulesBody | null
   include_workflows?: boolean
+}
+
+/** What the rules left out of a release (`counts.omitted`). */
+export interface ReleaseOmitted {
+  files: number
+  bytes: number
+  kinds: Record<string, number>
+  reasons: Record<string, number>
+  fields: string[]
+}
+
+export interface KindTotals {
+  files: number
+  bytes: number
+}
+
+/** `POST /releases/plan`: what a release would hold, after the rules. */
+export interface ReleasePlanResult {
+  records: number
+  files: number
+  file_bytes: number
+  omitted_files: number
+  omitted_bytes: number
+  omitted_by_kind: Record<string, KindTotals>
+  omitted_by_reason: Record<string, number>
+  kept_by_kind: Record<string, KindTotals>
+  fit: {
+    fits: boolean
+    bytes: number
+    over_bytes: number
+    largest_file_too_big: boolean
+    drop: { kind: string; files: number; bytes: number; accept: string }[]
+    enough: boolean
+  } | null
 }
 
 export interface ReleaseMetadata {
@@ -153,6 +197,15 @@ const at = (name: string) => `/releases/${encodeURIComponent(name)}`
 
 export const releasesApi = {
   list: () => api.get<Release[]>('/releases'),
+  /** What a release of this scope and rules would hold; with `target` (or the
+   * limits) whether it fits and what to leave out if not. */
+  plan: (
+    body: ReleaseScopeBody & {
+      target?: string
+      max_bytes?: number
+      max_file_bytes?: number
+    },
+  ) => api.post<ReleasePlanResult>('/releases/plan', body),
   get: (name: string) => api.get<Release>(at(name)),
   correct: (name: string, body: ReleaseMetadata) =>
     api.patch<Release>(at(name), body),
