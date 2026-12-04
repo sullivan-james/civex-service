@@ -372,3 +372,15 @@ def _forget_failed_sign_ins():
     if peer is not None:
         peer._attempts._failed.clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_shared_connections():
+    """Connections, sessions and the upload pacer a transport keeps for the
+    next pass belong to one test."""
+    yield
+    from civex.services import link_state, sync_transport, upload_pacer
+
+    sync_transport.close_shared()
+    upload_pacer.forget()
+    link_state.forget()

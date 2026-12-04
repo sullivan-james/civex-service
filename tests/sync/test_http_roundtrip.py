@@ -13,6 +13,7 @@ import pytest
 from civex import keys
 from civex.config import load_config, save_config
 from civex.domain.sync import SyncError, session_answer
+from civex.services import sync_transport
 from civex.services.device_keys import DeviceKeys
 
 from civex.testing import serve, snapshots
@@ -146,9 +147,11 @@ def test_connect_and_pull_leave_no_open_sockets(project, server, monkeypatch):
     first.sync_svc.connect(url, invite)
     first.commit()
     assert made
+    sync_transport.close_shared()
     assert [t._wire.open_connections() for t in made] == [0] * len(made)
     made.clear()
     first.sync_svc.pull()
     first.sync_svc.identity()
     assert made
+    sync_transport.close_shared()
     assert [t._wire.open_connections() for t in made] == [0] * len(made)

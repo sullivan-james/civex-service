@@ -9,6 +9,9 @@ export interface RemoteStatus {
   /** The schedule is stopped; Sync now still works. */
   paused: boolean
   interval_seconds: number
+  /** How fast files go up in the background: 'auto', 'off' or megabytes a
+   * second. */
+  upload_limit?: string
   /** Which files this computer keeps a copy of: every file (downloaded in the
    * background), or only those opened or exported. */
   download_files: 'all' | 'opened'
@@ -197,6 +200,11 @@ export interface SyncProgress {
   rate?: number
   /** Sending: files that could not be read here (not counted in `done`). */
   owed?: number
+  /** Seconds left at this rate (null when not known). */
+  eta?: number | null
+  /** One plain sentence on what is holding it up (a wait before trying again,
+   * a big file being finished, uploads kept to a share of the connection). */
+  note?: string | null
 }
 
 /** Why files not on the server haven't gone. */
@@ -483,6 +491,7 @@ export const remoteApi = {
     paused?: boolean
     interval_seconds?: number
     download_files?: 'all' | 'opened'
+    upload_limit?: string
   }) => api.patch<RemoteStatus>('/remote', body),
   conflicts: (status: 'open' | 'resolved' | 'all' = 'open', record?: string) =>
     api.get<SyncConflict[]>(

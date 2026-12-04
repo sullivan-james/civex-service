@@ -15,11 +15,13 @@ from civex import keys
 from civex.context import AppContext
 from civex.domain.exceptions import NotAllowedError, NotFoundError, ValidationError
 from civex.domain.library import InstallPlan, LibraryItemDTO
-from civex.domain.sync import INVITE_HOURS, SyncError
+from civex.domain.rates import eta_seconds
+from civex.domain.sync import INVITE_HOURS, SENDING, SyncError, SyncProgress
 from civex.domain.features import REMOTE_DIAL
 from civex.domain.permissions import MANAGE_DEVICES
 from civex.server.deps import allows, get_ctx, requires
 from civex.server.models import WorkflowRunResponse
+from civex.services import link_state
 from civex.services.sync_jobs import sync_jobs
 
 router = APIRouter(prefix="/remote", tags=["sync"])
@@ -34,7 +36,19 @@ class SyncProgressResponse(BaseModel):
     )
     bytes_done: int = Field(default=0, description="Downloading files: bytes so far.")
     rate: float = Field(
-        default=0.0, description="Downloading files: bytes per second, lately."
+        default=0.0, description="Bytes over the wire per second, lately."
+    )
+    bytes_total: int | None = Field(
+        default=None, description="Out of how many bytes, when that is known."
+    )
+    eta: float | None = Field(
+        default=None, description="Seconds left at this rate; null when not known."
+    )
+    note: str | None = Field(
+        default=None,
+        description="One plain sentence on what is holding it up: a wait before "
+        "trying again, a big file being finished, or uploads kept to a share of "
+        "the connection.",
     )
 
 
@@ -45,6 +59,11 @@ class RemoteStatusResponse(BaseModel):
     paused: bool = Field(description="The schedule is stopped; Sync now still works.")
     interval_seconds: int = Field(
         description="How often it looks for changes; 0 means only when asked."
+    )
+    upload_limit: str = Field(
+        default="auto",
+        description="How fast files go up in the background: auto, off, or "
+        "megabytes per second.",
     )
     serving: bool = Field(description="This project is itself an authority.")
     pending: int = Field(description="Changes made here that have not been sent.")
@@ -296,6 +315,11 @@ class RemoteUpdateRequest(BaseModel):
         description="Keep a copy of every file (all), or only of files opened "
         "or exported (opened).",
     )
+    upload_limit: str | None = Field(
+        default=None,
+        description="How fast files go up in the background: auto (about 85% of "
+        "what the connection carries), off, or megabytes per second.",
+    )
 
 
 class ConflictResponse(BaseModel):
@@ -466,6 +490,17 @@ def _last_result() -> SyncResultResponse | None:
     )
 
 
+def _progress_out(p: SyncProgress) -> SyncProgressResponse:
+    """A step's progress with the time left and, in a sentence, what is holding
+    it up (`link_state`)."""
+    out = p.to_dict()
+    out["eta"] = eta_seconds(p.rate, p.bytes_done, p.bytes_total)
+    out["note"] = link_state.note(
+        p.phase == SENDING, p.rate, p.bytes_done, p.bytes_total
+    )
+    return SyncProgressResponse(**out)
+
+
 def _status(ctx: AppContext) -> RemoteStatusResponse:
     s = ctx.sync_svc.status()
     return RemoteStatusResponse(
@@ -474,6 +509,7 @@ def _status(ctx: AppContext) -> RemoteStatusResponse:
         project_id=s.project_id,
         paused=s.paused,
         interval_seconds=s.interval_seconds,
+        upload_limit=ctx.config.sync.upload_limit,
         serving=s.serving,
         pending=s.pending,
         seeding=s.seeding,
@@ -505,14 +541,8 @@ def _status(ctx: AppContext) -> RemoteStatusResponse:
             else None
         ),
         last_result=_last_result(),
-        progress=(
-            SyncProgressResponse(**p.to_dict()) if (p := sync_jobs.progress) else None
-        ),
-        files_progress=(
-            SyncProgressResponse(**f.to_dict())
-            if (f := sync_jobs.files_progress)
-            else None
-        ),
+        progress=(_progress_out(p) if (p := sync_jobs.progress) else None),
+        files_progress=(_progress_out(f) if (f := sync_jobs.files_progress) else None),
         connecting=sync_jobs.connecting,
         connect_error=sync_jobs.connect_error,
         connect_error_kind=sync_jobs.connect_error_kind,
@@ -803,6 +833,8 @@ def update(body: RemoteUpdateRequest, ctx: AppContext = Depends(get_ctx)):
         ctx.sync_svc.set_paused(body.paused)
     if body.interval_seconds is not None:
         ctx.sync_svc.set_interval(body.interval_seconds)
+    if body.upload_limit is not None:
+        ctx.sync_svc.set_upload_limit(body.upload_limit)
     if body.download_files is not None:
         ctx.sync_svc.set_download_files(body.download_files)
         if body.download_files == "all" and ctx.sync_svc.fetches_files:

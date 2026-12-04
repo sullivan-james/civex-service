@@ -68,10 +68,17 @@ MAX_TOTAL_WAIT_SECONDS = 180.0
 BACKOFF_BASE_SECONDS = 0.5
 BACKOFF_CAP_SECONDS = 30.0
 JITTER = 0.25
-# A kept-open connection idle this long is not trusted: servers close theirs
-# (uvicorn after 5 s), so it stays under that, and a socket that has become
-# readable (the server's FIN) is not trusted at all.
-IDLE_SECONDS = 4.0
+# A kept-open connection idle this long is not trusted (proxies and storage
+# keep theirs for a minute or more), and a socket that has become readable (the
+# server's FIN) is not trusted at all: a call that can be sent twice meets a
+# closed one with a retry on a new connection.
+IDLE_SECONDS = 60.0
+# A call that must not be sent twice (a POST) reuses only a connection used
+# this recently: servers close theirs (uvicorn after 5 s), and one it closed
+# cannot be told from a server that died while working.
+POST_IDLE_SECONDS = 4.0
+# The size of the blocks a body is sent in (the library's default is 8 KiB).
+BODY_BLOCK_BYTES = 64 * 1024
 MAX_REDIRECTS = 5
 # Idle connections kept per host: files straight to and from storage run up
 # to `sync_transport.STORAGE_FILES_IN_FLIGHT` at once, each on its own.
@@ -138,7 +145,9 @@ class Reply:
         body: bytes = b"",
         stream: http.client.HTTPResponse | None = None,
         release: Callable[[], None] | None = None,
+        counted: Callable[[int], None] | None = None,
     ) -> None:
+        self._counted = counted
         self.status = status
         self.headers = headers
         self.body = body
@@ -156,7 +165,10 @@ class Reply:
 
     def read(self, n: int = -1) -> bytes:
         assert self._stream is not None, "not a streamed reply"
-        return self._stream.read(n) if n >= 0 else self._stream.read()
+        data = self._stream.read(n) if n >= 0 else self._stream.read()
+        if self._counted is not None:
+            self._counted(len(data))
+        return data
 
     def close(self) -> None:
         """Give the connection back (kept for reuse when the body was read to
@@ -310,6 +322,13 @@ class Wire:
         self._idle: dict[tuple[str, str, int | None], list[tuple[Any, float]]] = {}
         self._all: list[http.client.HTTPConnection] = []
         self.connections_made = 0
+        # Bytes of bodies sent and received over this client's calls (the wire,
+        # not the disk: gzip counted as it travelled).
+        self.bytes_in = 0
+        self.bytes_out = 0
+        # Told when a call waits to send again: (seconds, why); (0, "") after.
+        self.on_wait: Callable[[float, str], None] | None = None
+        self._is_view = False
 
     # -- connections -----------------------------------------------------
 
@@ -353,6 +372,7 @@ class Wire:
                 proxy.hostname or "", proxy.port or 80, timeout=timeout
             )
             conn.civex_via_proxy = proxy_headers or True  # type: ignore[attr-defined]
+        conn.blocksize = BODY_BLOCK_BYTES
         with self._lock:
             self.connections_made += 1
             self._all.append(conn)
@@ -365,7 +385,11 @@ class Wire:
                 self._all.remove(conn)
 
     def _checkout(
-        self, parts: urllib.parse.SplitResult, timeout: float, fresh: bool
+        self,
+        parts: urllib.parse.SplitResult,
+        timeout: float,
+        fresh: bool,
+        idle_limit: float = IDLE_SECONDS,
     ) -> tuple[http.client.HTTPConnection, bool]:
         """A connection for one call, and whether it is a reused one."""
         key = (parts.scheme, parts.hostname or "", parts.port)
@@ -377,7 +401,7 @@ class Wire:
                 break
             conn, used = held
             if (
-                self._clock() - used <= IDLE_SECONDS
+                self._clock() - used <= idle_limit
                 and conn.sock is not None
                 and not _server_hung_up(conn.sock)
             ):
@@ -401,6 +425,7 @@ class Wire:
         call; close one the server closed, or past MAX_IDLE for the host."""
         key = (parts.scheme, parts.hostname or "", parts.port)
         if reuse and not response.will_close and response.isclosed():
+            self._sweep()
             with self._lock:
                 stack = self._idle.setdefault(key, [])
                 # Only a connection this client still tracks (not one that
@@ -409,6 +434,19 @@ class Wire:
                     stack.append((conn, self._clock()))
                     return
         self._forget(conn)
+
+    def _sweep(self) -> None:
+        """Close idle connections nobody has used for longer than they are
+        trusted: a client that lives as long as the process leaves none open."""
+        now = self._clock()
+        with self._lock:
+            expired = []
+            for stack in self._idle.values():
+                keep = [(c, t) for c, t in stack if now - t <= IDLE_SECONDS]
+                expired += [c for c, t in stack if now - t > IDLE_SECONDS]
+                stack[:] = keep
+        for conn in expired:
+            self._forget(conn)
 
     def _drop_idle(self, parts: urllib.parse.SplitResult) -> None:
         """Close every idle connection to a host: one that went stale says the
@@ -419,11 +457,20 @@ class Wire:
         for conn, _ in stale:
             self._forget(conn)
 
+    def release(self) -> None:
+        """A client that is done with its pass: idle connections nobody will
+        use again are closed, the rest wait for the next pass."""
+        self._sweep()
+
     def close(self) -> None:
-        """Close every connection."""
+        """Close every connection (a view only lets go: see `view`)."""
+        if self._is_view:
+            self.release()
+            return
         with self._lock:
-            conns, self._all = self._all, []
-            self._idle = {}
+            conns = list(self._all)
+            self._all.clear()
+            self._idle.clear()
         for conn in conns:
             conn.close()
 
@@ -439,6 +486,8 @@ class Wire:
         stream: bool,
         fresh: bool = False,
         deadline: float | None = None,
+        idle_limit: float = IDLE_SECONDS,
+        pacer: Callable[[int], None] | None = None,
     ) -> Reply:
         """Send one request. What happened is left in `_local`: `reused` (a
         failure on a reused connection may only mean the server closed it) and
@@ -448,7 +497,7 @@ class Wire:
         that must not meet a stale one."""
         parts = urllib.parse.urlsplit(url)
         target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-        conn, reused = self._checkout(parts, timeout, fresh)
+        conn, reused = self._checkout(parts, timeout, fresh, idle_limit)
         self._local.reused = reused
         self._local.sent = False
         send_headers = dict(headers)
@@ -480,13 +529,17 @@ class Wire:
                 conn.connect()
                 keep_alive(conn.sock)
             try:
-                conn.request(method, target, body=body, headers=send_headers)
+                sending = body
+                if pacer is not None and body is not None:
+                    sending = _Paced(body, pacer)
+                conn.request(method, target, body=sending, headers=send_headers)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 # The server may have answered (413) and closed before the
                 # body went: its answer is better than "broken pipe".
                 if conn.sock is None:
                     raise
             self._local.sent = True
+            self.bytes_out += _length_of(body, send_headers)
             response = conn.getresponse()
             if expired.is_set():  # (a cut answer can parse as a short one)
                 raise socket.timeout("deadline")
@@ -498,14 +551,16 @@ class Wire:
                     response.msg,
                     b"",
                     response,
-                    lambda: self._checkin(parts, conn, response, not fresh),
+                    lambda: self._checkin(parts, conn, response, True),
+                    counted=self._count_in,
                 )
             data = response.read()
+            self.bytes_in += len(data)
             if timer is not None:
                 timer.cancel()
             if expired.is_set():
                 raise socket.timeout("deadline")
-            self._checkin(parts, conn, response, not fresh)
+            self._checkin(parts, conn, response, True)
             if response.getheader("Content-Encoding", "").lower() == "gzip" and data:
                 data = gzip.decompress(data)
             return Reply(response.status, response.msg, data)
@@ -516,6 +571,34 @@ class Wire:
             if expired.is_set() and isinstance(e, (OSError, http.client.HTTPException)):
                 raise socket.timeout(f"no answer within {deadline:.0f} seconds") from e
             raise
+
+    def _count_in(self, n: int) -> None:
+        self.bytes_in += n
+
+    def _wait(self, seconds: float, why: str) -> None:
+        """Wait before sending again, telling `on_wait` first (and, when the
+        wait is over, `on_wait(0, "")`), so a person can see it is waiting."""
+        told = self.on_wait
+        if told is not None:
+            told(seconds, why)
+        try:
+            self._sleep(seconds)
+        finally:
+            if told is not None:
+                told(0.0, "")
+
+    def view(self) -> Wire:
+        """Another client on the same connections: it shares the idle pool (so
+        a pass reuses what an earlier one left open) but counts its own bytes,
+        tells its own `on_wait`, and keeps its own bookkeeping per thread.
+        `close()` of a view lets go of nothing: the pool belongs to this one."""
+        other = Wire.__new__(Wire)
+        other.__dict__.update(self.__dict__)
+        other._local = threading.local()
+        other.bytes_in = other.bytes_out = 0
+        other.on_wait = None
+        other._is_view = True
+        return other
 
     def _local_reused(self) -> bool:
         return bool(getattr(self._local, "reused", False))
@@ -541,6 +624,7 @@ class Wire:
         not_found: str | None = None,
         what: str = "the server",
         idempotent: bool | None = None,
+        pacer: Callable[[int], None] | None = None,
     ) -> Reply:
         """Send a request and answer its reply, applying the status table.
 
@@ -551,9 +635,12 @@ class Wire:
         failing answer is a `SyncError` (`status_error`); without it, the last
         answer is returned for the caller to read.
 
+        `pacer` is asked for each block of the body before it is sent (the
+        upload limit: `upload_pacer`).
+
         `idempotent` says whether sending the request twice is harmless
         (default: GET, HEAD, PUT and DELETE are, a POST is not). One that is
-        not goes on a connection of its own, and is sent again only when the
+        not reuses only a connection used a moment ago (`POST_IDLE_SECONDS`), and is sent again only when the
         server said 429 or 503 or the request never went out: after a timeout
         or a 5xx it may have been acted on, and the caller must find out."""
         write_guard.check(f"{method} {url}")
@@ -576,7 +663,8 @@ class Wire:
                     body,
                     timeout,
                     stream,
-                    fresh=not idempotent,
+                    idle_limit=IDLE_SECONDS if idempotent else POST_IDLE_SECONDS,
+                    pacer=pacer,
                     deadline=deadline_for(
                         timeout, send_headers.get("Content-Length"), stream
                     ),
@@ -611,7 +699,7 @@ class Wire:
                 wait = backoff_seconds(network_retries, self._rng)
                 network_retries += 1
                 waited += wait
-                self._sleep(wait)
+                self._wait(wait, "the connection dropped")
                 continue
             status = reply.status
             if status in _REDIRECTS and follow != "never" and hops < MAX_REDIRECTS:
@@ -652,7 +740,10 @@ class Wire:
                     reply.close()
                     status_retries += 1
                     waited += wait
-                    self._sleep(wait)
+                    self._wait(
+                        wait,
+                        "the server is busy" if status in (429, 503) else "it failed",
+                    )
                     continue
             if not raise_for_status:
                 return reply
@@ -660,6 +751,45 @@ class Wire:
                 reply.body = _drain(reply)
                 reply.close()
             raise status_error(reply, not_found)
+
+
+def _length_of(body: Any, headers: Mapping[str, str]) -> int:
+    """How many bytes of body a request carried (its Content-Length, else the
+    size of an in-memory body)."""
+    value = headers.get("Content-Length")
+    if value and value.isdigit():
+        return int(value)
+    if isinstance(body, (bytes, bytearray, memoryview)):
+        return len(body)
+    return 0
+
+
+class _Paced:
+    """A request body handed to the library a block at a time, each block
+    asked of the upload pacer first. Reads from the body it wraps (a file-like
+    one, or bytes); the library asks for `BODY_BLOCK_BYTES` at a time."""
+
+    def __init__(self, body: Any, pace: Callable[[int], None]) -> None:
+        self._pace = pace
+        if isinstance(body, (bytes, bytearray, memoryview)):
+            self._view: memoryview | None = memoryview(body)
+            self._at = 0
+            self._body: Any = None
+        else:
+            self._view = None
+            self._body = body
+
+    def read(self, n: int = -1) -> bytes:
+        n = BODY_BLOCK_BYTES if n is None or n < 0 else min(n, BODY_BLOCK_BYTES)
+        if self._view is not None:
+            data = self._view[self._at : self._at + n].tobytes()
+            self._at += len(data)
+        else:
+            assert self._body is not None
+            data = self._body.read(n)
+        if data:
+            self._pace(len(data))
+        return data  # type: ignore[no-any-return]
 
 
 def deadline_for(timeout: float, length: str | None, stream: bool) -> float:

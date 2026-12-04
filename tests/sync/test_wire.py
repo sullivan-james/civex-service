@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from civex.domain.sync import SyncEntry, SyncError
-from civex.services import http_wire
+from civex.services import http_wire, sync_transport
 from civex.services.http_wire import Wire, parse_retry_after, retry_wait, status_error
 from civex.domain.sync import batch_by_budget
 from civex.services.sync_transport import (
@@ -488,12 +488,14 @@ def test_many_threads_and_streams_leave_no_open_sockets(server) -> None:
     assert wire.open_connections() == 0
 
 
-def test_a_transport_closes_its_connections(server) -> None:
+def test_a_transport_keeps_its_connections_for_the_next_pass(server) -> None:
     t = _transport(server)
     server.plan = [(200, {}, _hello([]))]
     t.hello()
     assert t._wire.open_connections() == 1
-    t.close()
+    t.close()  # the next pass finds it open
+    assert t._wire.open_connections() == 1
+    sync_transport.close_shared()  # (at exit)
     assert t._wire.open_connections() == 0
 
 
