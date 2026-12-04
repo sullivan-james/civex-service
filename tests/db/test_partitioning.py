@@ -355,7 +355,6 @@ def test_populated_database_keeps_its_data_indexes_and_foreign_keys(
     # (an index a later migration adds is not part of what the conversion keeps)
     after_idx["audit_log"] -= {
         "ix_audit_log_seeding",
-        "ix_audit_log_hlc",
         "ix_audit_log_unsettled",
         "ix_audit_log_op",
     }
@@ -741,3 +740,24 @@ def test_converting_before_the_schema_exists_says_so(pg_schema: Engine) -> None:
 
     with pytest.raises(ValueError, match="ensure_schema_current"):
         convert_records_partitions(pg_schema, 4)
+
+
+@needs_pg
+def test_the_hlc_index_is_gone_from_every_partition(pg_schema):
+    """e2b7d4a9c6f1 drops the index d7a3c9e5f2b8 made on the partitioned log."""
+    ensure_schema_current(pg_schema)
+    with pg_schema.connect() as c:
+        left = c.execute(
+            text(
+                "SELECT indexname FROM pg_indexes WHERE schemaname = 'repo_t'"
+                " AND tablename LIKE 'audit_log%' AND indexdef LIKE '%(hlc)%'"
+            )
+        ).all()
+        partitioned = c.execute(
+            text(
+                "SELECT count(*) FROM pg_inherits i JOIN pg_class p"
+                " ON p.oid = i.inhparent WHERE p.relname = 'audit_log'"
+            )
+        ).scalar_one()
+    assert partitioned > 0
+    assert left == []

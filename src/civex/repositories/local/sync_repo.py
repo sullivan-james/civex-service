@@ -37,6 +37,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified, set_committed_value
 
+from civex.db import newest_stamp
 from civex.db.live_notes import note_change
 from civex.db.models import (
     IgnoredMissingFile,
@@ -1561,6 +1562,7 @@ class LocalSyncRepository:
                 for e, seq in rows
             ],
         )
+        newest_stamp.note_many(self._s, [e.hlc for e, _ in rows])
 
     # ------------------------------------------------------------------
     # A pulled page of record changes, applied as a set (`SyncService._run`)
@@ -1655,6 +1657,7 @@ class LocalSyncRepository:
                 for e in entries
             ],
         )
+        newest_stamp.note_many(self._s, [e.hlc for e in entries])
 
     def record_rows(
         self, ids: list[uuid.UUID]
@@ -2771,7 +2774,7 @@ class LocalSyncRepository:
         self._expire_entries()
 
     def latest_hlc(self) -> str | None:
-        return self._s.query(func.max(AuditLog.hlc)).scalar()
+        return newest_stamp.newest(self._s)
 
     def all_ids(self, kind: str) -> set[str]:
         """Every id of `kind` held here, deleted ones included."""
@@ -2940,6 +2943,7 @@ class LocalSyncRepository:
             )
         )
         self._s.flush()
+        newest_stamp.note(self._s, entry.hlc)
 
     def held_entries(self) -> list[SyncEntry]:
         """Changes from the authority kept but not applied yet, oldest first."""
