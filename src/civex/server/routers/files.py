@@ -16,7 +16,12 @@ from pydantic import BaseModel, Field
 
 from civex.context import AppContext
 from civex.domain import features
-from civex.domain.exceptions import AllVolumesFull, VolumeUnavailableError
+from civex.domain.dtos import UploadedPart
+from civex.domain.exceptions import (
+    AllVolumesFull,
+    FeatureUnavailableError,
+    VolumeUnavailableError,
+)
 from civex.server.files import attachment
 from civex.server.deps import get_ctx
 from civex.server.models import FileInfoResponse, FileRefResponse
@@ -188,6 +193,100 @@ async def upload_batch(
             )
         )
     return BatchUploadResponse(files=stored)
+
+
+# -- straight to storage (`direct_files`) ---------------------------------------
+
+
+class UploadTargetRequest(BaseModel):
+    size: int = Field(ge=1, description="How many bytes the file is.")
+
+
+class UploadPartTarget(BaseModel):
+    number: int = Field(description="Which part, from 1, in order.")
+    url: str = Field(description="Where to PUT that part's bytes.")
+
+
+class UploadTargetResponse(BaseModel):
+    """Where to PUT a file's parts so they go straight into storage, never
+    through civex: a URL per part of `part_size` bytes (the last shorter).
+    Then `POST /files/uploads/complete` with the ticket, the file's SHA-256 and
+    each part's ETag; `POST /files/uploads/abort` to give up."""
+
+    part_size: int = Field(description="Bytes per part (the last may be shorter).")
+    parts: list[UploadPartTarget] = Field(description="A URL per part, in order.")
+    expires_at: int = Field(description="Unix time after which the URLs stop working.")
+    ticket: str = Field(description="Names this upload; send it back to finish it.")
+
+
+class UploadedPartBody(BaseModel):
+    number: int = Field(description="Which part.")
+    etag: str = Field(description="The ETag storage answered the part's PUT with.")
+
+
+class UploadCompleteRequest(BaseModel):
+    ticket: str = Field(description="The ticket the target came with.")
+    sha256: str = Field(
+        pattern="^[0-9a-f]{64}$", description="The SHA-256 of the whole file."
+    )
+    filename: str = Field(default="upload", description="The file's name.")
+    parts: list[UploadedPartBody] = Field(description="Each part sent, with its ETag.")
+
+
+class UploadAbortRequest(BaseModel):
+    ticket: str = Field(description="The ticket of the upload to drop.")
+
+
+def _direct(ctx: AppContext) -> None:
+    if features.DIRECT_FILES not in ctx.features:
+        raise FeatureUnavailableError(features.DIRECT_FILES)
+
+
+@router.post("/uploads", response_model=UploadTargetResponse)
+def upload_target(body: UploadTargetRequest, ctx: AppContext = Depends(get_ctx)):
+    """Begin sending a big file straight to storage (`direct_files`), in parts
+    the browser sends several at a time while it hashes the file. Nothing is
+    stored until `POST /files/uploads/complete` has checked it. 501 where
+    files go through civex."""
+    _direct(ctx)
+    offered = ctx.file_svc.upload_target(body.size, parts=True)
+    if offered is None:
+        raise FeatureUnavailableError(features.DIRECT_FILES)
+    target, ticket = offered
+    ctx.commit()  # the key that signs tickets, made on first use
+    return UploadTargetResponse(
+        part_size=target.part_size,
+        parts=[UploadPartTarget(number=p.number, url=p.url) for p in target.parts],
+        expires_at=target.expires_at,
+        ticket=ticket,
+    )
+
+
+@router.post("/uploads/complete", response_model=FileRefResponse, status_code=201)
+def complete_upload(body: UploadCompleteRequest, ctx: AppContext = Depends(get_ctx)):
+    """Finish a direct upload: what arrived is checked against the size the
+    ticket promised and `sha256` (read back by the server), and only then
+    stored. 422 when it doesn't match (nothing is stored). Asking again after
+    it was stored answers the same."""
+    _direct(ctx)
+    ref = ctx.file_svc.complete_upload(
+        body.ticket,
+        body.sha256,
+        body.filename or "upload",
+        [UploadedPart(p.number, p.etag) for p in body.parts],
+    )
+    ctx.commit()  # recorded before the answer says so
+    return FileRefResponse(
+        sha256=ref.sha256, filename=ref.filename, size=ref.size, volume=ref.volume
+    )
+
+
+@router.post("/uploads/abort", status_code=204)
+def abort_upload(body: UploadAbortRequest, ctx: AppContext = Depends(get_ctx)):
+    """Drop a direct upload that will not be finished (stopped)."""
+    _direct(ctx)
+    ctx.file_svc.abort_upload(body.ticket)
+    return Response(status_code=204)
 
 
 def _serve(ctx: AppContext, sha256: str, filename: str, request: Request) -> Response:

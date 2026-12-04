@@ -15,6 +15,10 @@ function isHostedFiles(features: unknown): boolean {
  * subscription or request of its own (the app asks once, at the start). */
 let hostedFromServer = false
 export const hostedFilesNow = () => hostedFromServer
+/** Likewise, whether the server said it offers `feature` (false until it has
+ * answered). */
+let offeredByServer: string[] = []
+export const offeredNow = (feature: string) => offeredByServer.includes(feature)
 
 /** What this server does (`GET /status/features`), as a set. Until it has
  * answered, everything a local civex does is assumed, so a page built for a
@@ -25,6 +29,7 @@ function useFeaturesQuery() {
     queryFn: () =>
       featuresApi.get().then((answer) => {
         hostedFromServer = isHostedFiles(answer?.features)
+        offeredByServer = Array.isArray(answer?.features) ? answer.features : []
         return answer
       }),
     staleTime: Infinity,

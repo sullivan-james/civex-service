@@ -590,6 +590,14 @@ export const recordsApi = {
       xhr.send(file)
     }),
 
+  /** A file already stored (sent straight to storage) into a record's file
+   * field, and the record saved, as `attachFile` does with the bytes. */
+  attachStored: (id: string, field: string, sha256: string, filename: string) =>
+    api.post<CivexRecord>(
+      `/records/${encodeURIComponent(id)}/files/${encodeURIComponent(field)}/stored`,
+      { sha256, filename },
+    ),
+
   /** Tag the request with a progress id to follow it (as every one below). */
   delete: (id: string, progressId?: string) =>
     api.delete<void>(
