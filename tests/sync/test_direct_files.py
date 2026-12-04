@@ -98,7 +98,8 @@ def test_files_go_between_a_device_and_the_bucket(project, server, bucket, monke
         # (no pack either: a pack would stream the bytes through the authority).
         assert "put_object" not in bucket.calls and "upload_file" not in bucket.calls
     else:
-        assert "upload_file" in bucket.calls  # streamed to it, then put by it
+        # Streamed to it (in a pack), then put by it.
+        assert {"upload_file", "put_object"} & set(bucket.calls)
 
     big = bytes(range(256)) * 12 + b"!"  # 3073 bytes: four parts of 1024
     laptop.schema_svc.add_field("encounter", "raw", "file")
