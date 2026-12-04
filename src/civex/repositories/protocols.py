@@ -1046,23 +1046,39 @@ class ObjectStore(Protocol):
         ...
 
     # -- straight to storage (`direct_files`) --------------------------------
-    def upload_target(self, sha256: str, size: int) -> DirectUpload | None:
-        """Where an uploader may PUT `size` bytes that hash to `sha256` without
-        passing them through civex, or None when the bytes must be streamed
-        through `put_stream`. The upload is not stored until `complete_upload`."""
+    def upload_target(
+        self,
+        upload_id: str,
+        size: int,
+        sha256: str | None = None,
+        parts: bool = False,
+    ) -> DirectUpload | None:
+        """Where an uploader may PUT `size` bytes without passing them through
+        civex, or None when the bytes must be streamed through `put_stream`:
+        always a staging object named by `upload_id`, never a stored file's
+        key. With `sha256` (known before sending) a small file may go in one
+        PUT that storage checks; else, or with `parts`, a multipart upload.
+        Nothing is stored until `complete_upload`."""
         ...
 
     def complete_upload(
         self,
-        sha256: str,
+        upload_id: str,
         size: int,
+        sha256: str,
         original_filename: str,
-        upload_id: str | None = None,
+        multipart_id: str | None = None,
         parts: list[UploadedPart] | None = None,
     ) -> FileRef:
-        """Record a direct upload as stored, once the uploader is done: the
-        object must be there with `size` bytes. A multipart upload
-        (`upload_id`, its `parts`) is finished first."""
+        """Check a staged upload (size, then hash) and only then copy it to the
+        file's own key, unless held already, and record it verified; the
+        staging object is removed. ValidationError when it doesn't match:
+        nothing reaches the file's key. A repeat after success answers the
+        same."""
+        ...
+
+    def abort_upload(self, upload_id: str, multipart_id: str | None = None) -> None:
+        """Drop a staged upload that will not be finished."""
         ...
 
     def download_url(self, sha256: str, filename: str | None = None) -> str | None:

@@ -26,11 +26,15 @@ from civex.domain import hlc
 # changed meaning); MIN goes up when an older one is no longer served. An
 # authority is upgraded first and answers a device on any version both speak.
 PROTOCOL_MIN = 3
-PROTOCOL_MAX = 6
+PROTOCOL_MAX = 7
 # The first version whose feed tells a device how far the authority looked
 # (`FeedPage.through`) and whose hello lists the collections it may read: what a
 # device whose person may not read the whole project needs to sync it.
 SCOPED_PROTOCOL = 5
+# The first version whose direct uploads (`direct_files`) are staged and finished
+# with a ticket (`upload_tickets`): an authority that hands out direct uploads
+# refuses an older device's, which would never send the ticket.
+STAGED_PROTOCOL = 7
 # The oldest version this civex still serves but its next release will not, so
 # devices still on it are told to update before they are cut off (`Hello.
 # protocol_retiring`). None while nothing is being retired. Raise
