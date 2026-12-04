@@ -1473,6 +1473,23 @@ class S3ObjectStore:
         except Exception as e:  # noqa: BLE001 - its parts expire with the sweep
             log.debug("Could not drop upload %s: %s", upload_id, e)
 
+    def download_urls(self, shas: Iterable[str]) -> dict[str, str]:
+        """A presigned GET for each of these, which the caller knows are held
+        (no question to the bucket or the inventory: a URL is signed here).
+        Empty unless this store hands out URLs (`direct`)."""
+        if not self._cfg.direct:
+            return {}
+        return {
+            sha: str(
+                self.client.generate_presigned_url(
+                    "get_object",
+                    Params={"Bucket": self._cfg.bucket, "Key": self.key_of(sha)},
+                    ExpiresIn=DOWNLOAD_SECONDS,
+                )
+            )
+            for sha in dict.fromkeys(shas)
+        }
+
     def download_url(self, sha256: str, filename: str | None = None) -> str | None:
         """None unless the bucket is known to hold the file: a redirect to a
         404 would hide that the file isn't here."""
