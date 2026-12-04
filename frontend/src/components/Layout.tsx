@@ -37,6 +37,7 @@ import { Menu as Dropdown, type MenuEntry } from './ui/Menu'
 import { basePath, brand, isEmbedded, isMounted } from '../utils/host'
 import { FullLogo } from './Logo'
 import { useNavigationEvents } from '../hooks/useNavigationEvents'
+import { UploadPanel } from './uploads/UploadPanel'
 import { Slot } from './host/Slot'
 import { HostProject } from './host/HostProject'
 import {
@@ -735,6 +736,10 @@ export default function Layout({ children }: { children: ReactNode }) {
       {/* Anything going on in the background (file moves, workflow runs, a
           pause), live, with a way to act on it. Renders nothing when idle. */}
       <TaskStatusBar />
+
+      {/* Every file being added, from any form: the one place to watch,
+          stop or retry them. Renders nothing when there are none. */}
+      <UploadPanel />
 
       {/* Footer */}
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}

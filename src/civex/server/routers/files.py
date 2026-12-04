@@ -24,7 +24,8 @@ from civex.domain.exceptions import (
 )
 from civex.server.errors import volume_unavailable
 from civex.server.files import attachment
-from civex.server.deps import get_ctx
+from civex.project import Project
+from civex.server.deps import current_project, get_ctx
 from civex.server.models import FileInfoResponse, FileRefResponse
 
 router = APIRouter(prefix="/files", tags=["files"])
@@ -45,6 +46,22 @@ _COLLECTION_PARAM = Query(
 async def _read_chunks(file: UploadFile) -> AsyncIterator[bytes]:
     while chunk := await file.read(_UPLOAD_CHUNK):
         yield chunk
+
+
+class FileRoomResponse(BaseModel):
+    room_bytes: int | None = Field(
+        description="How many more bytes of files this project may take; null "
+        "when there is no limit."
+    )
+
+
+@router.get("/room", response_model=FileRoomResponse)
+def file_room(project: Project = Depends(current_project)) -> FileRoomResponse:
+    """How much room is left for files, so the app can refuse a file that will
+    not fit before sending it. A project with no limit answers null."""
+    ask = project.upload_room
+    room = ask() if ask is not None else None
+    return FileRoomResponse(room_bytes=None if room is None else max(int(room), 0))
 
 
 @router.post("", response_model=FileRefResponse, status_code=201)

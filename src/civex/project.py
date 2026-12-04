@@ -105,6 +105,11 @@ class Project:
     # supplies one that reaches them all. None: this process tells its own
     # pages (`domain.live.local_channel`).
     live: Any = None
+    # How many bytes of files the host will still take for this project (a
+    # plan's storage left); None, or a function answering None, is no limit.
+    # The web app asks before sending (`GET /files/room`) so a file that will
+    # not fit is refused up front, not after it has all gone up.
+    upload_room: Callable[[], int | None] | None = None
 
     @classmethod
     def local(cls, config: Config) -> Project:
