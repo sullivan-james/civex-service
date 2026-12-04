@@ -9,6 +9,8 @@ const PHASES: Record<string, string> = {
   pulling: 'Getting changes from the server',
   preparing: 'Preparing changes to send',
   pushing: 'Sending changes to the server',
+  waiting: 'Waiting for the sync already running to finish',
+  forgetting: 'Preparing to connect',
 }
 
 const KINDS: Record<string, string> = {

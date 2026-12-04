@@ -40,6 +40,7 @@ from email.message import Message
 from email.utils import parsedate_to_datetime
 from typing import Any
 
+from civex.db import write_guard
 from civex.domain.sync import SyncError, protocol_mismatch
 from civex.tls import certificate_problem, ssl_context
 
@@ -509,6 +510,7 @@ class Wire:
         not goes on a connection of its own, and is sent again only when the
         server said 429 or 503 or the request never went out: after a timeout
         or a 5xx it may have been acted on, and the caller must find out."""
+        write_guard.check(f"{method} {url}")
         if idempotent is None:
             idempotent = method.upper() in ("GET", "HEAD", "PUT", "DELETE", "OPTIONS")
         send_headers = dict(headers or {})
