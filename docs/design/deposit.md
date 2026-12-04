@@ -41,7 +41,7 @@ longer has starts again.
 
 ## Package
 
-`README.md`, `data/<table>.csv` (loose, so they preview), `fields.csv` (the data
+`README.md`, `data-<table>.csv` (loose, so they preview), `fields.csv` (the data
 dictionary), `files.zip` or `files-001.zip`... (the cited files, in record
 folders; split so the file count fits the repository), `manifest-sha256.txt`,
 `release.json`, `CITATION.cff` and `civex-release.zip` (the records in Civex's
