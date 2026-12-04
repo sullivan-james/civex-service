@@ -15,6 +15,7 @@ documented in `docs/guides/sync.md`.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import tempfile
 import hashlib
@@ -22,7 +23,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, cast
@@ -95,6 +96,7 @@ from civex.domain.sync import (
     snapshot_for,
 )
 from civex.server.deps import current_project, get_ctx
+from civex.server.errors import volume_unavailable
 from civex.server.models import WorkflowRunResponse
 from civex.server.sync_policy import (
     SyncRoute,
@@ -618,7 +620,23 @@ def peer(
         who = ctx.authority_svc.authenticate(auth[7:].strip())
     except SyncError as e:
         raise HTTPException(e.status, detail=str(e))
+    # Authenticated: end the transaction that did it, so no connection is held
+    # while a body is read or the bucket is called (the work after it begins
+    # its own, short, with the same deadlines: `civex.db.limits`).
+    ctx.commit()
     return Peer(ctx, who, protocol)
+
+
+def _outside_transaction(handler):
+    """A route that moves file bytes or calls the bucket: no database
+    connection is held across that (`AppContext.outside_transaction`)."""
+
+    @functools.wraps(handler)
+    def run(*args, **kwargs):
+        with kwargs["call"].ctx.outside_transaction():
+            return handler(*args, **kwargs)
+
+    return run
 
 
 def _once(request: Request, attempt):
@@ -877,22 +895,32 @@ def _stored_here(sha256: str, call: Peer) -> None:
         raise HTTPException(415, detail=why, headers={"X-Civex-Code": FILE_NOT_STORED})
 
 
+def _check_stored_here(sha256: str, call: Peer) -> None:
+    """`_stored_here`, with the transaction it opened ended before the body is
+    read."""
+    _stored_here(sha256, call)
+    call.ctx.commit()
+
+
 @router.put("/files/{sha256}", status_code=204)
 async def upload_file(sha256: str, request: Request, call: Peer = Depends(peer)):
     """Store a file under its content hash. The bytes are hashed as they arrive;
     ones that don't match `sha256` are refused."""
     _a_sha(sha256)
-    _stored_here(sha256, call)
+    await run_in_threadpool(_check_stored_here, sha256, call)
     size = request.headers.get("content-length")
     try:
-        ref = await call.ctx.file_svc.store_stream(
-            request.stream(), sha256, int(size) if size and size.isdigit() else None
-        )
+        # No transaction is open while the body arrives and the bucket is
+        # called; the file is recorded in a short one of its own.
+        with call.ctx.outside_transaction():
+            ref = await call.ctx.file_svc.store_stream(
+                request.stream(), sha256, int(size) if size and size.isdigit() else None
+            )
     except VolumeUnavailableError as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     # Committed now, not after the answer: a write lock held across the wait
     # for the next request would block a second upload (on SQLite, the loop).
-    call.ctx.commit()
+    await run_in_threadpool(call.ctx.commit)
     if ref.sha256 != sha256:
         raise HTTPException(422, detail="The content does not match that hash")
 
@@ -908,7 +936,7 @@ class _PackStream:
     copy)."""
 
     def __init__(
-        self, stream: AsyncIterator[bytes], before_wait: Callable[[], None]
+        self, stream: AsyncIterator[bytes], before_wait: Callable[[], Awaitable[None]]
     ) -> None:
         # `before_wait` is called before every wait for more bytes: what was
         # stored so far is committed there, so no write lock is held while
@@ -925,7 +953,7 @@ class _PackStream:
         while not len(self._rest):
             if self._eof:
                 return False
-            self._before_wait()
+            await self._before_wait()
             try:
                 self._rest = memoryview(await self._it.__anext__())
             except StopAsyncIteration:
@@ -980,32 +1008,40 @@ async def upload_pack(request: Request, call: Peer = Depends(peer)):
     whether it went in, so one that fails (its bytes do not match its hash, a
     full drive) leaves the others stored."""
     files = call.ctx.file_svc
-    # SQLite has one writer: files stored are committed before every wait for
-    # more bytes, so the lock is never held while another request runs (the
-    # second would block the event loop, and with it the first). Elsewhere it
-    # is committed every PACK_COMMIT_FILES files, and at the end.
+    # No transaction is held while the next bytes are awaited: before every
+    # wait, what is stored is recorded where the batch is due, and whatever
+    # transaction a lookup opened is ended (on SQLite the lock would also block
+    # the event loop). Registrations are batched in memory, and written at the
+    # latest every PACK_COMMIT_FILES files, and at the end. The database is
+    # used on worker threads, one step at a time.
     one_writer = str(call.ctx.project.config.db.url).startswith("sqlite")
     stored = [0]
 
-    def settle(force: bool = False) -> None:
+    def settle_now(force: bool) -> None:
         if stored[0] and (force or one_writer or stored[0] >= PACK_COMMIT_FILES):
             files.flush()
-            call.ctx.commit()
             stored[0] = 0
+        if call.ctx.in_transaction():
+            call.ctx.commit()
+
+    async def settle(force: bool = False) -> None:
+        due = stored[0] and (force or one_writer or stored[0] >= PACK_COMMIT_FILES)
+        if due or call.ctx.in_transaction():
+            await run_in_threadpool(settle_now, force)
 
     pack = _PackStream(request.stream(), settle)
     results: list[SyncPackedFile] = []
     lane = files.put_lane()
-    with files.batched():
+    with files.batched(), call.ctx.outside_transaction():
         try:
             if lane is not None:
                 await _send_pack(pack, call, results, stored, lane, settle)
             else:
                 await _store_pack(pack, call, results, stored)
         except VolumeUnavailableError as e:
-            settle(force=True)  # what was stored stays; the sender backs off
-            raise HTTPException(507, detail=str(e))
-        settle(force=True)
+            await settle(force=True)  # what was stored stays; the sender backs off
+            raise volume_unavailable(e)
+        await settle(force=True)
     return SyncPackResponse(results=results)
 
 
@@ -1022,7 +1058,9 @@ async def _store_pack(
         code: str | None = None
         if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
             error = "Not a sha256"
-        elif (why := call.ctx.authority_svc.refuses_file(sha)) is not None:
+        elif (
+            why := await run_in_threadpool(call.ctx.authority_svc.refuses_file, sha)
+        ) is not None:
             error, code = why, FILE_NOT_STORED
         elif size > PACK_FILE_MAX:
             error = "That file is too big for a pack"
@@ -1046,7 +1084,7 @@ async def _send_pack(
     results: list[SyncPackedFile],
     stored: list[int],
     lane: PutLane,
-    settle: Callable[[], None],
+    settle: Callable[[], Awaitable[None]],
 ) -> None:
     """A pack into a bucket: each file is read and hashed here, in order, and
     then sent to its own key while the next is read (`PutLane`: so many at
@@ -1057,25 +1095,26 @@ async def _send_pack(
     total = 0
     waiting: dict[str, list[int]] = {}  # sent, not landed: where to answer
 
-    def landed() -> None:
-        for sha in lane.settled():
+    async def landed() -> None:
+        # (recording what landed is a database write: not on the event loop)
+        for sha in await run_in_threadpool(lane.settled):
             stored[0] += 1
             for at in waiting.pop(sha, []):
                 results[at] = SyncPackedFile(sha256=sha, stored=True)
 
     async def drain() -> None:
         while (oldest := lane.oldest()) is not None:
-            settle()
+            await settle()
             await asyncio.wrap_future(oldest)
-            landed()
+            await landed()
 
     async def make_room(size: int) -> None:
         while not lane.room(size):
             oldest = lane.oldest()
             assert oldest is not None
-            settle()  # nothing written stays open over the wait
+            await settle()  # nothing written stays open over the wait
             await asyncio.wrap_future(oldest)
-            landed()
+            await landed()
 
     try:
         while (head := await pack.header()) is not None:
@@ -1087,7 +1126,9 @@ async def _send_pack(
             code: str | None = None
             if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
                 error = "Not a sha256"
-            elif (why := call.ctx.authority_svc.refuses_file(sha)) is not None:
+            elif (
+                why := await run_in_threadpool(call.ctx.authority_svc.refuses_file, sha)
+            ) is not None:
                 error, code = why, FILE_NOT_STORED
             elif size > PACK_FILE_MAX:
                 error = "That file is too big for a pack"
@@ -1115,7 +1156,7 @@ async def _send_pack(
                     if body is not None:
                         body += chunk
                     elif spool is not None:
-                        spool.write(chunk)
+                        await run_in_threadpool(spool.write, chunk)
             except BaseException:
                 if spool is not None:
                     spool.close()
@@ -1144,7 +1185,7 @@ async def _send_pack(
                     sha, size, bytes(body) if body is not None else Path(spool.name)
                 )
                 body = None
-            landed()
+            await landed()
             if lane.failed() is not None:
                 break
         await drain()
@@ -1157,7 +1198,7 @@ async def _send_pack(
             await drain()
         except BaseException:
             lane.abandon()
-            landed()
+            await landed()
         raise
 
 
@@ -1168,6 +1209,7 @@ def _direct_ready(call: Peer) -> None:
 
 
 @router.post("/files/uploads", response_model=SyncUploadsResponse)
+@_outside_transaction
 def begin_uploads(body: SyncUploadsRequest, call: Peer = Depends(peer)):
     """Where to send up to FILE_BATCH_MAX files straight into storage, in one
     request (capability `direct_files`): for each, held already, refused, or a
@@ -1194,7 +1236,7 @@ def begin_uploads(body: SyncUploadsRequest, call: Peer = Depends(peer)):
     try:
         offered = svc.upload_targets(asked)
     except VolumeUnavailableError as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     for i, given in zip(wanted, offered):
         if given is None:
             raise FeatureUnavailableError(DIRECT_FILES)
@@ -1206,6 +1248,7 @@ def begin_uploads(body: SyncUploadsRequest, call: Peer = Depends(peer)):
 
 
 @router.post("/files/uploads/complete", response_model=SyncPackResponse)
+@_outside_transaction
 def complete_uploads(body: SyncUploadsCompleteRequest, call: Peer = Depends(peer)):
     """Many direct uploads are done (each named by its ticket): each is
     checked (size, then hash) and only then stored, several at once. The
@@ -1225,7 +1268,7 @@ def complete_uploads(body: SyncUploadsCompleteRequest, call: Peer = Depends(peer
             ]
         )
     except VolumeUnavailableError as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     call.ctx.commit()
     return SyncPackResponse(
         results=[
@@ -1238,6 +1281,7 @@ def complete_uploads(body: SyncUploadsCompleteRequest, call: Peer = Depends(peer
 
 
 @router.post("/files/downloads", response_model=SyncDownloadsResponse)
+@_outside_transaction
 def download_links(body: SyncDownloadsRequest, call: Peer = Depends(peer)):
     """Where to fetch up to FILE_BATCH_MAX files straight from storage, in one
     request (capability `direct_files`): a URL and size for each the caller
@@ -1252,7 +1296,7 @@ def download_links(body: SyncDownloadsRequest, call: Peer = Depends(peer)):
         sizes = svc.sizes_of([sha for sha in wanted if sha in readable])
         urls = svc.download_urls(list(sizes))
     except VolumeUnavailableError as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     return SyncDownloadsResponse(
         files=[
             SyncDownloadLink(sha256=sha, size=sizes[sha], url=urls[sha])
@@ -1282,7 +1326,7 @@ def begin_parts(sha256: str, body: SyncPartsRequest, call: Peer = Depends(peer))
     try:
         size, received = call.ctx.file_svc.begin_parts(sha256, body.size, part_size)
     except VolumeUnavailableError as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     return SyncPartsResponse(part_size=size, received=received)
 
 
@@ -1295,11 +1339,12 @@ async def upload_part(
     _a_sha(sha256)
     _parts_ready(call)
     try:
-        await call.ctx.file_svc.put_part(sha256, number, request.stream())
+        with call.ctx.outside_transaction():
+            await call.ctx.file_svc.put_part(sha256, number, request.stream())
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
     except VolumeUnavailableError as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
 
 
 @router.post("/files/{sha256}/parts/complete", status_code=204)
@@ -1315,7 +1360,7 @@ def complete_parts(
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
     except VolumeUnavailableError as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     return Response(status_code=204)
 
 
@@ -1324,6 +1369,7 @@ def complete_parts(
     response_model=SyncUploadTargetResponse,
     responses={204: {"description": "The authority has this file already."}},
 )
+@_outside_transaction
 def upload_target(
     sha256: str, body: SyncUploadTargetRequest, call: Peer = Depends(peer)
 ):
@@ -1350,6 +1396,7 @@ def upload_target(
     response_model=SyncResumeUploadResponse,
     responses={410: {"description": "Storage no longer has the upload."}},
 )
+@_outside_transaction
 def resume_upload(
     sha256: str, body: SyncResumeUploadRequest, call: Peer = Depends(peer)
 ):
@@ -1366,7 +1413,7 @@ def resume_upload(
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
     except VolumeUnavailableError as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     if resumed is None:
         raise HTTPException(410, detail="That upload is gone: send the file again")
     return SyncResumeUploadResponse(**resumed.to_dict())
@@ -1388,6 +1435,7 @@ def _needs_staged(call: Peer) -> None:
 
 
 @router.post("/files/{sha256}/complete", status_code=204)
+@_outside_transaction
 def complete_upload(
     sha256: str, body: SyncCompleteUploadRequest, call: Peer = Depends(peer)
 ):
@@ -1410,7 +1458,7 @@ def complete_upload(
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
     except VolumeUnavailableError as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     return Response(status_code=204)
 
 
@@ -1431,11 +1479,13 @@ def download_file(sha256: str, call: Peer = Depends(peer)):
         path = svc.local_path(sha256)
         if path is not None:
             return FileResponse(path, media_type="application/octet-stream")
-        if not svc.exists(sha256):
-            raise FileNotFoundError(sha256)
+        chunks = svc.open_stream(sha256)  # (the lookups are made here)
     except (FileNotFoundError, VolumeUnavailableError):
         raise HTTPException(404, detail="That file is not here")
-    return StreamingResponse(svc.stream(sha256), media_type="application/octet-stream")
+    # Nothing but the bytes is read from here on: no connection is held while
+    # a slow device takes them.
+    call.ctx.commit()
+    return StreamingResponse(chunks, media_type="application/octet-stream")
 
 
 class SyncSuspectResponse(BaseModel):
@@ -1454,6 +1504,7 @@ SUSPECT_RECHECK_SECONDS = 600.0
 
 
 @router.post("/files/{sha256}/suspect", response_model=SyncSuspectResponse)
+@_outside_transaction
 def suspect_file(sha256: str, call: Peer = Depends(peer)):
     """A device downloaded this file and got bytes that do not hash to its
     name: the authority reads its own copy back, drops it if it is damaged (a
@@ -1477,7 +1528,7 @@ def suspect_file(sha256: str, call: Peer = Depends(peer)):
             try:
                 found = call.ctx.file_svc.recheck(sha256)
             except VolumeUnavailableError as e:
-                raise HTTPException(507, detail=str(e))
+                raise volume_unavailable(e)
         finally:
             _suspect_lock.release()
         if len(_suspected) > 1000:
@@ -1491,6 +1542,7 @@ def suspect_file(sha256: str, call: Peer = Depends(peer)):
     response_class=StreamingResponse,
     responses={200: {"content": {"application/octet-stream": {}}}},
 )
+@_outside_transaction
 def download_pack(body: SyncPackAsk, call: Peer = Depends(peer)):
     """Many small files in one answer (capability `file_pack_downloads`). The
     answer is, for each hash asked (once), `<sha256> <size>\\n` and the bytes;
@@ -1508,7 +1560,7 @@ def download_pack(body: SyncPackAsk, call: Peer = Depends(peer)):
     try:
         sizes = svc.sizes_of(held)
     except VolumeUnavailableError as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     # Planned here, where the database is: the stream below touches only files.
     plan: list[tuple[str, int | None, Path | None, bool]] = []
     total = 0

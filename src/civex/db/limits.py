@@ -22,6 +22,7 @@ engine, a host's included.
 
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from typing import Any, Iterator
 
@@ -32,6 +33,8 @@ from sqlalchemy.orm import Session, SessionTransaction
 # session.info key: (statement_timeout ms, idle_in_transaction ms or None).
 _LIMITS = "civex.db_limits"
 _OFF = (0, 0)
+# session.info key: extra per-transaction settings, {name: value}.
+_EXTRA = "civex.db_local_settings"
 
 
 def check_client_connection(engine: Engine, seconds: int) -> Engine:
@@ -78,6 +81,33 @@ def _after_begin(
     limits = session.info.get(_LIMITS)
     if limits is not None:
         _apply(connection, limits)
+    _apply_extra(connection, session.info.get(_EXTRA))
+
+
+_SETTING = re.compile(r"[a-z_]+")
+
+
+def _apply_extra(connection: Connection, extra: dict[str, int] | None) -> None:
+    if not extra or connection.dialect.name != "postgresql":
+        return
+    for name, value in extra.items():
+        connection.execute(text(f"SET LOCAL {name} = {int(value)}"))
+
+
+def local_settings(session: Session, **settings: int) -> None:
+    """`SET LOCAL name = value` (milliseconds, e.g. `lock_timeout`) in this
+    transaction AND in every one the session begins later: a request that
+    commits to release its connection (a body is read, a bucket is called)
+    keeps its deadlines for the work after it. PostgreSQL only."""
+    for name in settings:
+        if not _SETTING.fullmatch(name):
+            raise ValueError(f"Not a setting name: {name}")
+    extra = dict(session.info.get(_EXTRA) or {})
+    extra.update(settings)
+    session.info[_EXTRA] = extra
+    _hook(session)
+    if session.in_transaction():
+        _apply_extra(session.connection(), settings)
 
 
 def _hook(session: Session) -> None:

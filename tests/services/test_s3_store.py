@@ -691,14 +691,117 @@ def test_one_client_is_kept_for_a_config_and_its_credentials(monkeypatch):
     for t in threads:
         t.join()
     assert len(built) == 1 and all(c is got[0] for c in got)
-    # Another bucket, or the same config with changed credentials, is another.
+    # Another bucket or prefix on the same endpoint and credentials shares it
+    # (a client is not tied to a bucket: one per repo would be 0.3 s each, and
+    # a cache that overflowed past 64 active repos); changed credentials, or
+    # another endpoint, are another.
     other = S3Config(
-        bucket="other", access_key_env="FP_K_KEY", secret_key_env="FP_K_SECRET"
+        bucket="other",
+        prefix="repo_1",
+        access_key_env="FP_K_KEY",
+        secret_key_env="FP_K_SECRET",
     )
-    assert s3_module.boto_client(other) is not got[0]
+    assert s3_module.boto_client(other) is got[0]
+    elsewhere = S3Config(
+        bucket="kept",
+        endpoint="http://127.0.0.1:9",
+        access_key_env="FP_K_KEY",
+        secret_key_env="FP_K_SECRET",
+    )
+    assert s3_module.boto_client(elsewhere) is not got[0]
     monkeypatch.setenv("FP_K_KEY", "AKIAROTATED")
     rotated = s3_module.boto_client(cfg)
     assert rotated is not got[0] and _key_of(rotated)[0] == "AKIAROTATED"
+
+
+def test_the_client_has_timeouts_adaptive_retries_and_a_pool_for_the_workers(
+    monkeypatch,
+):
+    monkeypatch.setenv("FP_T_KEY", "AKIATIME")
+    monkeypatch.setenv("FP_T_SECRET", "time")
+    client = s3_module.boto_client(
+        S3Config(
+            bucket="t",
+            endpoint="http://127.0.0.1:9",
+            region="us-east-1",
+            access_key_env="FP_T_KEY",
+            secret_key_env="FP_T_SECRET",
+        )
+    )
+    config = client.meta.config
+    assert config.connect_timeout == s3_module.S3_CONNECT_TIMEOUT_SECONDS
+    assert config.read_timeout == s3_module.S3_READ_TIMEOUT_SECONDS
+    assert config.max_pool_connections == s3_module.S3_POOL_CONNECTIONS
+    assert config.retries["mode"] == "adaptive"
+
+
+def test_the_client_cache_drops_the_least_recently_used_not_the_oldest(monkeypatch):
+    monkeypatch.setattr(s3_module, "_CLIENTS_MAX", 3)
+    monkeypatch.setattr(s3_module, "_CLIENTS", s3_module.OrderedDict())
+    monkeypatch.setattr(s3_module, "_build_client", lambda cfg: object())
+
+    def cfg(name: str) -> S3Config:
+        return S3Config(bucket="b", endpoint=f"http://{name}.invalid")
+
+    first = s3_module.boto_client(cfg("a"))
+    for name in "bc":
+        s3_module.boto_client(cfg(name))
+    assert s3_module.boto_client(cfg("a")) is first  # used again: now the newest
+    s3_module.boto_client(cfg("d"))  # over the limit: "b" goes, not "a"
+    assert s3_module.boto_client(cfg("a")) is first
+    assert s3_module.client_key(cfg("b")) not in s3_module._CLIENTS
+
+
+def test_a_client_being_built_holds_up_only_callers_who_want_that_one(monkeypatch):
+    import threading
+    import time
+
+    monkeypatch.setattr(s3_module, "_CLIENTS", s3_module.OrderedDict())
+    started, release = threading.Event(), threading.Event()
+
+    def build(cfg):
+        if cfg.endpoint == "http://slow.invalid":
+            started.set()
+            release.wait(10)
+        return object()
+
+    monkeypatch.setattr(s3_module, "_build_client", build)
+    fast = S3Config(bucket="b", endpoint="http://fast.invalid")
+    s3_module.boto_client(fast)
+    slow = threading.Thread(
+        target=lambda: s3_module.boto_client(
+            S3Config(bucket="b", endpoint="http://slow.invalid")
+        )
+    )
+    slow.start()
+    try:
+        assert started.wait(5)
+        began = time.monotonic()
+        s3_module.boto_client(fast)  # a hit, while another client is being made
+        s3_module.boto_client(S3Config(bucket="b", endpoint="http://other.invalid"))
+        assert time.monotonic() - began < 1.0
+    finally:
+        release.set()
+        slow.join(10)
+
+
+def test_a_bucket_that_stays_busy_is_a_busy_error_and_a_refusal_is_not(
+    fake: FakeS3, monkeypatch: pytest.MonkeyPatch
+):
+    from civex.domain.exceptions import BucketBusyError, VolumeUnavailableError
+
+    monkeypatch.setattr(s3_module, "_sleep", lambda s: None)
+    store = S3ObjectStore(S3Config(bucket="lab"), client=fake)
+    fake.fail_next("head_object", "SlowDown", times=20)
+    with pytest.raises(BucketBusyError) as busy:
+        store._call(fake.head_object, Bucket="lab", Key="k")
+    assert busy.value.retry_after == s3_module.S3_BUSY_RETRY_AFTER_SECONDS
+    assert isinstance(busy.value, VolumeUnavailableError)  # (callers that catch it)
+    fake.faults.clear()
+    fake.fail_next("head_object", "AccessDenied", times=20)
+    with pytest.raises(VolumeUnavailableError) as refused:
+        store._call(fake.head_object, Bucket="lab", Key="k")
+    assert not isinstance(refused.value, BucketBusyError)
 
 
 def test_a_direct_upload_never_replaces_or_removes_a_stored_file(

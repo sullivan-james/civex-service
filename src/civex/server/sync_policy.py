@@ -30,11 +30,11 @@ from typing import Any
 
 from fastapi import Depends, HTTPException, Request, Response
 from fastapi.routing import APIRoute
-from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from starlette.concurrency import run_in_threadpool
 
 from civex.context import AppContext
+from civex.db.limits import local_settings
 from civex.domain.exceptions import ValidationError
 from civex.server.deps import get_ctx
 from civex.server.errors import BusyError, TooLargeError, is_busy_error
@@ -120,9 +120,16 @@ def deadlines(
     session = ctx._session
     if session.get_bind().dialect.name != "postgresql":
         return  # SQLite: the connection's busy timeout (db/engine.py) is the wait
-    session.execute(text(f"SET LOCAL lock_timeout = {LOCK_TIMEOUT_MS}"))
+    # Kept for the session's later transactions too: `peer` commits after it
+    # has authenticated, to hold no connection while a body is read.
     if name in READS:
-        session.execute(text(f"SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}"))
+        local_settings(
+            session,
+            lock_timeout=LOCK_TIMEOUT_MS,
+            statement_timeout=STATEMENT_TIMEOUT_MS,
+        )
+    else:
+        local_settings(session, lock_timeout=LOCK_TIMEOUT_MS)
 
 
 def is_busy(error: BaseException) -> bool:

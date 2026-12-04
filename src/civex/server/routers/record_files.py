@@ -34,6 +34,7 @@ from civex.domain.exceptions import (
     ValidationError,
     VolumeUnavailableError,
 )
+from civex.server.errors import volume_unavailable
 from civex.server.background import run_pending_jobs
 from civex.server.deps import get_ctx
 from civex.server.models import CreateRecordRequest, RecordResponse
@@ -155,7 +156,7 @@ async def attach_file(
             hashing, name or "upload", size, str(record.dataset_id)
         )
     except (AllVolumesFull, VolumeUnavailableError) as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     try:
         dto = ctx.record_svc.patch(
             record_id, {field: _with_file(record.data, field, dtype, ref)[field]}
@@ -251,7 +252,7 @@ async def create_record_with_files(
         )
     except (AllVolumesFull, VolumeUnavailableError) as e:
         _undo_stores(ctx, stored)
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     except CivexError:
         _undo_stores(ctx, stored)
         raise  # 404 for a missing schema or field, 422 for a value refused

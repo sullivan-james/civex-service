@@ -75,6 +75,8 @@ def _api(method: Callable[..., Any]) -> Callable[..., Any]:
             self.in_flight += 1
             self.peak_in_flight = max(self.peak_in_flight, self.in_flight)
         try:
+            if self.on_call is not None:
+                self.on_call(name)
             if self.delay:
                 time.sleep(self.delay)
             if fault is not None:
@@ -96,6 +98,9 @@ class FakeS3:
         # Seconds each API call takes (a bucket on hard disks: ~0.3 s), and
         # how many ran at once.
         self.delay = 0.0
+        # Called with the API method's name before each call (a test checking
+        # what the caller holds while the bucket is asked).
+        self.on_call: Callable[[str], None] | None = None
         self.in_flight = 0
         self.peak_in_flight = 0
         self.objects: dict[tuple[str, str], tuple[bytes, datetime]] = {}

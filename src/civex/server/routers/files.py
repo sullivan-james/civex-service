@@ -22,6 +22,7 @@ from civex.domain.exceptions import (
     FeatureUnavailableError,
     VolumeUnavailableError,
 )
+from civex.server.errors import volume_unavailable
 from civex.server.files import attachment
 from civex.server.deps import get_ctx
 from civex.server.models import FileInfoResponse, FileRefResponse
@@ -60,7 +61,7 @@ async def upload_file(
             _read_chunks(file), file.filename or "upload", file.size, collection
         )
     except (AllVolumesFull, VolumeUnavailableError) as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     return FileRefResponse(
         sha256=ref.sha256, filename=ref.filename, size=ref.size, volume=ref.volume
     )
@@ -95,7 +96,7 @@ async def upload_file_stream(
             request.stream(), filename, size_hint, collection
         )
     except (AllVolumesFull, VolumeUnavailableError) as e:
-        raise HTTPException(507, detail=str(e))
+        raise volume_unavailable(e)
     return FileRefResponse(
         sha256=ref.sha256, filename=ref.filename, size=ref.size, volume=ref.volume
     )

@@ -389,14 +389,22 @@ class SyncAuthorityService:
     def missing_files(self, shas: list[str]) -> list[str]:
         """Those not here, a file the device may not read counted as not here:
         it is asked for like any other, and nothing says one is held."""
-        readable = self._readable
         wanted = list(dict.fromkeys(shas))
         held = self._files.exists_many(wanted)  # one lookup, not one each
-        return [
-            s
-            for s in wanted
-            if s not in held or (readable is not None and not readable(s))
-        ]
+        if self._readable is not None and held:
+            # A caller who sees only some collections: whether it may read each
+            # held file is asked for all of them at once (two set queries per
+            # 500), not two queries a file. Where the host cannot do that, one
+            # at a time.
+            if self._uses is not None:
+                held = {
+                    s
+                    for s, (seen, used) in self._uses(sorted(held)).items()
+                    if seen or not used
+                }
+            else:
+                held = {s for s in held if self._readable(s)}
+        return [s for s in wanted if s not in held]
 
     # ------------------------------------------------------------------
     # Accepting changes
