@@ -2594,20 +2594,20 @@ class SyncService:
         was not answered."""
         self._commit()  # nothing written stays open over the uploads
         # The server this pass talks to: what it answers is kept only while
-        # the project still follows it (`keep_noted`).
-        project = self._repo.project_id_now()
+        # the project still follows it (`same_server`).
+        project = self._repo.project_id_now(hold=False)
         self._commit()
         switched = threading.Event()
 
-        def keep_noted() -> None:
-            """Commit what was just noted about the server, or, when a connect
-            to another one came in between, drop it and stop the pass."""
+        def same_server() -> None:
+            """Before noting what the server answered: hold the project's id
+            until the commit, or, when a connect to another server came in
+            between, stop the pass (nothing more goes to the old one)."""
             if switched.is_set() or self._repo.project_id_now() != project:
                 switched.set()
-                failed.set()  # nothing more goes to the old server
+                failed.set()
                 self._repo.rollback()
                 raise _ServerChanged
-            self._commit()
 
         rate = RateWindow()
         # Of what is still unconfirmed after `after`: the files, and their bytes
@@ -2836,12 +2836,13 @@ class SyncService:
             if switched.is_set():
                 arrived.clear()  # the old server's: not kept
                 return
-            self._repo.confirm_on_server(arrived)
             try:
-                keep_noted()
+                same_server()
             except _ServerChanged:
                 arrived.clear()
                 raise
+            self._repo.confirm_on_server(arrived)
+            self._commit()
             report.sent += len(arrived)
             for sha in arrived:
                 log.debug("sent file %s", sha[:12])
@@ -3050,9 +3051,10 @@ class SyncService:
                 # pass is new work, so the total grows by it.)
                 pending = self._repo.unconfirmed_of(set(page)) if progress else set()
                 missing = set(transport.missing_files(page))
+                same_server()
                 self._repo.confirm_on_server(set(page) - missing)
                 self._repo.note_server_lacks(missing, backoff=False)
-                keep_noted()  # noted before the uploads, none held open over them
+                self._commit()  # noted before the uploads, none held open over them
                 lacking = [sha for sha in page if sha in missing]
                 for sha in page:
                     entry = [sha, sha not in missing]
@@ -3107,8 +3109,9 @@ class SyncService:
                     why = self._upload(transport, sha, went, size)
                     spent += time.monotonic() - began
                     if why is None:
+                        same_server()
                         self._repo.confirm_on_server([sha])
-                        keep_noted()  # each file's arrival is kept, whatever follows
+                        self._commit()  # each file's arrival is kept, whatever follows
                         report.sent += 1
                         log.debug("sent file %s", sha[:12])
                     if isinstance(why, NotStored):
@@ -3694,7 +3697,7 @@ class SyncService:
         started = time.monotonic()
         settled, after = 0, ""
         self._commit()  # nothing written stays open over the requests below
-        project = self._repo.project_id_now()
+        project = self._repo.project_id_now(hold=False)
         self._commit()
         while page := self._repo.unprobed_files(after, FILE_CHECK_PAGE):
             if (seconds is not None and time.monotonic() - started >= seconds) or (
@@ -3703,13 +3706,13 @@ class SyncService:
                 break
             after = page[-1]
             lacking = set(transport.missing_files(page))
-            self._repo.confirm_on_server(set(page) - lacking)
-            self._repo.note_server_lacks(lacking, backoff=False)
             if self._repo.project_id_now() != project:
                 # Connected to another server meanwhile: its answer is not
                 # this one's, and the new one is asked afresh.
                 self._repo.rollback()
                 break
+            self._repo.confirm_on_server(set(page) - lacking)
+            self._repo.note_server_lacks(lacking, backoff=False)
             self._commit()
             settled += len(page)
         return settled
@@ -3984,7 +3987,7 @@ class SyncService:
         # The server this pass talks to: what it says it holds or lacks is
         # kept only while the project still follows it. (A file it sent is
         # kept whatever: it was checked against its hash.)
-        project = self._repo.project_id_now()
+        project = self._repo.project_id_now(hold=False)
         self._commit()
         switched = threading.Event()
 
