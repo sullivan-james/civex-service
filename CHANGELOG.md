@@ -6,6 +6,12 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+### Added
+
+- A host that has moved a project's files itself, from a drive to a bucket or back, can record the new place (`ctx.bucket_svc.relocate(from_volume, to_volume)`). Only the record of where each file is changes; records, history and sync are untouched, and running it again changes nothing.
+
 ## v2.5.1 - a logo
 
 ### Changed
