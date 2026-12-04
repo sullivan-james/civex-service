@@ -1302,16 +1302,20 @@ class S3ObjectStore:
             )
 
         out: list[FileRef | Exception] = []
+        copied: list[StagedUpload] = []
         for i, done in in_parallel(promote, range(len(uploads)), workers):
             u = uploads[i]
             try:
-                copied = done.result()
+                if done.result():
+                    copied.append(u)
             except (ValidationError, VolumeUnavailableError) as e:
                 out.append(e)
                 continue
-            if copied:
-                self._register(u.sha256, u.size, verified=True)
             out.append(self._ref(u.sha256, u.filename, u.size))
+        # Recorded once the bucket's work is done: no write is held open over
+        # it (on SQLite that would block every other writer meanwhile).
+        for u in copied:
+            self._register(u.sha256, u.size, verified=True)
         return out
 
     def upload_targets(

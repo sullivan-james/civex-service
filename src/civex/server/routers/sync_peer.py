@@ -1136,8 +1136,13 @@ async def _send_pack(
         if (failure := lane.failed()) is not None:
             raise failure
     except BaseException:
-        lane.abandon()  # (what is on its way lands, and is recorded)
-        landed()
+        # What is on its way lands and is recorded, waited for without
+        # holding the event loop (a cancelled wait falls back to blocking).
+        try:
+            await drain()
+        except BaseException:
+            lane.abandon()
+            landed()
         raise
 
 

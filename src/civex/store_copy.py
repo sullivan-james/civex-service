@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -143,8 +142,15 @@ def _copy_parallel(
     caller's thread: where each is (a drive path, a bucket size) is asked here,
     the bucket's requests run on the bucket pool with session-less twins of
     the stores, and what arrived is recorded (or, into a drive, taken in from
-    the temporary file it came down to) here."""
+    memory) here. What the files on their way hold in memory stays within
+    `S3_BUFFER_BYTES`: a file streamed into a bucket holds itself whole up to
+    `MULTIPART_MIN` (else a part), one coming down to a drive is held whole,
+    so only those up to `S3_BUFFER_FILE_MAX` come down this way; a bigger one
+    is copied on this thread, alone, as `_copy_one` does."""
     from civex.domain.exceptions import VolumeUnavailableError
+    import io
+
+    from civex.repositories.s3 import store as s3
     from civex.repositories.s3.store import (
         S3ObjectStore,
         _is_missing,
@@ -159,20 +165,33 @@ def _copy_parallel(
     bare_dst = destination.detached() if dst_s3 else None
     same = src_s3 and dst_s3 and _same_account(source, destination)
 
-    def jobs() -> Iterator[tuple[str, Any]]:
+    def jobs() -> Iterator[tuple[str, Any, int]]:
         for sha in shas:  # read on this thread, as the pool frees up
             if src_s3:
-                yield sha, sizes.get(sha)
+                size = sizes.get(sha)
+                yield sha, size, size or 0
             else:
                 try:
-                    yield sha, source.object_path(sha)
+                    path = source.object_path(sha)
+                    yield sha, path, path.stat().st_size
                 except FileNotFoundError:
-                    yield sha, None
+                    yield sha, None, 0
 
-    def work(job: tuple[str, Any]) -> tuple[str, int, Any] | None:
-        sha, where = job
+    def alone(job: tuple[str, Any, int]) -> bool:
+        """Down to a drive and too big to hold: copied on this thread."""
+        return not dst_s3 and job[2] > s3.S3_BUFFER_FILE_MAX
+
+    def cost(job: tuple[str, Any, int]) -> int:
+        if job[1] is None or same or alone(job):
+            return 0
+        return min(job[2], s3.MULTIPART_MIN) if dst_s3 else job[2]
+
+    def work(job: tuple[str, Any, int]) -> tuple[str, int, Any] | None:
+        sha, where, _ = job
         if where is None:
             return None
+        if alone(job):
+            return "alone", 0, None
         try:
             if not src_s3:  # a drive into a bucket
                 assert bare_dst is not None
@@ -197,9 +216,9 @@ def _copy_parallel(
                 with reader:
                     bare_dst.put_reader(reader, sha, size, check=False)
                 return "stream", size, True
-            # A bucket into a drive: down to a temporary file, hashed on the
+            # A bucket into a drive: into memory (it is small), hashed on the
             # way; the drive takes it in on the caller's thread.
-            spool = tempfile.TemporaryFile()
+            spool = io.BytesIO()
             try:
                 hasher = hashlib.sha256()
                 reader = _Reader(
@@ -222,12 +241,17 @@ def _copy_parallel(
                 return None
             raise
 
-    for (sha, _), done in in_parallel(work, jobs(), workers):
+    for (sha, _, _), done in in_parallel(
+        work, jobs(), workers, s3.S3_BUFFER_BYTES, cost
+    ):
         moved = done.result()
         if moved is None:
             yield sha, None
             continue
         how, size, extra = moved
+        if how == "alone":
+            yield sha, _copy_one(source, destination, sha)
+            continue
         if how == "spool":
             with extra:
                 taken = destination.import_chunks(

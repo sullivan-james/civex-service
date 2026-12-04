@@ -134,12 +134,26 @@ def _up_and_down(project, url, invites, files_of, seen, bucket):
     return files, up, down
 
 
+def _windows(monkeypatch) -> list[sync_transport._Window]:
+    """Each transport's storage window, as it is made."""
+    windows: list[sync_transport._Window] = []
+    real_init = sync_transport.HttpSyncTransport.__init__
+
+    def init(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        windows.append(self._window)
+
+    monkeypatch.setattr(sync_transport.HttpSyncTransport, "__init__", init)
+    return windows
+
+
 def test_many_small_files_go_in_few_requests_both_ways(
-    project, direct_server, bucket, wire_log
+    project, direct_server, bucket, wire_log, monkeypatch
 ):
     url, invites, authority = direct_server
     bucket.delay = 0.002
     contents = [os.urandom(300 + i) for i in range(200)]
+    windows = _windows(monkeypatch)
     files, up, down = _up_and_down(project, url, invites, contents, wire_log, bucket)
 
     # Up: the small files went in packs (the authority put them in the bucket
@@ -155,6 +169,9 @@ def test_many_small_files_go_in_few_requests_both_ways(
     assert [u for _, u in down if u.endswith("/files/downloads")]
     from_bucket = [u for _, u in wire_log if u.startswith(bucket.base)]
     assert len(from_bucket) == len(files)
+    # ... many at once, within the window.
+    peak = max(w.peak_count for w in windows)
+    assert 1 < peak <= sync_transport.STORAGE_FILES_IN_FLIGHT
 
 
 def test_bigger_files_go_straight_to_the_bucket_one_handshake_a_batch(
@@ -165,14 +182,7 @@ def test_bigger_files_go_straight_to_the_bucket_one_handshake_a_batch(
     monkeypatch.setattr(sync_transport, "DIRECT_PACK_FILE_MAX", 100)
     monkeypatch.setattr(sync_transport, "STORAGE_FILES_IN_FLIGHT", 8)
     contents = [os.urandom(500 + i) for i in range(150)]
-    windows: list[sync_transport._Window] = []
-    real_init = sync_transport.HttpSyncTransport.__init__
-
-    def init(self, *args, **kwargs):
-        real_init(self, *args, **kwargs)
-        windows.append(self._window)
-
-    monkeypatch.setattr(sync_transport.HttpSyncTransport, "__init__", init)
+    windows = _windows(monkeypatch)
     files, up, _ = _up_and_down(project, url, invites, contents, wire_log, bucket)
 
     paths = [u.removeprefix(url) for _, u in up]

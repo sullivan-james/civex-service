@@ -308,3 +308,33 @@ def test_wrong_bytes_in_a_bucket_never_reach_a_drive_under_that_name(tmp_path):
     with pytest.raises(ValidationError):
         copy_objects(bucket, drive, [sha])
     assert not drive.exists(sha)
+
+
+def test_copy_objects_holds_at_most_its_budget_in_memory(session, monkeypatch):
+    monkeypatch.setattr(s3_module, "S3_BUFFER_BYTES", 3 * 1000)
+    fake_a, fake_b = FakeS3(), FakeS3()
+    a, b = _bucket(fake_a, "a"), _bucket(fake_b, "b", session, profile="other")
+    data = _files(20, 1000)
+    for d in data:
+        a.put(d, "x")
+    fake_b.delay = 0.01
+    copy_objects(a, b, [_sha(d) for d in data])
+    # Each holds its 1000 bytes while it goes: three at once at most.
+    assert 1 < fake_b.peak_in_flight <= 3
+
+
+def test_a_big_file_down_to_a_drive_is_copied_alone(tmp_path, session, monkeypatch):
+    monkeypatch.setattr(s3_module, "S3_BUFFER_FILE_MAX", 500)
+    fake = FakeS3()
+    bucket = _bucket(fake, session=session)
+    data = _files(6, 1000)
+    for d in data:
+        bucket.put(d, "x")
+    fake.delay = 0.005
+    fake.peak_in_flight = 0
+    drive = _drive(tmp_path / "d", session)
+    res = copy_objects(bucket, drive, [_sha(d) for d in data])
+    assert res.copied == 6
+    assert fake.peak_in_flight == 1  # never held in memory side by side
+    for d in data:
+        assert drive.get(_sha(d)) == d
