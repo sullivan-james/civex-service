@@ -386,6 +386,14 @@ class Record(Base):
             postgresql_where=text("deleted_at IS NULL"),
             sqlite_where=text("deleted_at IS NULL"),
         ),
+        # A collection's counts per kind, from the index alone.
+        Index(
+            "ix_records_live_dataset_schema",
+            "dataset_id",
+            "schema_id",
+            postgresql_where=text("deleted_at IS NULL"),
+            sqlite_where=text("deleted_at IS NULL"),
+        ),
         Index(
             "ix_records_live_schema_created",
             "schema_id",
