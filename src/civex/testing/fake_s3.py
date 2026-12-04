@@ -60,6 +60,15 @@ class FakeS3:
         self.uploads: dict[str, dict[str, Any]] = {}
         self.calls: list[str] = []
         self.page_size = page_size  # small, so paging is exercised
+        # Presigned URLs are numbered as they are made; those numbered below
+        # `expired_below` answer as an expired URL does (`expire_urls`).
+        self.minted = 0
+        self.expired_below = 0
+        # Each GET served over HTTP: (key, the Range asked, or None).
+        self.gets: list[tuple[str, str | None]] = []
+        # When set, the GET with this number (counting from 1) finds every URL
+        # made so far expired: an expiry in the middle of a download.
+        self.expire_at_get: int | None = None
         self._server: ThreadingHTTPServer | None = None
         self.base = "http://s3.invalid"
         if serve:
@@ -207,7 +216,11 @@ class FakeS3:
         ExpiresIn: int = 3600,
         HttpMethod: str | None = None,
     ) -> str:
-        query: dict[str, str] = {"X-Amz-Expires": str(ExpiresIn)}
+        self.minted += 1
+        query: dict[str, str] = {
+            "X-Amz-Expires": str(ExpiresIn),
+            "minted": str(self.minted),
+        }
         if ClientMethod == "put_object":
             query["op"] = "put"
             if "ChecksumSHA256" in Params:
@@ -228,6 +241,10 @@ class FakeS3:
         return f"{self.base}{path}?{urllib.parse.urlencode(query)}"
 
     # -- for tests ----------------------------------------------------------
+
+    def expire_urls(self) -> None:
+        """Every presigned URL made so far now answers as an expired one."""
+        self.expired_below = self.minted + 1
 
     def age_uploads(self, seconds: float) -> None:
         for upload in self.uploads.values():
@@ -299,10 +316,23 @@ def _handler(fake: FakeS3) -> type[BaseHTTPRequestHandler]:
                 return self._answer(200, ETag=etag)
             self._answer(400, b"unknown operation")
 
+        def _expired(self, query: dict[str, str]) -> bool:
+            return int(query.get("minted", "0")) < fake.expired_below
+
         def do_GET(self) -> None:  # noqa: N802
             bucket, key, query = self._where()
             if self.headers.get("Authorization"):
                 return self._answer(400, b"Only one auth mechanism allowed")
+            asked = self.headers.get("Range")
+            if self.command == "GET":
+                fake.gets.append((key, asked))
+                if fake.expire_at_get == len(fake.gets):
+                    fake.expire_urls()
+            if self._expired(query):
+                # As S3 answers a presigned URL past its expiry.
+                return self._answer(
+                    403, b"<Code>AccessDenied</Code>Request has expired"
+                )
             try:
                 data = fake._get(bucket, key)
             except ClientError:
@@ -310,6 +340,16 @@ def _handler(fake: FakeS3) -> type[BaseHTTPRequestHandler]:
             headers = {}
             if "response-content-disposition" in query:
                 headers["Content_Disposition"] = query["response-content-disposition"]
+            if asked and asked.startswith("bytes="):
+                # S3 honours a single byte range: 206 with where it lies, or
+                # 416 when it starts past the end.
+                first, _, last = asked.removeprefix("bytes=").partition("-")
+                start = int(first)
+                end = min(int(last), len(data) - 1) if last else len(data) - 1
+                if start >= len(data):
+                    return self._answer(416, Content_Range=f"bytes */{len(data)}")
+                headers["Content_Range"] = f"bytes {start}-{end}/{len(data)}"
+                return self._answer(206, data[start : end + 1], **headers)
             self._answer(200, data, **headers)
 
         do_HEAD = do_GET  # noqa: N815
