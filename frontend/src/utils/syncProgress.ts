@@ -62,6 +62,9 @@ export function describeSyncProgress(p: SyncProgress): SyncProgressText {
     rate: p.rate,
     eta,
   })
+  if (p.phase === 'waiting') {
+    return { title: PHASES.waiting, detail: '', count: '', fraction: null }
+  }
   if (p.phase === 'preparing') {
     // Nothing to count yet: how many are coming is the news.
     const n = p.total != null ? `${p.total.toLocaleString()} ` : ''

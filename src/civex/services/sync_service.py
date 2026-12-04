@@ -112,7 +112,7 @@ from civex.repositories.protocols import (
 from civex.services.record_service import RecordService
 from civex.services.sync_applier import SyncApplier, stamp_of
 from civex.db import write_guard
-from civex.services.sync_lock import sync_lock, sync_running
+from civex.services.sync_lock import sync_holder, sync_lock, sync_running
 from civex.services import ssh_tunnel, transfer_budget
 from civex.services.sync_transport import UploadStopped
 
@@ -1177,7 +1177,11 @@ class SyncService:
         self._commit()
 
         def waiting() -> None:
-            log.info("connect to %s: waiting for the sync already running", url)
+            log.info(
+                "connect to %s: waiting for the sync already running (process %s)",
+                url,
+                sync_holder(self._config.civex_dir),
+            )
             if progress is not None:
                 progress(SyncProgress(WAITING, 0, None))
 
@@ -1194,6 +1198,14 @@ class SyncService:
         # What the sync waited for wrote is read afresh.
         self._repo.rollback()
         meta = self._repo.meta()
+        if mode in ("joined", "empty") and meta.cursor != JOINING:
+            if self._repo.entity_count():
+                # It was empty when the plan was made; the sync waited for
+                # brought things in. Joining now would count them as sent.
+                raise SyncError(
+                    "This project received changes while connecting. Connect again.",
+                    retryable=True,
+                )
 
         # The project takes the authority's id; the device keeps its identity.
         if hello.project_id != meta.project_id:
@@ -1293,7 +1305,11 @@ class SyncService:
         remote = self._config.sync.remote
 
         def waiting() -> None:
-            log.info("disconnect from %s: waiting for the sync already running", remote)
+            log.info(
+                "disconnect from %s: waiting for the sync already running (process %s)",
+                remote,
+                sync_holder(self._config.civex_dir),
+            )
             if on_wait is not None:
                 on_wait()
 
