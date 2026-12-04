@@ -74,6 +74,14 @@ def enable() -> None:
     event.listen(Pool, "close", _returned)
 
 
+def reset() -> None:
+    """Forget every open write (tests, between one test and the next: a test
+    that ends with an uncommitted write on a connection it never gave back
+    must not make the next test's request look like it was made with one)."""
+    with _lock:
+        _open.clear()
+
+
 def open_write(only: Engine | None = None) -> str | None:
     """The first statement this thread wrote and has not committed (when
     enabled), else None; with `only`, writes through that engine alone."""

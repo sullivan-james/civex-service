@@ -98,6 +98,13 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_write_left_from_an_earlier_test() -> None:
+    from civex.db import write_guard
+
+    write_guard.reset()
+
+
+@pytest.fixture(autouse=True)
 def _run_folders_in_the_test_dir(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
