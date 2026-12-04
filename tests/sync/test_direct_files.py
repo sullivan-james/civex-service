@@ -20,7 +20,7 @@ from civex.domain.sync import DIRECT_FILES
 from civex.project import scaffold_project
 from civex.repositories.local import inventory
 from civex.repositories.s3 import store as s3_module
-from civex.services import sync_service
+from civex.services import sync_service, sync_transport
 
 from civex.testing import build_study, principal, serve
 
@@ -140,3 +140,45 @@ def test_the_authority_says_whether_it_offers_direct_files(server):
     url, (invite, _), authority, direct = server
     hello = authority.authority_svc.hello(principal(authority, "laptop"), 2)
     assert (DIRECT_FILES in hello.capabilities) is direct
+
+
+def test_a_big_file_comes_from_the_bucket_in_ranges_at_once(
+    project, server, bucket, monkeypatch
+):
+    """A file the authority sends the device to the bucket for comes in
+    ranges, several at a time, each straight from the bucket on the one URL;
+    a URL that expires part way is asked for again."""
+    url, (invite, invite2), authority, direct = server
+    if not direct:
+        pytest.skip("only a bucket's presigned download")
+    monkeypatch.setattr(s3_module, "SINGLE_PUT_MAX", 1 << 20)
+    laptop = project("laptop")
+    record = build_study(laptop)
+    content = os.urandom(10_000)
+    ref = _with_file(laptop, record, content)
+    assert laptop.sync_svc.connect(url, invite) == "seeded"
+    laptop.commit()
+    laptop.sync_svc.sync()
+    laptop.sync_svc.send_files()
+    laptop.commit()
+
+    monkeypatch.setattr(sync_transport, "DOWNLOAD_PART_BYTES", 1024)
+    monkeypatch.setattr(sync_transport, "DOWNLOAD_PARTS_MIN_BYTES", 2048)
+    phone = project("phone")
+    assert phone.sync_svc.connect(url, invite2) == "joined"
+    phone.commit()
+    bucket.gets.clear()
+    bucket.expire_at_get = 4  # the URL expires after a few ranges
+    assert phone.sync_svc.fetch_file(ref.sha256) is True
+    assert phone.file_svc.retrieve(ref.sha256) == content
+
+    key = f"projects/study/{ref.sha256[:2]}/{ref.sha256[2:]}"
+    asked = [r for k, r in bucket.gets if k == key]
+    assert None not in asked  # never the whole file on one connection
+    wanted = {
+        f"bytes={at}-{min(at + 1024, 10_000) - 1}" for at in range(0, 10_000, 1024)
+    }
+    assert wanted <= set(asked)  # every range, straight from the bucket
+    # Those on their way when it expired were asked again, on a fresh URL.
+    again = len(asked) - len(wanted)
+    assert 1 <= again <= sync_transport.DOWNLOAD_PART_THREADS
