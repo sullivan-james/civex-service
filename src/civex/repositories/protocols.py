@@ -41,6 +41,7 @@ from civex.domain.sync import (
 )
 from civex.domain.dtos import (
     DirectUpload,
+    ResumedUpload,
     UploadedPart,
     AiUsageEventDTO,
     AuditBatchDTO,
@@ -1075,6 +1076,14 @@ class ObjectStore(Protocol):
         staging object is removed. ValidationError when it doesn't match:
         nothing reaches the file's key. A repeat after success answers the
         same."""
+        ...
+
+    def resume_upload(
+        self, upload_id: str, size: int, multipart_id: str
+    ) -> ResumedUpload | None:
+        """Pick a multipart upload up again: which parts storage holds, and
+        fresh URLs for the rest. None when storage no longer has the upload
+        (finished, dropped or swept): a new target must be asked for."""
         ...
 
     def abort_upload(self, upload_id: str, multipart_id: str | None = None) -> None:

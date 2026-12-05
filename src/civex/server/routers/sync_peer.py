@@ -333,6 +333,21 @@ class SyncCompleteUploadRequest(BaseModel):
     )
 
 
+class SyncResumeUploadRequest(BaseModel):
+    ticket: str = Field(description="The ticket the upload target came with.")
+
+
+class SyncResumeUploadResponse(BaseModel):
+    part_size: int = Field(description="Bytes per part, as the upload began.")
+    parts: list[SyncDirectPart] = Field(
+        description="A fresh URL for each part storage does not hold."
+    )
+    held: list[SyncUploadedPart] = Field(
+        description="The parts storage holds already, with their ETags."
+    )
+    expires_at: int = Field(description="When the fresh URLs stop working.")
+
+
 _Sha = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
@@ -1328,6 +1343,33 @@ def upload_target(
         raise FeatureUnavailableError(DIRECT_FILES)
     target, ticket = offered
     return SyncUploadTargetResponse(**target.to_dict(), ticket=ticket)
+
+
+@router.post(
+    "/files/{sha256}/upload/resume",
+    response_model=SyncResumeUploadResponse,
+    responses={410: {"description": "Storage no longer has the upload."}},
+)
+def resume_upload(
+    sha256: str, body: SyncResumeUploadRequest, call: Peer = Depends(peer)
+):
+    """Pick an upload in parts up again after it was interrupted or its URLs
+    expired: which parts storage holds (send those no more) and fresh URLs
+    for the rest, under the same ticket. 410 when storage has dropped the
+    upload (or it was not in parts): ask for a new target instead."""
+    _a_sha(sha256)
+    if DIRECT_FILES not in call.ctx.features:
+        raise FeatureUnavailableError(DIRECT_FILES)
+    _needs_staged(call)
+    try:
+        resumed = call.ctx.file_svc.resume_upload(body.ticket, sha256)
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+    except VolumeUnavailableError as e:
+        raise HTTPException(507, detail=str(e))
+    if resumed is None:
+        raise HTTPException(410, detail="That upload is gone: send the file again")
+    return SyncResumeUploadResponse(**resumed.to_dict())
 
 
 def _needs_staged(call: Peer) -> None:

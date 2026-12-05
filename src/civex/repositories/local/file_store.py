@@ -60,6 +60,7 @@ from civex.domain.dtos import (
     VOLUME_RETIRED,
     VOLUME_WRONG_DRIVE,
     DirectUpload,
+    ResumedUpload,
     FileCopy,
     FileRef,
     StoredObjectInfo,
@@ -1135,6 +1136,11 @@ class VolumeAwareFileObjectStore:
         parts: list[UploadedPart] | None = None,
     ) -> FileRef:
         raise VolumeUnavailableError("Files on a drive are not uploaded directly")
+
+    def resume_upload(
+        self, upload_id: str, size: int, multipart_id: str
+    ) -> ResumedUpload | None:
+        return None
 
     def abort_upload(self, upload_id: str, multipart_id: str | None = None) -> None:
         return None

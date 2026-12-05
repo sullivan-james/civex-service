@@ -71,6 +71,7 @@ UNLIMITED = frozenset(
         "begin_uploads",
         "complete_uploads",
         "download_links",
+        "resume_upload",
         "download_file",
         "library",
         "library_item",

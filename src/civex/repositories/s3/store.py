@@ -44,6 +44,7 @@ from civex.domain.dtos import (
     VOLUME_ONLINE,
     DirectPart,
     DirectUpload,
+    ResumedUpload,
     FileCopy,
     FileRef,
     StoredObjectInfo,
@@ -240,14 +241,25 @@ def _is_code(error: Exception, *codes: str) -> bool:
     return str(response.get("Error", {}).get("Code", "")) in codes
 
 
-def _is_missing(error: Exception) -> bool:
-    """A client error that means the object isn't there (botocore's
-    ClientError carries the code in `response`)."""
+def _error_code(error: Exception) -> str:
+    """The code a client error carries (botocore's ClientError has it in
+    `response`)."""
     response = getattr(error, "response", None)
-    code = ""
     if isinstance(response, dict):
-        code = str(response.get("Error", {}).get("Code", ""))
-    return code in ("404", "NoSuchKey", "NotFound")
+        return str(response.get("Error", {}).get("Code", ""))
+    return ""
+
+
+def _is_missing(error: Exception) -> bool:
+    """A client error that means the object isn't there."""
+    return _error_code(error) in ("404", "NoSuchKey", "NotFound")
+
+
+def _part_size(size: int) -> int:
+    """The part size of a multipart upload of `size` bytes: whole MiB, and
+    few enough parts for the bucket."""
+    part_size = max(PART_SIZE, math.ceil(size / MAX_PARTS))
+    return math.ceil(part_size / (1024**2)) * 1024**2
 
 
 def _read_exactly(reader: BinaryIO, size: int) -> bytes:
@@ -1215,8 +1227,7 @@ class S3ObjectStore:
                 parts=[],
                 expires_at=expires,
             )
-        part_size = max(PART_SIZE, math.ceil(size / MAX_PARTS))
-        part_size = math.ceil(part_size / (1024**2)) * 1024**2
+        part_size = _part_size(size)
         begun = self._call(self.client.create_multipart_upload, Bucket=bucket, Key=key)
         multipart_id = begun["UploadId"]
         urls = [
@@ -1243,6 +1254,69 @@ class S3ObjectStore:
             upload_id=multipart_id,
             part_size=part_size,
             parts=urls,
+            expires_at=expires,
+        )
+
+    def resume_upload(
+        self, upload_id: str, size: int, multipart_id: str
+    ) -> ResumedUpload | None:
+        """A multipart upload begun by `upload_target`, picked up again: the
+        parts storage holds (ListParts, a page at a time) and fresh URLs for
+        the others. A held part of the wrong size (the uploader cut it
+        differently) is not counted: it is sent again. None when storage has
+        no such upload."""
+        bucket, key = self._cfg.bucket, self.staging_key(upload_id)
+        part_size = _part_size(size)
+        count = max(1, math.ceil(size / part_size))
+        held: dict[int, UploadedPart] = {}
+        marker = 0
+        while True:
+            try:
+                page = _with_retries(
+                    self.client.list_parts,
+                    Bucket=bucket,
+                    Key=key,
+                    UploadId=multipart_id,
+                    PartNumberMarker=marker,
+                )
+            except Exception as e:
+                if _error_code(e) == "NoSuchUpload":
+                    return None
+                raise VolumeUnavailableError(
+                    f"The bucket '{bucket}' can't be reached: {e}"
+                ) from e
+            for part in page.get("Parts", []):
+                number = int(part["PartNumber"])
+                want = min(part_size, size - (number - 1) * part_size)
+                if 1 <= number <= count and int(part.get("Size", -1)) == want:
+                    held[number] = UploadedPart(number, str(part["ETag"]))
+            if not page.get("IsTruncated"):
+                break
+            marker = int(page["NextPartNumberMarker"])
+        expires = int(time.time()) + UPLOAD_SECONDS
+        urls = [
+            DirectPart(
+                number=n,
+                url=self._call(
+                    self.client.generate_presigned_url,
+                    "upload_part",
+                    Params={
+                        "Bucket": bucket,
+                        "Key": key,
+                        "UploadId": multipart_id,
+                        "PartNumber": n,
+                    },
+                    ExpiresIn=UPLOAD_SECONDS,
+                    HttpMethod="PUT",
+                ),
+            )
+            for n in range(1, count + 1)
+            if n not in held
+        ]
+        return ResumedUpload(
+            part_size=part_size,
+            parts=urls,
+            held=[held[n] for n in sorted(held)],
             expires_at=expires,
         )
 

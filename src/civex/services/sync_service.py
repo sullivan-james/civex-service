@@ -116,6 +116,7 @@ from civex.db import write_guard
 from civex.services.sync_lock import sync_holder, sync_lock, sync_running
 from civex.services import ssh_tunnel, transfer_budget
 from civex.services.sync_transport import UploadStopped
+from civex.services.transfer_notes import TransferNotes
 
 # Changes per push. The authority settles at most 500 in one request
 # (`sync_authority.PUSH_MAX`), so a batch never goes over that. Measured on
@@ -1454,6 +1455,8 @@ class SyncService:
     def _made(self, url: str) -> SyncTransport:
         """A transport for `url` that the pass in hand closes when it ends."""
         transport = self._make_transport(url, self._credentials(url))
+        if hasattr(transport, "notes"):  # (a transport that keeps what it can resume)
+            transport.notes = TransferNotes(self._config.civex_dir / "incoming")
         self._opened().append(transport)
         return transport
 
