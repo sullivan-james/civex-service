@@ -205,3 +205,36 @@ def test_a_title_under_three_characters_is_refused_before_depositing():
     meta = dataclasses.replace(d.metadata_from(_facts()), title=" a ")
     assert d.readiness(meta) == ["Give the release a title of at least 3 characters."]
     assert d.readiness(dataclasses.replace(meta, title="abc")) == []
+
+
+def test_records_take_whole_parts_within_their_limits():
+    group = d.group_records
+    # Record 1 has the small files; each next record takes what fits.
+    assert group(10, 7, [40, 40, 40], record_bytes=100, record_files=9) == [
+        [0, 1],
+        [2],
+    ]
+    assert group(0, 0, [10] * 5, record_bytes=1000, record_files=2) == [
+        [0, 1],
+        [2, 3],
+        [4],
+    ]
+    # A part larger than a record's share goes in a record of its own.
+    assert group(5, 2, [500, 10], record_bytes=100, record_files=9) == [[], [0], [1]]
+
+
+def test_parts_are_titled_and_related_by_doi():
+    assert d.part_title("Cores", 2, 3) == "Cores (part 2 of 3)"
+    assert d.part_title("Cores", 1, 1) == "Cores"
+    dois = ["d1", "d2", "d3"]
+    assert d.part_relations(1, dois) == [("haspart", "d2"), ("haspart", "d3")]
+    assert d.part_relations(2, dois) == [("ispartof", "d1"), ("continues", "d1")]
+    assert d.part_relations(3, dois) == [("ispartof", "d1"), ("continues", "d2")]
+    assert d.part_relations(1, ["d1"]) == []
+
+
+def test_related_identifiers_go_to_zenodo():
+    meta = d.metadata_from(_facts())
+    meta.related = [("ispartof", "10.5072/zenodo.1")]
+    (rel,) = t.zenodo_record(meta)["metadata"]["related_identifiers"]
+    assert rel["relation_type"] == {"id": "ispartof"} and rel["scheme"] == "doi"

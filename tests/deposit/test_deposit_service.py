@@ -335,3 +335,97 @@ def test_an_old_state_without_parts_still_reads():
     }
     state = DepositState.from_dict(old)
     assert state.records == 1 and state.parts == [] and state.part_of("README.md") == 1
+
+
+def _zips(study, tmp_path):
+    _release(study)
+    study.deposit_svc.part_bytes = 12  # one photo per zip part
+    study.deposit_svc.loose = False
+    study.deposit_svc._scratch = lambda: tmp_path  # noqa: SLF001 - test seam
+
+
+def test_zip_parts_store_the_files_as_they_are_and_read_back(study, fake, tmp_path):
+    import io
+    import zipfile
+
+    _zips(study, tmp_path)
+    study.deposit_svc.deposit("v1", _target(fake))
+    (rec,) = fake.records.values()
+    with zipfile.ZipFile(io.BytesIO(rec["files"]["files-001.zip"]["data"])) as zf:
+        assert zf.testzip() is None
+        assert {i.compress_type for i in zf.infolist()} == {zipfile.ZIP_STORED}
+        assert any(zf.read(n) == b"photo one" for n in zf.namelist())
+
+
+def test_the_next_part_is_built_while_one_is_sent(study, fake, tmp_path):
+    import time
+
+    _zips(study, tmp_path)
+    t = _target(fake)
+    seen = []
+    upload = t.upload
+
+    def watching(draft, file, on_bytes=None):
+        if file.key == "files-001.zip":
+            end = time.time() + 5
+            while time.time() < end and not list(tmp_path.glob("*/files-002.zip")):
+                time.sleep(0.01)
+            seen.append(bool(list(tmp_path.glob("*/files-002.zip"))))
+        return upload(draft, file, on_bytes)
+
+    t.upload = watching
+    study.deposit_svc.deposit("v1", t)
+    assert seen == [True]
+    assert not list(tmp_path.glob("*/files-*.zip"))  # all removed once sent
+
+
+def test_without_room_for_two_parts_they_are_built_in_turn(
+    study, fake, tmp_path, monkeypatch
+):
+    import shutil as real
+
+    from civex.services import deposit_service
+
+    _zips(study, tmp_path)
+    usage = real.disk_usage(tmp_path)
+    one = deposit_service._SCRATCH_MARGIN + 15  # noqa: SLF001 - one part, not two
+    monkeypatch.setattr(
+        deposit_service.shutil, "disk_usage", lambda p: usage._replace(free=one)
+    )
+    building = []
+    study.deposit_svc.deposit(
+        "v1", _target(fake), on_building=lambda k, d, t: building.append((k, d, t))
+    )
+    assert {k for k, _, _ in building} >= {"files-001.zip", "files-002.zip"}
+    assert all(d <= t for _, d, t in building)
+
+
+def test_without_room_for_one_part_nothing_is_made(study, fake, tmp_path, monkeypatch):
+    import shutil as real
+
+    from civex.services import deposit_service
+
+    _zips(study, tmp_path)
+    usage = real.disk_usage(tmp_path)
+    monkeypatch.setattr(
+        deposit_service.shutil, "disk_usage", lambda p: usage._replace(free=10)
+    )
+    with pytest.raises(ValidationError, match="isn't room"):
+        study.deposit_svc.deposit("v1", _target(fake))
+    assert all(not r["files"] for r in fake.records.values())
+
+
+def test_scratch_left_by_a_killed_deposit_is_cleared(study, fake, tmp_path):
+    import os
+    import time
+
+    _zips(study, tmp_path)
+    old = tmp_path / "civex-deposit-old"
+    (old / "x").mkdir(parents=True)
+    (old / "files-001.zip").write_bytes(b"x")
+    fresh = tmp_path / "civex-deposit-fresh"
+    fresh.mkdir()
+    long_ago = time.time() - 13 * 3600
+    os.utime(old, (long_ago, long_ago))
+    study.deposit_svc.plan("v1", _target(fake))
+    assert not old.exists() and fresh.exists()

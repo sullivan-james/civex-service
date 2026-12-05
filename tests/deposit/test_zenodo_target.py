@@ -212,3 +212,28 @@ def test_a_published_record_asks_a_community_to_include_it(fake, tmp_path):
     assert e.value.code == "refused" or "did not take" in str(e.value)
     with pytest.raises(ValidationError):
         z.ask_community(draft.id, "https://zenodo.org/communities/birds")
+
+
+def test_a_published_record_is_edited_keeping_its_doi_access_and_own_fields(
+    fake, tmp_path
+):
+    t = _target(fake)
+    draft = t.reserve_doi(t.create(_meta()))
+    t.upload(draft, _file(tmp_path))
+    t.set_metadata(draft, _meta())
+    done = t.publish(draft)
+    rid = draft.id
+    fake.records[rid]["draft"]["metadata"]["references"] = [{"reference": "kept"}]
+    fake.records[rid]["draft"]["access"]["files"] = "restricted"
+    edit = t.edit(rid)
+    assert edit.doi == done.doi
+    meta = _meta()
+    meta.title = "A new title"
+    t.set_metadata(edit, meta)
+    again = t.publish(edit)
+    rec = fake.records[rid]
+    assert again.doi == done.doi and rec["doi"] == done.doi
+    assert rec["public"]["metadata"]["title"] == "A new title"
+    assert rec["public"]["metadata"]["references"] == [{"reference": "kept"}]
+    assert rec["public"]["access"]["files"] == "restricted"
+    assert set(rec["files"]) == {"a.txt"}

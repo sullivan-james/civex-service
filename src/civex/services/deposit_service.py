@@ -20,13 +20,17 @@ import dataclasses
 import functools
 import hashlib
 import json
+import shutil
 import tempfile
+import time
 import zipfile
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO, cast
 
 from civex.domain import deposit as rules
 from civex.domain import permissions
@@ -152,9 +156,13 @@ class DepositService:
         processing: bool = False,
         on_state: OnState | None = None,
         on_progress: OnProgress | None = None,
+        on_building: OnProgress | None = None,
     ) -> DepositResult:
         """Make the deposit, or carry on a stopped one (`state`, as `on_state`
-        last gave it). With `publish` false it stops at a draft, which
+        last gave it). `on_progress` is told the bytes sent of all; while a
+        zip part is being built and nothing can be sent, `on_building` is told
+        that part's bytes zipped so far (the next part is built while one is
+        sent). With `publish` false it stops at a draft, which
         `publish_draft` or `discard` settles later. Publishing writes the DOI
         into the release's citation."""
         self._permissions.require(permissions.RELEASE)
@@ -187,26 +195,7 @@ class DepositService:
                 drafts.append(self._draft(target, meta, holder, state, keys, on_state))
             pkg.meta.doi = drafts[0].doi
             pkg.write_loose(drafts[0].doi)
-            total = sum(f.size for f in pkg.listing())
-            done = [sum(s.size for s in state.sent.values())]
-            for key, make in pkg.items():
-                kept = state.sent.get(key)
-                if kept is not None:
-                    continue
-                draft = drafts[state.part_of(key) - 1]
-                with make() as file:
-                    base = done[0]
-
-                    def moved(n: int, key: str = key, base: int = base) -> None:
-                        done[0] += n
-                        if on_progress:
-                            on_progress(key, done[0], total)
-
-                    checksum = target.upload(draft, file, moved)
-                    done[0] = base + file.size
-                    state.sent[key] = SentFile(key, file.size, checksum)
-                    if on_state:
-                        on_state(state)
+            self._send(pkg, target, drafts, state, on_state, on_progress, on_building)
             dois = [d.doi for d in drafts]
             for i, holder in enumerate(state.holders()[:count]):
                 if not holder.metadata_set:
@@ -218,6 +207,82 @@ class DepositService:
             if not publish:
                 return DepositResult(state, False, state.doi, state.draft_url)
             return self._publish(name, target, drafts, state, on_state)
+
+    def _send(self, pkg, target, drafts, state, on_state, on_progress, on_building):  # noqa: ANN001, ANN202, PLR0913
+        """Send what is not sent yet, each file to its record. The next zip
+        part is built (in one helper thread, reading only files on disk)
+        while one is sent, when the scratch disk has room for two."""
+        items = [it for it in pkg.items() if it.key not in state.sent]
+        total = sum(f.size for f in pkg.listing())
+        done = [sum(s.size for s in state.sent.values())]
+        ahead = _room(pkg.tmp, items)
+        pool = (
+            ThreadPoolExecutor(1, thread_name_prefix="civex-deposit-zip")
+            if ahead
+            else None
+        )
+
+        def begin(it: _Item) -> _Making:
+            making = _Making(it)
+            if pool is not None and it.built and it.lookup is not None:
+                sources = it.lookup()
+                if sources is not None:
+                    making.future = pool.submit(
+                        _enter, it.make(sources=sources, built=making.add)
+                    )
+            return making
+
+        def finish(making: _Making) -> tuple[Any, UploadFile]:
+            it = making.item
+            if making.future is None:
+
+                def told(n: int) -> None:
+                    making.add(n)
+                    if on_building:
+                        on_building(it.key, making.built, it.size)
+
+                cm = it.make(built=told) if it.built else it.make()
+                return cm, cm.__enter__()
+            while True:
+                try:
+                    return making.future.result(timeout=1.0)
+                except FutureTimeout:
+                    if on_building:
+                        on_building(it.key, making.built, it.size)
+
+        nxt: _Making | None = begin(items[0]) if items and ahead else None
+        try:
+            for at, it in enumerate(items):
+                current = nxt if nxt is not None else begin(it)
+                nxt = None
+                cm, file = finish(current)
+                try:
+                    if ahead and at + 1 < len(items):
+                        nxt = begin(items[at + 1])
+                    draft = drafts[state.part_of(it.key) - 1]
+                    base = done[0]
+
+                    def moved(n: int, key: str = it.key) -> None:
+                        done[0] += n
+                        if on_progress:
+                            on_progress(key, done[0], total)
+
+                    checksum = target.upload(draft, file, moved)
+                    done[0] = base + file.size
+                    state.sent[it.key] = SentFile(it.key, file.size, checksum)
+                    if on_state:
+                        on_state(state)
+                finally:
+                    cm.__exit__(None, None, None)
+        finally:
+            if nxt is not None and nxt.future is not None:
+                try:
+                    cm, _ = nxt.future.result()
+                    cm.__exit__(None, None, None)
+                except Exception:  # noqa: BLE001 - the first error is what is raised
+                    pass
+            if pool is not None:
+                pool.shutdown(wait=True)
 
     def publish_draft(
         self,
@@ -360,9 +425,9 @@ class DepositService:
         self._releases.require_published(release)
         facts = self._releases.facts(release)
         meta = rules.metadata_from(facts, access=access, embargo_until=embargo_until)
-        with tempfile.TemporaryDirectory(
-            prefix="civex-deposit-", dir=self._scratch()
-        ) as tmp:
+        scratch = self._scratch()
+        _clear_stale(scratch)
+        with tempfile.TemporaryDirectory(prefix=_SCRATCH_PREFIX, dir=scratch) as tmp:
             with self._releases.file_access(name) as (files, selection):
                 # One table for each kind of record, beside the files.
                 selection = dataclasses.replace(selection, tables=[TableSpec()])
@@ -593,43 +658,203 @@ class _Package:
             )
         return files
 
-    def items(self) -> Iterator[tuple[str, Callable[[], Any]]]:
-        """(key, a way to make that file) in the order they are sent: the small
-        ones first, then the zips."""
+    def items(self) -> Iterator[_Item]:
+        """What is sent, in order: the small ones first, then the files or
+        zips, each with a way to make it when it is its turn."""
         for key, path in self._loose.items():
-            yield key, functools.partial(_present, key, path)
+            yield _Item(
+                key, path.stat().st_size, functools.partial(_present, key, path)
+            )
         for key, ref in self._data:
-            yield key, functools.partial(self._loose_file, key, ref)
+            yield _Item(key, ref.size, functools.partial(self._loose_file, key, ref))
         for part, r in zip(self._parts, self._ranges):
-            yield part, functools.partial(self._zip, part, r)
+            yield _Item(
+                part,
+                sum(self._entries[i][1].size for i in r),
+                functools.partial(self._zip, part, r),
+                built=True,
+                lookup=functools.partial(self.sources, r),
+            )
 
     @contextmanager
-    def _loose_file(self, key: str, ref: Any) -> Iterator[UploadFile]:
+    def _loose_file(
+        self, key: str, ref: Any, sources: Any = None, built: OnBuilt | None = None
+    ) -> Iterator[UploadFile]:
         on_disk = self.svc._files.local_path(ref.sha256)
         if on_disk is not None:
             yield fingerprint(key, Path(on_disk))
             return
         path = self.tmp / f"file-{ref.sha256[:16]}"  # a bucket: copied through
         try:
-            with open(path, "wb") as out:
+            with open(path, "wb") as raw:
+                out = _Hashing(raw)
                 for chunk in self.svc._files.stream(ref.sha256):
                     out.write(chunk)
-            yield fingerprint(key, path)
+            yield UploadFile(
+                key, path, out.size, out.md5.hexdigest(), out.sha.hexdigest()
+            )
         finally:
             path.unlink(missing_ok=True)
 
+    def sources(self, r: range) -> Any:
+        """Where each file of a zip part is on this machine's drive, looked up
+        now (in the caller's thread and transaction), so the part can be built
+        in another thread touching only the files. None when the files are
+        not on a drive here (a bucket): the part is then built in turn."""
+        found: dict[str, Path] = {}
+        for i in r:
+            sha = self._entries[i][1].sha256
+            on_disk = self.svc._files.local_path(sha)
+            if on_disk is None:
+                return None
+            found[sha] = Path(on_disk)
+        return _OnDisk(found)
+
     @contextmanager
-    def _zip(self, part: str, r: range) -> Iterator[UploadFile]:
+    def _zip(
+        self, part: str, r: range, sources: Any = None, built: OnBuilt | None = None
+    ) -> Iterator[UploadFile]:
+        """Zip part `part`: the files stored as they are (they are mostly
+        compressed already; deflating them costs the CPU and gains little),
+        written front to back and hashed as they are written, so the part is
+        read only once more, by the upload."""
         path = self.tmp / part
         try:
-            write_zip(
-                path,
-                self.svc._files,
-                [self._entries[i] for i in r],
+            with open(path, "wb") as raw:
+                out = _Hashing(raw)
+                write_zip(
+                    cast(BinaryIO, out),
+                    sources or self.svc._files,
+                    [self._entries[i] for i in r],
+                    on_file=built,
+                    compression=zipfile.ZIP_STORED,
+                )
+            yield UploadFile(
+                part, path, out.size, out.md5.hexdigest(), out.sha.hexdigest()
             )
-            yield fingerprint(part, path)
         finally:
             path.unlink(missing_ok=True)
+
+
+OnBuilt = Callable[[int], None]
+
+
+@dataclass
+class _Item:
+    """One file of the package: its name, about how big, and how to make it
+    (`make(sources, built)`, a context manager giving the `UploadFile`).
+    `built`: it is built on the scratch disk (a zip part)."""
+
+    key: str
+    size: int
+    make: Callable[..., Any]
+    built: bool = False
+    # For a zip part: where its files are on disk (`_Package.sources`).
+    lookup: Callable[[], Any] | None = None
+
+
+@dataclass
+class _Making:
+    """An item being made: its zip bytes so far, and the helper thread's
+    work when it is built there."""
+
+    item: _Item
+    future: Any = None
+    built: int = 0
+
+    def add(self, n: int) -> None:
+        self.built += n
+
+
+def _enter(cm: Any) -> tuple[Any, UploadFile]:
+    return cm, cm.__enter__()
+
+
+_SCRATCH_PREFIX = "civex-deposit-"
+# A deposit's scratch folder untouched this long was left by a process that
+# was stopped (a zip part is written in minutes and sent within hours).
+_STALE_SECONDS = 12 * 3600
+
+
+def _clear_stale(scratch: Path | None) -> None:
+    """Remove the scratch folders deposits left when their process was killed
+    (they would fill the disk a part at a time, one per stop)."""
+    folder = Path(scratch or tempfile.gettempdir())
+    now = time.time()
+    for old in folder.glob(f"{_SCRATCH_PREFIX}*"):
+        try:
+            if old.is_dir() and now - old.stat().st_mtime > _STALE_SECONDS:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            continue
+
+
+# Kept free on the scratch disk beyond the parts being built.
+_SCRATCH_MARGIN = 256 * 1024**2
+
+
+def _room(tmp: Path, items: list[_Item]) -> int:
+    """How many zip parts may be built ahead of the one being sent (0 or 1),
+    from the scratch disk's free space: two parts at a time when there is room,
+    else one; not even one is refused before anything is built."""
+    sizes = sorted((int(it.size * 1.01) for it in items if it.built), reverse=True)
+    if not sizes:
+        return 0
+    free = shutil.disk_usage(tmp).free
+    if free >= sum(sizes[:2]) + _SCRATCH_MARGIN:
+        return 1
+    if free >= sizes[0] + _SCRATCH_MARGIN:
+        return 0
+    raise ValidationError(
+        f"There isn't room to build the files to send: the scratch folder has "
+        f"{_gb(free)} free and a part needs about {_gb(sizes[0] + _SCRATCH_MARGIN)}."
+    )
+
+
+def _gb(n: int) -> str:
+    return f"{n / 1000**3:.1f} GB"
+
+
+class _OnDisk:
+    """The files of one zip part by where they are on disk: what `write_zip`
+    asks of a file service, answered without the database."""
+
+    def __init__(self, paths: dict[str, Path]) -> None:
+        self._paths = paths
+
+    def local_path(self, sha256: str) -> Path:
+        return self._paths[sha256]
+
+
+class _Hashing:
+    """A file being written front to back, with its size, md5 and sha256
+    counted as it goes. It cannot seek, so `zipfile` writes each member with
+    a data descriptor instead of going back to its header."""
+
+    def __init__(self, f: Any) -> None:
+        self._f = f
+        self.md5 = hashlib.md5(usedforsecurity=False)
+        self.sha = hashlib.sha256()
+        self.size = 0
+
+    def write(self, b: Any) -> int:
+        self._f.write(b)
+        self.md5.update(b)
+        self.sha.update(b)
+        self.size += len(b)
+        return len(b)
+
+    def tell(self) -> int:
+        return self.size
+
+    def seek(self, *_: Any) -> int:
+        raise OSError("written front to back")
+
+    def seekable(self) -> bool:
+        return False
+
+    def flush(self) -> None:
+        self._f.flush()
 
 
 @contextmanager
