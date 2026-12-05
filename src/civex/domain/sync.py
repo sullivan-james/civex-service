@@ -834,6 +834,8 @@ PREPARING = "preparing"  # working out what to send (total, when it is many)
 PUSHING = "pushing"  # sending this device's changes (done of total)
 FILES = "files"  # a device downloading the files its records cite
 SENDING = "sending"  # a device uploading files the authority lacks
+WAITING = "waiting"  # connecting: a sync already running finishes first
+FORGETTING = "forgetting"  # connecting: clearing what the old server said
 
 
 @dataclass

@@ -79,7 +79,16 @@ OS_SENSITIVE = {
     "test_subprocess_runtime.py",
     "test_subprocess_runtime_uv_e2e.py",
     "test_registry.py",
+    "test_pid_lock.py",
 }
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # Sync must never wait on the network holding a write transaction open: a
+    # request made with one raises in every test (`civex.db.write_guard`).
+    from civex.db import write_guard
+
+    write_guard.enable()
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

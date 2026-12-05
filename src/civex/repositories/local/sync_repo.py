@@ -237,6 +237,27 @@ class LocalSyncRepository:
             feed_floor=row.feed_floor or 0,
         )
 
+    def project_id_now(self, hold: bool = True) -> uuid.UUID:
+        """The project's id as committed now (not as this session last saw it),
+        held until this transaction ends: a connect to another server, which
+        changes the id and clears what the old one said (`forget_numbers`,
+        which takes the same hold first), waits for it, so nothing noted from
+        the old server outlives that clearing. The hold is a write to the row
+        (one that changes nothing), so it is the row's lock on PostgreSQL and
+        the database's write lock on SQLite, taken before anything else is
+        written: every pass and the connect take it first, in one order.
+        `hold=False` only reads it (where a pass begins)."""
+        if hold:
+            self._s.execute(
+                update(SyncMeta)
+                .where(SyncMeta.id == 1)
+                .values(project_id=SyncMeta.project_id)
+                .execution_options(synchronize_session=False)
+            )
+        return self._s.execute(
+            select(SyncMeta.project_id).where(SyncMeta.id == 1)
+        ).scalar_one()
+
     def set_history_from(self, seq: int | None) -> None:
         self._meta_row().history_from = seq
         self._s.flush()
@@ -2492,10 +2513,45 @@ class LocalSyncRepository:
             if isinstance(obj, AuditLog):
                 self._s.expire(obj)
 
+    def count_numbered(self) -> int:
+        """History entries carrying a number an authority gave them."""
+        return int(
+            self._s.query(func.count(AuditLog.id))
+            .filter(AuditLog.hub_seq.is_not(None))
+            .scalar()
+            or 0
+        )
+
+    def clear_numbers(self, limit: int) -> int:
+        """Clear the authority's numbers from at most `limit` history entries
+        (what `forget_numbers` does, a part at a time, so a large history is
+        cleared in short transactions). Returns how many it cleared: 0 when
+        none are left."""
+        some = (
+            select(AuditLog.id)
+            .where(AuditLog.hub_seq.is_not(None))
+            .limit(limit)
+            .scalar_subquery()
+        )
+        done = self._s.execute(
+            update(AuditLog)
+            .where(AuditLog.id.in_(some))
+            .values(hub_seq=None)
+            .execution_options(synchronize_session=False)
+        ).rowcount  # type: ignore[attr-defined]
+        if done:
+            self._expire_entries()
+        return int(done or 0)
+
     def forget_numbers(self) -> None:
         """Clear the numbers another authority gave this project's history (it
         now follows a different one, whose numbers mean other changes), and the
-        files it said it holds."""
+        files it said it holds. A large history is cleared first with
+        `clear_numbers`, a part per transaction."""
+        # First, the hold a file pass takes before it keeps what the old
+        # server said (`project_id_now`): one that is keeping waits for this,
+        # and one that comes after sees the new id.
+        self.project_id_now()
         self._s.execute(
             update(AuditLog)
             .where(AuditLog.hub_seq.is_not(None))
@@ -2743,8 +2799,30 @@ class LocalSyncRepository:
         )
         self._s.flush()
 
+    def settle_seeding(self, limit: int) -> int:
+        """Count at most `limit` of what a finished seed covered as sent (what
+        `finish_seed` does, a part at a time). Returns how many: 0 when none
+        are left. The seed stays open until `finish_seed`, so one stopped
+        half way is finished by the next sync, as any interrupted seed is."""
+        some = (
+            select(AuditLog.id)
+            .where(AuditLog.sync_state == "seeding")
+            .limit(limit)
+            .scalar_subquery()
+        )
+        done = self._s.execute(
+            update(AuditLog)
+            .where(AuditLog.id.in_(some))
+            .values(sync_state="synced")
+            .execution_options(synchronize_session=False)
+        ).rowcount  # type: ignore[attr-defined]
+        if done:
+            self._expire_entries()
+        return int(done or 0)
+
     def finish_seed(self) -> None:
-        """The seed went in: what it covered counts as sent."""
+        """The seed went in: what it covered counts as sent (a large seed is
+        settled first with `settle_seeding`, a part per transaction)."""
         self._meta_row().seed_open = False
         self._s.execute(delete(SeedAck))
         self._s.execute(

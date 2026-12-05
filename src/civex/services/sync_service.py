@@ -80,11 +80,13 @@ from civex.domain.sync import (
     COPYING,
     DeviceCredentials,
     FILLING,
+    FORGETTING,
     PREPARING,
     PULLING,
     PUSHING,
     REJECTED,
     SENDING,
+    WAITING,
     Hello,
     FILE_NOT_STORED,
     NotStored,
@@ -109,7 +111,8 @@ from civex.repositories.protocols import (
 )
 from civex.services.record_service import RecordService
 from civex.services.sync_applier import SyncApplier, stamp_of
-from civex.services.sync_lock import sync_lock, sync_running
+from civex.db import write_guard
+from civex.services.sync_lock import sync_holder, sync_lock, sync_running
 from civex.services import ssh_tunnel, transfer_budget
 from civex.services.sync_transport import UploadStopped
 
@@ -179,6 +182,9 @@ _T = TypeVar("_T")
 # (each time is an entry in the history); after that a person decides.
 MAX_AUTO_RETRIES = 6
 LOCK_WAIT_SECONDS = 10.0
+# History rows cleared or settled per transaction by a whole-history update
+# (connecting to another server, finishing a first upload).
+CLEAR_BATCH = 10_000
 LOCK_RETRY_DELAYS: tuple[float, ...] = (1.0, 3.0, 6.0)
 # Told how far a long step (copying, filling, fetching history) has got.
 ProgressFn = Callable[[SyncProgress], None]
@@ -1158,23 +1164,61 @@ class SyncService:
         it waits for approval, before anything here changes, or between pages
         of a copy. What a copy had taken stays, and the next connect resumes
         it; the remote is left set, for the caller to clear."""
+        self._commit()  # nothing written stays open over the requests below
         mode, hello, url = self._plan_connect(url, invite, login, on_code, cancel)
         _stop_if(cancel)
         if cancel is not None:
             progress = _stopping(progress, cancel)
 
+        # One thing at a time: a sync running now (the app's background one,
+        # another window) finishes first, so nothing it does against the old
+        # server lands after the switch, and the two never fight over the same
+        # rows. Waiting for a person (above) happens before, never under it.
+        self._commit()
+
+        def waiting() -> None:
+            log.info(
+                "connect to %s: waiting for the sync already running (process %s)",
+                url,
+                sync_holder(self._config.civex_dir),
+            )
+            if progress is not None:
+                progress(SyncProgress(WAITING, 0, None))
+
+        def stop() -> bool:
+            _stop_if(cancel)  # a person stopping the connect stops the wait
+            return False
+
+        with sync_lock(self._config.civex_dir, wait=None, on_wait=waiting, stop=stop):
+            return self._connect_locked(mode, hello, url, progress)
+
+    def _connect_locked(
+        self, mode: str, hello: Hello, url: str, progress: ProgressFn | None
+    ) -> str:
+        # What the sync waited for wrote is read afresh.
+        self._repo.rollback()
         meta = self._repo.meta()
+        if mode in ("joined", "empty") and meta.cursor != JOINING:
+            if self._repo.entity_count():
+                # It was empty when the plan was made; the sync waited for
+                # brought things in. Joining now would count them as sent.
+                raise SyncError(
+                    "This project received changes while connecting. Connect again.",
+                    retryable=True,
+                )
 
         # The project takes the authority's id; the device keeps its identity.
         if hello.project_id != meta.project_id:
-            self._repo.set_project_id(hello.project_id)
-            user_state.move_device(meta.project_id, hello.project_id)
             # Where this project had got to, what it was waiting to have
             # reviewed, and the numbers its history was given, were all the
             # authority it followed before: kept, they would be read as this
-            # one's (the same number means another change here).
+            # one's (the same number means another change here). The numbers
+            # go a part at a time; the id changes last, so connecting again
+            # after a stop finishes the clearing.
+            self._forget_numbers(progress)
+            self._repo.set_project_id(hello.project_id)
+            user_state.move_device(meta.project_id, hello.project_id)
             self._repo.set_cursor(0)
-            self._repo.forget_numbers()
             self._repo.resolve_conflicts(
                 [c.id for c in self._repo.find_open_conflicts()],
                 FOLLOWED,
@@ -1190,41 +1234,40 @@ class SyncService:
             self._config.sync.download_files = "opened"
         self._config_store.save(self._config)
 
-        with sync_lock(self._config.civex_dir):
-            try:
-                transport = self._transport()
-                if mode == "joined":
-                    self._join(transport, hello, progress)
-                elif mode == "seeded":
-                    # After a pull, not what the authority already has.
-                    skip = (
-                        self._repo.already_sent_entities()
-                        if self._repo.meta().cursor != 0 and not hello.empty
-                        else None
-                    )
-                    extra: dict[str, Any] = {"skip": skip} if skip else {}
-                    self._seed(
-                        transport,
-                        progress,
-                        hello.protocol_version,
-                        **extra,
-                    )
-                else:
-                    self._repo.set_cursor(
-                        hello.head_seq if mode == "empty" else self._repo.meta().cursor
-                    )
-                    self._repo.mark_all_synced() if mode == "empty" else None
-                    self._commit()
-            except ConnectCancelled:
-                self._commit_quietly()  # keep what was copied: not a failure
-                raise
-            except Exception as raw:
-                # Say why it stopped (the next sync finishes a seed from where
-                # it got to), instead of leaving no trace.
-                self._record_failure(raw)
-                raise
-            self._repo.record_outcome(None)
-            self._commit()
+        try:
+            transport = self._transport()
+            if mode == "joined":
+                self._join(transport, hello, progress)
+            elif mode == "seeded":
+                # After a pull, not what the authority already has.
+                skip = (
+                    self._repo.already_sent_entities()
+                    if self._repo.meta().cursor != 0 and not hello.empty
+                    else None
+                )
+                extra: dict[str, Any] = {"skip": skip} if skip else {}
+                self._seed(
+                    transport,
+                    progress,
+                    hello.protocol_version,
+                    **extra,
+                )
+            else:
+                self._repo.set_cursor(
+                    hello.head_seq if mode == "empty" else self._repo.meta().cursor
+                )
+                self._repo.mark_all_synced() if mode == "empty" else None
+                self._commit()
+        except ConnectCancelled:
+            self._commit_quietly()  # keep what was copied: not a failure
+            raise
+        except Exception as raw:
+            # Say why it stopped (the next sync finishes a seed from where
+            # it got to), instead of leaving no trace.
+            self._record_failure(raw)
+            raise
+        self._repo.record_outcome(None)
+        self._commit()
         return mode
 
     def _record_failure(self, raw: Exception) -> None:
@@ -1238,12 +1281,41 @@ class SyncService:
         except Exception:  # noqa: BLE001 - the original error is what matters
             self._repo.rollback()
 
-    def disconnect(self, forget: bool = True) -> None:
+    def _forget_numbers(self, progress: ProgressFn | None) -> None:
+        """Clear what the authority followed before said (`forget_numbers`):
+        the history's numbers a part at a time, each part committed, so no
+        transaction spans the whole history; the rest is left for the caller
+        to commit."""
+        total = self._repo.count_numbered()
+        done = 0
+        while cleared := self._repo.clear_numbers(CLEAR_BATCH):
+            self._commit()
+            done += cleared
+            if progress is not None:
+                progress(SyncProgress(FORGETTING, done, max(total, done)))
+        self._repo.forget_numbers()
+
+    def disconnect(
+        self, forget: bool = True, on_wait: Callable[[], None] | None = None
+    ) -> None:
         """Stop following the authority. `forget=False` keeps this computer's
-        sign-in there (a cancelled connect: it may have just been approved)."""
+        sign-in there (a cancelled connect: it may have just been approved).
+        A sync running now finishes first (`on_wait` is told when it has to
+        wait), so none is left talking to a server this project has left."""
         remote = self._config.sync.remote
-        self._config.sync.remote = None
-        self._config_store.save(self._config)
+
+        def waiting() -> None:
+            log.info(
+                "disconnect from %s: waiting for the sync already running (process %s)",
+                remote,
+                sync_holder(self._config.civex_dir),
+            )
+            if on_wait is not None:
+                on_wait()
+
+        with sync_lock(self._config.civex_dir, wait=None, on_wait=waiting):
+            self._config.sync.remote = None
+            self._config_store.save(self._config)
         if remote and forget:
             user_state.forget_authority(remote)
 
@@ -1534,7 +1606,7 @@ class SyncService:
                     # An empty server holds none of what was numbered before
                     # (reset, or restored from before the upload): all goes
                     # again, and it is followed from the start.
-                    self._repo.forget_numbers()
+                    self._forget_numbers(progress)
                     self._repo.set_cursor(0)
                     self._commit()
                 self._seed(
@@ -1658,8 +1730,17 @@ class SyncService:
         arriving, to_hold = self._repo.arriving_action()
         start = cursor  # what was staged before this pass is at or below it
         said = False
+        carried = False  # the last page is uncommitted, waiting for this one
         while True:
-            page = transport.feed(cursor, FEED_PAGE)
+            if carried:
+                # A parent's move and its child's must be committed together,
+                # so this request is made with the last page still open (rare:
+                # a page has to end between the two). Left for later.
+                with write_guard.allowed("a move split across feed pages"):
+                    page = transport.feed(cursor, FEED_PAGE)
+            else:
+                page = transport.feed(cursor, FEED_PAGE)
+            carried = False
             entries = list(page.entries)
             if page.more or said:  # a long pull says so; a short one is quick
                 said = True
@@ -1833,6 +1914,7 @@ class SyncService:
             # A page may end between a parent's move and its child's: the
             # next page settles it, and both are committed together.
             if page.more and touched and self._records.placement_mismatches(touched):
+                carried = True
                 continue
             self._commit()
             if not page.more:
@@ -2257,8 +2339,10 @@ class SyncService:
         device's own changes numbered among them (`_replay`). Returns the things
         still waiting on a push of this device's own."""
         dirty = self._repo.dirty_entities()
-        if self._replay_held(dirty):
-            self._commit()
+        self._replay_held(dirty)
+        # Always: a replay that stayed held (rolled back to its savepoint) has
+        # still begun a write, and the feed request comes next.
+        self._commit()
         return dirty
 
     def _replay_held(self, dirty: set[tuple[str, uuid.UUID]]) -> bool:
@@ -2328,6 +2412,9 @@ class SyncService:
             # By entries and bytes, whole actions only: how much one request
             # carries doesn't depend on how wide the records are.
             ready = batch_by_budget(ready, PUSH_BATCH, PUSH_BUDGET_BYTES)
+            # Nothing written here stays open while the answer is awaited
+            # (settling folded changes, above).
+            self._commit()
             result = transport.push(ready)
             sent = {e.id: e for e in ready}
             self._repo.mark_sent(result.results)
@@ -2421,7 +2508,9 @@ class SyncService:
         (a pause, a shutdown) is asked between slices; a file that can't be
         read is counted in `owed` and left for next time. Raises `SyncError`
         when the authority can't be reached. Takes no sync lock: uploading
-        changes no record, and the same file sent twice is stored once."""
+        changes no record, and the same file sent twice is stored once. A
+        connect to another server meanwhile stops it (`report.stopped`), and
+        nothing the old server answered is kept: the new one is asked afresh."""
         report = FileSendReport()
         if not self.fetches_files:
             return report
@@ -2431,16 +2520,22 @@ class SyncService:
         )
         if not first:
             return report
-        self._send_files(
-            self._transport(),
-            first,
-            report,
-            progress,
-            seconds,
-            after,
-            everything,
-            should_stop,
-        )
+        try:
+            self._send_files(
+                self._transport(),
+                first,
+                report,
+                progress,
+                seconds,
+                after,
+                everything,
+                should_stop,
+            )
+        except _ServerChanged:
+            log.info("sending files stopped: this project now follows another server")
+            report.stopped = True
+            report.resume_after = ""  # the new server: from the start
+            return report
         self._commit()
         if report.owed:
             self._log_owed(report)
@@ -2497,6 +2592,23 @@ class SyncService:
         every file at or below it is confirmed (sent, or found on the server) or
         owed (said why), so it never passes a file still on its way or one that
         was not answered."""
+        self._commit()  # nothing written stays open over the uploads
+        # The server this pass talks to: what it answers is kept only while
+        # the project still follows it (`same_server`).
+        project = self._repo.project_id_now(hold=False)
+        self._commit()
+        switched = threading.Event()
+
+        def same_server() -> None:
+            """Before noting what the server answered: hold the project's id
+            until the commit, or, when a connect to another server came in
+            between, stop the pass (nothing more goes to the old one)."""
+            if switched.is_set() or self._repo.project_id_now() != project:
+                switched.set()
+                failed.set()
+                self._repo.rollback()
+                raise _ServerChanged
+
         rate = RateWindow()
         # Of what is still unconfirmed after `after`: the files, and their bytes
         # where this computer holds a copy (the size the bar goes by).
@@ -2660,11 +2772,13 @@ class SyncService:
         # Between the parts of a big file: stop when another upload failed or
         # the caller is stopping (what was sent stays with the authority).
         if hasattr(transport, "cancel"):
-            transport.cancel = lambda: failed.is_set() or stopping()
+            transport.cancel = lambda: (
+                failed.is_set() or switched.is_set() or stopping()
+            )
 
         def run(f: BinaryIO, sha: str, size: int) -> dict[str, str | None]:
             try:
-                if failed.is_set():
+                if failed.is_set() or switched.is_set():
                     return {}  # a file before it failed: nothing more goes
                 transport.upload_file(sha, _Counting(f, went_in_pool), size)  # type: ignore[arg-type]
                 return {sha: None}
@@ -2687,7 +2801,7 @@ class SyncService:
 
         def run_pack(items: list[tuple[str, BinaryIO, int]]) -> dict[str, str | None]:
             try:
-                if failed.is_set():
+                if failed.is_set() or switched.is_set():
                     return {}
                 counted = [
                     (sha, _Counting(f, went_in_pool), size) for sha, f, size in items
@@ -2719,6 +2833,14 @@ class SyncService:
             """What arrived is confirmed and committed together."""
             if not arrived:
                 return
+            if switched.is_set():
+                arrived.clear()  # the old server's: not kept
+                return
+            try:
+                same_server()
+            except _ServerChanged:
+                arrived.clear()
+                raise
             self._repo.confirm_on_server(arrived)
             self._commit()
             report.sent += len(arrived)
@@ -2929,16 +3051,16 @@ class SyncService:
                 # pass is new work, so the total grows by it.)
                 pending = self._repo.unconfirmed_of(set(page)) if progress else set()
                 missing = set(transport.missing_files(page))
+                same_server()
                 self._repo.confirm_on_server(set(page) - missing)
                 self._repo.note_server_lacks(missing, backoff=False)
+                self._commit()  # noted before the uploads, none held open over them
                 lacking = [sha for sha in page if sha in missing]
                 for sha in page:
                     entry = [sha, sha not in missing]
                     track.append(entry)
                     tracked[sha] = entry
                 trim()  # what the authority has already is passed at once
-                if not lacking:
-                    self._commit()
                 # Where each is and how big, for the whole slice in one go.
                 skipped = pending - missing
                 sizes.update(
@@ -2987,6 +3109,7 @@ class SyncService:
                     why = self._upload(transport, sha, went, size)
                     spent += time.monotonic() - began
                     if why is None:
+                        same_server()
                         self._repo.confirm_on_server([sha])
                         self._commit()  # each file's arrival is kept, whatever follows
                         report.sent += 1
@@ -3573,6 +3696,9 @@ class SyncService:
         transport = self._transport()
         started = time.monotonic()
         settled, after = 0, ""
+        self._commit()  # nothing written stays open over the requests below
+        project = self._repo.project_id_now(hold=False)
+        self._commit()
         while page := self._repo.unprobed_files(after, FILE_CHECK_PAGE):
             if (seconds is not None and time.monotonic() - started >= seconds) or (
                 should_stop is not None and should_stop()
@@ -3580,6 +3706,11 @@ class SyncService:
                 break
             after = page[-1]
             lacking = set(transport.missing_files(page))
+            if self._repo.project_id_now() != project:
+                # Connected to another server meanwhile: its answer is not
+                # this one's, and the new one is asked afresh.
+                self._repo.rollback()
+                break
             self._repo.confirm_on_server(set(page) - lacking)
             self._repo.note_server_lacks(lacking, backoff=False)
             self._commit()
@@ -3850,8 +3981,15 @@ class SyncService:
         batch: list[tuple[str, str | None]] = []
         alone: deque[tuple[str, str | None]] = deque()
         arrived: list[str] = []
+        lacked: list[str] = []
         group_began: list[float] = []
         stop = threading.Event()
+        # The server this pass talks to: what it says it holds or lacks is
+        # kept only while the project still follows it. (A file it sent is
+        # kept whatever: it was checked against its hash.)
+        project = self._repo.project_id_now(hold=False)
+        self._commit()
+        switched = threading.Event()
 
         def pull(sha: str) -> Any:
             """The file's bytes in a spool, or None when the authority hasn't
@@ -3884,11 +4022,23 @@ class SyncService:
             return transport.fetch_pack(shas, stop)  # type: ignore[attr-defined]
 
         def record() -> None:
-            """What arrived is confirmed and committed together."""
-            if not arrived:
-                return
-            self._repo.confirm_on_server(arrived)  # it came from there
+            """What arrived is confirmed and committed together, with whatever
+            else was noted (files it lacks), unless a connect to another server
+            came in between: then the files stay, unconfirmed, and the pass
+            stops."""
+            if (arrived or lacked) and not switched.is_set():
+                if self._repo.project_id_now() != project:
+                    switched.set()
+                    stop.set()
+            if not switched.is_set():
+                if arrived:
+                    self._repo.confirm_on_server(arrived)  # it came from there
+                if lacked:
+                    # A file asked for by name (opened) doesn't lengthen the
+                    # background wait.
+                    self._repo.note_server_lacks(lacked, backoff=shas is None)
             self._commit()
+            lacked.clear()
             arrived.clear()
             group_began.clear()
 
@@ -3934,9 +4084,7 @@ class SyncService:
 
         def lacks(missing: list[str]) -> None:
             report.absent.extend(missing)
-            # A file asked for by name (opened) doesn't lengthen the
-            # background wait.
-            self._repo.note_server_lacks(missing, backoff=shas is None)
+            lacked.extend(missing)  # noted with the next confirm
 
         def fill() -> None:
             """Files a pack said to ask for alone go on their way as the window
@@ -3947,6 +4095,10 @@ class SyncService:
 
         def settle_one() -> None:
             items, future, packed = flying.popleft()
+            if not future.done():
+                # No write stays open while the next answer is awaited: what
+                # has arrived so far is committed first.
+                record()
             try:
                 settle(items, future, packed)
             finally:
@@ -4001,6 +4153,7 @@ class SyncService:
 
         def submit(sha: str, collection: str | None) -> None:
             if pool is None:
+                record()  # nothing written stays open over the request
                 done: Future[Any] = Future()
                 try:
                     done.set_result(pull(sha))
@@ -4028,7 +4181,7 @@ class SyncService:
         try:
             after = ""
             stopped = False
-            while not stopped:
+            while not stopped and not switched.is_set():
                 page = self._repo.files_not_here(
                     after, FILE_CHECK_PAGE, shas, collections
                 )
@@ -4036,6 +4189,9 @@ class SyncService:
                     break
                 after = page[-1][0]
                 for sha, collection in page:
+                    if switched.is_set():
+                        report.stopped = True
+                        break
                     if skip and sha in skip:
                         continue
                     if (limit is not None and report.attempted >= limit) or (
@@ -4307,6 +4463,11 @@ class SyncService:
         if resumed and not head and not skip:
             # Everything had been answered before: the head is still needed.
             head = transport.hello().head_seq
+        # A part at a time: a large first upload settles in short
+        # transactions (the seed stays open until the last, so a stop half way
+        # is finished by the next sync).
+        while self._repo.settle_seeding(CLEAR_BATCH):
+            self._commit()
         self._repo.finish_seed()
         # Only a first seed (connect) moves the cursor to the head: a resumed one may
         # follow a pull, and other devices may have written since.
@@ -4734,6 +4895,11 @@ def _field_id(conflict: SyncConflictDTO) -> str | None:
     """The field id a conflict is about (`data.<field id>`), if it is about one."""
     top, _, sub = (conflict.field or "").partition(".")
     return sub if top == "data" and sub else None
+
+
+class _ServerChanged(Exception):
+    """The project was connected to another server while a file pass was
+    talking to the one before: the pass stops, keeping nothing it answered."""
 
 
 class _NotYet(Exception):
