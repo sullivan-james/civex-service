@@ -958,6 +958,7 @@ def build_context(
     release_svc.keeps_files = lambda: not _sync().fetches_files
     release_svc.files = file_access_svc
     release_svc.locate = record_svc.locate_pointed
+    release_svc.scratch = project.scratch_dir
     release_svc.savepoint = lambda: ctx.all_or_nothing()
     release_svc.structure = lambda: release_rules.structure_of(
         schema_svc.list_all(), dataset_svc.list_all(with_count=False)
@@ -990,7 +991,11 @@ def build_context(
         }
 
     deposit_svc = DepositService(
-        release_svc, file_svc, may, workflow_texts=_workflow_texts
+        release_svc,
+        file_svc,
+        may,
+        workflow_texts=_workflow_texts,
+        scratch=lambda: project.scratch_dir,
     )
 
     from civex.repositories.local.library_repo import LocalLibraryRepository
