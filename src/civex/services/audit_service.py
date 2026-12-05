@@ -631,7 +631,7 @@ class AuditService:
         if entry.format == SLIM:
             # A record's delete holds what it was; its values are in the
             # record's row (gone with a purge, whose tombstone keeps them).
-            values = self._audit.record_values(entry.entity_id)
+            values = self._audit.record_values(entry.id)
             if values is None:
                 return []
             old = {**(old or {}), "data": values}
