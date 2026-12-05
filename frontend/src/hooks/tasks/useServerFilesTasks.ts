@@ -72,7 +72,7 @@ export function serverFilesTasks(
         text.fraction != null
           ? { fraction: text.fraction, label: text.title, count: text.count }
           : undefined,
-      detail: text.fraction != null ? undefined : text.detail,
+      detail: text.note ?? (text.fraction != null ? undefined : text.detail),
       actions: [{ label: 'See files', to: UNSENT }],
     })
   } else if (data.files_to_send > 0) {

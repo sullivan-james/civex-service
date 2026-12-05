@@ -11,6 +11,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 ### Added
 
 - **A stop always leaves a reason.** The server now writes a crash report to `_civex/logs/crash.log` if it dies in a way Python cannot log, logs any error nothing caught (in any thread), and logs "stopping: signal N" when it is asked to stop. When the last run did not stop cleanly, the log says "the last run ended unexpectedly at <time>" and the app says so once.
+- **Background uploads leave room for the rest of the connection.** Files going up in the background used to fill the link, so pages, live updates and changes queued behind them (a round trip went from 75 ms to over 200 ms). Now only the file bytes are held to about 85% of what the connection carries, measured from the uploads' own speed over the last minute, with no speed test; changes, sign-ins and downloads are never held. Settings › Sync has "Limit upload speed": Automatic (the default), No limit, or a number of megabytes per second (`sync.upload_limit`). When the limit is what slows an upload the app says so, with the time left: "Your connection is sending about 1.4 MB/s; about 40 minutes left."
+- **Sync keeps its connections between passes.** Each pass used to open a new connection (and ask the server what it offers) and a request that could not be repeated always opened another. Now there is one set of connections per process and server, kept for a minute, a body goes out in 64 KiB blocks, and a request that cannot be repeated reuses a connection used in the last 4 seconds.
+- **Progress is true in every phase.** Copying, filling, pulling and pushing now show the bytes that went over the network and the speed, not zero. Waits are shown ("waiting 30 s before trying again (the server is busy)", "Finishing a big file on the server…"), and the sync status carries `eta`, `bytes_total` and a plain-sentence `note`.
 
 ### Fixed
 

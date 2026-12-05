@@ -39,6 +39,16 @@ const INTERVALS = [
   { seconds: 900, label: 'Every 15 minutes' },
 ]
 
+const UPLOAD_LIMITS = [
+  { value: 'auto', label: 'Automatic' },
+  { value: 'off', label: 'No limit' },
+  { value: '0.5', label: '0.5 MB/s' },
+  { value: '1', label: '1 MB/s' },
+  { value: '2', label: '2 MB/s' },
+  { value: '5', label: '5 MB/s' },
+  { value: '10', label: '10 MB/s' },
+]
+
 function when(iso: string | null): string {
   return iso ? formatTimestamp(iso) : 'never'
 }
@@ -202,6 +212,10 @@ function Following({ s }: { s: RemoteStatus }) {
   const update = useUpdateRemote()
   const disconnect = useDisconnectRemote()
   const [confirm, setConfirm] = useState(false)
+  const limit = s.upload_limit ?? 'auto'
+  const limits = UPLOAD_LIMITS.some((l) => l.value === limit)
+    ? UPLOAD_LIMITS
+    : [...UPLOAD_LIMITS, { value: limit, label: `${limit} MB/s` }]
   const interval = INTERVALS.some((i) => i.seconds === s.interval_seconds)
     ? s.interval_seconds
     : 60
@@ -284,6 +298,24 @@ function Following({ s }: { s: RemoteStatus }) {
         <Button size="sm" to="/settings/storage?tab=collections">
           Files on this computer
         </Button>
+        <label className="mt-3 flex items-center gap-3 text-sm">
+          <span className="text-fg-muted">Limit upload speed</span>
+          <Select
+            size="sm"
+            aria-label="Limit upload speed"
+            value={limit}
+            onChange={(e) => update.mutate({ upload_limit: e.target.value })}
+          >
+            {limits.map((l) => (
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <p className="mt-1 text-xs text-fg-muted">
+          Automatic leaves room for pages and changes while files go up.
+        </p>
       </Card>
       <Conflicts count={s.open_conflicts} />
       {confirm && (

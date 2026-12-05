@@ -117,6 +117,7 @@ from civex.services.sync_applier import SyncApplier, stamp_of
 from civex.db import write_guard
 from civex.services.sync_lock import sync_holder, sync_lock, sync_running
 from civex.services import ssh_tunnel, transfer_budget
+from civex.services import upload_pacer
 from civex.services.sync_transport import UploadStopped
 from civex.services.transfer_notes import TransferNotes
 
@@ -1453,6 +1454,25 @@ class SyncService:
         self._config.sync.interval_seconds = seconds
         self._config_store.save(self._config)
 
+    def set_upload_limit(self, setting: str) -> None:
+        """How fast files go up in the background: "auto", "off" or megabytes
+        per second (a number above 0)."""
+        from civex.config import _upload_limit
+
+        word = setting.strip().lower()
+        if word not in ("auto", "off"):
+            try:
+                if float(word) <= 0:
+                    raise ValueError
+            except ValueError:
+                raise ValidationError(
+                    "The upload limit is automatic, off, or a number of "
+                    "megabytes per second above 0"
+                ) from None
+        self._config.sync.upload_limit = _upload_limit(word)
+        self._config_store.save(self._config)
+        upload_pacer.shared(self._config.sync.upload_limit)
+
     def _one_role(self) -> str | None:
         """Why this project can't sync as it is set up, when it both serves
         devices and follows an authority: the star has one authority, so such a
@@ -1502,6 +1522,8 @@ class SyncService:
     def _made(self, url: str) -> SyncTransport:
         """A transport for `url` that the pass in hand closes when it ends."""
         transport = self._make_transport(url, self._credentials(url))
+        if hasattr(transport, "pacer"):  # (a transport that can hold uploads back)
+            transport.pacer = upload_pacer.shared(self._config.sync.upload_limit).take
         if hasattr(transport, "notes"):  # (a transport that keeps what it can resume)
             transport.notes = TransferNotes(self._config.civex_dir / "incoming")
         self._opened().append(transport)
@@ -1543,6 +1565,11 @@ class SyncService:
     # ------------------------------------------------------------------
 
     _sync_progress: ProgressFn | None = None
+    # The phase last said, and the speed in it (bytes over the wire).
+    _said_phase = ""
+    _said_rate = RateWindow()
+    # What the transport had sent when the push in hand began.
+    _sent_base = 0
     # Where a background run hears of a first upload being finished.
     on_progress: ProgressFn | None = None
 
@@ -1780,7 +1807,14 @@ class SyncService:
         sync is on, when it is going to take a while. `bytes_done`: what has
         arrived over the wire, when the pull is."""
         if self._sync_progress is not None:
-            self._sync_progress(SyncProgress(phase, done, total, bytes_done=bytes_done))
+            if phase != self._said_phase:
+                self._said_phase, self._said_rate = phase, RateWindow()
+            rate = (
+                self._said_rate.add(time.monotonic(), bytes_done) if bytes_done else 0.0
+            )
+            self._sync_progress(
+                SyncProgress(phase, done, total, bytes_done=bytes_done, rate=rate)
+            )
 
     def _pull(self, transport: SyncTransport) -> int:
         long: list[int] = []  # the size of a pull that said how far it was
@@ -2456,10 +2490,13 @@ class SyncService:
         return True
 
     def _push(self, transport: SyncTransport, report: SyncReport) -> int:
+        self._sent_base = _sent(transport)
         owed = [0]  # how many were waiting when a long push began (0: not long)
         total = self._push_batches(transport, report, owed)
         if owed[0]:
-            self._say(PUSHING, total, total)  # (however the push ended)
+            self._say(  # (however the push ended)
+                PUSHING, total, total, _sent(transport) - self._sent_base
+            )
         return total
 
     def _push_batches(
@@ -2504,7 +2541,12 @@ class SyncService:
             self._commit()
             total += len(result.results) - held
             if owed[0]:
-                self._say(PUSHING, total, max(owed[0], total))
+                self._say(
+                    PUSHING,
+                    total,
+                    max(owed[0], total),
+                    _sent(transport) - self._sent_base,
+                )
             if held:
                 report.waiting += held + (len(pending) - len(result.results))
                 return total
@@ -3582,6 +3624,7 @@ class SyncService:
         total = sum(hello.counts.get(k, 0) for k in ENTITY_ORDER) or None
         done = 0
         began = _received(transport)
+        copy_rate = RateWindow()
         head: int | None = None
         held: dict[str, set[str]] = {}
         size = [
@@ -3610,6 +3653,9 @@ class SyncService:
                                 total and max(total, done),
                                 kind,
                                 bytes_done=_received(transport) - began,
+                                rate=copy_rate.add(
+                                    time.monotonic(), _received(transport) - began
+                                ),
                             )
                         )
             if waiting:
@@ -4578,6 +4624,8 @@ class SyncService:
         that first sending, not from the thing as it is now."""
         self._repo.begin_seed()
         self._commit()
+        filled_from = _sent(transport)
+        fill_rate = RateWindow()
         meta = self._repo.meta()
         device_id = str(user_state.device_id_for(meta.project_id))
         actor = local_actor(self._config.identity.name)
@@ -4645,7 +4693,17 @@ class SyncService:
             self._commit()
             if progress:
                 kind = batch[-1].entity_type
-                progress(SyncProgress(FILLING, sent, total and max(total, sent), kind))
+                out = _sent(transport) - filled_from
+                progress(
+                    SyncProgress(
+                        FILLING,
+                        sent,
+                        total and max(total, sent),
+                        kind,
+                        bytes_done=out,
+                        rate=fill_rate.add(time.monotonic(), out),
+                    )
+                )
             batch = []
 
         last_stamp = self._repo.latest_hlc()
@@ -5133,6 +5191,13 @@ class _NotYet(Exception):
 class _Local(str):
     """Why a file could not be sent that is about this computer's copy, not the
     authority's answer (the answer for a file is None, or a reason from it)."""
+
+
+def _sent(transport: object) -> int:
+    """Bytes the transport has put on the wire so far (0 for one that does not
+    count)."""
+    n = getattr(transport, "bytes_sent", 0)
+    return n if isinstance(n, int) else 0
 
 
 def _received(transport: object) -> int:

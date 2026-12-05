@@ -29,6 +29,8 @@ export interface SyncProgressText {
   count: string
   /** 0 to 1, or null when how many there are isn't known. */
   fraction: number | null
+  /** What is holding it up, in a sentence (or null). */
+  note: string | null
 }
 
 /** How a long sync step is described, wherever it is shown (the status bar, the
@@ -63,7 +65,13 @@ export function describeSyncProgress(p: SyncProgress): SyncProgressText {
     eta,
   })
   if (p.phase === 'waiting') {
-    return { title: PHASES.waiting, detail: '', count: '', fraction: null }
+    return {
+      title: PHASES.waiting,
+      detail: '',
+      count: '',
+      fraction: null,
+      note: p.note ?? null,
+    }
   }
   if (p.phase === 'preparing') {
     // Nothing to count yet: how many are coming is the news.
@@ -73,6 +81,7 @@ export function describeSyncProgress(p: SyncProgress): SyncProgressText {
       detail: '',
       count: '',
       fraction: null,
+      note: p.note ?? null,
     }
   }
   return {
@@ -81,6 +90,7 @@ export function describeSyncProgress(p: SyncProgress): SyncProgressText {
     count: p.owed
       ? `${amounts} · ${p.owed.toLocaleString()} not readable here`
       : amounts,
+    note: p.note ?? null,
     fraction: byBytes
       ? Math.min(1, bytesDone / bytesTotal)
       : p.total != null && p.total > 0
