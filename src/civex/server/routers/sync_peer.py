@@ -1652,7 +1652,16 @@ class LibraryItemBody(BaseModel):
     name: str = Field(description="The file's name without its extension.")
     sha256: str = Field(description="The hash of `content`, as UTF-8.")
     size: int = Field(default=0, description="Its size in bytes.")
-    content: str = Field(description="The file's text.", max_length=MAX_BYTES)
+    binary: bool = Field(
+        default=False,
+        description="Not text: the bytes were sent by hash first "
+        "(`PUT /files/{sha256}`), so there is no `content`.",
+    )
+    content: str | None = Field(
+        default=None,
+        description="The file's text. Absent for a file that is not text.",
+        max_length=MAX_BYTES,
+    )
 
 
 class LibraryPublishRequest(BaseModel):
@@ -1811,6 +1820,7 @@ def publish(body: LibraryPublishRequest, call: Peer = Depends(peer)):
             sha256=i.sha256,
             size=i.size,
             content=i.content,
+            binary=i.binary,
         )
         for i in body.items
     ]
