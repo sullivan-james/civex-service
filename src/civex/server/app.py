@@ -371,13 +371,14 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     _leave_a_reason()
     from civex.services.transfer_jobs import jobs
 
-    from civex.services.history_jobs import history_jobs
+    from civex.services.history_jobs import history_jobs, thinning_jobs
     from civex.services.index_jobs import index_jobs
     from civex.services.sync_jobs import sync_jobs
 
     jobs.ensure_worker()  # picks up anything a restart left waiting
     sync_jobs.ensure_worker()  # idles unless the project follows an authority
     history_jobs.ensure_running()  # converts history from before deltas, if any
+    thinning_jobs.ensure_running()  # drops old changes' values, daily
     index_jobs.ensure_running()  # field indexes in step, planner statistics fresh
     try:
         yield
@@ -385,6 +386,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         jobs.shutdown()
         sync_jobs.shutdown()
         history_jobs.shutdown()
+        thinning_jobs.shutdown()
         index_jobs.shutdown()
         from civex import crash
 

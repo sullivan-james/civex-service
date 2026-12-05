@@ -52,6 +52,13 @@ def retention_show() -> None:
         "removed after that" if r.audit_days else "never",
     )
     table.add_row(
+        "Details of record changes",
+        f"{r.values_days} day(s)" if r.values_days else forever,
+        "dropped daily after that (who, what and when are kept)"
+        if r.values_days
+        else "never",
+    )
+    table.add_row(
         "Workflow runs and logs",
         f"{r.run_days} day(s)" if r.run_days else forever,
         "removed after that" if r.run_days else "never",
@@ -87,6 +94,8 @@ def _print_report(report: RetentionReportDTO) -> None:
             )
         if report.audit_entries:
             parts.append(f"{report.audit_entries} change-history entr(ies)")
+        if report.values_thinned:
+            parts.append(f"the details of {report.values_thinned} old change(s)")
         if report.runs:
             parts.append(
                 f"{report.runs} workflow run(s) with {report.run_steps} step log(s)"

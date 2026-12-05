@@ -80,18 +80,28 @@ function RetentionForm({ settings }: { settings: RetentionSettings }) {
   const [auditDays, setAuditDays] = useState(asDays(settings.audit_days))
   const [runsForever, setRunsForever] = useState(settings.run_days === null)
   const [runDays, setRunDays] = useState(asDays(settings.run_days))
+  const [valuesForever, setValuesForever] = useState(
+    settings.values_days === null,
+  )
+  const [valueDays, setValueDays] = useState(
+    settings.values_days ? String(settings.values_days) : '365',
+  )
 
   const valid =
     Number.isInteger(Number(restorable)) &&
     Number(restorable) >= 1 &&
     (auditForever ||
       (Number.isInteger(Number(auditDays)) && Number(auditDays) >= 1)) &&
-    (runsForever || (Number.isInteger(Number(runDays)) && Number(runDays) >= 1))
+    (runsForever ||
+      (Number.isInteger(Number(runDays)) && Number(runDays) >= 1)) &&
+    (valuesForever ||
+      (Number.isInteger(Number(valueDays)) && Number(valueDays) >= 1))
   const next: RetentionSettings = {
     purge_after_days: Number(restorable),
     auto_purge_deleted: auto,
     audit_days: toNumber(auditForever, auditDays),
     run_days: toNumber(runsForever, runDays),
+    values_days: toNumber(valuesForever, valueDays),
   }
   const dirty = JSON.stringify(next) !== JSON.stringify(settings)
 
@@ -136,6 +146,15 @@ function RetentionForm({ settings }: { settings: RetentionSettings }) {
           onForever={setAuditForever}
           onDays={setAuditDays}
         />
+        <KeepFor
+          label="Keep details of changes for (days)"
+          foreverLabel="Keep details forever"
+          info="After this, a change to a record still shows who made it and when, but not what the values were, and it can't be undone. Checked daily."
+          forever={valuesForever}
+          days={valueDays}
+          onForever={setValuesForever}
+          onDays={setValueDays}
+        />
       </div>
 
       <div className="space-y-3">
@@ -176,7 +195,8 @@ function CleanUp({ settings }: { settings: RetentionSettings }) {
   const hasSettings =
     settings.auto_purge_deleted ||
     settings.audit_days !== null ||
-    settings.run_days !== null
+    settings.run_days !== null ||
+    settings.values_days !== null
 
   return (
     <div className="space-y-5">

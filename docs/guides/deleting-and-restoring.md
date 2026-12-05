@@ -96,13 +96,20 @@ Records purged by an older civex may still have values in history:
 ## Retention: keeping less
 
 Deleted items, history and finished workflow runs are kept forever unless you
-set limits. **Nothing is removed by itself**: a **clean-up** applies the limits
-when you (or a cron job) run it, and always counts first.
+set limits. A **clean-up** applies the limits when you (or a cron job) run it,
+and always counts first.
+
+One thing happens by itself: after a year, a change to a record keeps only who
+made it, what it was about and when. Its values are dropped once a day, so the
+history no longer shows that change field by field and it can't be undone. The
+record itself keeps its values. Change the period, or keep the details forever,
+under **Keep details of changes for** (`values_days`).
 
 | Kind | Setting (`[retention]` in `config.toml`) | A clean-up… |
 |---|---|---|
 | Deleted items | `purge_after_days` (30), `auto_purge_deleted` (off) | purges items deleted longer ago, only if `auto_purge_deleted` is on |
 | History | `audit_days` (forever) | removes older entries |
+| Details of record changes | `values_days` (365; `0` keeps them forever) | drops the values of older changes (also done daily) |
 | Workflow runs | `run_days` (forever) | removes finished runs and their logs |
 
 ```bash
@@ -115,7 +122,8 @@ civex retention run --deleted-before 2026-01-01 --runs-before 2026-01-01
 **In the app:** **Settings → Retention**, then **Clean up now…**, or pick dates
 under **Delete everything before a date**. You type `delete` to confirm.
 
-Always kept: history about anything you can still restore, each existing thing's
+Always kept: history about anything you can still restore (with its values),
+changes not yet synced, each existing thing's
 first and latest entry, runs still waiting or running, and a deleted parent while
 anything beneath it remains. Files freed by a clean-up are removed by
 [storage clean-up](storage.md#cleaning-up) (`civex store gc`).

@@ -34,7 +34,9 @@ const REVERTIBLE_ACTIONS = ['update', 'create']
  * Undoing a delete is restoring, which has its own window. */
 function canRevert(entry: AuditLogEntry): boolean {
   return (
-    entry.entity_type === 'record' && REVERTIBLE_ACTIONS.includes(entry.action)
+    entry.entity_type === 'record' &&
+    REVERTIBLE_ACTIONS.includes(entry.action) &&
+    !entry.thinned
   )
 }
 
@@ -74,7 +76,13 @@ export function AuditEntryDialog({
               {entry.actor ? ` · by ${byWhom(entry.actor, entry.device)}` : ''}
             </p>
             <SyncOutcome entry={entry} />
-            <AuditChangeList changes={entry.changes} action={entry.action} />
+            {entry.thinned ? (
+              <p className="text-sm text-fg-muted">
+                The details of this change are no longer kept.
+              </p>
+            ) : (
+              <AuditChangeList changes={entry.changes} action={entry.action} />
+            )}
           </ModalBody>
           <ModalFooter>
             <Button onClick={onClose}>Close</Button>

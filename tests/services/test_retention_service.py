@@ -62,7 +62,12 @@ def test_by_default_nothing_has_a_cutoff_and_nothing_is_removed(ctx, survey):
     ctx.record_svc.delete(str(survey["enc"].id))
     ctx.commit()
     svc = service(ctx)
-    assert svc.settings_cutoffs() == RetentionCutoffs()
+    # (only the values of record changes have a cutoff: a year, which nothing
+    # here is old enough for)
+    now = datetime.now(timezone.utc)
+    assert svc.settings_cutoffs(now) == RetentionCutoffs(
+        values_before=now - timedelta(days=365)
+    )
     report = svc.run(svc.settings_cutoffs(), dry_run=False)
     assert not report.anything
     assert len(ctx.record_svc.list_deleted()) == 4
