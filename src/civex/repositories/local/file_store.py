@@ -35,6 +35,8 @@ import re
 import time
 import uuid
 from pathlib import Path
+
+import anyio.to_thread
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -47,6 +49,7 @@ from typing import (
 
 from civex import file_modes, fs_locations
 from civex.repositories.local import inventory
+from civex.repositories.streaming import pump, release_connection
 from civex.processes import (
     pid_alive,
     process_namespace,
@@ -307,6 +310,15 @@ class VolumeAwareFileObjectStore:
             return self._reuse(copy, sha256, original_filename, size)
         raise self._all_volumes_full(size, reasons, collection_id)
 
+    def _open_scratch_released(
+        self, size_hint: int | None, collection_id: str | None
+    ) -> tuple[str, Path]:
+        """`_open_scratch`, then the transaction it may have opened ended
+        (`AppContext.outside_transaction`) before the body is read."""
+        opened = self._open_scratch(size_hint, collection_id)
+        release_connection(self._session)
+        return opened
+
     async def put_stream(
         self,
         chunks: AsyncIterable[bytes],
@@ -331,23 +343,28 @@ class VolumeAwareFileObjectStore:
         partway through fails the upload outright instead of retrying on
         the next volume in queue.
         """
-        vol_name, tmp_path = self._open_scratch(size_hint, collection_id)
+        # The disk and the database are used on worker threads, one step at a
+        # time: a slow volume or a slow lookup never stops the event loop.
+        vol_name, tmp_path = await anyio.to_thread.run_sync(
+            self._open_scratch_released, size_hint, collection_id
+        )
         hasher = hashlib.sha256()
         size = 0
         try:
             with tmp_path.open("wb") as f:
-                async for chunk in chunks:
-                    if not chunk:
-                        continue
-                    hasher.update(chunk)
-                    f.write(chunk)
-                    size += len(chunk)
+
+                def write(data: bytes | bytearray) -> None:
+                    hasher.update(data)
+                    f.write(data)
+
+                size = await pump(chunks, write)
         except BaseException as e:
             tmp_path.unlink(missing_ok=True)
             if isinstance(e, OSError):
                 raise self._write_error(vol_name, e, size, streamed=True) from e
             raise
-        return self._finalize(
+        return await anyio.to_thread.run_sync(
+            self._finalize,
             vol_name,
             tmp_path,
             hasher.hexdigest(),
@@ -565,13 +582,50 @@ class VolumeAwareFileObjectStore:
         self, sha256: str, number: int, chunks: AsyncIterable[bytes]
     ) -> None:
         """Write part `number` (from 1) where it belongs. The bytes must be
-        exactly the part's length; a part sent again replaces the one held."""
+        exactly the part's length; a part sent again replaces the one held.
+        The disk and the database are used on worker threads."""
+        run = anyio.to_thread.run_sync
+        begun = await run(self._begin_part_released, sha256, number)
+        if begun in ("drain", "finished"):
+            if begun == "drain":
+                async for _ in chunks:  # finished by another request: nothing to do
+                    pass
+            return
+        assert isinstance(begun, tuple)
+        vol, d, offset, want, writing = begun
+        try:
+            got = 0
+            try:
+                with (d / "data").open("r+b") as f:
+                    f.seek(offset)
+                    got = await pump(chunks, f.write, limit=want)
+            except FileNotFoundError:
+                if await run(self._any_copy, sha256) is not None:
+                    return  # the file was finished while this part was on its way
+                raise ValidationError("That upload was not begun here") from None
+            except OSError as e:
+                raise self._write_error(vol, e, got, streamed=True) from e
+            if got != want:
+                raise ValidationError(f"Part {number} is {got} bytes, not {want}")
+            await run(self._end_part, sha256, d, number)
+        finally:
+            with contextlib.suppress(OSError):
+                await run(lambda: writing.unlink(missing_ok=True))
+
+    def _begin_part_released(self, sha256: str, number: int) -> Any:
+        begun = self._begin_part(sha256, number)
+        release_connection(self._session)
+        return begun
+
+    def _begin_part(self, sha256: str, number: int) -> Any:
+        """The first half of `put_part`: "drain" (finished by another request,
+        read the body and say nothing), "finished", or where the bytes go
+        (volume, directory, offset, length, the marker that says a part is
+        being written)."""
         found = self._upload_dir(sha256)
         if found is None:
             if self._any_copy(sha256) is not None:
-                async for _ in chunks:  # finished by another request: nothing to do
-                    pass
-                return
+                return "drain"
             raise ValidationError("That upload was not begun here")
         d = found[1]
         meta = self._part_meta(d)
@@ -590,37 +644,24 @@ class VolumeAwareFileObjectStore:
             writing.write_text(_owner_string())
         except FileNotFoundError:
             if self._any_copy(sha256) is not None:
-                return  # finished meanwhile
+                return "finished"
             raise ValidationError("That upload was not begun here") from None
         try:
             if self._marker_live(d / _FINISHING, _UPLOAD_LOCK_ABANDONED_SECONDS):
                 raise UploadBusyError("The file is being finished: try again")
             (d / f"{number}.done").unlink(missing_ok=True)
-            got = 0
-            try:
-                with (d / "data").open("r+b") as f:
-                    f.seek(offset)
-                    async for chunk in chunks:
-                        got += len(chunk)
-                        if got > want:
-                            break
-                        f.write(chunk)
-            except FileNotFoundError:
-                if self._any_copy(sha256) is not None:
-                    return  # the file was finished while this part was on its way
-                raise ValidationError("That upload was not begun here") from None
-            except OSError as e:
-                raise self._write_error(found[0], e, got, streamed=True) from e
-            if got != want:
-                raise ValidationError(f"Part {number} is {got} bytes, not {want}")
-            try:
-                (d / f"{number}.done").touch()
-            except FileNotFoundError:
-                if self._any_copy(sha256) is None:
-                    raise ValidationError("That upload was not begun here") from None
-        finally:
+        except BaseException:
             with contextlib.suppress(OSError):
                 writing.unlink(missing_ok=True)
+            raise
+        return found[0], d, offset, want, writing
+
+    def _end_part(self, sha256: str, d: Path, number: int) -> None:
+        try:
+            (d / f"{number}.done").touch()
+        except FileNotFoundError:
+            if self._any_copy(sha256) is None:
+                raise ValidationError("That upload was not begun here") from None
 
     def finish_parts(
         self,

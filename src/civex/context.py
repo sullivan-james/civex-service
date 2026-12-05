@@ -187,6 +187,33 @@ class AppContext:
     def commit(self) -> None:
         self._session.commit()
 
+    def in_transaction(self) -> bool:
+        """Whether this context holds a database transaction (and so a
+        connection) open right now."""
+        return self._session.in_transaction()
+
+    @contextmanager
+    def outside_transaction(self) -> Iterator[None]:
+        """For a request that moves bytes: every call to the bucket in the block
+        first commits what the request has read or written so far, so no
+        connection is held open (idle in a transaction) while a slow bucket
+        answers. What the block stores is recorded in short transactions of
+        its own. Only for work that is safe to commit in pieces, as the file
+        routes of the sync protocol are (a file is stored whole or not at all,
+        and the answer follows); never a push, which settles as one."""
+        from civex.repositories.streaming import RELEASE_BEFORE_BUCKET
+
+        info = self._session.info
+        before = info.get(RELEASE_BEFORE_BUCKET)
+        info[RELEASE_BEFORE_BUCKET] = True
+        try:
+            yield
+        finally:
+            if before is None:
+                info.pop(RELEASE_BEFORE_BUCKET, None)
+            else:
+                info[RELEASE_BEFORE_BUCKET] = before
+
     @contextmanager
     def unlimited(self) -> Iterator[None]:
         """Long work a request may run (an import, retention, a release, a

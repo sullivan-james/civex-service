@@ -165,6 +165,21 @@ class FileService:
             while chunk := f.read(_CHUNK):
                 yield chunk
 
+    def open_stream(self, sha256: str) -> Iterator[bytes]:
+        """`stream`, but the file is opened now, not at the first chunk: the
+        lookups it needs are made here, in the caller's transaction, and the
+        iterator then touches only the bytes (so a slow download holds no
+        database connection). FileNotFoundError at once when it is nowhere
+        here."""
+        f = self._store.open(sha256)
+
+        def chunks() -> Iterator[bytes]:
+            with f:
+                while chunk := f.read(_CHUNK):
+                    yield chunk
+
+        return chunks()
+
     def read_range(self, sha256: str, offset: int, length: int) -> bytes:
         """At most `length` bytes of the object from `offset` (fewer at its
         end), without reading what comes before (a file seeks; a bucket asks

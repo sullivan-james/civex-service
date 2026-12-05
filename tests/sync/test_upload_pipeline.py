@@ -413,13 +413,14 @@ def test_a_stop_across_a_slice_boundary_never_passes_a_file_that_is_not_there(
     project, server, monkeypatch
 ):
     _small_slices(monkeypatch)
-    _slow_packs(monkeypatch)
+    order = _slow_packs(monkeypatch)
     laptop, shas = _laptop(project, server, [2000 + i for i in range(30)])
-    calls = {"n": 0}
 
     def should_stop() -> bool:
-        calls["n"] += 1
-        return calls["n"] >= 2  # after the first slice
+        # Once the first pack has started, not after a count of asks: the pass
+        # asks at most twice a second, so on a slow runner a count could be
+        # reached before anything was sent.
+        return len(order) >= 1
 
     report = laptop.sync_svc.send_files(should_stop=should_stop)
     laptop.commit()

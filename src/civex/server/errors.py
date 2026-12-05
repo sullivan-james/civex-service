@@ -16,11 +16,12 @@ from typing import Any
 import json
 import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from civex.domain.exceptions import (
+    BucketBusyError,
     AllVolumesFull,
     AlreadyExistsError,
     CivexError,
@@ -163,6 +164,19 @@ class RequestContextMiddleware:
             request_id_var.reset(token)
 
 
+def volume_unavailable(error: CivexError) -> HTTPException:
+    """A volume or bucket that cannot be used, as a route says it: 507, or for a
+    bucket that is only busy (SlowDown, a 5xx, a timeout) 503 with
+    `Retry-After`, which a device waits out before it asks again."""
+    if isinstance(error, BucketBusyError):
+        return HTTPException(
+            503,
+            detail=str(error),
+            headers={"Retry-After": str(error.retry_after)},
+        )
+    return HTTPException(507, detail=str(error))
+
+
 def _status_for(exc: CivexError) -> int:
     if isinstance(exc, NotFoundError):
         return 404
@@ -225,6 +239,9 @@ def register_error_handlers(app: FastAPI) -> None:
             )
         headers: dict[str, str] = {}
         if isinstance(exc, BusyError):
+            content.update(code="busy", retry_after=exc.retry_after)
+            headers["Retry-After"] = str(exc.retry_after)
+        if isinstance(exc, BucketBusyError):
             content.update(code="busy", retry_after=exc.retry_after)
             headers["Retry-After"] = str(exc.retry_after)
         if isinstance(exc, TooLargeError):

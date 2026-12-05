@@ -102,6 +102,34 @@ def test_a_hidden_file_is_asked_for_like_a_missing_one(world):
     assert authority.authority_svc.missing_files([secret.sha256]) == []
 
 
+def test_files_missing_for_a_scoped_reader_is_one_set_query_not_two_per_file(world):
+    """Which of 5,000 files a caller who sees only some collections may be told
+    are here was two queries a file; it is two queries for each 500."""
+    from sqlalchemy import event
+
+    authority, limited, open_, vault, seen, hidden, secret, plain = world
+    free = [
+        authority.file_svc.store_bytes(f"free {i}".encode(), f"f{i}.txt").sha256
+        for i in range(40)
+    ]
+    authority.commit()
+    asked = [plain.sha256, secret.sha256, *free, NO_SUCH]
+    queries: list[str] = []
+    engine = limited._session.get_bind()
+
+    def count(conn, cursor, statement, *rest):
+        if "file_references" in statement:
+            queries.append(statement)
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        answer = limited.authority_svc.missing_files(asked)
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    assert answer == [secret.sha256, NO_SUCH]  # (unused files are readable)
+    assert len(queries) <= 2, len(queries)
+
+
 # -- 16: refusing a whole action tells nothing about hidden ids ---------------------
 
 

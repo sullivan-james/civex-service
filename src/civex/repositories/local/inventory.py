@@ -56,6 +56,13 @@ def upsert_copies(
 
     if not rows:
         return
+    # In key order, always: two writers that take the same rows in different
+    # orders wait on each other (a deadlock). A pair named twice is one row
+    # (the last size), which one INSERT ... ON CONFLICT cannot take twice.
+    rows = [
+        (sha, vol, size)
+        for (sha, vol), size in sorted({(r[0], r[1]): r[2] for r in rows}.items())
+    ]
     insert = (
         pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
     )
@@ -82,14 +89,24 @@ def upsert_copies(
     by_volume: dict[str, list[str]] = {}
     for sha, vol, _ in rows:
         by_volume.setdefault(vol, []).append(sha)
-    for vol, shas in by_volume.items():
+    for vol in sorted(by_volume):
+        shas = by_volume[vol]
         for i in range(0, len(shas), CHUNK):
-            session.execute(
-                update(FileReference)
+            # The rows are locked in id order, whatever order the database
+            # would otherwise visit them in (two of these at once, for
+            # overlapping files, cannot wait on each other).
+            ids = (
+                select(FileReference.id)
                 .where(
                     FileReference.sha256.in_(shas[i : i + CHUNK]),
                     FileReference.volume.is_(None),
                 )
+                .order_by(FileReference.id)
+                .with_for_update()
+            )
+            session.execute(
+                update(FileReference)
+                .where(FileReference.id.in_(ids))
                 .values(volume=vol)
             )
 

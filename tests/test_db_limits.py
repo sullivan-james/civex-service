@@ -250,10 +250,11 @@ def test_requests_get_the_deadlines_and_other_work_does_not(pg_project):
     assert "took too long" in answer.json()["detail"]
     assert "Retry-After" in answer.headers
     assert client.get("/_t/slow-but-long-work").json() == {"statement": "0"}
-    # A sync request applies pushes and streams files: longer, no idle deadline.
+    # A sync request applies pushes: longer statements. It holds no transaction
+    # while it moves bytes, so the idle deadline applies to it as well.
     assert client.get("/_t/sync/v1/settings").json() == {
         "statement": "4s",
-        "idle": "0",
+        "idle": "2s",
     }
 
     # Anything else on the same engine: none, and the client check is on.

@@ -148,6 +148,19 @@ class VolumeUnavailableError(CivexError):
     retryable = True
 
 
+class BucketBusyError(VolumeUnavailableError):
+    """A bucket that answered "slow down" or a 5xx, or did not answer in time,
+    after civex asked again: it is there, and busy. Not a full or missing
+    volume: the caller waits `retry_after` seconds and asks again (503 with
+    `Retry-After`, not 507)."""
+
+    kind = "bucket_busy"
+
+    def __init__(self, message: str, retry_after: int = 5) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 class UploadBusyError(CivexError):
     """Another request is working on the same file (a part upload being begun
     or finished): nothing was done, ask again."""
