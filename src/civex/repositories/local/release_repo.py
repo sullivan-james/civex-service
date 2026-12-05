@@ -395,6 +395,33 @@ class LocalReleaseRepository:
             for r in self._s.execute(q.order_by(Record.id).limit(limit))
         ]
 
+    def sample_ids(
+        self, collections: list[uuid.UUID] | None, limit: int, pivot: uuid.UUID
+    ) -> list[str]:
+        """Up to `limit` live record ids (in `collections`, else all): those
+        from `pivot` on in id order, then from the start. Record ids are
+        random, so this is a random sample read along the primary key, with
+        no scan of the whole table. Two queries at most."""
+        q = select(Record.id).where(Record.deleted_at.is_(None))
+        if collections is not None:
+            q = q.where(Record.dataset_id.in_(collections))
+        out = [
+            str(i)
+            for i in self._s.scalars(
+                q.where(Record.id >= pivot).order_by(Record.id).limit(limit)
+            )
+        ]
+        if len(out) < limit:
+            out += [
+                str(i)
+                for i in self._s.scalars(
+                    q.where(Record.id < pivot)
+                    .order_by(Record.id)
+                    .limit(limit - len(out))
+                )
+            ]
+        return out
+
 
 #: A record as stored: id, collection id, schema id, parent id, data by field id.
 StoredRow = tuple[str, str, str, str | None, dict[str, Any]]

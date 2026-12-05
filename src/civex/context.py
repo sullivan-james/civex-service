@@ -963,6 +963,16 @@ def build_context(
         schema_svc.list_all(), dataset_svc.list_all(with_count=False)
     )
     release_svc.records_by_id = lambda ids: record_svc.get_many(ids)
+
+    def _query_sample(query: Any, n: int) -> tuple[int, list[Any]]:
+        got: list[Any] = []
+        for page in record_svc.stream_records(query, as_stored=True):
+            got.extend(page[: n - len(got)])
+            if len(got) >= n:
+                break
+        return record_svc.count_records(query), got
+
+    release_svc.query_sample = _query_sample
     release_svc.read_back = lambda shas, progress=None: file_store.verify(
         shas, progress
     )

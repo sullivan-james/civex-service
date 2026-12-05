@@ -86,6 +86,8 @@ from civex.repositories.protocols import (
 )
 from civex.services.bundle_service import BundleService
 from civex.services.progress import Progress
+from civex.services.release_estimate import DEFAULT_SAMPLE, ReleaseEstimate
+from civex.services.release_estimate import estimate as estimate_release
 
 # The RecordQuery fields a release's scope may hold (`sort` is not a scope).
 # What a folder of a release's files carries beside them.
@@ -288,6 +290,9 @@ class ReleaseService:
         }
         # The records the explorer's list is about, by id (for names).
         self.records_by_id: Callable[[list[str]], list[Any]] | None = None
+        # A query's records for an estimate: (how many, the first n as
+        # stored). Injected from the record service.
+        self.query_sample: Callable[[Any, int], tuple[int, list[Any]]] | None = None
 
     # -- reading ---------------------------------------------------------------
 
@@ -352,6 +357,35 @@ class ReleaseService:
             )
             if check_fit
             else None,
+        )
+
+    def estimate(
+        self,
+        scope: ReleaseScope | None = None,
+        sample: int = DEFAULT_SAMPLE,
+        max_bytes: int | None = None,
+        max_file_bytes: int | None = None,
+        check_fit: bool = False,
+        seed: int | None = None,
+    ) -> ReleaseEstimate:
+        """About what a release of `scope` would hold, from a sample of
+        `sample` records (`release_estimate`): fast at any size, for choosing.
+        Counts and sizes per kind of file and per file field, kept and left
+        out. Exact when the scope has no more records than the sample;
+        publishing always uses the exact `plan`."""
+        self._permissions.require_somewhere(permissions.READ)
+        return estimate_release(
+            scope or ReleaseScope(),
+            sample=sample,
+            perms=self._permissions,
+            collections=self._collections,
+            structure=self.structure,
+            repo=self._repo,
+            query_sample=self.query_sample,
+            max_bytes=max_bytes,
+            max_file_bytes=max_file_bytes,
+            check_fit=check_fit,
+            seed=seed,
         )
 
     def cite(self, name: str, form: str = "text") -> str:
