@@ -1116,18 +1116,28 @@ class VolumeAwareFileObjectStore:
     # there is no target to hand an uploader, and nothing this store writes
     # is ever unverified: it hashed every byte itself.
 
-    def upload_target(self, sha256: str, size: int) -> DirectUpload | None:
+    def upload_target(
+        self,
+        upload_id: str,
+        size: int,
+        sha256: str | None = None,
+        parts: bool = False,
+    ) -> DirectUpload | None:
         return None
 
     def complete_upload(
         self,
-        sha256: str,
+        upload_id: str,
         size: int,
+        sha256: str,
         original_filename: str,
-        upload_id: str | None = None,
+        multipart_id: str | None = None,
         parts: list[UploadedPart] | None = None,
     ) -> FileRef:
         raise VolumeUnavailableError("Files on a drive are not uploaded directly")
+
+    def abort_upload(self, upload_id: str, multipart_id: str | None = None) -> None:
+        return None
 
     def download_url(self, sha256: str, filename: str | None = None) -> str | None:
         return None

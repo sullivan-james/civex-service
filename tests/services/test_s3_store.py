@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import tomllib
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -284,73 +285,139 @@ def test_reconcile_and_verify_check_what_is_in_the_bucket(s3_project):
 # -- straight to and from the bucket -----------------------------------------
 
 
-def test_a_small_file_goes_in_with_one_put_checked_by_the_bucket(fake: FakeS3):
+UP = "0123456789abcdef0123456789abcdef"  # an upload id
+UP2 = "fedcba9876543210fedcba9876543210"
+
+
+def _send_parts(target, data: bytes) -> list:
+    """PUT `data` to a multipart target's URLs; the parts as sent."""
+    from civex.domain.dtos import UploadedPart
+
+    parts = []
+    for part in target.parts:
+        piece = data[
+            (part.number - 1) * target.part_size : part.number * target.part_size
+        ]
+        with urllib.request.urlopen(_signed(part.url, {}, piece)) as answer:
+            parts.append(UploadedPart(part.number, answer.headers["ETag"]))
+    return parts
+
+
+def _staged(fake: FakeS3) -> list[str]:
+    return [
+        k for _, k in fake.objects if "/incoming/" in k or k.startswith("incoming/")
+    ]
+
+
+def test_a_small_file_is_staged_checked_by_the_bucket_then_promoted(fake: FakeS3):
     store = S3ObjectStore(CFG, client=fake)
     data = b"straight in"
     sha = _sha(data)
-    target = store.upload_target(sha, len(data))
+    target = store.upload_target(UP, len(data), sha)
     assert target is not None and not target.multipart
     assert set(target.headers) == {"x-amz-checksum-sha256"}
-    request = urllib.request.Request(target.url, data=data, method="PUT")
-    for name, value in target.headers.items():
-        request.add_header(name, value)
-    urllib.request.urlopen(request).close()
+    # Staged under the upload id, never the file's own key.
+    assert f"/incoming/{UP}" in target.url and sha[2:] not in target.url
+    urllib.request.urlopen(_signed(target.url, target.headers, data)).close()
     # Wrong bytes under that URL are refused by storage itself.
-    bad = urllib.request.Request(target.url, data=b"wrong", method="PUT")
-    for name, value in target.headers.items():
-        bad.add_header(name, value)
     with pytest.raises(urllib.error.HTTPError) as refused:
-        urllib.request.urlopen(bad)
+        urllib.request.urlopen(_signed(target.url, target.headers, b"wrong"))
     assert refused.value.code == 400
 
-    ref = store.complete_upload(sha, len(data), "s.bin")
+    fake.calls.clear()
+    ref = store.complete_upload(UP, len(data), sha, "s.bin")
     assert ref.sha256 == sha and store.get(sha) == data
+    # The bucket's own full-object checksum vouched for it: nothing read back.
+    assert "get_object" not in fake.calls[: fake.calls.index("copy_object")]
+    assert _staged(fake) == []
+    # Asked again (an answer lost on the way): the same answer, nothing more.
+    assert store.complete_upload(UP, len(data), sha, "s.bin") == ref
     # Direct is a setting: off, nothing is handed out and files are streamed.
     quiet = S3ObjectStore(S3Config(bucket="b", direct=False), client=fake)
-    assert quiet.upload_target(sha, 1) is None and quiet.download_url(sha) is None
+    assert quiet.upload_target(UP, 1, sha) is None and quiet.download_url(sha) is None
 
 
-def test_a_big_file_goes_in_by_parts_and_is_verified_later(
+def test_a_file_in_parts_is_read_back_before_it_is_promoted(
     fake: FakeS3, monkeypatch: pytest.MonkeyPatch, s3_project
 ):
-    monkeypatch.setattr(s3_module, "SINGLE_PUT_MAX", 10)
     monkeypatch.setattr(s3_module, "PART_SIZE", 1024**2)
     ctx = build_local_context(load_config_at(s3_project))
     try:
         store = ctx.file_svc._store
         data = bytes(range(256)) * 8192 + b"tail"  # 2 MiB and a bit: three parts
         sha = _sha(data)
-        target = store.upload_target(sha, len(data))
+        target = store.upload_target(UP, len(data), parts=True)
         assert target.multipart and target.part_size == 1024**2
         assert [p.number for p in target.parts] == [1, 2, 3]
-        from civex.domain.dtos import UploadedPart
-
-        parts = []
-        for part in target.parts:
-            piece = data[
-                (part.number - 1) * target.part_size : part.number * target.part_size
-            ]
-            request = urllib.request.Request(part.url, data=piece, method="PUT")
-            with urllib.request.urlopen(request) as answer:
-                parts.append(UploadedPart(part.number, answer.headers["ETag"]))
-        ref = store.complete_upload(sha, len(data), "big.bin", target.upload_id, parts)
+        parts = _send_parts(target, data)
+        ref = store.complete_upload(
+            UP, len(data), sha, "big.bin", target.upload_id, parts
+        )
         ctx.commit()
         assert ref.size == len(data) and store.get(sha) == data
-        # Recorded, but not yet checked as a whole; the read-back does that.
+        # Checked as a whole before it was kept: nothing left to verify later.
         from civex.repositories.local import inventory
 
-        assert inventory.unverified(ctx._session, "s3", "", 10) == [sha]
-        assert store.verify() == []
         assert inventory.unverified(ctx._session, "s3", "", 10) == []
-        # A size that doesn't match what was announced is refused and removed.
-        other = _sha(b"short")
-        t = store.upload_target(other, 5)
-        urllib.request.urlopen(_signed(t.url, t.headers, b"short")).close()
-        with pytest.raises(Exception, match="not the 99 announced"):
-            store.complete_upload(other, 99, "x")
-        assert ("b", store.key_of(other)) not in fake.objects
+        assert _staged(fake) == [] and not fake.uploads
+        # Asked again: the same, whatever storage says of the finished upload.
+        again = store.complete_upload(
+            UP, len(data), sha, "big.bin", target.upload_id, parts
+        )
+        assert again == ref
     finally:
         ctx.close()
+
+
+def test_wrong_bytes_never_reach_the_file_s_key(fake: FakeS3, s3_project):
+    """Parts carry no checksum: bytes that don't hash to the file are refused
+    at the read-back and dropped, and the file's key is never written."""
+    ctx = build_local_context(load_config_at(s3_project))
+    try:
+        store = ctx.file_svc._store
+        data = b"the real thing"
+        sha = _sha(data)
+        target = store.upload_target(UP, len(data), parts=True)
+        parts = _send_parts(target, b"something else")
+        with pytest.raises(Exception, match="doesn't match its hash"):
+            store.complete_upload(UP, len(data), sha, "x", target.upload_id, parts)
+        assert ("b", store.key_of(sha)) not in fake.objects
+        assert _staged(fake) == [] and not store.exists(sha)
+        # A size that doesn't match what was promised is refused and dropped.
+        t = store.upload_target(UP2, 5, _sha(b"short"))
+        urllib.request.urlopen(_signed(t.url, t.headers, b"short")).close()
+        with pytest.raises(Exception, match="not the 99 announced"):
+            store.complete_upload(UP2, 99, _sha(b"short"), "x")
+        assert _staged(fake) == [] and not store.exists(_sha(b"short"))
+    finally:
+        ctx.close()
+
+
+def test_a_bucket_that_keeps_no_checksum_has_its_upload_read_back(fake: FakeS3):
+    fake.keeps_checksums = False
+    store = S3ObjectStore(CFG, client=fake)
+    data = b"read me back"
+    sha = _sha(data)
+    target = store.upload_target(UP, len(data), sha)
+    urllib.request.urlopen(_signed(target.url, target.headers, data)).close()
+    fake.calls.clear()
+    store.complete_upload(UP, len(data), sha, "x")
+    assert fake.calls.index("get_object") < fake.calls.index("copy_object")
+    assert store.get(sha) == data
+
+
+def test_a_big_file_is_promoted_by_a_copy_in_parts(fake: FakeS3, monkeypatch):
+    monkeypatch.setattr(s3_module, "SINGLE_PUT_MAX", 10)  # S3's 5 GiB, scaled
+    monkeypatch.setattr(s3_module, "COPY_PART_SIZE", 1024**2)
+    monkeypatch.setattr(s3_module, "PART_SIZE", 1024**2)
+    store = S3ObjectStore(CFG, client=fake)
+    data = bytes(range(256)) * 8192 + b"tail"
+    sha = _sha(data)
+    target = store.upload_target(UP, len(data), parts=True)
+    parts = _send_parts(target, data)
+    store.complete_upload(UP, len(data), sha, "big", target.upload_id, parts)
+    assert "upload_part_copy" in fake.calls and "copy_object" not in fake.calls
+    assert store.get(sha) == data and _staged(fake) == []
 
 
 def _signed(url: str, headers: dict[str, str], data: bytes):
@@ -388,11 +455,11 @@ def test_what_a_real_presigned_put_signs_is_what_the_target_carries():
     )
     store = S3ObjectStore(S3Config(bucket="b", prefix="p"), client=client)
     sha = _sha(b"abc")
-    target = store.upload_target(sha, 3)
+    target = store.upload_target(UP, 3, sha)
     query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(target.url).query))
     signed = set(query["X-Amz-SignedHeaders"].split(";"))
     assert signed == {"host", *target.headers}
-    assert urllib.parse.urlsplit(target.url).path.endswith(f"/p/{sha[:2]}/{sha[2:]}")
+    assert urllib.parse.urlsplit(target.url).path.endswith(f"/p/incoming/{UP}")
 
 
 # -- the project as a whole -------------------------------------------------------
@@ -638,9 +705,8 @@ def test_a_direct_upload_never_replaces_or_removes_a_stored_file(
     fake: FakeS3, monkeypatch: pytest.MonkeyPatch, s3_project
 ):
     """A device that may write but not read a file is offered an upload for it
-    like for a missing one: finishing that upload must not put its bytes in
-    place of the stored file, and a wrong size must not delete it."""
-    monkeypatch.setattr(s3_module, "SINGLE_PUT_MAX", 10)
+    like for a missing one: what it sends is staged and checked, and a file
+    already held is never touched, whatever arrived."""
     monkeypatch.setattr(s3_module, "PART_SIZE", 1024**2)
     ctx = build_local_context(load_config_at(s3_project))
     try:
@@ -649,36 +715,124 @@ def test_a_direct_upload_never_replaces_or_removes_a_stored_file(
         sha = _sha(data)
         ctx.file_svc.store_bytes(data, "big.bin")
         ctx.commit()
-        from civex.domain.dtos import UploadedPart
+        stored = fake.objects[("b", store.key_of(sha))]
 
-        target = store.upload_target(sha, len(data))
-        parts = []
-        for part in target.parts:
-            junk = b"x" * min(
-                target.part_size, len(data) - (part.number - 1) * target.part_size
-            )
-            with urllib.request.urlopen(_signed(part.url, {}, junk)) as answer:
-                parts.append(UploadedPart(part.number, answer.headers["ETag"]))
-        store.complete_upload(sha, len(data), "big.bin", target.upload_id, parts)
-        assert store.get(sha) == data
-        assert not fake.uploads  # the parts were dropped, not left in the bucket
-        assert all(".discard/" not in k for _, k in fake.objects)
+        target = store.upload_target(UP, len(data), parts=True)
+        junk = _send_parts(target, b"x" * len(data))
+        with pytest.raises(Exception, match="doesn't match its hash"):
+            store.complete_upload(UP, len(data), sha, "big.bin", target.upload_id, junk)
+        assert (
+            fake.objects[("b", store.key_of(sha))] is stored and store.get(sha) == data
+        )
+        assert not fake.uploads and _staged(fake) == []
 
-        # One PUT: the URL never names the stored object, so even a provider
-        # that ignores the checksum header cannot overwrite it.
-        small = b"small file"
-        small_sha = _sha(small)
-        ctx.file_svc.store_bytes(small, "s.txt")
-        ctx.commit()
-        one = store.upload_target(small_sha, len(small))
-        assert one.upload_id is None and store.key_of(small_sha) not in one.url
-        with urllib.request.urlopen(_signed(one.url, one.headers, small)):
-            pass
-        store.complete_upload(small_sha, len(small), "s.txt")
-        assert store.get(small_sha) == small
-        assert all(".discard/" not in k for _, k in fake.objects)
-        with pytest.raises(Exception, match="stored file was kept"):
-            store.complete_upload(sha, 7, "x")
-        assert store.get(sha) == data
+        # The right bytes, again: held already, so only the staging goes.
+        target = store.upload_target(UP2, len(data), parts=True)
+        parts = _send_parts(target, data)
+        fake.calls.clear()
+        store.complete_upload(UP2, len(data), sha, "big.bin", target.upload_id, parts)
+        assert "copy_object" not in fake.calls and "upload_part_copy" not in fake.calls
+        assert fake.objects[("b", store.key_of(sha))] is stored
+        assert _staged(fake) == []
     finally:
         ctx.close()
+
+
+def test_the_web_app_sends_a_big_file_straight_to_the_bucket(
+    s3_project, fake: FakeS3, monkeypatch: pytest.MonkeyPatch
+):
+    """The app asks for a target, PUTs the parts to the bucket, then finishes
+    with the ticket and the hash it worked out: checked, then stored; a wrong
+    hash, a forged ticket or a stop store nothing."""
+    monkeypatch.setattr(s3_module, "PART_SIZE", 1024**2)
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    data = bytes(range(256)) * 8192 + b"tail"
+    sha = _sha(data)
+
+    def begin():
+        answer = client.post("/api/files/uploads", json={"size": len(data)})
+        assert answer.status_code == 200, answer.text
+        got = answer.json()
+        assert len(got["parts"]) == 3 and got["part_size"] == 1024**2
+        return got
+
+    def send(target, content: bytes) -> list[dict]:
+        parts = []
+        for part in target["parts"]:
+            n, size = part["number"], target["part_size"]
+            piece = content[(n - 1) * size : n * size]
+            with urllib.request.urlopen(_signed(part["url"], {}, piece)) as answer:
+                parts.append({"number": n, "etag": answer.headers["ETag"]})
+        return parts
+
+    # A hash that isn't the bytes': refused, nothing stored.
+    target = begin()
+    parts = send(target, data)
+    wrong = client.post(
+        "/api/files/uploads/complete",
+        json={"ticket": target["ticket"], "sha256": _sha(b"no"), "parts": parts},
+    )
+    assert wrong.status_code == 422 and _staged(fake) == []
+    assert ("b", f"projects/p1/{sha[:2]}/{sha[2:]}") not in fake.objects
+
+    # A ticket changed by the caller is no ticket.
+    target = begin()
+    forged = target["ticket"][:-2] + ("AA" if target["ticket"][-2:] != "AA" else "BB")
+    refused = client.post(
+        "/api/files/uploads/complete",
+        json={"ticket": forged, "sha256": sha, "parts": send(target, data)},
+    )
+    assert refused.status_code == 422
+    # Stopped: the parts and what was staged go.
+    stop = client.post("/api/files/uploads/abort", json={"ticket": target["ticket"]})
+    assert stop.status_code == 204 and not fake.uploads and _staged(fake) == []
+
+    target = begin()
+    parts = send(target, data)
+    done = client.post(
+        "/api/files/uploads/complete",
+        json={
+            "ticket": target["ticket"],
+            "sha256": sha,
+            "filename": "big.bin",
+            "parts": parts,
+        },
+    )
+    assert done.status_code == 201, done.text
+    assert done.json()["sha256"] == sha and done.json()["size"] == len(data)
+    assert fake.objects[("b", f"projects/p1/{sha[:2]}/{sha[2:]}")][0] == data
+    assert _staged(fake) == []
+    again = client.post(
+        "/api/files/uploads/complete",
+        json={"ticket": target["ticket"], "sha256": sha, "parts": parts},
+    )
+    assert again.status_code == 201 and again.json()["sha256"] == sha
+
+    # And onto a record's file field, as the bytes would have gone.
+    ctx = build_local_context(load_config_at(s3_project))
+    try:
+        from civex.testing import build_study
+
+        record = build_study(ctx)
+        ctx.schema_svc.add_field("encounter", "raw", "file")
+        ctx.commit()
+    finally:
+        ctx.close()
+    attached = client.post(
+        f"/api/records/{record.id}/files/raw/stored",
+        json={"sha256": sha, "filename": "big.bin"},
+    )
+    assert attached.status_code == 200, attached.text
+    assert attached.json()["data"]["raw"]["sha256"] == sha
+    missing = client.post(
+        f"/api/records/{record.id}/files/raw/stored",
+        json={"sha256": _sha(b"never sent"), "filename": "x"},
+    )
+    assert missing.status_code == 404
+
+
+def test_without_direct_the_app_is_told_to_send_through_civex(s3_project):
+    toml = s3_project / "_civex" / "config.toml"
+    toml.write_text(toml.read_text() + "direct = false\n")
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    assert client.post("/api/files/uploads", json={"size": 10}).status_code == 501

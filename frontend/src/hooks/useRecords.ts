@@ -24,6 +24,8 @@ import {
 } from '../api/records'
 import type { RecordQueryParams } from '../api/query'
 import { ApiError } from '../api/client'
+import { DirectUnavailable, sendDirect, sendsDirect } from '../api/directUpload'
+import { offeredNow } from './useFeatures'
 import { withProgress } from '../components/files/fileFlows'
 import { useToast } from '../components/ui/ToastProvider'
 import { errorMessage } from '../lib/errors'
@@ -307,13 +309,29 @@ export function useRecordFileSaver(recordId: string): FileSaver {
   const qc = useQueryClient()
   return useCallback<FileSaver>(
     async (field, file, onProgress, signal) => {
-      const record = await recordsApi.attachFile(
-        recordId,
-        field.name,
-        file,
-        onProgress,
-        signal,
-      )
+      const record = await (async () => {
+        if (offeredNow('direct_files') && sendsDirect(file)) {
+          try {
+            // Straight to storage, then onto the record.
+            const ref = await sendDirect(file, onProgress, signal)
+            return await recordsApi.attachStored(
+              recordId,
+              field.name,
+              ref.sha256,
+              file.name,
+            )
+          } catch (err) {
+            if (!(err instanceof DirectUnavailable)) throw err
+          }
+        }
+        return recordsApi.attachFile(
+          recordId,
+          field.name,
+          file,
+          onProgress,
+          signal,
+        )
+      })()
       qc.setQueryData(['record', recordId], record)
       settleRecordCaches(qc, recordId)
       return record

@@ -445,6 +445,9 @@ class HttpSyncTransport:
             raise
         if not answer:  # 204: it has the file already
             return True
+        # Staged uploads are finished with their ticket (an authority before
+        # them sends none, and takes the upload id instead).
+        ticket = answer.get("ticket")
         target = DirectUpload.from_dict(answer)
         start = source.tell()
         parts: list[dict[str, Any]] = []
@@ -459,11 +462,17 @@ class HttpSyncTransport:
 
             _in_parts(source, size, target.part_size, set(), put, self.cancel)
             parts = [{"number": n, "etag": etags[n]} for n in sorted(etags)]
+        done: dict[str, Any] = {"size": size, "parts": parts}
+        if ticket:
+            done["ticket"] = ticket
+        else:
+            done["upload_id"] = target.upload_id
         self._json(
             "POST",
             f"/files/{sha256}/complete",
-            {"size": size, "upload_id": target.upload_id, "parts": parts},
+            done,
             timeout=FINISH_SECONDS,
+            idempotent=True,  # a repeat answers the same
         )
         source.seek(start)
         return True
