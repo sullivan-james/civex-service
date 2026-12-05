@@ -832,17 +832,14 @@ class LibraryService:
         for path in folder:
             if binary_name_problem(path):
                 continue  # the one rule for a file's path: not a place to write
-            try:
-                found = self._library().item(
-                    SCRIPT, path, (pins or {}).get(f"script:{path}")
-                )
-            except NotFoundError:
-                found = None
+            # The listing named this file, so a library that cannot give it is a
+            # failure to say, never a file quietly left out of the install.
+            found = self._library().item(
+                SCRIPT, path, (pins or {}).get(f"script:{path}")
+            )
             target = (base / path).resolve()
-            if (
-                found is None
-                or not target.is_relative_to(base / SCRIPT_FOLDER)
-                or (target.exists() and not replace)
+            if not target.is_relative_to(base / SCRIPT_FOLDER) or (
+                target.exists() and not replace
             ):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)

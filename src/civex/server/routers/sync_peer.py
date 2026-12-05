@@ -1750,7 +1750,7 @@ def library(call: Peer = Depends(peer)):
     return LibraryListResponse(items=[i.to_dict(with_content=False) for i in items])
 
 
-@router.get("/library/{kind}/{name}")
+@router.get("/library/{kind}/{name:path}")
 def library_item(
     kind: str,
     name: str,
@@ -1835,7 +1835,7 @@ def publish(body: LibraryPublishRequest, call: Peer = Depends(peer)):
     return LibraryPublishResponse(**result.to_dict())
 
 
-@router.delete("/library/{kind}/{name}", status_code=204)
+@router.delete("/library/{kind}/{name:path}", status_code=204)
 def unpublish(
     kind: str,
     name: str,
