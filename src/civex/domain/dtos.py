@@ -1046,7 +1046,8 @@ class AuditLogDTO:
     # How the change is stored (`AuditLog.format`): 1 = whole `old_data` and
     # `new_data`; 2 = `delta` (only what changed) with `new_data` the thing's
     # identity; 4 (`audit_diff.THINNED`) = values dropped by retention, only the
-    # identity left in `new_data`. Read the two sides with
+    # identity left in `new_data`; 5 (`SLIM`) = a record's delete, its identity
+    # in `old_data` and its values in the record's row. Read the two sides with
     # `audit_diff.entry_snapshots`.
     delta: dict[str, Any] | None = None
     format: int = 1
@@ -1066,8 +1067,9 @@ class AuditLogDTO:
             "new_data": self.new_data,
             "timestamp": self.timestamp.isoformat(),
             **({"delta": self.delta, "format": self.format} if self.delta else {}),
-            # A thinned entry says so, or a copy would read its identity as values.
-            **({"format": self.format} if self.format == 4 else {}),
+            # A thinned entry or a slim delete says so, or a copy would read its
+            # identity as values.
+            **({"format": self.format} if self.format in (4, 5) else {}),
         }
 
     @classmethod

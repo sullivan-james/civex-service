@@ -69,7 +69,7 @@ from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.field_descriptors import UPLOAD_KEY
 from civex.domain.file_types import FileTypeRule, kind_of
 from civex.domain.file_refs import named_file_refs
-from civex.domain.audit_diff import entry_snapshots
+from civex.domain.audit_diff import SLIM, entry_snapshots
 from civex.domain.merge import value_at
 from civex.domain.sync_page import ACTION_ENTRIES_MAX, budget, take
 from civex.domain.sync import (
@@ -1547,7 +1547,8 @@ class LocalSyncRepository:
                     "old_data": e.old_data,
                     "new_data": e.new_data,
                     "delta": e.delta,
-                    "format": 2 if e.delta is not None else 1,
+                    "format": _format_of(e),
+                    "base_seq": e.base_seq,
                     "op_id": uuid.UUID(e.op) if e.op else None,
                     "timestamp": _parse(e.timestamp),
                     "batch_id": e.batch.id if e.batch is not None else None,
@@ -1642,7 +1643,8 @@ class LocalSyncRepository:
                     "old_data": e.old_data,
                     "new_data": e.new_data,
                     "delta": e.delta,
-                    "format": 2 if e.delta is not None else 1,
+                    "format": _format_of(e),
+                    "base_seq": e.base_seq,
                     "op_id": uuid.UUID(e.op) if e.op else None,
                     "timestamp": _parse(e.timestamp),
                     "batch_id": e.batch.id if e.batch is not None else None,
@@ -2343,6 +2345,37 @@ class LocalSyncRepository:
     def has_entry(self, id: uuid.UUID) -> bool:
         return self._s.get(AuditLog, id) is not None
 
+    def values_before(self, entry_id: uuid.UUID) -> dict[str, Any]:
+        """A record's values, field id by field id, as this project's history
+        has them at `entry_id` (a delete holds none of its own,
+        `audit_diff.SLIM`): what the creates, edits and restores before it set,
+        and for a field changed after it, the value that change started from
+        (a project copied in by snapshot has no history before). A field known
+        neither way, or whose change was thinned, is missing."""
+        row = self._s.get(AuditLog, entry_id)
+        if row is None or row.local_seq is None:
+            return {}
+        values: dict[str, Any] = {}
+        later: dict[str, Any] = {}
+        around = self._s.scalars(
+            select(AuditLog)
+            .where(
+                AuditLog.entity_id == row.entity_id,
+                AuditLog.entity_type == "record",
+                AuditLog.id != row.id,
+                AuditLog.action.in_(("create", "update", "restore")),
+            )
+            .order_by(AuditLog.local_seq)
+        )
+        for e in around:
+            old, new = entry_snapshots(e.old_data, e.new_data, e.delta)
+            if e.local_seq is not None and e.local_seq < row.local_seq:
+                values.update((new or {}).get("data") or {})
+            else:
+                for fid, v in ((old or {}).get("data") or {}).items():
+                    later.setdefault(fid, v)
+        return {**values, **later}
+
     def pending_entries(self, limit: int) -> list[SyncEntry]:
         """Changes made here that the authority has not been sent, oldest first:
         `limit` of them, and the rest of every action with an entry among them (a
@@ -2773,6 +2806,46 @@ class LocalSyncRepository:
         )
         self._expire_entries()
 
+    def changed_by_others(
+        self, record_ids: list[uuid.UUID], device_id: str | None
+    ) -> dict[uuid.UUID, int]:
+        """For each of these records, the highest feed number of a change to it
+        that the device `device_id` did not make (the authority's own, or
+        another device's; as the authority keeps it, from the device's token):
+        what a delete made at an earlier number did not see. Records nobody
+        else changed are left out. Below the feed floor history may be gone
+        (retention): every record counts as changed up to it, so a delete made
+        before the floor is never taken on trust. Through
+        `ix_audit_log_entity`."""
+        try:
+            mine = uuid.UUID(str(device_id)) if device_id else None
+        except ValueError:
+            mine = None
+        out: dict[uuid.UUID, int] = {}
+        for at in range(0, len(record_ids), 500):
+            q = (
+                select(AuditLog.entity_id, func.max(AuditLog.hub_seq))
+                .where(
+                    AuditLog.entity_id.in_(record_ids[at : at + 500]),
+                    AuditLog.entity_type == "record",
+                    AuditLog.hub_seq.is_not(None),
+                    AuditLog.action.in_(("create", "update", "restore")),
+                )
+                .group_by(AuditLog.entity_id)
+            )
+            if mine is not None:
+                q = q.where(
+                    or_(AuditLog.device_id.is_(None), AuditLog.device_id != mine)
+                )
+            out.update(
+                {rid: int(seq) for rid, seq in self._s.execute(q) if seq is not None}
+            )
+        floor = self._s.scalar(select(SyncMeta.feed_floor).where(SyncMeta.id == 1))
+        if floor:
+            for rid in record_ids:
+                out[rid] = max(out.get(rid, 0), int(floor))
+        return out
+
     def latest_hlc(self) -> str | None:
         return newest_stamp.newest(self._s)
 
@@ -2929,7 +3002,8 @@ class LocalSyncRepository:
                 old_data=entry.old_data,
                 new_data=entry.new_data,
                 delta=entry.delta,
-                format=2 if entry.delta is not None else 1,
+                format=_format_of(entry),
+                base_seq=entry.base_seq,
                 op_id=uuid.UUID(entry.op) if entry.op else None,
                 timestamp=_parse(entry.timestamp),
                 batch_id=batch_id,
@@ -3246,9 +3320,17 @@ class LocalSyncRepository:
                 superseded=r.id in superseded,
                 delta=r.delta,
                 op=str(r.op_id) if r.op_id else None,
+                base_seq=r.base_seq,
             ).on_the_wire()
             for r in rows
         ]
+
+
+def _format_of(entry: SyncEntry) -> int:
+    """How an entry from sync is stored (`AuditLog.format`)."""
+    if entry.action == "delete" and entry.entity_type == "record":
+        return SLIM
+    return 2 if entry.delta is not None else 1
 
 
 def record_values(snap: dict[str, Any]) -> dict[str, Any]:

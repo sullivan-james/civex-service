@@ -1001,6 +1001,10 @@ class SyncService:
             # A delete sets nothing. What there is to see is what the other side
             # did meanwhile (the reason it was not applied): the record as it was
             # when it was deleted, and as it is now. `_describe` fills in "now".
+            # A record's delete holds no values (`audit_diff.SLIM`): they are
+            # read from the history before it.
+            if not before:
+                before = self._repo.values_before(entry.id)
             return entry.action, {fid: (before[fid], _NOW) for fid in sorted(before)}
         return entry.action, {
             fid: (before.get(fid), after.get(fid))

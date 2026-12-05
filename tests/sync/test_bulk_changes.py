@@ -148,11 +148,11 @@ def with_label(create: SyncEntry, label: str) -> SyncEntry:
     )
 
 
-def both(pair, batches, calls=None):
+def both(pair, batches, calls=None, name="laptop"):
     """Send each batch to both authorities; answers and rows must agree."""
     out = []
     for batch in batches:
-        answers = [send(a, batch) for a in pair]
+        answers = [send(a, batch, name) for a in pair]
         assert answers[0] == answers[1]
         assert rows(pair[0]) == rows(pair[1])
         out.append(answers[0][0])
@@ -236,7 +236,7 @@ def test_a_record_edited_on_the_server_is_kept_not_deleted(project, pair, spy):
         send(a, first)
     gone = f.deleted(ids)
     mine = {e.entity_id: e for e in made if e.entity_type == "record"}
-    both(pair, [[edit_entry(mine[ids[2]])]])
+    both(pair, [[edit_entry(mine[ids[2]])]], name="phone")  # (another device)
     answers = both(pair, [gone])
     statuses = {e.entity_id: r[1] for e, r in zip(gone, answers[0])}
     assert statuses[ids[2]] == "conflict"

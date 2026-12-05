@@ -40,6 +40,8 @@ def wire(obj: Any) -> Any:
 
 def join(authority, device) -> None:
     """Make `device` a copy of `authority` as it is now, as joining would."""
+    head = authority.authority_svc.head()  # (numbers its own changes, as a join)
+    authority.commit()
     for kind in ENTITY_ORDER:
         after = None
         while True:
@@ -49,7 +51,7 @@ def join(authority, device) -> None:
             if len(items) < 200:
                 break
             after = snapshot_cursor(items[-1])
-    device.sync_repo.set_cursor(authority.sync_repo.head_seq())
+    device.sync_repo.set_cursor(head)
     device.sync_repo.mark_all_synced()
     device.commit()
 

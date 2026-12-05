@@ -12,7 +12,7 @@ import pytest
 
 from civex.context import AppContext
 from civex.db.models import AuditLog
-from civex.domain.audit_diff import identity, make_delta
+from civex.domain.audit_diff import SLIM, identity, make_delta
 
 
 @pytest.fixture()
@@ -26,7 +26,7 @@ def old_survey(ctx: AppContext, make_schema, make_collection, make_record, monke
     import civex.repositories.local.audit_repo as audit_repo
 
     with monkeypatch.context() as patched:  # (not undo(): that undoes the chdir)
-        patched.setattr(audit_repo, "stored_form", lambda o, n: (o, n, None, 1))
+        patched.setattr(audit_repo, "written_form", lambda a, k, o, n: (o, n, None, 1))
         made = _survey(ctx, make_schema, make_collection, make_record)
     return made
 
@@ -174,4 +174,6 @@ def test_an_edit_is_stored_as_what_changed_and_a_create_or_delete_whole(
         .filter(AuditLog.entity_id == survey["r1"].id, AuditLog.action == "delete")
         .one()
     )
-    assert gone.format == 1 and gone.old_data["data"]  # what was lost, once
+    # what it was, not its values: those stay in the record's row
+    assert gone.format == SLIM and gone.old_data == identity(gone.old_data)
+    assert "data" not in gone.old_data

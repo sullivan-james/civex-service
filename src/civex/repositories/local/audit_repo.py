@@ -45,7 +45,13 @@ from civex.db.models import (
     Schema,
     SyncMeta,
 )
-from civex.domain.audit_diff import THINNED, identity, stored_form, tombstone
+from civex.domain.audit_diff import (
+    SLIM,
+    THINNED,
+    identity,
+    tombstone,
+    written_form,
+)
 from civex.domain.hlc import tick as hlc_tick
 from civex.domain.ids import row_id
 from civex.domain.audit_filter import AuditFilter
@@ -223,6 +229,7 @@ _COPY_COLUMNS = (
     "actor",
     "device_id",
     "hlc",
+    "base_seq",
 )
 _COPY_JSON = frozenset({"old_data", "new_data", "delta"})
 
@@ -249,6 +256,11 @@ def _copy_value(column: str, value: Any) -> str:
     else:
         text_ = str(value)
     return text_.translate(_COPY_ESCAPES)
+
+
+def _slim(action: str, entity_type: str) -> bool:
+    """Whether `written_form` keeps only identity (a record's delete)."""
+    return action == "delete" and entity_type == "record"
 
 
 class LocalAuditRepository:
@@ -526,6 +538,23 @@ class LocalAuditRepository:
         newest_stamp.note(self._s, self._last_hlc)
         return self._last_hlc
 
+    def _base_seq(self) -> int:
+        """How far into the authority's feed this copy had applied everything:
+        its cursor, lowered below any change it holds but has not applied (held
+        or arriving). A record's delete carries it (`SyncEntry.base_seq`): the
+        authority refuses the delete when anyone else changed the record after
+        it. 0 when this copy follows no authority yet."""
+        cursor = self._s.scalar(select(SyncMeta.cursor).where(SyncMeta.id == 1)) or 0
+        unsettled = self._s.scalar(
+            select(func.min(AuditLog.hub_seq)).where(
+                AuditLog.hub_seq.is_not(None),
+                AuditLog.apply_state.not_in(("applied", "superseded")),
+            )
+        )
+        if unsettled is not None:
+            cursor = min(cursor, unsettled - 1)
+        return max(cursor, 0)
+
     def _current_batch(self) -> uuid.UUID | None:
         if self._batch_id is None and self._batch_spec is not None:
             kind, label, ref = self._batch_spec
@@ -555,7 +584,9 @@ class LocalAuditRepository:
         stamp are one instant and every device that applies the entry stamps
         exactly the same."""
         note_change(self._s, entity_type, entity_id, old_data, new_data)
-        old_data, new_data, delta, form = stored_form(old_data, new_data)
+        old_data, new_data, delta, form = written_form(
+            action, entity_type, old_data, new_data
+        )
         self._s.add(
             AuditLog(
                 action=action,
@@ -571,6 +602,7 @@ class LocalAuditRepository:
                 actor=self._actor,
                 device_id=self._device_id,
                 hlc=self._next_hlc(),
+                base_seq=self._base_seq() if form == SLIM else None,
             )
         )
 
@@ -604,9 +636,12 @@ class LocalAuditRepository:
             )
         total = 0
         rows: list[dict[str, Any]] = []
+        base = self._base_seq() if _slim(action, entity_type) else None
         for entity_id, old_data, new_data in changes:
             note_change(self._s, entity_type, entity_id, old_data, new_data)
-            old_data, new_data, delta, form = stored_form(old_data, new_data)
+            old_data, new_data, delta, form = written_form(
+                action, entity_type, old_data, new_data
+            )
             rows.append(
                 {
                     "id": row_id(),
@@ -623,6 +658,7 @@ class LocalAuditRepository:
                     "actor": self._actor,
                     "device_id": self._device_id,
                     "hlc": self._next_hlc(),
+                    "base_seq": base,
                 }
             )
             total += 1
@@ -662,6 +698,9 @@ class LocalAuditRepository:
             )
         }
         shared_op = _copy_value("op_id", op_id)
+        base = _copy_value(
+            "base_seq", self._base_seq() if _slim(action, entity_type) else None
+        )
         head = f"{fixed['action']}\t{fixed['entity_type']}\t"
         tail = (
             f"\t{fixed['timestamp']}\t{fixed['batch_id']}\t{fixed['actor']}\t"
@@ -671,7 +710,9 @@ class LocalAuditRepository:
         lines: list[str] = []
         for entity_id, old_data, new_data in changes:
             note_change(self._s, entity_type, entity_id, old_data, new_data)
-            old_data, new_data, delta, form = stored_form(old_data, new_data)
+            old_data, new_data, delta, form = written_form(
+                action, entity_type, old_data, new_data
+            )
             op_text = (
                 _copy_value("op_id", ops[entity_id])
                 if ops and entity_id in ops
@@ -681,7 +722,7 @@ class LocalAuditRepository:
             lines.append(
                 f"{row_id()}\t{head}{entity_id}\t{_copy_json(old_data)}\t"
                 f"{_copy_json(new_data)}\t{_copy_json(delta)}\t{form}\t{op_text}"
-                f"{tail}{hlc}\n"
+                f"{tail}{hlc}\t{base}\n"
             )
             total += 1
             if len(lines) >= _COPY_CHUNK:
@@ -1236,9 +1277,32 @@ class LocalAuditRepository:
             AuditLog.sync_state != "rejected",
             AuditLog.entity_type == "record",
             AuditLog.action != "purge",
-            AuditLog.format != THINNED,
+            AuditLog.format.not_in((THINNED, SLIM)),
             AuditLog.apply_state.in_(("applied", "superseded")),
         ]
+
+    def record_values(self, entry_id: uuid.UUID) -> dict[str, Any] | None:
+        """What a record's delete (`SLIM`) held: the record's values as its
+        row holds them, while that delete is the record's latest change and the
+        record is still deleted (after a restore the row says what it is now,
+        not what was deleted). None otherwise."""
+        entry = self._s.get(AuditLog, entry_id)
+        if entry is None or entry.entity_id is None:
+            return None
+        row = self._s.get(Record, entry.entity_id)
+        if row is None or row.deleted_at is None:
+            return None
+        later = self._s.scalar(
+            select(AuditLog.id)
+            .where(
+                AuditLog.entity_id == entry.entity_id,
+                AuditLog.entity_type == "record",
+                AuditLog.local_seq > entry.local_seq,
+                AuditLog.action.in_(("create", "update", "restore", "delete")),
+            )
+            .limit(1)
+        )
+        return dict(row.data or {}) if later is None else None
 
     def first_recent_number(self, before: datetime) -> int | None:
         """The lowest feed number (`hub_seq`) of an entry from `before` on: no
@@ -1527,6 +1591,19 @@ class LocalAuditRepository:
                         f.search, autoescape=True
                     ),
                     cast(AuditLog.delta, String).icontains(f.search, autoescape=True),
+                    # a record's delete holds no values: its record's row does,
+                    # while it is deleted
+                    and_(
+                        AuditLog.format == SLIM,
+                        AuditLog.entity_id.in_(
+                            select(Record.id).where(
+                                Record.deleted_at.is_not(None),
+                                cast(Record.data, String).icontains(
+                                    f.search, autoescape=True
+                                ),
+                            )
+                        ),
+                    ),
                     AuditLog.batch_id.in_(
                         select(AuditBatch.id).where(
                             AuditBatch.label.icontains(f.search, autoescape=True)

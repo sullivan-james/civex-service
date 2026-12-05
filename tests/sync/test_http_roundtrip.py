@@ -155,3 +155,49 @@ def test_connect_and_pull_leave_no_open_sockets(project, server, monkeypatch):
     assert made
     sync_transport.close_shared()
     assert [t._wire.open_connections() for t in made] == [0] * len(made)
+
+
+def test_a_delete_that_never_saw_an_edit_is_refused_over_the_wire(
+    project, server, tmp_path, monkeypatch
+):
+    """Protocol 8: a record's delete carries the device's feed position
+    (`base_seq`), not the record's values; over the real wire it still reaches
+    the authority, which keeps the record another device edited since."""
+    from civex.testing.convergence import live
+
+    url, invite, authority = server
+    first = project("first")
+    populate(first)
+    assert first.sync_svc.connect(url, invite) == "seeded"
+    first.commit()
+    _, invite2 = authority.device_keys.invite("tablet")
+    authority.commit()
+    # (another machine: two copies on one machine are one device to it)
+    here = os.environ.get("CIVEX_USER_STATE")
+    there = str(tmp_path / "tablet-state.toml")
+    monkeypatch.setenv("CIVEX_USER_STATE", there)
+    second = project("second")
+    assert second.sync_svc.connect(url, invite2) == "joined"
+    second.commit()
+
+    def on(machine):
+        if machine is None:
+            monkeypatch.delenv("CIVEX_USER_STATE", raising=False)
+        else:
+            monkeypatch.setenv("CIVEX_USER_STATE", machine)
+
+    target = live(second)[0]
+    on(here)
+    first.record_svc.update(str(target.id), {"site": "edited on first"})
+    first.commit()
+    first.sync_svc.sync()
+
+    on(there)
+    second.record_svc.delete(str(target.id))  # before pulling first's edit
+    second.commit()
+    sent = second.sync_repo.pending_entries(10)
+    assert [e.action for e in sent] == ["delete"] and sent[0].base_seq is not None
+    second.sync_svc.sync()
+    assert {c.kind for c in second.sync_svc.conflicts()} == {"edit_vs_delete"}
+    kept = authority.record_svc.get(str(target.id))
+    assert kept.deleted_at is None and kept.data["site"] == "edited on first"

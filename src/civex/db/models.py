@@ -664,12 +664,17 @@ class AuditLog(Base):
     # How the change is stored: 1 = whole `old_data`/`new_data` snapshots; 2 =
     # `delta`, only what changed ({path: {"before", "after"}}, `path` an
     # attribute or `data.<field id>`), with `new_data` holding the thing's
-    # identity (`audit_diff.IDENTITY_KEYS`). Read either through
-    # `audit_diff.entry_snapshots`, never by looking at the columns directly.
+    # identity (`audit_diff.IDENTITY_KEYS`); 4 = thinned by retention, 5 = a
+    # record's delete, identity only (`audit_diff.THINNED`, `SLIM`). Read
+    # either through `audit_diff.entry_snapshots`, never by looking at the
+    # columns directly.
     delta: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
     format: Mapped[int] = mapped_column(
         SmallInteger, nullable=False, default=1, server_default="1"
     )
+    # A record's delete: how far into the authority's feed the deleting copy had
+    # applied everything (`SyncEntry.base_seq`). None for anything else.
+    base_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # The order entries were written on this machine, numbered by the database
     # (a sequence on PostgreSQL, a trigger on SQLite; migration e8b4f2c6a917),
     # so every write path gets one. Changes are sent in this order. None for
