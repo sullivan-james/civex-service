@@ -656,7 +656,8 @@ class LocalWorkflowJobRepository:
                 )
                 .all()
             )
-            for step, plugin, status, pos, n, secs, longest, error in rows:
+            for row in rows:
+                step, plugin, status, pos, n, secs, longest, error = tuple(row)
                 st = out.setdefault(
                     step,
                     {
