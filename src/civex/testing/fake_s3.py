@@ -11,13 +11,16 @@ signed with and the bytes must hash to it.
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import io
 import threading
+import time
 import urllib.parse
 import uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Callable
 from typing import Any
 
 
@@ -54,8 +57,47 @@ class _Paginator:
         return self._pages
 
 
+class ReadTimeoutError(Exception):
+    """Named like botocore's: a request that timed out."""
+
+
+def _api(method: Callable[..., Any]) -> Callable[..., Any]:
+    """A call of the client's API: faults injected for it are raised first
+    (`fail_next`), it takes `delay` seconds, and the calls in flight at once
+    are counted (`in_flight`, `peak_in_flight`)."""
+
+    @functools.wraps(method)
+    def call(self: FakeS3, *args: Any, **kwargs: Any) -> Any:
+        name = method.__name__
+        with self._lock:
+            queued = self.faults.get(name)
+            fault = queued.pop(0) if queued else None
+            self.in_flight += 1
+            self.peak_in_flight = max(self.peak_in_flight, self.in_flight)
+        try:
+            if self.delay:
+                time.sleep(self.delay)
+            if fault is not None:
+                self.calls.append(f"{name}!")
+                raise fault
+            return method(self, *args, **kwargs)
+        finally:
+            with self._lock:
+                self.in_flight -= 1
+
+    return call
+
+
 class FakeS3:
     def __init__(self, serve: bool = False, page_size: int = 2) -> None:
+        self._lock = threading.Lock()
+        # Errors to raise, per API method, before doing it (`fail_next`).
+        self.faults: dict[str, list[Exception]] = {}
+        # Seconds each API call takes (a bucket on hard disks: ~0.3 s), and
+        # how many ran at once.
+        self.delay = 0.0
+        self.in_flight = 0
+        self.peak_in_flight = 0
         self.objects: dict[tuple[str, str], tuple[bytes, datetime]] = {}
         self.uploads: dict[str, dict[str, Any]] = {}
         # The full-object SHA-256 (base64) S3 keeps for an object put whole
@@ -88,6 +130,7 @@ class FakeS3:
 
     # -- boto3 client shape ----------------------------------------------
 
+    @_api
     def put_object(
         self, Bucket: str, Key: str, Body: Any, ChecksumSHA256: str | None = None
     ) -> dict[str, Any]:
@@ -98,6 +141,7 @@ class FakeS3:
         self._keep(Bucket, Key, data, ChecksumSHA256)
         return {"ETag": _etag(data)}
 
+    @_api
     def upload_file(
         self, Filename: str, Bucket: str, Key: str, ExtraArgs: Any = None
     ) -> None:
@@ -105,6 +149,7 @@ class FakeS3:
         with open(Filename, "rb") as f:
             self.objects[(Bucket, Key)] = (f.read(), _now())
 
+    @_api
     def copy_object(
         self, Bucket: str, Key: str, CopySource: dict[str, str]
     ) -> dict[str, Any]:
@@ -113,6 +158,7 @@ class FakeS3:
         self._keep(Bucket, Key, data)
         return {"CopyObjectResult": {"ETag": _etag(data)}}
 
+    @_api
     def upload_part_copy(
         self,
         Bucket: str,
@@ -129,6 +175,7 @@ class FakeS3:
         self.uploads[UploadId]["parts"][int(PartNumber)] = part
         return {"CopyPartResult": {"ETag": _etag(part)}}
 
+    @_api
     def get_object(self, Bucket: str, Key: str, Range: str | None = None) -> dict:
         self.calls.append("get_object")
         data = self._get(Bucket, Key)
@@ -137,6 +184,7 @@ class FakeS3:
             data = data[int(start) : (int(end) + 1) if end else None]
         return {"Body": _Body(data), "ContentLength": len(data)}
 
+    @_api
     def head_object(
         self, Bucket: str, Key: str, ChecksumMode: str | None = None
     ) -> dict[str, Any]:
@@ -149,6 +197,7 @@ class FakeS3:
             answer["ChecksumType"] = "FULL_OBJECT"
         return answer
 
+    @_api
     def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]:
         self.calls.append("delete_object")
         self.objects.pop((Bucket, Key), None)
@@ -185,6 +234,7 @@ class FakeS3:
             return _Paginator([{"Uploads": uploads}] if uploads else [{}])
         raise ValueError(name)
 
+    @_api
     def create_multipart_upload(self, Bucket: str, Key: str) -> dict[str, Any]:
         self.calls.append("create_multipart_upload")
         upload_id = uuid.uuid4().hex
@@ -196,6 +246,7 @@ class FakeS3:
         }
         return {"UploadId": upload_id}
 
+    @_api
     def upload_part(
         self, Bucket: str, Key: str, UploadId: str, PartNumber: int, Body: Any
     ) -> dict[str, Any]:
@@ -205,6 +256,7 @@ class FakeS3:
         self.uploads[UploadId]["parts"][int(PartNumber)] = data
         return {"ETag": _etag(data)}
 
+    @_api
     def complete_multipart_upload(
         self, Bucket: str, Key: str, UploadId: str, MultipartUpload: dict[str, Any]
     ) -> dict[str, Any]:
@@ -221,6 +273,7 @@ class FakeS3:
         self._keep(Bucket, Key, data)
         return {}
 
+    @_api
     def abort_multipart_upload(self, Bucket: str, Key: str, UploadId: str) -> dict:
         self.calls.append("abort_multipart_upload")
         self.uploads.pop(UploadId, None)
@@ -258,6 +311,20 @@ class FakeS3:
         return f"{self.base}{path}?{urllib.parse.urlencode(query)}"
 
     # -- for tests ----------------------------------------------------------
+
+    def fail_next(
+        self, method: str, error: str | Exception = "SlowDown", times: int = 1
+    ) -> None:
+        """The next `times` calls of `method` fail with `error` (a client
+        error's code, e.g. "SlowDown" for a 503, or an exception) before doing
+        anything."""
+        fault = (
+            ClientError(error, "Please reduce your request rate.")
+            if isinstance(error, str)
+            else error
+        )
+        with self._lock:
+            self.faults.setdefault(method, []).extend([fault] * times)
 
     def expire_urls(self) -> None:
         """Every presigned URL made so far now answers as an expired one."""

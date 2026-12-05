@@ -113,6 +113,16 @@ DEVICE_LOGIN = "device_login"
 # /files/{sha}/complete` records it, and `GET /files/{sha}` answers 307. An
 # authority offers it when its host has the feature of the same name.
 DIRECT_FILES = features.DIRECT_FILES
+# Where files go straight to storage, a device still sends the small ones in
+# packs through the authority (one request for many, which the authority
+# streams into storage several at once), and only those above this go
+# straight: each of those costs requests of its own, worth it only when the
+# bytes are many.
+DIRECT_PACK_FILE_MAX = 4 * 1024 * 1024
+# Under `direct_files`, many files in one request (protocol 7): `POST
+# /files/uploads` (targets and tickets), `POST /files/uploads/complete` (done),
+# and `POST /files/downloads` (where to fetch them); at most this many a request.
+FILE_BATCH_MAX = 100
 
 # The order a project's things must exist in: each refers to the ones before it.
 ENTITY_ORDER = (

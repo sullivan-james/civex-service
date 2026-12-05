@@ -105,12 +105,16 @@ Files move in the background, on their own, beside syncing.
   then it is marked **on the server**.
 - **Straight to storage:** an authority whose files are in a bucket (see
   [Storage volumes](storage.md#files-in-a-bucket-instead)) offers `direct_files`:
-  a device asks it where to put a file and sends the bytes to the bucket itself,
-  then tells the authority it is done; downloads are a redirect to the bucket.
-  The authority only says where and records what arrived. An older device, or an
-  authority with its files on drives, streams them as before.
-- **Packs and parts:** small files go many to a request (`file_packs`; not where
-  files go straight to a bucket, about
+  a device sends files over 4 MiB to the bucket itself, up to 100 to a
+  handshake (`POST /files/uploads` answers where and gives a ticket each,
+  `POST /files/uploads/complete` finishes them), as many at once as fit about
+  64 MiB in flight (at most 24). Smaller files still go in packs through the
+  authority, which puts them into the bucket several at once. Downloads ask for
+  up to 100 links in one request (`POST /files/downloads`) and fetch each
+  straight from the bucket, many at once; a big one comes in ranges. The
+  authority only says where and records what arrived. An authority with its
+  files on drives streams them as before.
+- **Packs and parts:** small files go many to a request (`file_packs`; about
   32 MiB or 100 files, four requests at a time, answered per file), and a big
   file goes in 16 MiB parts four at a time (S3 multipart in a bucket, else
   `file_parts` on an authority with files on drives, resumable per part). Both

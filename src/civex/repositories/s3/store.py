@@ -30,7 +30,10 @@ import tempfile
 import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import AsyncIterable, Callable, Iterable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import wait as futures_wait
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, BinaryIO, cast
 
@@ -87,6 +90,143 @@ _UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 # Direct uploads are staged here (under the prefix) until checked and copied
 # to their own key; a staging object never completed is swept by the host.
 STAGING_DIR = "incoming"
+# Many objects at once (`store_many`, `exists_many`, `sizes_of`, a batch of
+# uploads begun or finished, `copy_objects`): a bucket on hard disks answers
+# each request in a fixed ~0.3 s whatever its size, so the time goes on
+# requests one after another, and side by side they scale. This many at once
+# per call; the client keeps as many connections open as all calls together
+# may use.
+S3_WORKERS = 16
+S3_POOL_CONNECTIONS = 64
+# Bytes held in memory at once by one call that sends or reads many files (a
+# pack streamed into the bucket, a pack read ahead out of it): a file is taken
+# only while what is in flight is under this. A file above S3_BUFFER_FILE_MAX
+# goes through a temporary file instead of memory.
+S3_BUFFER_BYTES = 64 * 1024**2
+S3_BUFFER_FILE_MAX = 8 * 1024**2
+# A request the bucket answers "slow down" (503 SlowDown), a 5xx, or that
+# times out, is sent again after a pause that doubles, S3_TRIES times in all.
+S3_TRIES = 5
+S3_BACKOFF_SECONDS = 0.2
+S3_BACKOFF_MAX_SECONDS = 5.0
+_RETRY_CODES = (
+    "SlowDown",
+    "ServiceUnavailable",
+    "503",
+    "RequestTimeout",
+    "RequestTimeoutException",
+    "InternalError",
+    "500",
+    "502",
+    "504",
+    "Throttling",
+    "ThrottlingException",
+)
+# botocore's and urllib3's names for a request that timed out or lost its
+# connection (matched by name: botocore is imported only when needed).
+_RETRY_ERRORS = frozenset(
+    {
+        "ReadTimeoutError",
+        "ConnectTimeoutError",
+        "EndpointConnectionError",
+        "ConnectionClosedError",
+        "ResponseStreamingError",
+        "IncompleteReadError",
+        "TimeoutError",
+        "ConnectionResetError",
+    }
+)
+_sleep = time.sleep  # (tests make the pauses instant)
+
+
+def _retryable(error: BaseException) -> bool:
+    """A bucket error that trying again after a pause may cure."""
+    seen: BaseException | None = error
+    while seen is not None:
+        if isinstance(seen, Exception) and _is_code(seen, *_RETRY_CODES):
+            return True
+        if type(seen).__name__ in _RETRY_ERRORS:
+            return True
+        seen = seen.__cause__
+    return False
+
+
+def _with_retries(method: Any, *args: Any, **kwargs: Any) -> Any:
+    """`method(*args, **kwargs)`, sent again on SlowDown, a 5xx or a timeout,
+    after a pause that doubles (with jitter), S3_TRIES times in all. Every call
+    civex makes carries its body as bytes or a path, so sending it again sends
+    the same thing."""
+    import random
+
+    attempt = 1
+    while True:
+        try:
+            return method(*args, **kwargs)
+        except Exception as e:
+            if attempt >= S3_TRIES or not _retryable(e):
+                raise
+            pause = min(S3_BACKOFF_MAX_SECONDS, S3_BACKOFF_SECONDS * 2 ** (attempt - 1))
+            log.debug("the bucket said %s; trying again in %.1f s", e, pause)
+            _sleep(pause * (0.5 + random.random() / 2))
+            attempt += 1
+
+
+_POOL: ThreadPoolExecutor | None = None
+_POOL_LOCK = threading.Lock()
+
+
+def bucket_pool() -> ThreadPoolExecutor:
+    """The one pool every bucket request civex sends side by side goes
+    through. Only single requests run on it, never work that waits on it in
+    turn, so it cannot deadlock; each call keeps its own window inside it."""
+    global _POOL
+    with _POOL_LOCK:
+        if _POOL is None:
+            _POOL = ThreadPoolExecutor(
+                S3_POOL_CONNECTIONS, thread_name_prefix="civex-bucket"
+            )
+        return _POOL
+
+
+def in_parallel(
+    work: Callable[[Any], Any],
+    items: Iterable[Any],
+    workers: int | None = None,
+    budget: int | None = None,
+    cost: Callable[[Any], int] | None = None,
+) -> Iterator[tuple[Any, Future[Any]]]:
+    """Run `work(item)` for each item on the bucket pool, at most `workers` at
+    once, yielding (item, its finished future) in the order the items came.
+    Items are taken from `items` only as room frees up, so a lazy iterable is
+    never read far ahead. With a `budget`, the items on their way or waiting
+    to be taken cost at most that many bytes together (`cost(item)`; one item
+    is always let through). Leaving early cancels what has not started and
+    waits for what has."""
+    width = max(1, workers or S3_WORKERS)
+    pool = bucket_pool()
+    flying: deque[tuple[Any, Future[Any]]] = deque()
+    held = 0
+    try:
+        for item in items:
+            price = cost(item) if cost is not None else 0
+            while flying and (
+                len(flying) >= width or (budget is not None and held + price > budget)
+            ):
+                head = flying.popleft()
+                futures_wait([head[1]])
+                if cost is not None:
+                    held -= cost(head[0])
+                yield head
+            flying.append((item, pool.submit(work, item)))
+            held += price
+        while flying:
+            head = flying.popleft()
+            futures_wait([head[1]])
+            yield head
+    finally:
+        for _, future in flying:
+            future.cancel()
+        futures_wait([f for _, f in flying])
 
 
 def _is_code(error: Exception, *codes: str) -> bool:
@@ -212,7 +352,13 @@ def _build_client(config: S3Config) -> Any:
         session = boto3.session.Session(
             profile_name=config.profile, region_name=config.region
         )
-    options: dict[str, Any] = {"signature_version": "s3v4"}
+    options: dict[str, Any] = {
+        "signature_version": "s3v4",
+        # Enough connections for every request civex sends side by side.
+        "max_pool_connections": S3_POOL_CONNECTIONS,
+        # civex sends again itself (`_with_retries`): the two don't multiply.
+        "retries": {"mode": "standard", "total_max_attempts": 2},
+    }
     if config.endpoint:
         # MinIO and friends serve one host: the bucket is in the path.
         options["s3"] = {"addressing_style": "path"}
@@ -238,8 +384,11 @@ class _Reader:
         if self._body is None:
             if self._pos >= self._size:
                 return None
-            answer = self._client.get_object(
-                Bucket=self._bucket, Key=self._key, Range=f"bytes={self._pos}-"
+            answer = _with_retries(
+                self._client.get_object,
+                Bucket=self._bucket,
+                Key=self._key,
+                Range=f"bytes={self._pos}-",
             )
             self._body = answer["Body"]
         return self._body
@@ -437,14 +586,14 @@ class S3ObjectStore:
     def has_inventory(self) -> bool:
         return self._session is not None
 
-    def put_path_expecting(self, path: Path, sha256: str) -> int:
+    def put_path_expecting(self, path: Path, sha256: str, check: bool = True) -> int:
         """Send the file at `path` as `sha256`: ValidationError (nothing kept,
         nothing recorded) if its bytes are not `sha256`. The bytes sent are the
         bytes hashed (one open handle, read once; a single PUT also carries the
         checksum for S3 to check). Returns its size."""
         with path.open("rb") as f:
             size = os.fstat(f.fileno()).st_size
-            self.put_reader(cast(BinaryIO, f), sha256, size)
+            self.put_reader(cast(BinaryIO, f), sha256, size, check=check)
             return size
 
     def confirm_held(self, shas: Iterable[str]) -> set[str]:
@@ -463,6 +612,126 @@ class S3ObjectStore:
             if sha not in held:
                 self._unregister(sha)
         return held
+
+    # -- many at once --------------------------------------------------------
+
+    def detached(self) -> S3ObjectStore:
+        """This bucket and client with no session: what another thread may use
+        (the inventory, a database session, stays with the caller's thread,
+        which records what the twin stored with `record_stored`)."""
+        twin = S3ObjectStore(self._cfg, client=self.client)
+        twin._injected = self._injected
+        return twin
+
+    def record_stored(self, sha256: str, size: int, verified: bool = True) -> None:
+        """Record a file a detached twin stored (on the caller's thread)."""
+        self._register(sha256, size, verified=verified)
+
+    def put_known(self, sha256: str, body: bytes | Path, size: int) -> None:
+        """Send content civex has hashed itself as `sha256` to its key, held
+        in memory (`bytes`, one PUT that the bucket checks against the hash)
+        or in a file (sent in parts when big). Bucket only, any thread:
+        nothing is asked first and nothing is recorded."""
+        bucket, key = self._cfg.bucket, self.key_of(sha256)
+        if isinstance(body, Path):
+            self._call(self.client.upload_file, str(body), bucket, key)
+        else:
+            self._call(
+                self.client.put_object,
+                Bucket=bucket,
+                Key=key,
+                Body=bytes(body),
+                ChecksumSHA256=_b64(sha256),
+            )
+
+    def store_many(
+        self,
+        files: Iterable[tuple[str, int, bytes | Path]],
+        workers: int | None = None,
+    ) -> list[str]:
+        """Store files civex has hashed itself, (sha256, size, the bytes or a
+        file holding them), several at once; those held already are skipped.
+        `files` is read only as room frees up. Recorded on this thread as each
+        arrives; the ones stored, in order. A failure (the bucket can't be
+        reached) is raised once what was on its way has landed and been
+        recorded."""
+        twin = self.detached()
+
+        def wanted() -> Iterator[tuple[str, int, bytes | Path]]:
+            for sha, size, body in files:
+                if self._session is None or not self.exists(sha):
+                    yield sha, size, body
+
+        stored: list[str] = []
+        error: Exception | None = None
+        for (sha, size, _), done in in_parallel(
+            lambda f: twin.put_known(f[0], f[2], f[1]), wanted(), workers
+        ):
+            try:
+                done.result()
+            except Exception as e:  # noqa: BLE001 - raised below
+                error = error or e
+                continue
+            self._register(sha, size, verified=True)
+            stored.append(sha)
+        if error is not None:
+            raise error
+        return stored
+
+    def read_many(
+        self,
+        files: Iterable[tuple[str, int]],
+        workers: int | None = None,
+        budget: int | None = None,
+    ) -> Iterator[tuple[str, BinaryIO | None]]:
+        """Read files (sha256, size) from the bucket ahead of the caller,
+        several at once, handed over in order: each a reader of its bytes
+        (memory up to S3_BUFFER_FILE_MAX, else a temporary file), or None when
+        the bucket hasn't got it at that size. What is read ahead and not yet
+        taken stays within `budget` bytes of memory. Bucket only: no
+        inventory, so any thread may use it. The caller closes each reader."""
+        import io
+
+        limit = budget or S3_BUFFER_BYTES
+
+        def fetch(item: tuple[str, int]) -> BinaryIO | None:
+            sha, size = item
+            spool: BinaryIO = (
+                cast(BinaryIO, io.BytesIO())
+                if size <= S3_BUFFER_FILE_MAX
+                else cast(BinaryIO, tempfile.TemporaryFile())
+            )
+            reader = _Reader(self.client, self._cfg.bucket, self.key_of(sha), size)
+            try:
+                got = 0
+                while chunk := reader.read(_CHUNK):
+                    spool.write(chunk)
+                    got += len(chunk)
+                if got != size:
+                    spool.close()
+                    return None
+            except Exception as e:
+                spool.close()
+                if _is_missing(e):
+                    return None
+                raise VolumeUnavailableError(
+                    f"The bucket '{self._cfg.bucket}' can't be reached: {e}"
+                ) from e
+            finally:
+                reader.close()
+            spool.seek(0)
+            return spool
+
+        def cost(item: tuple[str, int]) -> int:
+            return item[1] if item[1] <= S3_BUFFER_FILE_MAX else 0
+
+        for (sha, _), done in in_parallel(fetch, files, workers, limit, cost):
+            yield sha, done.result()
+
+    def lane(self, workers: int | None = None, budget: int | None = None) -> PutLane:
+        """Files read one after another (a pack), each sent to the bucket while
+        the next is read: see `PutLane`."""
+        return PutLane(self, workers or S3_WORKERS, budget or S3_BUFFER_BYTES)
 
     def copy_from(self, source: S3ObjectStore, sha256: str, size: int) -> None:
         """Have the bucket copy `source`'s object here itself (`copy_object`,
@@ -528,14 +797,17 @@ class S3ObjectStore:
                 )
             raise
 
-    def put_reader(self, reader: BinaryIO, sha256: str, size: int) -> bool:
+    def put_reader(
+        self, reader: BinaryIO, sha256: str, size: int, check: bool = True
+    ) -> bool:
         """Store the `size` bytes read from `reader` as `sha256`, hashed as
         they go, with no scratch file: one PUT for a small file, else a
         multipart upload fed one part at a time (a part of memory, not the
         file). The object is kept only if its bytes are `sha256` (ValidationError
         otherwise, and nothing is left in the bucket under that key). False,
-        and nothing sent, when the bucket already holds it."""
-        if self.exists(sha256):
+        and nothing sent, when the bucket already holds it (not asked with
+        `check` False: the caller knows it doesn't)."""
+        if check and self.exists(sha256):
             return False
         bucket, key = self._cfg.bucket, self.key_of(sha256)
         hasher = hashlib.sha256()
@@ -603,7 +875,7 @@ class S3ObjectStore:
         """One call to the bucket, with a failure to reach it said in civex's
         terms (the volume isn't available; trying again may work)."""
         try:
-            return method(*args, **kwargs)
+            return _with_retries(method, *args, **kwargs)
         except Exception as e:
             if _is_missing(e):
                 raise
@@ -641,11 +913,32 @@ class S3ObjectStore:
 
     def exists_many(self, shas: Iterable[str]) -> set[str]:
         """Which of these are held: from the inventory in one lookup when there
-        is one, else each asked of the bucket."""
+        is one, else asked of the bucket, several at once."""
         wanted = list(dict.fromkeys(shas))
         if self._session is not None:
             return set(self.copies(wanted))
-        return {sha for sha in wanted if self._head(sha) is not None}
+        return set(self._heads(wanted))
+
+    def sizes_of(self, shas: Iterable[str]) -> dict[str, int]:
+        """The size of each of these that is held: the inventory asked once,
+        and what it doesn't know asked of the bucket, several at once."""
+        wanted = list(dict.fromkeys(shas))
+        out: dict[str, int] = {}
+        if self._session is not None:
+            rows = inventory.copies(self._session, wanted, [self.name])
+            out = {sha: r[0][1] for sha, r in rows.items() if r}
+        out.update(self._heads([sha for sha in wanted if sha not in out]))
+        return out
+
+    def _heads(self, shas: list[str]) -> dict[str, int]:
+        """Each object's size, asked of the bucket several at once; those it
+        hasn't got are left out."""
+        out: dict[str, int] = {}
+        for sha, done in in_parallel(self._head, shas):
+            size = done.result()
+            if size is not None:
+                out[sha] = size
+        return out
 
     def size_of(self, sha256: str) -> int | None:
         rows = self.copies([sha256]).get(sha256)
@@ -681,12 +974,8 @@ class S3ObjectStore:
 
     def copies(self, shas: Iterable[str]) -> dict[str, list[tuple[str, int]]]:
         if self._session is None:
-            out: dict[str, list[tuple[str, int]]] = {}
-            for sha in dict.fromkeys(shas):
-                size = self._head(sha)
-                if size is not None:
-                    out[sha] = [(self.name, size)]
-            return out
+            found = self._heads(list(dict.fromkeys(shas)))
+            return {sha: [(self.name, size)] for sha, size in found.items()}
         return inventory.copies(self._session, shas, [self.name])
 
     def copies_of(self, sha256: str) -> list[FileCopy]:
@@ -973,6 +1262,87 @@ class S3ObjectStore:
         and recorded as verified; the staging object is removed either way. A
         file already held is never touched. Asking again after it was done
         answers the same."""
+        if self._promote(
+            upload_id,
+            size,
+            sha256,
+            multipart_id,
+            parts,
+            self._held_at(sha256, size),
+        ):
+            self._register(sha256, size, verified=True)
+        return self._ref(sha256, original_filename, size)
+
+    def complete_uploads(
+        self, uploads: list[StagedUpload], workers: int | None = None
+    ) -> list[FileRef | Exception]:
+        """`complete_upload` for many, several at once (each is a few requests
+        to the bucket: a check, a copy, a look, a removal). In their order,
+        each the file's FileRef, or the error that finishing it met (a
+        ValidationError: nothing of it was stored). The inventory is asked and
+        written on this thread only."""
+        rows = (
+            inventory.copies(self._session, [u.sha256 for u in uploads], [self.name])
+            if self._session is not None
+            else {}
+        )
+        held = {
+            i
+            for i, u in enumerate(uploads)
+            if (r := rows.get(u.sha256)) and r[0][1] == u.size
+        }
+        if self._session is None:
+            sizes = self._heads([u.sha256 for u in uploads])
+            held = {i for i, u in enumerate(uploads) if sizes.get(u.sha256) == u.size}
+
+        def promote(i: int) -> bool:
+            u = uploads[i]
+            return self._promote(
+                u.upload_id, u.size, u.sha256, u.multipart_id, u.parts, i in held
+            )
+
+        out: list[FileRef | Exception] = []
+        copied: list[StagedUpload] = []
+        for i, done in in_parallel(promote, range(len(uploads)), workers):
+            u = uploads[i]
+            try:
+                if done.result():
+                    copied.append(u)
+            except (ValidationError, VolumeUnavailableError) as e:
+                out.append(e)
+                continue
+            out.append(self._ref(u.sha256, u.filename, u.size))
+        # Recorded once the bucket's work is done: no write is held open over
+        # it (on SQLite that would block every other writer meanwhile).
+        for u in copied:
+            self._register(u.sha256, u.size, verified=True)
+        return out
+
+    def upload_targets(
+        self,
+        wanted: list[tuple[str, int, str | None]],
+        workers: int | None = None,
+    ) -> list[DirectUpload | None]:
+        """`upload_target` for many (upload id, size, sha256), several at once
+        (a file in parts costs a request to begin its multipart upload)."""
+        return [
+            done.result()
+            for _, done in in_parallel(
+                lambda w: self.upload_target(w[0], w[1], w[2]), wanted, workers
+            )
+        ]
+
+    def _promote(
+        self,
+        upload_id: str,
+        size: int,
+        sha256: str,
+        multipart_id: str | None,
+        parts: list[UploadedPart] | None,
+        held: bool,
+    ) -> bool:
+        """The bucket's half of `complete_upload` (no inventory: any thread):
+        True when the file was copied to its own key and is to be recorded."""
         bucket, staging = self._cfg.bucket, self.staging_key(upload_id)
         if multipart_id is not None:
             try:
@@ -999,8 +1369,8 @@ class S3ObjectStore:
                     raise
         head = self._head_key(staging, checksum=True)
         if head is None:
-            if self._held_at(sha256, size):
-                return self._ref(sha256, original_filename, size)  # done before
+            if held:
+                return False  # done before
             raise ValidationError("The upload did not arrive: send the file again")
         found, checksum = head
         if found != size:
@@ -1014,8 +1384,8 @@ class S3ObjectStore:
                 digest = self._hash_key(staging, size)
             except FileNotFoundError:
                 # Another finish of the same upload took it meanwhile.
-                if self._held_at(sha256, size):
-                    return self._ref(sha256, original_filename, size)
+                if held or self._head(sha256) == size:
+                    return False
                 raise ValidationError(
                     "The upload did not arrive: send the file again"
                 ) from None
@@ -1024,7 +1394,8 @@ class S3ObjectStore:
                 raise ValidationError(
                     "The file that arrived doesn't match its hash; it was not kept"
                 )
-        if not self._held_at(sha256, size):
+        copied = False
+        if not held:
             origin = {"Bucket": bucket, "Key": staging}
             key = self.key_of(sha256)
             if size <= SINGLE_PUT_MAX:
@@ -1037,9 +1408,9 @@ class S3ObjectStore:
                 raise VolumeUnavailableError(
                     f"The bucket '{bucket}' did not keep the copy; try again"
                 )
-            self._register(sha256, size, verified=True)
+            copied = True
         self._drop(staging)
-        return self._ref(sha256, original_filename, size)
+        return copied
 
     def abort_upload(self, upload_id: str, multipart_id: str | None = None) -> None:
         """Drop a staged upload: its multipart upload, and what was staged."""
@@ -1106,6 +1477,23 @@ class S3ObjectStore:
         except Exception as e:  # noqa: BLE001 - its parts expire with the sweep
             log.debug("Could not drop upload %s: %s", upload_id, e)
 
+    def download_urls(self, shas: Iterable[str]) -> dict[str, str]:
+        """A presigned GET for each of these, which the caller knows are held
+        (no question to the bucket or the inventory: a URL is signed here).
+        Empty unless this store hands out URLs (`direct`)."""
+        if not self._cfg.direct:
+            return {}
+        return {
+            sha: str(
+                self.client.generate_presigned_url(
+                    "get_object",
+                    Params={"Bucket": self._cfg.bucket, "Key": self.key_of(sha)},
+                    ExpiresIn=DOWNLOAD_SECONDS,
+                )
+            )
+            for sha in dict.fromkeys(shas)
+        }
+
     def download_url(self, sha256: str, filename: str | None = None) -> str | None:
         """None unless the bucket is known to hold the file: a redirect to a
         404 would hide that the file isn't here."""
@@ -1137,3 +1525,102 @@ class S3ObjectStore:
     def _unregister(self, sha256: str) -> None:
         if self._session is not None:
             inventory.forget_copy(self._session, sha256, self.name)
+
+
+@dataclasses.dataclass(frozen=True)
+class StagedUpload:
+    """A direct upload to finish (`complete_uploads`)."""
+
+    upload_id: str
+    size: int
+    sha256: str
+    filename: str
+    multipart_id: str | None = None
+    parts: list[UploadedPart] | None = None
+
+
+class PutLane:
+    """Files read one after another from one stream (a pack), each sent to the
+    bucket while the next is read. The reader hashes each file itself and hands
+    it over (`send`) only when it is the content it claims, so it goes straight
+    to its own key. At most `workers` are on their way, and the bytes they hold
+    in memory stay within `budget` (`room` says when to wait, `wait_one`
+    waits). What arrived is recorded on the reader's thread (`settled`); a
+    failure (the bucket can't be reached) is raised there once the rest have
+    landed (`finish`).
+
+    `held_bytes` is what the files on their way hold in memory now;
+    `peak_bytes` the most they ever held."""
+
+    def __init__(self, store: S3ObjectStore, workers: int, budget: int) -> None:
+        self._store = store
+        self._twin = store.detached()
+        self.workers = max(1, workers)
+        self.budget = budget
+        self._flying: deque[tuple[str, int, int, Path | None, Future[None]]] = deque()
+        self.held_bytes = 0
+        self.peak_bytes = 0
+        self._error: Exception | None = None
+
+    def holds(self, sha256: str) -> bool:
+        """Whether the bucket holds it already (asked of the inventory)."""
+        return self._store.exists(sha256)
+
+    def buffers(self, size: int) -> bool:
+        """Whether a file of `size` is kept in memory (else in a temporary
+        file) while it waits to be sent."""
+        return size <= S3_BUFFER_FILE_MAX
+
+    def room(self, size: int) -> bool:
+        """Whether a file of `size` may be read now, or one on its way must
+        land first."""
+        cost = size if self.buffers(size) else 0
+        return not self._flying or (
+            len(self._flying) < self.workers and self.held_bytes + cost <= self.budget
+        )
+
+    def oldest(self) -> Future[None] | None:
+        return self._flying[0][4] if self._flying else None
+
+    def send(self, sha256: str, size: int, body: bytes | Path) -> None:
+        cost = size if isinstance(body, (bytes, bytearray)) else 0
+        path = body if isinstance(body, Path) else None
+        future = bucket_pool().submit(self._twin.put_known, sha256, body, size)
+        self._flying.append((sha256, size, cost, path, future))
+        self.held_bytes += cost
+        self.peak_bytes = max(self.peak_bytes, self.held_bytes)
+
+    def settled(self) -> list[str]:
+        """Record those at the front that have landed; their hashes."""
+        out: list[str] = []
+        while self._flying and self._flying[0][4].done():
+            sha, size, cost, path, future = self._flying.popleft()
+            self.held_bytes -= cost
+            if path is not None:
+                path.unlink(missing_ok=True)
+            try:
+                future.result()
+            except Exception as e:  # noqa: BLE001 - raised by `finish`
+                self._error = self._error or e
+                continue
+            self._store.record_stored(sha, size, verified=True)
+            out.append(sha)
+        return out
+
+    def failed(self) -> Exception | None:
+        return self._error
+
+    def finish(self) -> list[str]:
+        """Wait for all on their way and record them; raises the first
+        failure once they have."""
+        futures_wait([f[4] for f in self._flying])
+        out = self.settled()
+        if self._error is not None:
+            raise self._error
+        return out
+
+    def abandon(self) -> None:
+        """The stream broke: wait for what is on its way (what landed is
+        still recorded), and drop the temporary files."""
+        futures_wait([f[4] for f in self._flying])
+        self.settled()

@@ -129,6 +129,13 @@ that are never finished stay in `incoming/`: a lifecycle rule that expires
 `incoming/` objects after a day, and aborts unfinished multipart uploads, clears
 them.
 
+A bucket on hard disks answers each request in a fixed time, whatever its size,
+so civex sends many at once: up to 16 per operation (storing a pack's files,
+finishing a batch of uploads, copying files between places, reading ahead for a
+download), within a set amount of memory. A request the bucket answers with
+"slow down" (503), another 5xx, or that times out is sent again after a pause
+that doubles, five tries in all.
+
 ## Where new files go
 
 1. The collection's **home** volume, if it has one and the home can take the file.

@@ -58,8 +58,9 @@ JITTER = 0.25
 # readable (the server's FIN) is not trusted at all.
 IDLE_SECONDS = 4.0
 MAX_REDIRECTS = 5
-# Idle connections kept per host (uploads run a few threads at once).
-MAX_IDLE_PER_HOST = 8
+# Idle connections kept per host: files straight to and from storage run up
+# to `sync_transport.STORAGE_FILES_IN_FLIGHT` at once, each on its own.
+MAX_IDLE_PER_HOST = 32
 _REDIRECTS = (301, 302, 303, 307, 308)
 _STALE = (
     http.client.RemoteDisconnected,

@@ -81,6 +81,8 @@ def test_files_go_between_a_device_and_the_bucket(project, server, bucket, monke
     monkeypatch.setattr(s3_module, "SINGLE_PUT_MAX", 64)
     monkeypatch.setattr(s3_module, "PART_SIZE", 1024)
     monkeypatch.setattr(sync_service, "LARGE_FILE_BYTES", 1000)  # the 3 KB one is big
+    # Only files up to 1000 bytes go in packs; the 3 KB one goes straight.
+    monkeypatch.setattr(sync_transport, "DIRECT_PACK_FILE_MAX", 1000)
     laptop = project("laptop")
     record = build_study(laptop)
     small = _with_file(laptop, record, b"a small scan")
@@ -93,12 +95,9 @@ def test_files_go_between_a_device_and_the_bucket(project, server, bucket, monke
     key = f"projects/study/{small.sha256[:2]}/{small.sha256[2:]}"
     assert bucket.objects[("lab", key)][0] == b"a small scan"
     assert authority.file_svc.exists(small.sha256)
-    if direct:
-        # The authority only presigned and recorded: not one byte through it
-        # (no pack either: a pack would stream the bytes through the authority).
-        assert "put_object" not in bucket.calls and "upload_file" not in bucket.calls
-    else:
-        assert "upload_file" in bucket.calls  # streamed to it, then put by it
+    # A small file goes in a pack through the authority, which puts it in the
+    # bucket itself (it hashed the bytes), whether or not it hands out URLs.
+    assert {"upload_file", "put_object"} & set(bucket.calls)
 
     big = bytes(range(256)) * 12 + b"!"  # 3073 bytes: four parts of 1024
     laptop.schema_svc.add_field("encounter", "raw", "file")
@@ -196,6 +195,7 @@ def test_an_older_desktop_is_refused_a_direct_upload_before_it_sends(
     assert laptop.sync_svc.connect(url, invite) == "seeded"
     laptop.commit()
     laptop.sync_svc.sync()
+    monkeypatch.setattr(sync_transport, "DIRECT_PACK_FILE_MAX", 0)  # not in a pack
     monkeypatch.setattr(sync_transport, "protocol_header", lambda: "3-6")
     # (An older desktop words it from the protocol range the server gives.)
     with pytest.raises(sync_service.SyncError, match="Update civex on this computer"):
