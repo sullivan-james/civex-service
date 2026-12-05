@@ -110,6 +110,11 @@ class Project:
     # The web app asks before sending (`GET /files/room`) so a file that will
     # not fit is refused up front, not after it has all gone up.
     upload_room: Callable[[], int | None] | None = None
+    # A folder on real disk for the scratch files of work too large for
+    # memory (a release's records and file plan, a deposit's zips): a host
+    # whose temporary folder is held in memory (a tmpfs `/tmp`) points it
+    # elsewhere. None: the system's temporary folder.
+    scratch_dir: Path | None = None
 
     @classmethod
     def local(cls, config: Config) -> Project:
