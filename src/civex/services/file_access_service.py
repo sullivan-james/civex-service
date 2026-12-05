@@ -24,7 +24,7 @@ import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, cast
 
 from civex import __version__, file_modes, fs_locations
 from civex.domain.dtos import FileRef, RecordDTO
@@ -203,6 +203,112 @@ class FileAccessService:
             return found
         self._fetch(remote, progress, sizes=_sizes(found.to_fetch))
         return self._absent_now(self._plan(selection, with_sources, progress))
+
+    def plan_whole(
+        self,
+        selection: FileSelection,
+        progress: Progress | None = None,
+        fetch: bool = False,
+        scratch: Path | None = None,
+    ) -> FilePlan:
+        """`plan` of every record the source holds (`selection.record_ids` is
+        None, its query asks for everything, no base) with tables of one kind
+        each (`TableSpec()`), in memory that does not grow with the records or
+        the files: the files are laid out a page of records at a time into a
+        scratch SQLite file in `scratch` (`file_plan_spill`, the same rules
+        as `plan`), the plan's `items` and `paths` are read from it, and each
+        table's rows stay in the source until the table is written. For a
+        source that reads its records a page at a time (`holder_pages`,
+        `kinds`, `rows_of_kind`: a release's frozen records). `FilePlan.records`
+        is empty; `close_plan` removes the scratch file."""
+        from civex.services import file_plan_spill as spill_rules
+
+        src: Any = self._records
+        if (
+            selection.record_ids is not None
+            or selection.base
+            or selection.schemas
+            or selection.below
+            or not hasattr(src, "rows_of_kind")
+            or any(not t.general or t.where for t in selection.tables)
+        ):
+            raise ValidationError(
+                "A whole plan is of every record, with tables of one kind each"
+            )
+        fields_of = _memo(getattr(src, "file_fields", self._file_columns))
+        display_of = _memo(self._schema_display)
+
+        def holders() -> Iterator[list[RecordDTO]]:
+            for page in src.holder_pages(HOLDERS_PAGE):
+                # Only the file fields: the rest of a record is not needed to
+                # lay its files out.
+                yield [
+                    dataclasses.replace(
+                        r,
+                        data={
+                            k: r.data[k]
+                            for k in fields_of(r.schema_name)
+                            if k in r.data
+                        },
+                    )
+                    for r in page
+                ]
+
+        def lay_out() -> FilePlan:
+            spill = spill_rules.Spill(scratch)
+            try:
+                items, paths, dropped = spill_rules.build(
+                    spill,
+                    holders() if selection.files else iter(()),
+                    layout=selection.layout,
+                    file_values=lambda page: src.file_values(page, selection.fields)[0],
+                    trails=src.ancestor_trails,
+                    record_name=_record_name,
+                    file_name=_file_name,
+                    kind_folder=lambda r: group_folder(display_of(r.schema_name)),
+                )
+            except BaseException:
+                spill.close()
+                raise
+            return FilePlan(
+                items=cast(list[FileItem], items),
+                duplicates_dropped=dropped,
+                paths=cast(dict[tuple[str, str], list[str]], paths),
+            )
+
+        if selection.layout not in LAYOUTS:
+            raise ValidationError(f"layout must be one of: {', '.join(LAYOUTS)}")
+        found = lay_out()
+        remote = [i.sha256 for i in found.to_fetch]
+        if fetch and remote and self.fetch_missing:
+            self._fetch(remote, progress, sizes=_sizes(found.to_fetch))
+            self.close_plan(found)
+            found = lay_out()
+            gone = [i.sha256 for i in found.to_fetch]
+            if gone:
+                why = self.why_not_here(gone) if self.why_not_here else {}
+                cast(Any, found.items).mark_absent(
+                    lambda sha: why.get(sha, not_on_server_yet(None))
+                )
+        found.unavailable = _unavailable_groups(found.items)
+        kinds = [k for k in src.kinds() if not selection.files or self._file_columns(k)]
+        drafts = [
+            _Draft(spec, kind, None, src.rows_of_kind(kind))
+            for spec in selection.tables
+            for kind in kinds
+        ]
+        found.tables = self._planned_tables(
+            drafts, [], lambda d: "", taken=cast(Any, found.items).taken
+        )
+        return found
+
+    @staticmethod
+    def close_plan(plan: FilePlan) -> None:
+        """Remove the scratch file a `plan_whole` reads from (nothing for any
+        other plan)."""
+        close = getattr(plan.items, "close", None)
+        if close is not None:
+            close()
 
     def preview(self, selection: FileSelection, limit: int = 0) -> FilePlan:
         """A plan to show before anything is made: the totals of every file
@@ -663,6 +769,7 @@ class FileAccessService:
         drafts: list[_Draft],
         items: list[FileItem],
         folder_of_holder: Callable[[_Draft], str],
+        taken: Callable[[str, str], bool] | None = None,
     ) -> list[PlannedTable]:
         """Each table with its folder, its file name and its columns. A name is
         never one a file or folder in the same folder already has (compared
@@ -699,7 +806,9 @@ class FileAccessService:
             name = self._table_filename(d, len(general) == 1, display_of)
             stem, ext = posixpath.splitext(name)
             n = 1
-            while name.casefold() in used.get(folder, set()):
+            while name.casefold() in used.get(folder, set()) or (
+                taken is not None and taken(folder, name.casefold())
+            ):
                 n += 1
                 name = f"{stem} ({n}){ext}"
             used.setdefault(folder, set()).add(name.casefold())
@@ -815,14 +924,11 @@ class FileAccessService:
                 return _display_filename(value)
             return value
 
-        mine = table.members
-        for start in range(0, len(mine), TABLE_PAGE):
+        for rows in _member_pages(table.members, TABLE_PAGE):
             page = (
-                mine[start : start + TABLE_PAGE]
+                rows
                 if derived is not None
-                else self._records.with_derived(
-                    table.kind, mine[start : start + TABLE_PAGE], fields
-                )
+                else self._records.with_derived(table.kind, rows, fields)
             )
             if table.shape == table_rules.SHAPE_FIELDS:
                 yield [
@@ -841,7 +947,14 @@ class FileAccessService:
         """Write the plan's tables into `folder`, each in its own folder of the
         export; returns (path in the export, file on disk) for each."""
         made = []
-        derived = self._derived_for(plan)
+        # Rows held in a list: their derived columns are worked out once for
+        # every table. Rows read from the source as they are written (a
+        # `plan_whole`): page by page, as they are read.
+        derived = (
+            self._derived_for(plan)
+            if all(isinstance(t.members, list) for t in plan.tables)
+            else None
+        )
         file_fields_of = _memo(self._file_field_set)
         for table in plan.tables:
             where = (
@@ -1231,7 +1344,8 @@ class FileAccessService:
             progress.phase("Finding files", len(ids))
         found: list[RecordDTO] = []
         for start in range(0, len(ids), HOLDERS_PAGE):
-            found.extend(self._records.get_many(ids[start : start + HOLDERS_PAGE]))
+            page = self._records.get_many(ids[start : start + HOLDERS_PAGE])
+            found.extend(page)
             if progress:
                 progress.advance(len(found))
         return found
@@ -2270,7 +2384,10 @@ class FileAccessService:
 
     def zip_entries(self, plan: FilePlan) -> list[tuple[str, FileRef]]:
         """(path in the archive, blob) for each file that can be reached -- the
-        same paths as an export, for someone who can't see this machine's disk."""
+        same paths as an export, for someone who can't see this machine's disk.
+        A whole plan's are read from its scratch file as they are asked for."""
+        if hasattr(plan.items, "entries"):
+            return cast(Any, plan.items).entries()
         return [
             (i.path, FileRef(sha256=i.sha256, filename=i.filename, size=i.size))
             for i in plan.items
@@ -2279,6 +2396,16 @@ class FileAccessService:
 
 
 # --- helpers ---------------------------------------------------------------
+
+
+def _member_pages(members: Any, size: int) -> Iterator[list[RecordDTO]]:
+    """A table's rows a page at a time: a list sliced, or rows that read
+    themselves a page at a time (`pages`)."""
+    if hasattr(members, "pages"):
+        yield from members.pages(size)
+        return
+    for start in range(0, len(members), size):
+        yield members[start : start + size]
 
 
 def _memo(fn: Callable[..., Any]) -> Callable[..., Any]:

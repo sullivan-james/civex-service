@@ -91,6 +91,9 @@ def test_split_is_stable_greedy_and_never_empty():
     assert d.split_parts([4, 4, 4, 4, 4], 10) == [range(0, 2), range(2, 4), range(4, 5)]
     assert d.split_parts([50, 1], 10) == [range(0, 1), range(1, 2)]
     assert d.split_parts([4, 4, 4, 4, 4], 10) == d.split_parts([4, 4, 4, 4, 4], 10)
+    # Never more files in a part than a zip should hold in memory at once.
+    assert d.split_parts([1] * 5, 100, part_files=2) == [range(0, 2), range(2, 4), range(4, 5)]
+    assert d.split_parts(iter([1, 1, 1]), 100) == [range(0, 3)]
     with pytest.raises(ValueError):
         d.split_parts([1], 0)
 

@@ -58,7 +58,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from civex import __version__
 from civex.domain import permissions
@@ -893,12 +893,21 @@ class ReleaseService:
 
     @contextmanager
     def file_access(
-        self, name: str, *, inventory: bool = False
+        self,
+        name: str,
+        *,
+        inventory: bool = False,
+        scratch: Path | None = None,
+        whole: bool = False,
     ) -> Iterator[tuple[Any, FileSelection]]:
         """`FileAccessService` reading this release's frozen records, and the
         selection of all of them: plan, export, gather or zip with it exactly
         as with a live selection. `inventory=True` lets who may publish the
-        release read a held-back one too (to plan with, never to hand out)."""
+        release read a held-back one too (to plan with, never to hand out).
+        The records are copied into `scratch` (else the temporary folder)
+        while in use. `whole=True`: the selection names no record ids (every
+        record of the release, for `FileAccessService.plan_whole`), so none
+        is held to name it."""
         from civex.services.release_records import FrozenRecords
 
         if self.files is None or self.locate is None:
@@ -909,17 +918,21 @@ class ReleaseService:
             self._permissions.require(permissions.RELEASE)
         else:
             self.require_published(release)
-        pointers = self._repo.owned_pointers(release.id)
         locate = self.locate
 
         def where(cited: set[str]) -> Callable[[str], dict[str, Any]]:
             # On a device the release owns only its bundle: its files are
-            # found by content, where the records here have them.
-            return locate({sha: pointers.get(sha) for sha in cited})
+            # found by content, where the records here have them. Asked for
+            # a page of records at a time (never every file at once).
+            return locate(self._repo.owned_pointers(release.id, cited))
 
         with self._bundle(release) as f:
-            records = FrozenRecords(f, where)
-        yield self.files.with_records(records), FileSelection(record_ids=records.ids)
+            records = FrozenRecords(f, where, scratch)
+        with records:
+            yield (
+                self.files.with_records(records),
+                FileSelection(record_ids=None if whole else records.ids),
+            )
 
     @contextmanager
     def frozen(self, name: str) -> Iterator[Any]:
@@ -931,7 +944,9 @@ class ReleaseService:
         self._not_yanked(release)
         self.require_published(release)
         with self._bundle(release) as f:
-            yield FrozenRecords(f, lambda cited: lambda sha: {})
+            records = FrozenRecords(f, lambda cited: lambda sha: {})
+        with records:
+            yield records
 
     def file_plan(self, name: str, progress: Progress | None = None) -> FilePlan:
         """Every file the release cites, each at its path in the record
@@ -952,18 +967,28 @@ class ReleaseService:
         not on the release until the deposit is published)."""
         release = self.get(name)
         self.require_published(release)
-        lines = sorted(f"{i.sha256}  {i.path}" for i in plan.items if i.available)
+        # A whole plan reads its lines in order from its scratch file (never
+        # every path in memory at once).
+        lines: Iterable[str] = (
+            plan.items.bag_lines()  # type: ignore[attr-defined]
+            if hasattr(plan.items, "bag_lines")
+            else sorted(f"{i.sha256}  {i.path}" for i in plan.items if i.available)
+        )
         facts = self.facts(release)
         manifest = _manifest(release)
         if doi:
             facts = dataclasses.replace(facts, doi=doi)
             manifest["doi"] = doi
+        out = [(BAG_MANIFEST, dest / BAG_MANIFEST)]
+        with open(dest / BAG_MANIFEST, "w", encoding="utf-8", newline="\n") as f:
+            for line in lines:
+                f.write(line + "\n")
+            if f.tell() == 0:
+                f.write("\n")  # as "\n".join([]) + "\n" gave
         written = {
-            BAG_MANIFEST: "\n".join(lines) + "\n",
             rules.RELEASE_JSON: json.dumps(manifest, indent=1),
             rules.CITATION_CFF: rules.citation_cff(facts),
         }
-        out = []
         for member, text in written.items():
             (dest / member).write_text(text, encoding="utf-8")
             out.append((member, dest / member))
