@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import socket
 import time
 import urllib.error
@@ -71,6 +72,9 @@ class _Body:
         if data and self._on:
             self._on(len(data))
         return data
+
+
+_COMMUNITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 
 class ZenodoTarget:
@@ -215,6 +219,32 @@ class ZenodoTarget:
         return Published(
             doi, links.get("self_html") or f"{self.base_url}/records/{draft.id}"
         )
+
+    def ask_community(self, record_id: str, community: str) -> str:
+        """Ask a community to include a published record (Zenodo's inclusion
+        request: the community's curators decide, so the record and its DOI
+        never wait for them). `community` is its short name, as in its address
+        on Zenodo, or its id. Returns the request's state as Zenodo gives it
+        (`submitted`, or `accepted` where no review is needed)."""
+        community = community.strip()
+        if not _COMMUNITY.fullmatch(community):
+            raise ValidationError(
+                "A community is named by its short name, as in its address on Zenodo"
+            )
+        got = self._call(
+            "POST",
+            f"/api/records/{quote(record_id, safe='')}/communities",
+            {"communities": [{"id": community}]},
+            ok=(200, 201),
+        )
+        processed = got.get("processed") or []
+        if not processed:
+            why = _words(json.dumps(got.get("errors") or []).encode())
+            raise DepositError(
+                f"The community did not take the request ({why}).", REFUSED
+            )
+        request = (processed[0] or {}).get("request") or {}
+        return str(request.get("status") or "submitted")
 
     def discard(self, draft: Draft) -> None:
         try:

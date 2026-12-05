@@ -74,6 +74,9 @@ def zenodo_record(
         "resource_type": {"id": "dataset"},
         "title": meta.title,
         "publication_date": meta.date,
+        # Zenodo refuses to register a DOI without one ("Missing publisher field
+        # required for DOI registration"); Zenodo's own form fills in "Zenodo".
+        "publisher": "Zenodo",
         "creators": [zenodo_creator(p) for p in meta.creators],
         "description": meta.description,
         "version": meta.version,

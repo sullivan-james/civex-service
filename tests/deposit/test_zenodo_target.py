@@ -196,3 +196,18 @@ def test_the_fake_answers_the_legacy_shape_to_plain_json():
 
         assert "pids" not in ask("application/json")
         assert ask("application/vnd.inveniordm.v1+json").get("doi") is None
+
+
+def test_a_published_record_asks_a_community_to_include_it(fake, tmp_path):
+    z = _target(fake)
+    draft = z.reserve_doi(z.create(_meta()))
+    z.upload(draft, _file(tmp_path), lambda n: None)
+    z.set_metadata(draft, _meta())
+    z.publish(draft)
+    assert z.ask_community(draft.id, "birds") == "submitted"
+    assert fake.records[draft.id]["asked"] == ["birds"]
+    with pytest.raises(DepositError) as e:
+        z.ask_community(draft.id, "no-such-community")
+    assert e.value.code == "refused" or "did not take" in str(e.value)
+    with pytest.raises(ValidationError):
+        z.ask_community(draft.id, "https://zenodo.org/communities/birds")
