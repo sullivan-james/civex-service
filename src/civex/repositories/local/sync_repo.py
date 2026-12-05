@@ -651,8 +651,10 @@ class LocalSyncRepository:
                 | (ServerLack.retry_at <= datetime.now(timezone.utc))
             )
         elif lacks != "all":
-            ignored = select(IgnoredMissingFile.sha256)
-            query = query.where(FileReference.sha256.not_in(ignored))
+            ignored = select(IgnoredMissingFile.sha256).where(
+                IgnoredMissingFile.sha256 == FileReference.sha256
+            )
+            query = query.where(~ignored.exists())
             query = query.where(
                 ServerLack.sha256.is_not(None)
                 if lacks == "only"
@@ -2327,7 +2329,11 @@ class LocalSyncRepository:
         waiting = int(
             self._s.execute(
                 select(func.count()).select_from(
-                    cited.where(FileReference.sha256.not_in(select(ServerFile.sha256)))
+                    cited.where(
+                        ~select(ServerFile.sha256)
+                        .where(ServerFile.sha256 == FileReference.sha256)
+                        .exists()
+                    )
                     .distinct()
                     .subquery()
                 )

@@ -137,9 +137,12 @@ def test_pg_timeout_gives_none(
     tenant_engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _fill(tenant_engine, 1)
-    monkeypatch.setattr(usage, "STATEMENT_TIMEOUT_MS", 1)
+    # Long enough for the records count on a cold connection (1 ms was not:
+    # planning over the partitions alone could take longer, and that
+    # measurement then timed out too), far shorter than the sleep.
+    monkeypatch.setattr(usage, "STATEMENT_TIMEOUT_MS", 500)
     monkeypatch.setattr(
-        usage, "_stored", lambda conn: conn.execute(text("SELECT pg_sleep(1)"))
+        usage, "_stored", lambda conn: conn.execute(text("SELECT pg_sleep(5)"))
     )
     u = project_usage(tenant_engine)
     assert u.stored_bytes is None and u.stored_objects is None

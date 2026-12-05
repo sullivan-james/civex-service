@@ -49,6 +49,15 @@ Extensions can use `window.__CIVEX__.navigate.on(fn)`, which calls `fn(path)`
 now and on each change, and returns a function that stops listening;
 `navigate.current()` returns the path.
 
+## Database time limits
+
+civex sets PostgreSQL time limits only on engines it makes itself, never on
+`Project.engine`: set `statement_timeout`, `idle_in_transaction_session_timeout`
+and `client_connection_check_interval` on your own engine. Long work (imports,
+retention, releases, permanent deletes, file clean-up) lifts the first two with
+`SET LOCAL` for as long as it runs. Migrations and partition conversion don't, so
+keep the limits off the engine you migrate with.
+
 ## Features a host should switch off
 
 A host owns identity, access, settings and where data lives, so it narrows

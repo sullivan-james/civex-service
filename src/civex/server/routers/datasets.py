@@ -131,8 +131,9 @@ def delete_dataset(
     progress: Progress | None = Depends(report_progress),
 ):
     try:
-        ctx.dataset_svc.delete(name, progress=progress)
-        ctx.commit()
+        with ctx.unlimited():
+            ctx.dataset_svc.delete(name, progress=progress)
+            ctx.commit()
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
 
@@ -156,8 +157,9 @@ def restore_dataset(
     progress: Progress | None = Depends(report_progress),
 ):
     try:
-        dto = ctx.dataset_svc.restore(name, progress=progress)
-        ctx.commit()
+        with ctx.unlimited():
+            dto = ctx.dataset_svc.restore(name, progress=progress)
+            ctx.commit()
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:
@@ -174,8 +176,9 @@ def purge_dataset(
     try:
         if progress:
             progress.phase("Deleting for good")
-        ctx.dataset_svc.purge(name)
-        ctx.commit()
+        with ctx.unlimited():
+            ctx.dataset_svc.purge(name)
+            ctx.commit()
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:

@@ -28,9 +28,10 @@ def run_retention(body: RetentionRunRequest, ctx: AppContext = Depends(get_ctx))
     cutoffs = svc.cutoffs(
         body.from_settings, body.deleted_before, body.audit_before, body.runs_before
     )
-    report = svc.run(cutoffs, dry_run=body.dry_run)
-    if not body.dry_run:
-        ctx.commit()
+    with ctx.unlimited():
+        report = svc.run(cutoffs, dry_run=body.dry_run)
+        if not body.dry_run:
+            ctx.commit()
     return RetentionReportResponse.from_dto(report)
 
 
@@ -40,7 +41,8 @@ def forget_purged(body: ForgetPurgedRequest, ctx: AppContext = Depends(get_ctx))
     permanent deletes removed it themselves: every entry about a record that no
     longer exists. Cannot be undone. With `dry_run` (the default) it only
     counts."""
-    entries = ctx.retention_svc.forget_purged(dry_run=body.dry_run)
-    if not body.dry_run:
-        ctx.commit()
+    with ctx.unlimited():
+        entries = ctx.retention_svc.forget_purged(dry_run=body.dry_run)
+        if not body.dry_run:
+            ctx.commit()
     return ForgetPurgedResponse(dry_run=body.dry_run, entries=entries)
