@@ -19,6 +19,7 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **The command line shows the time left and what holds a transfer up.** `civex sync now`, `send` and the connect progress now print the same time left and plain-sentence note (a wait, a big file being finished, the upload limit) that the app shows.
 - **A sync error no longer outlives its cause.** The last sync problem is cleared by the next successful sync, and by leaving the server it came from; one older than the last success is never shown as current.
 
 - **Connecting to another server no longer fights a sync that is already running.** On a large project, connecting while the app's background sync was sending changes could stop with "Another civex process is using this project right now". Connecting and disconnecting now wait for the running sync to finish, and say so ("Waiting for the sync already running to finish"); connecting then clears what the old server said a part at a time ("Preparing to connect"), and stopping it half way loses nothing: connecting again finishes it. Finishing a large first upload is settled a part at a time too.

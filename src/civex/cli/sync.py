@@ -23,6 +23,8 @@ from civex.cli.library import app as library_app
 from civex.cli.utils import cli_load_config, get_ctx as _ctx
 from civex.console import console
 from civex.domain.exceptions import CivexError
+from civex.domain.rates import eta_seconds
+from civex.services import link_state
 from civex.services.sync_lock import SyncBusy
 from civex.domain.sync import (
     COPYING,
@@ -33,6 +35,7 @@ from civex.domain.sync import (
     PREPARING,
     PULLING,
     PUSHING,
+    SENDING,
     SIGN_IN_REQUIRED,
     SyncError,
     SyncProgress,
@@ -69,6 +72,12 @@ def _progress_label(p: SyncProgress) -> str:
     label = f"{_PHASES.get(p.phase, p.phase)}  {kind}".rstrip()
     if p.bytes_done:
         label += f"  ({_size(p.bytes_done)})"
+    left = eta_seconds(p.rate, p.bytes_done, p.bytes_total)
+    if left:
+        label += f"  about {link_state.span(left)} left"
+    note = link_state.note(p.phase == SENDING, p.rate, p.bytes_done, p.bytes_total)
+    if note:
+        label += f"\n{note}"
     return label
 
 
@@ -308,11 +317,15 @@ def send(
                 rate = f", {format_bytes(int(p.rate))}/s" if p.rate else ""
                 of = f" of {format_bytes(p.bytes_total)}" if p.bytes_total else ""
                 unread = f", {p.owed} not readable here" if p.owed else ""
+                left = eta_seconds(p.rate, p.bytes_done, p.bytes_total)
+                time_left = f", about {link_state.span(left)} left" if left else ""
+                note = link_state.note(True, p.rate, p.bytes_done, p.bytes_total)
                 bar.update(
                     task,
                     total=p.total,
                     completed=p.done,
-                    sent=f"{format_bytes(p.bytes_done or 0)}{of}{rate}{unread}",
+                    sent=f"{format_bytes(p.bytes_done or 0)}{of}{rate}"
+                    f"{time_left}{unread}" + (f"  {note}" if note else ""),
                 )
 
             try:
