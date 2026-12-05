@@ -6,6 +6,17 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## v2.6.2 — a workflow's files install and publish from a library; the workspace runs on Windows (2026-12-05)
+
+Sync protocol unchanged (8): v2.6.1 and v2.6.2 sync with each other.
+
+### Fixed
+
+- **Installing a workflow from a library brought none of its files.** `GET` and `DELETE /sync/v1/library/{kind}/{name}` took no `/` in the name, so every file of a workflow's folder (`steps/<workflow>/...`) answered 404 and the install left it out without saying so. The routes take a path now, and an install stops with the reason when the library cannot give a file it listed.
+- **Publishing a workflow with a file that is not text (a JAR beside its scripts) was refused** by a host with "Request validation failed". The library route now accepts such an item (`binary`, no `content`), the bytes having been sent by hash first.
+- **A refused request names the field.** A 422 from a server now reads `Request validation failed (items.4.content: Field required)` in the client instead of only the first words.
+- **A workflow run on Windows failed with "module 'os' has no attribute 'O_NOFOLLOW'".** The workspace writer no longer needs that flag (links are refused by the check before each open) and opens files in binary mode where the platform has one, so bytes are not rewritten.
+
 ## v2.6.1 — deposits at scale: estimates, several Zenodo records, faster and in bounded memory (2026-12-05)
 
 Sync protocol unchanged (8): v2.6.0 and v2.6.1 sync with each other.
