@@ -11,6 +11,7 @@ import dataclasses
 
 import pytest
 
+from civex.services import file_access_service, file_plan_spill, release_records
 from civex.domain.file_access import (
     LAYOUT_FLAT,
     LAYOUT_GROUPED,
@@ -40,6 +41,9 @@ def tangled(ctx):
         ctx.dataset_svc.create(c)
     store = ctx.file_svc.store_bytes
     shared = store(b"the same everywhere", "same.png")
+    # A file this project has never held (another device's, not sent yet):
+    # it can't be reached, and the plan says so.
+    lost = {"sha256": "ab" * 32, "filename": "lost.wav", "size": 5}
     for c in ("north", "south"):
         for n in range(2):
             # Two sites called "Lake" in each collection: their folders clash.
@@ -51,7 +55,13 @@ def tangled(ctx):
                     "photo": store(f"{c}{n}".encode(), "Photo.JPG").to_dict(),
                 },
             )
-            ctx.record_svc.add(c, "site", {"name": f"Empty {n}"})
+            ctx.record_svc.add(
+                c,
+                "site",
+                {"name": f"Empty {n}", "photo": lost}
+                if (c, n) == ("north", 0)
+                else {"name": f"Empty {n}"},
+            )
             for k in range(2):
                 scans = [
                     store(f"{c}{n}{k}a".encode(), "scan.tif").to_dict(),
@@ -127,8 +137,19 @@ def _bag(rs, plan, folder):
     return (folder / "manifest-sha256.txt").read_text()
 
 
+@pytest.mark.parametrize("pages", [None, 3])
 @pytest.mark.parametrize("layout", [LAYOUT_TREE, LAYOUT_GROUPED, LAYOUT_FLAT])
-def test_a_whole_plan_is_the_plan(tangled, layout, tmp_path):
+def test_a_whole_plan_is_the_plan(tangled, layout, pages, tmp_path, monkeypatch):
+    if pages:
+        # Pages smaller than the release: what crosses from one page to the
+        # next (a folder's files, a node met again, a table's rows) too.
+        for module, name in (
+            (file_access_service, "HOLDERS_PAGE"),
+            (file_access_service, "TABLE_PAGE"),
+            (file_plan_spill, "_ROWS"),
+            (release_records, "_BATCH"),
+        ):
+            monkeypatch.setattr(module, name, pages)
     (
         (old, old_tables, old_entries, old_bag),
         (new, new_tables, new_entries, new_bag),
@@ -147,6 +168,7 @@ def test_a_whole_plan_is_the_plan(tangled, layout, tmp_path):
     ]
     assert new_tables == old_tables
     assert new.unavailable == old.unavailable
+    assert old.unavailable and not old.complete
     if layout == LAYOUT_TREE:
         # The clashes really happened: tagged folders and told-apart files.
         assert any("~" in i.path.split("/")[1] for i in old.items)

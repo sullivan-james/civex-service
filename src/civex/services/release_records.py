@@ -262,20 +262,29 @@ class FrozenRecords:
     def ancestor_trails(
         self, records: list[RecordDTO]
     ) -> dict[uuid.UUID, list[RecordDTO]]:
-        trails: dict[uuid.UUID, list[RecordDTO]] = {}
+        """The records above each, top first. Read a level at a time for all
+        of them (one lookup per level, not per record)."""
         known: dict[uuid.UUID, RecordDTO | None] = {}  # for this call only
-
-        def above(rid: uuid.UUID) -> RecordDTO | None:
-            if rid not in known:
-                got = self._by_ids([str(rid)])
-                known[rid] = got.get(str(rid))
-            return known[rid]
-
+        wanted: set[uuid.UUID] = {
+            r.parent_record_id for r in records if r.parent_record_id is not None
+        }
+        for _ in range(64):
+            ask = [w for w in wanted if w not in known]
+            if not ask:
+                break
+            found = self._by_ids([str(w) for w in ask])
+            wanted = set()
+            for w in ask:
+                node = found.get(str(w))
+                known[w] = node
+                if node is not None and node.parent_record_id is not None:
+                    wanted.add(node.parent_record_id)
+        trails: dict[uuid.UUID, list[RecordDTO]] = {}
         for r in records:
             chain: list[RecordDTO] = []
             parent = r.parent_record_id
             while parent is not None and len(chain) < 64:
-                node = above(parent)
+                node = known.get(parent)
                 if node is None:
                     break
                 chain.append(node)
