@@ -1198,14 +1198,32 @@ class ReleaseService:
             )
 
 
+# What `release.json` says. An allowlist: nothing about who made, withdrew or
+# yanked the release, its ids, history positions or where its bundle is kept
+# goes into a file that leaves the project.
+_MANIFEST_KEYS = (
+    "name",
+    "title",
+    "description",
+    "authors",
+    "licence",
+    "doi",
+    "keywords",
+    "scope",
+    "content_hash",
+    "counts",
+    "civex_version",
+    "created_at",
+)
+_AUTHOR_KEYS = ("name", "orcid", "affiliation")
+
+
 def _manifest(r: ReleaseDTO) -> dict[str, Any]:
-    out = {
-        k: v
-        for k, v in r.to_dict().items()
-        if k not in ("bundle_sha256", "bundle_size", "local_seq")
-        and k != "published_at"
-        and not k.startswith(("withdrawn_", "yanked_"))
-    }
+    full = r.to_dict()
+    out = {k: full[k] for k in _MANIFEST_KEYS if k in full}
+    out["authors"] = [
+        {k: a[k] for k in _AUTHOR_KEYS if k in a} for a in full.get("authors") or []
+    ]
     out["hash_definition"] = f"civex-release-content/{rules.HASH_VERSION}"
     return out
 

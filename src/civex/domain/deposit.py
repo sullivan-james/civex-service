@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import csv
 import io
+import json
+import math
 import re
+import zipfile
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -33,6 +36,59 @@ COPY_NAME = "civex-release.zip"
 FILES_ZIP = "files.zip"
 
 DEFAULT_PART_BYTES = 4 * 1024**3
+# What a repository is assumed to take when it does not say (Zenodo: about 100).
+DEFAULT_FILE_LIMIT = 100
+FILES_INDEX = "files-index.csv"
+PROCESSING = "processing.md"
+
+
+def files_go_loose(others: int, files: int, limits: "TargetLimits") -> bool:
+    """Whether the attached files are sent as they are: when the whole package
+    (the small files beside them and the files) fits the repository's limit on
+    files. Otherwise they go in zip parts."""
+    limit = limits.max_files if limits.max_files is not None else DEFAULT_FILE_LIMIT
+    return files > 0 and others + files <= limit
+
+
+def flat_name(path: str, taken: set[str]) -> str:
+    """A file's name in the deposit when it goes loose: repositories keep no
+    folders, so its folders fold into the name; never the same as another's
+    (`taken`, lower case, is added to)."""
+    flat = " - ".join(p for p in path.split("/") if p) or "file"
+    name = flat
+    stem, dot, ext = flat.rpartition(".")
+    n = 1
+    while name.lower() in taken or name.lower() in _RESERVED:
+        n += 1
+        name = f"{stem} ({n}){dot}{ext}" if dot else f"{flat} ({n})"
+    taken.add(name.lower())
+    return name
+
+
+_RESERVED = {
+    n.lower()
+    for n in (
+        "README.md",
+        "fields.csv",
+        "files-index.csv",
+        "processing.md",
+        "manifest-sha256.txt",
+        "release.json",
+        "CITATION.cff",
+        "civex-release.zip",
+    )
+}
+
+
+def render_files_index(rows: Iterable[tuple[str, str, str, int]]) -> str:
+    """`files-index.csv`: (file in this deposit, its folder in the project,
+    sha256, bytes) for each loose file."""
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\n")
+    w.writerow(["file", "path in the project", "sha256", "bytes"])
+    for row in rows:
+        w.writerow(row)
+    return out.getvalue()
 
 
 def part_name(index: int, parts: int) -> str:
@@ -355,6 +411,9 @@ def render_readme(
     tables: list[str],
     parts: list[str],
     has_dictionary: bool,
+    *,
+    loose_files: bool = False,
+    processing: bool = False,
 ) -> str:
     """README.md for the deposit: what this is, who made it, how to cite it
     (with its DOI when `facts.doi` is set) and what each file holds."""
@@ -397,6 +456,17 @@ def render_readme(
             f"- {where}: the files the records refer to, in folders that follow "
             "the records. Paths in the tables are paths inside the zip."
         )
+    if loose_files:
+        lines.append(
+            f"- `{FILES_INDEX}`: the files the records refer to are in this "
+            "deposit under their own names; this table says which record each "
+            "belongs to, its folder in the project, its size and its checksum."
+        )
+    if processing:
+        lines.append(
+            f"- `{PROCESSING}`: how the data was processed (the steps only: no "
+            "passwords, keys, machine details or logs)."
+        )
     lines += [
         "- `manifest-sha256.txt`, `release.json`, `CITATION.cff`: a checksum for every "
         "file, the release's details and its citation.",
@@ -411,3 +481,321 @@ def render_readme(
 
 def _orcid(orcid: str | None) -> str | None:
     return f"ORCID {orcid}" if orcid else None
+
+
+# -- what leaves the project: an allowlist -------------------------------------
+#
+# A deposit carries schemas and data only: no audit or history, no people but
+# the authors the person typed in, nothing secret. Each file of the package is
+# made from the fields named here; whatever is not named is not carried.
+
+_BUNDLE_MANIFEST = (
+    "format",
+    "civex_version",
+    "exported_at",
+    "schemas",
+    "collections",
+    "records",
+    "files",
+    "workflows",
+)
+_RECORD_LINE = (
+    "id",
+    "collection",
+    "schema",
+    "parent",
+    "data",
+    "created_at",
+    "updated_at",
+)
+_STRUCTURE_SCHEMA = (
+    "id",
+    "name",
+    "label",
+    "description",
+    "parent_id",
+    "display_template",
+    "unique_keys",
+    "charts",
+    "fields",
+)
+_STRUCTURE_FIELD = (
+    "id",
+    "name",
+    "label",
+    "type",
+    "required",
+    "restrictions",
+    "default_value",
+)
+_STRUCTURE_COLLECTION = ("id", "name", "scope", "timezone")
+_RELEASE_JSON = (
+    "name",
+    "title",
+    "description",
+    "authors",
+    "licence",
+    "doi",
+    "keywords",
+    "scope",
+    "content_hash",
+    "counts",
+    "civex_version",
+    "created_at",
+    "hash_definition",
+)
+_AUTHOR = ("name", "orcid", "affiliation")
+# Members of a release's bundle that are carried as they are (generated from
+# the citation facts, which hold only what the person entered).
+_VERBATIM = (rules.CITATION_CFF, rules.RECORD_HASHES)
+
+
+def _only(raw: Any, keys: tuple[str, ...]) -> dict[str, Any]:
+    return {k: raw[k] for k in keys if isinstance(raw, dict) and k in raw}
+
+
+def public_structure(raw: Any) -> dict[str, Any]:
+    """`structure.json` reduced to the fields a release's hash is made of."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "schemas": [
+            _only(s, _STRUCTURE_SCHEMA)
+            | {
+                "fields": [
+                    _only(f, _STRUCTURE_FIELD)
+                    for f in (s.get("fields") or [])
+                    if isinstance(f, dict)
+                ]
+            }
+            for s in raw.get("schemas") or []
+            if isinstance(s, dict)
+        ],
+        "collections": [
+            _only(c, _STRUCTURE_COLLECTION)
+            for c in raw.get("collections") or []
+            if isinstance(c, dict)
+        ],
+    }
+
+
+def public_release_json(raw: Any) -> dict[str, Any]:
+    out = _only(raw, _RELEASE_JSON)
+    out["authors"] = [
+        _only(a, _AUTHOR)
+        for a in (raw.get("authors") if isinstance(raw, dict) else None) or []
+    ]
+    return out
+
+
+def public_copy(src: zipfile.ZipFile, dst: zipfile.ZipFile) -> list[str]:
+    """Copy a release's bundle of records to `dst`, member by member, carrying
+    only what is on the allowlist (fields of the structure, the records, the
+    release's own details) and nothing else: no workflows, no unknown member,
+    no unlisted key in a JSON member. Returns the names left out. Streams the
+    records, so memory does not grow with their number."""
+    left_out: list[str] = []
+    names = set(src.namelist())
+    for name in src.namelist():
+        if name.endswith("/"):
+            continue
+        if name == "bundle.json":
+            raw = json.loads(src.read(name))
+            kept = _only(raw, _BUNDLE_MANIFEST)
+            if "workflows" in kept:
+                kept["workflows"] = 0
+            dst.writestr(name, json.dumps(kept, indent=1))
+        elif name == rules.STRUCTURE_JSON:
+            dst.writestr(
+                name, json.dumps(public_structure(json.loads(src.read(name))), indent=1)
+            )
+        elif name == rules.RELEASE_JSON:
+            dst.writestr(
+                name,
+                json.dumps(public_release_json(json.loads(src.read(name))), indent=1),
+            )
+        elif name == "records.jsonl":
+            with src.open(name) as f, dst.open(name, "w", force_zip64=True) as out:
+                for raw_line in f:
+                    if not raw_line.strip():
+                        continue
+                    line = _only(json.loads(raw_line), _RECORD_LINE)
+                    out.write(
+                        (
+                            json.dumps(line, ensure_ascii=False, separators=(",", ":"))
+                            + "\n"
+                        ).encode("utf-8")
+                    )
+        elif name in _VERBATIM:
+            dst.writestr(name, src.read(name))
+        else:
+            left_out.append(name)
+    del names
+    return left_out
+
+
+# -- how the data was processed (opt in) ---------------------------------------
+
+_SECRET_WORD = r"(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth(?:orization)?|credential)s?"
+_SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    (
+        "an address with a user name and password in it",
+        re.compile(r"[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@", re.I),
+    ),
+    (
+        "a password, key or token written out",
+        re.compile(
+            rf"(?:^|[\s\"'_.-]){_SECRET_WORD}[\"']?\s*[:=]\s*[\"']?(?![\"'$<{{(])(?!\d+\b)[^\s\"']{{4,}}",
+            re.I,
+        ),
+    ),
+    (
+        "a password, key or token given as an option",
+        re.compile(
+            rf"--[a-z-]*{_SECRET_WORD}[= ]+(?![-$<{{(])(?!\d+\b)[^\s]{{4,}}", re.I
+        ),
+    ),
+    (
+        "a user name and password given as an option",
+        re.compile(r"(?:^|\s)(?:-u|--user)[= ]+[^\s:$]+:(?![$<{(])[^\s]{3,}"),
+    ),
+    ("an Authorization header", re.compile(r"authorization:\s*\S+\s+\S{6,}", re.I)),
+    (
+        "a private key",
+        re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    ),
+    (
+        "a key in a well-known format",
+        re.compile(
+            r"\b(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}"
+            r"|xox[baprs]-[\w-]{10,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,})\b"
+        ),
+    ),
+]
+_TOKENISH = re.compile(r"[A-Za-z0-9+_=-]{24,}")
+
+
+def _entropy(text: str) -> float:
+    counts = {c: text.count(c) for c in set(text)}
+    return -sum(n / len(text) * math.log2(n / len(text)) for n in counts.values())
+
+
+def secret_finding(text: str) -> str | None:
+    """What in `text` looks like a secret (a plain phrase), or None."""
+    for what, pattern in _SECRET_PATTERNS:
+        if pattern.search(text):
+            return what
+    for m in _TOKENISH.finditer(text):
+        t = m.group(0)
+        if (
+            any(c.isdigit() for c in t)
+            and any(c.isalpha() for c in t)
+            and _entropy(t) >= 4.0
+        ):
+            return "a long random-looking string"
+    return None
+
+
+@dataclass
+class ProcessingStep:
+    id: str
+    name: str | None
+    command: str | None  # a step that runs a command line
+    built_in: str | None  # else the built-in step it uses
+    settings: dict[str, Any]
+    inputs: dict[str, str]
+    when: str | None
+    files: list[str] | None
+
+
+@dataclass
+class ProcessingWorkflow:
+    name: str
+    description: str | None
+    kind: str | None
+    steps: list[ProcessingStep]
+
+
+def processing_of(wf: Any) -> ProcessingWorkflow:
+    """The steps of a parsed workflow (`workflows.definition.WorkflowDef`) as
+    the deposit tells them: what each step does and takes in. Not the
+    triggers, the computer or image it runs on, the setup commands, the
+    declared secrets, the permissions, the sandbox or any log."""
+    steps = []
+    for st in wf.steps:
+        steps.append(
+            ProcessingStep(
+                id=st.id,
+                name=st.name,
+                command=st.run.command if st.run else None,
+                built_in=None if st.run else st.plugin,
+                settings={} if st.run else dict(st.config or {}),
+                inputs=dict(st.inputs or {}),
+                when=st.if_,
+                files=list(st.run.files) if st.run and st.run.files else None,
+            )
+        )
+    return ProcessingWorkflow(wf.name, wf.description, wf.record_schema, steps)
+
+
+def render_processing(
+    workflows: list[ProcessingWorkflow],
+) -> tuple[str, list[str]]:
+    """`processing.md` and what stops it being deposited: a step (or a
+    workflow's description) that holds something that looks like a secret is
+    named, in a plain sentence, and the text is not to be sent."""
+    problems: list[str] = []
+    lines = [
+        "# How the data was processed",
+        "",
+        "The steps below were run on the records. This lists what each step "
+        "does, not where or on what it ran.",
+        "",
+    ]
+    for wf in workflows:
+        lines += [f"## {wf.name}", ""]
+        if wf.description:
+            lines += [wf.description.strip(), ""]
+            _scan(problems, f"The description of '{wf.name}'", wf.description)
+        if wf.kind:
+            lines += [f"Runs on each record of the kind `{wf.kind}`.", ""]
+        for i, st in enumerate(wf.steps, 1):
+            title = st.name or st.id
+            lines.append(f"{i}. **{title}**")
+            where = f"Step '{title}' of '{wf.name}'"
+            if st.command:
+                lines += ["", "   ```", f"   {st.command}", "   ```"]
+                _scan(problems, where, st.command)
+            else:
+                lines.append(f"   Uses the built-in step `{st.built_in}`.")
+                if st.settings:
+                    text = json.dumps(
+                        st.settings, indent=2, default=str, sort_keys=True
+                    )
+                    lines += ["", "   ```json"] + [
+                        f"   {ln}" for ln in text.splitlines()
+                    ]
+                    lines.append("   ```")
+                    _scan(problems, where, text)
+            if st.files:
+                lines.append(f"   Files taken in: {', '.join(st.files)}.")
+            if st.inputs:
+                lines.append(
+                    "   Takes in: "
+                    + ", ".join(f"{k} from {v}" for k, v in sorted(st.inputs.items()))
+                    + "."
+                )
+            if st.when:
+                lines.append(f"   Only when: `{st.when}`.")
+                _scan(problems, where, st.when)
+            lines.append("")
+    return "\n".join(lines), problems
+
+
+def _scan(problems: list[str], where: str, text: str) -> None:
+    found = secret_finding(text)
+    if found:
+        problems.append(
+            f"{where} holds {found}. Take it out of the step (a secret belongs "
+            "in the project's secrets, never in the command) or leave the "
+            "processing steps out of the deposit."
+        )

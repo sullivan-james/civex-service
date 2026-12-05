@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import io
-import zipfile
+import dataclasses
 
 import pytest
 
@@ -45,8 +44,16 @@ def fake():
         yield f
 
 
-def _target(fake):
-    return ZenodoTarget(TOKEN, fake.url, sleep=lambda s: None)
+def _target(fake, **limits):
+    t = ZenodoTarget(TOKEN, fake.url, sleep=lambda s: None)
+    if limits:
+        t.limits = dataclasses.replace(t.limits, **limits)
+    return t
+
+
+def _zipped(fake):
+    """A repository that takes so few files that the attached ones are zipped."""
+    return _target(fake, max_files=9)
 
 
 def _keys(fake):
@@ -65,7 +72,7 @@ def test_a_release_is_deposited_published_and_its_doi_written_back(study, fake):
     assert {
         "README.md",
         "fields.csv",
-        "files.zip",
+        "files-index.csv",
         "civex-release.zip",
         "manifest-sha256.txt",
         "release.json",
@@ -80,8 +87,9 @@ def test_a_release_is_deposited_published_and_its_doi_written_back(study, fake):
     )  # the reserved DOI is in the package
     assert result.doi in rec["files"]["CITATION.cff"]["data"].decode()
     assert study.release_svc.get("v1").doi == result.doi
-    z = zipfile.ZipFile(io.BytesIO(rec["files"]["files.zip"]["data"]))
-    assert len([n for n in z.namelist() if n.endswith(".jpg")]) == 3
+    # The package fits the repository's limit on files, so the files go as they are.
+    assert "files.zip" not in keys
+    assert len([k for k in keys if k.endswith(".jpg")]) == 3
     assert states and states[-1]["published"]
 
 
@@ -91,12 +99,12 @@ def test_a_stopped_deposit_sends_only_what_is_left(study, fake):
     fake.fail += [("PUT", "files.zip", 400)]
     with pytest.raises(DepositError):
         study.deposit_svc.deposit(
-            "v1", _target(fake), on_state=lambda s: last.update(s.to_dict())
+            "v1", _zipped(fake), on_state=lambda s: last.update(s.to_dict())
         )
     assert last["sent"] and "files.zip" not in last["sent"]
     before = fake.calls("PUT", "/content")
     state = DepositState.from_dict(last)
-    result = study.deposit_svc.deposit("v1", _target(fake), state)
+    result = study.deposit_svc.deposit("v1", _zipped(fake), state)
     assert result.published
     # Only the zip (and nothing already recorded) was sent on the retry.
     assert fake.calls("PUT", "/content") - before == 1
@@ -151,6 +159,7 @@ def test_a_package_the_repository_cannot_take_is_refused(study, fake):
 def test_the_files_split_into_several_zips_when_they_are_large(study, fake):
     _release(study)
     study.deposit_svc.part_bytes = 12
+    study.deposit_svc.loose = False
     study.deposit_svc.deposit("v1", _target(fake))
     keys = _keys(fake)
     assert "files.zip" not in keys and {"files-001.zip", "files-002.zip"} <= keys
