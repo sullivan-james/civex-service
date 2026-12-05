@@ -7,6 +7,7 @@ import type {
   ComparedKind,
   ComparedRecord,
   Release,
+  ReleaseOmitted,
   ReleaseVerify,
 } from '../api/releases'
 import { AuditChangeList } from '../components/audit/AuditChanges'
@@ -318,6 +319,32 @@ function covers(release: Release): string {
   return 'The whole project'
 }
 
+/** What the release's rules left out: files by kind (each one is noted in the
+ * release with its name, size and checksum) and fields. Nothing when it left
+ * nothing out. */
+function LeftOut({ release }: { release: Release }) {
+  const omitted = release.counts.omitted as unknown as
+    ReleaseOmitted | undefined
+  if (!omitted || (!omitted.files && !omitted.fields.length)) return null
+  const kinds = Object.entries(omitted.kinds)
+    .map(([k, n]) => `${n.toLocaleString()} ${k}`)
+    .join(', ')
+  return (
+    <Row label="Left out">
+      {omitted.files > 0 && (
+        <div>
+          {pluralise(omitted.files, 'file')} ({kinds};{' '}
+          {formatBytes(omitted.bytes)}). The records keep a note of each: its
+          name, size and checksum.
+        </div>
+      )}
+      {omitted.fields.length > 0 && (
+        <div>Fields: {omitted.fields.join(', ')}</div>
+      )}
+    </Row>
+  )
+}
+
 function Manifest({ release }: { release: Release }) {
   const c = release.counts
   const n = (k: string) => Number(c[k] ?? 0)
@@ -376,6 +403,7 @@ function Manifest({ release }: { release: Release }) {
           kept where they are ({formatBytes(n('file_bytes'))})
           {n('workflows') ? `, ${pluralise(n('workflows'), 'workflow')}` : ''}
         </Row>
+        <LeftOut release={release} />
         <Row label="Content hash">
           <code className="text-xs">{release.content_hash}</code>
         </Row>

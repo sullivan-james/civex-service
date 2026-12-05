@@ -40,6 +40,7 @@ DEFAULT_PART_BYTES = 4 * 1024**3
 DEFAULT_FILE_LIMIT = 100
 FILES_INDEX = "files-index.csv"
 PROCESSING = "processing.md"
+OMITTED_NOTES = "omitted-files.jsonl"
 
 
 def files_go_loose(others: int, files: int, limits: "TargetLimits") -> bool:
@@ -467,6 +468,7 @@ def render_readme(
             f"- `{PROCESSING}`: how the data was processed (the steps only: no "
             "passwords, keys, machine details or logs)."
         )
+    lines += _left_out(counts.get("omitted"))
     lines += [
         "- `manifest-sha256.txt`, `release.json`, `CITATION.cff`: a checksum for every "
         "file, the release's details and its citation.",
@@ -477,6 +479,41 @@ def render_readme(
         "",
     ]
     return "\n".join(lines)
+
+
+def _left_out(omitted: Any) -> list[str]:
+    """What the release's rules left out, in plain words (nothing when it left
+    nothing out). Files are named by kind and count, never one by one."""
+    if not isinstance(omitted, dict):
+        return []
+    out: list[str] = []
+    files, kinds = omitted.get("files") or 0, omitted.get("kinds") or {}
+    fields = omitted.get("fields") or []
+    if files:
+        by_kind = ", ".join(f"{n:,} {k}" for k, n in kinds.items())
+        why = []
+        reasons = omitted.get("reasons") or {}
+        if reasons.get("kind"):
+            why.append("their kind")
+        if reasons.get("too large"):
+            why.append("their size")
+        if reasons.get("field"):
+            why.append("the field they were in")
+        out.append(
+            f"- Left out of this release: {files:,} file{'s' if files != 1 else ''} "
+            f"({by_kind}; {_size(omitted.get('bytes') or 0)})"
+            + (f", because of {' and '.join(why)}" if why else "")
+            + f". The records that cited them have no value there; "
+            f"`{OMITTED_NOTES}` inside `{COPY_NAME}` lists each file's name, size "
+            "and checksum."
+        )
+    if fields:
+        out.append(
+            "- Fields left out of this release: "
+            + ", ".join(f"`{f}`" for f in fields)
+            + "."
+        )
+    return out
 
 
 def _orcid(orcid: str | None) -> str | None:
@@ -547,7 +584,12 @@ _RELEASE_JSON = (
 _AUTHOR = ("name", "orcid", "affiliation")
 # Members of a release's bundle that are carried as they are (generated from
 # the citation facts, which hold only what the person entered).
-_VERBATIM = (rules.CITATION_CFF, rules.RECORD_HASHES)
+_VERBATIM = (
+    rules.CITATION_CFF,
+    rules.RECORD_HASHES,
+    "omitted-files.jsonl",
+    "release-rules.json",
+)
 
 
 def _only(raw: Any, keys: tuple[str, ...]) -> dict[str, Any]:

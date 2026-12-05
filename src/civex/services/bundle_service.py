@@ -46,7 +46,9 @@ from civex.domain.exceptions import (
     ValidationError,
     VolumeUnavailableError,
 )
+from civex.domain.file_types import kind_of
 from civex.domain.query import RecordQuery
+from civex.domain.release_rules import OMITTED_FILES, RULES_JSON
 from civex.services.dataset_service import DatasetService
 from civex.services.file_service import FileService
 from civex.services.progress import Progress
@@ -79,6 +81,14 @@ class BundlePlan:
     files_not_on_server: int = 0
     workflows: int = 0
     include_files: bool = True
+    # What the release rules left out: files and bytes by kind of file, why,
+    # and the largest file kept.
+    omitted_files: int = 0
+    omitted_bytes: int = 0
+    omitted_by_kind: dict[str, dict[str, int]] = field(default_factory=dict)
+    omitted_by_reason: dict[str, int] = field(default_factory=dict)
+    kept_by_kind: dict[str, dict[str, int]] = field(default_factory=dict)
+    largest_file: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -91,6 +101,12 @@ class BundlePlan:
             "files_not_on_server": self.files_not_on_server,
             "workflows": self.workflows,
             "include_files": self.include_files,
+            "omitted_files": self.omitted_files,
+            "omitted_bytes": self.omitted_bytes,
+            "omitted_by_kind": self.omitted_by_kind,
+            "omitted_by_reason": self.omitted_by_reason,
+            "kept_by_kind": self.kept_by_kind,
+            "largest_file": self.largest_file,
         }
 
 
@@ -258,7 +274,10 @@ class BundleService:
         """Count (and, with a `sink`, write) the records: one pass, a page at a
         time. Sets `self._cited` to the files they cite (sha -> size)."""
         plan = BundlePlan(include_files=options.include_files)
+        rules = options.rules
         schemas = self._export_schemas()
+        if rules is not None:
+            schemas = self._without_left_out(schemas, rules)
         plan.schemas = len(schemas)
         chosen = (
             self._chosen_records(options.query, options.record_ids, options.below)
@@ -283,6 +302,12 @@ class BundleService:
         ]
         plan.collections = [d.name for d in datasets]
         cited: dict[str, int] = {}
+        omitted_seen: set[str] = set()
+        notes = (
+            tempfile.TemporaryFile()
+            if rules is not None and sink is not None and options.include_records
+            else None
+        )
         total = (
             len(chosen) if chosen is not None else sum(d.record_count for d in datasets)
         )
@@ -298,7 +323,36 @@ class BundleService:
             for page in self._pages(datasets, chosen):
                 for record in page:
                     data = spec.plain_data(record.data)
+                    if rules is not None:
+                        data, left = rules.apply(
+                            data, record.schema_name, str(record.id)
+                        )
+                        for o in left:
+                            if notes is not None:
+                                notes.write(
+                                    (
+                                        json.dumps(o.to_dict(), ensure_ascii=False)
+                                        + "\n"
+                                    ).encode("utf-8")
+                                )
+                            plan.omitted_by_reason[o.reason] = (
+                                plan.omitted_by_reason.get(o.reason, 0) + 1
+                            )
+                            if o.sha256 not in omitted_seen:
+                                omitted_seen.add(o.sha256)
+                                plan.omitted_files += 1
+                                plan.omitted_bytes += o.size
+                                _add(plan.omitted_by_kind, o.filename, o.size)
                     for ref in spec.file_refs(data):
+                        if ref["sha256"] not in cited:
+                            _add(
+                                plan.kept_by_kind,
+                                str(ref.get("filename") or ""),
+                                int(ref.get("size") or 0),
+                            )
+                            plan.largest_file = max(
+                                plan.largest_file, int(ref.get("size") or 0)
+                            )
                         cited.setdefault(ref["sha256"], int(ref.get("size") or 0))
                     if out is not None:
                         line = RecordLine(
@@ -317,6 +371,16 @@ class BundleService:
         finally:
             if out is not None:
                 out.close()
+        if sink is not None and rules is not None and options.include_records:
+            # What was left out, and the rules, are part of the release (and of
+            # its hash): two releases made by different rules differ.
+            if notes is not None and notes.tell():
+                notes.seek(0)
+                with sink.open(OMITTED_FILES, "w", force_zip64=True) as member:
+                    shutil.copyfileobj(notes, member)
+            sink.writestr(RULES_JSON, json.dumps(rules.to_dict(), sort_keys=True))
+        if notes is not None:
+            notes.close()
         plan.files = len(cited)
         plan.file_bytes = sum(cited.values())
         if options.include_files and sink is None:
@@ -329,6 +393,30 @@ class BundleService:
                 self._members(self._civex_dir / "workflows", spec.WORKFLOW_SUFFIXES)
             )
         return plan, schemas, collections
+
+    @staticmethod
+    def _without_left_out(
+        schemas: list[dict[str, Any]], rules: Any
+    ) -> list[dict[str, Any]]:
+        out = []
+        for s in schemas:
+            gone = {
+                f["name"]
+                for f in s["fields"]
+                if rules.drops_field(s["name"], f["name"])
+            }
+            out.append(
+                s
+                | {
+                    "fields": [f for f in s["fields"] if f["name"] not in gone],
+                    "unique_keys": [
+                        k
+                        for k in s.get("unique_keys") or []
+                        if not gone.intersection(k)
+                    ],
+                }
+            )
+        return out
 
     def _pages(self, datasets, chosen: list[Any] | None) -> Iterator[list[Any]]:
         """The records to write, a page at a time: the chosen ones (the records
@@ -905,3 +993,10 @@ def _when(value: str | None) -> datetime | None:
         return datetime.fromisoformat(value)
     except ValueError:
         return None
+
+
+def _add(into: dict[str, dict[str, int]], filename: str, size: int) -> None:
+    """Count one file under its kind (its extension; "" has none)."""
+    row = into.setdefault(kind_of(filename), {"files": 0, "bytes": 0})
+    row["files"] += 1
+    row["bytes"] += size

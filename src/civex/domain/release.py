@@ -51,6 +51,7 @@ from civex.domain.audit_diff import strip_derived
 from civex.domain.field_descriptors import COMPUTED_DTYPES
 from civex.domain.exceptions import ValidationError
 from civex.domain.query import RecordQuery
+from civex.domain.release_rules import OMITTED_FILES, RULES_JSON, ReleaseRules
 
 HASH_PREFIX = "sha256:"
 # Bumped only if what the hash covers changes; written into the header line, so
@@ -502,7 +503,8 @@ def hash_bundle(zf: zipfile.ZipFile) -> HashResult:
     members = sorted(
         (n, _sha_of(zf, n))
         for n in names
-        if n.startswith(spec.WORKFLOWS_DIR) and not n.endswith("/")
+        if (n.startswith(spec.WORKFLOWS_DIR) and not n.endswith("/"))
+        or n in (OMITTED_FILES, RULES_JSON)
     )
     files = sorted(cited)
     h = hashlib.sha256(f"civex-release-content/{HASH_VERSION}\n".encode())
@@ -705,8 +707,13 @@ class ReleaseScope:
     query: RecordQuery | None = None
     records: list[str] | None = None
     below: bool = False
+    # What of those records is published (`release_rules`); saved with the
+    # release so the next version can be made the same way.
+    rules: ReleaseRules | None = None
 
     def __post_init__(self) -> None:
+        if self.rules is not None and self.rules.empty:
+            self.rules = None
         if self.collections is not None and not self.collections:
             self.collections = None
         if self.records is not None and not self.records:
@@ -719,6 +726,12 @@ class ReleaseScope:
             )
 
     def to_dict(self) -> dict[str, Any]:
+        out = self._records_dict()
+        if self.rules is not None:
+            out["rules"] = self.rules.to_dict()
+        return out
+
+    def _records_dict(self) -> dict[str, Any]:
         if self.collections:
             return {"collections": list(self.collections)}
         inside = {"below": True} if self.below else {}
@@ -737,15 +750,18 @@ class ReleaseScope:
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> "ReleaseScope":
         raw = raw or {}
+        rules = ReleaseRules.from_dict(raw.get("rules"))
         if raw.get("collections"):
-            return cls(collections=[str(c) for c in raw["collections"]])
+            return cls(collections=[str(c) for c in raw["collections"]], rules=rules)
         below = bool(raw.get("below"))
         if raw.get("records"):
-            return cls(records=[str(r) for r in raw["records"]], below=below)
+            return cls(
+                records=[str(r) for r in raw["records"]], below=below, rules=rules
+            )
         if isinstance(raw.get("query"), dict):
             q = {k: v for k, v in raw["query"].items() if k in _QUERY_FIELDS}
             for k in ("created_after", "created_before"):
                 if isinstance(q.get(k), str):
                     q[k] = datetime.fromisoformat(q[k])
-            return cls(query=RecordQuery(**q), below=below)
-        return cls()
+            return cls(query=RecordQuery(**q), below=below, rules=rules)
+        return cls(rules=rules)

@@ -68,6 +68,32 @@ ctx.release_svc.create("v1", "Seal survey", scope=body.scope(),
 does not use Python can call `POST /releases/plan` and `POST /releases`
 with the same JSON.
 
+### Leaving things out (rules)
+
+Beside which records go in, a scope can say what of them is published. `rules`
+in the scope JSON (`ReleaseRulesRequest`):
+
+| key | what it does |
+| --- | --- |
+| `only_kinds` | publish only these kinds of file: extensions (`.wav`) or `image/*`, `audio/*`, `video/*` |
+| `not_kinds` | leave these kinds of file out |
+| `max_file_bytes` | leave out files larger than this |
+| `only_file_fields` | publish files only from these fields (`field` or `kind.field`) |
+| `leave_out_fields` | leave these fields out altogether: their values, the files in them and their place in the data dictionary |
+
+A file left out is not silently dropped: the record has no value there, and
+the release carries `omitted-files.jsonl` with each file's record, field, name,
+size, checksum and the reason, so it says what it does not hold and anyone
+who has the file can match it. The rules are saved in the release's `scope`
+(so "publish the next version the same way" repeats them), and the notes and
+the rules are covered by the content hash.
+
+`POST /releases/plan` takes the same JSON and answers with the records, files
+and bytes after the rules, what they leave out by kind, and what stays by kind
+of file. Add `"target": "zenodo"` (or `max_bytes` / `max_file_bytes`) and the
+answer says whether it fits and, if not, which kinds of file to leave out,
+largest first.
+
 There is no command that makes one: `civex release create` was removed, and
 `civex release` says "Releases are published on a server".
 

@@ -24,7 +24,7 @@ from civex import fs_open
 from civex.context import AppContext
 from civex.domain import release as rules
 from civex.domain.dtos import ReleaseDTO
-from civex.domain.exceptions import CivexError, NotFoundError
+from civex.domain.exceptions import CivexError, NotFoundError, ValidationError
 from civex.domain.file_access import (
     FilesUnavailableError,
     LinksNotPossibleError,
@@ -194,6 +194,50 @@ class ReleasePlanResponse(BaseModel):
     unsent: int = Field(
         description="Changes the server hasn't got: a release waits for none."
     )
+    omitted_files: int = Field(default=0, description="Files the rules leave out.")
+    omitted_bytes: int = 0
+    omitted_by_kind: dict[str, KindTotals] = Field(
+        default_factory=dict, description="Left out, by kind of file (extension)."
+    )
+    omitted_by_reason: dict[str, int] = Field(
+        default_factory=dict, description="Left out, by reason: kind, too large, field."
+    )
+    kept_by_kind: dict[str, KindTotals] = Field(
+        default_factory=dict,
+        description="What stays, by kind of file: to choose what to leave out.",
+    )
+    fit: ReleaseFitResponse | None = Field(
+        default=None, description="Against the target's limits, when given."
+    )
+
+
+class ReleasePlanRequest(ReleaseScopeRequest):
+    target: str | None = Field(
+        default=None,
+        description="A repository to check the release against: `zenodo`. Or give the limits below.",
+    )
+    max_bytes: int | None = Field(
+        default=None, ge=0, description="Most bytes of files the target takes in all."
+    )
+    max_file_bytes: int | None = Field(
+        default=None, ge=0, description="Most bytes in one file the target takes."
+    )
+
+
+class KindTotals(BaseModel):
+    files: int
+    bytes: int
+
+
+class ReleaseFitResponse(BaseModel):
+    fits: bool
+    bytes: int = Field(description="Bytes of files the release would carry.")
+    over_bytes: int = Field(description="How far over the target's total it is.")
+    largest_file_too_big: bool
+    drop: list[dict[str, Any]] = Field(
+        description="Kinds of file to leave out, largest first: {kind, files, bytes, accept}; `accept` goes in `rules.not_kinds`."
+    )
+    enough: bool = Field(description="Whether leaving those out is enough.")
 
 
 class YankPlanResponse(BaseModel):
@@ -298,11 +342,26 @@ def list_releases(ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/releases/plan", response_model=ReleasePlanResponse)
-def plan_release(body: ReleaseScopeRequest, ctx: AppContext = Depends(get_ctx)):
-    """What a release of this scope would hold, without making it, from the
-    catalog: records per collection, the files they cite by drive, and the
-    history position it would be taken at."""
-    plan = ctx.release_svc.plan(body.scope(), body.include_workflows)
+def plan_release(body: ReleasePlanRequest, ctx: AppContext = Depends(get_ctx)):
+    """What a release of this scope and rules would hold, without making it:
+    records per collection, the files they cite (after the rules) and what the
+    rules leave out, by kind; with a target (or its limits) whether it fits and
+    what to leave out if it does not."""
+    from civex.domain.deposit_targets import ZENODO_LIMITS
+
+    max_bytes, max_file = body.max_bytes, body.max_file_bytes
+    if body.target:
+        if body.target.lower() != "zenodo":
+            raise ValidationError("The only target known is zenodo")
+        max_bytes = ZENODO_LIMITS.max_bytes if max_bytes is None else max_bytes
+        max_file = ZENODO_LIMITS.max_file_bytes if max_file is None else max_file
+    plan = ctx.release_svc.plan(
+        body.scope(),
+        body.include_workflows,
+        max_bytes=max_bytes,
+        max_file_bytes=max_file,
+        check_fit=bool(body.target or max_bytes is not None or max_file is not None),
+    )
     return ReleasePlanResponse(**plan.to_dict())
 
 

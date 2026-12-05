@@ -22,6 +22,7 @@ from typing import Any, Iterable
 
 from civex.domain.dtos import DERIVED_FILE_KEYS
 from civex.domain.query import RecordQuery
+from civex.domain.release_rules import ReleaseRules
 
 FORMAT = 1
 """The bundle layout this civex writes; a reader refuses a newer one."""
@@ -59,6 +60,9 @@ class ExportOptions:
     # With a query or record ids: also every record beneath the ones chosen
     # (an Encounter with its Recordings and Selections).
     below: bool = False
+    # What of the records is carried (`release_rules.ReleaseRules`): files by
+    # kind, size and field, and fields left out. None = all of it.
+    rules: "ReleaseRules | None" = None
 
 
 @dataclass

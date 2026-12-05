@@ -64,6 +64,7 @@ from civex import __version__
 from civex.domain import permissions
 from civex.domain import release as rules
 from civex.domain.release import ReleaseScope
+from civex.domain.release_rules import fit_advice
 from civex.domain import bundle as spec
 from civex.domain.bundle import EXTENSION, BundleFiles, ExportOptions, Manifest
 from civex.domain.dtos import ReleaseDTO
@@ -100,6 +101,7 @@ def scope_options(scope: ReleaseScope, include_workflows: bool) -> ExportOptions
         query=scope.query,
         record_ids=scope.records,
         below=scope.below,
+        rules=scope.rules,
     )
 
 
@@ -120,6 +122,15 @@ class ReleasePlan:
     feed_seq: int | None = None
     local_seq: int = 0
     unsent: int = 0
+    # With rules (`release_rules`): what they leave out, by kind of file and by
+    # why; what stays, by kind of file; and, when a repository's limits were
+    # given, whether it fits and what to leave out if it does not.
+    omitted_files: int = 0
+    omitted_bytes: int = 0
+    omitted_by_kind: dict[str, dict[str, int]] = field(default_factory=dict)
+    omitted_by_reason: dict[str, int] = field(default_factory=dict)
+    kept_by_kind: dict[str, dict[str, int]] = field(default_factory=dict)
+    fit: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -299,7 +310,12 @@ class ReleaseService:
         return found
 
     def plan(
-        self, scope: ReleaseScope | None = None, include_workflows: bool = False
+        self,
+        scope: ReleaseScope | None = None,
+        include_workflows: bool = False,
+        max_bytes: int | None = None,
+        max_file_bytes: int | None = None,
+        check_fit: bool = False,
     ) -> ReleasePlan:
         """What a release of `scope` would hold (the bundle's own walk, so the
         count can't disagree with the release), from the catalog."""
@@ -326,6 +342,16 @@ class ReleaseService:
             feed_seq=feed,
             local_seq=self._repo.history_position(),
             unsent=unsent,
+            omitted_files=counted.omitted_files,
+            omitted_bytes=counted.omitted_bytes,
+            omitted_by_kind=counted.omitted_by_kind,
+            omitted_by_reason=counted.omitted_by_reason,
+            kept_by_kind=counted.kept_by_kind,
+            fit=fit_advice(
+                counted.kept_by_kind, counted.largest_file, max_bytes, max_file_bytes
+            )
+            if check_fit
+            else None,
         )
 
     def cite(self, name: str, form: str = "text") -> str:
@@ -427,6 +453,8 @@ class ReleaseService:
             )
             written = self._bundles.written_ids
             structure = self.structure()
+            if scope.rules is not None:
+                structure = scope.rules.filter_structure(structure)
             with zipfile.ZipFile(path, "a") as zf:
                 zf.writestr(rules.STRUCTURE_JSON, json.dumps(structure, indent=1))
             with zipfile.ZipFile(path) as zf:
@@ -445,6 +473,17 @@ class ReleaseService:
                 "file_bytes": plan.file_bytes,
                 "workflows": plan.workflows,
             }
+            if scope.rules is not None:
+                counts["omitted"] = {
+                    "files": plan.omitted_files,
+                    "bytes": plan.omitted_bytes,
+                    "kinds": {
+                        k or "no extension": v["files"]
+                        for k, v in sorted(plan.omitted_by_kind.items())
+                    },
+                    "reasons": dict(plan.omitted_by_reason),
+                    "fields": list(scope.rules.leave_out_fields),
+                }
             draft = ReleaseDTO(
                 id=uuid.uuid4(),
                 name=name,
