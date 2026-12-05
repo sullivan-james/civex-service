@@ -1652,7 +1652,16 @@ class LibraryItemBody(BaseModel):
     name: str = Field(description="The file's name without its extension.")
     sha256: str = Field(description="The hash of `content`, as UTF-8.")
     size: int = Field(default=0, description="Its size in bytes.")
-    content: str = Field(description="The file's text.", max_length=MAX_BYTES)
+    binary: bool = Field(
+        default=False,
+        description="Not text: the bytes were sent by hash first "
+        "(`PUT /files/{sha256}`), so there is no `content`.",
+    )
+    content: str | None = Field(
+        default=None,
+        description="The file's text. Absent for a file that is not text.",
+        max_length=MAX_BYTES,
+    )
 
 
 class LibraryPublishRequest(BaseModel):
@@ -1741,7 +1750,7 @@ def library(call: Peer = Depends(peer)):
     return LibraryListResponse(items=[i.to_dict(with_content=False) for i in items])
 
 
-@router.get("/library/{kind}/{name}")
+@router.get("/library/{kind}/{name:path}")
 def library_item(
     kind: str,
     name: str,
@@ -1811,6 +1820,7 @@ def publish(body: LibraryPublishRequest, call: Peer = Depends(peer)):
             sha256=i.sha256,
             size=i.size,
             content=i.content,
+            binary=i.binary,
         )
         for i in body.items
     ]
@@ -1825,7 +1835,7 @@ def publish(body: LibraryPublishRequest, call: Peer = Depends(peer)):
     return LibraryPublishResponse(**result.to_dict())
 
 
-@router.delete("/library/{kind}/{name}", status_code=204)
+@router.delete("/library/{kind}/{name:path}", status_code=204)
 def unpublish(
     kind: str,
     name: str,

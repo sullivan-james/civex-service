@@ -130,6 +130,39 @@ def test_the_library_over_a_socket(project, server):
     assert [h["version"] for h in left.history] == [2]
 
 
+def test_a_workflows_files_install_back_through_the_real_routes(project, server):
+    """A file's path has slashes (`steps/<workflow>/lib/x.jar`): the route must take them, or
+    an install over the wire writes the workflow without a single one of its files."""
+    from civex.domain.library import WORKFLOW
+
+    url, invite, authority = server
+    laptop = project("laptop")
+    laptop.sync_svc.connect(url, invite)
+    laptop.commit()
+    authority.device_keys.allow_publish("laptop", True)
+    config = (
+        load_config()
+    )  # the server's own settings (set_library would save the project's)
+    config.sync.library = "all"
+    save_config(config)
+    authority.commit()
+    folder = laptop.config.civex_dir / "steps" / "build"
+    (folder / "lib").mkdir(parents=True)
+    (folder / "run.sh").write_text("echo hi\n")
+    (folder / "lib" / "data.txt").write_text("rows\n")
+    laptop.workflow_svc.save(
+        "build",
+        "name: build\nsteps:\n  - id: a\n    run: sh run.sh\nsetup:\n  hub: {image: x}\n",
+    )
+    laptop.library_svc.publish(WORKFLOW, "build")
+    (folder / "run.sh").unlink()
+    (folder / "lib" / "data.txt").unlink()
+    laptop.workflow_svc.delete("build", force=True)
+    laptop.library_svc.install(WORKFLOW, "build", replace=True)
+    assert (folder / "run.sh").read_text() == "echo hi\n"
+    assert (folder / "lib" / "data.txt").read_text() == "rows\n"
+
+
 def test_connect_and_pull_leave_no_open_sockets(project, server, monkeypatch):
     from civex.services.sync_transport import HttpSyncTransport
 

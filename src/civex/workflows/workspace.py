@@ -19,6 +19,7 @@ this machine (where the step's runner copies it from): bytes are never in the re
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -202,11 +203,17 @@ def write_files(manifest_doc: dict[str, Any], into: Path) -> None:
         assert isinstance(text, str)
         fd = os.open(
             target,
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NO_FOLLOW | _BINARY,
             0o755 if text.startswith("#!") else 0o644,
         )
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8"))
+
+
+# Not every platform has these (Windows has no O_NOFOLLOW; it needs O_BINARY so bytes are not
+# rewritten). Links are refused by the checks before each open, so 0 loses nothing.
+_NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_BINARY = getattr(os, "O_BINARY", 0)
 
 
 def _copy_binary(entry: dict[str, Any], rel: str, target: Path) -> None:
@@ -227,7 +234,7 @@ def _copy_binary(entry: dict[str, Any], rel: str, target: Path) -> None:
         raise StepContractError(f"workspace file '{rel}' is gone from the folder")
     fd = os.open(
         target,
-        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NO_FOLLOW | _BINARY,
         0o755 if os.access(src, os.X_OK) else 0o644,
     )
     with src.open("rb") as r, os.fdopen(fd, "wb") as w:
