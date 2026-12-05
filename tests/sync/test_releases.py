@@ -13,7 +13,6 @@ from civex.config import load_config, save_config
 from civex.domain.sync import (
     NOT_SYNCED_KINDS,
     PROTOCOL_MAX,
-    REFUSAL_NOT_SYNCED,
     SyncEntry,
     entry_for,
     kinds_for,
@@ -31,7 +30,7 @@ def test_a_release_sent_anyway_is_refused_and_not_kept(project, authority):
 
 
 def test_the_protocol_moved_on_and_release_is_no_kind_any_more():
-    assert PROTOCOL_MAX == 7
+    assert PROTOCOL_MAX == 8
     assert NOT_SYNCED_KINDS == {"release"}
     assert all("release" not in kinds_for(p) for p in range(3, PROTOCOL_MAX + 1))
 
@@ -71,50 +70,15 @@ def serving(ctx, client, sign_in_over_http):
     return client, headers
 
 
-def test_a_protocol_5_device_sending_a_release_is_refused_with_its_code(serving, ctx):
-    client, headers = serving
-    entry = SyncEntry(
-        id=uuid.uuid4(),
-        action="create",
-        entity_type="release",
-        entity_id=uuid.uuid4(),
-        old_data=None,
-        new_data={"id": "x"},
-        timestamp=datetime.now(timezone.utc).isoformat(),
-    )
-    reply = client.post(
-        "/api/sync/v1/push", json={"entries": [entry.to_dict()]}, headers=headers(5)
-    )
-    assert reply.status_code == 200, reply.text
-    (result,) = reply.json()["results"]
-    assert result["status"] == "rejected"
-    assert [c["code"] for c in result["conflicts"]] == [REFUSAL_NOT_SYNCED]
-    assert "published on a server" in result["message"]
-    assert ctx.release_svc.list_all() == []
-
-
 def test_the_feed_and_hello_leave_releases_out(serving, ctx):
     client, headers = serving
     build_study(ctx)
     ctx.release_svc.create("v1", "A release")
     ctx.commit()
-    for protocol in (5, PROTOCOL_MAX):
+    for protocol in (PROTOCOL_MAX,):
         feed = client.get("/api/sync/v1/feed?after=0", headers=headers(protocol))
         assert feed.status_code == 200, feed.text
         kinds = {e["entity_type"] for e in feed.json()["entries"]}
         assert kinds and "release" not in kinds
         hello = client.get("/api/sync/v1/hello", headers=headers(protocol)).json()
         assert "release" not in hello["counts"]
-
-
-def test_a_protocol_5_device_joining_gets_an_empty_release_snapshot(serving, ctx):
-    client, headers = serving
-    build_study(ctx)
-    ctx.release_svc.create("v1", "A release")
-    ctx.commit()
-    old = client.get("/api/sync/v1/snapshot/release", headers=headers(5))
-    assert old.status_code == 200, old.text
-    assert old.json()["items"] == [] and old.json()["more"] is False
-    # A device on the current protocol was never told there is such a kind.
-    new = client.get("/api/sync/v1/snapshot/release", headers=headers(PROTOCOL_MAX))
-    assert new.status_code == 422

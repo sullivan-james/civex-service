@@ -54,9 +54,8 @@ def test_a_delete_shows_the_values_that_were_lost_by_name(ctx: AppContext, thing
     ctx.record_svc.delete(str(thing.id))
     ctx.commit()
     entry = _entries(ctx, thing, "delete")[0]
-    ids = {f.name: str(f.id) for f in ctx.schema_svc.get("thing").fields}
-    # Stored by field id, shown by name.
-    assert set(entry.old_data["data"]) == {ids["title"], ids["count"]}
+    # The entry holds what it was; the values are read from the record's row.
+    assert "data" not in entry.old_data
     assert _changes(entry) == {"title": ("a", None), "count": (1, None)}
 
 
@@ -66,19 +65,16 @@ def test_a_restore_has_no_changes(ctx: AppContext, thing):
     ctx.commit()
     entry = _entries(ctx, thing, "restore")[0]
     assert entry.changes == []
-    ids = {f.name: str(f.id) for f in ctx.schema_svc.get("thing").fields}
-    # The delete before it holds the record whole, by field id.
-    deleted = _entries(ctx, thing, "delete")[0]
-    assert set(deleted.old_data["data"]) == {ids["title"], ids["count"]}
+    assert ctx.record_svc.get(str(thing.id)).data["title"] == "a"
 
 
 def test_a_snapshot_keyed_by_field_id_is_read_by_name(ctx: AppContext, thing):
     shape = ctx.schema_svc.resolver()(thing.schema_id)
     by_id = {shape.name_to_id["title"]: "a", shape.name_to_id["count"]: 1}
     old = {"id": str(thing.id), "schema_id": str(thing.schema_id), "data": by_id}
-    ctx.audit_svc.log_change("delete", "record", thing.id, old, None)
+    ctx.audit_svc.log_change("update", "record", thing.id, old, None)
     ctx.commit()
-    entry = _entries(ctx, thing, "delete")[-1]
+    entry = _entries(ctx, thing, "update")[-1]
     assert _changes(entry) == {"title": ("a", None), "count": (1, None)}
 
 

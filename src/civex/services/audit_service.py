@@ -26,6 +26,7 @@ from civex.domain.audit_filters import parse_audit_filter
 from civex.domain.filters import FilterCondition, FilterGroup, FilterNode
 from civex.domain.audit_diff import (
     PLACEMENT_KEYS,
+    SLIM,
     THINNED,
     Change,
     diff_entry,
@@ -627,6 +628,13 @@ class AuditService:
         if entry.format == THINNED:
             return []  # its values are no longer kept
         old, new = entry_snapshots(entry.old_data, entry.new_data, entry.delta)
+        if entry.format == SLIM:
+            # A record's delete holds what it was; its values are in the
+            # record's row (gone with a purge, whose tombstone keeps them).
+            values = self._audit.record_values(entry.entity_id)
+            if values is None:
+                return []
+            old = {**(old or {}), "data": values}
         shape: ResolvedSchema | None = None
         if entry.entity_type == "record":
             schema_id = _schema_id(new) or _schema_id(old)

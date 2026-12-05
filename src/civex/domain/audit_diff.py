@@ -179,6 +179,11 @@ BEFORE, AFTER = "before", "after"
 # who, what and when are left, with the thing's identity in `new_data` (see
 # `RetentionConfig.values_days`). It has no diff and can't be undone.
 THINNED = 4
+# `AuditLog.format` of a record's delete: its identity only (in `old_data`).
+# The values stay in the soft-deleted record row, which is what a restore reads
+# and what a permanent delete's tombstone keeps; whether it was edited since is
+# judged by feed number (`SyncEntry.base_seq`), not by comparing values.
+SLIM = 5
 
 
 def identity(snapshot: dict[str, Any] | None) -> dict[str, Any]:
@@ -319,3 +324,16 @@ def stored_form(
     if old is None or new is None:
         return old, new, None, 1
     return None, identity(new), make_delta(old, new), 2
+
+
+def written_form(
+    action: str,
+    entity_type: str,
+    old: dict[str, Any] | None,
+    new: dict[str, Any] | None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, int]:
+    """`stored_form`, except that a record's delete keeps only the record's
+    identity (`SLIM`): its values are in its row until it is purged."""
+    if action == "delete" and entity_type == "record":
+        return identity(old), None, None, SLIM
+    return stored_form(old, new)
