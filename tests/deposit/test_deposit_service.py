@@ -392,10 +392,14 @@ def test_without_room_for_two_parts_they_are_built_in_turn(
     monkeypatch.setattr(
         deposit_service.shutil, "disk_usage", lambda p: usage._replace(free=one)
     )
-    building = []
+    building, listed = [], []
     study.deposit_svc.deposit(
-        "v1", _target(fake), on_building=lambda k, d, t: building.append((k, d, t))
+        "v1",
+        _target(fake),
+        on_building=lambda k, d, t: building.append((k, d, t)),
+        on_listing=listed.extend,
     )
+    assert {"README.md", "files-001.zip"} <= {f.key for f in listed}
     assert {k for k, _, _ in building} >= {"files-001.zip", "files-002.zip"}
     assert all(d <= t for _, d, t in building)
 

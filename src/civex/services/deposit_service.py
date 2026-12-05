@@ -157,12 +157,14 @@ class DepositService:
         on_state: OnState | None = None,
         on_progress: OnProgress | None = None,
         on_building: OnProgress | None = None,
+        on_listing: Callable[[list[rules.PackageFile]], None] | None = None,
     ) -> DepositResult:
         """Make the deposit, or carry on a stopped one (`state`, as `on_state`
         last gave it). `on_progress` is told the bytes sent of all; while a
         zip part is being built and nothing can be sent, `on_building` is told
         that part's bytes zipped so far (the next part is built while one is
-        sent). With `publish` false it stops at a draft, which
+        sent). `on_listing` is told every file of the package (name, size)
+        once it is laid out, before anything is sent. With `publish` false it stops at a draft, which
         `publish_draft` or `discard` settles later. Publishing writes the DOI
         into the release's citation."""
         self._permissions.require(permissions.RELEASE)
@@ -195,6 +197,8 @@ class DepositService:
                 drafts.append(self._draft(target, meta, holder, state, keys, on_state))
             pkg.meta.doi = drafts[0].doi
             pkg.write_loose(drafts[0].doi)
+            if on_listing:
+                on_listing(pkg.listing())
             self._send(pkg, target, drafts, state, on_state, on_progress, on_building)
             dois = [d.doi for d in drafts]
             for i, holder in enumerate(state.holders()[:count]):
