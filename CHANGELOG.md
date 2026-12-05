@@ -6,7 +6,13 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
-## Unreleased
+## v2.6.0 — deposits to Zenodo, steadier transfers, smaller history, sync protocol 8 (2026-12-05)
+
+### Upgrading
+
+- **Desktop and server update together.** Sync protocol 8 changes how deletes travel: a server on 2.6 refuses a Desktop on 2.5 (protocol 7) with a message to update, and a 2.6 Desktop cannot sync with an older server.
+- **Upgrading a project's database** adds `sync_meta.last_hlc`, drops the index `ix_audit_log_hlc`, adds `ix_records_live_dataset_schema`, and records where each delete was made. A host runs its repository migrations before the new version serves.
+- **History retention is on by default.** After 365 days a change keeps who, what and when, and its values are dropped (`values_days`; 0 keeps them forever). It runs once a day.
 
 ### Added
 
@@ -25,6 +31,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 - **A deposit can say how the data was processed.** Off unless asked for (`processing=True`): the steps of the project's workflows, never where they run, setup, secrets, permissions or logs. The text is in `DepositPlan.processing` for review, and a step that looks like it holds a password, key, token, address with credentials or a long random string stops the deposit with a sentence naming the step. A host gives the workflows through `DepositService.workflow_texts`.
 
 - **Release exactly what you mean to.** A release's scope can carry rules (`rules`): only some kinds of file (`.wav`, `image/*`), never some kinds, no file above a size, files only from chosen fields, and fields left out altogether (their values, files and data dictionary entries). A file left out leaves a note in the release (name, size, checksum, why), the release page and a deposit's README say what was left out, and the rules are saved with the release and covered by its content hash. `POST /releases/plan` takes the rules and answers with what stays and what goes by kind of file, and, given a target (`"zenodo"`, or `max_bytes` / `max_file_bytes`), whether it fits and which kinds to leave out, largest first. A host stores the scope as before (it now holds `rules`) and shows the controls itself.
+
+- **Time limits for PostgreSQL work.** A request to civex's own server stops a query after 30 seconds (two minutes for sync) and says it took too long, and the database cancels a query whose computer has gone away (checked every 10 seconds, PostgreSQL 14 and later). Imports, retention, releases, permanent deletes, file clean-up and database upgrades are exempt. Set them in `[db]` (`statement_timeout`, `idle_transaction_timeout`, off by default, and `client_check_interval`) or with `CIVEX_DB_*` environment variables. A host that passes its own engine sets its own limits on it.
+- **`AppContext.outside_transaction()` and `ctx.in_transaction()`** for a host or route that moves bytes: inside the block, calls to the bucket end the open transaction first. `civex.db.limits.local_settings` keeps a per-transaction setting (such as `lock_timeout`) for every transaction a request's session begins. The idle-in-transaction limit now applies to sync requests as well (it is off unless a host sets it).
 
 ### Changed
 
@@ -58,15 +67,6 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 - **Two devices sending overlapping files can no longer deadlock the database.** Files are recorded in a fixed order, so two writers that name the same files in different orders wait for each other instead of each holding what the other needs.
 - **Asking which files are missing is one query for a reader who sees only some collections,** not two for every file asked about (up to 5,000).
 - **Five file routes of the sync protocol were missing from the time-limit table** (`begin_uploads`, `complete_uploads`, `download_links`, `resume_upload`, `suspect_file`); they are classified now, and a host that mounts them sets a lock timeout for them like the rest.
-
-### Added
-
-- **Time limits for PostgreSQL work.** A request to civex's own server stops a query after 30 seconds (two minutes for sync) and says it took too long, and the database cancels a query whose computer has gone away (checked every 10 seconds, PostgreSQL 14 and later). Imports, retention, releases, permanent deletes, file clean-up and database upgrades are exempt. Set them in `[db]` (`statement_timeout`, `idle_transaction_timeout`, off by default, and `client_check_interval`) or with `CIVEX_DB_*` environment variables. A host that passes its own engine sets its own limits on it.
-- **`AppContext.outside_transaction()` and `ctx.in_transaction()`** for a host or route that moves bytes: inside the block, calls to the bucket end the open transaction first. `civex.db.limits.local_settings` keeps a per-transaction setting (such as `lock_timeout`) for every transaction a request's session begins. The idle-in-transaction limit now applies to sync requests as well (it is off unless a host sets it).
-
-## v2.5.3 — an upload never replaces a stored file (2026-12-04)
-
-### Fixed
 
 - **Security: an upload straight to a bucket could replace or remove a stored file.** A device that may add files, but cannot read a file, is offered an upload for it as if it were missing. Finishing that upload replaced the stored file with the bytes sent, and announcing a wrong size removed it. Now an upload of a file already stored is sent to a throwaway place in the bucket and dropped, so its bytes never reach the stored file, and a wrong size is refused without removing anything.
 - The Activity page no longer reads a project's whole history to show one page of it. On a project with 1.4 million history entries a page took 3 seconds, and up to a minute when the history wasn't in memory; it now takes a fraction of a second, however long the history is.
