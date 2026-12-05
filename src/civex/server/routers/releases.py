@@ -240,6 +240,46 @@ class ReleaseFitResponse(BaseModel):
     enough: bool = Field(description="Whether leaving those out is enough.")
 
 
+class ReleaseEstimateRequest(ReleasePlanRequest):
+    sample: int = Field(
+        default=20_000,
+        ge=1,
+        le=100_000,
+        description="How many records to read; the figures are scaled from them.",
+    )
+
+
+class ReleaseEstimateResponse(BaseModel):
+    estimated: bool = Field(
+        description="True when the figures are scaled from a sample; false when every record in scope was read."
+    )
+    sampled: int = Field(description="Records read.")
+    records: int = Field(
+        description="Records in scope (the records above chosen ones not counted)."
+    )
+    collections: dict[str, int] = Field(description="Records per collection.")
+    files: int = Field(description="About how many files the release would carry.")
+    file_bytes: int
+    omitted_files: int = Field(
+        description="About how many files the rules leave out (and list)."
+    )
+    omitted_bytes: int
+    omitted_by_kind: dict[str, KindTotals]
+    omitted_by_reason: dict[str, int]
+    kept_by_kind: dict[str, KindTotals]
+    kept_by_field: dict[str, KindTotals] = Field(
+        description="What each file field carries, by `kind.field`."
+    )
+    omitted_by_field: dict[str, KindTotals] = Field(
+        description="What the rules leave out of each file field, by `kind.field` (a field left out altogether too)."
+    )
+    largest_file: int = Field(description="The largest file seen in the sample.")
+    fit: ReleaseFitResponse | None = Field(
+        default=None,
+        description="Against the target's limits, when given (from the sample: a single file too big may be missed).",
+    )
+
+
 class YankPlanResponse(BaseModel):
     name: str
     files: int = Field(description="Files the release keeps now.")
@@ -335,6 +375,19 @@ class RecordDifferenceResponse(BaseModel):
     after: Any = Field(description="The value now.")
 
 
+def _limits(body: ReleasePlanRequest) -> tuple[int | None, int | None]:
+    """The limits a plan is checked against: the target's, unless given."""
+    from civex.domain.deposit_targets import ZENODO_LIMITS
+
+    max_bytes, max_file = body.max_bytes, body.max_file_bytes
+    if body.target:
+        if body.target.lower() != "zenodo":
+            raise ValidationError("The only target known is zenodo")
+        max_bytes = ZENODO_LIMITS.max_bytes if max_bytes is None else max_bytes
+        max_file = ZENODO_LIMITS.max_file_bytes if max_file is None else max_file
+    return max_bytes, max_file
+
+
 @router.get("/releases", response_model=list[ReleaseResponse])
 def list_releases(ctx: AppContext = Depends(get_ctx)):
     """Every release, newest first."""
@@ -347,14 +400,7 @@ def plan_release(body: ReleasePlanRequest, ctx: AppContext = Depends(get_ctx)):
     records per collection, the files they cite (after the rules) and what the
     rules leave out, by kind; with a target (or its limits) whether it fits and
     what to leave out if it does not."""
-    from civex.domain.deposit_targets import ZENODO_LIMITS
-
-    max_bytes, max_file = body.max_bytes, body.max_file_bytes
-    if body.target:
-        if body.target.lower() != "zenodo":
-            raise ValidationError("The only target known is zenodo")
-        max_bytes = ZENODO_LIMITS.max_bytes if max_bytes is None else max_bytes
-        max_file = ZENODO_LIMITS.max_file_bytes if max_file is None else max_file
+    max_bytes, max_file = _limits(body)
     plan = ctx.release_svc.plan(
         body.scope(),
         body.include_workflows,
@@ -363,6 +409,25 @@ def plan_release(body: ReleasePlanRequest, ctx: AppContext = Depends(get_ctx)):
         check_fit=bool(body.target or max_bytes is not None or max_file is not None),
     )
     return ReleasePlanResponse(**plan.to_dict())
+
+
+@router.post("/releases/estimate", response_model=ReleaseEstimateResponse)
+def estimate_release(body: ReleaseEstimateRequest, ctx: AppContext = Depends(get_ctx)):
+    """About what a release of this scope and rules would hold, from a sample
+    of its records (fast however large the project): records per collection,
+    the files kept and left out by kind and by file field (`kind.field`),
+    scaled to the whole scope. `estimated` is false when every record in
+    scope was read. Same body as `/releases/plan`, which stays the exact
+    count a release is made by."""
+    max_bytes, max_file = _limits(body)
+    est = ctx.release_svc.estimate(
+        body.scope(),
+        sample=body.sample,
+        max_bytes=max_bytes,
+        max_file_bytes=max_file,
+        check_fit=bool(body.target or max_bytes is not None or max_file is not None),
+    )
+    return ReleaseEstimateResponse(**est.to_dict())
 
 
 @router.post("/releases/citation-preview", response_model=CitationResponse)

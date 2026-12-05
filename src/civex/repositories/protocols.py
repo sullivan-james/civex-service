@@ -306,6 +306,9 @@ class ReleaseRepository(Protocol):
     def live_rows(
         self, collections: list[uuid.UUID] | None, after: str | None, limit: int
     ) -> list[tuple[str, str, str, str | None, dict[str, Any]]]: ...
+    def sample_ids(
+        self, collections: list[uuid.UUID] | None, limit: int, pivot: uuid.UUID
+    ) -> list[str]: ...
 
 
 class ExportDefinitionRepository(Protocol):

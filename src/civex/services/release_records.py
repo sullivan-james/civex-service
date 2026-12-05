@@ -42,31 +42,36 @@ class FrozenRecords:
         """`bundle`: the release's bundle, open for reading. `locate`: given
         the files cited, where each is (`location`), from the release's own
         pointers."""
-        with zipfile.ZipFile(bundle) as zf:
-            manifest = json.loads(zf.read(spec.MANIFEST))
-            lines = []
-            if spec.RECORDS in zf.namelist():
-                with zf.open(spec.RECORDS) as f:
-                    lines = [json.loads(raw) for raw in f if raw.strip()]
-        schemas = {s["name"]: s for s in manifest.get("schemas") or []}
-        self._fields: dict[str, list[dict[str, Any]]] = {
-            name: self._collect(schemas, name) for name in schemas
-        }
-        self._templates = {
-            name: s.get("display_template") for name, s in schemas.items()
-        }
-        cited = {
-            ref["sha256"]
-            for line in lines
-            for ref in spec.file_refs(spec.plain_data(line.get("data") or {}))
-        }
-        where = locate(cited)
         self._by_id: dict[uuid.UUID, RecordDTO] = {}
         self._order: list[uuid.UUID] = []
-        for line in lines:
-            record = self._record(line, where)
-            self._by_id[record.id] = record
-            self._order.append(record.id)
+        with zipfile.ZipFile(bundle) as zf:
+            manifest = json.loads(zf.read(spec.MANIFEST))
+            schemas = {s["name"]: s for s in manifest.get("schemas") or []}
+            self._fields: dict[str, list[dict[str, Any]]] = {
+                name: self._collect(schemas, name) for name in schemas
+            }
+            self._templates = {
+                name: s.get("display_template") for name, s in schemas.items()
+            }
+            if spec.RECORDS not in zf.namelist():
+                return
+            # Two passes over the lines, one at a time: the files they cite,
+            # then the records. Never every parsed line and every record at
+            # once (a release of millions of records).
+            cited: set[str] = set()
+            with zf.open(spec.RECORDS) as f:
+                for raw in f:
+                    if raw.strip():
+                        data = json.loads(raw).get("data") or {}
+                        cited.update(r["sha256"] for r in spec.file_refs(data))
+            where = locate(cited)
+            del cited
+            with zf.open(spec.RECORDS) as f:
+                for raw in f:
+                    if raw.strip():
+                        record = self._record(json.loads(raw), where)
+                        self._by_id[record.id] = record
+                        self._order.append(record.id)
 
     # -- what FileAccessService asks ------------------------------------------
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import BinaryIO, Callable, Iterable
 
 from civex.domain import tables
 from civex.domain.dtos import FileRef
@@ -17,12 +17,13 @@ from civex.services.progress import Progress
 
 
 def write_zip(
-    dest: Path,
+    dest: Path | BinaryIO,
     file_svc: FileService,
     entries: Iterable[tuple[str, FileRef]],
     data_member: tuple[str, Path] | None = None,
     extra_members: Iterable[tuple[str, Path]] = (),
     on_file: Callable[[int], None] | None = None,
+    compression: int = zipfile.ZIP_DEFLATED,
 ) -> None:
     """Write `entries` (archive name, blob) to `dest`, preceded by an optional
     local file (e.g. the CSV an export was written to) and any `extra_members`
@@ -31,8 +32,11 @@ def write_zip(
     -- unlike `zf.writestr(name, file_svc.retrieve(...))`, peak memory is
     independent of file size. `on_file` is told each blob's size as it goes
     in. Raises FileNotFoundError for a blob that is not stored locally; the
-    caller owns cleanup of `dest`."""
-    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
+    caller owns cleanup of `dest`. `dest` may be a file object that cannot
+    seek (each member then carries a data descriptor, so the zip is written
+    front to back in one pass); `compression` is zipfile's (a deposit stores
+    already compressed files as they are, `ZIP_STORED`)."""
+    with zipfile.ZipFile(dest, "w", compression) as zf:
         if data_member is not None:
             name, path = data_member
             zf.write(path, arcname=name)
@@ -47,7 +51,7 @@ def write_zip(
                 # The size is told up front so a file past 2 GiB is written
                 # as zip64 (a stream of unknown size would stop at 2 GiB).
                 info = zipfile.ZipInfo(name)
-                info.compress_type = zipfile.ZIP_DEFLATED
+                info.compress_type = compression
                 info.file_size = ref.size
                 with zf.open(info, "w", force_zip64=ref.size >= 2**31 - 1) as member:
                     for chunk in file_svc.stream(ref.sha256):

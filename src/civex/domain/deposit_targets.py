@@ -15,8 +15,15 @@ from typing import Any
 from civex.domain.deposit import RESTRICTED, DepositMetadata, Person, TargetLimits
 
 # Zenodo's published limits (developers.zenodo.org): 50 GB a record, 100 files.
+# A release larger than one record is split across several, each kept a
+# margin under those limits (45 GB, 95 files).
 ZENODO_LIMITS = TargetLimits(
-    max_files=100, max_bytes=50 * 1000**3, max_file_bytes=50 * 1000**3
+    max_files=100,
+    max_bytes=50 * 1000**3,
+    max_file_bytes=50 * 1000**3,
+    multi_record=True,
+    record_bytes=45 * 1000**3,
+    record_files=95,
 )
 
 # Licence ids InvenioRDM's vocabulary carries (lowercase SPDX). Others are sent
@@ -85,6 +92,16 @@ def zenodo_record(
         metadata["rights"] = rights
     if meta.keywords:
         metadata["subjects"] = [{"subject": k} for k in meta.keywords]
+    if meta.related:
+        metadata["related_identifiers"] = [
+            {
+                "identifier": doi,
+                "scheme": "doi",
+                "relation_type": {"id": relation},
+                "resource_type": {"id": "dataset"},
+            }
+            for relation, doi in meta.related
+        ]
     access: dict[str, Any] = {"record": "public", "files": "public"}
     if meta.access == RESTRICTED:
         access["files"] = "restricted"
