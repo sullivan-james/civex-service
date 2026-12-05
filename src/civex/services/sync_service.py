@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import tempfile
 import logging
 import functools
@@ -91,6 +92,7 @@ from civex.domain.sync import (
     Hello,
     FILE_NOT_STORED,
     NotStored,
+    PushResult,
     SyncConflictDTO,
     SyncEntry,
     SyncError,
@@ -137,6 +139,8 @@ LARGE_FILE_BYTES = 8 * 1024 * 1024
 # `upload_threads`), and are confirmed and committed in groups: after this many
 # files, or this many seconds, whichever comes first.
 SMALL_FILE_GROUP = 50
+# How many files that came down wrong are reported to the authority in a pass.
+SUSPECTS_PER_PASS = 5
 SMALL_FILE_GROUP_SECONDS = 2.0
 # Where the authority takes packs (`file_packs`), small files go many to a
 # request: a pack is closed at this many bytes or files, whichever comes
@@ -273,11 +277,50 @@ class FreeUpReport:
     not_on_server: int  # the server hasn't got them yet, so kept
 
 
+def _push_split(transport: Any, entries: list[SyncEntry]) -> PushResult:
+    """`transport.push(entries)`; when the server refuses the request as too
+    large (413) the batch is cut where its bytes halve (never inside an
+    action) and each half sent in turn, as small as it takes: a limit lower
+    than the batch size we guessed costs a retry, not the sync."""
+    try:
+        return transport.push(entries)  # type: ignore[no-any-return]
+    except SyncError as e:
+        if e.status != 413 or len(entries) < 2:
+            raise
+        sizes = [len(json.dumps(x.to_dict())) for x in entries]
+        half, run, cut = sum(sizes) / 2, 0, 1
+        for i, size in enumerate(sizes):
+            run += size
+            if run >= half:
+                cut = i + 1
+                break
+        cut = max(1, min(cut, len(entries) - 1))
+        while (
+            cut < len(entries)
+            and entries[cut].op is not None
+            and entries[cut].op == entries[cut - 1].op
+        ):
+            cut += 1
+        if cut >= len(entries):
+            raise  # one action: it cannot be made smaller
+        log.info("The server took a push as too large: sending it in two")
+        first = _push_split(transport, entries[:cut])
+        second = _push_split(transport, entries[cut:])
+        return PushResult(first.results + second.results, second.head_seq)
+
+
+class DamagedFile(SyncError):
+    """The authority sent bytes that do not hash to the file's name."""
+
+
 @dataclass
 class FileFetchReport:
     attempted: int = 0
     fetched: int = 0
     absent: list[str] = field(default_factory=list)  # the authority lacks them
+    # The authority sent other bytes than the file's: skipped, asked for again
+    # later, and the authority told (`POST /files/{sha}/suspect`).
+    damaged: list[str] = field(default_factory=list)
     stopped: bool = False  # ran out of `limit` or `seconds` with more to do
 
 
@@ -337,6 +380,9 @@ class SyncStatus:
     # the rest, `files_missing`.
     files_missing: int = 0
     files_arriving: int = 0
+    # Files the server sent with the wrong content: not stored, asked for again
+    # later (an hour, six, then daily) while the server checks its own copy.
+    files_damaged: int = 0
     # Files of fields set not to upload to the host that no drive here holds:
     # kept on the devices that have them, so neither missing nor arriving.
     files_kept: int = 0
@@ -582,6 +628,7 @@ class SyncService:
             files_to_fetch=self.files_to_fetch(),
             files_missing=missing,
             files_arriving=arriving,
+            files_damaged=self.files_damaged(),
             files_kept=self.files_kept(),
             files_not_here=self.files_not_here(),
             earlier_history=bool(meta.history_from and self.fetches_files),
@@ -2444,7 +2491,7 @@ class SyncService:
             # Nothing written here stays open while the answer is awaited
             # (settling folded changes, above).
             self._commit()
-            result = transport.push(ready)
+            result = _push_split(transport, ready)
             sent = {e.id: e for e in ready}
             self._repo.mark_sent(result.results)
             for r in result.results:
@@ -3880,6 +3927,13 @@ class SyncService:
         them to upload them (`files_lacked`)."""
         return self.files_lacked()[1]
 
+    def files_damaged(self) -> int:
+        """How many files the server sent with the wrong content (and no drive
+        here holds): waiting to be fetched again."""
+        if not self.fetches_files:
+            return 0
+        return self._repo.count_files_not_here(None, "damaged")
+
     def files_not_here(self) -> int:
         """How many files records here cite that no drive here holds and that
         the authority hasn't said it lacks: what keeping every file would
@@ -4044,9 +4098,13 @@ class SyncService:
         that added it hasn't sent it yet). Raises `SyncError` when the authority
         can't be reached. Doesn't take the sync lock: a download changes no
         record, and two of the same file store the same content once."""
-        return self.fetch_files(shas=[sha256]).fetched == 1 or self._files.exists(
-            sha256
-        )
+        report = self.fetch_files(shas=[sha256])
+        if report.damaged:
+            raise SyncError(
+                "This file came down damaged; the server is checking it",
+                retryable=True,
+            )
+        return report.fetched == 1 or self._files.exists(sha256)
 
     @_closes_transports
     def fetch_files(
@@ -4058,13 +4116,17 @@ class SyncService:
         progress: Callable[[int], None] | None = None,
         volume: str | None = None,
         on_bytes: Callable[[int], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> FileFetchReport:
         """Download files the records here cite that no drive here holds (all
         of them, or those of `shas`), each checked against its hash and saved
         as it arrives. `limit` files or `seconds` at most (a background pass
         stops between files once either is spent); `skip` names files not to
         ask for again (the authority hadn't got them a moment ago). `progress`
-        is told each file done. What the authority hasn't got is in `absent`."""
+        is told each file done. What the authority hasn't got is in `absent`.
+        `should_stop` (a shutdown, a pause) is asked between files and often
+        while files are on their way: it ends the pass, and what had arrived
+        of a big file is kept for the next one."""
         report = FileFetchReport()
         if not self.fetches_files:
             return report
@@ -4095,6 +4157,7 @@ class SyncService:
         alone: deque[tuple[str, str | None]] = deque()
         arrived: list[str] = []
         lacked: list[str] = []
+        wrong: list[str] = []  # came with other bytes than their name
         group_began: list[float] = []
         stop = threading.Event()
         # The server this pass talks to: what it says it holds or lacks is
@@ -4103,6 +4166,21 @@ class SyncService:
         project = self._repo.project_id_now(hold=False)
         self._commit()
         switched = threading.Event()
+        finished = threading.Event()
+        asked_to_stop = threading.Event()
+        if should_stop is not None:
+
+            def watch() -> None:
+                while not finished.wait(0.5):
+                    try:
+                        if should_stop():
+                            asked_to_stop.set()
+                            stop.set()
+                            return
+                    except Exception:  # noqa: BLE001 - a failing check is no stop
+                        return
+
+            threading.Thread(target=watch, daemon=True, name="fetch-stop").start()
 
         def pull(sha: str) -> Any:
             """The file's bytes in a spool, or None when the authority hasn't
@@ -4139,7 +4217,7 @@ class SyncService:
             else was noted (files it lacks), unless a connect to another server
             came in between: then the files stay, unconfirmed, and the pass
             stops."""
-            if (arrived or lacked) and not switched.is_set():
+            if (arrived or lacked or wrong) and not switched.is_set():
                 if self._repo.project_id_now() != project:
                     switched.set()
                     stop.set()
@@ -4150,8 +4228,11 @@ class SyncService:
                     # A file asked for by name (opened) doesn't lengthen the
                     # background wait.
                     self._repo.note_server_lacks(lacked, backoff=shas is None)
+                if wrong:  # skipped for now, asked for again after a wait
+                    self._repo.note_server_damaged(wrong)
             self._commit()
             lacked.clear()
+            wrong.clear()
             arrived.clear()
             group_began.clear()
 
@@ -4173,7 +4254,7 @@ class SyncService:
                     hasher.update(block)
                 digest = hasher.hexdigest()
             if digest != sha:
-                raise SyncError("The server sent the wrong content for a file")
+                raise DamagedFile("The server sent the wrong content for a file")
             read = fresh()
             stored = self._files.put_chunks(
                 _counted(iter(lambda: read(FILE_READ_BYTES), b""), on_bytes),
@@ -4182,7 +4263,7 @@ class SyncService:
                 volume=volume,
             )
             if stored.sha256 != sha:  # it changed as it was read
-                raise SyncError("The server sent the wrong content for a file")
+                raise DamagedFile("The server sent the wrong content for a file")
             if not arrived:
                 group_began.append(time.monotonic())
             arrived.append(sha)
@@ -4194,6 +4275,13 @@ class SyncService:
                 and time.monotonic() - group_began[0] >= SMALL_FILE_GROUP_SECONDS
             ):
                 record()
+
+        def damaged(sha: str) -> None:
+            """One file came with the wrong content: nothing of it is kept, it
+            is noted to be asked for again later, and the rest carry on."""
+            log.warning("The server sent the wrong content for %s", sha[:12])
+            report.damaged.append(sha)
+            wrong.append(sha)
 
         def lacks(missing: list[str]) -> None:
             report.absent.extend(missing)
@@ -4233,6 +4321,8 @@ class SyncService:
                         return spool.read
 
                     keep(sha, collection, again, getattr(spool, "digest", None))
+                except DamagedFile:
+                    damaged(sha)
                 finally:
                     spool.close()
                 return
@@ -4256,7 +4346,10 @@ class SyncService:
 
                         return read
 
-                    keep(sha, where[sha], pack_again, digest)
+                    try:
+                        keep(sha, where[sha], pack_again, digest)
+                    except DamagedFile:
+                        damaged(sha)
                 if answer.absent:
                     lacks(sorted(answer.absent))
                 for sha in answer.alone:  # one at a time, in ranges when big
@@ -4302,8 +4395,9 @@ class SyncService:
                     break
                 after = page[-1][0]
                 for sha, collection in page:
-                    if switched.is_set():
+                    if switched.is_set() or stop.is_set():
                         report.stopped = True
+                        stopped = True
                         break
                     if skip and sha in skip:
                         continue
@@ -4335,6 +4429,7 @@ class SyncService:
             # A failure (or an early exit) stops what has not begun, and what
             # already reached the drive is confirmed and committed: nothing
             # stored is lost.
+            finished.set()
             stop.set()
             for _, future, _ in flying:
                 future.cancel()
@@ -4347,7 +4442,23 @@ class SyncService:
                         got.close()
             flying.clear()
             record()
+            if asked_to_stop.is_set():
+                report.stopped = True  # what is left waits for the next pass
+            self._tell_suspect(transport, report.damaged)
         return report
+
+    @staticmethod
+    def _tell_suspect(transport: Any, shas: list[str]) -> None:
+        """Tell the authority these files came down wrong, so it checks its own
+        copy (best effort: an authority that does not take the report is simply
+        not told; a few at most per pass)."""
+        tell = getattr(transport, "suspect_file", None)
+        for sha in shas[:SUSPECTS_PER_PASS]:
+            if callable(tell):
+                try:
+                    tell(sha)
+                except Exception as e:  # noqa: BLE001 - only a courtesy
+                    log.debug("Could not report %s: %s", sha[:12], e)
 
     def _join_page(
         self,
@@ -4507,7 +4618,7 @@ class SyncService:
             # Records only: the files they cite follow separately
             # (`send_files`), so an empty authority has the whole project in
             # moments, however large its files.
-            result = transport.push(batch)
+            result = _push_split(transport, batch)
             head = result.head_seq
             if any(r.status == DEFERRED for r in result.results):
                 raise SyncError(

@@ -423,6 +423,11 @@ def files(
             f"{s.files_to_fetch} kept file(s) not downloaded yet "
             "(`civex sync fetch` downloads them now)."
         )
+    if s.files_damaged:
+        console.print(
+            f"{s.files_damaged} file(s) couldn't be downloaded intact; the server "
+            "is checking them and they are asked for again later."
+        )
     if s.files_missing:
         console.print(
             f"{s.files_missing} file(s) are missing everywhere: the server hasn't "

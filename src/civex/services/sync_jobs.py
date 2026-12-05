@@ -15,7 +15,7 @@ from collections.abc import Callable
 from civex.config import Config, load_config
 from civex.context import AppContext, build_local_context
 from civex.domain.sync import LoginStarted, SyncError, SyncProgress, plain_failure
-from civex.services.sync_worker import SyncWorker
+from civex.services.sync_worker import STOP_WAIT_SECONDS, SyncWorker
 
 log = logging.getLogger(__name__)
 
@@ -119,10 +119,14 @@ class SyncJobs:
         no longer shown, and a connect may start for the next project."""
         with self._lock:
             stop, worker, thread = self._stop, self.worker, self._thread
+        # In this order: stop taking new work (the event, which every transfer
+        # asks between its parts), wait for what is in flight to reach a part
+        # boundary, and leave what is unfinished to the next start (the
+        # worker logs what that is).
         stop.set()
         worker.wake()
         if thread is not None:
-            thread.join(2.0)
+            thread.join(STOP_WAIT_SECONDS + 2.0)
         with self._lock:
             self._thread = None
             self._connecting = None

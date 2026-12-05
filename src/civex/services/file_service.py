@@ -187,6 +187,22 @@ class FileService:
     def exists(self, sha256: str) -> bool:
         return self._store.exists(sha256)
 
+    def project_key(self) -> str:
+        """What names this project (for a memo kept across requests that must
+        not be shared with another project in the same process)."""
+        return self.tickets.project() if self.tickets is not None else ""
+
+    def recheck(self, sha256: str) -> bool | None:
+        """Read a held file back and hash it, because a device was sent other
+        bytes than its name: a copy that does not match is removed (the devices
+        that hold the file send it again). True when it is intact, False when
+        it was damaged and dropped, None when not held. The reader must be
+        allowed to see the file."""
+        self.check_readable(sha256)
+        if not self._store.exists(sha256):
+            return None
+        return sha256 not in self._store.verify([sha256])
+
     def exists_many(self, shas: Iterable[str]) -> set[str]:
         """Which of these are held, asked together."""
         return self._store.exists_many(shas)

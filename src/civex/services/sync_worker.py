@@ -38,6 +38,7 @@ from civex.domain.rates import RateWindow
 from civex.domain.sync import FILES, SyncError, SyncProgress
 from civex.services.http_wire import jittered
 from civex.services.sync_lock import SyncBusy
+from civex.services.transfer_notes import TransferNotes
 
 if TYPE_CHECKING:
     from civex.context import AppContext
@@ -50,6 +51,9 @@ DEBOUNCE = 3.0
 # often (and on a manual sync), in case one it held has gone.
 FILE_CHECK_EVERY = 600.0
 BASE_BACKOFF = 5.0
+# How long a stop waits for the transfers under way to reach a part boundary
+# (they are told to stop first, and keep what they have for the next start).
+STOP_WAIT_SECONDS = 15.0
 MAX_BACKOFF = 900.0
 # How long a tick spends downloading files before it lets a sync run again (it
 # stops between files, so one large file can take longer).
@@ -138,6 +142,9 @@ class SyncWorker:
         # one alone) and the speed over them.
         self._files_bytes = 0
         self._files_rate = RateWindow()
+        # Files passes in a row that failed with something other than a
+        # SyncError (they back off as the sync does).
+        self._file_failures = 0
         # The run of uploads under way, over as many passes as it takes, so
         # its bar carries on from pass to pass instead of starting again.
         self._send_run: _SendRun | None = None
@@ -220,6 +227,15 @@ class SyncWorker:
             # the service limits it, so nothing is fetched when none are.
             self._fetch_files(ctx, asked=asked)
             self._probe_files(ctx)
+            self._file_failures = 0
+        except Exception:  # noqa: BLE001 - backed off like any other failure
+            # Not a SyncError (a disk, a database, a bug): it must not be tried
+            # again at every look, two seconds apart, for as long as it lasts.
+            self._file_failures += 1
+            wait = jittered(min(MAX_BACKOFF, BASE_BACKOFF * 2**self._file_failures))
+            self._files_backoff_until = self._clock() + wait
+            self._send_run = None
+            log.exception("moving files failed; trying again in %ds", wait)
         finally:
             ctx.close()
 
@@ -356,6 +372,7 @@ class SyncWorker:
                 seconds=FILES_SECONDS,
                 progress=tell,
                 on_bytes=arrived,
+                should_stop=self._should_stop_sending,
             )
         except SyncError as e:
             log.info("downloading files failed (%s); it carries on later", e)
@@ -409,8 +426,13 @@ class SyncWorker:
             self.last_report = report
         except SyncBusy:
             return None
-        except SyncError as e:
+        except Exception as e:  # noqa: BLE001 - backed off, however it failed
             self._failures += 1
+            if not isinstance(e, SyncError):
+                # A disk, a database, a bug: logged in full, and waited on the
+                # same way, not tried again at every look.
+                log.exception("sync failed")
+                e = SyncError(str(e) or type(e).__name__, retryable=True)
             wait = (
                 MAX_BACKOFF
                 if not e.retryable
@@ -441,7 +463,26 @@ class SyncWorker:
             self._loop(stop, poll, self.tick, self._wake, "sync tick failed")
         finally:
             self._files_wake.set()
-            files.join(5.0)
+            files.join(STOP_WAIT_SECONDS)
+            self._log_left(files.is_alive())
+
+    def _log_left(self, still_running: bool) -> None:
+        """Say what a stop left unfinished: a transfer still running when the
+        wait ran out, and the uploads and downloads kept to resume next time."""
+        try:
+            left = TransferNotes(self._load_config().civex_dir / "incoming").left()
+        except Exception:  # noqa: BLE001 - a log line must not fail a stop
+            left = []
+        if still_running:
+            log.warning(
+                "stopping with a file transfer still running after %ds: "
+                "it will be taken up again at the next start",
+                STOP_WAIT_SECONDS,
+            )
+        if left:
+            log.info(
+                "%d unfinished transfer(s) kept to resume at the next start", len(left)
+            )
 
     def run_files(self, stop: threading.Event, poll: float = 2.0) -> None:
         self._stop = stop

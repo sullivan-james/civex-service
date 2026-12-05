@@ -188,8 +188,8 @@ def test_a_file_with_the_wrong_content_never_deletes_one_the_device_holds(
         return Line({**files, seen["bad"]: b"already here"})
 
     phone, files, line = _phone(pair, monkeypatch, make)
-    with pytest.raises(SyncError, match="wrong content"):
-        phone.sync_svc.fetch_files()
+    report = phone.sync_svc.fetch_files()
     phone.commit()
+    assert report.damaged == [seen["bad"]]
     assert phone.file_svc.exists(held.sha256)
     assert not phone.file_svc.exists(seen["bad"])

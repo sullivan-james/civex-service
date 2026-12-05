@@ -49,6 +49,21 @@ RETRY_AFTER_CAP_SECONDS = 120.0
 # Waits inside one call (status or network), and how many times it is sent again.
 MAX_STATUS_RETRIES = 4
 MAX_NETWORK_RETRIES = 3
+# A request that times out is sent again this many times, with backoff.
+MAX_TIMEOUT_RETRIES = 3
+# No request outlasts its deadline, however slowly the other side trickles
+# bytes (a socket timeout alone only ends a silence): a base plus the time its
+# body takes at the slowest rate worth waiting for. A streamed answer's body is
+# not counted (a big download reads for as long as it takes, each read timed).
+DEADLINE_BASE_SECONDS = 60.0
+DEADLINE_MIN_BYTES_PER_SECOND = 32 * 1024
+# Added to a call whose whole answer is read before it returns.
+DEADLINE_ANSWER_SECONDS = 240.0
+# Keep-alive probes on every connection: a dead network is found in about a
+# minute, not after the hour or two the operating system waits by default.
+KEEPALIVE_IDLE_SECONDS = 30
+KEEPALIVE_INTERVAL_SECONDS = 10
+KEEPALIVE_PROBES = 3
 MAX_TOTAL_WAIT_SECONDS = 180.0
 BACKOFF_BASE_SECONDS = 0.5
 BACKOFF_CAP_SECONDS = 30.0
@@ -423,6 +438,7 @@ class Wire:
         timeout: float,
         stream: bool,
         fresh: bool = False,
+        deadline: float | None = None,
     ) -> Reply:
         """Send one request. What happened is left in `_local`: `reused` (a
         failure on a reused connection may only mean the server closed it) and
@@ -441,11 +457,28 @@ class Wire:
             target = url
             if isinstance(via, dict):
                 send_headers.update(via)
+        expired = threading.Event()
+        timer: threading.Timer | None = None
+        if deadline is not None:
+
+            def cut() -> None:
+                expired.set()
+                sock = conn.sock
+                if sock is not None:
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+            timer = threading.Timer(deadline, cut)
+            timer.daemon = True
+            timer.start()
         try:
             if conn.sock is None:
                 # Connecting (and a proxy tunnel) first, so a failure there is
                 # known not to have sent anything.
                 conn.connect()
+                keep_alive(conn.sock)
             try:
                 conn.request(method, target, body=body, headers=send_headers)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -455,6 +488,10 @@ class Wire:
                     raise
             self._local.sent = True
             response = conn.getresponse()
+            if expired.is_set():  # (a cut answer can parse as a short one)
+                raise socket.timeout("deadline")
+            if stream and timer is not None:
+                timer.cancel()
             if stream:
                 return Reply(
                     response.status,
@@ -464,12 +501,20 @@ class Wire:
                     lambda: self._checkin(parts, conn, response, not fresh),
                 )
             data = response.read()
+            if timer is not None:
+                timer.cancel()
+            if expired.is_set():
+                raise socket.timeout("deadline")
             self._checkin(parts, conn, response, not fresh)
             if response.getheader("Content-Encoding", "").lower() == "gzip" and data:
                 data = gzip.decompress(data)
             return Reply(response.status, response.msg, data)
-        except BaseException:
+        except BaseException as e:
+            if timer is not None:
+                timer.cancel()
             self._forget(conn)
+            if expired.is_set() and isinstance(e, (OSError, http.client.HTTPException)):
+                raise socket.timeout(f"no answer within {deadline:.0f} seconds") from e
             raise
 
     def _local_reused(self) -> bool:
@@ -532,6 +577,9 @@ class Wire:
                     timeout,
                     stream,
                     fresh=not idempotent,
+                    deadline=deadline_for(
+                        timeout, send_headers.get("Content-Length"), stream
+                    ),
                 )
             except (OSError, http.client.HTTPException) as e:
                 if idempotent and reused_stale(e) and self._local_reused():
@@ -551,7 +599,11 @@ class Wire:
                         "It may have done it; check before doing it again",
                         detail=str(e),
                     ) from e
-                limit = 1 if isinstance(e, socket.timeout) else MAX_NETWORK_RETRIES
+                limit = (
+                    MAX_TIMEOUT_RETRIES
+                    if isinstance(e, socket.timeout)
+                    else MAX_NETWORK_RETRIES
+                )
                 if network_retries >= limit:
                     raise SyncError(
                         f"Could not reach {what}: {_reason(e)}", detail=str(e)
@@ -608,6 +660,32 @@ class Wire:
                 reply.body = _drain(reply)
                 reply.close()
             raise status_error(reply, not_found)
+
+
+def deadline_for(timeout: float, length: str | None, stream: bool) -> float:
+    """The most a request may take: the longer of its socket timeout and the
+    base, plus its body's bytes at the slowest rate worth waiting for, plus
+    (when the whole answer is read) time for the answer."""
+    size = int(length) if length and length.isdigit() else 0
+    seconds = max(timeout, DEADLINE_BASE_SECONDS) + size / DEADLINE_MIN_BYTES_PER_SECOND
+    return seconds if stream else seconds + DEADLINE_ANSWER_SECONDS
+
+
+def keep_alive(sock: Any) -> None:
+    """Switch TCP keep-alive on for `sock`, with short probes where the
+    platform lets them be set (best effort: the option names differ)."""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in (
+            ("TCP_KEEPIDLE", KEEPALIVE_IDLE_SECONDS),
+            ("TCP_KEEPINTVL", KEEPALIVE_INTERVAL_SECONDS),
+            ("TCP_KEEPCNT", KEEPALIVE_PROBES),
+        ):
+            option = getattr(socket, name, None)
+            if option is not None:
+                sock.setsockopt(socket.IPPROTO_TCP, option, value)
+    except (OSError, AttributeError):
+        pass
 
 
 def _server_hung_up(sock: Any) -> bool:

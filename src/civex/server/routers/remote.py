@@ -73,6 +73,12 @@ class RemoteStatusResponse(BaseModel):
         "missing everywhere, so not downloading. Never this computer's to "
         "send. `civex files missing` lists them.",
     )
+    files_damaged: int = Field(
+        default=0,
+        description="Files the server sent with the wrong content: not stored, "
+        "asked for again later (an hour, six hours, then daily) while the "
+        "server checks its own copy.",
+    )
     files_arriving: int = Field(
         default=0,
         description="Like `files_missing`, but a record citing them changed "
@@ -479,6 +485,7 @@ def _status(ctx: AppContext) -> RemoteStatusResponse:
         download_files=s.download_files,
         files_to_fetch=s.files_to_fetch,
         files_missing=s.files_missing,
+        files_damaged=s.files_damaged,
         files_arriving=s.files_arriving,
         files_kept=s.files_kept,
         files_not_here=s.files_not_here,
