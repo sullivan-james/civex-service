@@ -432,23 +432,31 @@ class DepositService:
         scratch = self._scratch()
         _clear_stale(scratch)
         with tempfile.TemporaryDirectory(prefix=_SCRATCH_PREFIX, dir=scratch) as tmp:
-            with self._releases.file_access(name) as (files, selection):
+            # The release's records are copied into the scratch folder and
+            # read back as needed: what is held does not grow with them.
+            with self._releases.file_access(name, scratch=Path(tmp), whole=True) as (
+                files,
+                selection,
+            ):
                 # One table for each kind of record, beside the files.
                 selection = dataclasses.replace(selection, tables=[TableSpec()])
-                plan = files.plan(selection, fetch=True)
-                yield _Package(
-                    self,
-                    name,
-                    release,
-                    facts,
-                    meta,
-                    files,
-                    selection,
-                    plan,
-                    Path(tmp),
-                    limits,
-                    processing,
-                )
+                plan = files.plan_whole(selection, fetch=True, scratch=Path(tmp))
+                try:
+                    yield _Package(
+                        self,
+                        name,
+                        release,
+                        facts,
+                        meta,
+                        files,
+                        selection,
+                        plan,
+                        Path(tmp),
+                        limits,
+                        processing,
+                    )
+                finally:
+                    files.close_plan(plan)
 
 
 class _Package:
@@ -474,9 +482,8 @@ class _Package:
         self._access, self._selection, self._plan = files, selection, plan
         self.tmp = tmp
         self.problems = rules.readiness(meta)
-        reached = [i for i in plan.items if i.available]
         if not plan.complete:
-            missing = len(plan.items) - len(reached)
+            missing = plan.total - plan.available
             self.problems.append(
                 f"{missing} file(s) are not on this server yet, so they cannot "
                 "be deposited."
@@ -519,7 +526,7 @@ class _Package:
             total = sum(ref.size for _, ref in self._entries)
             limit = limits.max_files or 1000
             self._ranges = rules.split_parts(
-                [ref.size for _, ref in self._entries],
+                (ref.size for _, ref in self._entries),
                 rules.part_size_for(total, max(limit - 20, 1), svc.part_bytes),
             )
             self._parts = [
@@ -542,14 +549,14 @@ class _Package:
         self.loose_files, self._data = False, []
         self.records = [[]]  # split: the README says so from the start
         self._ranges = rules.split_parts(
-            [ref.size for _, ref in self._entries], self.svc.part_bytes
+            (ref.size for _, ref in self._entries), self.svc.part_bytes
         )
         self._parts = [
             rules.part_name(i + 1, len(self._ranges)) for i in range(len(self._ranges))
         ]
         self.write_loose(None)
         small = [(k, p.stat().st_size) for k, p in self._loose.items()]
-        sizes = [sum(self._entries[i][1].size for i in r) for r in self._ranges]
+        sizes = [self._bytes(r) for r in self._ranges]
         groups = rules.group_records(
             sum(n for _, n in small),
             len(small),
@@ -652,14 +659,24 @@ class _Package:
         loose[rules.COPY_NAME] = copy
         self._loose = loose
 
+    def _bytes(self, r: range) -> int:
+        """The size of the files of one zip part (before zipping)."""
+        if hasattr(self._entries, "size"):
+            return int(self._entries.size(r.start, r.stop))
+        return sum(ref.size for _, ref in self._entries[r.start : r.stop])
+
+    def _run(self, r: range) -> Iterator[tuple[str, Any]]:
+        """The files of one zip part, read as they are zipped."""
+        if hasattr(self._entries, "run"):
+            return cast(Iterator[tuple[str, Any]], self._entries.run(r.start, r.stop))
+        return iter(self._entries[r.start : r.stop])
+
     def listing(self) -> list[rules.PackageFile]:
         files = [rules.PackageFile(k, p.stat().st_size) for k, p in self._loose.items()]
         for key, ref in self._data:
             files.append(rules.PackageFile(key, ref.size))
         for part, r in zip(self._parts, self._ranges):
-            files.append(
-                rules.PackageFile(part, sum(self._entries[i][1].size for i in r))
-            )
+            files.append(rules.PackageFile(part, self._bytes(r)))
         return files
 
     def items(self) -> Iterator[_Item]:
@@ -674,7 +691,7 @@ class _Package:
         for part, r in zip(self._parts, self._ranges):
             yield _Item(
                 part,
-                sum(self._entries[i][1].size for i in r),
+                self._bytes(r),
                 functools.partial(self._zip, part, r),
                 built=True,
                 lookup=functools.partial(self.sources, r),
@@ -706,8 +723,8 @@ class _Package:
         in another thread touching only the files. None when the files are
         not on a drive here (a bucket): the part is then built in turn."""
         found: dict[str, Path] = {}
-        for i in r:
-            sha = self._entries[i][1].sha256
+        for _, ref in self._run(r):
+            sha = ref.sha256
             on_disk = self.svc._files.local_path(sha)
             if on_disk is None:
                 return None
@@ -729,7 +746,7 @@ class _Package:
                 write_zip(
                     cast(BinaryIO, out),
                     sources or self.svc._files,
-                    [self._entries[i] for i in r],
+                    self._run(r),
                     on_file=built,
                     compression=zipfile.ZIP_STORED,
                 )

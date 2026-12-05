@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Iterable
 
 from sqlalchemy import (
     delete,
@@ -152,17 +152,32 @@ class LocalReleaseRepository:
             )
         self._s.flush()
 
-    def owned_pointers(self, release_id: uuid.UUID) -> dict[str, str | None]:
+    def owned_pointers(
+        self, release_id: uuid.UUID, shas: Iterable[str] | None = None
+    ) -> dict[str, str | None]:
         """Each file a release owns and the copy it points at (None: no copy
-        here yet)."""
-        return {
-            sha: volume
+        here yet). With `shas`: those files only, each one (None when the
+        release does not own it)."""
+        if shas is None:
+            return {
+                sha: volume
+                for sha, volume in self._s.execute(
+                    select(FileReference.sha256, FileReference.volume).where(
+                        FileReference.release_id == release_id
+                    )
+                )
+            }
+        wanted = list(dict.fromkeys(shas))
+        out: dict[str, str | None] = dict.fromkeys(wanted)
+        for at in range(0, len(wanted), 500):
             for sha, volume in self._s.execute(
                 select(FileReference.sha256, FileReference.volume).where(
-                    FileReference.release_id == release_id
+                    FileReference.release_id == release_id,
+                    FileReference.sha256.in_(wanted[at : at + 500]),
                 )
-            )
-        }
+            ):
+                out[sha] = volume
+        return out
 
     def owned(self, release_id: uuid.UUID) -> int:
         return int(

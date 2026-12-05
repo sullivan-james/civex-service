@@ -16,6 +16,7 @@ import io
 import json
 import math
 import re
+import shutil
 import zipfile
 from dataclasses import dataclass, field
 from typing import Any, Iterable
@@ -36,6 +37,10 @@ COPY_NAME = "civex-release.zip"
 FILES_ZIP = "files.zip"
 
 DEFAULT_PART_BYTES = 4 * 1024**3
+# At most this many files in one zip part: a zip keeps an entry per file in
+# memory while it is written (its central directory), so a part of millions
+# of small files would hold them all.
+PART_FILES = 10_000
 # What a repository is assumed to take when it does not say (Zenodo: about 100).
 DEFAULT_FILE_LIMIT = 100
 FILES_INDEX = "files-index.csv"
@@ -116,22 +121,26 @@ def table_name(path: str, taken: set[str]) -> str:
     return name
 
 
-def split_parts(sizes: list[int], part_bytes: int) -> list[range]:
+def split_parts(
+    sizes: Iterable[int], part_bytes: int, part_files: int = PART_FILES
+) -> list[range]:
     """Cut a run of files (their sizes, in order) into groups of at most
-    `part_bytes` (a file larger than that is a group on its own). Always at
+    `part_bytes` and `part_files` files (a file larger than that is a group
+    on its own). Always at
     least one group, so an empty release still has its shape. Stable: the same
     sizes always give the same groups, which is what lets a deposit that
     stopped half way carry on with the parts already sent."""
     if part_bytes <= 0:
         raise ValueError("part_bytes must be positive")
     out: list[range] = []
-    start = held = 0
+    start = held = count = 0
     for i, size in enumerate(sizes):
-        if i > start and held + size > part_bytes:
+        if i > start and (held + size > part_bytes or i - start >= part_files):
             out.append(range(start, i))
             start, held = i, 0
         held += size
-    out.append(range(start, len(sizes)))
+        count = i + 1
+    out.append(range(start, count))
     return out
 
 
@@ -757,7 +766,9 @@ def public_copy(src: zipfile.ZipFile, dst: zipfile.ZipFile) -> list[str]:
                         ).encode("utf-8")
                     )
         elif name in _VERBATIM:
-            dst.writestr(name, src.read(name))
+            # Streamed: the record hashes grow with the records.
+            with src.open(name) as f, dst.open(name, "w", force_zip64=True) as out:
+                shutil.copyfileobj(f, out, 1 << 16)
         else:
             left_out.append(name)
     del names
