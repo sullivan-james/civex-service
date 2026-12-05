@@ -71,3 +71,20 @@ def test_held_files_takes_time_in_step_with_the_release_size() -> None:
     started = time.monotonic()
     assert len(frozen.held_files(picked)) == 20_000
     assert time.monotonic() - started < 5
+
+
+def test_a_release_is_copied_into_the_hosts_scratch_folder(ctx, tmp_path) -> None:
+    ctx.schema_svc.create("site")
+    ctx.schema_svc.add_field("site", "name", "string")
+    ctx.dataset_svc.create("north")
+    ctx.record_svc.add("north", "site", {"name": "S"})
+    ctx.commit()
+    ctx.release_svc.create(
+        "v1", "Sites", authors=[{"name": "Ada"}], licence="CC BY 4.0"
+    )
+    ctx.commit()
+    ctx.release_svc.scratch = tmp_path
+    with ctx.release_svc.frozen("v1") as frozen:
+        assert len(frozen.ids) == 1
+        assert list(tmp_path.glob("civex-frozen-*.db"))
+    assert not list(tmp_path.glob("civex-frozen-*.db"))

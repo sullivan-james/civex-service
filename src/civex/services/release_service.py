@@ -278,6 +278,9 @@ class ReleaseService:
         # for an owner that isn't a record (`RecordService.locate_pointed`).
         self.files: Any = None
         self.locate: Locate | None = None
+        # Where its records are copied while laid out (`file_access`,
+        # `frozen`): a folder on real disk. None: the temporary folder.
+        self.scratch: Path | None = None
         # A SAVEPOINT (`AppContext.all_or_nothing`), to count a yank's effect
         # by doing it and taking it back.
         self.savepoint: Callable[[], Any] | None = None
@@ -904,8 +907,8 @@ class ReleaseService:
         selection of all of them: plan, export, gather or zip with it exactly
         as with a live selection. `inventory=True` lets who may publish the
         release read a held-back one too (to plan with, never to hand out).
-        The records are copied into `scratch` (else the temporary folder)
-        while in use. `whole=True`: the selection names no record ids (every
+        The records are copied into `scratch` (else the service's `scratch`,
+        else the temporary folder) while in use. `whole=True`: the selection names no record ids (every
         record of the release, for `FileAccessService.plan_whole`), so none
         is held to name it."""
         from civex.services.release_records import FrozenRecords
@@ -927,7 +930,7 @@ class ReleaseService:
             return locate(self._repo.owned_pointers(release.id, cited))
 
         with self._bundle(release) as f:
-            records = FrozenRecords(f, where, scratch)
+            records = FrozenRecords(f, where, scratch or self.scratch)
         with records:
             yield (
                 self.files.with_records(records),
@@ -944,7 +947,7 @@ class ReleaseService:
         self._not_yanked(release)
         self.require_published(release)
         with self._bundle(release) as f:
-            records = FrozenRecords(f, lambda cited: lambda sha: {})
+            records = FrozenRecords(f, lambda cited: lambda sha: {}, self.scratch)
         with records:
             yield records
 
