@@ -29,7 +29,6 @@ import { ReferenceChips } from './ReferenceChips'
 import type { FieldSaveError } from './saveErrors'
 import { FieldValue } from './FieldValue'
 import { FileLink, FileLocationChip } from './FileLocation'
-import { UploadProgress, UploadStopped } from './UploadProgress'
 import { fileListOf } from '../../utils/recordValues'
 
 const isEmpty = (v: unknown) =>
@@ -158,10 +157,7 @@ function FileControl({
         : undefined,
     [fileSaver, field],
   )
-  const { current, uploading, run, cancel, stopped, dismiss } = useFileUploads(
-    collectionId,
-    sender,
-  )
+  const { uploading, run } = useFileUploads(collectionId, sender)
   const { can, why } = usePermissions()
   const cannotAdd = can('add_files') ? undefined : why('add_files')
   const { accept, maxSize } = toInputProps(field)
@@ -186,7 +182,7 @@ function FileControl({
     try {
       // Files that finished are kept, whether the batch was cancelled or
       // stopped on one that couldn't be added (`UploadStopped` offers the rest).
-      const { refs: done } = await run(files)
+      const { refs: done } = await run(files, (rest) => void attach(rest))
       // With a saver the record was saved with each file as it went in.
       if (done.length && !fileSaver)
         onSave(multiple ? [...refs, ...done] : done[0])
@@ -280,14 +276,6 @@ function FileControl({
       >
         {multiple ? 'Add files' : items.length ? 'Replace' : 'Add file'}
       </FileDropZone>
-      {current && <UploadProgress state={current} onCancel={cancel} />}
-      {stopped && !current && (
-        <UploadStopped
-          stop={stopped}
-          onRetry={(rest) => void attach(rest)}
-          onDismiss={dismiss}
-        />
-      )}
       {error && (
         <p role="alert" className="text-xs text-danger">
           {error}

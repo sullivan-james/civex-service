@@ -9,7 +9,9 @@ import {
   type UploadInfo,
 } from '../api/files'
 import { DirectUnavailable, sendDirect, sendsDirect } from '../api/directUpload'
+import { formatSize } from '../utils/storage'
 import { offeredNow } from './useFeatures'
+import { startUpload, type UploadTracker } from '../uploads/uploadStore'
 
 /** Sends one file and answers its reference: given to `useFileUploads` where
  * each file is its own request (a record's field, saved with the file),
@@ -124,6 +126,14 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
   const [running, setRunning] = useState(false)
   const controller = useRef<AbortController | null>(null)
   const busy = useContext(UploadsBusyContext)
+  const trackers = useRef(new Set<UploadTracker>())
+  useEffect(() => {
+    const mine = trackers.current
+    return () => {
+      mine.forEach((t) => t.detach())
+      mine.clear()
+    }
+  }, [])
   useEffect(() => {
     if (!running || !busy) return
     busy(1)
@@ -152,12 +162,42 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
   )
 
   const run = useCallback(
-    async (files: File[]): Promise<UploadOutcome> => {
+    async (
+      all: File[],
+      /** Adds files again: what the panel's "Try again" calls (the form's
+       * own way of adding, so what goes in is saved where the form wants). */
+      retry?: (files: File[]) => void,
+    ): Promise<UploadOutcome> => {
       const abort = new AbortController()
       controller.current = abort
       setRunning(true)
       setStopped(null)
       const refs: FileRef[] = []
+      const tracker = startUpload(all, () => abort.abort(), retry)
+      trackers.current.add(tracker)
+      // Files that will not fit in the room the host has left are refused now,
+      // not after they have all gone up.
+      let room: number | null
+      try {
+        room = await filesApi.room()
+      } catch {
+        room = null // (no answer is no limit: the host refuses what is too big)
+      }
+      const files: File[] = []
+      const origin: number[] = []
+      let left = room
+      all.forEach((f, k) => {
+        if (left != null && f.size > left) {
+          tracker.refuse(
+            k,
+            `Does not fit: ${formatSize(Math.max(left, 0))} of room left`,
+          )
+          return
+        }
+        if (left != null) left -= f.size
+        files.push(f)
+        origin.push(k)
+      })
       const size = files.reduce((n, f) => n + f.size, 0)
       const started = performance.now()
       let before = 0 // bytes of the batches already in
@@ -177,6 +217,11 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
             batch.map((f) => f.size),
             loaded,
           )
+        tracker.progress(
+          batch.map((_, k) => origin[first + k]),
+          loaded,
+          saving,
+        )
         setCurrent({
           index: i,
           total: files.length,
@@ -197,6 +242,7 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
           added: refs.length,
           total: files.length,
         }
+        tracker.stop(origin.slice(index), message)
         setStopped(stop)
         return { refs, cancelled: false, stopped: stop }
       }
@@ -239,14 +285,18 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
             }
           }
           refs.push(...result.files)
+          tracker.done(result.files.map((_, k) => origin[first + k]))
           if ('stopped' in result && result.stopped)
             return stop(first + result.stopped.index, result.stopped.message)
           before += batch.reduce((n, f) => n + f.size, 0)
         }
         return { refs, cancelled: false, stopped: null }
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError')
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          tracker.cancelled()
           return { refs, cancelled: true, stopped: null }
+        }
+        tracker.stop(origin.slice(refs.length), 'Not added')
         throw err
       } finally {
         controller.current = null
