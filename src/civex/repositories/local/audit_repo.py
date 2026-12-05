@@ -1281,11 +1281,28 @@ class LocalAuditRepository:
             AuditLog.apply_state.in_(("applied", "superseded")),
         ]
 
-    def record_values(self, record_id: uuid.UUID) -> dict[str, Any] | None:
-        """A record's values as its row holds them (deleted or not), None when
-        it is gone for good: what a record's delete (`SLIM`) held."""
-        row = self._s.get(Record, record_id)
-        return dict(row.data or {}) if row is not None else None
+    def record_values(self, entry_id: uuid.UUID) -> dict[str, Any] | None:
+        """What a record's delete (`SLIM`) held: the record's values as its
+        row holds them, while that delete is the record's latest change and the
+        record is still deleted (after a restore the row says what it is now,
+        not what was deleted). None otherwise."""
+        entry = self._s.get(AuditLog, entry_id)
+        if entry is None or entry.entity_id is None:
+            return None
+        row = self._s.get(Record, entry.entity_id)
+        if row is None or row.deleted_at is None:
+            return None
+        later = self._s.scalar(
+            select(AuditLog.id)
+            .where(
+                AuditLog.entity_id == entry.entity_id,
+                AuditLog.entity_type == "record",
+                AuditLog.local_seq > entry.local_seq,
+                AuditLog.action.in_(("create", "update", "restore", "delete")),
+            )
+            .limit(1)
+        )
+        return dict(row.data or {}) if later is None else None
 
     def first_recent_number(self, before: datetime) -> int | None:
         """The lowest feed number (`hub_seq`) of an entry from `before` on: no
@@ -1574,14 +1591,16 @@ class LocalAuditRepository:
                         f.search, autoescape=True
                     ),
                     cast(AuditLog.delta, String).icontains(f.search, autoescape=True),
-                    # a record's delete holds no values: its record's row does
+                    # a record's delete holds no values: its record's row does,
+                    # while it is deleted
                     and_(
                         AuditLog.format == SLIM,
                         AuditLog.entity_id.in_(
                             select(Record.id).where(
+                                Record.deleted_at.is_not(None),
                                 cast(Record.data, String).icontains(
                                     f.search, autoescape=True
-                                )
+                                ),
                             )
                         ),
                     ),

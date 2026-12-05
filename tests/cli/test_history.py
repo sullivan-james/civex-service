@@ -105,7 +105,7 @@ def test_compact_converts_older_history_and_can_give_the_room_back(
     # fixture's chdir, and the CLI would then work on whatever project it
     # found above the test's folder).
     with monkeypatch.context() as patched:
-        patched.setattr(audit_repo, "stored_form", lambda o, n: (o, n, None, 1))
+        patched.setattr(audit_repo, "written_form", lambda a, k, o, n: (o, n, None, 1))
         for legs in (3, 2, 1):
             _set_legs(ctx, animal, legs)
     assert ctx.compaction_svc.remaining() == 3

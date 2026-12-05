@@ -2813,7 +2813,10 @@ class LocalSyncRepository:
         that the device `device_id` did not make (the authority's own, or
         another device's; as the authority keeps it, from the device's token):
         what a delete made at an earlier number did not see. Records nobody
-        else changed are left out. Through `ix_audit_log_entity`."""
+        else changed are left out. Below the feed floor history may be gone
+        (retention): every record counts as changed up to it, so a delete made
+        before the floor is never taken on trust. Through
+        `ix_audit_log_entity`."""
         try:
             mine = uuid.UUID(str(device_id)) if device_id else None
         except ValueError:
@@ -2837,6 +2840,10 @@ class LocalSyncRepository:
             out.update(
                 {rid: int(seq) for rid, seq in self._s.execute(q) if seq is not None}
             )
+        floor = self._s.scalar(select(SyncMeta.feed_floor).where(SyncMeta.id == 1))
+        if floor:
+            for rid in record_ids:
+                out[rid] = max(out.get(rid, 0), int(floor))
         return out
 
     def latest_hlc(self) -> str | None:
