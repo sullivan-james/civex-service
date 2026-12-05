@@ -79,7 +79,11 @@ class FakeZenodo:
                 return status, {"message": "injected"}
         if not self.scopes_ok and method != "GET":
             return 403, {"message": "Permission denied."}
-        body = json.loads(raw) if raw and headers.get("Content-Type") == "application/json" else None
+        body = (
+            json.loads(raw)
+            if raw and headers.get("Content-Type") == "application/json"
+            else None
+        )
         if method == "GET" and path.startswith("/api/user/records"):
             return 200, {"hits": {"hits": []}}
         if (method, path) == ("POST", "/api/records"):
@@ -101,7 +105,11 @@ class FakeZenodo:
         if rec is None:
             return 404, {"message": "not found"}
         if rest == "" and method == "GET":
-            return (200, self._view(rid)) if rec["published"] else (404, {"message": "not found"})
+            return (
+                (200, self._view(rid))
+                if rec["published"]
+                else (404, {"message": "not found"})
+            )
         if not rec["has_draft"]:
             return 404, {"message": "no draft"}
         if rest == "/draft":
@@ -127,13 +135,19 @@ class FakeZenodo:
             return 201, self._view(rid)
         if rest == "/draft/files":
             if method == "GET":
-                return 200, {"entries": [self._file(k, f) for k, f in rec["files"].items()]}
+                return 200, {
+                    "entries": [self._file(k, f) for k, f in rec["files"].items()]
+                }
             if method == "POST":
                 for item in body:
                     if item["key"] in rec["files"]:
                         return 400, {"message": "file exists"}
                     rec["files"][item["key"]] = {"status": "pending", "data": None}
-                return 201, {"entries": [self._file(i["key"], rec["files"][i["key"]]) for i in body]}
+                return 201, {
+                    "entries": [
+                        self._file(i["key"], rec["files"][i["key"]]) for i in body
+                    ]
+                }
         fm = re.fullmatch(r"/draft/files/([^/]+)(/content|/commit)?", rest)
         if fm:
             from urllib.parse import unquote
@@ -157,9 +171,13 @@ class FakeZenodo:
             d = (rec["draft"] or {}).get("metadata") or {}
             errors = []
             if not d.get("creators"):
-                errors.append({"field": "metadata.creators", "messages": ["Missing data."]})
+                errors.append(
+                    {"field": "metadata.creators", "messages": ["Missing data."]}
+                )
             if any(f["status"] != "completed" for f in rec["files"].values()):
-                errors.append({"field": "files", "messages": ["Files are not committed."]})
+                errors.append(
+                    {"field": "files", "messages": ["Files are not committed."]}
+                )
             if errors:
                 return 400, {"message": "Validation error", "errors": errors}
             rec["published"] = True
@@ -185,5 +203,11 @@ class FakeZenodo:
         if self._legacy:
             out["doi"] = rec["doi"] or ""
         elif rec["doi"]:
-            out["pids"] = {"doi": {"identifier": rec["doi"], "provider": "datacite", "client": "datacite"}}
+            out["pids"] = {
+                "doi": {
+                    "identifier": rec["doi"],
+                    "provider": "datacite",
+                    "client": "datacite",
+                }
+            }
         return out

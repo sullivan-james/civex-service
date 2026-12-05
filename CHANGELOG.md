@@ -17,8 +17,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 - **One place to watch every file being added in the web app.** A panel in the corner lists each file with its own progress and the whole's share, speed and time left, with Stop, "Try again" for files that failed (it adds them through the form that started them) and Clear. The browser asks before the tab is closed while files are still going in. The panel replaces the separate progress lines under each file input.
 - **A file that will not fit is refused before it is sent.** The web app asks a host how much room is left for files (`GET /api/files/room`, from the new `Project.upload_room`; a project with no limit answers null) and refuses, in the panel, the files that do not fit, instead of failing after they have all gone up.
 
+- **Deposit a release in Zenodo.** A host can now send a published release to Zenodo (or its sandbox) with `ctx.deposit_svc`: it checks the release has authors and a licence, builds a package (a README that cites the reserved DOI, one table per kind of record, a data dictionary, the files zipped in record folders and split to fit the repository's limits, checksums, the citation and `civex-release.zip`, the records in Civex's own format), sends it a file at a time, publishes, and writes the DOI into the release. A deposit that stops carries on from the files already sent; a published one is never published twice. The repository side is a target interface, so Figshare can follow.
+
 ### Fixed
 
+- **A file over 2 GiB from a bucket can be zipped.** Zips of files read from a bucket stopped at 2 GiB; they now carry on as zip64.
 - **The command line shows the time left and what holds a transfer up.** `civex sync now`, `send` and the connect progress now print the same time left and plain-sentence note (a wait, a big file being finished, the upload limit) that the app shows.
 - **A sync error no longer outlives its cause.** The last sync problem is cleared by the next successful sync, and by leaving the server it came from; one older than the last success is never shown as current.
 

@@ -44,7 +44,12 @@ def write_zip(
                 zf.write(on_disk, arcname=name)
             else:
                 # Not on a disk here (a bucket): copied through in chunks.
-                with zf.open(name, "w") as member:
+                # The size is told up front so a file past 2 GiB is written
+                # as zip64 (a stream of unknown size would stop at 2 GiB).
+                info = zipfile.ZipInfo(name)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.file_size = ref.size
+                with zf.open(info, "w", force_zip64=ref.size >= 2**31 - 1) as member:
                     for chunk in file_svc.stream(ref.sha256):
                         member.write(chunk)
             if on_file:

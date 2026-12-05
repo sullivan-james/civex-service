@@ -22,8 +22,13 @@ from .fake_zenodo import TOKEN as GOOD, FakeZenodo
 def _meta():
     return d.metadata_from(
         rules.CitationFacts(
-            name="v1", title="T", authors=[{"name": "Ada Lovelace"}], year="2026",
-            date="2026-12-04", content_hash="sha256:x", licence="CC BY 4.0",
+            name="v1",
+            title="T",
+            authors=[{"name": "Ada Lovelace"}],
+            year="2026",
+            date="2026-12-04",
+            content_hash="sha256:x",
+            licence="CC BY 4.0",
         )
     )
 
@@ -31,7 +36,13 @@ def _meta():
 def _file(tmp_path, key="a.txt", data=b"hello world"):
     p = tmp_path / key
     p.write_bytes(data)
-    return UploadFile(key, p, len(data), hashlib.md5(data).hexdigest(), hashlib.sha256(data).hexdigest())
+    return UploadFile(
+        key,
+        p,
+        len(data),
+        hashlib.md5(data).hexdigest(),
+        hashlib.sha256(data).hexdigest(),
+    )
 
 
 @pytest.fixture
@@ -51,7 +62,10 @@ def test_the_whole_flow(fake, tmp_path):
     draft = z.reserve_doi(draft)
     assert draft.doi == f"10.5072/zenodo.{draft.id}"
     seen = []
-    assert z.upload(draft, _file(tmp_path), seen.append) == "md5:" + hashlib.md5(b"hello world").hexdigest()
+    assert (
+        z.upload(draft, _file(tmp_path), seen.append)
+        == "md5:" + hashlib.md5(b"hello world").hexdigest()
+    )
     assert sum(seen) == 11
     z.set_metadata(draft, _meta())
     assert z.state(draft) == "draft"

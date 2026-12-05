@@ -73,6 +73,7 @@ if TYPE_CHECKING:
     from civex.services.dashboard_service import DashboardService
     from civex.services.note_service import NoteService
     from civex.services.release_service import ReleaseService
+    from civex.services.deposit_service import DepositService
     from civex.services.workflow_job_service import WorkflowJobService
     from civex.services.workflow_service import WorkflowService
 
@@ -124,6 +125,7 @@ class AppContext:
     note_svc: NoteService
     # Frozen, citable copies of the data (`domain/release`).
     release_svc: ReleaseService
+    deposit_svc: DepositService
     export_def_svc: ExportDefinitionService
     bundle_svc: BundleService
     sync_repo: LocalSyncRepository
@@ -965,6 +967,10 @@ def build_context(
         shas, progress
     )
 
+    from civex.services.deposit_service import DepositService
+
+    deposit_svc = DepositService(release_svc, file_svc, may)
+
     from civex.repositories.local.library_repo import LocalLibraryRepository
     from civex.services.library_service import LibraryService
 
@@ -1017,6 +1023,7 @@ def build_context(
         ),
         note_svc=note_svc,
         release_svc=release_svc,
+        deposit_svc=deposit_svc,
         export_def_svc=export_def_svc,
         bundle_svc=bundle_svc,
         sync_repo=sync_repo,

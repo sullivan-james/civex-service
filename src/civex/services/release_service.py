@@ -869,19 +869,26 @@ class ReleaseService:
             return access.plan(selection, progress=progress)
 
     def write_bag(
-        self, name: str, dest: Path, plan: FilePlan
+        self, name: str, dest: Path, plan: FilePlan, doi: str | None = None
     ) -> list[tuple[str, Path]]:
         """Add to a folder of a release's files what makes it stand alone:
         `manifest-sha256.txt` (BagIt: each file's sha256 and its path), the
         release's `release.json` and `CITATION.cff`. Returns (name, file) for
-        each, to put beside the files in a zip."""
+        each, to put beside the files in a zip. `doi` is written into the last
+        two in place of the release's own (a deposit's reserved DOI, which is
+        not on the release until the deposit is published)."""
         release = self.get(name)
         self.require_published(release)
         lines = sorted(f"{i.sha256}  {i.path}" for i in plan.items if i.available)
+        facts = self.facts(release)
+        manifest = _manifest(release)
+        if doi:
+            facts = dataclasses.replace(facts, doi=doi)
+            manifest["doi"] = doi
         written = {
             BAG_MANIFEST: "\n".join(lines) + "\n",
-            rules.RELEASE_JSON: json.dumps(_manifest(release), indent=1),
-            rules.CITATION_CFF: rules.citation_cff(self.facts(release)),
+            rules.RELEASE_JSON: json.dumps(manifest, indent=1),
+            rules.CITATION_CFF: rules.citation_cff(facts),
         }
         out = []
         for member, text in written.items():
