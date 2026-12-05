@@ -632,3 +632,53 @@ def test_one_client_is_kept_for_a_config_and_its_credentials(monkeypatch):
     monkeypatch.setenv("FP_K_KEY", "AKIAROTATED")
     rotated = s3_module.boto_client(cfg)
     assert rotated is not got[0] and _key_of(rotated)[0] == "AKIAROTATED"
+
+
+def test_a_direct_upload_never_replaces_or_removes_a_stored_file(
+    fake: FakeS3, monkeypatch: pytest.MonkeyPatch, s3_project
+):
+    """A device that may write but not read a file is offered an upload for it
+    like for a missing one: finishing that upload must not put its bytes in
+    place of the stored file, and a wrong size must not delete it."""
+    monkeypatch.setattr(s3_module, "SINGLE_PUT_MAX", 10)
+    monkeypatch.setattr(s3_module, "PART_SIZE", 1024**2)
+    ctx = build_local_context(load_config_at(s3_project))
+    try:
+        store = ctx.file_svc._store
+        data = bytes(range(256)) * 8192 + b"tail"
+        sha = _sha(data)
+        ctx.file_svc.store_bytes(data, "big.bin")
+        ctx.commit()
+        from civex.domain.dtos import UploadedPart
+
+        target = store.upload_target(sha, len(data))
+        parts = []
+        for part in target.parts:
+            junk = b"x" * min(
+                target.part_size, len(data) - (part.number - 1) * target.part_size
+            )
+            with urllib.request.urlopen(_signed(part.url, {}, junk)) as answer:
+                parts.append(UploadedPart(part.number, answer.headers["ETag"]))
+        store.complete_upload(sha, len(data), "big.bin", target.upload_id, parts)
+        assert store.get(sha) == data
+        assert not fake.uploads  # the parts were dropped, not left in the bucket
+        assert all(".discard/" not in k for _, k in fake.objects)
+
+        # One PUT: the URL never names the stored object, so even a provider
+        # that ignores the checksum header cannot overwrite it.
+        small = b"small file"
+        small_sha = _sha(small)
+        ctx.file_svc.store_bytes(small, "s.txt")
+        ctx.commit()
+        one = store.upload_target(small_sha, len(small))
+        assert one.upload_id is None and store.key_of(small_sha) not in one.url
+        with urllib.request.urlopen(_signed(one.url, one.headers, small)):
+            pass
+        store.complete_upload(small_sha, len(small), "s.txt")
+        assert store.get(small_sha) == small
+        assert all(".discard/" not in k for _, k in fake.objects)
+        with pytest.raises(Exception, match="stored file was kept"):
+            store.complete_upload(sha, 7, "x")
+        assert store.get(sha) == data
+    finally:
+        ctx.close()

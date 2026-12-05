@@ -6,10 +6,11 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
-## Unreleased
+## v2.5.3 — an upload never replaces a stored file (2026-12-04)
 
 ### Fixed
 
+- **Security: an upload straight to a bucket could replace or remove a stored file.** A device that may add files, but cannot read a file, is offered an upload for it as if it were missing. Finishing that upload replaced the stored file with the bytes sent, and announcing a wrong size removed it. Now an upload of a file already stored is sent to a throwaway place in the bucket and dropped, so its bytes never reach the stored file, and a wrong size is refused without removing anything.
 - The Activity page no longer reads a project's whole history to show one page of it. On a project with 1.4 million history entries a page took 3 seconds, and up to a minute when the history wasn't in memory; it now takes a fraction of a second, however long the history is.
 - A collection's counts per kind (the tabs above its records) are read from a new index instead of every record. On upgrade, a project's database gains the index `ix_records_live_dataset_schema`; building it takes a few seconds on a large project.
 - The per-drive storage figures (files nothing uses, files kept only for run history, files several collections share) are worked out in one pass instead of three lookups per stored file: about ten times faster.
