@@ -368,6 +368,7 @@ def _migrate_on_startup() -> None:
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     _migrate_on_startup()
+    _leave_a_reason()
     from civex.services.transfer_jobs import jobs
 
     from civex.services.history_jobs import history_jobs
@@ -385,6 +386,25 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         sync_jobs.shutdown()
         history_jobs.shutdown()
         index_jobs.shutdown()
+        from civex import crash
+
+        crash.stop_clean()
+
+
+def _leave_a_reason() -> None:
+    """Crash log, uncaught-exception logging, "stopping: signal N" and the
+    clean-stop marker (`civex.crash`). Best effort: never stops the server."""
+    try:
+        from civex import crash
+        from civex.config import load_config
+
+        crash.install(load_config().civex_dir)
+    except Exception as exc:  # noqa: BLE001 - no project (tests) or unreadable
+        import structlog
+
+        structlog.get_logger("civex.server").warning(
+            "crash_reasons_skipped", error=str(exc)
+        )
 
 
 def _base_app(**kwargs) -> FastAPI:

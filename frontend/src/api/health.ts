@@ -32,7 +32,13 @@ export interface RepairResult {
   health: Health
 }
 
+export interface LastRun {
+  /** When the last run ended without stopping cleanly (UTC); given once. */
+  ended_unexpectedly_at: string | null
+}
+
 export const healthApi = {
+  lastRun: () => api.post<LastRun>('/status/last-run', {}),
   check: () => api.get<Health>('/health'),
   repair: () => api.post<RepairResult>('/health/repair', {}),
 }

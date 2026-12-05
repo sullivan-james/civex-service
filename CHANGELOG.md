@@ -8,7 +8,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ## Unreleased
 
+### Added
+
+- **A stop always leaves a reason.** The server now writes a crash report to `_civex/logs/crash.log` if it dies in a way Python cannot log, logs any error nothing caught (in any thread), and logs "stopping: signal N" when it is asked to stop. When the last run did not stop cleanly, the log says "the last run ended unexpectedly at <time>" and the app says so once.
+
 ### Fixed
+
+- **A sync error no longer outlives its cause.** The last sync problem is cleared by the next successful sync, and by leaving the server it came from; one older than the last success is never shown as current.
 
 - **Connecting to another server no longer fights a sync that is already running.** On a large project, connecting while the app's background sync was sending changes could stop with "Another civex process is using this project right now". Connecting and disconnecting now wait for the running sync to finish, and say so ("Waiting for the sync already running to finish"); connecting then clears what the old server said a part at a time ("Preparing to connect"), and stopping it half way loses nothing: connecting again finishes it. Finishing a large first upload is settled a part at a time too.
 - **Files sent while connecting to another server now reach the new one.** Sending or checking files runs beside sync, so a file still going to the old server could be marked as held after connecting, and the new server never got it. Such a pass now stops when the project changes server, keeps nothing the old server answered, and the files go to the new one.

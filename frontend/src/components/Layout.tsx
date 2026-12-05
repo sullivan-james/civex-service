@@ -30,6 +30,7 @@ import { TaskStatusBar } from './status/TaskStatusBar'
 import AiAttestationGate from './ai/AiAttestationGate'
 import AiPanel from './ai/AiPanel'
 import { useToast } from './ui/ToastProvider'
+import { healthApi } from '../api/health'
 import { Button } from './ui/Button'
 import { IconButton } from './ui/IconButton'
 import { Menu as Dropdown, type MenuEntry } from './ui/Menu'
@@ -417,6 +418,23 @@ export default function Layout({ children }: { children: ReactNode }) {
   const mounted = isMounted()
   const { name: brandName, logo_url: brandLogo } = brand()
   const location = useLocation()
+
+  // The last run of this server ended without stopping cleanly: said once.
+  const askedLastRun = useRef(false)
+  useEffect(() => {
+    if (embedded || askedLastRun.current) return
+    askedLastRun.current = true
+    healthApi
+      .lastRun()
+      .then((r) => {
+        if (r.ended_unexpectedly_at)
+          toast.info(
+            `Civex stopped unexpectedly last time, at ${new Date(r.ended_unexpectedly_at).toLocaleString()}.`,
+          )
+      })
+      .catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const { data: uiSettings } = useUISettings()
   const showAdvanced = uiSettings?.show_advanced ?? false
