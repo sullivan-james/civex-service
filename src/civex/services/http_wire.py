@@ -195,6 +195,18 @@ def detail_of(reply: Reply) -> Any:
         detail = body.get("detail")
         if detail is None and "code" in body:
             return body
+        errors = body.get("errors")
+        if isinstance(detail, str) and isinstance(errors, list) and errors:
+            # A request the server found invalid: say which field, not only that.
+            found = []
+            for e in errors[:5]:
+                if isinstance(e, dict):
+                    where = ".".join(str(x) for x in e.get("loc", ()) if x != "body")
+                    found.append(
+                        f"{where}: {e.get('msg')}" if where else str(e.get("msg"))
+                    )
+            if found:
+                return f"{detail} ({'; '.join(found)})"
         return detail
     return None
 
