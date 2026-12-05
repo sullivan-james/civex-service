@@ -6,7 +6,9 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
-## Unreleased
+## v2.6.1 — deposits at scale: estimates, several Zenodo records, faster and in bounded memory (2026-12-05)
+
+Sync protocol unchanged (8): v2.6.0 and v2.6.1 sync with each other.
 
 ### Added
 
