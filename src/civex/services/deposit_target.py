@@ -10,7 +10,7 @@ a retry needs is in `DepositState`, which the caller stores.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -112,9 +112,38 @@ class SentFile:
 
 
 @dataclass
+class PartState:
+    """Where one further record of a split deposit stands (record 2 on;
+    record 1 is the `DepositState` itself)."""
+
+    draft_id: str | None = None
+    draft_url: str | None = None
+    doi: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+    metadata_set: bool = False
+    published: bool = False
+    published_url: str | None = None
+
+    def draft(self) -> Draft | None:
+        if self.draft_id is None:
+            return None
+        return Draft(self.draft_id, self.draft_url or "", self.doi, dict(self.extra))
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> PartState:
+        names = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in names})
+
+
+@dataclass
 class DepositState:
     """Where a deposit stands, as plain data to store and hand back. A retry
-    carries on from it: nothing recorded is made or sent twice."""
+    carries on from it: nothing recorded is made or sent twice.
+
+    A release too large for one record is split across several: the fields
+    here are record 1 (whose DOI is the release's), `parts` the others, and
+    `layout` which files each record holds (fixed when the deposit starts, so
+    a retry sends each file to the record it was meant for)."""
 
     target: str
     base_url: str
@@ -126,16 +155,42 @@ class DepositState:
     metadata_set: bool = False
     published: bool = False
     published_url: str | None = None
+    parts: list[PartState] = field(default_factory=list)
+    layout: list[list[str]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> DepositState:
-        sent = {k: SentFile(**v) for k, v in (data.get("sent") or {}).items()}
-        return cls(**{**data, "sent": sent})
+        names = {f.name for f in fields(cls)}
+        kept = {k: v for k, v in data.items() if k in names}
+        kept["sent"] = {k: SentFile(**v) for k, v in (data.get("sent") or {}).items()}
+        kept["parts"] = [PartState.from_dict(p) for p in data.get("parts") or []]
+        kept["layout"] = [list(r) for r in data.get("layout") or []]
+        return cls(**kept)
 
     def draft(self) -> Draft | None:
         if self.draft_id is None:
             return None
         return Draft(self.draft_id, self.draft_url or "", self.doi, dict(self.extra))
+
+    @property
+    def records(self) -> int:
+        """How many records the deposit is split across (1: not split)."""
+        return max(1, len(self.layout))
+
+    def part_of(self, key: str) -> int:
+        """Which record (from 1) a file of the deposit goes to."""
+        for i, keys in enumerate(self.layout):
+            if key in keys:
+                return i + 1
+        return 1
+
+    def holders(self) -> list[Any]:
+        """Record 1 (this state) then the further records' states."""
+        return [self, *self.parts]
+
+    @property
+    def dois(self) -> list[str | None]:
+        return [h.doi for h in self.holders()]

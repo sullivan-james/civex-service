@@ -40,6 +40,7 @@ from civex.services.deposit_target import (
     DepositError,
     DepositState,
     DepositTarget,
+    PartState,
     SentFile,
     UploadFile,
 )
@@ -61,6 +62,9 @@ class DepositPlan:
     processing: str | None = None
     # Whether the attached files go as they are (else in zip parts).
     loose_files: bool = False
+    # A release too large for one record: the files each record holds,
+    # record 1 first (empty: one record).
+    records: list[list[str]] = dataclasses.field(default_factory=list)
 
     @property
     def bytes(self) -> int:
@@ -98,6 +102,9 @@ class DepositService:
         self._scratch = scratch
         self.workflow_texts = workflow_texts
         self.part_bytes = rules.DEFAULT_PART_BYTES
+        # Split a release too large for one record across several, where the
+        # repository allows it (`TargetLimits.multi_record`).
+        self.split = True
         # None: loose when the package fits the repository's file limit, else
         # zip parts. False: always zip parts (a host may want folders kept).
         self.loose: bool | None = None
@@ -128,6 +135,7 @@ class DepositService:
                 pkg.problems,
                 pkg.processing_text,
                 pkg.loose_files,
+                [list(r) for r in pkg.records],
             )
 
     # -- the deposit -------------------------------------------------------
@@ -161,16 +169,31 @@ class DepositService:
         ) as pkg:
             if pkg.problems:
                 raise ValidationError(" ".join(pkg.problems))
+            layout = [list(r) for r in pkg.records]
+            if state.draft_id is not None and state.layout != layout:
+                raise ValidationError(
+                    "This deposit was started with its files grouped "
+                    "differently; discard its draft and deposit again."
+                )
+            state.layout = layout
+            count = max(1, len(layout))
+            while len(state.parts) < count - 1:
+                state.parts.append(PartState())
             target.account()
-            draft = self._draft(target, pkg, state, on_state)
-            pkg.meta.doi = draft.doi
-            pkg.write_loose(draft.doi)
+            drafts = []
+            for i, holder in enumerate(state.holders()[:count]):
+                meta = part_metadata(pkg.meta, i + 1, count, [None] * count)
+                keys = set(layout[i]) if layout else None
+                drafts.append(self._draft(target, meta, holder, state, keys, on_state))
+            pkg.meta.doi = drafts[0].doi
+            pkg.write_loose(drafts[0].doi)
             total = sum(f.size for f in pkg.listing())
             done = [sum(s.size for s in state.sent.values())]
             for key, make in pkg.items():
                 kept = state.sent.get(key)
                 if kept is not None:
                     continue
+                draft = drafts[state.part_of(key) - 1]
                 with make() as file:
                     base = done[0]
 
@@ -184,14 +207,17 @@ class DepositService:
                     state.sent[key] = SentFile(key, file.size, checksum)
                     if on_state:
                         on_state(state)
-            if not state.metadata_set:
-                target.set_metadata(draft, pkg.meta)
-                state.metadata_set = True
-                if on_state:
-                    on_state(state)
+            dois = [d.doi for d in drafts]
+            for i, holder in enumerate(state.holders()[:count]):
+                if not holder.metadata_set:
+                    meta = part_metadata(pkg.meta, i + 1, count, dois)
+                    target.set_metadata(drafts[i], meta)
+                    holder.metadata_set = True
+                    if on_state:
+                        on_state(state)
             if not publish:
                 return DepositResult(state, False, state.doi, state.draft_url)
-            return self._publish(name, target, draft, state, on_state)
+            return self._publish(name, target, drafts, state, on_state)
 
     def publish_draft(
         self,
@@ -203,29 +229,69 @@ class DepositService:
         """Publish a deposit that was left as a draft (all files and the
         metadata are already there)."""
         self._permissions.require(permissions.RELEASE)
-        draft = state.draft()
-        if draft is None or not state.metadata_set:
+        holders = state.holders()[: state.records]
+        drafts = [h.draft() for h in holders]
+        if any(d is None for d in drafts) or not all(h.metadata_set for h in holders):
             raise ValidationError("There is no finished draft to publish.")
         if state.published:
             return self._finish(name, state.doi, state, on_state)
-        return self._publish(name, target, draft, state, on_state)
+        return self._publish(name, target, drafts, state, on_state)
 
     def discard(self, target: DepositTarget, state: DepositState) -> None:
         """Delete an unpublished draft at the repository. A published deposit
         and its DOI stay for good."""
         self._permissions.require(permissions.RELEASE)
-        if state.published:
+        holders = state.holders()[: state.records]
+        if any(h.published for h in holders):
             raise ValidationError(
                 "This deposit is published; its DOI cannot be undone."
             )
-        draft = state.draft()
-        if draft is not None:
-            target.discard(draft)
+        for h in holders:
+            draft = h.draft()
+            if draft is not None:
+                target.discard(draft)
+
+    def update_published(
+        self,
+        name: str,
+        target: Any,
+        state: DepositState,
+        on_state: OnState | None = None,
+    ) -> DepositResult:
+        """Bring a published deposit's details (title, description, authors,
+        licence, keywords) in line with the release's, keeping its DOI and its
+        files: each record is opened for editing at the repository, given the
+        details and published again. Access and anything else set at the
+        repository stay as they are. `target` needs an `edit` (Zenodo)."""
+        self._permissions.require(permissions.RELEASE)
+        if not state.published:
+            raise ValidationError("This deposit is not published yet.")
+        if state.target != target.name:
+            raise ValidationError("This deposit was made at a different repository.")
+        release = self._releases.get(name)
+        meta = rules.metadata_from(self._releases.facts(release))
+        count = state.records
+        dois = state.dois[:count]
+        for i, holder in enumerate(state.holders()[:count]):
+            if holder.draft_id is None:
+                continue
+            draft = target.edit(holder.draft_id)
+            target.set_metadata(draft, part_metadata(meta, i + 1, count, dois))
+            target.publish(draft)
+        if on_state:
+            on_state(state)
+        return DepositResult(state, True, state.doi, state.published_url)
 
     # -- steps -------------------------------------------------------------
 
-    def _draft(self, target, pkg, state, on_state):  # noqa: ANN001, ANN202
-        draft = state.draft()
+    def _draft(self, target, meta, holder, state, keys, on_state):  # noqa: ANN001, ANN202
+        """The draft of one record (`holder`: the state or one of its parts):
+        the one recorded, or a new one with its DOI reserved. A draft that is
+        gone is made again, and its files sent again (`keys`: the files it
+        holds, None: all)."""
+        draft = holder.draft()
+        if draft is not None and holder.published:
+            return draft
         if draft is not None:
             now = target.state(draft)
             if now == "published":
@@ -234,21 +300,37 @@ class DepositService:
                     GONE,
                 )
             if now == "gone":
-                state.draft_id = state.draft_url = state.doi = None
-                state.extra, state.sent, state.metadata_set = {}, {}, False
+                holder.draft_id = holder.draft_url = holder.doi = None
+                holder.extra, holder.metadata_set = {}, False
+                state.sent = (
+                    {}
+                    if keys is None
+                    else {k: v for k, v in state.sent.items() if k not in keys}
+                )
                 draft = None
         if draft is None:
-            draft = target.create(pkg.meta)
+            draft = target.create(meta)
         if draft.doi is None:
             draft = target.reserve_doi(draft)
-        state.draft_id, state.draft_url = draft.id, draft.url
-        state.doi, state.extra = draft.doi, dict(draft.extra)
+        holder.draft_id, holder.draft_url = draft.id, draft.url
+        holder.doi, holder.extra = draft.doi, dict(draft.extra)
         if on_state:
             on_state(state)
         return draft
 
-    def _publish(self, name, target, draft, state, on_state):  # noqa: ANN001, ANN202
-        done = target.publish(draft)
+    def _publish(self, name, target, drafts, state, on_state):  # noqa: ANN001, ANN202
+        """Publish every record, record 1 (the release's DOI) last, so a
+        deposit whose record 1 is published is published whole."""
+        holders = state.holders()[: len(drafts)]
+        for holder, draft in list(zip(holders, drafts))[1:]:
+            if holder.published:
+                continue
+            done = target.publish(draft)
+            holder.published, holder.doi = True, done.doi
+            holder.published_url = done.url
+            if on_state:
+                on_state(state)
+        done = target.publish(drafts[0])
         state.published, state.doi, state.published_url = True, done.doi, done.url
         if on_state:
             on_state(state)  # the DOI is permanent: kept before anything else
@@ -376,8 +458,47 @@ class _Package:
                 for i in range(len(self._ranges))
             ]
         self._loose: dict[str, Path] = {}
+        # Split across several records: the files each holds (else empty).
+        self.records: list[list[str]] = []
         self.write_loose(None)
-        self.problems += rules.fit_problems(self.listing(), limits)
+        fit = rules.fit_problems(self.listing(), limits)
+        if fit and limits.multi_record and self._entries and svc.split:
+            fit = self._split(limits)
+        self.problems += fit
+
+    def _split(self, limits: rules.TargetLimits) -> list[str]:
+        """Lay the package out over several records: the files zipped in parts
+        of the usual size, the small files and the first parts in record 1,
+        then whole parts per record. What still stops it, per record."""
+        self.loose_files, self._data = False, []
+        self.records = [[]]  # split: the README says so from the start
+        self._ranges = rules.split_parts(
+            [ref.size for _, ref in self._entries], self.svc.part_bytes
+        )
+        self._parts = [
+            rules.part_name(i + 1, len(self._ranges)) for i in range(len(self._ranges))
+        ]
+        self.write_loose(None)
+        small = [(k, p.stat().st_size) for k, p in self._loose.items()]
+        sizes = [sum(self._entries[i][1].size for i in r) for r in self._ranges]
+        groups = rules.group_records(
+            sum(n for _, n in small),
+            len(small),
+            sizes,
+            limits.record_bytes or limits.max_bytes or sum(sizes),
+            limits.record_files or limits.max_files or len(sizes),
+        )
+        self.records = [
+            [k for k, _ in small] + [self._parts[i] for i in groups[0]],
+            *[[self._parts[i] for i in g] for g in groups[1:]],
+        ]
+        self.write_loose(None)  # the README now says the deposit is split
+        listed = {f.key: f for f in self.listing()}
+        out = []
+        for n, keys in enumerate(self.records, start=1):
+            for problem in rules.fit_problems([listed[k] for k in keys], limits):
+                out.append(f"Part {n}: {problem}")
+        return out
 
     def _processing(self) -> str | None:
         """How the data was processed, as text; what stops it goes to
@@ -423,6 +544,7 @@ class _Package:
                 bool(self._dictionary.count("\n") > 1),
                 loose_files=self.loose_files,
                 processing=bool(self.processing_text),
+                split=bool(self.records),
             ),
             encoding="utf-8",
         )
@@ -515,6 +637,24 @@ def _present(key: str, path: Path) -> Iterator[UploadFile]:
     yield fingerprint(key, path)
 
 
+def part_metadata(
+    meta: rules.DepositMetadata, index: int, records: int, dois: list[str | None]
+) -> rules.DepositMetadata:
+    """Record `index` (from 1) of a deposit split across `records`: its title
+    says which part it is, its description says where the rest is, and it is
+    related to the others by DOI. One record: the metadata as it is."""
+    if records <= 1:
+        return meta
+    note = rules.part_note(index, records, dois[0] if index > 1 else None)
+    return dataclasses.replace(
+        meta,
+        title=rules.part_title(meta.title, index, records),
+        description=f"{meta.description}\n\n{note}".strip(),
+        doi=dois[index - 1] if index <= len(dois) else None,
+        related=rules.part_relations(index, dois),
+    )
+
+
 def _with_doi(facts: release_rules.CitationFacts, doi: str):  # noqa: ANN202
     return dataclasses.replace(facts, doi=doi)
 
@@ -538,4 +678,5 @@ __all__ = [
     "DepositService",
     "NotAllowedError",
     "fingerprint",
+    "part_metadata",
 ]

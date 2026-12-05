@@ -77,6 +77,23 @@ class _Body:
 _COMMUNITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 
+# The metadata civex sets from a release; the rest of a record's metadata,
+# set at Zenodo, is kept when a published record's details are updated.
+MANAGED_FIELDS = frozenset(
+    {
+        "resource_type",
+        "title",
+        "publication_date",
+        "publisher",
+        "creators",
+        "description",
+        "version",
+        "rights",
+        "subjects",
+    }
+)
+
+
 class ZenodoTarget:
     name = "zenodo"
     limits = ZENODO_LIMITS
@@ -202,10 +219,38 @@ class ZenodoTarget:
         return checksum
 
     def set_metadata(self, draft: Draft, meta: DepositMetadata) -> None:
-        self._call(
-            "PUT",
-            f"/api/records/{draft.id}/draft",
-            zenodo_record(meta, draft.extra.get("pids")),
+        body = zenodo_record(meta, draft.extra.get("pids"))
+        if "access" in draft.extra:
+            # Editing a published record: its access (and embargo) stay as
+            # they are, and so does what was set at Zenodo beyond our fields.
+            body["access"] = draft.extra["access"]
+            kept = {
+                k: v
+                for k, v in (draft.extra.get("metadata") or {}).items()
+                if k not in MANAGED_FIELDS
+                and not (k == "related_identifiers" and meta.related)
+            }
+            body["metadata"] = kept | body["metadata"]
+        self._call("PUT", f"/api/records/{draft.id}/draft", body)
+
+    def edit(self, record_id: str) -> Draft:
+        """Open a published record for editing (Zenodo's edit draft: the same
+        record, its DOI and files kept). `set_metadata` then `publish` save
+        the change; `discard` drops it and leaves the record as it was."""
+        got = self._call(
+            "POST", f"/api/records/{quote(record_id, safe='')}/draft", ok=(200, 201)
+        )
+        draft = self._draft(got)
+        pids = got.get("pids") or {}
+        return Draft(
+            draft.id,
+            draft.url,
+            draft.doi,
+            {
+                "pids": pids,
+                "access": got.get("access") or {},
+                "metadata": got.get("metadata") or {},
+            },
         )
 
     def publish(self, draft: Draft) -> Published:

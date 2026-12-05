@@ -182,3 +182,156 @@ def test_state_round_trips_as_plain_data(study, fake):
     again = DepositState.from_dict(json.loads(json.dumps(state.to_dict())))
     assert again == state
     assert TOKEN not in json.dumps(state.to_dict())
+
+
+def _split(study, fake, **kw):
+    _release(study)
+    study.deposit_svc.part_bytes = 12  # one photo per zip part
+    study.deposit_svc.loose = False
+    t = _target(fake, max_files=7, max_bytes=10**9, record_files=7, record_bytes=10**9)
+    return t, study.deposit_svc.deposit("v1", t, **kw)
+
+
+def test_a_release_too_big_for_one_record_is_split_across_several(study, fake):
+    t, result = _split(study, fake)
+    state = result.state
+    assert state.records == len(fake.records) >= 2
+    first, *rest = [fake.records[h.draft_id] for h in state.holders()]
+    assert "README.md" in first["files"] and "civex-release.zip" in first["files"]
+    assert all(
+        set(r["files"]) <= {f"files-{i:03d}.zip" for i in range(1, 9)} for r in rest
+    )
+    every = set().union(*(set(r["files"]) for r in fake.records.values()))
+    assert {"files-001.zip", "files-002.zip", "files-003.zip"} <= every
+    n = state.records
+    titles = [
+        fake.records[h.draft_id]["public"]["metadata"]["title"] for h in state.holders()
+    ]
+    assert titles == [f"Lake cores (part {i} of {n})" for i in range(1, n + 1)]
+    rel = [
+        {
+            (r["relation_type"]["id"], r["identifier"])
+            for r in fake.records[h.draft_id]["public"]["metadata"].get(
+                "related_identifiers", []
+            )
+        }
+        for h in state.holders()
+    ]
+    dois = state.dois
+    assert rel[0] == {("haspart", d) for d in dois[1:]}
+    assert ("ispartof", dois[0]) in rel[1] and ("continues", dois[0]) in rel[1]
+    if n > 2:
+        assert ("continues", dois[1]) in rel[2]
+    assert all(h.published for h in state.holders())
+    assert result.doi == dois[0] and study.release_svc.get("v1").doi == dois[0]
+
+
+def test_a_split_plan_lists_each_record(study, fake):
+    _release(study)
+    study.deposit_svc.part_bytes = 12
+    study.deposit_svc.loose = False
+    t = _target(fake, max_files=7, max_bytes=10**9, record_files=7, record_bytes=10**9)
+    plan = study.deposit_svc.plan("v1", t)
+    assert plan.ready and len(plan.records) >= 2
+    assert "README.md" in plan.records[0]
+    assert not fake.records
+
+
+def test_a_stopped_split_deposit_carries_on_record_by_record(study, fake):
+    _release(study)
+    study.deposit_svc.part_bytes = 12
+    study.deposit_svc.loose = False
+    t = _target(fake, max_files=7, max_bytes=10**9, record_files=7, record_bytes=10**9)
+    kept = {}
+    fake.fail.append(("PUT", "files-003.zip/content", 400))
+    with pytest.raises(DepositError):
+        study.deposit_svc.deposit(
+            "v1",
+            t,
+            on_state=lambda s: kept.update(s=DepositState.from_dict(s.to_dict())),
+        )
+    state = kept["s"]
+    made, had = len(fake.records), len(state.sent)
+    before = fake.calls("PUT", "/content")
+    result = study.deposit_svc.deposit("v1", t, state)
+    assert result.published and len(fake.records) == made  # no record made twice
+    sent_again = fake.calls("PUT", "/content") - before
+    assert sent_again == len(result.state.sent) - had == 1
+
+
+def test_a_resume_with_files_grouped_differently_is_refused(study, fake):
+    _release(study)
+    study.deposit_svc.part_bytes = 12
+    study.deposit_svc.loose = False
+    t = _target(fake, max_files=7, max_bytes=10**9, record_files=7, record_bytes=10**9)
+    state = study.deposit_svc.deposit("v1", t, publish=False).state
+    study.deposit_svc.part_bytes = 10**6
+    with pytest.raises(ValidationError, match="grouped differently"):
+        study.deposit_svc.deposit("v1", t, state)
+
+
+def test_a_split_draft_is_published_and_discarded_whole(study, fake):
+    t, result = _split(study, fake, publish=False)
+    state = result.state
+    study.deposit_svc.discard(t, state)
+    assert not fake.records
+    t, result = _split_again(study, fake)
+    done = study.deposit_svc.publish_draft("v1", t, result.state)
+    assert done.published and all(h.published for h in done.state.holders())
+
+
+def _split_again(study, fake):
+    study.deposit_svc.part_bytes = 12
+    study.deposit_svc.loose = False
+    t = _target(fake, max_files=7, max_bytes=10**9, record_files=7, record_bytes=10**9)
+    return t, study.deposit_svc.deposit("v1", t, publish=False)
+
+
+def test_a_published_deposit_takes_the_corrected_details_and_keeps_its_doi(study, fake):
+    _release(study)
+    t = _target(fake)
+    result = study.deposit_svc.deposit("v1", t, access="restricted")
+    (rid,) = fake.records
+    files = dict(fake.records[rid]["files"])
+    study.release_svc.correct("v1", title="Lake cores, corrected", keywords=["mud"])
+    study.commit()
+    study.deposit_svc.update_published("v1", t, result.state)
+    rec = fake.records[rid]
+    meta = rec["public"]["metadata"]
+    assert meta["title"] == "Lake cores, corrected"
+    assert meta["subjects"] == [{"subject": "mud"}]
+    assert rec["doi"] == result.doi and rec["edits"] == 1
+    assert rec["files"] == files
+    assert rec["public"]["access"]["files"] == "restricted"  # kept as it was
+
+
+def test_a_split_deposit_update_keeps_part_titles_and_relations(study, fake):
+    t, result = _split(study, fake)
+    study.release_svc.correct("v1", title="Lake cores II")
+    study.commit()
+    study.deposit_svc.update_published("v1", t, result.state)
+    n = result.state.records
+    for i, h in enumerate(result.state.holders(), start=1):
+        meta = fake.records[h.draft_id]["public"]["metadata"]
+        assert meta["title"] == f"Lake cores II (part {i} of {n})"
+        assert meta["related_identifiers"]
+
+
+def test_an_unpublished_deposit_cannot_be_updated(study, fake):
+    _release(study)
+    t = _target(fake)
+    state = study.deposit_svc.deposit("v1", t, publish=False).state
+    with pytest.raises(ValidationError):
+        study.deposit_svc.update_published("v1", t, state)
+
+
+def test_an_old_state_without_parts_still_reads():
+    old = {
+        "target": "zenodo",
+        "base_url": "x",
+        "draft_id": "1",
+        "sent": {},
+        "gone_field": 1,
+    }
+    state = DepositState.from_dict(old)
+    assert state.records == 1 and state.parts == [] and state.part_of("README.md") == 1

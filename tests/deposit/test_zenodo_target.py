@@ -181,6 +181,7 @@ def test_the_fake_answers_the_legacy_shape_to_plain_json():
     import urllib.request
 
     with FakeZenodo() as z:
+
         def ask(accept):
             req = urllib.request.Request(
                 z.url + "/api/records",

@@ -157,6 +157,11 @@ class TargetLimits:
     # The repository wants each file's md5 and size before taking its bytes
     # (Figshare does); the sender then reads a file once before sending it.
     needs_md5_first: bool = False
+    # A release too large for one record may be split across several, each
+    # within `record_bytes` and `record_files` (a margin under the limits).
+    multi_record: bool = False
+    record_bytes: int | None = None
+    record_files: int | None = None
 
 
 @dataclass(frozen=True)
@@ -190,6 +195,81 @@ def fit_problems(files: Iterable[PackageFile], limits: TargetLimits) -> list[str
                     f"of at most {_size(limits.max_file_bytes)}."
                 )
     return out
+
+
+def group_records(
+    first_bytes: int,
+    first_files: int,
+    parts: list[int],
+    record_bytes: int,
+    record_files: int,
+) -> list[list[int]]:
+    """Which zip parts go in which record, for a package split across several
+    records: the first record holds the small files (`first_bytes` in
+    `first_files`) and then parts while they fit; each next record takes
+    whole parts, at most `record_bytes` and `record_files` each (a part
+    larger than `record_bytes` goes in a record of its own). Stable: the same
+    sizes always give the same grouping, which a stopped deposit relies on.
+    Returns the part indices per record, record 1 first."""
+    if record_bytes <= 0 or record_files <= 0:
+        raise ValueError("a record holds something")
+    out: list[list[int]] = [[]]
+    held, count = first_bytes, first_files
+    for i, size in enumerate(parts):
+        over = held + size > record_bytes or count + 1 > record_files
+        if over and (held or count):
+            out.append([])
+            held = count = 0
+        out[-1].append(i)
+        held += size
+        count += 1
+    return out
+
+
+def part_title(title: str, index: int, records: int) -> str:
+    """A record's title when a release is split across `records` records."""
+    return title if records <= 1 else f"{title} (part {index} of {records})"
+
+
+# Zenodo's related identifier relations (InvenioRDM `relation_type` ids).
+HAS_PART = "haspart"
+IS_PART_OF = "ispartof"
+CONTINUES = "continues"
+
+
+def part_relations(index: int, dois: list[str | None]) -> list[tuple[str, str]]:
+    """How record `index` (from 1) of a split deposit is related to the
+    others, by DOI: the first has the others as parts; each other is part of
+    the first and continues the one before it."""
+    if len(dois) <= 1:
+        return []
+    if index == 1:
+        return [(HAS_PART, d) for d in dois[1:] if d]
+    out: list[tuple[str, str]] = []
+    first, before = dois[0], dois[index - 2]
+    if first:
+        out.append((IS_PART_OF, first))
+    if before and (CONTINUES, before) not in out:
+        out.append((CONTINUES, before))
+    return out
+
+
+def part_note(index: int, records: int, first_doi: str | None) -> str:
+    """What a part of a split deposit says about itself, after the
+    description."""
+    if records <= 1:
+        return ""
+    if index == 1:
+        return (
+            f"This release is deposited in {records} records because of its "
+            "size. This is part 1: it holds the README, the tables and the "
+            "records; the other parts hold the rest of the zipped files."
+        )
+    where = f" ({first_doi})" if first_doi else ""
+    return (
+        f"Part {index} of {records} of this release: more of its zipped files. "
+        f"Part 1{where} holds the README, the tables and the records."
+    )
 
 
 def _size(n: int) -> str:
@@ -238,6 +318,8 @@ class DepositMetadata:
     )
     access: str = PUBLIC
     embargo_until: str | None = None  # YYYY-MM-DD, with `access` restricted
+    # (relation, DOI) to other records: the parts of a split deposit.
+    related: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def licence_id(self) -> str | None:
@@ -415,6 +497,7 @@ def render_readme(
     *,
     loose_files: bool = False,
     processing: bool = False,
+    split: bool = False,
 ) -> str:
     """README.md for the deposit: what this is, who made it, how to cite it
     (with its DOI when `facts.doi` is set) and what each file holds."""
@@ -456,6 +539,12 @@ def render_readme(
         lines.append(
             f"- {where}: the files the records refer to, in folders that follow "
             "the records. Paths in the tables are paths inside the zip."
+        )
+    if split:
+        lines.append(
+            "- Because of its size, this release is deposited in several "
+            "records: this one (part 1) and the parts it lists as related "
+            "works. The zips are spread over them."
         )
     if loose_files:
         lines.append(

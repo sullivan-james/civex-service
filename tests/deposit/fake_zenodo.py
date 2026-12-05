@@ -118,17 +118,25 @@ class FakeZenodo:
             for c in body["communities"]:
                 if c["id"] in self.communities:
                     rec.setdefault("asked", []).append(c["id"])
-                    out.append({"community_id": c["id"], "request": {"status": "submitted"}})
+                    out.append(
+                        {"community_id": c["id"], "request": {"status": "submitted"}}
+                    )
                 else:
-                    errors.append({"community_id": c["id"], "message": "Community not found."})
+                    errors.append(
+                        {"community_id": c["id"], "message": "Community not found."}
+                    )
             return 201, {"processed": out, "errors": errors}
+        if rest == "/draft" and method == "POST" and rec["published"]:
+            # Edit a published record: a draft of it, DOI and files kept.
+            rec["has_draft"] = True
+            rec["edits"] = rec.get("edits", 0) + 1
+            return 201, self._view(rid)
         if not rec["has_draft"]:
             return 404, {"message": "no draft"}
         if rest == "/draft":
             if method == "GET":
                 return 200, self._view(rid)
             if method == "PUT":
-                kept = (rec["draft"] or {}).get("pids")
                 rec["draft"] = body
                 if rec["doi"] and "pids" not in body:
                     pass  # a draft updated without its pids loses the reserved DOI
@@ -192,8 +200,19 @@ class FakeZenodo:
                 )
             if errors:
                 return 400, {"message": "Validation error", "errors": errors}
+            if rec["published"] and not rec["doi"]:
+                return 400, {
+                    "message": "Validation error",
+                    "errors": [
+                        {
+                            "field": "pids",
+                            "messages": ["A published record keeps its DOI."],
+                        }
+                    ],
+                }
             rec["published"] = True
             rec["has_draft"] = False
+            rec["public"] = rec["draft"]
             rec["doi"] = rec["doi"] or f"10.5072/zenodo.{rid}"
             return 202, self._view(rid)
         return 404, {"message": "no such route"}
@@ -211,6 +230,8 @@ class FakeZenodo:
             "id": rid,
             "links": {"self_html": f"{self.url}/uploads/{rid}"},
             "is_published": rec["published"],
+            "access": (rec["draft"] or {}).get("access") or {},
+            "metadata": (rec["draft"] or {}).get("metadata") or {},
         }
         if self._legacy:
             out["doi"] = rec["doi"] or ""

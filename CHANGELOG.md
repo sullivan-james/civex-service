@@ -6,6 +6,14 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+### Added
+
+- **An estimate of a release, fast at any size.** `ReleaseService.estimate` and `POST /releases/estimate` (the same body as `/releases/plan`, plus `sample`, default 20,000) read a sample of the records in scope, apply the release's rules to them and scale what they saw: records per collection, files and bytes kept and left out by kind of file and by file field (`kind.field`, a field left out altogether too), and the fit against a repository's limits. The sample is a slice of record ids from a random point, read along the primary key, so a project of millions of records answers in about the time of one count. `estimated` is false when every record in scope was read. The exact `plan` stays what a release is made by.
+- **A release larger than one Zenodo record is deposited across several.** When the package does not fit one record (50 GB, 100 files), its files are zipped in parts of the usual size and grouped into records of at most 45 GB and 95 files: the README, the tables, the checksums and `civex-release.zip` in record 1, whole zips in the others. Each record's title says "(part i of N)", record 1 lists the others as its parts and each other is part of record 1 and continues the one before it. All records are drafted and given a DOI before any is published, and record 1, whose DOI is the release's, is published last. `DepositState.parts` and `layout` keep where each record stands, so a stopped deposit carries on record by record; a deposit started with its files grouped differently is refused rather than mixed. `DepositPlan.records` lists what each record would hold. A package that fits one record is deposited as before.
+- **A published deposit takes corrected details.** `ZenodoTarget.edit` opens a published record for editing and `DepositService.update_published` gives it the release's title, description, authors, licence and keywords and publishes it again: the DOI and the files stay, and so do its access and anything set at Zenodo. A deposit split across records is updated record by record, keeping each part's title and relations.
+
 ## v2.6.0 — deposits to Zenodo, steadier transfers, smaller history, sync protocol 8 (2026-12-05)
 
 ### Upgrading
