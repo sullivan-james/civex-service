@@ -210,35 +210,41 @@ class LocalFileReferenceRepository:
         more than one collection (each counts it as theirs)."""
         from civex.db.models import StoredObject
 
-        here = (FileReference.sha256 == StoredObject.sha256) & (
-            (FileReference.volume == StoredObject.volume)
-            | FileReference.volume.is_(None)
+        # Grouped once each and joined, not asked again for every copy: a
+        # project with tens of thousands of files answers in one pass.
+        held = (
+            select(FileReference.sha256, FileReference.volume)
+            .where(FileReference.job_id.is_(None))  # a record or a release
+            .group_by(FileReference.sha256, FileReference.volume)
+            .subquery()
         )
-        by_record = (
-            select(FileReference.id)
-            .where(here, FileReference.job_id.is_(None))  # a record or a release
-            .exists()
+        held_anywhere = (  # a reference naming no volume uses every copy
+            select(FileReference.sha256)
+            .where(FileReference.job_id.is_(None), FileReference.volume.is_(None))
+            .distinct()
+            .subquery()
         )
-        by_job = (
-            select(FileReference.id)
-            .where(
-                FileReference.sha256 == StoredObject.sha256,
-                FileReference.job_id.is_not(None),
+        by_runs = (
+            select(FileReference.sha256)
+            .where(FileReference.job_id.is_not(None))
+            .distinct()
+            .subquery()
+        )
+        users = (
+            select(
+                FileReference.sha256,
+                FileReference.volume,
+                func.count(func.distinct(Record.dataset_id)).label("n"),
             )
-            .exists()
+            .join(Record, Record.id == FileReference.record_id)
+            .where(Record.deleted_at.is_(None))
+            .group_by(FileReference.sha256, FileReference.volume)
+            .subquery()
         )
-        collections = (
-            select(func.count(func.distinct(Record.dataset_id)))
-            .join(FileReference, FileReference.record_id == Record.id)
-            .where(
-                FileReference.sha256 == StoredObject.sha256,
-                FileReference.volume == StoredObject.volume,
-                Record.deleted_at.is_(None),
-            )
-            .scalar_subquery()
-        )
+        by_record = held.c.sha256.is_not(None) | held_anywhere.c.sha256.is_not(None)
+        by_job = by_runs.c.sha256.is_not(None)
         unused, history = ~by_record & ~by_job, ~by_record & by_job
-        shared = collections > 1
+        shared = func.coalesce(users.c.n, 0) > 1
 
         def total(cond: Any, value: Any) -> Any:
             return func.coalesce(func.sum(case((cond, value), else_=0)), 0)
@@ -252,7 +258,21 @@ class LocalFileReferenceRepository:
                 total(history, StoredObject.size),
                 total(shared, 1),
                 total(shared, StoredObject.size),
-            ).group_by(StoredObject.volume)
+            )
+            .select_from(StoredObject)
+            .outerjoin(
+                held,
+                (held.c.sha256 == StoredObject.sha256)
+                & (held.c.volume == StoredObject.volume),
+            )
+            .outerjoin(held_anywhere, held_anywhere.c.sha256 == StoredObject.sha256)
+            .outerjoin(by_runs, by_runs.c.sha256 == StoredObject.sha256)
+            .outerjoin(
+                users,
+                (users.c.sha256 == StoredObject.sha256)
+                & (users.c.volume == StoredObject.volume),
+            )
+            .group_by(StoredObject.volume)
         )
         return {v: tuple(int(x) for x in rest) for v, *rest in rows}  # type: ignore[misc]
 

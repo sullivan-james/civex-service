@@ -1014,14 +1014,24 @@ class LocalRecordRepository:
         return [(r[0], r[1], r[2], r[3]) for r in rows]
 
     def count_by_schema(self, query: ResolvedQuery) -> dict[str, int]:
+        # Grouped by the kind's id, then named: the count is read from the
+        # live (collection, kind) index alone, not from every record's row.
         rows = (
             _base_query(self._s, query, self._pg)
-            .with_entities(Schema.name, func.count(Record.id))
-            .join(Schema, Record.schema_id == Schema.id)
-            .group_by(Schema.name)
+            .with_entities(Record.schema_id, func.count())
+            .group_by(Record.schema_id)
             .all()
         )
-        return {name: count for name, count in rows}
+        names = dict(
+            self._s.query(Schema.id, Schema.name).filter(
+                Schema.id.in_([sid for sid, _ in rows])
+            )
+        )
+        counts: dict[str, int] = {}
+        for sid, n in rows:
+            if sid in names:
+                counts[names[sid]] = counts.get(names[sid], 0) + n
+        return counts
 
     def summarise(self, query: ResolvedQuery, plan: SummaryPlan) -> RawSummary:
         """Group the records `query` lists by field values and work out the
