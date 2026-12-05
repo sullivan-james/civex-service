@@ -475,7 +475,7 @@ class SyncAuthorityService:
                         break
                 if self._bulk and kind in ("delete", "restore"):
                     if any(cache.read.get(e.entity_id) != kind for e in action):
-                        self._prefetch_changes(cache, taken, position, kind)
+                        self._prefetch_changes(who, cache, taken, position, kind)
                 elif self._bulk and len(action) == 1 and cache.stale:
                     # What the changes to come ask of the records is read
                     # together (again, after something else wrote some).
@@ -665,7 +665,12 @@ class SyncAuthorityService:
         return _Fast(entry, final, unfit=unfit)
 
     def _prefetch_changes(
-        self, cache: IncomingCache, taken: list[SyncEntry], position: int, kind: str
+        self,
+        who: Principal,
+        cache: IncomingCache,
+        taken: list[SyncEntry],
+        position: int,
+        kind: str,
     ) -> None:
         """For a stretch of record deletes (or of restores) to come: what is
         held for each, read together (their states, which have a live record
@@ -703,6 +708,8 @@ class SyncAuthorityService:
         if kind == "delete":
             live = [rid for rid, head in heads.items() if head is not None]
             cache.children |= self._repo.live_children(live)
+            # (what anyone but this device changed after its deletes were made)
+            cache.others.update(self._repo.changed_by_others(live, who.device_id))
             if self._sees is not None:
                 cache.hidden |= self._records.hidden_referrer_targets(live, self._sees)
         else:
@@ -777,7 +784,7 @@ class SyncAuthorityService:
         if kind == "delete":
             if (
                 head.get("deleted_at")
-                or _edited_since(entry.old_data, head)
+                or _changed_after(entry, cache.others.get(entry.entity_id))
                 # (beneath_ok: what is beneath is the action's own, checked)
                 or (entry.entity_id in cache.children and not beneath_ok)
             ):
@@ -1032,6 +1039,7 @@ class SyncAuthorityService:
             hlc=entry.hlc,
             batch=entry.batch,
             delta=stored.delta,
+            base_seq=entry.base_seq,
         )
 
     @staticmethod
@@ -1641,7 +1649,16 @@ class SyncAuthorityService:
                 if head["deleted_at"] != stamp_of(entry).isoformat():
                     final = head
             elif head is not None:
-                if _edited_since(entry.old_data, head):
+                if kind == "record":
+                    edited = _changed_after(
+                        entry,
+                        self._repo.changed_by_others(
+                            [entry.entity_id], who.device_id
+                        ).get(entry.entity_id),
+                    )
+                else:
+                    edited = _edited_since(entry.old_data, head)
+                if edited:
                     conflicts.append(
                         self._clash(
                             kind,
@@ -2197,6 +2214,13 @@ def _already_done(entry: SyncEntry, head: dict[str, Any]) -> bool:
 def _edited_since(base: dict[str, Any] | None, head: dict[str, Any]) -> bool:
     """Whether head differs from what an edit started from."""
     return _comparable(base or {}) != _comparable(head)
+
+
+def _changed_after(entry: SyncEntry, others: int | None) -> bool:
+    """Whether a record's delete meets a change it never saw: one numbered
+    after the feed position it was made at (`base_seq`; none: before
+    anything), by anyone but the device that deleted it."""
+    return others is not None and others > (entry.base_seq or 0)
 
 
 def _differs(

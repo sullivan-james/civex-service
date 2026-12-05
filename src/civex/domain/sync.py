@@ -25,8 +25,12 @@ from civex.domain import hlc
 # way an older peer can't read (a new kind, a new field in `WIRE_FIELDS`, a
 # changed meaning); MIN goes up when an older one is no longer served. An
 # authority is upgraded first and answers a device on any version both speak.
-PROTOCOL_MIN = 3
-PROTOCOL_MAX = 7
+#
+# 8: a record's delete carries the record's identity and how far into the feed
+# it was made (`SyncEntry.base_seq`), not its values. No older version is
+# served: an authority and its devices update together.
+PROTOCOL_MIN = 8
+PROTOCOL_MAX = 8
 # The first version whose feed tells a device how far the authority looked
 # (`FeedPage.through`) and whose hello lists the collections it may read: what a
 # device whose person may not read the whole project needs to sync it.
@@ -482,11 +486,18 @@ class SyncEntry:
     superseded: bool = False
     # An edit or a restore travels as what changed (`audit_diff.make_delta`),
     # with `new_data` the thing's identity and no `old_data`; a create carries
-    # the thing as made and a delete the thing as it was (`stored_form`).
+    # the thing as made and a delete the thing as it was (`stored_form`),
+    # except a record's delete: its identity only (`written_form`).
     delta: dict[str, Any] | None = None
     # The action it is part of (`audit_log.op_id`): an authority takes the
     # entries sharing it together or not at all. None for one on its own.
     op: str | None = None
+    # A record's delete: how far into the authority's feed the deleting device
+    # had applied everything. The authority refuses the delete when anyone else
+    # changed the record after that number; the delete carries no values to
+    # compare (`audit_diff.SLIM`). None for anything else (a delete without it
+    # is judged as made before anything was seen).
+    base_seq: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -506,6 +517,7 @@ class SyncEntry:
             "superseded": self.superseded,
             "delta": self.delta,
             "op": self.op,
+            "base_seq": self.base_seq,
         }
 
     @classmethod
@@ -527,6 +539,7 @@ class SyncEntry:
             superseded=bool(d.get("superseded", False)),
             delta=d.get("delta"),
             op=str(d["op"]) if d.get("op") else None,
+            base_seq=int(d["base_seq"]) if d.get("base_seq") is not None else None,
         )
 
     def on_the_wire(self) -> SyncEntry:

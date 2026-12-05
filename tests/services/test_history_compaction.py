@@ -21,7 +21,7 @@ def old_history(
     # Only this patch is undone (`monkeypatch.undo()` would also undo the
     # fixture's chdir, leaving the test to find a project above its folder).
     with monkeypatch.context() as patched:
-        patched.setattr(audit_repo, "stored_form", lambda o, n: (o, n, None, 1))
+        patched.setattr(audit_repo, "written_form", lambda a, k, o, n: (o, n, None, 1))
         make_schema(
             "site", fields=[("name", "string"), ("depth", "float"), ("notes", "string")]
         )

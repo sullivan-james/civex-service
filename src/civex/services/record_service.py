@@ -874,6 +874,9 @@ class IncomingCache:
         self.read: dict[uuid.UUID, str] = {}
         self.children: set[uuid.UUID] = set()
         self.hidden: set[uuid.UUID] = set()
+        # For a delete: record -> the highest feed number of a change to it that
+        # the pushing device did not make (absent: none).
+        self.others: dict[uuid.UUID, int] = {}
         # Records were changed since `places` was read: to be read again.
         self.stale = True
 
@@ -896,6 +899,7 @@ class IncomingCache:
         self.read.clear()
         self.children.clear()
         self.hidden.clear()
+        self.others.clear()
         self.stale = True
 
 
