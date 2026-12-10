@@ -531,6 +531,19 @@ def _read_only_engine(engine: Engine) -> Engine:
     return ro
 
 
+def _snapshot_engine(engine: Engine) -> Engine:
+    """`engine`, sharing its pool and its event hooks (a host's `begin`
+    hook that sets the tenant's `search_path` still runs), with every
+    transaction on one snapshot (REPEATABLE READ) on PostgreSQL. The level is
+    sent with each BEGIN, never set on the connection's session, so a pooled
+    connection (PgBouncer's transaction mode included) keeps nothing. Made
+    per call and not kept: it is a light view, and a host may hand civex a
+    new engine view per request."""
+    if engine.dialect.name != "postgresql":
+        return engine
+    return engine.execution_options(isolation_level="REPEATABLE READ")
+
+
 def uses_read_engine(project: Project, read_only: bool) -> bool:
     """Whether a context built `read_only` for `project` is served by its read
     engine: only when the project has one, the request doesn't need the
@@ -552,13 +565,20 @@ def build_context(
     file_store: ObjectStore | None = None,
     *,
     read_only: bool = False,
+    snapshot: bool = False,
 ) -> AppContext:
     """The services for `project`. `read_only=True` is the caller promising to
     only read: the context is then served by `project.read_engine` when there
     is one (see `uses_read_engine`), in a read-only transaction that refuses
     any write. Only the routes and methods that are replica-safe by design ask
     for it (`server.deps.get_read_ctx`); everything else, and anything inside a
-    write transaction, gets the primary."""
+    write transaction, gets the primary.
+
+    `snapshot=True`: on the primary, and on PostgreSQL every transaction of
+    the context sees the database as at its first statement (REPEATABLE READ),
+    its own writes included, so several statements read one moment (a
+    release's capture). SQLite has one writer at a time: a transaction that
+    writes first reads one moment there already."""
     from sqlalchemy.orm import Session
 
     from civex.db.migrate import ensure_audit_partitions_daily, ensure_schema_current
@@ -617,9 +637,11 @@ def build_context(
     ensure_audit_partitions_daily(
         engine, PartitionLayout.for_config(config.db).audit_months_ahead
     )
-    on_read_engine = uses_read_engine(project, read_only)
+    on_read_engine = not snapshot and uses_read_engine(project, read_only)
     session_engine: Engine
-    if on_read_engine:
+    if snapshot:
+        session_engine = _snapshot_engine(engine)
+    elif on_read_engine:
         assert project.read_engine is not None
         # Never migrated from here (a replica can't be); the read-only
         # transaction makes a stray write an error rather than a lost update.
@@ -830,6 +852,10 @@ def build_context(
     from civex.services.sync_transport import build_transport
 
     from civex.repositories.local.release_repo import LocalReleaseRepository
+    from civex.repositories.local.release_capture_repo import (
+        LocalReleaseCaptureRepository,
+    )
+    from civex.services import release_capture
 
     release_repo = LocalReleaseRepository(session)
     sync_repo = LocalSyncRepository(session)
@@ -952,8 +978,21 @@ def build_context(
             d.id: d.name for d in dataset_svc.list_all(with_count=False)
         },
         refs=LocalFileReferenceRepository(session),
+        captures=LocalReleaseCaptureRepository(
+            session, is_postgres=session_engine.dialect.name == "postgresql"
+        ),
     )
     release_svc.position = lambda: _sync().history_position()
+    release_svc.snapshot = lambda: build_context(project, snapshot=True)
+
+    def _shapes(schema_ids: list[uuid.UUID]) -> dict[str, Any]:
+        resolve = schema_svc.resolver()
+        return {
+            str(sid): release_capture.shape_of(resolve(sid), "unknown")
+            for sid in schema_ids
+        }
+
+    release_svc.shapes = _shapes
     release_svc.fetch = lambda sha: _sync().fetch_file(sha)
     release_svc.keeps_files = lambda: not _sync().fetches_files
     release_svc.files = file_access_svc

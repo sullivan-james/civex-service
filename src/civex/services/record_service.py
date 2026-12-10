@@ -53,6 +53,7 @@ from civex.domain.dtos import (
     RestoreSetDTO,
     RestoreSetResultDTO,
     SchemaDTO,
+    values_by_name,
 )
 from civex.domain import filename_extract
 from civex.domain import geo as geo_domain
@@ -641,6 +642,8 @@ def _with_resolved_filename(
 # cap here a single record could demand an unboundedly large in-memory zip.
 MAX_ZIP_FILE_COUNT = 2000
 _MAX_TRAIL_DEPTH = 64  # a record's ancestors; a guard against a parent loop
+# The same guard, for the bundle's set statements (`BundleService.copy_selection`).
+MAX_TRAIL_DEPTH = _MAX_TRAIL_DEPTH
 MAX_ZIP_TOTAL_SIZE = 500 * 1024 * 1024  # 500 MB, summed from stored FileRef.size
 
 
@@ -1039,20 +1042,7 @@ class RecordService:
     ) -> dict[str, Any]:
         if shape is None:
             return data
-        # A record's data is the values of the fields its kind has. A deleted
-        # field's value stays in the stored data (so a restore brings it back)
-        # but isn't one of them. Nor is a value left under a key that names no
-        # field at all: the id of a field that is gone for good (its kind was
-        # purged, or the record's kind no longer sits under the one that had
-        # it), or a name kept from before values were stored by field id whose
-        # field has since gone. Passed through, it would read as a field no
-        # kind has, and a bundle or a release of the record could not be read
-        # back ("A line of records.jsonl can't be read").
-        return {
-            shape.id_to_name.get(k, k): v
-            for k, v in data.items()
-            if k in shape.id_to_name or k in shape.name_to_id
-        }
+        return values_by_name(data, shape.id_to_name, shape.name_to_id)
 
     def _snapshot(self, dto: RecordDTO) -> dict[str, Any]:
         """What a history entry stores for a record: the record as it is held,

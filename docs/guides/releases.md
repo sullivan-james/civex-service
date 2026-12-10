@@ -68,6 +68,38 @@ ctx.release_svc.create("v1", "Seal survey", scope=body.scope(),
 does not use Python can call `POST /releases/plan` and `POST /releases`
 with the same JSON.
 
+### Frozen when asked for (captures)
+
+A host that makes the release later, in the background, takes a capture when
+the release is asked for, so the release is the data at that moment and not
+when the work runs:
+
+```python
+taken = ctx.release_svc.capture(body.scope())    # at the request; commits
+...                                              # later, in a job:
+ctx.release_svc.create("v1", "Seal survey", capture=taken.id)
+```
+
+The capture copies the records in scope (with those above them, and beneath
+them when asked) as they are, in the database, with the kinds, collections and
+field names of that moment, all on one snapshot. The release made from it
+holds exactly that, whatever changed meanwhile, and is dated when the capture
+was taken; two captures of the same data give the same content hash. A capture
+is used up by its release; if making it fails, it stays for another try.
+`discard_capture(id)` gives one up and `discard_captures(before)` every one
+older (run it on a schedule: open captures keep their files from clean-up and
+take database space the size of their records). Over HTTP:
+`POST /releases/captures` with the scope's JSON, then `POST /releases` with
+`capture`; `DELETE /releases/captures/{id}` to give one up.
+
+Taking and making both need `release` and the right to read every collection.
+A capture holds no code (`include_workflows`), and no scope is given beside
+one. Taking a large one takes a while (about 10 seconds a million records on a
+test machine); the caller should hold no open write transaction on SQLite, as
+the capture writes from a session of its own. On PostgreSQL the copied rows
+are unlogged: after a database crash the capture is found incomplete and the
+release is refused, and taking it again freezes a later moment.
+
 ### Leaving things out (rules)
 
 Beside which records go in, a scope can say what of them is published. `rules`

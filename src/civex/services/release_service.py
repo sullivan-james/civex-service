@@ -67,9 +67,10 @@ from civex.domain.release import ReleaseScope
 from civex.domain.release_rules import fit_advice
 from civex.domain import bundle as spec
 from civex.domain.bundle import EXTENSION, BundleFiles, ExportOptions, Manifest
-from civex.domain.dtos import ReleaseDTO
+from civex.domain.dtos import ReleaseCaptureDTO, ReleaseDTO
 from civex.domain.exceptions import (
     AlreadyExistsError,
+    NotAllowedError,
     NotFoundError,
     ReleaseHeldBackError,
     ReleasePublishedError,
@@ -86,12 +87,19 @@ from civex.repositories.protocols import (
 )
 from civex.services.bundle_service import BundleService
 from civex.services.progress import Progress
+from civex.services.release_capture import CapturedCollection, CapturedRecords
+from civex.services.release_capture import to_dto as capture_to_dto
 from civex.services.release_estimate import DEFAULT_SAMPLE, ReleaseEstimate
 from civex.services.release_estimate import estimate as estimate_release
 
 # The RecordQuery fields a release's scope may hold (`sort` is not a scope).
 # What a folder of a release's files carries beside them.
 BAG_MANIFEST = "manifest-sha256.txt"
+# Refused while this copy has changes its authority hasn't got.
+_UNSENT = (
+    "This computer has {n} change{s} the server hasn't got yet: sync first, so "
+    "the release is taken at a point every copy of the project shares"
+)
 
 
 def scope_options(scope: ReleaseScope, include_workflows: bool) -> ExportOptions:
@@ -256,8 +264,12 @@ class ReleaseService:
         actor: str | None = None,
         collections: Callable[[], dict[uuid.UUID, str]] | None = None,
         refs: FileReferenceRepository | None = None,
+        captures: Any = None,
     ) -> None:
         self._repo = repo
+        # Captures (`LocalReleaseCaptureRepository`): what a release asked for
+        # now will hold, copied as it is, for `create(capture=...)` later.
+        self._captures = captures
         self._bundles = bundles
         self._store = store
         self._audit = audit_repo
@@ -296,6 +308,12 @@ class ReleaseService:
         # A query's records for an estimate: (how many, the first n as
         # stored). Injected from the record service.
         self.query_sample: Callable[[Any, int], tuple[int, list[Any]]] | None = None
+        # A context of its own on one snapshot of the database
+        # (`build_context(snapshot=True)`), where a capture is taken.
+        self.snapshot: Callable[[], Any] | None = None
+        # Each of these kinds as a capture keeps it for naming its records
+        # (`release_capture.shape_of`), by schema id.
+        self.shapes: Callable[[list[uuid.UUID]], dict[str, Any]] = lambda ids: {}
 
     # -- reading ---------------------------------------------------------------
 
@@ -439,6 +457,119 @@ class ReleaseService:
 
     # -- making ----------------------------------------------------------------
 
+    def capture(self, scope: ReleaseScope | None = None) -> ReleaseCaptureDTO:
+        """Take what a release of `scope` would hold, as it is now, so a
+        release made from it later (`create(capture=id)`) is the data as it
+        was at this moment however much changes meanwhile: the records (each
+        copied as stored, in the database: none is loaded), the kinds,
+        collections and field names, all read on one snapshot of the
+        database. A host calls it when a release is asked for and makes the
+        release whenever it gets to it. It is a transaction of its own,
+        committed before this returns; what it holds stays until the release
+        is made from it or it is discarded (`discard_capture`). Needs
+        `release` and the right to read every collection (it copies records
+        the way the database holds them, not the way a limited reader sees
+        them)."""
+        self._permissions.require(permissions.RELEASE)
+        if not self._permissions.read_scope().unrestricted:
+            raise NotAllowedError(
+                "Taking a release needs the right to read every collection"
+            )
+        if self.snapshot is None or self._captures is None:
+            raise ValidationError("This project can't take a release's capture")
+        scope = scope or ReleaseScope()
+        # Where the feed is, read here and not in the snapshot: on a project
+        # that serves sync, reading it numbers waiting entries (a write the
+        # snapshot's isolation would refuse beside a concurrent push). It
+        # is said of the release, not used to choose what it holds.
+        feed_seq, unsent = self.position()
+        if unsent:
+            raise ValidationError(
+                _UNSENT.format(n=unsent, s="s" if unsent != 1 else "")
+            )
+        with self.snapshot() as snap:
+            with snap.unlimited():
+                return snap.release_svc._capture_here(scope, feed_seq)
+
+    def _capture_here(
+        self, scope: ReleaseScope, feed_seq: int | None
+    ) -> ReleaseCaptureDTO:
+        """`capture`, on the snapshot's own context (see `capture`). Only its
+        own rows are written here."""
+        self._captures.hold_tables()
+        # The row first: on SQLite, writing begins the one transaction every
+        # read below is then part of.
+        capture_id = self._captures.create(
+            created_by=self._actor,
+            scope=scope.to_dict(),
+            structure={},
+            schemas=[],
+            collections=[],
+            shapes={},
+        )
+        schemas, collections = self._bundles.copy_selection(
+            scope_options(scope, include_workflows=False), self._captures, capture_id
+        )
+        self._captures.copy_files(capture_id)
+        shapes = self.shapes(self._captures.schema_ids(capture_id))
+        if any(shape.get("id_to_name") is None for shape in shapes.values()):
+            raise ValidationError(
+                "A record this release needs (one above those chosen) is of a "
+                "kind that has been deleted: restore it, or leave that record out"
+            )
+        self._captures.update(
+            capture_id,
+            records=self._captures.count(capture_id),
+            local_seq=self._repo.history_position(),
+            feed_seq=feed_seq,
+            structure=self.structure(),
+            schemas=schemas,
+            collections=[CapturedCollection.of(d).to_dict() for d in collections],
+            shapes=shapes,
+        )
+        return capture_to_dto(self._captures.get(capture_id))
+
+    def get_capture(self, capture_id: str | uuid.UUID) -> ReleaseCaptureDTO:
+        """A capture not yet made into a release (`capture`)."""
+        self._permissions.require(permissions.RELEASE)
+        return capture_to_dto(self._capture_row(capture_id))
+
+    def discard_capture(self, capture_id: str | uuid.UUID) -> None:
+        """Give up a capture no release will be made from (the request was
+        cancelled or failed): what it holds is freed."""
+        self._permissions.require(permissions.RELEASE)
+        if self._captures is None or not self._captures.delete(
+            self._capture_row(capture_id).id
+        ):
+            raise NotFoundError("That capture is gone")
+
+    def discard_captures(self, before: datetime) -> int:
+        """Give up every capture taken before `before` (abandoned: a host calls
+        this on its own schedule). Returns how many."""
+        self._permissions.require(permissions.RELEASE)
+        if self._captures is None:
+            return 0
+        gone = 0
+        for capture_id in self._captures.ids_before(before):
+            gone += int(self._captures.delete(capture_id))
+        return gone
+
+    def _capture_row(self, capture_id: str | uuid.UUID) -> Any:
+        try:
+            wanted = (
+                capture_id
+                if isinstance(capture_id, uuid.UUID)
+                else uuid.UUID(str(capture_id))
+            )
+        except ValueError:
+            raise NotFoundError("That capture is gone") from None
+        row = self._captures.get(wanted) if self._captures is not None else None
+        if row is None:
+            raise NotFoundError(
+                "That capture is gone (already made into a release, or discarded)"
+            )
+        return row
+
     def create(
         self,
         name: str,
@@ -452,12 +583,20 @@ class ReleaseService:
         include_workflows: bool = False,
         progress: Progress | None = None,
         publish: bool = True,
+        capture: str | uuid.UUID | None = None,
     ) -> ReleaseDTO:
         """Freeze `scope` as a release named `name`: write the bundle of its
         records, hash it, keep it in the object store, record the manifest and
         own the files the records cite. No drive is asked for a file. With
         `publish=False` it is held back (not citable, downloadable or
-        copyable) until `publish`, and can be `discard`ed meanwhile."""
+        copyable) until `publish`, and can be `discard`ed meanwhile.
+
+        With `capture` (`capture`'s id) the release is made from that capture
+        alone: its scope, records, kinds and collections as they were when it
+        was taken, which is also the release's date. No scope is given then,
+        and code can't be included (it is not part of a capture). The capture
+        is used up by the release; if making it fails, it stays for another
+        try."""
         self._permissions.require(permissions.RELEASE)
         name = rules.check_name(name)
         meta = rules.check_metadata(
@@ -472,24 +611,52 @@ class ReleaseService:
         )
         if self._repo.get_by_name(name) is not None:
             raise AlreadyExistsError(f"A release named '{name}' already exists")
-        scope = scope or ReleaseScope()
-        feed_seq, unsent = self.position()
-        if unsent:
-            raise ValidationError(
-                f"This computer has {unsent} change{'s' if unsent != 1 else ''} "
-                "the server hasn't got yet: sync first, so the release is taken "
-                "at a point every copy of the project shares"
-            )
-        collections, _ = self._owners(scope, walk=False)
-        local_seq = self._repo.history_position()
-        now = datetime.now(timezone.utc).replace(microsecond=0)
+        taken = None
+        source: CapturedRecords | None = None
+        if capture is not None:
+            if scope is not None:
+                raise ValidationError(
+                    "A release made from a capture covers what the capture took: "
+                    "give no scope"
+                )
+            if include_workflows:
+                raise ValidationError(
+                    "A release made from a capture can't include code: it is not "
+                    "part of what was taken"
+                )
+            # Packaged as the database held it, so whoever makes it must be
+            # able to read all of it (as whoever took it had to).
+            if not self._permissions.read_scope().unrestricted:
+                raise NotAllowedError(
+                    "Making a release needs the right to read every collection"
+                )
+            taken = self._capture_row(capture)
+            if self._captures.count(taken.id) != taken.records:
+                raise ValidationError(
+                    "What was taken for this release is no longer all there (the "
+                    "database was restarted since): ask for the release again"
+                )
+            scope = ReleaseScope.from_dict(taken.scope)
+            source = CapturedRecords(self._captures, taken)
+            feed_seq, local_seq = taken.feed_seq, taken.local_seq
+            now = taken.created_at.replace(microsecond=0)
+        else:
+            scope = scope or ReleaseScope()
+            feed_seq, unsent = self.position()
+            if unsent:
+                raise ValidationError(
+                    _UNSENT.format(n=unsent, s="s" if unsent != 1 else "")
+                )
+            collections, _ = self._owners(scope, walk=False)
+            local_seq = self._repo.history_position()
+            now = datetime.now(timezone.utc).replace(microsecond=0)
         with tempfile.TemporaryDirectory(prefix="civex-release-") as tmp:
             path = Path(tmp) / self.file_name_for(name)
             plan = self._bundles.export(
-                path, scope_options(scope, include_workflows), progress
+                path, scope_options(scope, include_workflows), progress, source=source
             )
             written = self._bundles.written_ids
-            structure = self.structure()
+            structure = self.structure() if taken is None else dict(taken.structure)
             if scope.rules is not None:
                 structure = scope.rules.filter_structure(structure)
             with zipfile.ZipFile(path, "a") as zf:
@@ -554,13 +721,20 @@ class ReleaseService:
             }
             | {"bundle_sha256": ref.sha256, "bundle_size": ref.size}
         )
-        ids = list(written) if written is not None else None
-        self._repo.own_cited(made.id, collections if ids is None else None, ids)
-        self._repo.own(made.id, [ref.sha256])
-        if self._repo.owned(made.id) < len(set(hashed.cited) | {ref.sha256}):
-            # The catalog has drifted from the records (`civex store
-            # rebuild-refs` mends it): own what the records say, by content.
-            self._repo.own(made.id, hashed.cited)
+        if taken is not None:
+            # What the records cited when taken, by content: the live records'
+            # own rows may cite other files by now.
+            self._repo.own(made.id, sorted(set(hashed.cited) | {ref.sha256}))
+            self._repo.mark_indexed(made.id)
+            self._captures.delete(taken.id)
+        else:
+            ids = list(written) if written is not None else None
+            self._repo.own_cited(made.id, collections if ids is None else None, ids)
+            self._repo.own(made.id, [ref.sha256])
+            if self._repo.owned(made.id) < len(set(hashed.cited) | {ref.sha256}):
+                # The catalog has drifted from the records (`civex store
+                # rebuild-refs` mends it): own what the records say, by content.
+                self._repo.own(made.id, hashed.cited)
         self._log("create", None, made)
         return made
 
