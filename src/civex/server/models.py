@@ -5616,6 +5616,26 @@ class ReleaseScopeRequest(BaseModel):
         )
 
 
+class ReleaseCaptureResponse(BaseModel):
+    """What a release asked for now will hold, taken as it is
+    (`POST /releases/captures`). Make the release from it later with
+    `POST /releases` and `capture`: it is the data as it was at
+    `created_at`, whatever changed in between."""
+
+    id: str
+    created_at: str = Field(description="When it was taken: the release's date.")
+    created_by: str | None
+    scope: dict[str, Any] = Field(description="What it covers, as a release's scope.")
+    records: int = Field(description="How many records it holds.")
+    feed_seq: int | None = Field(
+        description="The server's feed number it was taken at, on a synced project."
+    )
+
+    @classmethod
+    def from_dto(cls, dto: Any) -> "ReleaseCaptureResponse":
+        return cls(**dto.to_dict())
+
+
 class ImportColumnResponse(BaseModel):
     heading: str = Field(description="The column as the reader names it.")
     label: str = Field(description="The heading to show.")

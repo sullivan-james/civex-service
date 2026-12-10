@@ -33,7 +33,7 @@ from civex.domain.file_access import (
 from civex.domain.features import OPEN_FOLDER, SERVER_PATH_EXPORT, VOLUMES
 from civex.server.deps import get_ctx, reads_whole_project, requires
 from civex.server.downloads import new_temp_dir, serve, temp_paths
-from civex.server.models import ReleaseScopeRequest
+from civex.server.models import ReleaseCaptureResponse, ReleaseScopeRequest
 from civex.server.routers.file_access import (
     _from_this_machine,
     _unreachable,
@@ -80,6 +80,22 @@ class ReleaseCreateRequest(ReleaseScopeRequest, ReleaseMetadata):
         default=True,
         description="False holds it back, frozen but not citable, downloadable or copyable, until published; it can be discarded meanwhile.",
     )
+    capture: str | None = Field(
+        default=None,
+        description="Make it from this capture (POST /releases/captures): the data as it was when taken, which is also its date. Give no scope with it.",
+    )
+
+    def chosen_scope(self) -> Any:
+        """The scope asked for; None beside a capture when none was given (a
+        capture brings its own)."""
+        given = [
+            name
+            for name in ReleaseScopeRequest.model_fields
+            # Neither says what is chosen (`below` only widens chosen records).
+            if name not in ("include_workflows", "below")
+            and getattr(self, name) is not None
+        ]
+        return None if self.capture is not None and not given else self.scope()
 
 
 class CitationPreviewRequest(ReleaseMetadata):
@@ -459,7 +475,7 @@ def create_release(
         made = ctx.release_svc.create(
             body.name,
             body.title,
-            body.scope(),
+            body.chosen_scope(),
             description=values.get("description"),
             authors=values.get("authors"),
             licence=values.get("licence"),
@@ -468,9 +484,39 @@ def create_release(
             include_workflows=body.include_workflows,
             progress=progress,
             publish=body.publish,
+            capture=body.capture,
         )
     ctx.commit()
     return ReleaseResponse.from_dto(made)
+
+
+@router.post(
+    "/releases/captures", response_model=ReleaseCaptureResponse, status_code=201
+)
+def capture_release(body: ReleaseScopeRequest, ctx: AppContext = Depends(get_ctx)):
+    """Take what a release of this scope would hold, as it is now, to make
+    the release from later (`POST /releases` with `capture`): a host that
+    makes releases in the background takes one when a release is asked for,
+    so the release is the data as it was then. Its records are copied in the
+    database (none goes through the server's memory), so taking a large one
+    takes a while. Kept until the release is made from it or it is
+    discarded. Needs `release` and the right to read every collection; code
+    is not part of a capture."""
+    if body.include_workflows:
+        raise ValidationError("A capture can't include code")
+    with ctx.unlimited():
+        taken = ctx.release_svc.capture(body.scope())
+    ctx.commit()
+    return ReleaseCaptureResponse.from_dto(taken)
+
+
+@router.delete("/releases/captures/{capture_id}", status_code=204)
+def discard_capture(capture_id: str, ctx: AppContext = Depends(get_ctx)):
+    """Give up a capture no release will be made from; what it holds is
+    freed."""
+    with ctx.unlimited():
+        ctx.release_svc.discard_capture(capture_id)
+    ctx.commit()
 
 
 @router.get("/releases/{name}", response_model=ReleaseResponse)

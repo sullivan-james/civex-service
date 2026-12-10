@@ -100,6 +100,10 @@ METADATA_FIELDS = (
 )
 
 
+# Names the release routes use themselves (`/releases/captures/{id}`).
+RESERVED_NAMES = frozenset({"captures"})
+
+
 def check_name(name: Any) -> str:
     text = str(name or "").strip()
     if not _NAME.match(text):
@@ -108,6 +112,8 @@ def check_name(name: Any) -> str:
             "digits, '.', '_' and '-', starting with a letter or digit, at most "
             "64 characters"
         )
+    if text.lower() in RESERVED_NAMES:
+        raise ValidationError(f"'{text}' can't be a release's name: pick another")
     return text
 
 
