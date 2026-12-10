@@ -44,8 +44,6 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
-from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.schema import CreateTable
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from civex.domain.ids import row_id
@@ -602,20 +600,6 @@ class ReleaseCaptureFile(Base):
         ForeignKey("release_captures.id", ondelete="CASCADE"), primary_key=True
     )
     sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
-
-
-# The rows a capture copies are scratch: on PostgreSQL they are UNLOGGED (no
-# write-ahead log, about twice as fast to copy), so a crash empties them, which
-# `ReleaseService.create` notices by count and refuses.
-UNLOGGED_TABLES = frozenset({"release_capture_records", "release_capture_files"})
-
-
-@compiles(CreateTable, "postgresql")
-def _create_unlogged(create: CreateTable, compiler: Any, **kw: Any) -> str:
-    text_ = compiler.visit_create_table(create, **kw)
-    if create.element.name in UNLOGGED_TABLES:
-        text_ = text_.replace("CREATE TABLE", "CREATE UNLOGGED TABLE", 1)
-    return text_
 
 
 class AuditBatch(Base):

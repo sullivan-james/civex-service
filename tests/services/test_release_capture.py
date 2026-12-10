@@ -158,7 +158,8 @@ def test_a_capture_is_used_once(ctx, study):
 
 
 def test_a_capture_whose_rows_are_gone_is_refused(ctx, study):
-    # PostgreSQL empties the copied rows after a crash (they are unlogged).
+    # Rows lost from under a capture (removed by hand, a restore from before
+    # it) are noticed by count.
     taken = ctx.release_svc.capture()
     ctx._session.execute(delete(ReleaseCaptureRecord))
     ctx.commit()
@@ -411,3 +412,14 @@ def test_a_capture_with_the_scopes_defaults_spelled_out(releases_client, study):
         },
     )
     assert made.status_code == 201, made.text
+
+
+def test_dated_when_taken_and_published_when_made(ctx, study):
+    taken = ctx.release_svc.capture()
+    asked = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=3)
+    ctx._session.execute(ReleaseCapture.__table__.update().values(created_at=asked))
+    ctx.commit()
+    made = _make(ctx, "v1", capture=taken.id)
+    assert made.created_at == asked
+    assert made.published_at is not None
+    assert made.published_at - asked >= timedelta(hours=3)

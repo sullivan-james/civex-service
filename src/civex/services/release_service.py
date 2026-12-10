@@ -646,8 +646,8 @@ class ReleaseService:
             taken = self._capture_row(capture, lock=True)
             if self._captures.count(taken.id) != taken.records:
                 raise ValidationError(
-                    "What was taken for this release is no longer all there (the "
-                    "database was restarted since): ask for the release again"
+                    "What was taken for this release is no longer all there: ask "
+                    "for the release again"
                 )
             scope = ReleaseScope.from_dict(taken.scope)
             source = CapturedRecords(self._captures, taken)

@@ -4,7 +4,7 @@ A host that makes a release some time after it was asked for takes a capture
 first (`ReleaseService.capture`): the records the release will hold, copied as
 they are, and the kinds, collections and field names of that moment, so the
 release made later is the data as it was when it was asked for. Three new
-tables (the copied rows UNLOGGED on PostgreSQL); nothing existing changes.
+tables; nothing existing changes.
 
 Revision ID: b7c4e1d9a2f6
 Revises: f4c8a2e6b1d9
@@ -30,8 +30,6 @@ _WHEN = civex.db.models._UTCDateTime
 
 
 def upgrade() -> None:
-    # The copied rows are scratch (see `models.UNLOGGED_TABLES`).
-    scratch = ["UNLOGGED"] if op.get_bind().dialect.name == "postgresql" else []
     op.create_table(
         "release_captures",
         sa.Column("id", sa.Uuid(), primary_key=True),
@@ -62,7 +60,6 @@ def upgrade() -> None:
         sa.Column("parent_record_id", sa.Uuid(), nullable=True),
         sa.Column("data", _JSON, nullable=False),
         sa.Column("updated_at", _WHEN(timezone=True), nullable=False),
-        prefixes=scratch,
     )
     op.create_index(
         "ux_release_capture_records_record",
@@ -79,7 +76,6 @@ def upgrade() -> None:
             primary_key=True,
         ),
         sa.Column("sha256", sa.String(64), primary_key=True),
-        prefixes=scratch,
     )
 
 

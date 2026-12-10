@@ -192,3 +192,19 @@ def test_a_discard_waits_for_the_release_being_made(project, monkeypatch):
     worker.join(30)
     assert made.counts["records"] == 50
     assert outcome == {"gone": True}
+
+
+def test_the_capture_tables_are_ordinary_logged_tables(project):
+    _, ctx, _ = project
+    kinds = dict(
+        ctx._session.execute(
+            text(
+                "SELECT relname, relpersistence FROM pg_class "
+                "WHERE relname IN ('release_captures', 'release_capture_records', "
+                "'release_capture_files')"
+            )
+        ).all()
+    )
+    assert kinds == dict.fromkeys(
+        ["release_captures", "release_capture_records", "release_capture_files"], "p"
+    )

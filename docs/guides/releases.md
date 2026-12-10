@@ -98,9 +98,10 @@ Taking and making both need `release` and the right to read every collection.
 A capture holds no code (`include_workflows`), and no scope is given beside
 one. Taking a large one takes a while (about 10 seconds a million records on a
 test machine); the caller should hold no open write transaction on SQLite, as
-the capture writes from a session of its own. On PostgreSQL the copied rows
-are unlogged: after a database crash the capture is found incomplete and the
-release is refused, and taking it again freezes a later moment.
+the capture writes from a session of its own.
+
+If a capture's rows are found incomplete when the release is made, it is
+refused; taking it again freezes a later moment.
 
 ### Leaving things out (rules)
 
