@@ -156,3 +156,39 @@ def test_the_snapshot_keeps_a_hosts_engine_view(project):
             )
     finally:
         shared.dispose()
+
+
+def test_a_discard_waits_for_the_release_being_made(project, monkeypatch):
+    from civex.domain.exceptions import NotFoundError
+    from civex.services.release_capture import CapturedRecords
+
+    root, ctx, _ = project
+    taken = ctx.release_svc.capture()
+    outcome: dict[str, object] = {}
+
+    def discard():
+        other = _open(root)
+        try:
+            other.release_svc.discard_capture(taken.id)
+            other.commit()
+            outcome["discarded"] = True
+        except NotFoundError:
+            outcome["gone"] = True
+        finally:
+            other.close()
+
+    worker = threading.Thread(target=discard)
+    real = CapturedRecords.pages
+
+    def meanwhile(self):
+        worker.start()
+        worker.join(2)
+        assert worker.is_alive()  # held by the release being made
+        yield from real(self)
+
+    monkeypatch.setattr(CapturedRecords, "pages", meanwhile)
+    made = ctx.release_svc.create("v1", "t", capture=taken.id)
+    ctx.commit()
+    worker.join(30)
+    assert made.counts["records"] == 50
+    assert outcome == {"gone": True}

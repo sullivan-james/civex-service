@@ -672,7 +672,9 @@ def build_context(
         session, keep_flow=not host_keeps_step_flow(project)
     )
     device_id = project.device_id
-    if device_id is None and config.sync.remote:
+    # Not on a snapshot: its first statement must be the capture's own lock
+    # (`ReleaseService.capture`), and it records no change of its own.
+    if device_id is None and config.sync.remote and not snapshot:
         # Syncing: every entry written here carries which device made it.
         from civex import user_state
         from civex.repositories.local.sync_repo import LocalSyncRepository as _Sync
@@ -983,6 +985,7 @@ def build_context(
         ),
     )
     release_svc.position = lambda: _sync().history_position()
+    release_svc.commit = session.commit
     release_svc.snapshot = lambda: build_context(project, snapshot=True)
 
     def _shapes(schema_ids: list[uuid.UUID]) -> dict[str, Any]:

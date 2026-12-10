@@ -88,7 +88,13 @@ class ReleaseCreateRequest(ReleaseScopeRequest, ReleaseMetadata):
     def chosen_scope(self) -> Any:
         """The scope asked for; None beside a capture when none was given (a
         capture brings its own)."""
-        given = self.model_fields_set & set(ReleaseScopeRequest.model_fields)
+        given = [
+            name
+            for name in ReleaseScopeRequest.model_fields
+            # Neither says what is chosen (`below` only widens chosen records).
+            if name not in ("include_workflows", "below")
+            and getattr(self, name) is not None
+        ]
         return None if self.capture is not None and not given else self.scope()
 
 
@@ -500,6 +506,7 @@ def capture_release(body: ReleaseScopeRequest, ctx: AppContext = Depends(get_ctx
         raise ValidationError("A capture can't include code")
     with ctx.unlimited():
         taken = ctx.release_svc.capture(body.scope())
+    ctx.commit()
     return ReleaseCaptureResponse.from_dto(taken)
 
 

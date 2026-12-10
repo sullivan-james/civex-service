@@ -330,3 +330,84 @@ def test_taking_a_large_release_holds_no_records_in_memory(ctx):
     # Making the release reads them a page at a time: no more than making it
     # from the live records, whose cost is one line hash per record.
     assert made_peak < live_peak * 1.1 + 1024 * 1024
+
+
+def test_on_a_project_that_serves_devices_it_holds_no_lock_while_it_copies(
+    tmp_path,
+):
+    # Reading where the feed is numbers the edits waiting for a number: a
+    # write, ended before the capture's own transaction begins (on SQLite the
+    # capture would otherwise wait for it and fail as locked).
+    from civex.context import build_local_context
+    from civex.project import scaffold_project
+
+    root = tmp_path / "served"
+    scaffold_project(root)
+    config = root / "_civex" / "config.toml"
+    text = config.read_text()
+    assert "[sync]" not in text
+    config.write_text(text + "\n[sync]\nserve = true\n")
+    served = build_local_context(load_config_at(root))
+    try:
+        served.schema_svc.create("site")
+        served.dataset_svc.create("north")
+        served.record_svc.add("north", "site", {})
+        served.commit()
+        taken = served.release_svc.capture()
+        assert taken.records == 1 and taken.feed_seq
+        made = served.release_svc.create("v1", "t", capture=taken.id)
+        served.commit()
+        assert made.feed_seq == taken.feed_seq
+    finally:
+        served.close()
+
+
+def test_a_capture_emptied_while_its_release_is_made_is_refused(
+    ctx, study, monkeypatch
+):
+    from civex.services.release_capture import CapturedRecords
+
+    taken = ctx.release_svc.capture()
+    real = CapturedRecords.pages
+
+    def cut_short(self):
+        for page in real(self):
+            yield page[:1]
+
+    monkeypatch.setattr(CapturedRecords, "pages", cut_short)
+    with pytest.raises(ValidationError, match="no longer all there"):
+        _make(ctx, "v1", capture=taken.id)
+
+
+def test_parents_come_first_across_a_record_not_chosen(ctx, study):
+    a, s1 = study["a"], study["s1"]
+    ctx.schema_svc.create("core", parent="sample")
+    child = ctx.record_svc.add("north", "core", {}, parent_record_id=str(s1.id))
+    ctx.commit()
+    # A and its grandchild are chosen; the sample between them comes by
+    # `below`.
+    taken = ctx.release_svc.capture(
+        ReleaseScope(records=[str(a.id), str(child.id)], below=True)
+    )
+    lines = _records(ctx, _make(ctx, "v1", capture=taken.id))
+    order = [line["id"] for line in lines]
+    assert len(order) == 4
+    for line in lines:
+        if line.get("parent"):
+            assert order.index(line["parent"]) < order.index(line["id"])
+
+
+def test_a_capture_with_the_scopes_defaults_spelled_out(releases_client, study):
+    taken = releases_client.post("/api/releases/captures", json={}).json()
+    made = releases_client.post(
+        "/api/releases",
+        json={
+            "name": "v1",
+            "title": "t",
+            "capture": taken["id"],
+            "include_workflows": False,
+            "collections": None,
+            "below": False,
+        },
+    )
+    assert made.status_code == 201, made.text

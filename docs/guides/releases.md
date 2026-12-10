@@ -84,8 +84,10 @@ The capture copies the records in scope (with those above them, and beneath
 them when asked) as they are, in the database, with the kinds, collections and
 field names of that moment, all on one snapshot. The release made from it
 holds exactly that, whatever changed meanwhile, and is dated when the capture
-was taken; two captures of the same data give the same content hash. A capture
-is used up by its release; if making it fails, it stays for another try.
+was taken (`created_at`; `published_at` is when it became citable); two captures of the same data give the same content hash. A capture
+is used up by its release (making it holds the capture, so a discard or a second
+release from it waits and then finds it gone); if making it fails, it stays for
+another try.
 `discard_capture(id)` gives one up and `discard_captures(before)` every one
 older (run it on a schedule: open captures keep their files from clean-up and
 take database space the size of their records). Over HTTP:

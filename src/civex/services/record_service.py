@@ -641,9 +641,7 @@ def _with_resolved_filename(
 # count restriction (schema_service.VALID_RESTRICTION_KEYS), so without a
 # cap here a single record could demand an unboundedly large in-memory zip.
 MAX_ZIP_FILE_COUNT = 2000
-_MAX_TRAIL_DEPTH = 64  # a record's ancestors; a guard against a parent loop
-# The same guard, for the bundle's set statements (`BundleService.copy_selection`).
-MAX_TRAIL_DEPTH = _MAX_TRAIL_DEPTH
+MAX_TRAIL_DEPTH = 64  # a record's ancestors; a guard against a parent loop
 MAX_ZIP_TOTAL_SIZE = 500 * 1024 * 1024  # 500 MB, summed from stored FileRef.size
 
 
@@ -4207,7 +4205,7 @@ class RecordService:
 
     def _climb(self, frontier: set[uuid.UUID]) -> set[uuid.UUID]:
         above: set[uuid.UUID] = set()
-        for _ in range(_MAX_TRAIL_DEPTH):
+        for _ in range(MAX_TRAIL_DEPTH):
             frontier -= above
             if not frontier:
                 break
@@ -4224,7 +4222,7 @@ class RecordService:
         wanted = list(dict.fromkeys(ids))
         links: dict[uuid.UUID, uuid.UUID | None] = {}
         frontier = set(wanted)
-        for _ in range(_MAX_TRAIL_DEPTH):
+        for _ in range(MAX_TRAIL_DEPTH):
             frontier -= links.keys()
             if not frontier:
                 break
@@ -4235,7 +4233,7 @@ class RecordService:
         for rid in wanted:
             chain: set[uuid.UUID] = set()
             parent = links.get(rid)
-            while parent and parent not in chain and len(chain) < _MAX_TRAIL_DEPTH:
+            while parent and parent not in chain and len(chain) < MAX_TRAIL_DEPTH:
                 chain.add(parent)
                 parent = links.get(parent)
             out[rid] = chain
@@ -4249,7 +4247,7 @@ class RecordService:
         lookup per level of the hierarchy instead of one per record."""
         known: dict[uuid.UUID, RecordDTO] = {}
         pending = {r.parent_record_id for r in records if r.parent_record_id}
-        for _ in range(_MAX_TRAIL_DEPTH):
+        for _ in range(MAX_TRAIL_DEPTH):
             wanted = [p for p in pending if p not in known]
             if not wanted:
                 break
@@ -4267,7 +4265,7 @@ class RecordService:
         for r in records:
             chain: list[RecordDTO] = []
             parent = r.parent_record_id
-            while parent and parent in named and len(chain) < _MAX_TRAIL_DEPTH:
+            while parent and parent in named and len(chain) < MAX_TRAIL_DEPTH:
                 chain.append(named[parent])
                 parent = named[parent].parent_record_id
             trails[r.id] = chain[::-1]
@@ -4291,7 +4289,7 @@ class RecordService:
         frontier = [r.id for r in records]
         found: list[RecordDTO] = []
         shapes = self._schema_svc.resolver()
-        for _ in range(_MAX_TRAIL_DEPTH):
+        for _ in range(MAX_TRAIL_DEPTH):
             kids = [
                 k for k in self._records.list_children_of(frontier) if k.id not in seen
             ]
@@ -4387,7 +4385,7 @@ class RecordService:
         depth = 0
         for start in parent:
             hops, at = 0, parent.get(start)
-            while at is not None and hops < _MAX_TRAIL_DEPTH:
+            while at is not None and hops < MAX_TRAIL_DEPTH:
                 hops, at = hops + 1, parent.get(at)
             depth = max(depth, hops)
         looked_for = self.text_search(search) if search else None

@@ -311,6 +311,10 @@ class ReleaseService:
         # A context of its own on one snapshot of the database
         # (`build_context(snapshot=True)`), where a capture is taken.
         self.snapshot: Callable[[], Any] | None = None
+        # Ends the caller's transaction (`capture` reads the feed position
+        # on it, which may number waiting entries: a write that must not be
+        # held while the capture runs).
+        self.commit: Callable[[], None] = lambda: None
         # Each of these kinds as a capture keeps it for naming its records
         # (`release_capture.shape_of`), by schema id.
         self.shapes: Callable[[list[uuid.UUID]], dict[str, Any]] = lambda ids: {}
@@ -466,7 +470,9 @@ class ReleaseService:
         database. A host calls it when a release is asked for and makes the
         release whenever it gets to it. It is a transaction of its own,
         committed before this returns; what it holds stays until the release
-        is made from it or it is discarded (`discard_capture`). Needs
+        is made from it or it is discarded (`discard_capture`). The caller's
+        own transaction is committed first (reading where the feed is may
+        number waiting entries). Needs
         `release` and the right to read every collection (it copies records
         the way the database holds them, not the way a limited reader sees
         them)."""
@@ -487,6 +493,7 @@ class ReleaseService:
             raise ValidationError(
                 _UNSENT.format(n=unsent, s="s" if unsent != 1 else "")
             )
+        self.commit()
         with self.snapshot() as snap:
             with snap.unlimited():
                 return snap.release_svc._capture_here(scope, feed_seq)
@@ -554,7 +561,7 @@ class ReleaseService:
             gone += int(self._captures.delete(capture_id))
         return gone
 
-    def _capture_row(self, capture_id: str | uuid.UUID) -> Any:
+    def _capture_row(self, capture_id: str | uuid.UUID, lock: bool = False) -> Any:
         try:
             wanted = (
                 capture_id
@@ -563,7 +570,11 @@ class ReleaseService:
             )
         except ValueError:
             raise NotFoundError("That capture is gone") from None
-        row = self._captures.get(wanted) if self._captures is not None else None
+        row = (
+            self._captures.get(wanted, lock=lock)
+            if self._captures is not None
+            else None
+        )
         if row is None:
             raise NotFoundError(
                 "That capture is gone (already made into a release, or discarded)"
@@ -630,7 +641,9 @@ class ReleaseService:
                 raise NotAllowedError(
                     "Making a release needs the right to read every collection"
                 )
-            taken = self._capture_row(capture)
+            # Held until this release is made: a discard, or another release
+            # made from the same capture, waits and then finds it gone.
+            taken = self._capture_row(capture, lock=True)
             if self._captures.count(taken.id) != taken.records:
                 raise ValidationError(
                     "What was taken for this release is no longer all there (the "
@@ -656,6 +669,11 @@ class ReleaseService:
                 path, scope_options(scope, include_workflows), progress, source=source
             )
             written = self._bundles.written_ids
+            if taken is not None and plan.records != taken.records:
+                raise ValidationError(
+                    "What was taken for this release is no longer all there: ask "
+                    "for the release again"
+                )
             structure = self.structure() if taken is None else dict(taken.structure)
             if scope.rules is not None:
                 structure = scope.rules.filter_structure(structure)
@@ -707,7 +725,13 @@ class ReleaseService:
                 civex_version=__version__,
                 created_at=now,
                 created_by=self._actor,
-                published_at=now if publish else None,
+                # When it became citable: now, even for a release dated
+                # when its capture was taken.
+                published_at=(
+                    datetime.now(timezone.utc).replace(microsecond=0)
+                    if publish
+                    else None
+                ),
             )
             with zipfile.ZipFile(path, "a") as zf:
                 zf.writestr(rules.RELEASE_JSON, json.dumps(_manifest(draft), indent=1))

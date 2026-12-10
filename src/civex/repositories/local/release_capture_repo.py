@@ -102,8 +102,17 @@ class LocalReleaseCaptureRepository:
         self._s.flush()
         return row.id
 
-    def get(self, capture_id: uuid.UUID) -> ReleaseCapture | None:
-        return self._s.get(ReleaseCapture, capture_id)
+    def get(self, capture_id: uuid.UUID, lock: bool = False) -> ReleaseCapture | None:
+        """The capture; with `lock`, held (FOR UPDATE on PostgreSQL) until
+        the transaction ends, and read again as it is once held."""
+        if not lock:
+            return self._s.get(ReleaseCapture, capture_id)
+        return self._s.scalars(
+            select(ReleaseCapture)
+            .where(ReleaseCapture.id == capture_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).one_or_none()
 
     def update(self, capture_id: uuid.UUID, **values: Any) -> None:
         self._s.execute(
@@ -115,8 +124,15 @@ class LocalReleaseCaptureRepository:
         self._s.expire_all()
 
     def delete(self, capture_id: uuid.UUID) -> bool:
-        # The records go with it (ON DELETE CASCADE), said here as well so a
-        # database without foreign keys enforced is left with none.
+        # The capture's own row first: deleting it waits for a release being
+        # made from it (which holds it), and then finds it gone. Its records
+        # go with it (ON DELETE CASCADE), said here as well so a database
+        # without foreign keys enforced is left with none.
+        gone = self._s.execute(
+            delete(ReleaseCapture).where(ReleaseCapture.id == capture_id)
+        ).rowcount  # type: ignore[attr-defined]
+        if not gone:
+            return False
         self._s.execute(
             delete(ReleaseCaptureFile).where(
                 ReleaseCaptureFile.capture_id == capture_id
@@ -127,10 +143,7 @@ class LocalReleaseCaptureRepository:
                 ReleaseCaptureRecord.capture_id == capture_id
             )
         )
-        gone = self._s.execute(
-            delete(ReleaseCapture).where(ReleaseCapture.id == capture_id)
-        ).rowcount  # type: ignore[attr-defined]
-        return bool(gone)
+        return True
 
     def ids_before(self, when: datetime) -> list[uuid.UUID]:
         return list(
@@ -186,7 +199,9 @@ class LocalReleaseCaptureRepository:
             update(ReleaseCaptureRecord)
             .where(
                 ReleaseCaptureRecord.capture_id == capture_id,
-                ReleaseCaptureRecord.level == 0,
+                # A chosen record, or one beneath a chosen one (with
+                # `below`), that is also above a chosen one goes as far up.
+                ReleaseCaptureRecord.level > -far.c.d,
                 ReleaseCaptureRecord.record_id == far.c.id,
             )
             .values(level=-far.c.d)

@@ -110,7 +110,8 @@ it was when asked for (see [Releases](releases.md)). A host that makes releases
 itself and refuses the mounted ones refuses `POST /releases/captures` and
 `DELETE /releases/captures/{id}` too, and gives up abandoned captures on its own
 schedule (`discard_captures(before)`): an open one keeps its files from clean-up
-and holds its records' size in the database.
+and holds its records' size in the database. civex does not limit how many
+captures are open at once: a host that mounts the capture routes gates them.
 
 The top-bar sync button and `/sync/review` need no feature: they appear only
 for a project that follows a remote, never for a hosted authority.

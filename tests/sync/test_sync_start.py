@@ -138,7 +138,7 @@ def test_a_parent_loop_ends(project, authority):
 
 def test_the_climb_stops_at_the_depth_guard(project, authority, monkeypatch):
     a, site, other, visit, sample = tree(project, authority)
-    monkeypatch.setattr(record_service, "_MAX_TRAIL_DEPTH", 1)
+    monkeypatch.setattr(record_service, "MAX_TRAIL_DEPTH", 1)
     assert a.record_svc.ancestor_ids([sample.id]) == {visit.id}
     assert a.record_svc.ancestor_sets([sample.id]) == {sample.id: {visit.id}}
 
