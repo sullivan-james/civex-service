@@ -437,20 +437,14 @@ class FileRef:
     sha256: str
     filename: str  # original user-facing filename
     size: int  # bytes
-    # Which volume this computer stored it on, when it was stored: a hint for
-    # the caller, never part of the file's value. Where a file is comes from
-    # the inventory (`file_references`, `stored_objects`), and a volume's name
-    # means nothing on another computer, so `to_dict` (what a record holds)
-    # leaves it out. Values saved before that may still carry a `volume`; it is
-    # ignored when read and kept as it is (rewriting it would change the
-    # record's hash).
-    volume: str = "default"
+    volume: str = "default"  # which named volume holds this object
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "sha256": self.sha256,
             "filename": self.filename,
             "size": self.size,
+            "volume": self.volume,
         }
 
     @classmethod

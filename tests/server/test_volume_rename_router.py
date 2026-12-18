@@ -1,6 +1,6 @@
 """Renaming a volume over HTTP (`PATCH /api/store/volumes/{key}` with `label`),
-and file values that no longer carry the name of the volume they were stored
-on, while old values that do are kept as they are."""
+and files found by their content wherever they are, whatever volume a file
+value names."""
 
 from __future__ import annotations
 
@@ -70,34 +70,7 @@ def _value(client: TestClient, record_id: str) -> dict:
     return {k: v for k, v in data["reading"].items() if k not in DERIVED}
 
 
-def test_a_file_saved_with_a_record_does_not_name_its_volume(
-    client: TestClient, samples
-) -> None:
-    r = client.post(
-        "/api/collections/survey/records",
-        json={"schema_name": "sample", "data": {}},
-    )
-    record_id = r.json()["id"]
-    r = client.put(
-        f"/api/records/{record_id}/files/reading?name=r.csv&size={len(BODY)}",
-        content=BODY,
-        headers={"content-length": str(len(BODY))},
-    )
-    assert r.status_code == 200, r.text
-
-    assert _value(client, record_id) == {
-        "sha256": SHA,
-        "filename": "r.csv",
-        "size": len(BODY),
-    }
-    # The file is still found where it is: the inventory says, not the value.
-    location = client.get(f"/api/records/{record_id}").json()["data"]["reading"][
-        "location"
-    ]
-    assert location["volume"] == "default" and location["available"] is True
-
-
-def test_an_old_value_naming_a_volume_is_kept_and_still_found(
+def test_a_value_naming_an_unknown_volume_is_kept_and_still_found(
     client: TestClient, samples
 ) -> None:
     up = client.put(
@@ -106,8 +79,7 @@ def test_an_old_value_naming_a_volume_is_kept_and_still_found(
         headers={"content-length": str(len(BODY))},
     )
     assert up.status_code == 201, up.text
-    # As an older version saved it: with a volume, here one this computer has
-    # never heard of (it was added on another).
+    # Saved on another computer: a volume this one has never heard of.
     old = {"sha256": SHA, "filename": "r.csv", "size": len(BODY), "volume": "their-usb"}
     r = client.post(
         "/api/collections/survey/records",

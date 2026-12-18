@@ -106,8 +106,7 @@ def test_a_volume_that_homes_a_collection_cannot_be_removed_without_force(
 def test_files_added_through_the_cli_path_follow_the_collections_home(
     ctx: AppContext, tmp_path: Path, make_collection
 ) -> None:
-    archive = _drive(tmp_path, "archive")
-    ctx.store_svc.add_volume("archive", str(archive))
+    ctx.store_svc.add_volume("archive", str(_drive(tmp_path, "archive")))
     study = make_collection("study")
     ctx.store_svc.set_placement(str(study.id), "archive")
     src = tmp_path / "data.bin"
@@ -118,13 +117,10 @@ def test_files_added_through_the_cli_path_follow_the_collections_home(
     )
     elsewhere = ctx.record_svc.coerce_value(str(src), "file", "attachment")
 
-    sha = value["sha256"]
-    # Where it went is the inventory's to say, not the value's.
-    assert "volume" not in value
-    assert (archive / sha[:2] / sha[2:]).exists()
-    assert not (Path.cwd() / "_civex" / "objects" / sha[:2] / sha[2:]).exists()
+    assert value["volume"] == "archive"
     # The same bytes again, from anywhere, are the one existing copy.
-    assert elsewhere["sha256"] == sha
+    assert elsewhere["volume"] == "archive"
+    assert elsewhere["sha256"] == value["sha256"]
 
 
 def test_a_workflow_plugin_stores_files_in_the_trigger_records_collection(

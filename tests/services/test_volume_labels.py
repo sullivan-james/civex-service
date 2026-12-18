@@ -177,14 +177,8 @@ def test_messages_about_a_volume_use_its_label(ctx: AppContext, tmp_path: Path) 
     assert "'Lab archive'" in status.reason and "'ext'" not in status.reason
 
 
-def test_a_file_value_no_longer_names_a_volume() -> None:
-    ref = FileRef(sha256="a" * 64, filename="x.csv", size=3, volume="ext")
-    assert ref.to_dict() == {"sha256": "a" * 64, "filename": "x.csv", "size": 3}
-
-
 def test_old_file_values_that_name_a_volume_still_read() -> None:
-    # Saved by an older version, perhaps on another computer whose volumes
-    # this one has never heard of.
+    # Saved on another computer, whose volumes this one has never heard of.
     old = {"sha256": "a" * 64, "filename": "x.csv", "size": 3, "volume": "their-usb"}
     assert FileRef.from_dict(old).sha256 == "a" * 64
     assert FileRef.from_dict({k: v for k, v in old.items() if k != "volume"})

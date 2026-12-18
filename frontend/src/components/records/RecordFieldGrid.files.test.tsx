@@ -24,6 +24,7 @@ vi.mock('../../api/files', async (original) => ({
 }))
 
 const ref = (name: string, sha: string) => ({
+  volume: 'default',
   sha256: sha,
   filename: name,
   size: 2048,

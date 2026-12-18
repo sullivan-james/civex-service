@@ -16,10 +16,6 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 - **Free text with a character beyond the Basic Multilingual Plane (an emoji, say) in config.toml made the file unreadable**: it was written as a JSON surrogate pair, which TOML refuses. It is now written as UTF-8.
 
-### Changed
-
-- **A file value no longer records the volume it was stored on.** `FileRef.to_dict()` (what a record's file field holds) leaves out `volume`, and the app no longer saves it from an upload's answer: which drive a file is on is the inventory's to say, and a volume's name means nothing on another computer. Values saved before keep their `volume` as stored (it is ignored when read, and rewriting it would change the record's hash), so a new file value hashes without it. The upload routes still answer with `volume`.
-
 ## v2.6.3 — releases taken when asked for; deposit errors name their HTTP status (2026-12-18)
 
 Sync protocol unchanged (8): v2.6.2 and v2.6.3 sync with each other.
