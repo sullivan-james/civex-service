@@ -2434,6 +2434,10 @@ class VolumeAwareFileObjectStore:
         """What volume `name` is called (its label, else the name)."""
         return self._cfg.label_of(name)
 
+    def resolve_volume(self, ref: str) -> str:
+        """The key of the volume `ref` names (`StoreConfig.resolve_volume`)."""
+        return self._cfg.resolve_volume(ref)
+
     def volume_available(self, name: str) -> bool:
         return self.volume_status(name).reachable
 

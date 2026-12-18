@@ -148,7 +148,8 @@ civex store rename archive "Lab archive"
 ```
 
 Only what the drive is called changes. Its files, the collections homed on it
-and the moves that name it are untouched, and commands still accept `archive`.
+and the moves that name it are untouched, and commands accept either
+`archive` or `Lab archive`.
 
 ## Use a drive for every new file
 

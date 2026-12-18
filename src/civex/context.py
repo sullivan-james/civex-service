@@ -817,6 +817,7 @@ def build_context(
         schema_svc,
         record_svc,
         permissions=may,
+        resolve_volume=volumes.resolve_volume if volumes is not None else None,
     )
     history_svc = AuditService(
         audit_repo,

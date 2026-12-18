@@ -153,3 +153,16 @@ def test_a_value_without_a_volume_is_found_on_whichever_drive_has_it(
     reading = client.get(f"/api/records/{r.json()['id']}").json()["data"]["reading"]
     assert reading["location"]["volume"] == "ext"
     assert reading["location"]["available"] is True
+
+
+def test_requests_name_a_volume_by_key_or_label(
+    client: TestClient, tmp_path: Path, samples
+) -> None:
+    _add(client, tmp_path, "ext")
+    client.patch("/api/store/volumes/ext", json={"label": "Lab archive"})
+
+    queued = client.put("/api/store/queue", json={"queue": ["LAB ARCHIVE"]})
+    assert queued.status_code == 200, queued.text
+    gc = client.post("/api/store/gc", json={"volume": "lab archive"})
+    assert gc.status_code == 200, gc.text
+    assert client.post("/api/store/gc", json={"volume": "nope"}).status_code == 404

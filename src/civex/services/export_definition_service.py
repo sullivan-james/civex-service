@@ -11,7 +11,7 @@ schema.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from civex.domain import permissions
 from civex.domain.permissions import EVERYTHING, Permissions
@@ -36,11 +36,26 @@ class ExportDefinitionService:
         schema_svc: SchemaService,
         record_svc: RecordService,
         permissions: Permissions = EVERYTHING,
+        resolve_volume: Callable[[str], str] | None = None,
     ) -> None:
         self._repo = repo
         self._schemas = schema_svc
         self._records = record_svc
         self._permissions = permissions
+        # A drive named by key or label as its key (`ObjectStore.resolve_volume`);
+        # None where there are no drives.
+        self._resolve_volume = resolve_volume
+
+    def _drive_key(self, volume: str | None) -> str | None:
+        """The drive a copying export names, kept by its key so renaming the
+        drive changes nothing here. A name no drive here has is kept as given
+        (as before): it is checked when the export runs."""
+        if not volume or self._resolve_volume is None:
+            return volume
+        try:
+            return self._resolve_volume(volume)
+        except NotFoundError:
+            return volume
 
     # -- the rules --------------------------------------------------------------
 
@@ -214,6 +229,7 @@ class ExportDefinitionService:
                 f"An export called '{name}' already exists on '{schema_name}'."
             )
         fields = list(dict.fromkeys(fields or []))
+        volume = self._drive_key(volume)
         holder_schema = self._check(
             schema,
             holder,
@@ -288,7 +304,7 @@ class ExportDefinitionService:
         )
         new_tables = current.tables if tables is ... else tables
         new_method = current.method if method is ... else str(method)
-        new_volume = current.volume if volume is ... else volume
+        new_volume = current.volume if volume is ... else self._drive_key(volume)
         if new_method != "copy":
             new_volume = None  # a drive only means something for a copy
         if not new_include and fields is ...:

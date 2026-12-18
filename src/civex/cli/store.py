@@ -605,6 +605,7 @@ def store_collections(
         label = ctx.config.store_config.label_of
         shown = [r for r in reports.values() if r.files]
         if volume is not None:
+            volume = ctx.config.store_config.find_volume(volume) or volume
             shown = [r for r in shown if any(v.volume == volume for v in r.volumes)]
         if not shown:
             console.print(

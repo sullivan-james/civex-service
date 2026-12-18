@@ -174,6 +174,24 @@ class FileAccessService:
         other._records = records
         return other
 
+    def _drive_key(self, ref: str) -> str:
+        """The key of the drive `ref` names (its key or label, any case)."""
+        try:
+            return self._drives().resolve_volume(ref)
+        except NotFoundError:
+            raise NotFoundError(f"There is no drive called '{ref}'.") from None
+
+    def _place_key(self, place: str | None) -> str | None:
+        """A place filter as `in_place` reads it: a drive named by its label
+        becomes its key; a word for a kind of place (`server`, `here`, ...)
+        or an unknown name stays as it is."""
+        if place is None or self._volumes is None:
+            return place
+        try:
+            return self._volumes.resolve_volume(place)
+        except NotFoundError:
+            return place
+
     def _volume_label(self, name: str) -> str:
         """What volume `name` is called, for what a person reads."""
         return self._volumes.volume_label(name) if self._volumes else name
@@ -1477,8 +1495,7 @@ class FileAccessService:
         `<volume>/_exports` on a volume outside the project."""
         if location == PROJECT:
             return self._civex_dir / PROJECT_EXPORTS
-        if location not in self._drives().volume_names():
-            raise NotFoundError(f"There is no drive called '{location}'.")
+        location = self._drive_key(location)
         if self._in_project(location):
             return self._civex_dir / PROJECT_EXPORTS
         return self._drives().volume_path(location) / VOLUME_EXPORTS
@@ -1556,9 +1573,9 @@ class FileAccessService:
                 self.location_of(plan.link_volume) if plan.link_volume else PROJECT
             )
         else:
-            location = PROJECT if volume in (None, "", PROJECT) else volume
-            if location not in (PROJECT, *self._drives().volume_names()):
-                raise NotFoundError(f"There is no drive called '{location}'.")
+            location = (
+                PROJECT if volume in (None, "", PROJECT) else self._drive_key(volume)
+            )
         if plan.items or plan.tables:
             self._check_writable(location)
         return self.export(
@@ -2080,6 +2097,7 @@ class FileAccessService:
     ) -> list[FileItem]:
         if server is not None and server not in SERVER_STATES:
             raise ValidationError(f"server must be one of: {', '.join(SERVER_STATES)}")
+        place = self._place_key(place)
         kinds = set(selection.fields) if selection.fields else None
         wanted = set(shas) if shas is not None else None
         items = [
@@ -2140,6 +2158,7 @@ class FileAccessService:
         is stored: `path` and `record` by the order records are listed in
         (when each was added), `name` by the name a file was added under,
         `size`, `place`; a leading "-" reverses it."""
+        place = self._place_key(place)
         if server is not None and server not in SERVER_STATES:
             raise ValidationError(f"server must be one of: {', '.join(SERVER_STATES)}")
         held = self._held(selection, name)
@@ -2265,8 +2284,7 @@ class FileAccessService:
     ) -> tuple[MovePlan, list[str]]:
         """`plan_move`'s plan and `shas_to_move`'s content from one pass (the
         transfer's steps cost a lookup per batch of files)."""
-        if volume not in self._drives().volume_names():
-            raise NotFoundError(f"There is no drive called '{volume}'.")
+        volume = self._drive_key(volume)
         size = {i.sha256: i.size for i in items}
         on_drives = sorted({i.sha256 for i in items if place_of(i)[1] == "drive"})
         remote = {i.sha256 for i in items if place_of(i)[1] == "server"}

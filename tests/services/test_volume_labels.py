@@ -197,3 +197,87 @@ def test_any_letters_and_symbols_survive_config_toml(
     ctx.store_svc.add_volume("ext", str(_drive(tmp_path, "ext")))
     ctx.store_svc.rename_volume("ext", label)
     assert load_config().store_config.volumes["ext"].label == label
+
+
+# -- every volume someone names goes through one resolver ---------------------
+
+
+def _labelled(ctx: AppContext, tmp_path: Path) -> None:
+    ctx.store_svc.add_volume("ext", str(_drive(tmp_path, "ext")))
+    ctx.store_svc.rename_volume("ext", "Lab archive")
+
+
+def test_every_store_action_takes_a_key_or_a_label_in_any_case(
+    ctx: AppContext, tmp_path: Path
+) -> None:
+    _labelled(ctx, tmp_path)
+    svc = ctx.store_svc
+    sc = svc._config.store_config
+    collection = str(uuid.uuid4())
+
+    assert svc.set_placement(collection, "LAB ARCHIVE").volume == "ext"
+    svc.set_queue(["Default", "lab archive"])
+    assert sc.volume_queue == ["default", "ext"]
+    svc.update_volume("lab archive", allocated_gb=5.0)
+    assert sc.volumes["ext"].allocated_gb == 5.0
+    svc.set_volume_state("EXT", "readonly")
+    assert load_config().store_config.volumes["ext"].state == "readonly"
+    svc.set_volume_state("Lab Archive", "active")
+    svc.adopt_volume("lab archive")
+    assert ctx.gc_svc.run(dry_run=True, volume="Lab Archive").scanned >= 0
+    svc.remove_volume("LAB archive", force=True)
+    assert "ext" not in load_config().store_config.volumes
+    with pytest.raises(NotFoundError):
+        svc.set_queue(["nope"])
+
+
+def test_moves_exports_and_file_filters_take_a_label(
+    ctx: AppContext, tmp_path: Path, make_schema, make_collection
+) -> None:
+    from civex.domain.transfers import KIND_FILES, TransferSpec
+
+    _labelled(ctx, tmp_path)
+    spec = TransferSpec(kind=KIND_FILES, targets=["lab archive"], shas=["a" * 64])
+    ctx.transfer_svc.plan(spec)
+    assert spec.targets == ["ext"]
+
+    fa = ctx.file_access_svc
+    assert fa.exports_root("Lab Archive") == fa.exports_root("ext")
+    assert fa._place_key("LAB ARCHIVE") == "ext"
+    assert fa._place_key("server") == "server"
+    with pytest.raises(NotFoundError):
+        fa.exports_root("nope")
+
+    make_collection("study")
+    make_schema("doc", fields=[("f", "file")])
+    made = ctx.export_def_svc.create(
+        "doc", "copies", method="copy", volume="lab ARCHIVE"
+    )
+    assert made.volume == "ext"
+    changed = ctx.export_def_svc.update("doc", "copies", volume="Lab Archive")
+    assert changed.volume == "ext"
+
+
+def test_volumes_are_checked_in_one_place() -> None:
+    """A volume someone names is read only by `StoreConfig.resolve_volume`
+    (through `ObjectStore.resolve_volume`). A new membership test against the
+    volume names, outside the places listed, is a volume argument that skips
+    it, and so wouldn't take a label."""
+    import re
+
+    src = Path(__file__).resolve().parents[2] / "src" / "civex"
+    pattern = re.compile(r"not in [^#\n]*(volume_names\(\)|\.volumes\b)")
+    allowed = {
+        # config re-read after the name was resolved
+        "services/store_service.py",
+        # a placement read from config, not typed
+        "repositories/local/file_store.py",
+        # the PATCH address takes the key only
+        "server/routers/store.py",
+    }
+    found = {
+        str(p.relative_to(src))
+        for p in src.rglob("*.py")
+        if pattern.search(p.read_text(encoding="utf-8"))
+    }
+    assert found <= allowed, found - allowed

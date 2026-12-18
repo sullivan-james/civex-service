@@ -173,6 +173,11 @@ class TransferService:
         volumes = self._config.store_config.volumes
         label = self._config.store_config.label_of
         store = self._store
+        # Volumes named by key or label become keys, before anything reads or
+        # saves them; an unknown name stays, and is said below.
+        find = self._config.store_config.find_volume
+        spec.targets = [find(n) or n for n in spec.targets]
+        spec.sources = [find(n) or n for n in spec.sources]
 
         if spec.kind not in KINDS:
             plan.problems.append(f"A transfer is one of: {', '.join(KINDS)}.")

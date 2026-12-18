@@ -55,6 +55,7 @@ from civex.domain.dtos import (
 )
 from civex.domain.exceptions import (
     BucketBusyError,
+    NotFoundError,
     GCAlreadyRunningError,
     ValidationError,
     VolumeUnavailableError,
@@ -1102,6 +1103,15 @@ class S3ObjectStore:
 
     def volume_names(self) -> list[str]:
         return [self.name]
+
+    def resolve_volume(self, ref: str) -> str:
+        """The bucket is the one volume, named only by its key."""
+        if ref.strip().casefold() == self.name.casefold():
+            return self.name
+        raise NotFoundError(f"Volume '{ref}' not found")
+
+    def volume_label(self, name: str) -> str:
+        return name
 
     def volume_status(self, name: str) -> VolumeStatus:
         if name == self.name:

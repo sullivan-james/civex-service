@@ -57,8 +57,8 @@ label = "Lab archive"   # what it is called; absent = its name
 **Names.** The name a volume is added with is its key: everything that refers
 to the volume (which files are on it, a collection's home, exports, moves) uses
 it, and it never changes. Renaming a volume sets its `label`, which is what
-civex shows from then on; commands take the key, and `rename` also takes the
-current name. A name must be unique among the volumes, ignoring case.
+civex shows from then on; every command and request that takes a volume
+accepts its key or its name, in any case. A name must be unique among the volumes, ignoring case.
 
 **Identity.** `civex store add` writes a `.civex-volume` marker into the folder.
 A drive is recognised wherever it is mounted, and a different drive (or an empty

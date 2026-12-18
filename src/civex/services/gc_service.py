@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import time
 from civex.domain.dtos import GCReport, StoredObjectInfo
-from civex.domain.exceptions import NotFoundError, ValidationError
+from civex.domain.exceptions import ValidationError
 from civex.repositories.protocols import ObjectStore, FileReferenceRepository
 
 log = logging.getLogger(__name__)
@@ -59,8 +59,8 @@ class GCService:
             # it -- validated here, the one place both the CLI and the API
             # route through, so neither caller can bypass it independently.
             raise ValidationError("grace_days must be >= 0")
-        if volume is not None and volume not in self._store.volume_names():
-            raise NotFoundError(f"Volume '{volume}' not found")
+        if volume is not None:
+            volume = self._store.resolve_volume(volume)
 
         with self._store.gc_lock():
             cutoff = time.time() - grace_days * _DAY_SECONDS

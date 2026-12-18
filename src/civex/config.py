@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Mapping, Protocol
 
-from civex.domain.exceptions import ConfigError, ValidationError
+from civex.domain.exceptions import ConfigError, NotFoundError, ValidationError
 from civex.domain.file_types import normalise_rule
 
 
@@ -518,20 +518,33 @@ class StoreConfig:
     def label_of(self, name: str) -> str:
         """What volume `name` is called for display: its label, else the name
         itself (also for a volume this computer does not know)."""
-        vc = self.volumes.get(name)
+        vc = self.volumes.get(name) or self.volumes.get(self.find_volume(name) or "")
         return vc.display if vc is not None else name
 
     def find_volume(self, ref: str) -> str | None:
-        """The key of the volume `ref` names: a key exactly, else a label
-        regardless of case. None if neither. Unambiguous because a label may
-        not equal another volume's key or label (`rename_volume`)."""
+        """The key of the volume `ref` names: a key exactly, else a key or a
+        label regardless of case. None if neither. Unambiguous because a label
+        may not equal another volume's key or label (`rename_volume`), nor a
+        new key an existing one in another case (`add_volume`)."""
         if ref in self.volumes:
             return ref
-        wanted = ref.strip().casefold()
+        wanted = " ".join(ref.split()).casefold()
+        for name in self.volumes:
+            if name.casefold() == wanted:
+                return name
         for name, vc in self.volumes.items():
             if vc.label is not None and vc.label.casefold() == wanted:
                 return name
         return None
+
+    def resolve_volume(self, ref: str) -> str:
+        """The key of the volume `ref` names (its key or its label, in any
+        case), or NotFoundError. The one reading of a volume someone typed or
+        sent: every command and request that takes a volume goes through it."""
+        key = self.find_volume(ref)
+        if key is None:
+            raise NotFoundError(f"Volume '{ref}' not found")
+        return key
 
 
 def _default_store(project_root: Path) -> StoreConfig:

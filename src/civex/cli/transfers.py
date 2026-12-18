@@ -64,7 +64,8 @@ def _print_plan(spec: TransferSpec, ctx) -> bool:
     )
     for t in plan.targets:
         console.print(
-            f"  → {t.volume}: about {t.files} files ({format_bytes(t.bytes)}), "
+            f"  → {ctx.config.store_config.label_of(t.volume)}: about {t.files} files "
+            f"({format_bytes(t.bytes)}), "
             f"{format_bytes(t.free_bytes)} free"
         )
     for w in plan.warnings:
@@ -267,7 +268,8 @@ def transfers_show(
                 f"  {format_bytes(p.rate_bytes_per_second)}/s, about {_eta(p.eta_seconds)} left"
             )
         for f in record.failures:
-            console.print(f"  [red]{f.sha256[:12]} on {f.volume}: {f.reason}[/red]")
+            on = ctx.config.store_config.label_of(f.volume)
+            console.print(f"  [red]{f.sha256[:12]} on {on}: {f.reason}[/red]")
     finally:
         ctx.close()
 

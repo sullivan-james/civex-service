@@ -110,8 +110,7 @@ class StoreService:
         """Declare that the drive at the volume's path is that volume: rewrite
         its identity marker. For a volume reported as the wrong drive when it
         is in fact the right one (marker lost, drive re-formatted)."""
-        if name not in self._config.store_config.volumes:
-            raise NotFoundError(f"Volume '{name}' not found")
+        name = self._config.store_config.resolve_volume(name)
         status = self._store.adopt_volume(name)
         self._config_store.save(self._config)
         return status
@@ -128,8 +127,7 @@ class StoreService:
                 f"A volume's state must be one of: {', '.join(VOLUME_CONFIG_STATES)}"
             )
         sc = self._config.store_config
-        if name not in sc.volumes:
-            raise NotFoundError(f"Volume '{name}' not found")
+        name = sc.resolve_volume(name)
         fresh = self._config_store.load()
         if name not in fresh.store_config.volumes:
             raise NotFoundError(f"Volume '{name}' not found")
@@ -149,9 +147,7 @@ class StoreService:
 
         Re-reads config.toml before writing it, as `set_volume_state` does."""
         sc = self._config.store_config
-        name = sc.find_volume(ref)
-        if name is None:
-            raise NotFoundError(f"Volume '{ref}' not found")
+        name = sc.resolve_volume(ref)
         if _CONTROL_RE.search(label.strip()):
             raise ValidationError("A volume's name must be one line.")
         label = " ".join(label.split())
@@ -190,8 +186,7 @@ class StoreService:
         self, name: str, *, path: str | None = None, allocated_gb=_UNSET
     ) -> None:
         sc = self._config.store_config
-        if name not in sc.volumes:
-            raise NotFoundError(f"Volume '{name}' not found")
+        name = sc.resolve_volume(name)
         vc = sc.volumes[name]
         if path is not None:
             vc.path = _prepare_path(path)
@@ -202,8 +197,7 @@ class StoreService:
 
     def remove_volume(self, name: str, force: bool = False) -> None:
         sc = self._config.store_config
-        if name not in sc.volumes:
-            raise NotFoundError(f"Volume '{name}' not found")
+        name = sc.resolve_volume(name)
         shown = sc.label_of(name)
         homed = [cid for cid, place in sc.placement.items() if place.volume == name]
         if homed and not force:
@@ -236,10 +230,8 @@ class StoreService:
 
     def set_queue(self, names: list[str]) -> None:
         sc = self._config.store_config
-        for n in names:
-            if n not in sc.volumes:
-                raise NotFoundError(f"Volume '{n}' not found")
-        sc.volume_queue = list(names)
+        keys = [sc.resolve_volume(n) for n in names]
+        sc.volume_queue = keys
         self._config_store.save(self._config)
 
     # -- placement: which volume a collection's new files go to ------------
@@ -262,8 +254,7 @@ class StoreService:
         except ValueError:
             raise ValidationError(f"'{collection_id}' is not a collection id") from None
         sc = self._config.store_config
-        if volume not in sc.volumes:
-            raise NotFoundError(f"Volume '{volume}' not found")
+        volume = sc.resolve_volume(volume)
         if on_unavailable not in PLACEMENT_POLICIES:
             raise ValidationError(
                 f"on_unavailable must be one of: {', '.join(PLACEMENT_POLICIES)}"
