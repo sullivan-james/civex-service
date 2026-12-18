@@ -41,6 +41,7 @@ describe('files and the server, as their own task', () => {
     const moves = {
       stopAll: { disabled: false, onClick: vi.fn() },
       fetch: { disabled: false, onClick: vi.fn() },
+      sendCancelled: { disabled: false, onClick: vi.fn() },
     }
     const [moving] = serverFilesTasks(
       status({
@@ -64,8 +65,8 @@ describe('files and the server, as their own task', () => {
     )
     expect(tasks.map((t) => [t.title, t.actions?.map((a) => a.label)])).toEqual(
       [
-        ['2 uploads cancelled', ['Send now']],
-        ['1 download cancelled', ['Fetch']],
+        ['2 uploads cancelled', ['Send them']],
+        ['1 download cancelled', ['Fetch them']],
       ],
     )
   })

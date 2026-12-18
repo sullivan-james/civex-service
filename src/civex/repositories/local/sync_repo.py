@@ -742,10 +742,20 @@ class LocalSyncRepository:
         until it is time to ask again."""
         q = self._not_here(collections, "all" if shas is not None else "wait")
         query = select(q.c.sha, q.c.cid).where(q.c.sha > after)
-        if shas is not None:
-            query = query.where(q.c.sha.in_(shas))
-        rows = self._s.execute(query.order_by(q.c.sha).limit(limit))
-        return [(sha, collection) for sha, collection in rows]
+        if shas is None:
+            rows = self._s.execute(query.order_by(q.c.sha).limit(limit))
+            return [(sha, collection) for sha, collection in rows]
+        # Asked about by name: a few hundred hashes to a query (a database
+        # takes only so many bound values in one), in hash order throughout.
+        listed = sorted({s for s in shas if s > after})
+        out: list[tuple[str, uuid.UUID | None]] = []
+        for at in range(0, len(listed), 500):
+            if len(out) >= limit:
+                break
+            chunk = query.where(q.c.sha.in_(listed[at : at + 500]))
+            rows = self._s.execute(chunk.order_by(q.c.sha).limit(limit - len(out)))
+            out += [(sha, collection) for sha, collection in rows]
+        return out
 
     def count_files_not_here(
         self, collections: set[uuid.UUID] | None = None, lacks: str = "hide"

@@ -5,6 +5,7 @@ import {
   remoteApi,
   type Authority,
   type InstallOptions,
+  type MoveAgain,
   type ResolveBody,
   type ResolveManyBody,
   type SyncConflict,
@@ -143,21 +144,21 @@ export function useDisconnectRemote() {
   return useMutation({ mutationFn: remoteApi.disconnect, onSuccess: refresh })
 }
 
-/** Upload the files the authority lacks now, apart from syncing; cancelled
- * uploads (these, or every one) go again. */
+/** Upload the files the authority lacks now, apart from syncing; a cancelled
+ * upload goes again only when named, or when every one is asked for. */
 export function useSendFilesNow() {
   const refresh = useRefreshing()
   return useMutation({
-    mutationFn: (sha256?: string[]) => remoteApi.sendFilesNow(sha256),
+    mutationFn: (again?: MoveAgain) => remoteApi.sendFilesNow(again),
     onSuccess: refresh,
   })
 }
 
-/** Download the files kept here now; cancelled downloads come again. */
+/** Download the files kept here now; cancels as for `useSendFilesNow`. */
 export function useFetchFilesNow() {
   const refresh = useRefreshing()
   return useMutation({
-    mutationFn: (sha256?: string[]) => remoteApi.fetchFilesNow(sha256),
+    mutationFn: (again?: MoveAgain) => remoteApi.fetchFilesNow(again),
     onSuccess: refresh,
   })
 }

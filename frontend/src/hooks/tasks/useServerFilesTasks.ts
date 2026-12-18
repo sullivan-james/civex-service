@@ -65,7 +65,11 @@ export function useServerFilesTasks(): BackgroundTask[] {
           },
           fetch: {
             disabled: fetchNow.isPending,
-            onClick: () => fetchNow.mutate(undefined),
+            onClick: () => fetchNow.mutate({ cancelled: true }),
+          },
+          sendCancelled: {
+            disabled: sendNow.isPending,
+            onClick: () => sendNow.mutate({ cancelled: true }),
           },
         },
       )
@@ -81,7 +85,7 @@ export function serverFilesTasks(
   /** What a drive is called, from its key. */
   name: (key: string) => string = (key) => key,
   /** Stop all (cancels what is queued), and fetching cancelled downloads. */
-  moves?: { stopAll: Action; fetch: Action },
+  moves?: { stopAll: Action; fetch: Action; sendCancelled: Action },
 ): BackgroundTask[] {
   if (!data.configured) return []
   const tasks: BackgroundTask[] = []
@@ -126,13 +130,13 @@ export function serverFilesTasks(
   }
 
   const cancelledUp = data.files_cancelled_up ?? 0
-  if (cancelledUp > 0)
+  if (cancelledUp > 0 && moves)
     tasks.push({
       id: 'server-files-cancelled-up',
       tone: 'info',
       icon: Upload,
       title: `${plural(cancelledUp, 'upload')} cancelled`,
-      actions: [{ label: 'Send now', ...send }],
+      actions: [{ label: 'Send them', ...moves.sendCancelled }],
     })
   const cancelledDown = data.files_cancelled_down ?? 0
   if (cancelledDown > 0 && moves)
@@ -141,7 +145,7 @@ export function serverFilesTasks(
       tone: 'info',
       icon: Download,
       title: `${plural(cancelledDown, 'download')} cancelled`,
-      actions: [{ label: 'Fetch', ...moves.fetch }],
+      actions: [{ label: 'Fetch them', ...moves.fetch }],
     })
 
   const staying = waiting?.staying ?? 0

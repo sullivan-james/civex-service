@@ -876,6 +876,19 @@ class HttpSyncTransport:
         garbled) costs only the files after the cut."""
         if self._offers(DIRECT_FILES):
             return self._fetch_linked(shas, stop)
+        # A file no longer wanted is not asked for: left to the caller, alone.
+        unwanted = [s for s in shas if self.gate.unwanted(s) is not None]
+        if unwanted:
+            asked = [s for s in shas if s not in set(unwanted)]
+            answer = (
+                self.fetch_pack(asked, stop)
+                if asked
+                else PackAnswer(
+                    spool=tempfile.SpooledTemporaryFile(max_size=PACK_SPOOL_BYTES)
+                )
+            )
+            answer.alone += unwanted
+            return answer
         body = json.dumps({"sha256": shas}).encode("utf-8")
         answer = PackAnswer(
             spool=tempfile.SpooledTemporaryFile(max_size=PACK_SPOOL_BYTES)
@@ -1268,7 +1281,9 @@ class HttpSyncTransport:
                 done.add(begin)
                 keep(done)
 
-        def put(reply: Reply, at: int, last: int) -> None:
+        def put(reply: Reply, at: int, last: int) -> bool:
+            """Write the range; True only when all of it is on disk (a stop
+            part-way leaves it unnoted, whatever the stop says later)."""
             with reply:
                 while chunk := reply.read(_CHUNK):
                     if at + len(chunk) > last + 1:
@@ -1278,9 +1293,12 @@ class HttpSyncTransport:
                         out.write(chunk)
                     at += len(chunk)
                     if failed.is_set() or (stop is not None and stop.is_set()):
-                        return
+                        return at == last + 1
             if at != last + 1:
                 raise SyncError("A range came down cut short", retryable=True)
+            return True
+
+        short = threading.Event()  # a range left part-way by a stop
 
         def fetch(begin: int, answer: Reply | None = None) -> None:
             if begin in done:  # arrived on an earlier try
@@ -1290,12 +1308,17 @@ class HttpSyncTransport:
             last = min(total, begin + DOWNLOAD_PART_BYTES) - 1
             for attempt in range(1, DOWNLOAD_PART_TRIES + 1):
                 if failed.is_set() or (stop is not None and stop.is_set()):
+                    short.set()
                     if answer is not None:
                         answer.close()
                     return
                 try:
-                    put(answer or self._open_range(sha256, begin, last), begin, last)
-                    if not (failed.is_set() or (stop is not None and stop.is_set())):
+                    whole = put(
+                        answer or self._open_range(sha256, begin, last), begin, last
+                    )
+                    if not whole:
+                        short.set()
+                    elif not failed.is_set():
                         arrived(begin)
                     return
                 except (OSError, SyncError) as e:
@@ -1328,7 +1351,7 @@ class HttpSyncTransport:
                     error = error or e
             if error is not None:
                 raise error
-            if stop is not None and stop.is_set():
+            if short.is_set() or (stop is not None and stop.is_set()):
                 return None  # not all of it came: what did stays for next time
             complete = True
             out.seek(0)

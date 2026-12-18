@@ -433,7 +433,9 @@ function TransferControl({ file }: { file: FileLike }) {
         <Button
           size="sm"
           disabled={send.isPending || fetchNow.isPending}
-          onClick={() => (up ? send.mutate(sha256) : fetchNow.mutate(sha256))}
+          onClick={() =>
+            up ? send.mutate({ sha256 }) : fetchNow.mutate({ sha256 })
+          }
         >
           {up ? 'Send now' : 'Fetch'}
         </Button>

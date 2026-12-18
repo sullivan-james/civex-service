@@ -28,6 +28,7 @@ next try, or until the clean-up that removes unfinished uploads.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -39,6 +40,7 @@ STOPPING = "stopping"
 CANCELLED = "cancelled"
 
 Judge = Callable[[list[str]], Mapping[str, str]]
+log = logging.getLogger(__name__)
 
 
 class Stop(Protocol):
@@ -154,6 +156,8 @@ class TransferGate:
         if self._judge is not None and rest:
             self._own()
             out.update(self._judge(rest))
+            with self._lock:  # judged now: not asked again on first sight
+                self._known.update(sha for sha in rest if sha not in out)
         return out
 
     def refresh(self, force: bool = False) -> None:
@@ -173,17 +177,27 @@ class TransferGate:
         try:
             answer = dict(self._judge(watched))
         except Exception:  # noqa: BLE001 - a failing look stops nothing
+            log.warning(
+                "Could not check whether %d transfer(s) are still wanted; "
+                "they carry on and are checked again shortly",
+                len(watched),
+                exc_info=True,
+            )
             with self._lock:
-                self._known = set(watched)  # not asked again until it is due
+                self._known.update(watched)  # not asked again until it is due
             return
         with self._lock:
-            self._unwanted = answer
-            self._known = set(watched)
+            for sha in watched:
+                self._unwanted.pop(sha, None)
+            self._unwanted.update(answer)
+            self._known.update(watched)
 
     def done(self, sha: str) -> None:
         """A transfer is over (arrived, failed, stopped): no longer watched."""
         with self._lock:
             self._watched.discard(sha)
+            self._known.discard(sha)
+            self._unwanted.pop(sha, None)
 
     def _own(self) -> None:
         if threading.get_ident() != self._owner:
@@ -192,8 +206,9 @@ class TransferGate:
     # -- the shapes transfers ask in ----------------------------------------
 
     def checker(self, sha: str) -> Callable[[], bool]:
-        """For a loop over parts: True when `sha` is to stop."""
-        return lambda: self.why_not(sha) is not None
+        """For a loop over parts: True when `sha` is to stop (and from then
+        on, as `FileStop`)."""
+        return FileStop(self, sha).is_set
 
     def stop_for(self, sha: str, also: Stop | None = None) -> FileStop:
         """For a download that asks `stop.is_set()` between chunks: set when
@@ -202,17 +217,23 @@ class TransferGate:
 
 
 class FileStop:
-    """One file's stop, asked like a `threading.Event`."""
+    """One file's stop for one attempt, asked like a `threading.Event`. Once
+    set it stays set: a cancel lifted while the attempt runs does not make
+    what was cut short look whole (try again for the rest)."""
 
     def __init__(self, gate: TransferGate, sha: str, also: Stop | None = None) -> None:
         self._gate = gate
         self._sha = sha
         self._also = also
+        self._set = False
 
     def is_set(self) -> bool:
-        if self._also is not None and self._also.is_set():
-            return True
-        return self._gate.why_not(self._sha) is not None
+        if not self._set and (
+            (self._also is not None and self._also.is_set())
+            or self._gate.why_not(self._sha) is not None
+        ):
+            self._set = True
+        return self._set
 
 
 def open_gate() -> TransferGate:

@@ -2,6 +2,19 @@ import { api } from './client'
 import type { RunRow } from './workflows'
 
 /** How this project stands with the authority it follows. */
+/** Cancelled files to move again: these, or every one. */
+export interface MoveAgain {
+  sha256?: string[]
+  cancelled?: boolean
+}
+
+export interface MovedAgain {
+  requested: boolean
+  lifted: number
+  /** Hashes given that weren't cancelled. */
+  unknown: string[]
+}
+
 export interface RemoteStatus {
   configured: boolean
   remote: string | null
@@ -489,11 +502,13 @@ export const remoteApi = {
   ignoreMissingFiles: () =>
     api.post<{ count: number }>('/remote/files/missing/ignore', {}),
   /** Upload the files the authority lacks now: files go apart from syncing. */
-  sendFilesNow: (sha256?: string[]) =>
-    api.post<{ requested: boolean }>('/remote/files/send', { sha256 }),
-  /** Download the files kept here now; cancelled downloads come again. */
-  fetchFilesNow: (sha256?: string[]) =>
-    api.post<{ requested: boolean }>('/remote/files/fetch', { sha256 }),
+  /** A cancelled upload stays cancelled unless named (`sha256`) or
+   * `cancelled` (every one) is asked for. */
+  sendFilesNow: (again?: MoveAgain) =>
+    api.post<MovedAgain>('/remote/files/send', again ?? {}),
+  /** Download the files kept here now; cancels as for `sendFilesNow`. */
+  fetchFilesNow: (again?: MoveAgain) =>
+    api.post<MovedAgain>('/remote/files/fetch', again ?? {}),
   /** Cancel these files' transfers (they stay where they are). */
   cancelFiles: (sha256: string[], direction?: 'up' | 'down') =>
     api.post<{ cancelled: number }>('/remote/files/cancel', {

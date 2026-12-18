@@ -5,6 +5,7 @@ is `/sync/v1`; this is for people.)"""
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from typing import Any, Literal
 
 from civex import __version__
@@ -23,6 +24,7 @@ from civex.server.deps import allows, get_ctx, requires
 from civex.server.models import WorkflowRunResponse
 from civex.services import link_state
 from civex.services.sync_jobs import sync_jobs
+from civex.services.sync_service import HoldChange
 
 router = APIRouter(prefix="/remote", tags=["sync"])
 
@@ -680,8 +682,29 @@ def sync_now(ctx: AppContext = Depends(get_ctx)):
 class FilesChosenRequest(BaseModel):
     sha256: list[str] | None = Field(
         default=None,
-        description="The files (by hash); null or absent: every one.",
+        description="Cancelled files to move again (by hash): their cancel is "
+        "lifted. Absent: a cancel stays.",
     )
+    cancelled: bool = Field(
+        default=False,
+        description="Lift every cancel this way (send or fetch the cancelled "
+        "files too).",
+    )
+
+
+def _lifted(change: HoldChange) -> dict[str, Any]:
+    return {"requested": True, "lifted": change.changed, "unknown": change.unknown}
+
+
+def _lift(
+    lift: Callable[[list[str] | None], HoldChange], body: FilesChosenRequest | None
+) -> HoldChange:
+    """What the body asks to lift: every cancel, those named, or none."""
+    if body is not None and body.cancelled:
+        return lift(None)
+    if body is not None and body.sha256:
+        return lift(body.sha256)
+    return lift([])
 
 
 class CancelFilesRequest(BaseModel):
@@ -697,27 +720,29 @@ class CancelFilesRequest(BaseModel):
 def send_files_now(
     body: FilesChosenRequest | None = None, ctx: AppContext = Depends(get_ctx)
 ):
-    """Send the files the authority lacks now. Cancelled uploads (these, or
-    every one) go again. Files go on their own, beside syncing (a sync moves
-    records only); `GET /remote` shows how far it has got."""
+    """Send the files the authority lacks now. A cancelled upload stays
+    cancelled unless named in `sha256`, or `cancelled` lifts every one (an
+    unknown hash is listed in `unknown`). Files go on their own, beside
+    syncing (a sync moves records only); `GET /remote` shows how far it has
+    got."""
     if not ctx.sync_svc.fetches_files:
         raise HTTPException(400, detail="This project is not following an authority")
-    ctx.sync_svc.send_again(body.sha256 if body else None)
+    change = _lift(ctx.sync_svc.send_again, body)
     sync_jobs.send_now()
-    return {"requested": True}
+    return _lifted(change)
 
 
 @router.post("/files/fetch", status_code=202, dependencies=[requires(REMOTE_DIAL)])
 def fetch_files_now(
     body: FilesChosenRequest | None = None, ctx: AppContext = Depends(get_ctx)
 ):
-    """Download the files this computer keeps now. Cancelled downloads (these,
-    or every one) come again."""
+    """Download the files this computer keeps now. A cancelled download stays
+    cancelled unless named in `sha256`, or `cancelled` lifts every one."""
     if not ctx.sync_svc.fetches_files:
         raise HTTPException(400, detail="This project is not following an authority")
-    ctx.sync_svc.fetch_again(body.sha256 if body else None)
+    change = _lift(ctx.sync_svc.fetch_again, body)
     sync_jobs.fetch_now(ctx.sync_svc.files_to_try())
-    return {"requested": True}
+    return _lifted(change)
 
 
 @router.post("/files/cancel", dependencies=[requires(REMOTE_DIAL)])
@@ -727,7 +752,8 @@ def cancel_files(body: CancelFilesRequest, ctx: AppContext = Depends(get_ctx)):
     sent or fetched again. Nothing is deleted."""
     if not ctx.sync_svc.fetches_files:
         raise HTTPException(400, detail="This project is not following an authority")
-    return {"cancelled": ctx.sync_svc.cancel_files(body.sha256, body.direction)}
+    change = ctx.sync_svc.cancel_files(body.sha256, body.direction)
+    return {"cancelled": change.changed, "unknown": change.unknown}
 
 
 @router.post("/files/stop", dependencies=[requires(REMOTE_DIAL)])

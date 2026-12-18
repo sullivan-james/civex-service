@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import inspect
 import io
+import logging
+import multiprocessing
 import threading
 import time
 from collections import Counter
@@ -19,7 +21,8 @@ from civex.context import build_local_context
 from civex.domain import sync as sync_domain
 from civex.services import sync_service, sync_transport, transfer_budget
 from civex.services.sync_transport import HttpSyncTransport
-from civex.services.transfer_gate import HALTED, STOPPING, TransferGate
+from civex.services.transfer_gate import CANCELLED, HALTED, STOPPING, TransferGate
+from civex.services.transfer_holds import DOWN, UP, TransferHolds
 
 from .test_bulk_files import _content, server  # noqa: F401
 
@@ -315,24 +318,57 @@ def test_a_stop_mid_stream_is_not_taken_for_a_damaged_file(
 
 
 def test_every_byte_loop_needs_a_stop_it_cannot_leave_out():
-    """The loop over an upload's parts takes its stop as a required argument;
-    a download asks the transport's gate when no stop is given; a copy and a
-    move ask their gate. A new path that leaves the check out fails here or in
-    the counts below."""
+    """The loop over an upload's parts takes its stop as a required argument:
+    a new caller cannot leave the check out."""
     stop = inspect.signature(sync_transport._in_parts).parameters["stop"]
     assert stop.default is inspect.Parameter.empty
-    src = inspect.getsource(HttpSyncTransport)
-    # Every call of the part loop passes the gate's check for that file.
-    calls = src.count("_in_parts(")
-    assert calls == src.count("self.gate.checker(sha256)") >= 2
-    assert "self.gate.stop_for(sha256)" in inspect.getsource(
-        HttpSyncTransport.fetch_file
-    )
-    from civex import store_copy
-    from civex.services import transfer_engine
 
-    assert "gate.why_not" in inspect.getsource(store_copy.copy_objects)
-    assert "self.gate.why_not" in inspect.getsource(transfer_engine._Run.check_stop)
+
+def test_every_path_stops_when_the_gate_says_no(project, server, monkeypatch):  # noqa: F811
+    """Each way a file's bytes move, told by its gate that the file is no
+    longer wanted, moves none of it (the bucket-direct ways are in
+    test_direct_files; a copy and a move in their own tests)."""
+    _small_parts(monkeypatch)
+    url, _, authority = server
+    laptop, shas = _laptop(project, server, {"scan": 20_000, "audio": 3000})
+    big, small = shas["scan"], shas["audio"]
+    no = TransferGate(cancelled=lambda: {big, small})
+    up = laptop.sync_svc.transport()
+    try:
+        up.gate = no
+        with pytest.raises(sync_transport.UploadStopped):  # in parts
+            up.upload_file(big, io.BytesIO(laptop.file_svc.retrieve(big)), 20_000)
+        data = laptop.file_svc.retrieve(small)
+        assert small not in up.upload_pack([(small, io.BytesIO(data), len(data))])
+    finally:
+        up.close()
+    assert not authority.file_svc.exists(big) and not authority.file_svc.exists(small)
+
+    laptop.sync_svc.send_files()
+    laptop.commit()
+    monkeypatch.setattr(sync_transport, "DOWNLOAD_PART_BYTES", 1024)
+    monkeypatch.setattr(sync_transport, "DOWNLOAD_PARTS_MIN_BYTES", 2048)
+    _, invite = authority.device_keys.invite("phone")
+    authority.commit()
+    phone = project("phone")
+    assert phone.sync_svc.connect(url, invite) == "joined"
+    phone.commit()
+    down = phone.sync_svc.transport()
+    try:
+        down.gate = no
+        assert down.fetch_file(big) is None  # in ranges
+        assert down.fetch_file(small) is None  # whole
+        answer = down.fetch_pack([small])
+        try:
+            assert small not in answer.files
+        finally:
+            answer.close()
+        down.gate = TransferGate()  # the same ways, wanted, move it
+        got = down.fetch_file(big)
+        assert got is not None
+        got.close()
+    finally:
+        down.close()
 
 
 def test_every_path_asks_the_gate_at_every_part(project, server, monkeypatch):  # noqa: F811
@@ -423,7 +459,7 @@ def test_cancelling_an_upload_stops_it_at_its_next_part_until_sent_again(
         if first:
             other = _other(laptop)  # the app or the CLI, apart
             try:
-                assert other.sync_svc.cancel_files([audio]) == 1
+                assert other.sync_svc.cancel_files([audio]).changed == 1
             finally:
                 other.close()
             cancelled.set()
@@ -440,7 +476,9 @@ def test_cancelling_an_upload_stops_it_at_its_next_part_until_sent_again(
     assert (status.files_cancelled_up, status.files_to_send) == (1, 0)
     # The next pass leaves it be; sending it again sends it.
     assert laptop.sync_svc.send_files().sent == 0
-    assert laptop.sync_svc.send_again() == 1
+    assert laptop.sync_svc.send_again([]).changed == 0  # a plain send: kept
+    assert laptop.sync_svc.send_files().sent == 0
+    assert laptop.sync_svc.send_again([audio]).changed == 1
     assert laptop.sync_svc.send_files().sent == 1
     laptop.commit()
     assert authority.file_svc.exists(audio)
@@ -478,7 +516,8 @@ def test_opening_a_file_lifts_a_cancelled_download(project, server):  # noqa: F8
     phone.commit()
     phone.sync_svc.sync()
     phone.commit()
-    assert phone.sync_svc.cancel_files([sha]) == 1  # not here: a download
+    change = phone.sync_svc.cancel_files([sha, "f" * 64])  # not here: a download
+    assert (change.changed, change.unknown) == (1, ["f" * 64])
     assert phone.sync_svc.fetch_files().fetched == 0
     assert phone.sync_svc.status().files_cancelled_down == 1
     assert phone.sync_svc.fetch_file(sha) is True  # opened: it comes
@@ -493,3 +532,187 @@ def test_the_cancel_routes_need_a_project_that_follows_a_server(client):
         ("/api/remote/files/send", {}),
     ):
         assert client.post(path, json=body).status_code == 400, path
+
+
+# -- review: the holds file, the gate's bookkeeping, a lifted cancel -------------
+
+
+def _hold_many(path: str, prefix: str, n: int) -> None:
+    holds = TransferHolds(path)  # type: ignore[arg-type]
+    for i in range(n):
+        holds.hold(UP, [f"{prefix}{i}"])
+
+
+def test_cancels_made_at_the_same_time_are_all_kept(tmp_path):
+    """Threads with their own holds objects, and another process, change the
+    file at once: no cancel is lost and no temporary file is left."""
+    from pathlib import Path
+
+    workers = [
+        threading.Thread(target=_hold_many, args=(Path(tmp_path), f"t{t}-", 25))
+        for t in range(4)
+    ]
+    proc = multiprocessing.get_context("fork").Process(
+        target=_hold_many, args=(Path(tmp_path), "p-", 25)
+    )
+    proc.start()
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join()
+    proc.join(30)
+    assert proc.exitcode == 0
+    held = TransferHolds(tmp_path).held(UP)
+    assert len(held) == 125
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_a_broken_cancels_file_is_kept_aside_not_written_over(tmp_path):
+    holds = TransferHolds(tmp_path)
+    (tmp_path / "cancelled_transfers.json").write_text("{not json")
+    assert holds.hold(DOWN, ["x"]) == 1
+    assert (tmp_path / "cancelled_transfers.broken").read_text() == "{not json"
+    assert holds.held(DOWN) == {"x"}
+
+
+def test_a_cancels_file_that_cannot_be_read_is_not_written_over(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    holds = TransferHolds(tmp_path)
+    holds.hold(UP, ["a"])
+    real = Path.read_text
+
+    def unreadable(self, *args, **kwargs):
+        if self.name == "cancelled_transfers.json":
+            raise PermissionError("locked")
+        return real(self, *args, **kwargs)
+
+    (tmp_path / "cancelled_transfers.json").touch()  # changed: read again
+    monkeypatch.setattr(Path, "read_text", unreadable)
+    with pytest.raises(PermissionError):
+        holds.hold(UP, ["b"])
+    monkeypatch.undo()
+    assert holds.held(UP) == {"a"}  # what was there stays
+
+
+def test_a_judged_file_is_not_judged_again_at_its_first_part():
+    calls = []
+
+    def judge(shas):
+        calls.append(list(shas))
+        return {}
+
+    gate = TransferGate(judge=judge, clock=lambda: 100.0)
+    gate.refresh()  # a regular look, just now: the next is not yet due
+    assert gate.judge(["a", "b"]) == {}
+    assert gate.unwanted("a") is None and gate.unwanted("b") is None
+    assert calls == [["a", "b"]]
+
+
+def test_a_failing_look_is_logged_and_stops_nothing(caplog):
+    def judge(shas):
+        raise RuntimeError("database gone")
+
+    gate = TransferGate(judge=judge, every=0.0)
+    with caplog.at_level(logging.WARNING, logger="civex.services.transfer_gate"):
+        assert gate.why_not("a") is None
+    assert "still wanted" in caplog.text
+
+
+def test_a_files_stop_holds_for_the_attempt_once_set():
+    held: set[str] = {"a"}
+    gate = TransferGate(cancelled=lambda: held)
+    stop = gate.stop_for("a")
+    assert stop.is_set()
+    held.clear()  # lifted while the attempt runs
+    assert stop.is_set()
+    assert not gate.stop_for("a").is_set()  # the next attempt goes
+
+
+def test_a_cancel_lifted_mid_download_leaves_no_broken_file(
+    project,
+    server,  # noqa: F811
+    monkeypatch,
+):
+    """Cancelled at one range and lifted at a later one, the download is not
+    taken for the file (nor for damage): it comes whole on the next pass."""
+    url, _, authority = server
+    content = _content(0, 40_000)
+    laptop, shas = _laptop(project, server, {"scan": 40_000})
+    laptop.sync_svc.send_files()
+    laptop.commit()
+    sha = shas["scan"]
+    monkeypatch.setattr(sync_transport, "DOWNLOAD_PART_BYTES", 1024)
+    monkeypatch.setattr(sync_transport, "DOWNLOAD_PARTS_MIN_BYTES", 2048)
+    _, invite = authority.device_keys.invite("phone")
+    authority.commit()
+    phone = project("phone")
+    assert phone.sync_svc.connect(url, invite) == "joined"
+    phone.config.sync.download_files = "all"
+    phone.config_store.save(phone.config)
+    phone.commit()
+    phone.sync_svc.sync()
+    phone.commit()
+    asked = {"n": 0}
+    lock = threading.Lock()
+    real = TransferGate.why_not
+
+    def why_not(self, sha_):
+        # Cancelled at one check and lifted by the next: the shortest cancel.
+        with lock:
+            asked["n"] += sha_ == sha
+            once = sha_ == sha and asked["n"] == 5
+        return CANCELLED if once else real(self, sha_)
+
+    monkeypatch.setattr(TransferGate, "why_not", why_not)
+    report = phone.sync_svc.fetch_files()
+    phone.commit()
+    assert asked["n"] >= 5
+    assert report.damaged == [] and report.absent == []
+    assert not phone.file_svc.exists(sha)  # what came is not taken for it
+    monkeypatch.setattr(TransferGate, "why_not", real)
+    phone.sync_svc.fetch_files()
+    phone.commit()
+    assert phone.file_svc.retrieve(sha) == content
+
+
+def test_a_cancelled_file_that_goes_anyway_drops_its_cancel(
+    project,
+    server,  # noqa: F811
+    monkeypatch,
+):
+    """Cancelled after its last part left, the file still arrives: the
+    cancel, with nothing left to hold, is dropped."""
+    _small_parts(monkeypatch)
+    laptop, shas = _laptop(project, server, {"scan": 6000})
+    sha = shas["scan"]
+
+    def on_part(sha_, number):
+        if number == 6:
+            TransferHolds(laptop.config.civex_dir).hold(UP, [sha_])
+
+    _part_spy(monkeypatch, on_part)
+    assert laptop.sync_svc.send_files().sent == 1
+    laptop.commit()
+    assert server[2].file_svc.exists(sha)
+    assert laptop.sync_svc.cancelled()[0] == frozenset()
+
+
+def test_cancelled_downloads_are_counted_in_a_few_queries_for_many(
+    project,
+    server,  # noqa: F811
+):
+    url, _, authority = server
+    laptop, shas = _laptop(project, server, {"scan": 3000})
+    laptop.sync_svc.send_files()
+    laptop.commit()
+    _, invite = authority.device_keys.invite("phone")
+    authority.commit()
+    phone = project("phone")
+    assert phone.sync_svc.connect(url, invite) == "joined"
+    phone.commit()
+    phone.sync_svc.sync()
+    phone.commit()
+    many = [f"{i:064x}" for i in range(1200)] + [shas["scan"]]
+    TransferHolds(phone.config.civex_dir).hold(DOWN, many)
+    assert phone.sync_svc.cancelled_counts() == (0, 1)  # only one is cited

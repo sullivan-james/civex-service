@@ -26,6 +26,7 @@ from civex.domain.exceptions import CivexError
 from civex.domain.rates import eta_seconds
 from civex.services import link_state
 from civex.services.sync_lock import SyncBusy
+from civex.services.sync_service import HoldChange
 from civex.domain.sync import (
     COPYING,
     FILLING,
@@ -287,8 +288,11 @@ def _files_owed(c) -> None:  # noqa: ANN001 — AppContext
 def send(
     shas: list[str] = typer.Argument(
         None,
-        help="Cancelled uploads to send again (by hash). Without any, every "
-        "cancelled upload is sent again.",
+        help="Cancelled uploads to send again (by hash). Without any, a "
+        "cancelled upload stays cancelled.",
+    ),
+    cancelled: bool = typer.Option(
+        False, "--cancelled", help="Send every cancelled upload again too."
     ),
     everything: bool = typer.Option(
         False,
@@ -298,8 +302,8 @@ def send(
     ),
 ) -> None:
     """Upload the files this project's records cite that the server lacks,
-    now, with a progress bar. Uploads cancelled with `civex sync cancel` go
-    again. Records sync separately (`civex sync now`); stopping (Ctrl+C)
+    now, with a progress bar. Uploads cancelled with `civex sync cancel`
+    stay cancelled unless named, or --cancelled is given. Records sync separately (`civex sync now`); stopping (Ctrl+C)
     keeps what has gone up, and the rest goes later."""
     from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 
@@ -309,7 +313,7 @@ def send(
     try:
         if not c.sync_svc.fetches_files:
             raise _fail(ValueError("This project doesn't follow an authority."))
-        c.sync_svc.send_again(shas or None)
+        _lifted(c.sync_svc.send_again(None if cancelled else list(shas or [])))
         with Progress(
             TextColumn("Sending files"),
             BarColumn(),
@@ -340,7 +344,7 @@ def send(
             except KeyboardInterrupt:
                 console.print("Stopped; what went up is kept.")
                 return
-    except SyncError as e:
+    except (SyncError, CivexError) as e:
         raise _fail(e)
     finally:
         c.close()
@@ -526,13 +530,16 @@ def free(
 def fetch(
     shas: list[str] = typer.Argument(
         None,
-        help="Cancelled downloads to fetch again (by hash). Without any, every "
-        "cancelled download is fetched again.",
+        help="Cancelled downloads to fetch again (by hash). Without any, a "
+        "cancelled download stays cancelled.",
+    ),
+    cancelled: bool = typer.Option(
+        False, "--cancelled", help="Fetch every cancelled download again too."
     ),
 ) -> None:
     """Download every file this project's records cite that isn't on this
     computer yet, now, with a progress bar. Downloads cancelled with `civex
-    sync cancel` come again. Stopping (Ctrl+C) keeps what has arrived; the
+    sync cancel` stay cancelled unless named, or --cancelled is given. Stopping (Ctrl+C) keeps what has arrived; the
     rest comes later."""
     from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 
@@ -540,7 +547,7 @@ def fetch(
     try:
         if not c.sync_svc.fetches_files:
             raise _fail(ValueError("This project doesn't follow an authority."))
-        c.sync_svc.fetch_again(shas or None)
+        _lifted(c.sync_svc.fetch_again(None if cancelled else list(shas or [])))
         total = c.sync_svc.files_to_try()
         if not total:
             missing = c.sync_svc.files_missing()
@@ -590,7 +597,7 @@ def fetch(
             except KeyboardInterrupt:
                 console.print("Stopped; what arrived is kept.")
                 return
-    except SyncError as e:
+    except (SyncError, CivexError) as e:
         raise _fail(e)
     finally:
         c.close()
@@ -1347,8 +1354,6 @@ def cancel(
     server. They stay that way until sent or fetched again (`civex sync send`,
     `civex sync fetch`, or opening the file). With --all, everything queued
     now is cancelled; files added later move as usual. Nothing is deleted."""
-    from civex.domain.exceptions import CivexError
-
     if not shas and not every:
         raise _fail(ValueError("Name the files to cancel, or use --all."))
     if direction not in (None, "up", "down"):
@@ -1361,9 +1366,25 @@ def cancel(
             up, down = c.sync_svc.stop_all_files()
             console.print(f"Cancelled {up} upload(s) and {down} download(s).")
         else:
-            n = c.sync_svc.cancel_files(list(shas), direction)
-            console.print(f"Cancelled {n} transfer(s).")
+            change = c.sync_svc.cancel_files(list(shas), direction)
+            console.print(f"Cancelled {change.changed} transfer(s).")
+            _unknown(change.unknown, "no record here cites")
     except (ValueError, CivexError) as e:
         raise _fail(e)
     finally:
         c.close()
+
+
+def _lifted(change: HoldChange) -> None:
+    if change.changed:
+        console.print(f"{change.changed} cancelled file(s) go again.")
+    _unknown(change.unknown, "weren't cancelled")
+
+
+def _unknown(shas: list[str], why: str) -> None:
+    if shas:
+        console.print(
+            f"[warning]{len(shas)} hash(es) {why}: "
+            f"{', '.join(s[:12] for s in shas[:5])}"
+            f"{' …' if len(shas) > 5 else ''}[/warning]"
+        )
