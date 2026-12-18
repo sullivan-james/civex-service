@@ -440,6 +440,16 @@ class VolumeConfig:
     # adopt`; None for a volume that predates identities (checked by path only).
     id: str | None = None
     state: str = "active"  # active | readonly | retired
+    # What the volume is called wherever a person sees it; None = its name.
+    # `name` is the volume's permanent key: the inventory, file references,
+    # placements, exports and transfers all refer to it, so renaming a volume
+    # changes only this (`StoreService.rename_volume`), never the key.
+    label: str | None = None
+
+    @property
+    def display(self) -> str:
+        """The volume as a person knows it: its label, else its name."""
+        return self.label or self.name
 
 
 @dataclass
@@ -504,6 +514,24 @@ class StoreConfig:
             for cid, place in self.placement.items()
             if place.volume in self.volumes
         }
+
+    def label_of(self, name: str) -> str:
+        """What volume `name` is called for display: its label, else the name
+        itself (also for a volume this computer does not know)."""
+        vc = self.volumes.get(name)
+        return vc.display if vc is not None else name
+
+    def find_volume(self, ref: str) -> str | None:
+        """The key of the volume `ref` names: a key exactly, else a label
+        regardless of case. None if neither. Unambiguous because a label may
+        not equal another volume's key or label (`rename_volume`)."""
+        if ref in self.volumes:
+            return ref
+        wanted = ref.strip().casefold()
+        for name, vc in self.volumes.items():
+            if vc.label is not None and vc.label.casefold() == wanted:
+                return name
+        return None
 
 
 def _default_store(project_root: Path) -> StoreConfig:
@@ -620,6 +648,7 @@ def parse_config(data: dict, root: Path) -> Config:
                 allocated_gb=vcfg.get("allocated_gb"),
                 id=vcfg.get("id"),
                 state=vcfg.get("state", "active"),
+                label=vcfg.get("label") or None,
             )
             for name, vcfg in raw_vols.items()
         }
@@ -862,6 +891,7 @@ def render_config(config: Config) -> str:
             and sc.volumes["default"].allocated_gb is None
             and sc.volumes["default"].id is None
             and sc.volumes["default"].state == "active"
+            and sc.volumes["default"].label is None
             and sc.volume_queue == ["default"]
             and sc.warn_below_pct == 10.0
             and sc.full_below_gb == 1.0
@@ -886,6 +916,8 @@ def render_config(config: Config) -> str:
                     lines.append(f'id = "{_ts(vol.id)}"\n')
                 if vol.state != "active":
                     lines.append(f'state = "{_ts(vol.state)}"\n')
+                if vol.label is not None and vol.label != vol.name:
+                    lines.append(f"label = {_tv(vol.label)}\n")
             for cid, place in sc.placement.items():
                 lines.append(f"\n[store.placement.{_tk(cid)}]\n")
                 lines.append(f'volume = "{_ts(place.volume)}"\n')

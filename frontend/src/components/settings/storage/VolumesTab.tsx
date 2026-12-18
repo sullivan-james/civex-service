@@ -32,7 +32,7 @@ import { AddVolumeModal } from '../AddVolumeModal'
 import { VolumeStatus } from '../../files/Where'
 import { useVolumeActions } from './useVolumeActions'
 import { VolumeSpace } from './VolumeSpace'
-import { NEEDS_ATTENTION } from '../../../utils/volumes'
+import { driveName, NEEDS_ATTENTION } from '../../../utils/volumes'
 
 /** The volumes Civex keeps files on, one row each, and the order new files
  * are written in. */
@@ -80,6 +80,7 @@ export function VolumesTab() {
   function menuItems(vol: VolumeStats): MenuItem[] {
     const inQueue = actions.queueNames.includes(vol.name)
     return [
+      { label: 'Rename…', onClick: () => actions.rename(vol) },
       { label: 'Edit…', icon: Pencil, onClick: () => actions.edit(vol) },
       {
         label: inQueue ? 'Remove from write order' : 'Add to write order',
@@ -129,8 +130,8 @@ export function VolumesTab() {
         >
           <AlertTriangle size={16} className="shrink-0" aria-hidden="true" />
           {attention.length === 1
-            ? `${attention[0].name} needs attention`
-            : `${attention.length} drives need attention: ${attention.map((v) => v.name).join(', ')}`}
+            ? `${driveName(attention[0])} needs attention`
+            : `${attention.length} drives need attention: ${attention.map(driveName).join(', ')}`}
         </div>
       )}
 
@@ -143,7 +144,7 @@ export function VolumesTab() {
             render: (vol) => (
               <>
                 <span className="flex items-center gap-2 font-medium">
-                  {vol.name}
+                  {driveName(vol)}
                   {vol.network && (
                     <Badge variant="accent">
                       <Network size={12} className="mr-1" aria-hidden="true" />
@@ -211,7 +212,7 @@ export function VolumesTab() {
             trigger={({ open, toggle }) => (
               <IconButton
                 icon={MoreVertical}
-                aria-label={`Actions for ${vol.name}`}
+                aria-label={`Actions for ${driveName(vol)}`}
                 aria-haspopup="menu"
                 aria-expanded={open}
                 onClick={toggle}
@@ -242,7 +243,7 @@ export function VolumesTab() {
               label="Write order"
               items={ordered}
               getKey={(v) => v.name}
-              getLabel={(v) => v.name}
+              getLabel={driveName}
               moveButtons="always"
               onReorder={(next) =>
                 actions.setQueueOrder(next.map((v) => v.name))
@@ -250,7 +251,7 @@ export function VolumesTab() {
               renderItem={(vol, i) => (
                 <span className="flex min-h-12 items-center gap-3 px-2 text-sm">
                   <span className="w-5 text-fg-muted">{i + 1}</span>
-                  <span className="font-medium">{vol.name}</span>
+                  <span className="font-medium">{driveName(vol)}</span>
                   <VolumeStatus state={vol.state} />
                 </span>
               )}
@@ -261,7 +262,7 @@ export function VolumesTab() {
 
       {adding && (
         <AddVolumeModal
-          existingNames={volumes.map((v) => v.name)}
+          existingNames={volumes.flatMap((v) => [v.name, driveName(v)])}
           onClose={() => setAdding(false)}
         />
       )}

@@ -321,7 +321,12 @@ describe('NewRecordPage', () => {
         await screen.findByRole('button', { name: 'Add encounter' }),
       )
       await screen.findByText('record page')
-      expect(sent).toEqual({ schema_name: 'encounter', data: { reading: REF } })
+      // The upload's answer names the drive it went to; the value does not.
+      const { volume: _drive, ...value } = REF
+      expect(sent).toEqual({
+        schema_name: 'encounter',
+        data: { reading: value },
+      })
     })
 
     it('shows a refusal under the field, keeping the file for another try', async () => {

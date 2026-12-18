@@ -28,6 +28,8 @@ from civex import fs_locations
 
 _UNSET = object()
 _NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_LABEL_MAX = 100
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _normalize_path(path: str) -> str:
@@ -71,6 +73,11 @@ class StoreService:
         sc = self._config.store_config
         if name in sc.volumes:
             raise AlreadyExistsError(f"Volume '{name}' already exists")
+        taken = sc.find_volume(name)
+        if taken is not None:
+            raise AlreadyExistsError(
+                f"Volume '{sc.label_of(taken)}' is already called '{name}'"
+            )
         path = _prepare_path(path)
         inspection = self.inspect_path(path)
         if inspection.problems:
@@ -125,6 +132,47 @@ class StoreService:
         fresh.store_config.volumes[name].state = state
         self._config_store.save(fresh)
         sc.volumes[name].state = state
+
+    def rename_volume(self, ref: str, label: str) -> str:
+        """Give a volume a new display name; answers its key. `ref` is the
+        volume's key or its current label. Only the label changes: the key
+        everything else refers to (the inventory, placements, exports,
+        transfers) stays, so nothing else needs rewriting. Naming a volume
+        after its own key clears the label.
+
+        A label must be unique among the volumes, ignoring case, and must not
+        be another volume's key, so a key or a label names one volume.
+
+        Re-reads config.toml before writing it, as `set_volume_state` does."""
+        sc = self._config.store_config
+        name = sc.find_volume(ref)
+        if name is None:
+            raise NotFoundError(f"Volume '{ref}' not found")
+        if _CONTROL_RE.search(label.strip()):
+            raise ValidationError("A volume's name must be one line.")
+        label = " ".join(label.split())
+        if not label:
+            raise ValidationError("A volume's name can't be empty.")
+        if len(label) > _LABEL_MAX:
+            raise ValidationError(
+                f"A volume's name can be at most {_LABEL_MAX} characters."
+            )
+        wanted = label.casefold()
+        for other, vc in sc.volumes.items():
+            if other == name:
+                continue
+            if wanted in (other.casefold(), vc.display.casefold()):
+                raise AlreadyExistsError(
+                    f"Another volume is already called '{vc.display}'"
+                )
+        new = None if label == name else label
+        fresh = self._config_store.load()
+        if name not in fresh.store_config.volumes:
+            raise NotFoundError(f"Volume '{ref}' not found")
+        fresh.store_config.volumes[name].label = new
+        self._config_store.save(fresh)
+        sc.volumes[name].label = new
+        return name
 
     def restore_volume_state(self, name: str, before: str) -> None:
         """Put back the state a transfer changed, but only if it is still the one

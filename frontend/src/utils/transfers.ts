@@ -75,13 +75,18 @@ export function queueAhead(transfers: Transfer[]): Map<string, number> {
  * files counts from its plan (the request's file list isn't sent back), and
  * says "Copy" when every file is copied rather than moved: a file whose drive
  * is the home of a collection that uses it stays there too. */
-export function describeTransfer(t: Transfer, ing = false): string {
-  const to = `${ing ? 'to' : 'onto'} ${t.spec.targets.join(', ')}`
+export function describeTransfer(
+  t: Transfer,
+  ing = false,
+  /** What a drive is called, from its key (`useVolumeLabel`). */
+  name: (key: string) => string = (key) => key,
+): string {
+  const to = `${ing ? 'to' : 'onto'} ${t.spec.targets.map(name).join(', ')}`
   // The status bar is short: a drain or gather there says what, not where to.
   if (t.kind === 'drain')
     return ing
-      ? `Emptying ${t.spec.sources.join(', ')}`
-      : `Empty ${t.spec.sources.join(', ')} ${to}`
+      ? `Emptying ${t.spec.sources.map(name).join(', ')}`
+      : `Empty ${t.spec.sources.map(name).join(', ')} ${to}`
   if (t.kind === 'files') {
     const n = t.plan?.files ?? t.progress.files_total
     const copied = t.plan?.copied ?? 0

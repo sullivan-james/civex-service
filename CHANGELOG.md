@@ -6,6 +6,16 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+### Added
+
+- **Volumes can be renamed.** A volume's name is now its permanent key, and what it is called is a separate label (`label` under `[store.volumes.<name>]` in config.toml; absent, the name is shown). `civex store rename <volume> <new name>` (the volume by its key or current name), `StoreService.rename_volume`, `PATCH /store/volumes/{name}` with `label`, and **Rename…** on a drive's page in the app change only the label, so nothing that refers to the volume (the inventory, file references, placements, exports, moves) is rewritten. A label is unique among volumes ignoring case and is never another volume's key; naming a volume after its own key clears the label. `GET /store/volumes` adds `label` beside `name`, and the CLI, the app and messages about a volume show the label. A config.toml without labels reads and writes as before.
+
+### Changed
+
+- **A file value no longer records the volume it was stored on.** `FileRef.to_dict()` (what a record's file field holds) leaves out `volume`, and the app no longer saves it from an upload's answer: which drive a file is on is the inventory's to say, and a volume's name means nothing on another computer. Values saved before keep their `volume` as stored (it is ignored when read, and rewriting it would change the record's hash), so a new file value hashes without it. The upload routes still answer with `volume`.
+
 ## v2.6.3 — releases taken when asked for; deposit errors name their HTTP status (2026-12-18)
 
 Sync protocol unchanged (8): v2.6.2 and v2.6.3 sync with each other.

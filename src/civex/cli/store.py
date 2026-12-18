@@ -73,7 +73,7 @@ def store_list() -> None:
             status = "[yellow]⚠ low space[/yellow]"
         else:
             status = "[green]ok[/green]"
-        table.add_row(v["name"], v["path"], in_queue, used, alloc, free, status)
+        table.add_row(_shown(v), v["path"], in_queue, used, alloc, free, status)
 
     console.print(table)
 
@@ -81,7 +81,7 @@ def store_list() -> None:
 
     for v in stats:
         if v["state"] in ("offline", "wrong_drive"):
-            console.print(f"\n[bold]{escape(v['name'])}[/bold]: {escape(v['reason'])}")
+            console.print(f"\n[bold]{_shown(v)}[/bold]: {escape(v['reason'])}")
             if v["fix"]:
                 console.print(f"  {escape(v['fix'])}")
             if v["state"] == "offline":
@@ -94,6 +94,45 @@ def store_list() -> None:
                     f"  Adopt the drive: [bold]civex store adopt {escape(v['name'])}"
                     "[/bold]"
                 )
+
+
+def _shown(v: dict) -> str:
+    """A volume in a listing: its label, and its key beside it once renamed
+    (commands take either)."""
+    from rich.markup import escape
+
+    label = v.get("label") or v["name"]
+    if label == v["name"]:
+        return escape(label)
+    return f"{escape(label)} [dim]({escape(v['name'])})[/dim]"
+
+
+@app.command("rename")
+def store_rename(
+    volume: str = typer.Argument(..., help="The volume: its key or current name"),
+    new_name: str = typer.Argument(..., help="What to call it from now on"),
+) -> None:
+    """Rename a volume.
+
+    Only what the volume is called changes. Its key (the name it was added
+    with) stays, and everything that refers to the volume keeps using it, so
+    nothing else is rewritten. Renaming a volume back to its key clears the
+    new name.
+    """
+    from rich.markup import escape
+
+    ctx = get_ctx()
+    try:
+        key = ctx.store_svc.rename_volume(volume, new_name)
+        label = ctx.config.store_config.label_of(key)
+        console.print(
+            f"[green]Volume '{escape(key)}' is now called '{escape(label)}'.[/green]"
+        )
+    except (NotFoundError, ValidationError, AlreadyExistsError) as e:
+        console.print(f"[error]{escape(str(e))}[/error]")
+        raise typer.Exit(1)
+    finally:
+        ctx.close()
 
 
 @app.command("add")

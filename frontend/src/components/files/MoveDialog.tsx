@@ -7,7 +7,7 @@ import {
 } from '../../api/fileAccess'
 import { PROJECT, useDriveChoice } from '../../hooks/useDriveChoice'
 import { useFileListing } from '../../hooks/useFileListing'
-import { useVolumes } from '../../hooks/useStore'
+import { useVolumeLabel, useVolumes } from '../../hooks/useStore'
 import { placeLabel } from '../../utils/places'
 import { formatSize } from '../../utils/storage'
 import {
@@ -107,6 +107,7 @@ export function MoveDialog({
       .filter((p) => p.kind === 'drive')
       .sort((a, b) => b.files - a.files)[0]?.place
   const { data: volumes = [] } = useVolumes()
+  const name = useVolumeLabel()
   const elsewhere = volumes.find(
     (v) => v.available && v.state === 'online' && v.name !== from,
   )?.name
@@ -142,7 +143,7 @@ export function MoveDialog({
           tooBig={drive.free != null && (plan?.bytes ?? 0) > drive.free}
           onChange={setChosen}
         />
-        {plan && <p>{moveSentence(plan, drive.target)}</p>}
+        {plan && <p>{moveSentence(plan, name(drive.target))}</p>}
         {plan && plan.from_server > 0 && (
           <ToDownloadNotice toFetch={{ files: plan.from_server, bytes: 0 }} />
         )}
@@ -150,7 +151,7 @@ export function MoveDialog({
           <p className="text-attention">
             Left where they are:{' '}
             {stuck
-              .map((p) => `${p.files} ${placeLabel(p).toLowerCase()}`)
+              .map((p) => `${p.files} ${placeLabel(p, name).toLowerCase()}`)
               .join(', ')}
             .
           </p>

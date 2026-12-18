@@ -15,7 +15,7 @@ export function DrivePicker({
 }: {
   label: string
   value: string
-  targets: { name: string; disk_free_bytes: number | null }[]
+  targets: { name: string; label?: string; disk_free_bytes: number | null }[]
   allowProject: boolean
   need: number
   free: number | null
@@ -35,7 +35,7 @@ export function DrivePicker({
           {allowProject && <option value={PROJECT}>The project folder</option>}
           {targets.map((v) => (
             <option key={v.name} value={v.name}>
-              {v.name}
+              {v.label || v.name}
               {v.disk_free_bytes != null
                 ? ` — ${formatSize(v.disk_free_bytes)} free`
                 : ''}

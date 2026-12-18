@@ -34,9 +34,17 @@ export interface FileRef {
   sha256: string
   filename: string
   size: number
-  volume: string
+  /** Where this computer stored it, in an upload's answer; never part of a
+   * file's value (see `fileValue`). Older values may still carry it. */
+  volume?: string
   resolved_filename?: string
   location?: FileLocation | null
+}
+
+/** A stored file as a field holds it: what it is, not which of this
+ * computer's drives it went to (that is per computer, and the server knows). */
+export function fileValue(ref: FileRef): FileRef {
+  return { sha256: ref.sha256, filename: ref.filename, size: ref.size }
 }
 
 /** Adding a file failed because the connection to civex dropped or timed

@@ -12,6 +12,7 @@ import { errorMessage } from '../../../lib/errors'
 import { formatSize } from '../../../utils/storage'
 import { isBusy } from '../../../utils/transfers'
 import { Button, Modal, ModalBody, ModalFooter, ModalHeader } from '../../ui'
+import { driveName } from '../../../utils/volumes'
 
 export interface TransferPreset {
   /** Volume to empty. */
@@ -88,7 +89,7 @@ export function NewTransferModal({
                 <option value="">Choose a drive…</option>
                 {volumes.map((v) => (
                   <option key={v.name} value={v.name}>
-                    {v.name}
+                    {driveName(v)}
                   </option>
                 ))}
               </select>
@@ -123,7 +124,7 @@ export function NewTransferModal({
                 .filter((v) => kind !== 'drain' || v.name !== source)
                 .map((v) => (
                   <option key={v.name} value={v.name} disabled={!v.available}>
-                    {v.name}
+                    {driveName(v)}
                     {v.disk_free_bytes != null
                       ? ` — ${formatSize(v.disk_free_bytes)} free`
                       : ''}

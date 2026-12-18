@@ -3,8 +3,13 @@ import {
   useQuery,
   useMutation,
   useQueryClient,
+  QueryClientContext,
+  type QueryClient,
 } from '@tanstack/react-query'
-import { storeApi, type PlacementPolicy } from '../api/store'
+import { useCallback, useContext } from 'react'
+import { storeApi, type PlacementPolicy, type VolumeStats } from '../api/store'
+import { volumeLabel } from '../utils/volumes'
+import { useHostedFiles } from './useFeatures'
 
 const KEY = ['store', 'volumes']
 const PLACEMENT_KEY = ['store', 'placement']
@@ -15,6 +20,37 @@ export function useVolumes() {
     queryFn: storeApi.listVolumes,
     refetchInterval: 30_000,
   })
+}
+
+/** `(key) => what that volume is called`, for showing a volume named by its
+ * key (a file's location, a move's target). Shares the volumes list; until it
+ * answers, or where it can't be read, the key is shown. */
+export function useVolumeLabel(): (key: string) => string {
+  // A host keeps the files and shows no drives, so there is nothing to name.
+  const hosted = useHostedFiles()
+  const { data } = useQuery({
+    queryKey: KEY,
+    queryFn: storeApi.listVolumes,
+    staleTime: 60_000,
+    retry: false,
+    enabled: !hosted,
+  })
+  return useCallback((key: string) => volumeLabel(key, data), [data])
+}
+
+/** As `useVolumeLabel`, but only from what is already loaded: makes no
+ * request, for something shown many times (a file link). */
+export function useLoadedVolumeLabel(): (key: string) => string {
+  // The context itself, not `useQueryClient`: a plain link may be drawn
+  // where there is no query client, and then shows the key.
+  const qc = useContext(QueryClientContext)
+  return (key: string) => (qc ? loadedVolumeLabel(qc, key) : key)
+}
+
+/** What volume `key` is called, from the volumes list if it is loaded, else
+ * the key: for code outside a component (a flow's messages). */
+export function loadedVolumeLabel(qc: QueryClient, key: string): string {
+  return volumeLabel(key, qc.getQueryData<VolumeStats[]>(KEY))
 }
 
 /** Where a collection's files are, by volume. Refreshed when a move is started

@@ -5,6 +5,7 @@ import {
   filesApi,
   UploadConnectionError,
   type BatchResult,
+  fileValue,
   type FileRef,
   type UploadInfo,
 } from '../api/files'
@@ -284,7 +285,7 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
               await wait(RETRY_DELAYS_MS[attempt], abort.signal)
             }
           }
-          refs.push(...result.files)
+          refs.push(...result.files.map(fileValue))
           tracker.done(result.files.map((_, k) => origin[first + k]))
           if ('stopped' in result && result.stopped)
             return stop(first + result.stopped.index, result.stopped.message)

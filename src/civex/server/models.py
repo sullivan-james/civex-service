@@ -1676,7 +1676,13 @@ class VolumeStatsResponse(BaseModel):
         "collection counts them), so collections' shares overlap by these.",
     )
     shared_bytes: int = 0
-    name: str
+    name: str = Field(
+        description="The volume's permanent key: what every other reference to it uses."
+    )
+    label: str = Field(
+        default="",
+        description="What the volume is called (its name until it is renamed).",
+    )
     path: str
     allocated_gb: float | None
     civex_used_bytes: int | None
@@ -2017,6 +2023,14 @@ class AddVolumeRequest(BaseModel):
 
 
 class UpdateVolumeRequest(BaseModel):
+    label: str | None = Field(
+        default=None,
+        description=(
+            "Rename the volume: its new display name. Only the label changes; the "
+            "volume's `name` (its permanent key) stays. Unique among volumes, "
+            "ignoring case. The volume's own name clears the label."
+        ),
+    )
     path: str | None = None
     allocated_gb: float | None = None
     clear_allocation: bool = False

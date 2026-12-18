@@ -112,6 +112,8 @@ describe('useFileUploads', () => {
     expect(outcome.refs.map((r) => r.filename)).toEqual(
       files.map((f) => f.name),
     )
+    // Which of this computer's drives it went to is not part of the value.
+    expect(outcome.refs.every((r) => !('volume' in r))).toBe(true)
   })
 
   it('keeps what went in when cancelled part-way', async () => {

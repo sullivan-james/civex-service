@@ -1,7 +1,10 @@
 import { api } from './client'
 
 export interface VolumeStats {
+  /** The volume's permanent key: what everything else refers to it by. */
   name: string
+  /** What it is called (its name until renamed). Show this, never `name`. */
+  label: string
   path: string
   allocated_gb: number | null
   civex_used_bytes: number | null
@@ -154,6 +157,8 @@ export const storeApi = {
   updateVolume: (
     name: string,
     body: {
+      /** Rename: only what it is called changes, never `name`. */
+      label?: string
       path?: string
       allocated_gb?: number | null
       clear_allocation?: boolean

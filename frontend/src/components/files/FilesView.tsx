@@ -50,6 +50,7 @@ import { ProgressBar } from '../ui/ProgressBar'
 import { describeSyncProgress } from '../../utils/syncProgress'
 import { downloadFiles, type FlowContext } from './fileFlows'
 import { MoveToDriveButton } from './MoveDialog'
+import { useVolumeLabel } from '../../hooks/useStore'
 
 const NS = 'files.'
 
@@ -538,6 +539,7 @@ function Places({
   value: string
   onChange: (place: string) => void
 }) {
+  const name = useVolumeLabel()
   if (summary.length === 0) return null
   const files = summary.reduce((n, p) => n + p.files, 0)
   const bytes = summary.reduce((n, p) => n + p.bytes, 0)
@@ -554,7 +556,7 @@ function Places({
           title={[p.reason, p.fix].filter(Boolean).join(' ') || undefined}
         >
           <StatusDot tone={PLACE_TONE[p.kind]} />
-          {placeLabel(p)} · {p.files.toLocaleString()}
+          {placeLabel(p, name)} · {p.files.toLocaleString()}
           {p.kind !== 'server' && p.kind !== 'missing'
             ? ` · ${formatSize(p.bytes)}`
             : ''}

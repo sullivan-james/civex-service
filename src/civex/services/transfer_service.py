@@ -171,6 +171,7 @@ class TransferService:
         the sizes are from the catalog, so they are close rather than exact."""
         plan = TransferPlan()
         volumes = self._config.store_config.volumes
+        label = self._config.store_config.label_of
         store = self._store
 
         if spec.kind not in KINDS:
@@ -190,7 +191,7 @@ class TransferService:
             overlap = sorted(set(spec.sources) & set(spec.targets))
             if overlap:
                 plan.problems.append(
-                    f"'{overlap[0]}' can't be both the volume emptied and where its files go."
+                    f"'{label(overlap[0])}' can't be both the volume emptied and where its files go."
                 )
         if spec.kind == KIND_CONSOLIDATE:
             plan.problems += self._check_collections(spec)
@@ -209,13 +210,13 @@ class TransferService:
             status = store.volume_status(name)
             if not status.reachable:
                 plan.problems.append(
-                    f"'{name}' isn't available ({status.reason}). {status.fix}".strip()
+                    f"'{label(name)}' isn't available ({status.reason}). {status.fix}".strip()
                 )
         for name in spec.targets:
             status = store.volume_status(name)
             if not status.writable:
                 why = status.reason or status.state.replace("_", " ")
-                plan.problems.append(f"'{name}' can't be written to: {why}.")
+                plan.problems.append(f"'{label(name)}' can't be written to: {why}.")
         if plan.problems:
             return plan
 
@@ -284,6 +285,7 @@ class TransferService:
     def _fit(self, spec: TransferSpec, plan: TransferPlan) -> None:
         """Share the bytes out across the targets in order, as the transfer will,
         and say if they don't all fit."""
+        label = self._config.store_config.label_of
         remaining_bytes, remaining_files = plan.bytes, plan.files
         for name in spec.targets:
             room = self._store.room_on(name)
@@ -298,7 +300,7 @@ class TransferService:
             remaining_files -= files
             if room is None:
                 plan.warnings.append(
-                    f"Can't read how much room '{name}' has right now."
+                    f"Can't read how much room '{label(name)}' has right now."
                 )
         if remaining_bytes > 0:
             have = sum(t.free_bytes or 0 for t in plan.targets)
@@ -308,8 +310,9 @@ class TransferService:
             )
 
     def _warn(self, spec: TransferSpec, plan: TransferPlan) -> None:
+        label = self._config.store_config.label_of
         if spec.kind == KIND_DRAIN and spec.freeze_sources:
-            names = ", ".join(f"'{s}'" for s in spec.sources)
+            names = ", ".join(f"'{label(s)}'" for s in spec.sources)
             plan.warnings.append(
                 f"{names} will be made read-only while this runs, so nothing new "
                 "is written to it, and set back afterwards."
@@ -318,7 +321,7 @@ class TransferService:
         if slow:
             plan.warnings.append(
                 "Network drives ("
-                + ", ".join(f"'{n}'" for n in dict.fromkeys(slow))
+                + ", ".join(f"'{label(n)}'" for n in dict.fromkeys(slow))
                 + ") can be slow, and if one stops answering the transfer pauses "
                 "and carries on by itself when it does."
             )

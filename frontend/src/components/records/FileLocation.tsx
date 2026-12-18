@@ -9,6 +9,7 @@ import {
   TEMPORARILY_UNAVAILABLE,
 } from '../../utils/hostedFiles'
 import { useFileLocationDisplay } from '../../hooks/useFileLocationDisplay'
+import { useLoadedVolumeLabel, useVolumeLabel } from '../../hooks/useStore'
 import { formatSize } from '../../utils/storage'
 import { PlaceStatus, VolumeStatus } from '../files/Where'
 import { Button, Chip, TriggerPopover } from '../ui'
@@ -22,14 +23,18 @@ type FileLike = Pick<
 > &
   Partial<Pick<FileRef, 'size'>>
 
-function whyUnavailable(file: FileLike, hosted: boolean): string {
+function whyUnavailable(
+  file: FileLike,
+  hosted: boolean,
+  label: (key: string) => string,
+): string {
   if (hosted)
     return (
       hostedMessage(hostedState(file.location), file.location?.reason) ??
       TEMPORARILY_UNAVAILABLE
     )
   const where = file.location?.volume
-    ? `drive '${file.location.volume}'`
+    ? `drive '${label(file.location.volume)}'`
     : 'its drive'
   const fix = file.location?.fix
   return `This file is on ${where}, which isn't available right now.${fix ? ` ${fix}` : ''}`
@@ -53,11 +58,12 @@ export function FileLink({
 }) {
   // Read, not subscribed: a plain link makes no request of its own.
   const hosted = hostedFilesNow()
+  const label = useLoadedVolumeLabel()
   if (file.location?.available === false)
     return (
       <span
         aria-disabled="true"
-        title={whyUnavailable(file, hosted)}
+        title={whyUnavailable(file, hosted, label)}
         className="text-fg-muted"
       >
         {whenUnavailable ?? children}
@@ -193,7 +199,7 @@ function DownloadLink({
   )
 }
 
-function chipText(file: FileLike): string {
+function chipText(file: FileLike, label: (key: string) => string): string {
   const loc = file.location
   if (!loc) return ''
   if (loc.state === 'remote') return 'not on this computer'
@@ -202,9 +208,9 @@ function chipText(file: FileLike): string {
   if (loc.state === 'absent') return 'missing'
   if (loc.volume === null) return 'location unknown'
   if (loc.available === false)
-    return `${loc.volume} · ${loc.state.replace('_', ' ')}`
-  if (loc.sent === false) return `${loc.volume} · not on the server yet`
-  return loc.volume
+    return `${label(loc.volume)} · ${loc.state.replace('_', ' ')}`
+  if (loc.sent === false) return `${label(loc.volume)} · not on the server yet`
+  return label(loc.volume)
 }
 
 /** Said of a file here that the server hasn't said it holds. */
@@ -213,7 +219,7 @@ const NOT_SENT =
 
 /** What the chip says on hover, before anything is clicked: where, whether it
  * is there, and that there is more. */
-function hint(file: FileLike): string {
+function hint(file: FileLike, label: (key: string) => string): string {
   const loc = file.location
   if (loc?.state === 'remote')
     return 'Not downloaded to this computer yet: opening it downloads it.'
@@ -229,9 +235,9 @@ function hint(file: FileLike): string {
   if (!loc || loc.volume === null)
     return 'Not found on any drive yet. Click for details.'
   if (loc.available === false)
-    return `On '${loc.volume}', which can't be reached now. Click for what to do.`
-  if (loc.sent === false) return `On '${loc.volume}'. ${NOT_SENT}`
-  return `On '${loc.volume}'. Click for details.`
+    return `On '${label(loc.volume)}', which can't be reached now. Click for what to do.`
+  if (loc.sent === false) return `On '${label(loc.volume)}'. ${NOT_SENT}`
+  return `On '${label(loc.volume)}'. Click for details.`
 }
 
 /** Which volume a file is stored on, shown when it matters (see
@@ -249,6 +255,7 @@ export function FileLocationChip({ file }: { file: FileLike }) {
 function LocationChip({ file }: { file: FileLike }) {
   const { show, advanced, unavailable } = useFileLocationDisplay(file.location)
   const hosted = useHostedFiles()
+  const label = useVolumeLabel()
   if (!show) return null
   const name = file.resolved_filename ?? file.filename
   if (hosted) return <HostedChip file={file} name={name} />
@@ -262,8 +269,8 @@ function LocationChip({ file }: { file: FileLike }) {
           onClick={toggle}
           aria-expanded={open}
           aria-haspopup="dialog"
-          aria-label={`Where ${name} is stored: ${chipText(file)}`}
-          title={hint(file)}
+          aria-label={`Where ${name} is stored: ${chipText(file, label)}`}
+          title={hint(file, label)}
           warning={unavailable}
           className="shrink-0"
         >
@@ -274,7 +281,7 @@ function LocationChip({ file }: { file: FileLike }) {
           ) : (
             <HardDrive size={11} aria-hidden="true" />
           )}
-          {chipText(file)}
+          {chipText(file, label)}
         </Chip>
       )}
     >
@@ -323,6 +330,7 @@ function FileLocationPanel({
   startOpen: boolean
 }) {
   const [more, setMore] = useState(startOpen)
+  const label = useVolumeLabel()
   const loc = file.location
   if (!loc) return null
   const name = file.resolved_filename ?? file.filename
@@ -360,7 +368,7 @@ function FileLocationPanel({
             />
           ) : (
             <>
-              On <strong>{loc.volume}</strong>
+              On <strong>{label(loc.volume)}</strong>
               <VolumeStatus
                 state={loc.state}
                 reason={loc.reason}
@@ -377,7 +385,7 @@ function FileLocationPanel({
             to={`/settings/storage/volumes/${encodeURIComponent(loc.volume)}`}
             className="inline-block text-accent hover:underline"
           >
-            Open &lsquo;{loc.volume}&rsquo;
+            Open &lsquo;{label(loc.volume)}&rsquo;
           </Link>
         )}
 

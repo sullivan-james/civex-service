@@ -5,6 +5,7 @@ import { describeSyncProgress } from '../../utils/syncProgress'
 import { formatSize } from '../../utils/storage'
 import { useFileListing } from '../useFileListing'
 import { useRemoteStatus, useSendFilesNow, useUpdateRemote } from '../useRemote'
+import { useLoadedVolumeLabel } from '../useStore'
 
 /** Every collection's files, as the explorer lists them, narrowed. */
 export const ALL_FILES = '/collections?tab=records&show=files'
@@ -23,6 +24,7 @@ export function useServerFilesTasks(): BackgroundTask[] {
   const { data } = useRemoteStatus()
   const sendNow = useSendFilesNow()
   const update = useUpdateRemote()
+  const name = useLoadedVolumeLabel()
   const offered = Boolean(
     data &&
     data.configured &&
@@ -44,6 +46,7 @@ export function useServerFilesTasks(): BackgroundTask[] {
           bytes,
           onClick: () => update.mutate({ download_files: 'all' }),
         },
+        name,
       )
     : []
 }
@@ -52,6 +55,8 @@ export function serverFilesTasks(
   data: RemoteStatus,
   send: { disabled: boolean; onClick: () => void },
   keepAll?: { disabled: boolean; onClick: () => void; bytes?: number },
+  /** What a drive is called, from its key. */
+  name: (key: string) => string = (key) => key,
 ): BackgroundTask[] {
   if (!data.configured) return []
   const tasks: BackgroundTask[] = []
@@ -83,7 +88,7 @@ export function serverFilesTasks(
       icon: Upload,
       title: `${plural(data.files_to_send, 'file')} to send to the server`,
       detail: waiting
-        ? whyWaiting(waiting)
+        ? whyWaiting(waiting, name)
         : 'Other computers can’t open them yet. They go up in the background.',
       actions: [
         ...(canGo ? [{ label: 'Send now', ...send }] : []),
@@ -153,13 +158,16 @@ export function serverFilesTasks(
 
 /** Why files here haven't gone, in sentences: what will go by itself, and
  * what is on a drive that can't be read (in the drive's own words). */
-export function whyWaiting(w: FilesWaiting): string {
+export function whyWaiting(
+  w: FilesWaiting,
+  name: (key: string) => string = (key) => key,
+): string {
   const parts: string[] = []
   if (w.ready > 0)
     parts.push(`${plural(w.ready, 'file')} will go up in the background.`)
   for (const d of w.offline)
     parts.push(
-      `${plural(d.files, 'file')} ${d.files === 1 ? 'is' : 'are'} on the drive “${d.volume}”, which can’t be read${d.reason ? ` (${d.reason})` : ''}; ${d.files === 1 ? 'it goes' : 'they go'} once it is plugged in.`,
+      `${plural(d.files, 'file')} ${d.files === 1 ? 'is' : 'are'} on the drive “${name(d.volume)}”, which can’t be read${d.reason ? ` (${d.reason})` : ''}; ${d.files === 1 ? 'it goes' : 'they go'} once it is plugged in.`,
     )
   return parts.join(' ')
 }

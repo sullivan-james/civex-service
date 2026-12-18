@@ -14,6 +14,7 @@ import {
   useClearPlacement,
   usePlacements,
   useSetPlacement,
+  useVolumeLabel,
   useVolumes,
 } from '../../../hooks/useStore'
 import {
@@ -27,7 +28,7 @@ import {
 } from '../../ui'
 import { X } from '../../ui/icons'
 import { errorMessage } from '../../../lib/errors'
-import { STATE_LABEL } from '../../../utils/volumes'
+import { driveName, STATE_LABEL } from '../../../utils/volumes'
 import { VolumeStatus } from '../../files/Where'
 import { SpreadBar } from '../../collections/SpreadBar'
 import { gatherPlan } from '../../../utils/collectionStorage'
@@ -44,7 +45,7 @@ function VolumeOptions({ volumes }: { volumes: VolumeStats[] }) {
       <option value={NONE}>General write order</option>
       {volumes.map((v) => (
         <option key={v.name} value={v.name}>
-          {v.name}
+          {driveName(v)}
           {v.state !== 'online'
             ? ` (${STATE_LABEL[v.state].toLowerCase()})`
             : ''}
@@ -95,6 +96,7 @@ function FilesCell({
 }) {
   const gather = spread ? gatherPlan(spread, placement?.volume) : null
   const [gathering, setGathering] = useState(false)
+  const name = useVolumeLabel()
   if (!spread || spread.files === 0)
     return <span className="text-fg-subtle">No files</span>
   return (
@@ -109,7 +111,7 @@ function FilesCell({
                 v.volume === highlight ? 'font-medium text-fg' : undefined
               }
             >
-              {v.volume} {formatSize(v.bytes)}
+              {name(v.volume)} {formatSize(v.bytes)}
             </span>
           </span>
         ))}
@@ -130,7 +132,7 @@ function FilesCell({
       {gather && (
         <Button size="sm" variant="link" onClick={() => setGathering(true)}>
           Gather {gather.elsewhere} {gather.elsewhere === 1 ? 'file' : 'files'}{' '}
-          onto {gather.target}…
+          onto {name(gather.target)}…
         </Button>
       )}
       {gathering && gather && (

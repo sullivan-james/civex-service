@@ -141,6 +141,15 @@ it. It goes back to its previous state when the move stops. `civex store remove`
 only removes the volume from civex's settings and never deletes anything on the
 drive.
 
+## Rename a drive
+
+```bash
+civex store rename archive "Lab archive"
+```
+
+Only what the drive is called changes. Its files, the collections homed on it
+and the moves that name it are untouched, and commands still accept `archive`.
+
 ## Use a drive for every new file
 
 The write queue is the order volumes are tried for files whose collection has no

@@ -71,12 +71,16 @@ def add_volume(body: AddVolumeRequest, ctx: AppContext = Depends(get_ctx)):
 def update_volume(
     name: str, body: UpdateVolumeRequest, ctx: AppContext = Depends(get_ctx)
 ):
+    """Change a volume: rename it (`label`), move its path, set its allocation
+    or state. `name` is the volume's key, which a rename leaves as it is."""
     alloc = _UNSET
     if body.allocated_gb is not None:
         alloc = body.allocated_gb
     elif body.clear_allocation:
         alloc = None
     try:
+        if body.label is not None:
+            ctx.store_svc.rename_volume(name, body.label)
         ctx.store_svc.update_volume(name, path=body.path, allocated_gb=alloc)
         if body.state is not None:
             ctx.store_svc.set_volume_state(name, body.state)

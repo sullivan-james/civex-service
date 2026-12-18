@@ -29,7 +29,7 @@ import { NewTransferModal, type TransferPreset } from './NewTransferModal'
 import { VolumeStatus } from '../../files/Where'
 import { TransferCard } from './TransferCard'
 import { useVolumeActions } from './useVolumeActions'
-import { NEEDS_ATTENTION } from '../../../utils/volumes'
+import { driveName, NEEDS_ATTENTION } from '../../../utils/volumes'
 import { VolumeSpace } from './VolumeSpace'
 
 const STORAGE = '/settings/storage'
@@ -202,10 +202,10 @@ export default function VolumePage() {
 
   return (
     <Page
-      breadcrumbs={crumbs(vol.name)}
+      breadcrumbs={crumbs(driveName(vol))}
       title={
         <span className="flex flex-wrap items-center gap-3">
-          {vol.name}
+          {driveName(vol)}
           <span className="text-sm font-normal">
             <VolumeStatus state={vol.state} reason={vol.reason} fix={vol.fix} />
           </span>
@@ -225,6 +225,7 @@ export default function VolumePage() {
         ) : undefined
       }
       secondaryActions={[
+        { label: 'Rename…', onClick: () => actions.rename(vol) },
         { label: 'Edit…', onClick: () => actions.edit(vol) },
         {
           label:

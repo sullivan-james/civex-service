@@ -1570,10 +1570,13 @@ class VolumeAwareFileObjectStore:
         try:
             return self._stat(volume, path).st_size
         except FileNotFoundError:
-            raise ItemFailed(f"it is no longer on '{volume}'") from None
+            raise ItemFailed(
+                f"it is no longer on '{self._cfg.label_of(volume)}'"
+            ) from None
         except OSError as e:
             raise ItemFailed(
-                f"it can't be read on '{volume}': {e}", retryable=True
+                f"it can't be read on '{self._cfg.label_of(volume)}': {e}",
+                retryable=True,
             ) from e
 
     def _stat(self, volume: str, path: Path) -> os.stat_result:
@@ -1840,7 +1843,9 @@ class VolumeAwareFileObjectStore:
         except FileNotFoundError:
             return False
         except fs_locations.Unresponsive as e:
-            raise OSError(f"volume '{volume}' isn't responding") from e
+            raise OSError(
+                f"volume '{self._cfg.label_of(volume)}' isn't responding"
+            ) from e
         return True
 
     def read_manifest_names(self, volume: str) -> dict[str, str]:
@@ -1999,6 +2004,7 @@ class VolumeAwareFileObjectStore:
 
         return {
             "name": name,
+            "label": vc.display,
             "path": vc.path,
             "allocated_gb": vc.allocated_gb,
             "civex_used_bytes": civex_used,
@@ -2325,8 +2331,10 @@ class VolumeAwareFileObjectStore:
     # Nothing else stats a volume root or reads its marker to decide that, so
     # changing what "usable" means is a change to this one method.
     #
-    # A volume's identity is a UUID held in the `volumes` table and repeated in
-    # a `.civex-volume` marker file in its root. It is *enforced* only for
+    # A volume's identity is a UUID held in its VolumeConfig (`id`, in
+    # config.toml) and repeated in a `.civex-volume` marker file in its root.
+    # It is separate from the volume's name (its permanent key) and its label
+    # (what it is called, which may change). It is *enforced* only for
     # volumes outside the project: a drive can only be unplugged, or swapped
     # for another, if it lives outside the project, and enforcing a marker on
     # the default `_civex/objects` would let a deleted dotfile lock a
@@ -2398,8 +2406,9 @@ class VolumeAwareFileObjectStore:
                 if owner is not None:
                     return VolumeStatus(
                         VOLUME_WRONG_DRIVE,
-                        f"{root} is the drive of volume '{owner}', not '{name}'",
-                        f"Plug in the drive for '{name}', or change the volume's path.",
+                        f"{root} is the drive of volume '{self._cfg.label_of(owner)}', "
+                        f"not '{vc.display}'",
+                        f"Plug in the drive for '{vc.display}', or change the volume's path.",
                     )
             elif marker != vc.id:
                 seen = (
@@ -2409,7 +2418,7 @@ class VolumeAwareFileObjectStore:
                 )
                 return VolumeStatus(
                     VOLUME_WRONG_DRIVE,
-                    f"expected volume '{name}' ({vc.id[:8]}...) at {root}, found {seen}",
+                    f"expected volume '{vc.display}' ({vc.id[:8]}...) at {root}, found {seen}",
                     "Plug in the right drive. If this is the right drive, adopt it "
                     "to give it this volume's identity.",
                 )
@@ -2446,7 +2455,7 @@ class VolumeAwareFileObjectStore:
         offline = self._path_status(name)
         if offline is not None:
             raise VolumeUnavailableError(
-                f"Cannot adopt '{name}': {offline.reason}. {offline.fix}"
+                f"Cannot adopt '{self._cfg.label_of(name)}': {offline.reason}. {offline.fix}"
             )
         self._assign_identity(name)
         return self.volume_status(name)

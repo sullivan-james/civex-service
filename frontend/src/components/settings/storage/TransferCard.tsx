@@ -17,6 +17,7 @@ import {
   percentDone,
 } from '../../../utils/transfers'
 import { Badge, Button, ConfirmDialog, Disclosure, ProgressBar } from '../../ui'
+import { useVolumeLabel } from '../../../hooks/useStore'
 
 /** `ahead` is how many moves must finish before a waiting one starts. */
 export function TransferCard({
@@ -30,6 +31,7 @@ export function TransferCard({
   const resume = useResumeTransfer()
   const cancel = useCancelTransfer()
   const [confirming, setConfirming] = useState(false)
+  const name = useVolumeLabel()
   const p = t.progress
   const pct = percentDone(p)
   const active = t.status === 'running'
@@ -40,7 +42,9 @@ export function TransferCard({
     <li className="rounded-md border border-border bg-canvas-subtle p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="font-medium text-fg">{describeTransfer(t)}</p>
+          <p className="font-medium text-fg">
+            {describeTransfer(t, false, name)}
+          </p>
           <p className="text-xs text-fg-muted">
             {queued
               ? `${p.files_total} files · ${formatSize(p.bytes_total)} · ` +
@@ -100,7 +104,7 @@ export function TransferCard({
             {t.failures.map((f) => (
               <li key={f.sha256}>
                 <span className="font-mono">{f.sha256.slice(0, 12)}</span> on{' '}
-                {f.volume}: {f.reason}
+                {name(f.volume)}: {f.reason}
               </li>
             ))}
           </ul>
