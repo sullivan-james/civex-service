@@ -829,10 +829,13 @@ def _ts(s: str) -> str:
 
 
 def _tv(s: str) -> str:
-    """A TOML basic string for free text that may contain quotes."""
+    """A TOML basic string for free text that may contain quotes. Written as
+    UTF-8, not escaped: JSON escapes a character beyond the BMP as a surrogate
+    pair (`\\ud83d...`), which TOML refuses, so the file would not load. DEL is
+    the one character JSON leaves raw that TOML does not allow."""
     import json
 
-    return json.dumps(s)
+    return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def _tk(s: str) -> str:

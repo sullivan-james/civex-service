@@ -57,6 +57,10 @@ class StoreService:
     def volume_stats(self) -> list[dict]:
         return self._store.volume_stats()
 
+    def volume_names(self) -> list[str]:
+        """Every volume's key."""
+        return list(self._config.store_config.volumes)
+
     def add_volume(
         self,
         name: str,
@@ -200,10 +204,11 @@ class StoreService:
         sc = self._config.store_config
         if name not in sc.volumes:
             raise NotFoundError(f"Volume '{name}' not found")
+        shown = sc.label_of(name)
         homed = [cid for cid, place in sc.placement.items() if place.volume == name]
         if homed and not force:
             raise ValidationError(
-                f"{len(homed)} collection(s) are homed on volume '{name}'. Clear "
+                f"{len(homed)} collection(s) are homed on volume '{shown}'. Clear "
                 "their placement first, or use force to clear it for them."
             )
         if not force:
@@ -215,7 +220,7 @@ class StoreService:
                     if _.is_file()
                 )
                 raise ValidationError(
-                    f"Volume '{name}' contains {count} object(s) ({used / 1_048_576:.1f} MB). "
+                    f"Volume '{shown}' contains {count} object(s) ({used / 1_048_576:.1f} MB). "
                     "Move or delete them before removing the volume, or use force=true to remove anyway "
                     "(existing file references will become unresolvable)."
                 )

@@ -210,7 +210,7 @@ _LAYOUT = typer.Option(
 def _print_unreachable(plan: FilePlan) -> None:
     console.print(f"[warning]{escape(plan.summary())}[/warning]")
     for g in plan.unavailable:
-        where = f"'{g.volume}'" if g.volume else "no known drive"
+        where = f"'{escape(g.label or g.volume)}'" if g.volume else "no known drive"
         console.print(
             f"  • {g.files} file(s) on {where}: {escape(g.reason or g.state)}"
         )
@@ -250,6 +250,7 @@ def files_list(
     ctx = get_ctx()
     try:
         plan = ctx.file_access_svc.plan(selection, with_sources=paths)
+        label = ctx.config.store_config.label_of
         if on or name:
             picked = ctx.file_access_svc.chosen(selection, on, name)
             keep = {(i.record_id, i.field, i.sha256) for i in picked}
@@ -277,10 +278,11 @@ def files_list(
     table.add_column("Size", justify="right")
     table.add_column("Where")
     for item in plan.items:
+        drive = label(item.volume) if item.volume else ""
         where_text = (
-            item.volume or ""
+            escape(drive)
             if item.available
-            else f"[warning]{escape(item.volume or 'not stored')} (unavailable)[/warning]"
+            else f"[warning]{escape(drive or 'not stored')} (unavailable)[/warning]"
         )
         table.add_row(escape(item.path), format_bytes(item.size), where_text)
     console.print(table)

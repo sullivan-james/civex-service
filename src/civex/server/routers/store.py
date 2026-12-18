@@ -78,6 +78,8 @@ def update_volume(
         alloc = body.allocated_gb
     elif body.clear_allocation:
         alloc = None
+    if name not in ctx.store_svc.volume_names():
+        raise HTTPException(404, detail=f"Volume '{name}' not found")
     try:
         if body.label is not None:
             ctx.store_svc.rename_volume(name, body.label)

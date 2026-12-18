@@ -344,6 +344,8 @@ class UnavailableGroup:
     files: int
     bytes: int
     records: list[str]  # names of the records affected (first few)
+    # What the drive is called, for sentences (`volume` is its key).
+    label: str | None = None
 
 
 @dataclass
@@ -467,7 +469,11 @@ class FilePlan:
             return f"{self.total} file(s), all available."
         parts = []
         for g in self.unavailable:
-            where = f"on '{g.volume}'" if g.volume else "not stored on any known drive"
+            where = (
+                f"on '{g.label or g.volume}'"
+                if g.volume
+                else "not stored on any known drive"
+            )
             parts.append(f"{g.files} {where} ({g.reason or g.state})")
         return (
             f"{self.total - self.available} of {self.total} file(s) can't be "

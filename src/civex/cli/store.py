@@ -197,10 +197,12 @@ def store_adopt(
             current = next((v for v in status if v["name"] == name), None)
             if current is not None and current["reason"]:
                 console.print(f"[warning]{current['reason']}[/warning]")
-            if not typer.confirm(f"Treat the drive at this path as volume '{name}'?"):
+            shown = ctx.config.store_config.label_of(name)
+            if not typer.confirm(f"Treat the drive at this path as volume '{shown}'?"):
                 raise typer.Exit(1)
         result = ctx.store_svc.adopt_volume(name)
-        console.print(f"[green]Volume '{name}' is now {result.state}.[/green]")
+        shown = ctx.config.store_config.label_of(name)
+        console.print(f"[green]Volume '{shown}' is now {result.state}.[/green]")
     except (NotFoundError, VolumeUnavailableError) as e:
         console.print(f"[error]{e}[/error]")
         raise typer.Exit(1)
@@ -230,7 +232,8 @@ def store_update(
         alloc = None
     try:
         ctx.store_svc.update_volume(name, path=path, allocated_gb=alloc)
-        console.print(f"[green]Updated volume '{name}'.[/green]")
+        shown = ctx.config.store_config.label_of(name)
+        console.print(f"[green]Updated volume '{shown}'.[/green]")
     except NotFoundError as e:
         console.print(f"[error]{e}[/error]")
         raise typer.Exit(1)
@@ -250,8 +253,9 @@ def store_remove(
     """Remove a volume from the configuration (does not delete files)."""
     ctx = get_ctx()
     try:
+        shown = ctx.config.store_config.label_of(name)
         ctx.store_svc.remove_volume(name, force=force)
-        console.print(f"[green]Removed volume '{name}'.[/green]")
+        console.print(f"[green]Removed volume '{shown}'.[/green]")
     except (NotFoundError, ValidationError) as e:
         console.print(f"[error]{e}[/error]")
         raise typer.Exit(1)
@@ -322,6 +326,7 @@ def store_gc(
             ctx.commit()
             console.print(f"Rebuilt file-reference table ({count} references).")
         report = ctx.gc_svc.run(dry_run=not apply, grace_days=grace_days, volume=volume)
+        label = ctx.config.store_config.label_of
     except CivexError as e:
         console.print(f"[error]{e}[/error]")
         raise typer.Exit(1)
@@ -359,7 +364,9 @@ def store_gc(
     )
 
     for obj in report.deleted[:show]:
-        console.print(f"    {obj.sha256[:12]}…  {_fmt(obj.size):>10}  ({obj.volume})")
+        console.print(
+            f"    {obj.sha256[:12]}…  {_fmt(obj.size):>10}  ({label(obj.volume)})"
+        )
     if report.deleted_count > show:
         console.print(f"    … and {report.deleted_count - show} more")
 
@@ -397,8 +404,9 @@ def place_set(
     try:
         dataset = ctx.dataset_svc.get(collection)
         ctx.store_svc.set_placement(str(dataset.id), volume, on_unavailable)
+        shown = ctx.config.store_config.label_of(volume)
         console.print(
-            f"[green]New files for '{collection}' now go to '{volume}'"
+            f"[green]New files for '{collection}' now go to '{shown}'"
             f" ({on_unavailable} when it is unavailable).[/green]"
         )
     except (NotFoundError, ValidationError) as e:
@@ -434,6 +442,7 @@ def place_list() -> None:
     try:
         places = ctx.store_svc.placements()
         names = {str(d.id): d.name for d in ctx.dataset_svc.list_all(with_count=False)}
+        label = ctx.config.store_config.label_of
     finally:
         ctx.close()
 
@@ -450,7 +459,7 @@ def place_list() -> None:
     for cid, place in places.items():
         table.add_row(
             names.get(cid, "[dim](deleted collection)[/dim]"),
-            place.volume,
+            label(place.volume),
             place.on_unavailable,
         )
     console.print(table)
@@ -477,6 +486,7 @@ def store_where(
     ctx = get_ctx()
     try:
         record = ctx.record_svc.get(record_id)
+        label = ctx.config.store_config.label_of
         files = [
             (field, ref)
             for field, value in record.data.items()
@@ -507,7 +517,7 @@ def store_where(
         table.add_row(
             escape(field),
             escape(ref.get("resolved_filename") or ref.get("filename", "")),
-            escape(loc.get("volume") or "—"),
+            escape(label(loc["volume"]) if loc.get("volume") else "—"),
             state
             if state == "online"
             else f"[yellow]{state.replace('_', ' ')}[/yellow]",
@@ -519,7 +529,7 @@ def store_where(
             f"\n[bold]{sha[:12]}…[/bold]  {info.size if info.size is not None else '?'} bytes"
         )
         for copy in info.copies:
-            where = f"{copy.volume}  {escape(copy.path)}"
+            where = f"{escape(label(copy.volume))}  {escape(copy.path)}"
             if copy.network:
                 where += "  [dim](network)[/dim]"
             if copy.present is None:
@@ -592,12 +602,13 @@ def store_collections(
         else:
             ids = None
         reports = ctx.file_info_svc.all_collection_storage(ids)
+        label = ctx.config.store_config.label_of
         shown = [r for r in reports.values() if r.files]
         if volume is not None:
             shown = [r for r in shown if any(v.volume == volume for v in r.volumes)]
         if not shown:
             console.print(
-                f"[dim]No collection has files on {volume}.[/dim]"
+                f"[dim]No collection has files on {label(volume)}.[/dim]"
                 if volume
                 else "[dim]No collection has files yet.[/dim]"
             )
@@ -619,7 +630,7 @@ def store_collections(
                     else f"  [yellow]{v.state}: can't be opened now[/yellow]"
                 )
                 console.print(
-                    f"  {v.volume}: {v.files} files, {format_bytes(v.bytes)}{extra}{flag}"
+                    f"  {label(v.volume)}: {v.files} files, {format_bytes(v.bytes)}{extra}{flag}"
                 )
             if r.unlocated_files and volume is None:
                 console.print(

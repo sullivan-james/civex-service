@@ -51,6 +51,11 @@ def test_a_name_another_volume_has_is_refused(
     assert blank.status_code == 422
     missing = client.patch("/api/store/volumes/nope", json={"label": "X"})
     assert missing.status_code == 404
+    # The address takes the key only: a label there changes nothing.
+    by_label = client.patch("/api/store/volumes/Archive", json={"label": "Y"})
+    assert by_label.status_code == 404
+    listed = {v["name"]: v for v in client.get("/api/store/volumes").json()}
+    assert listed["ext"]["label"] == "Archive"
 
 
 @pytest.fixture()
@@ -123,3 +128,28 @@ def test_an_old_value_naming_a_volume_is_kept_and_still_found(
         "location"
     ]
     assert location["volume"] == "default" and location["available"] is True
+
+
+def test_a_value_without_a_volume_is_found_on_whichever_drive_has_it(
+    client: TestClient, tmp_path: Path, samples
+) -> None:
+    _add(client, tmp_path, "ext")
+    assert client.put("/api/store/queue", json={"queue": ["ext"]}).status_code == 200
+    up = client.put(
+        "/api/files/stream?filename=r.csv",
+        content=BODY,
+        headers={"content-length": str(len(BODY))},
+    )
+    assert up.status_code == 201 and up.json()["volume"] == "ext"
+    client.patch("/api/store/volumes/ext", json={"label": "Lab archive"})
+
+    value = {"sha256": SHA, "filename": "r.csv", "size": len(BODY)}
+    r = client.post(
+        "/api/collections/survey/records",
+        json={"schema_name": "sample", "data": {"reading": value}},
+    )
+    assert r.status_code == 201, r.text
+
+    reading = client.get(f"/api/records/{r.json()['id']}").json()["data"]["reading"]
+    assert reading["location"]["volume"] == "ext"
+    assert reading["location"]["available"] is True

@@ -2430,6 +2430,10 @@ class VolumeAwareFileObjectStore:
             return VolumeStatus(VOLUME_RETIRED, "retired", volume_id=verified)
         return VolumeStatus(VOLUME_ONLINE, volume_id=verified)
 
+    def volume_label(self, name: str) -> str:
+        """What volume `name` is called (its label, else the name)."""
+        return self._cfg.label_of(name)
+
     def volume_available(self, name: str) -> bool:
         return self.volume_status(name).reachable
 

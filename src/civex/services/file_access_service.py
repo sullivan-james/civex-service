@@ -174,6 +174,10 @@ class FileAccessService:
         other._records = records
         return other
 
+    def _volume_label(self, name: str) -> str:
+        """What volume `name` is called, for what a person reads."""
+        return self._volumes.volume_label(name) if self._volumes else name
+
     def _drives(self) -> VolumeStore:
         """The drives files can be laid out on; a host without any answers
         that folders aren't offered here."""
@@ -290,7 +294,7 @@ class FileAccessService:
                 cast(Any, found.items).mark_absent(
                     lambda sha: why.get(sha, not_on_server_yet(None))
                 )
-        found.unavailable = _unavailable_groups(found.items)
+        found.unavailable = _unavailable_groups(found.items, self._volume_label)
         kinds = [k for k in src.kinds() if not selection.files or self._file_columns(k)]
         drafts = [
             _Draft(spec, kind, None, src.rows_of_kind(kind))
@@ -385,7 +389,7 @@ class FileAccessService:
         every = [*front, *rest]
         return FilePlan(
             items=every,
-            unavailable=_unavailable_groups(every),
+            unavailable=_unavailable_groups(every, self._volume_label),
             duplicates_dropped=dropped,
             named=sum(1 for i in front if i.record_id in first),
         )
@@ -404,7 +408,7 @@ class FileAccessService:
                 plan.items[n] = dataclasses.replace(
                     item, state="absent", available=False, reason=reason, fix=fix
                 )
-        plan.unavailable = _unavailable_groups(plan.items)
+        plan.unavailable = _unavailable_groups(plan.items, self._volume_label)
         return plan
 
     def _fetch(
@@ -638,7 +642,7 @@ class FileAccessService:
             items = [self._with_source(i) for i in items]
         return FilePlan(
             items=items,
-            unavailable=_unavailable_groups(items),
+            unavailable=_unavailable_groups(items, self._volume_label),
             duplicates_dropped=dropped,
             paths=paths,
             records=records,
@@ -2552,7 +2556,9 @@ def _gone(item: FileItem) -> FileItem:
     return dataclasses.replace(item, available=False, reason=_NOT_ON_DISK)
 
 
-def _unavailable_groups(items: list[FileItem]) -> list[UnavailableGroup]:
+def _unavailable_groups(
+    items: list[FileItem], label: Callable[[str], str] = lambda name: name
+) -> list[UnavailableGroup]:
     groups: dict[tuple[str | None, str, str, str], UnavailableGroup] = {}
     for item in items:
         if item.available or item.state == "remote":  # to download, not lost
@@ -2562,7 +2568,17 @@ def _unavailable_groups(items: list[FileItem]) -> list[UnavailableGroup]:
         )
         key = (item.volume, item.state, reason, item.fix)
         group = groups.setdefault(
-            key, UnavailableGroup(item.volume, item.state, reason, item.fix, 0, 0, [])
+            key,
+            UnavailableGroup(
+                item.volume,
+                item.state,
+                reason,
+                item.fix,
+                0,
+                0,
+                [],
+                label(item.volume) if item.volume else None,
+            ),
         )
         group.files += 1
         group.bytes += item.size

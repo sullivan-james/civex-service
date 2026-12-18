@@ -188,3 +188,12 @@ def test_old_file_values_that_name_a_volume_still_read() -> None:
     old = {"sha256": "a" * 64, "filename": "x.csv", "size": 3, "volume": "their-usb"}
     assert FileRef.from_dict(old).sha256 == "a" * 64
     assert FileRef.from_dict({k: v for k, v in old.items() if k != "volume"})
+
+
+@pytest.mark.parametrize("label", ["📦 Archive", "Archivé disque", "雲 storage"])
+def test_any_letters_and_symbols_survive_config_toml(
+    ctx: AppContext, tmp_path: Path, label: str
+) -> None:
+    ctx.store_svc.add_volume("ext", str(_drive(tmp_path, "ext")))
+    ctx.store_svc.rename_volume("ext", label)
+    assert load_config().store_config.volumes["ext"].label == label

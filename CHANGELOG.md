@@ -10,7 +10,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
-- **Volumes can be renamed.** A volume's name is now its permanent key, and what it is called is a separate label (`label` under `[store.volumes.<name>]` in config.toml; absent, the name is shown). `civex store rename <volume> <new name>` (the volume by its key or current name), `StoreService.rename_volume`, `PATCH /store/volumes/{name}` with `label`, and **Rename…** on a drive's page in the app change only the label, so nothing that refers to the volume (the inventory, file references, placements, exports, moves) is rewritten. A label is unique among volumes ignoring case and is never another volume's key; naming a volume after its own key clears the label. `GET /store/volumes` adds `label` beside `name`, and the CLI, the app and messages about a volume show the label. A config.toml without labels reads and writes as before.
+- **Volumes can be renamed.** A volume's name is now its permanent key, and what it is called is a separate label (`label` under `[store.volumes.<name>]` in config.toml; absent, the name is shown). `civex store rename <volume> <new name>` (the volume by its key or current name), `StoreService.rename_volume`, `PATCH /store/volumes/{name}` with `label`, and **Rename…** on a drive's page in the app change only the label, so nothing that refers to the volume (the inventory, file references, placements, exports, moves) is rewritten. A label is unique among volumes ignoring case and is never another volume's key; naming a volume after its own key clears the label. `GET /store/volumes` adds `label` beside `name`, and the CLI, the app and messages about a volume show the label. A config.toml without labels reads and writes as before. `VolumeStore` gains `volume_label(name)`.
+
+### Fixed
+
+- **Free text with a character beyond the Basic Multilingual Plane (an emoji, say) in config.toml made the file unreadable**: it was written as a JSON surrogate pair, which TOML refuses. It is now written as UTF-8.
 
 ### Changed
 

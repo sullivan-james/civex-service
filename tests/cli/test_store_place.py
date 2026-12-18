@@ -61,3 +61,15 @@ def test_place_set_rejects_unknown_collection_volume_and_policy(
     )
     assert bad.exit_code == 1
     assert load_config().store_config.placement == {}
+
+
+def test_a_renamed_home_is_shown_by_its_name(project_dir: Path, tmp_path: Path) -> None:
+    _setup(project_dir, tmp_path)
+    runner.invoke(app, ["store", "rename", "usb", "Lab archive"])
+
+    done = runner.invoke(app, ["store", "place", "set", "study", "usb"])
+    assert done.exit_code == 0, done.output
+    assert "now go to 'Lab archive'" in _plain(done)
+    assert "Lab archive" in _plain(runner.invoke(app, ["store", "place", "list"]))
+    # Still kept by key.
+    assert load_config().store_config.placement.popitem()[1].volume == "usb"
