@@ -31,6 +31,10 @@ def fresh_budget():
 # -- the budget ---------------------------------------------------------------
 
 
+def _going() -> bool:
+    return False  # never stopped
+
+
 def test_the_budget_waits_when_spent_and_never_goes_over():
     budget = transfer_budget.TransferBudget(100)
     a = budget.acquire(60)
@@ -70,7 +74,7 @@ def test_parts_of_two_files_never_hold_more_than_the_budget():
 
     def one(tag: int) -> None:
         sync_transport._in_parts(
-            io.BytesIO(b"x" * 20_000), 20_000, 1000, set(), put_for(tag)
+            io.BytesIO(b"x" * 20_000), 20_000, 1000, set(), put_for(tag), _going
         )
 
     threads = [threading.Thread(target=one, args=(i,)) for i in (1, 2)]
@@ -101,12 +105,12 @@ def test_a_failed_part_is_raised_and_a_retry_sends_only_what_is_left():
 
     source = io.BytesIO(b"y" * 12_000)
     with pytest.raises(SyncError):
-        sync_transport._in_parts(source, 12_000, 1000, set(), put)
+        sync_transport._in_parts(source, 12_000, 1000, set(), put, _going)
     assert budget.in_hand == 0  # everything given back on the failure
     assert 7 not in stored and stored
     held = set(stored)
     failing["on"] = False
-    sync_transport._in_parts(io.BytesIO(b"y" * 12_000), 12_000, 1000, held, put)
+    sync_transport._in_parts(io.BytesIO(b"y" * 12_000), 12_000, 1000, held, put, _going)
     assert sorted(stored) == list(range(1, 13))
     assert all(times == 1 for times in stored.values())  # none sent twice
     assert budget.in_hand == 0
@@ -122,7 +126,12 @@ def test_parts_are_read_in_order():
             return super().readinto(b)
 
     sync_transport._in_parts(
-        Source(b"z" * 9000), 9000, 1000, set(), lambda n, d: time.sleep(0.001)
+        Source(b"z" * 9000),
+        9000,
+        1000,
+        set(),
+        lambda n, d: time.sleep(0.001),
+        _going,
     )
     assert read_at == sorted(read_at) and len(read_at) == 9
 
@@ -351,7 +360,9 @@ def test_parts_are_read_into_a_fixed_set_of_buffers():
         assert bytes(data) == b"q" * len(data)
         time.sleep(0.001)
 
-    sync_transport._in_parts(io.BytesIO(b"q" * 60_000), 60_000, 1000, set(), put)
+    sync_transport._in_parts(
+        io.BytesIO(b"q" * 60_000), 60_000, 1000, set(), put, _going
+    )
     assert 1 <= len(seen) <= width  # 60 parts, never more buffers than slots
 
 

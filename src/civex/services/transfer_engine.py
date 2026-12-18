@@ -42,6 +42,7 @@ from civex.domain.placement import (
     moving,
 )
 from civex.domain.rates import RateWindow, eta_seconds
+from civex.services.transfer_gate import TransferGate
 from civex.domain.transfers import (
     KIND_CONSOLIDATE,
     CopyResult,
@@ -192,6 +193,8 @@ class _Run:
         self.refs = refs
         self.spec = spec
         self.control = control
+        # Asked at once every time (a pause shows within a chunk).
+        self.gate = TransferGate(should_stop=lambda: control.stop_requested, every=0.0)
         self.hook = progress_hook
         self.commit = commit
         self.clock = clock
@@ -233,8 +236,10 @@ class _Run:
         self.p.eta_seconds = eta_seconds(rate, done, self.p.bytes_total)
         self.hook(TransferProgress(**vars(self.p)))
 
-    def check_stop(self) -> None:
-        if self.control.stop_requested:
+    def check_stop(self, sha: str = "") -> None:
+        """Between chunks and files: the one check (`transfer_gate`), whose
+        only reason here is a person pausing or cancelling the move."""
+        if self.gate.why_not(sha) is not None:
             raise TransferStopped()
 
     # -- failures ------------------------------------------------------------
@@ -589,7 +594,7 @@ def _move(store: VolumeStore, run: _Run, item: _Item) -> None:
         run.p.current_bytes = 0
 
         def on_chunk(n: int) -> None:
-            run.check_stop()
+            run.check_stop(item.sha256)
             run.p.current_bytes += n
             run.emit()
 

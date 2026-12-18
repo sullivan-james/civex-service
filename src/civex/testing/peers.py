@@ -348,7 +348,10 @@ class AsDevice:
             try:
                 done = target(*args, **kwargs)
                 if name == "connect" and self._download_files is not None:
-                    self._svc._config.sync.download_files = self._download_files
+                    config = self._svc._config
+                    config.sync.download_files = self._download_files
+                    # Saved: a file pass reads the settings as they are now.
+                    self._svc._config_store.save(config)
                 return done
             finally:
                 if previous is None:
@@ -369,6 +372,7 @@ def device(
     ctx = project(name)
     if download_files is not None:
         ctx.config.sync.download_files = download_files
+        ctx.config_store.save(ctx.config)
     _, invite = authority.device_keys.invite(name)
     authority.commit()
     ctx._holder = {}  # type: ignore[attr-defined]

@@ -412,3 +412,19 @@ def test_without_an_inventory_each_sha_is_asked_of_the_bucket_once():
     fake.calls.clear()
     assert copy_objects(a, b, [_sha(data)]).skipped == 1
     assert fake.calls.count("head_object") == 1
+
+
+def test_a_gate_is_asked_before_each_file_and_what_it_stops_is_listed(tmp_path):
+    from civex.services.transfer_gate import TransferGate
+
+    a, b = _drive(tmp_path / "a"), _drive(tmp_path / "b")
+    blobs = [f"file {i}".encode() * 50 for i in range(4)]
+    for i, blob in enumerate(blobs):
+        a.put(blob, f"{i}.txt")
+    shas = [_sha(blob) for blob in blobs]
+    refused = shas[1]
+    gate = TransferGate(judge=lambda listed: {s: "no" for s in listed if s == refused})
+    res = copy_objects(a, b, shas, gate=gate)
+    assert res.stopped == [refused] and res.copied == 3
+    assert not b.exists(refused)
+    assert a.exists(refused)  # a stop never removes a stored file

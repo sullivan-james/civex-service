@@ -257,6 +257,6 @@ def test_parts_in_memory_are_bounded():
         with lock:
             live["now"] -= 1
 
-    sync_transport._in_parts(Source(b"x" * size), size, part, {3}, put)
+    sync_transport._in_parts(Source(b"x" * size), size, part, {3}, put, lambda: False)
     assert live["now"] == 0
     assert live["max"] <= transfer_budget.windows().part_threads
