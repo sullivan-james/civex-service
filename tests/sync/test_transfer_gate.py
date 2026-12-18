@@ -272,6 +272,45 @@ def test_a_collection_set_to_fetch_when_opened_stops_its_download_mid_file(
     assert phone.file_svc.retrieve(sha) == content
 
 
+def test_a_stop_mid_stream_is_not_taken_for_a_damaged_file(
+    project,
+    server,  # noqa: F811
+    monkeypatch,
+):
+    """A download cut short by a pause is left for later: not noted as
+    damaged, nor reported to the authority as suspect."""
+    url, _, authority = server
+    laptop, shas = _laptop(project, server, {"scan": 5000})
+    laptop.sync_svc.send_files()
+    laptop.commit()
+    sha = shas["scan"]
+    monkeypatch.setattr(sync_transport, "DOWNLOAD_PART_BYTES", 1024)
+    monkeypatch.setattr(sync_transport, "DOWNLOAD_PARTS_MIN_BYTES", 1 << 20)
+    _, invite = authority.device_keys.invite("phone")
+    authority.commit()
+    phone = project("phone")
+    assert phone.sync_svc.connect(url, invite) == "joined"
+    phone.commit()
+    phone.sync_svc.sync()
+    phone.commit()
+    paused = threading.Event()
+    real = HttpSyncTransport._open_range
+
+    def slow(self, sha_, first, last):
+        paused.set()  # a pause, while the rest of the file streams in
+        time.sleep(0.6)
+        return real(self, sha_, first, last)
+
+    monkeypatch.setattr(HttpSyncTransport, "_open_range", slow)
+    report = phone.sync_svc.fetch_files(shas=[sha], should_stop=paused.is_set)
+    phone.commit()
+    assert report.stopped
+    assert report.damaged == [] and report.absent == []
+    assert not phone.file_svc.exists(sha)
+    monkeypatch.setattr(HttpSyncTransport, "_open_range", real)
+    assert phone.sync_svc.fetch_file(sha) is True
+
+
 # -- the rule: every path asks, at every boundary ---------------------------------
 
 

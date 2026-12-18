@@ -108,7 +108,9 @@ def copy_objects(
         on_progress(done, total)
 
     def go(sha: str) -> bool:
-        if gate.why_not(sha) is None:
+        why = gate.why_not(sha)
+        gate.done(sha)  # asked once: a copy has no smaller boundary
+        if why is None:
             return True
         result.stopped.append(sha)
         return False

@@ -989,7 +989,9 @@ class HttpSyncTransport:
             spool = answer.spool
 
             def fetch(sha: str, at: int, size: int, url: str) -> str | None:
-                if stop is not None and stop.is_set():
+                # This file's stop (the gate's), and the caller's.
+                mine = self.gate.stop_for(sha, stop)
+                if mine.is_set():
                     return None
                 for attempt in range(1, DOWNLOAD_PART_TRIES + 1):
                     digest = hashlib.sha256()
@@ -997,6 +999,8 @@ class HttpSyncTransport:
                     try:
                         with self._open_storage(url, sha) as reply:
                             while chunk := reply.read(_CHUNK):
+                                if mine.is_set():
+                                    return None  # asked for alone, if at all
                                 if got + len(chunk) > size:
                                     raise SyncError("A file came down too long")
                                 digest.update(chunk)

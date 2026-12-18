@@ -35,6 +35,7 @@ from civex.domain.query import RecordQuery
 from civex.project import Project, live_channel
 from civex.store_copy import CopyResult as CopyResult
 from civex.store_copy import copy_objects as copy_objects
+from civex.services.transfer_gate import TransferGate as TransferGate
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine

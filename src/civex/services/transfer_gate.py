@@ -183,7 +183,7 @@ class TransferGate:
         """For a loop over parts: True when `sha` is to stop."""
         return lambda: self.why_not(sha) is not None
 
-    def stop_for(self, sha: str, also: threading.Event | None = None) -> FileStop:
+    def stop_for(self, sha: str, also: Stop | None = None) -> FileStop:
         """For a download that asks `stop.is_set()` between chunks: set when
         `sha` is to stop, or when the run's own stop (`also`) is."""
         return FileStop(self, sha, also)
@@ -192,9 +192,7 @@ class TransferGate:
 class FileStop:
     """One file's stop, asked like a `threading.Event`."""
 
-    def __init__(
-        self, gate: TransferGate, sha: str, also: threading.Event | None = None
-    ) -> None:
+    def __init__(self, gate: TransferGate, sha: str, also: Stop | None = None) -> None:
         self._gate = gate
         self._sha = sha
         self._also = also

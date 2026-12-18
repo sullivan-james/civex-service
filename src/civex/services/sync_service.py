@@ -4230,7 +4230,10 @@ class SyncService:
         # The background download fetches only what this computer keeps; a
         # file asked for by hash (opened, exported) comes whatever its
         # collection's setting.
-        collections = self._kept_collections() if shas is None else None
+        # (The settings as stored now, as the check below reads them.)
+        collections = (
+            self._kept_collections(self._config_store.load()) if shas is None else None
+        )
         # Whether each file is still to come, asked between its chunks and
         # ranges: the pass stopping, or (in the background) its collection no
         # longer keeping its files here. One check, `transfer_gate`.
@@ -4248,6 +4251,8 @@ class SyncService:
         threads = max(1, int(getattr(transport, "download_threads", 1)))
         pool = ThreadPoolExecutor(threads) if threads > 1 else None
         window = threads * 2
+        if hasattr(transport, "gate"):  # asked by its own loops too (links)
+            transport.gate = gate
         # Where the authority takes it, small files come many to a request (a
         # pack: one answer held in one spool, each file a slice of it); the
         # authority says which are too big for one, and those are fetched alone.
@@ -4288,11 +4293,18 @@ class SyncService:
             come. Runs on a pool thread: touches the transport only."""
             if stop.is_set():
                 return None
+            if gate.unwanted(sha) is not None:
+                return _UNWANTED  # (a pack left it to be asked for alone)
             mine = gate.stop_for(sha, stop)
             got = _pull(sha, mine)
             if gate.stopping():  # the pass ends: seen here first, maybe
                 asked_to_stop.set()
                 stop.set()
+            if got is not None and mine.is_set() and getattr(got, "digest", sha) != sha:
+                # Cut short by the stop, not damaged: nothing of it is noted
+                # against the server (a big one's ranges stay for next time).
+                got.close()
+                got = None
             if not stop.is_set() and gate.unwanted(sha) is not None:
                 if got is not None:
                     got.close()  # what arrived of it is not kept as the file
@@ -4565,6 +4577,8 @@ class SyncService:
                     if got is not None and got is not _UNWANTED:
                         got.close()
             flying.clear()
+            if hasattr(transport, "gate"):
+                transport.gate = open_gate()
             record()
             if asked_to_stop.is_set():
                 report.stopped = True  # what is left waits for the next pass

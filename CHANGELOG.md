@@ -15,7 +15,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 ### Changed
 
 - **A file transfer stops at its next part when it is no longer wanted.** One check (`civex.services.transfer_gate.TransferGate`) is asked at every part boundary by every path that moves a file's bytes: sync uploads (each part, direct batches, packs), sync downloads (each chunk and range), `copy_objects` (each file) and volume moves (each chunk). It reads the state as it is now, so a field set to keep its files on devices, or a collection set to fetch its files only when opened, stops its transfers mid-file even when the setting arrived by sync; a pause or a shutdown goes through the same check. The other transfers carry on, what arrived is kept for a later try, and nothing stored is removed. A stopped upload is settled as staying on the device, a stopped download is not noted as lacking or damaged.
-- **`copy_objects(..., gate=)`**: a host may pass a gate, asked before each file; `CopyResult.stopped` lists the files it stopped.
+- **`copy_objects(..., gate=)`**: a host may pass a gate (`civex.context.TransferGate`), asked before each file; `CopyResult.stopped` lists the files it stopped.
+- **`civex.testing.device(..., download_files=)` saves the setting** in the project's settings (it only set it in memory): a file pass reads the settings as stored.
+
+### Fixed
+
+- **A download stopped mid-stream (a pause, a shutdown) was taken for a damaged file**: it was noted as damaged, asked for again only after an hour, and reported to the authority as suspect. It is now left for the next pass, like any stopped transfer.
 
 ### Fixed
 
