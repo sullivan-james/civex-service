@@ -398,7 +398,8 @@ class ZenodoTarget:
             ) as e:
                 if method not in _REPEATABLE or attempt == self._attempts - 1:
                     raise DepositError(
-                        "Could not reach the repository. Check the connection and try again.",
+                        "Could not reach the repository "
+                        f"({type(e).__name__}). Check the connection and try again.",
                         UNAVAILABLE,
                     ) from e
                 last = type(e).__name__
@@ -414,24 +415,30 @@ class ZenodoTarget:
         words = _words(raw)
         if status == 401:
             return DepositError(
-                "The repository did not accept the token. Make a new one.", TOKEN
+                "The repository did not accept the token (HTTP 401). Make a new one.",
+                TOKEN,
             )
         if status == 403:
             return DepositError(
-                "The token is not allowed to do this. A token needs the "
+                "The token is not allowed to do this (HTTP 403). A token needs the "
                 "deposit:write and deposit:actions permissions."
                 + (f" ({words})" if words else ""),
                 TOKEN,
             )
         if status == 404:
-            return DepositError("That deposit is no longer at the repository.", GONE)
+            return DepositError(
+                "That deposit is no longer at the repository (HTTP 404).", GONE
+            )
         if status in _BUSY or status >= 500:
             return DepositError(
-                "The repository is busy or not working right now. Try again later.",
+                "The repository is busy or not working right now (HTTP "
+                f"{status}{': ' + words if words else ''}). Try again later.",
                 UNAVAILABLE,
             )
         return DepositError(
-            "The repository refused this" + (f": {words}" if words else "."), REFUSED
+            f"The repository refused this (HTTP {status})"
+            + (f": {words}" if words else "."),
+            REFUSED,
         )
 
 
