@@ -6,7 +6,9 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
-## Unreleased
+## v2.6.3 — releases taken when asked for; deposit errors name their HTTP status (2026-12-18)
+
+Sync protocol unchanged (8): v2.6.2 and v2.6.3 sync with each other.
 
 ### Added
 
@@ -17,6 +19,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 - **`captures` is no longer a valid release name**: `/releases/captures` is the captures' route.
 - Migration `b7c4e1d9a2f6` adds `release_captures`, `release_capture_records` and `release_capture_files`; nothing existing changes.
+
+### Fixed
+
+- **A deposit that stopped said only "the repository is busy or not working".** Every refusal from the repository now names its HTTP status and the repository's own words (`busy or not working right now (HTTP 502: Bad gateway)`), and a connection failure names its cause, so a host or a person can tell a rate limit from an outage from a refused token.
 
 ## v2.6.2 — a workflow's files install and publish from a library; the workspace runs on Windows (2026-12-05)
 
