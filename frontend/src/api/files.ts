@@ -28,6 +28,9 @@ export interface FileLocation {
   /** Whether the server has said it holds it (`false`: other computers
    * can't open it yet). Absent when the project doesn't sync. */
   sent?: boolean
+  /** Its upload (a file here) or download (one not here) was cancelled: it
+   * stays where it is until sent or fetched again. */
+  cancelled?: boolean
 }
 
 export interface FileRef {

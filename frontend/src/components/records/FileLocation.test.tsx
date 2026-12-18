@@ -128,6 +128,44 @@ describe('FileLocationChip', () => {
     )
   })
 
+  it('says a cancelled download, and fetches it again on request', async () => {
+    const posted: { path: string; body: unknown }[] = []
+    const base = vi.mocked(fetch)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), 'http://x')
+        if (init?.method === 'POST')
+          posted.push({
+            path: url.pathname,
+            body: JSON.parse(String(init.body)),
+          })
+        return base(input, init)
+      }),
+    )
+    renderIt(
+      <FileLocationChip
+        file={file({
+          location: {
+            volume: null,
+            state: 'remote',
+            available: null,
+            cancelled: true,
+          },
+        })}
+      />,
+    )
+    await userEvent.click(await screen.findByText('download cancelled'))
+    expect(screen.getByText('Download cancelled.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Fetch' }))
+    await waitFor(() =>
+      expect(posted).toContainEqual({
+        path: '/api/remote/files/fetch',
+        body: { sha256: [SHA] },
+      }),
+    )
+  })
+
   it('always says when a file is on a volume that is not available', async () => {
     renderIt(<FileLocationChip file={file({ location: OFFLINE })} />)
 

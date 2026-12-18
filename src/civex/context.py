@@ -920,6 +920,7 @@ def build_context(
 
     record_svc.files_from_server = lambda: _sync().fetches_files
     record_svc.not_on_server = lambda shas: _sync().not_on_server(shas)
+    record_svc.cancelled_transfers = lambda: _sync().cancelled()
     record_svc.server_lacks = lambda shas: _sync().server_lacks(shas)
 
     def _recently_received(

@@ -381,3 +381,115 @@ def test_a_stopped_part_loop_gives_everything_back():
             gate.checker("f"),
         )
     assert transfer_budget.process_budget().in_hand == 0
+
+
+# -- a person cancelling --------------------------------------------------------
+
+
+def test_cancels_are_kept_in_a_file_that_may_be_missing_or_broken(tmp_path):
+    from civex.services.transfer_holds import DOWN, UP, TransferHolds
+
+    holds = TransferHolds(tmp_path)
+    assert holds.held(UP) == frozenset()  # no file: nothing held
+    assert holds.hold(UP, ["a", "b"]) == 2
+    assert holds.hold(DOWN, ["c"]) == 1
+    other = TransferHolds(tmp_path)  # another process sees it
+    assert other.held(UP) == {"a", "b"} and other.held(DOWN) == {"c"}
+    assert other.release(UP, ["a"]) == 1
+    assert holds.held(UP) == {"b"}
+    assert holds.release(DOWN) == 1 and holds.held(DOWN) == frozenset()
+    (tmp_path / "cancelled_transfers.json").write_text("{not json")
+    assert holds.held(UP) == frozenset()  # broken: nothing held, no failure
+    assert not list(tmp_path.glob(".*.tmp"))  # written whole, nothing left
+
+
+def test_cancelling_an_upload_stops_it_at_its_next_part_until_sent_again(
+    project,
+    server,  # noqa: F811
+    monkeypatch,
+):
+    _small_parts(monkeypatch)
+    laptop, shas = _laptop(project, server, {"audio": 60_000, "scan": 60_000})
+    audio, scan = shas["audio"], shas["scan"]
+    parts: Counter[str] = Counter()
+    lock = threading.Lock()
+    cancelled = threading.Event()
+
+    def on_part(sha, number):
+        with lock:
+            parts[sha] += 1
+            first = sha == audio and parts[sha] == 3 and not cancelled.is_set()
+        time.sleep(0.02)
+        if first:
+            other = _other(laptop)  # the app or the CLI, apart
+            try:
+                assert other.sync_svc.cancel_files([audio]) == 1
+            finally:
+                other.close()
+            cancelled.set()
+
+    _part_spy(monkeypatch, on_part)
+    report = laptop.sync_svc.send_files()
+    laptop.commit()
+    authority = server[2]
+    assert cancelled.is_set()
+    assert not authority.file_svc.exists(audio) and parts[audio] < 60
+    assert authority.file_svc.exists(scan)  # the other carried on
+    assert audio not in report.owed and laptop.file_svc.exists(audio)
+    status = laptop.sync_svc.status()
+    assert (status.files_cancelled_up, status.files_to_send) == (1, 0)
+    # The next pass leaves it be; sending it again sends it.
+    assert laptop.sync_svc.send_files().sent == 0
+    assert laptop.sync_svc.send_again() == 1
+    assert laptop.sync_svc.send_files().sent == 1
+    laptop.commit()
+    assert authority.file_svc.exists(audio)
+    assert laptop.sync_svc.status().files_cancelled_up == 0
+
+
+def test_stop_all_holds_what_is_queued_and_later_files_still_go(
+    project,
+    server,  # noqa: F811
+):
+    laptop, shas = _laptop(project, server, {"audio": 3000, "scan": 3000})
+    assert laptop.sync_svc.stop_all_files() == (2, 0)
+    assert laptop.sync_svc.send_files().sent == 0
+    ref = laptop.file_svc.store_bytes(b"added later", "later.bin")
+    laptop.record_svc.add("study", "encounter", {"site": "z", "scan": ref.to_dict()})
+    laptop.commit()
+    report = laptop.sync_svc.send_files()
+    laptop.commit()
+    assert report.sent == 1 and server[2].file_svc.exists(ref.sha256)
+    assert not any(server[2].file_svc.exists(s) for s in shas.values())
+
+
+def test_opening_a_file_lifts_a_cancelled_download(project, server):  # noqa: F811
+    url, _, authority = server
+    laptop, shas = _laptop(project, server, {"scan": 3000})
+    laptop.sync_svc.send_files()
+    laptop.commit()
+    sha = shas["scan"]
+    _, invite = authority.device_keys.invite("phone")
+    authority.commit()
+    phone = project("phone")
+    assert phone.sync_svc.connect(url, invite) == "joined"
+    phone.config.sync.download_files = "all"
+    phone.config_store.save(phone.config)
+    phone.commit()
+    phone.sync_svc.sync()
+    phone.commit()
+    assert phone.sync_svc.cancel_files([sha]) == 1  # not here: a download
+    assert phone.sync_svc.fetch_files().fetched == 0
+    assert phone.sync_svc.status().files_cancelled_down == 1
+    assert phone.sync_svc.fetch_file(sha) is True  # opened: it comes
+    assert phone.sync_svc.status().files_cancelled_down == 0
+
+
+def test_the_cancel_routes_need_a_project_that_follows_a_server(client):
+    for path, body in (
+        ("/api/remote/files/cancel", {"sha256": ["a" * 64]}),
+        ("/api/remote/files/stop", {}),
+        ("/api/remote/files/fetch", {}),
+        ("/api/remote/files/send", {}),
+    ):
+        assert client.post(path, json=body).status_code == 400, path

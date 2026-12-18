@@ -128,6 +128,14 @@ Files move in the background, on their own, beside syncing.
   `_civex/incoming`) and nothing stored is removed; a clean-up
   (`civex store gc`) later removes uploads that were never finished, after a
   day.
+- **Cancelling:** **Cancel upload** / **Cancel download** on a file (click its
+  chip) stops that transfer at its next part, and **Stop all** in the status
+  bar cancels everything queued (files added later move as usual). A
+  cancelled file stays where it is (here, or on the server) until it is sent
+  or fetched again: **Send now** / **Fetch**, opening it, or `civex sync send`
+  / `civex sync fetch`. From the command line: `civex sync cancel <hash>...`
+  or `civex sync cancel --all`. Nothing is deleted; the list is kept on this
+  computer only (`_civex/cancelled_transfers.json`).
 - **Packs and parts:** small files go many to a request (`file_packs`; about
   32 MiB or 100 files, four requests at a time, answered per file), and a big
   file goes in 16 MiB parts four at a time (S3 multipart in a bucket, else

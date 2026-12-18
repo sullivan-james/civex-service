@@ -143,10 +143,39 @@ export function useDisconnectRemote() {
   return useMutation({ mutationFn: remoteApi.disconnect, onSuccess: refresh })
 }
 
-/** Upload the files the authority lacks now, apart from syncing. */
+/** Upload the files the authority lacks now, apart from syncing; cancelled
+ * uploads (these, or every one) go again. */
 export function useSendFilesNow() {
   const refresh = useRefreshing()
-  return useMutation({ mutationFn: remoteApi.sendFilesNow, onSuccess: refresh })
+  return useMutation({
+    mutationFn: (sha256?: string[]) => remoteApi.sendFilesNow(sha256),
+    onSuccess: refresh,
+  })
+}
+
+/** Download the files kept here now; cancelled downloads come again. */
+export function useFetchFilesNow() {
+  const refresh = useRefreshing()
+  return useMutation({
+    mutationFn: (sha256?: string[]) => remoteApi.fetchFilesNow(sha256),
+    onSuccess: refresh,
+  })
+}
+
+/** Cancel a file's upload or download: it stays where it is. */
+export function useCancelFiles() {
+  const refresh = useRefreshing()
+  return useMutation({
+    mutationFn: (v: { sha256: string[]; direction?: 'up' | 'down' }) =>
+      remoteApi.cancelFiles(v.sha256, v.direction),
+    onSuccess: refresh,
+  })
+}
+
+/** Cancel every upload and download queued now. */
+export function useStopAllFiles() {
+  const refresh = useRefreshing()
+  return useMutation({ mutationFn: remoteApi.stopAllFiles, onSuccess: refresh })
 }
 
 /** Stop warning about files records cite that nothing can supply. */

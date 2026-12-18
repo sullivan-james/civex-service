@@ -35,6 +35,10 @@ export interface RemoteStatus {
   files_to_send: number
   /** Why those haven't gone; null when there are none. */
   files_waiting?: FilesWaiting | null
+  /** Uploads cancelled here: the files stay until sent again. */
+  files_cancelled_up?: number
+  /** Downloads cancelled here: the files stay on the server until fetched. */
+  files_cancelled_down?: number
   /** Files going up or coming down, which happens apart from syncing. */
   files_progress?: SyncProgress | null
   /** This project is itself an authority. */
@@ -485,8 +489,20 @@ export const remoteApi = {
   ignoreMissingFiles: () =>
     api.post<{ count: number }>('/remote/files/missing/ignore', {}),
   /** Upload the files the authority lacks now: files go apart from syncing. */
-  sendFilesNow: () =>
-    api.post<{ requested: boolean }>('/remote/files/send', {}),
+  sendFilesNow: (sha256?: string[]) =>
+    api.post<{ requested: boolean }>('/remote/files/send', { sha256 }),
+  /** Download the files kept here now; cancelled downloads come again. */
+  fetchFilesNow: (sha256?: string[]) =>
+    api.post<{ requested: boolean }>('/remote/files/fetch', { sha256 }),
+  /** Cancel these files' transfers (they stay where they are). */
+  cancelFiles: (sha256: string[], direction?: 'up' | 'down') =>
+    api.post<{ cancelled: number }>('/remote/files/cancel', {
+      sha256,
+      direction,
+    }),
+  /** Cancel every upload and download queued now. */
+  stopAllFiles: () =>
+    api.post<{ uploads: number; downloads: number }>('/remote/files/stop', {}),
   update: (body: {
     paused?: boolean
     interval_seconds?: number

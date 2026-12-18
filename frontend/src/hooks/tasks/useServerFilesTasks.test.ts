@@ -37,6 +37,39 @@ describe('files and the server, as their own task', () => {
     )
   })
 
+  it('offers Stop all while files move, and Send now or Fetch once cancelled', () => {
+    const moves = {
+      stopAll: { disabled: false, onClick: vi.fn() },
+      fetch: { disabled: false, onClick: vi.fn() },
+    }
+    const [moving] = serverFilesTasks(
+      status({
+        files_progress: { phase: 'files', done: 1, total: 4 } as never,
+      }),
+      send,
+      undefined,
+      undefined,
+      moves,
+    )
+    expect(moving.actions?.map((a) => a.label)).toEqual([
+      'Stop all',
+      'See files',
+    ])
+    const tasks = serverFilesTasks(
+      status({ files_cancelled_up: 2, files_cancelled_down: 1 }),
+      send,
+      undefined,
+      undefined,
+      moves,
+    )
+    expect(tasks.map((t) => [t.title, t.actions?.map((a) => a.label)])).toEqual(
+      [
+        ['2 uploads cancelled', ['Send now']],
+        ['1 download cancelled', ['Fetch']],
+      ],
+    )
+  })
+
   it('says which files stay on this computer, and why', () => {
     const [task] = serverFilesTasks(
       status({

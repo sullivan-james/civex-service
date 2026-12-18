@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import re
 import json
 import tempfile
 import logging
@@ -120,6 +121,7 @@ from civex.services import ssh_tunnel, transfer_budget
 from civex.services import upload_pacer
 from civex.services.sync_transport import UploadStopped
 from civex.services.transfer_gate import TransferGate, open_gate
+from civex.services.transfer_holds import DOWN, UP, TransferHolds
 from civex.services.transfer_notes import TransferNotes
 
 # Changes per push. The authority settles at most 500 in one request
@@ -395,6 +397,10 @@ class SyncStatus:
     # This copy was made from an authority that held history before it: Activity
     # can read further back from the server (`SyncService.earlier`).
     earlier_history: bool = False
+    # Uploads and downloads a person cancelled (`cancel_files`): held where
+    # they are until sent or fetched again. Not counted in `files_to_send`.
+    files_cancelled_up: int = 0
+    files_cancelled_down: int = 0
 
 
 @dataclass
@@ -539,6 +545,8 @@ class SyncService:
         # Where `[sync]` is saved (config.toml for a local project); never
         # written to directly, so a hosted project's settings live elsewhere.
         self._config_store = config_store
+        # Transfers a person cancelled (this computer's, never synced).
+        self._holds = TransferHolds(config.civex_dir)
         self._repo = repo
         self._applier = applier
         self._audit = audit
@@ -607,6 +615,7 @@ class SyncService:
         owed = self._repo.count_unconfirmed() if self.fetches_files else 0
         arriving, missing = self.files_lacked()
         waiting = self.files_waiting() if owed else None
+        held_up, held_down = self.cancelled_counts()
         return SyncStatus(
             configured=self.configured,
             remote=self._config.sync.remote,
@@ -634,11 +643,76 @@ class SyncService:
             files_kept=self.files_kept(),
             files_not_here=self.files_not_here(),
             earlier_history=bool(meta.history_from and self.fetches_files),
-            files_to_send=(
-                waiting.ready + sum(n for _, n, _ in waiting.offline) if waiting else 0
+            files_to_send=max(
+                0,
+                (
+                    waiting.ready + sum(n for _, n, _ in waiting.offline)
+                    if waiting
+                    else 0
+                )
+                - held_up,
             ),
             files_waiting=waiting,
+            files_cancelled_up=held_up,
+            files_cancelled_down=held_down,
         )
+
+    # -- cancelling transfers (a person's choice, on this computer) ------------
+
+    def cancel_files(self, shas: list[str], direction: str | None = None) -> int:
+        """Cancel these files' transfers: an upload stops at its next part
+        and the file stays here, a download stops and the file stays on the
+        server, until it is sent or fetched again (`send_again`,
+        `fetch_again`, opening it). Without `direction`, a file here is an
+        upload and one not here a download. Nothing stored is removed.
+        Returns how many were newly cancelled."""
+        shas = [_a_hash(s) for s in shas]
+        if direction is not None:
+            return self._holds.hold(direction, shas)
+        here = [s for s in shas if self._files.exists(s)]
+        away = [s for s in shas if s not in set(here)]
+        return self._holds.hold(UP, here) + self._holds.hold(DOWN, away)
+
+    def stop_all_files(self) -> tuple[int, int]:
+        """Cancel every upload and download queued now (those under way stop
+        at their next part). Files added later move as usual. How many
+        uploads and downloads were cancelled."""
+        up: list[str] = []
+        after = ""
+        while page := self._repo.referenced_shas(after, 1000, unconfirmed=True):
+            up += page
+            after = page[-1]
+        down: list[str] = []
+        kept = self._kept_collections(self._config_store.load())
+        after = ""
+        while rows := self._repo.files_not_here(after, 1000, None, kept):
+            down += [sha for sha, _ in rows]
+            after = rows[-1][0]
+        return self._holds.hold(UP, up), self._holds.hold(DOWN, down)
+
+    def send_again(self, shas: list[str] | None = None) -> int:
+        """Lift cancelled uploads (these, or every one): they go with the
+        next send. How many were lifted."""
+        return self._holds.release(UP, shas)
+
+    def fetch_again(self, shas: list[str] | None = None) -> int:
+        """Lift cancelled downloads (these, or every one)."""
+        return self._holds.release(DOWN, shas)
+
+    def cancelled(self) -> tuple[frozenset[str], frozenset[str]]:
+        """The uploads and the downloads cancelled here."""
+        return self._holds.held(UP), self._holds.held(DOWN)
+
+    def cancelled_counts(self) -> tuple[int, int]:
+        """Cancelled uploads still not on the server, and cancelled
+        downloads still not here (a hold on a file that moved since is not
+        counted)."""
+        up, down = self.cancelled()
+        if not self.fetches_files:
+            return 0, 0
+        n_up = len(self._repo.unconfirmed_of(set(up))) if up else 0
+        n_down = sum(1 for sha in down if not self._files.exists(sha))
+        return n_up, n_down
 
     def record_sync(self, record_id: uuid.UUID) -> RecordSyncState:
         """One record's standing with the authority, cheaply: a grouped read
@@ -2759,6 +2833,7 @@ class SyncService:
             should_stop=should_stop,
             halted=lambda: failed.is_set() or switched.is_set(),
             judge=self._not_to_send,
+            cancelled=lambda: self._holds.held(UP),
         )
 
         def stopping(fresh: bool = False) -> bool:
@@ -4237,9 +4312,14 @@ class SyncService:
         # Whether each file is still to come, asked between its chunks and
         # ranges: the pass stopping, or (in the background) its collection no
         # longer keeping its files here. One check, `transfer_gate`.
+        if shas is not None:
+            # Asked for by name (opened, exported, fetched): a person asking
+            # for it lifts its cancel.
+            self._holds.release(DOWN, shas)
         gate = TransferGate(
             should_stop=should_stop,
             judge=self._not_to_fetch if shas is None else None,
+            cancelled=lambda: self._holds.held(DOWN),
         )
         started = time.monotonic()
         # Several files come at once where the transport allows it: each is
@@ -5283,6 +5363,17 @@ class _NotYet(Exception):
 class _Local(str):
     """Why a file could not be sent that is about this computer's copy, not the
     authority's answer (the answer for a file is None, or a reason from it)."""
+
+
+_HASH = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _a_hash(sha: str) -> str:
+    """A file's hash as given (64 hex digits), else ValidationError."""
+    sha = sha.strip().lower()
+    if not _HASH.match(sha):
+        raise ValidationError(f"Not a file hash: '{sha[:70]}'")
+    return sha
 
 
 class _Stopped(str):

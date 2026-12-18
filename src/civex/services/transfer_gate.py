@@ -8,9 +8,10 @@ A transfer is no longer wanted when
   (asked every time, never remembered);
 - it is **stopping**: the whole run ends (a shutdown, a pause, a person
   cancelling a move, the authority cleared); once yes, always yes; or
-- **this file** is no longer to move (`judge`): its fields are set to stay on
-  the devices that have it, its collection's files are now fetched only when
-  opened, a person cancelled it.
+- **this file** is no longer to move: a person cancelled it (`cancelled`,
+  the holds of `transfer_holds`), its fields are set to stay on the devices
+  that have it, or its collection's files are now fetched only when opened
+  (`judge`).
 
 The answer is worked out from the state as it is now, not from an event: a
 setting can arrive by sync from another device in the middle of an upload,
@@ -29,12 +30,13 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import Protocol
 
 # The reasons a gate gives (a file's own reason comes from `judge`).
 HALTED = "halted"
 STOPPING = "stopping"
+CANCELLED = "cancelled"
 
 Judge = Callable[[list[str]], Mapping[str, str]]
 
@@ -53,7 +55,8 @@ class TransferGate:
     and once true, always true). `halted()`: an instant reason to end every
     transfer now that may be lifted (asked every time). `judge(shas)`: of
     these files, those no longer to move, each with why (asked on the owning
-    thread only). A gate with none of them always says yes, so a transfer
+    thread only). `cancelled()`: the files a person cancelled, on any thread
+    (cheap: `TransferHolds.held`). A gate with none of them always says yes, so a transfer
     with nothing that could stop it still asks, in the one place."""
 
     def __init__(
@@ -62,12 +65,14 @@ class TransferGate:
         should_stop: Callable[[], bool] | None = None,
         halted: Callable[[], bool] | None = None,
         judge: Judge | None = None,
+        cancelled: Callable[[], Collection[str]] | None = None,
         every: float = 0.5,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._should_stop = should_stop
         self._halted = halted
         self._judge = judge
+        self._cancelled = cancelled
         self._every = every
         self._clock = clock
         self._owner = threading.get_ident()
@@ -99,7 +104,9 @@ class TransferGate:
         """This file's own reason not to move (not the run's), from the last
         answer: refreshed first, on the owning thread, when it is stale or
         does not cover this file yet (another thread has to wait for the
-        owning one to refresh)."""
+        owning one to refresh). A cancel is read each time."""
+        if self._cancelled is not None and sha in self._cancelled():
+            return CANCELLED
         if self._judge is None:
             return None
         with self._lock:
@@ -139,10 +146,15 @@ class TransferGate:
         """Of these files (about to be queued), those no longer to move, each
         with why: worked out now. On the owning thread only."""
         listed = list(dict.fromkeys(shas))
-        if self._judge is None or not listed:
+        if not listed:
             return {}
-        self._own()
-        return dict(self._judge(listed))
+        held = set(self._cancelled()) if self._cancelled is not None else set()
+        out = {sha: CANCELLED for sha in listed if sha in held}
+        rest = [sha for sha in listed if sha not in out]
+        if self._judge is not None and rest:
+            self._own()
+            out.update(self._judge(rest))
+        return out
 
     def refresh(self, force: bool = False) -> None:
         """Work out again which of the files under way are no longer to move,

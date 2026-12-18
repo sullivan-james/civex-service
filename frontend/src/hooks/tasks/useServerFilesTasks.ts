@@ -4,7 +4,13 @@ import type { BackgroundTask } from '../../utils/backgroundTasks'
 import { describeSyncProgress } from '../../utils/syncProgress'
 import { formatSize } from '../../utils/storage'
 import { useFileListing } from '../useFileListing'
-import { useRemoteStatus, useSendFilesNow, useUpdateRemote } from '../useRemote'
+import {
+  useFetchFilesNow,
+  useRemoteStatus,
+  useSendFilesNow,
+  useStopAllFiles,
+  useUpdateRemote,
+} from '../useRemote'
 import { useLoadedVolumeLabel } from '../useStore'
 
 /** Every collection's files, as the explorer lists them, narrowed. */
@@ -23,6 +29,8 @@ const MISSING = `${ALL_FILES}&files.place=missing`
 export function useServerFilesTasks(): BackgroundTask[] {
   const { data } = useRemoteStatus()
   const sendNow = useSendFilesNow()
+  const fetchNow = useFetchFilesNow()
+  const stopAll = useStopAllFiles()
   const update = useUpdateRemote()
   const name = useLoadedVolumeLabel()
   const offered = Boolean(
@@ -40,16 +48,31 @@ export function useServerFilesTasks(): BackgroundTask[] {
   return data
     ? serverFilesTasks(
         data,
-        { disabled: sendNow.isPending, onClick: () => sendNow.mutate() },
+        {
+          disabled: sendNow.isPending,
+          onClick: () => sendNow.mutate(undefined),
+        },
         {
           disabled: update.isPending,
           bytes,
           onClick: () => update.mutate({ download_files: 'all' }),
         },
         name,
+        {
+          stopAll: {
+            disabled: stopAll.isPending,
+            onClick: () => stopAll.mutate(),
+          },
+          fetch: {
+            disabled: fetchNow.isPending,
+            onClick: () => fetchNow.mutate(undefined),
+          },
+        },
       )
     : []
 }
+
+type Action = { disabled: boolean; onClick: () => void }
 
 export function serverFilesTasks(
   data: RemoteStatus,
@@ -57,6 +80,8 @@ export function serverFilesTasks(
   keepAll?: { disabled: boolean; onClick: () => void; bytes?: number },
   /** What a drive is called, from its key. */
   name: (key: string) => string = (key) => key,
+  /** Stop all (cancels what is queued), and fetching cancelled downloads. */
+  moves?: { stopAll: Action; fetch: Action },
 ): BackgroundTask[] {
   if (!data.configured) return []
   const tasks: BackgroundTask[] = []
@@ -78,7 +103,10 @@ export function serverFilesTasks(
           ? { fraction: text.fraction, label: text.title, count: text.count }
           : undefined,
       detail: text.note ?? (text.fraction != null ? undefined : text.detail),
-      actions: [{ label: 'See files', to: UNSENT }],
+      actions: [
+        ...(moves ? [{ label: 'Stop all', ...moves.stopAll }] : []),
+        { label: 'See files', to: UNSENT },
+      ],
     })
   } else if (data.files_to_send > 0) {
     const canGo = waiting ? waiting.ready > 0 : true
@@ -96,6 +124,25 @@ export function serverFilesTasks(
       ],
     })
   }
+
+  const cancelledUp = data.files_cancelled_up ?? 0
+  if (cancelledUp > 0)
+    tasks.push({
+      id: 'server-files-cancelled-up',
+      tone: 'info',
+      icon: Upload,
+      title: `${plural(cancelledUp, 'upload')} cancelled`,
+      actions: [{ label: 'Send now', ...send }],
+    })
+  const cancelledDown = data.files_cancelled_down ?? 0
+  if (cancelledDown > 0 && moves)
+    tasks.push({
+      id: 'server-files-cancelled-down',
+      tone: 'info',
+      icon: Download,
+      title: `${plural(cancelledDown, 'download')} cancelled`,
+      actions: [{ label: 'Fetch', ...moves.fetch }],
+    })
 
   const staying = waiting?.staying ?? 0
   if (staying > 0)

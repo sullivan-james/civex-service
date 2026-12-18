@@ -932,6 +932,11 @@ class RecordService:
         # Of these files, those the authority hasn't said it holds (set by
         # `context.py`; nothing when the project follows no authority).
         self.not_on_server: Callable[[set[str]], set[str]] = lambda _: set()
+        # The uploads and downloads a person cancelled here (`SyncService.
+        # cancelled`): said on the file's location as `cancelled`.
+        self.cancelled_transfers: Callable[
+            [], tuple[frozenset[str], frozenset[str]]
+        ] = lambda: (frozenset(), frozenset())
         # Of these (record -> files it cites), the pairs a device sent lately
         # (an authority only): such a file on no drive is `arriving`, its
         # device still uploading.
@@ -1433,6 +1438,9 @@ class RecordService:
         )
         from_server = None in volume_of.values() and following
         unsent = self.not_on_server(wanted) if following else set()
+        held_up, held_down = (
+            self.cancelled_transfers() if following else (frozenset(), frozenset())
+        )
         # Not here, and the server said it hasn't got it: nobody can fetch it,
         # so it is said as missing, with which computer added it. (Not asked
         # about yet: on the server, as usual, until the server is asked.)
@@ -1474,6 +1482,7 @@ class RecordService:
                     "reason": "Not downloaded to this computer yet.",
                     "fix": "Opening or exporting it downloads it from the server.",
                     "sent": sha not in unsent,
+                    **({"cancelled": True} if sha in held_down else {}),
                 }
             if volume is None and (record_id, sha or "") in arriving:
                 return arriving_location()
@@ -1499,6 +1508,7 @@ class RecordService:
                 # Whether the server holds it (False: other devices can't get
                 # it yet). Only said while this project syncs.
                 **({"sent": sha not in unsent} if following else {}),
+                **({"cancelled": True} if sha in held_up and sha in unsent else {}),
             }
 
         return location
