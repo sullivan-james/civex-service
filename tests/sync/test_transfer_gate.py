@@ -9,7 +9,6 @@ from __future__ import annotations
 import inspect
 import io
 import logging
-import multiprocessing
 import threading
 import time
 from collections import Counter
@@ -537,8 +536,8 @@ def test_the_cancel_routes_need_a_project_that_follows_a_server(client):
 # -- review: the holds file, the gate's bookkeeping, a lifted cancel -------------
 
 
-def _hold_many(path: str, prefix: str, n: int) -> None:
-    holds = TransferHolds(path)  # type: ignore[arg-type]
+def _hold_many(path, prefix: str, n: int) -> None:
+    holds = TransferHolds(path)
     for i in range(n):
         holds.hold(UP, [f"{prefix}{i}"])
 
@@ -546,24 +545,34 @@ def _hold_many(path: str, prefix: str, n: int) -> None:
 def test_cancels_made_at_the_same_time_are_all_kept(tmp_path):
     """Threads with their own holds objects, and another process, change the
     file at once: no cancel is lost and no temporary file is left."""
-    from pathlib import Path
+    import subprocess
+    import sys
 
+    other = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from civex.services.transfer_holds import UP, TransferHolds\n"
+            "h = TransferHolds(sys.argv[1])\n"
+            "for i in range(40): h.hold(UP, [f'p-{i}'])\n",
+            str(tmp_path),
+        ]
+    )
     workers = [
-        threading.Thread(target=_hold_many, args=(Path(tmp_path), f"t{t}-", 25))
+        threading.Thread(target=_hold_many, args=(tmp_path, f"t{t}-", 40))
         for t in range(4)
     ]
-    proc = multiprocessing.get_context("fork").Process(
-        target=_hold_many, args=(Path(tmp_path), "p-", 25)
-    )
-    proc.start()
     for w in workers:
         w.start()
     for w in workers:
         w.join()
-    proc.join(30)
-    assert proc.exitcode == 0
-    held = TransferHolds(tmp_path).held(UP)
-    assert len(held) == 125
+    try:
+        assert other.wait(timeout=60) == 0
+    finally:
+        if other.poll() is None:
+            other.kill()
+    assert len(TransferHolds(tmp_path).held(UP)) == 200
     assert not list(tmp_path.glob(".*.tmp"))
 
 
@@ -716,3 +725,80 @@ def test_cancelled_downloads_are_counted_in_a_few_queries_for_many(
     many = [f"{i:064x}" for i in range(1200)] + [shas["scan"]]
     TransferHolds(phone.config.civex_dir).hold(DOWN, many)
     assert phone.sync_svc.cancelled_counts() == (0, 1)  # only one is cited
+
+
+def test_every_file_a_pack_brought_is_let_go_by_the_gate(
+    project,
+    server,  # noqa: F811
+    monkeypatch,
+):
+    """Files that come down in a pack are forgotten by the gate once settled,
+    as those fetched alone are: what it keeps stays as small as what moves."""
+    url, _, authority = server
+    laptop, shas = _laptop(project, server, {"a": 2000, "b": 2000, "c": 2000})
+    laptop.sync_svc.send_files()
+    laptop.commit()
+    _, invite = authority.device_keys.invite("phone")
+    authority.commit()
+    phone = project("phone")
+    assert phone.sync_svc.connect(url, invite) == "joined"
+    phone.config.sync.download_files = "all"
+    phone.config_store.save(phone.config)
+    phone.commit()
+    phone.sync_svc.sync()
+    phone.commit()
+    packs: list[list[str]] = []
+    real_pack = HttpSyncTransport.fetch_pack
+    gates: list[TransferGate] = []
+
+    def fetch_pack(self, shas_, stop=None):
+        packs.append(list(shas_))
+        gates.append(self.gate)
+        return real_pack(self, shas_, stop)
+
+    monkeypatch.setattr(HttpSyncTransport, "fetch_pack", fetch_pack)
+    assert phone.sync_svc.fetch_files().fetched == 3
+    assert sorted(s for p in packs for s in p) == sorted(shas.values())
+    assert not gates[0]._watched and not gates[0]._known  # noqa: SLF001
+
+
+def test_send_now_leaves_cancels_be_unless_asked(project, server, monkeypatch):  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    from civex.server.app import create_app
+    from civex.services.sync_jobs import sync_jobs
+
+    monkeypatch.setattr(sync_jobs, "send_now", lambda *a, **k: None)
+    monkeypatch.setattr(sync_jobs, "fetch_now", lambda *a, **k: None)
+    laptop, shas = _laptop(project, server, {"scan": 3000})
+    sha = shas["scan"]
+    monkeypatch.chdir(laptop.config.project_root)
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    r = client.post("/api/remote/files/cancel", json={"sha256": [sha.upper()]})
+    assert r.status_code == 200 and r.json() == {"cancelled": 1, "unknown": []}
+    r = client.post("/api/remote/files/send", json={})
+    assert r.status_code == 202 and r.json()["lifted"] == 0
+    assert laptop.sync_svc.cancelled()[0] == {sha}
+    r = client.post("/api/remote/files/send", json={"sha256": ["e" * 64]})
+    assert r.json()["unknown"] == ["e" * 64]
+    r = client.post("/api/remote/files/send", json={"cancelled": True})
+    assert r.json()["lifted"] == 1
+    assert laptop.sync_svc.cancelled()[0] == frozenset()
+    r = client.post("/api/remote/files/cancel", json={"sha256": ["nope"]})
+    assert r.status_code in (400, 422)
+
+
+def test_the_cli_names_hashes_that_matched_nothing(project, server, monkeypatch):  # noqa: F811
+    from typer.testing import CliRunner
+
+    from civex.main import app
+
+    laptop, shas = _laptop(project, server, {"scan": 3000})
+    monkeypatch.chdir(laptop.config.project_root)
+    runner = CliRunner()
+    out = runner.invoke(app, ["sync", "cancel", shas["scan"], "d" * 64])
+    assert out.exit_code == 0, out.output
+    assert "Cancelled 1" in out.output and "dddddddddddd" in out.output
+    bad = runner.invoke(app, ["sync", "send", "nope"])
+    assert bad.exit_code != 0 and "Traceback" not in bad.output
+    assert laptop.sync_svc.cancelled()[0] == {shas["scan"]}

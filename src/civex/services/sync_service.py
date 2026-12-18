@@ -4419,10 +4419,14 @@ class SyncService:
                 stop.set()
             if mine.is_set():
                 # Stopped during this attempt (and the stop holds for all of
-                # it, even if a cancel was lifted meanwhile): what came is not
-                # kept and nothing is noted against the server (a big one's
+                # it, even if a cancel was lifted meanwhile). A file that came
+                # whole is kept unless it is no longer wanted; one cut short is
+                # not, and nothing is noted against the server (a big one's
                 # ranges stay for next time). A pass that ends leaves it for
                 # the next one; a file no longer wanted is simply not here.
+                whole = got is not None and getattr(got, "digest", sha) == sha
+                if whole and (stop.is_set() or gate.unwanted(sha) is None):
+                    return got
                 if got is not None:
                     got.close()
                 return None if stop.is_set() else _UNWANTED

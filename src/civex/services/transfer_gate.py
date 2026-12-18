@@ -86,6 +86,9 @@ class TransferGate:
         # answer about them.
         self._watched: set[str] = set()
         self._known: set[str] = set()  # judged by the last answer
+        # The last page judged before it began (`judge`): not asked about
+        # again at its first part. Only the last, so it stays page-sized.
+        self._page: set[str] = set()
         self._unwanted: dict[str, str] = {}
 
     # -- the check ----------------------------------------------------------
@@ -113,7 +116,7 @@ class TransferGate:
             return None
         with self._lock:
             self._watched.add(sha)
-            new = sha not in self._known
+            new = sha not in self._known and sha not in self._page
         if threading.get_ident() == self._owner:
             self.refresh(force=new)  # a file not judged yet is judged now
         with self._lock:
@@ -157,7 +160,7 @@ class TransferGate:
             self._own()
             out.update(self._judge(rest))
             with self._lock:  # judged now: not asked again on first sight
-                self._known.update(sha for sha in rest if sha not in out)
+                self._page = {sha for sha in rest if sha not in out}
         return out
 
     def refresh(self, force: bool = False) -> None:
@@ -184,19 +187,18 @@ class TransferGate:
                 exc_info=True,
             )
             with self._lock:
-                self._known.update(watched)  # not asked again until it is due
+                self._known = set(watched)  # not asked again until it is due
             return
         with self._lock:
-            for sha in watched:
-                self._unwanted.pop(sha, None)
-            self._unwanted.update(answer)
-            self._known.update(watched)
+            self._unwanted = answer
+            self._known = set(watched)
 
     def done(self, sha: str) -> None:
         """A transfer is over (arrived, failed, stopped): no longer watched."""
         with self._lock:
             self._watched.discard(sha)
             self._known.discard(sha)
+            self._page.discard(sha)
             self._unwanted.pop(sha, None)
 
     def _own(self) -> None:
