@@ -118,6 +118,16 @@ Files move in the background, on their own, beside syncing.
   links, and a big download is kept in `_civex/incoming` with the ranges that
   arrived, so a try after a stop fetches only the others. An authority with its
   files on drives streams them as before.
+- **A change of mind stops a file mid-way:** every transfer asks, at each
+  part (each chunk or range of a download), whether it is still wanted, from
+  the settings as they are now, wherever they were changed (here, or on
+  another device and synced). A field set to keep its files on devices stops
+  its uploads at the next part, and a collection set to fetch its files when
+  opened stops its background downloads the same way; the other files carry on.
+  What arrived is kept for a later try (parts with the authority, ranges in
+  `_civex/incoming`) and nothing stored is removed; a clean-up
+  (`civex store gc`) later removes uploads that were never finished, after a
+  day.
 - **Packs and parts:** small files go many to a request (`file_packs`; about
   32 MiB or 100 files, four requests at a time, answered per file), and a big
   file goes in 16 MiB parts four at a time (S3 multipart in a bucket, else
