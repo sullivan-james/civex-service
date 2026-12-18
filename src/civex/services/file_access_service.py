@@ -50,6 +50,7 @@ from civex.domain.file_access import (
     arriving_location,
     kept_location,
     PLACE_SENT,
+    PLACE_WORDS,
     PLACE_UNSENT,
     SERVER_STATES,
     server_state,
@@ -174,7 +175,7 @@ class FileAccessService:
         other._records = records
         return other
 
-    def _drive_key(self, ref: str) -> str:
+    def drive_key(self, ref: str) -> str:
         """The key of the drive `ref` names (its key or label, any case)."""
         try:
             return self._drives().resolve_volume(ref)
@@ -185,14 +186,14 @@ class FileAccessService:
         """A place filter as `in_place` reads it: a drive named by its label
         becomes its key; a word for a kind of place (`server`, `here`, ...)
         or an unknown name stays as it is."""
-        if place is None or self._volumes is None:
+        if place is None or self._volumes is None or place in PLACE_WORDS:
             return place
         try:
             return self._volumes.resolve_volume(place)
         except NotFoundError:
             return place
 
-    def _volume_label(self, name: str) -> str:
+    def volume_label(self, name: str) -> str:
         """What volume `name` is called, for what a person reads."""
         return self._volumes.volume_label(name) if self._volumes else name
 
@@ -312,7 +313,7 @@ class FileAccessService:
                 cast(Any, found.items).mark_absent(
                     lambda sha: why.get(sha, not_on_server_yet(None))
                 )
-        found.unavailable = _unavailable_groups(found.items, self._volume_label)
+        found.unavailable = _unavailable_groups(found.items, self.volume_label)
         kinds = [k for k in src.kinds() if not selection.files or self._file_columns(k)]
         drafts = [
             _Draft(spec, kind, None, src.rows_of_kind(kind))
@@ -407,7 +408,7 @@ class FileAccessService:
         every = [*front, *rest]
         return FilePlan(
             items=every,
-            unavailable=_unavailable_groups(every, self._volume_label),
+            unavailable=_unavailable_groups(every, self.volume_label),
             duplicates_dropped=dropped,
             named=sum(1 for i in front if i.record_id in first),
         )
@@ -426,7 +427,7 @@ class FileAccessService:
                 plan.items[n] = dataclasses.replace(
                     item, state="absent", available=False, reason=reason, fix=fix
                 )
-        plan.unavailable = _unavailable_groups(plan.items, self._volume_label)
+        plan.unavailable = _unavailable_groups(plan.items, self.volume_label)
         return plan
 
     def _fetch(
@@ -660,7 +661,7 @@ class FileAccessService:
             items = [self._with_source(i) for i in items]
         return FilePlan(
             items=items,
-            unavailable=_unavailable_groups(items, self._volume_label),
+            unavailable=_unavailable_groups(items, self.volume_label),
             duplicates_dropped=dropped,
             paths=paths,
             records=records,
@@ -1495,7 +1496,7 @@ class FileAccessService:
         `<volume>/_exports` on a volume outside the project."""
         if location == PROJECT:
             return self._civex_dir / PROJECT_EXPORTS
-        location = self._drive_key(location)
+        location = self.drive_key(location)
         if self._in_project(location):
             return self._civex_dir / PROJECT_EXPORTS
         return self._drives().volume_path(location) / VOLUME_EXPORTS
@@ -1574,7 +1575,7 @@ class FileAccessService:
             )
         else:
             location = (
-                PROJECT if volume in (None, "", PROJECT) else self._drive_key(volume)
+                PROJECT if volume in (None, "", PROJECT) else self.drive_key(volume)
             )
         if plan.items or plan.tables:
             self._check_writable(location)
@@ -2284,7 +2285,7 @@ class FileAccessService:
     ) -> tuple[MovePlan, list[str]]:
         """`plan_move`'s plan and `shas_to_move`'s content from one pass (the
         transfer's steps cost a lookup per batch of files)."""
-        volume = self._drive_key(volume)
+        volume = self.drive_key(volume)
         size = {i.sha256: i.size for i in items}
         on_drives = sorted({i.sha256 for i in items if place_of(i)[1] == "drive"})
         remote = {i.sha256 for i in items if place_of(i)[1] == "server"}
@@ -2343,6 +2344,7 @@ class FileAccessService:
         the server are downloaded straight onto it; returns the content a
         move has to carry from other drives (each once), how many were
         downloaded there, and the plan."""
+        volume = self.drive_key(volume)
         plan, moving = self._move(items, volume, progress)
         remote = [i for i in items if place_of(i)[1] == "server"]
         fetched = self._fetch(

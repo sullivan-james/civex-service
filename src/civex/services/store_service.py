@@ -16,6 +16,7 @@ from civex.domain.dtos import (
     StorageLocation,
     VolumeStatus,
 )
+from civex.domain.file_access import PLACE_WORDS
 from civex.domain.placement import PLACEMENT_POLICIES, PLACEMENT_SPILL
 from civex.domain.exceptions import (
     AlreadyExistsError,
@@ -104,6 +105,8 @@ class StoreService:
             raise
         if add_to_queue:
             sc.volume_queue.append(name)
+        # The same key added again is that volume again.
+        sc.removed_volumes = [k for k in sc.removed_volumes if k != name]
         self._config_store.save(self._config)
 
     def adopt_volume(self, name: str) -> VolumeStatus:
@@ -158,18 +161,28 @@ class StoreService:
                 f"A volume's name can be at most {_LABEL_MAX} characters."
             )
         wanted = label.casefold()
-        for other, vc in sc.volumes.items():
+        if wanted in PLACE_WORDS and wanted != name.casefold():
+            raise ValidationError(
+                f"'{label}' means a kind of place in Civex; choose another name."
+            )
+        # Judged against config.toml as it is now, not this process's copy.
+        fresh = self._config_store.load()
+        current = fresh.store_config
+        if name not in current.volumes:
+            raise NotFoundError(f"Volume '{ref}' not found")
+        for other, vc in current.volumes.items():
             if other == name:
                 continue
             if wanted in (other.casefold(), vc.display.casefold()):
                 raise AlreadyExistsError(
                     f"Another volume is already called '{vc.display}'"
                 )
+        if wanted in {k.casefold() for k in current.removed_volumes}:
+            raise AlreadyExistsError(
+                f"'{label}' was the name of a removed volume; choose another name."
+            )
         new = None if label == name else label
-        fresh = self._config_store.load()
-        if name not in fresh.store_config.volumes:
-            raise NotFoundError(f"Volume '{ref}' not found")
-        fresh.store_config.volumes[name].label = new
+        current.volumes[name].label = new
         self._config_store.save(fresh)
         sc.volumes[name].label = new
         return name
@@ -222,6 +235,8 @@ class StoreService:
         for cid in homed:
             del sc.placement[cid]
         del sc.volumes[name]
+        if name not in sc.removed_volumes:
+            sc.removed_volumes.append(name)
         self._config_store.save(self._config)
 
     def queue(self) -> list[str]:

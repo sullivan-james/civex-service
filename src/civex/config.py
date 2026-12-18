@@ -506,6 +506,10 @@ class StoreConfig:
     # collection id -> home volume. Per-machine like the volumes it names, so
     # it lives here and not on the collection (which dump/sync carry elsewhere).
     placement: dict[str, PlacementConfig] = field(default_factory=dict)
+    # Keys of volumes removed from this project. Something saved may still
+    # name one (an export, a move); it must never be read as another volume
+    # that happens to be called that, so no label may take one.
+    removed_volumes: list[str] = field(default_factory=list)
 
     def homes(self) -> dict[str, str]:
         """Collection id -> its home drive, for drives that exist."""
@@ -516,9 +520,10 @@ class StoreConfig:
         }
 
     def label_of(self, name: str) -> str:
-        """What volume `name` is called for display: its label, else the name
-        itself (also for a volume this computer does not know)."""
-        vc = self.volumes.get(name) or self.volumes.get(self.find_volume(name) or "")
+        """What the volume whose key is `name` is called: its label, else the
+        key itself (also for a volume this computer does not know). Keys only:
+        a name someone typed goes through `find_volume` first."""
+        vc = self.volumes.get(name)
         return vc.display if vc is not None else name
 
     def find_volume(self, ref: str) -> str | None:
@@ -532,6 +537,8 @@ class StoreConfig:
         for name in self.volumes:
             if name.casefold() == wanted:
                 return name
+        if wanted in {k.casefold() for k in self.removed_volumes}:
+            return None  # a removed volume's key is never another's label
         for name, vc in self.volumes.items():
             if vc.label is not None and vc.label.casefold() == wanted:
                 return name
@@ -645,6 +652,29 @@ def load_config_at(root: Path) -> Config:
     return parse_config(data, root)
 
 
+def _warn_label_clashes(sc: StoreConfig) -> None:
+    """Say so when a hand-edited config.toml gives two volumes the same
+    name, or one the key of another: it still loads (a key always means its
+    own volume), but the label can't name a volume."""
+    import logging
+
+    taken: dict[str, str] = {k.casefold(): k for k in sc.volumes}
+    taken.update({k.casefold(): k for k in sc.removed_volumes})
+    for name, vc in sc.volumes.items():
+        if vc.label is None:
+            continue
+        other = taken.get(vc.label.casefold())
+        if other is not None and other != name:
+            logging.getLogger(__name__).warning(
+                "Volume '%s' is labelled '%s', which is already the name of "
+                "volume '%s'; rename one of them (civex store rename).",
+                name,
+                vc.label,
+                other,
+            )
+        taken.setdefault(vc.label.casefold(), name)
+
+
 def parse_config(data: dict, root: Path) -> Config:
     """A `Config` from what a config.toml holds (the parsed TOML), for the
     project at `root`. Pure: whoever keeps the text (a file beside the
@@ -698,7 +728,9 @@ def parse_config(data: dict, root: Path) -> Config:
             full_below_gb=float(sd.get("full_below_gb", 1.0)),
             placement=placement,
             s3=s3,
+            removed_volumes=[str(k) for k in sd.get("removed_volumes", [])],
         )
+        _warn_label_clashes(store)
 
     ai: AIConfig | None = None
     ai_data = data.get("ai", {})
@@ -912,6 +944,7 @@ def render_config(config: Config) -> str:
             and sc.warn_below_pct == 10.0
             and sc.full_below_gb == 1.0
             and not sc.placement
+            and not sc.removed_volumes
             and sc.s3 is None
         )
         if not is_default:
@@ -922,6 +955,9 @@ def render_config(config: Config) -> str:
                 f"warn_below_pct = {sc.warn_below_pct}\n",
                 f"full_below_gb = {sc.full_below_gb}\n",
             ]
+            if sc.removed_volumes:
+                removed = ", ".join(_tv(k) for k in sc.removed_volumes)
+                lines.append(f"removed_volumes = [{removed}]\n")
             for vol in sc.volumes.values():
                 key = f"store.volumes.{_tk(vol.name)}"
                 lines.append(f"\n[{key}]\n")

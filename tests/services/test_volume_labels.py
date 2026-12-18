@@ -275,3 +275,65 @@ def test_volumes_are_checked_in_one_place() -> None:
         if pattern.search(p.read_text(encoding="utf-8"))
     }
     assert found <= allowed, found - allowed
+
+
+@pytest.mark.parametrize(
+    "word", ["server", "Missing", "HERE", "unreachable", "arriving", "kept", "Project"]
+)
+def test_a_drive_cannot_be_called_a_kind_of_place(
+    ctx: AppContext, tmp_path: Path, word: str
+) -> None:
+    _labelled(ctx, tmp_path)
+    with pytest.raises(ValidationError):
+        ctx.store_svc.rename_volume("ext", word)
+    # A place word in a filter keeps its meaning.
+    assert ctx.file_access_svc._place_key("server") == "server"
+
+
+def test_a_removed_volumes_key_never_names_another_volume(
+    ctx: AppContext, tmp_path: Path
+) -> None:
+    ctx.store_svc.add_volume("old", str(_drive(tmp_path, "old")))
+    ctx.store_svc.add_volume("ext", str(_drive(tmp_path, "ext")))
+    ctx.store_svc.remove_volume("old", force=True)
+
+    with pytest.raises(AlreadyExistsError):
+        ctx.store_svc.rename_volume("ext", "OLD")
+    sc = load_config().store_config
+    assert sc.removed_volumes == ["old"] and sc.find_volume("old") is None
+    # A hand-edited label can't make it resolve either.
+    sc.volumes["ext"].label = "old"
+    assert sc.find_volume("old") is None
+    assert sc.label_of("old") == "old"
+
+
+def test_rename_is_judged_against_config_toml_as_it_is_now(
+    ctx: AppContext, tmp_path: Path
+) -> None:
+    ctx.store_svc.add_volume("ext", str(_drive(tmp_path, "ext")))
+    ctx.store_svc.add_volume("usb", str(_drive(tmp_path, "usb")))
+    # Another process names usb meanwhile.
+    other = load_config()
+    other.store_config.volumes["usb"].label = "Archive"
+    from civex.config import save_config
+
+    save_config(other)
+    with pytest.raises(AlreadyExistsError):
+        ctx.store_svc.rename_volume("ext", "archive")
+
+
+def test_clashing_hand_edited_labels_load_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    import tomllib
+
+    text = (
+        '[db]\nurl = "sqlite:///_civex/civex.db"\n\n'
+        '[store]\nvolume_queue = ["a", "b"]\n\n'
+        '[store.volumes.a]\npath = "/mnt/a"\nlabel = "b"\n\n'
+        '[store.volumes.b]\npath = "/mnt/b"\n'
+    )
+    with caplog.at_level("WARNING"):
+        sc = parse_config(tomllib.loads(text), tmp_path).store_config
+    assert "already the name of volume 'b'" in caplog.text
+    assert sc.find_volume("b") == "b"  # a key always means its own volume

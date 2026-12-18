@@ -138,3 +138,15 @@ def test_requests_name_a_volume_by_key_or_label(
     gc = client.post("/api/store/gc", json={"volume": "lab archive"})
     assert gc.status_code == 200, gc.text
     assert client.post("/api/store/gc", json={"volume": "nope"}).status_code == 404
+
+
+def test_a_refused_change_leaves_the_name_as_it_was(
+    client: TestClient, tmp_path: Path
+) -> None:
+    _add(client, tmp_path, "ext")
+    r = client.patch(
+        "/api/store/volumes/ext", json={"label": "Lab archive", "state": "bogus"}
+    )
+    assert r.status_code == 422
+    listed = {v["name"]: v for v in client.get("/api/store/volumes").json()}
+    assert listed["ext"]["label"] == "ext"

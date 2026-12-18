@@ -173,6 +173,19 @@ PLACE_UNREACHABLE = "unreachable"  # on a drive of this computer that can't
 PLACE_SENT = "sent"  # the server holds it
 PLACE_UNSENT = "unsent"  # on a drive here (readable or not), not on the server
 SERVER_STATES = (PLACE_SENT, PLACE_UNSENT)
+# Words that mean a kind of place, never a drive: no drive may be called one,
+# so a place filter or a destination can't be taken for a drive.
+PLACE_WORDS = frozenset(
+    {
+        PLACE_SERVER,
+        PLACE_MISSING,
+        PLACE_ARRIVING,
+        PLACE_KEPT,
+        PLACE_HERE,
+        PLACE_UNREACHABLE,
+        PROJECT,
+    }
+)
 
 
 def place_of(item: FileItem) -> tuple[str, str]:

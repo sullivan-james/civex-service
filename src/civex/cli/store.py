@@ -192,6 +192,7 @@ def store_adopt(
     """
     ctx = get_ctx()
     try:
+        name = ctx.config.store_config.resolve_volume(name)
         if not yes:
             status = ctx.store_svc.volume_stats()
             current = next((v for v in status if v["name"] == name), None)
@@ -231,6 +232,7 @@ def store_update(
     elif clear_allocation:
         alloc = None
     try:
+        name = ctx.config.store_config.resolve_volume(name)
         ctx.store_svc.update_volume(name, path=path, allocated_gb=alloc)
         shown = ctx.config.store_config.label_of(name)
         console.print(f"[green]Updated volume '{shown}'.[/green]")
@@ -253,6 +255,7 @@ def store_remove(
     """Remove a volume from the configuration (does not delete files)."""
     ctx = get_ctx()
     try:
+        name = ctx.config.store_config.resolve_volume(name)
         shown = ctx.config.store_config.label_of(name)
         ctx.store_svc.remove_volume(name, force=force)
         console.print(f"[green]Removed volume '{shown}'.[/green]")
@@ -403,8 +406,8 @@ def place_set(
     ctx = get_ctx()
     try:
         dataset = ctx.dataset_svc.get(collection)
-        ctx.store_svc.set_placement(str(dataset.id), volume, on_unavailable)
-        shown = ctx.config.store_config.label_of(volume)
+        place = ctx.store_svc.set_placement(str(dataset.id), volume, on_unavailable)
+        shown = ctx.config.store_config.label_of(place.volume)
         console.print(
             f"[green]New files for '{collection}' now go to '{shown}'"
             f" ({on_unavailable} when it is unavailable).[/green]"

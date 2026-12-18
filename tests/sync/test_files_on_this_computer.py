@@ -185,6 +185,30 @@ def test_moving_a_file_only_on_the_server_downloads_it_onto_that_drive(pair, tmp
     assert phone.file_svc._store.locate_volumes([ref.sha256]) == {ref.sha256: "archive"}
 
 
+def test_a_drive_named_by_its_label_takes_the_download_too(pair, tmp_path):
+    """The drive is named the way a person knows it; the file still goes
+    straight onto it."""
+    from civex.domain.file_access import FileSelection
+    from civex.domain.query import RecordQuery
+
+    laptop, phone, record = pair
+    ref = _with_file(laptop, record, b"to the labelled archive")
+    phone.sync_svc.sync()
+    drive = tmp_path / "archive-drive"
+    drive.mkdir()
+    phone.store_svc.add_volume("archive", str(drive))
+    phone.store_svc.rename_volume("archive", "Lab archive")
+    phone.commit()
+    svc = phone.file_access_svc
+    items = svc.chosen(FileSelection(query=RecordQuery(dataset="study")))
+
+    shas, downloaded, _ = svc.to_move(items, "lab ARCHIVE")
+    phone.commit()
+
+    assert (shas, downloaded) == ([], 1)
+    assert phone.file_svc._store.locate_volumes([ref.sha256]) == {ref.sha256: "archive"}
+
+
 def test_a_download_says_how_many_listed_files_it_covers_and_where_the_rest_are(
     pair, authority
 ):
