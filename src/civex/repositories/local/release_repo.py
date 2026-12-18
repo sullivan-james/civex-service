@@ -117,6 +117,13 @@ class LocalReleaseRepository:
             return func.gen_random_uuid()
         return func.lower(func.hex(func.randomblob(16)))
 
+    def mark_indexed(self, release_id: uuid.UUID) -> None:
+        """Say this copy has written the release's file_references rows (as
+        `own_cited` does), for a release that owned its files by content."""
+        self._s.execute(
+            update(Release).where(Release.id == release_id).values(indexed=True)
+        )
+
     def own(self, release_id: uuid.UUID, shas: list[str]) -> None:
         """Make the release own these files (its bundle, or what its bundle
         cites once it is here), each pointing at its newest copy here (None

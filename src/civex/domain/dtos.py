@@ -197,6 +197,29 @@ class ResolvedSchema:
     deleted_by_id: dict[str, DeletedField] = field(default_factory=dict)
 
 
+def values_by_name(
+    data: dict[str, Any], id_to_name: dict[str, str], names: Any
+) -> dict[str, Any]:
+    """A record's stored values (keyed by field id) keyed by field name: the
+    one rule for it. `id_to_name` and `names` (field names) are its kind's
+    fields as resolved (`ResolvedSchema`), own and inherited.
+
+    A record's data is the values of the fields its kind has. A deleted
+    field's value stays in the stored data (so a restore brings it back) but
+    isn't one of them. Nor is a value left under a key that names no field at
+    all: the id of a field that is gone for good (its kind was purged, or the
+    record's kind no longer sits under the one that had it), or a name kept
+    from before values were stored by field id whose field has since gone.
+    Passed through, it would read as a field no kind has, and a bundle or a
+    release of the record could not be read back ("A line of records.jsonl
+    can't be read")."""
+    return {
+        id_to_name.get(k, k): v
+        for k, v in data.items()
+        if k in id_to_name or k in names
+    }
+
+
 @dataclass
 class FieldValueDTO:
     """One value of one record, described for a person: the record's name, where
@@ -1003,6 +1026,32 @@ class ReleaseDTO:
         if self.local_seq is not None:
             out["local_seq"] = self.local_seq
         return out
+
+
+@dataclass
+class ReleaseCaptureDTO:
+    """What a release asked for now will hold, taken as it is
+    (`ReleaseService.capture`): make the release from it later with
+    `create(capture=id)` and it is the data as it was at `created_at`."""
+
+    id: uuid.UUID
+    created_at: datetime
+    scope: dict[str, Any] = field(default_factory=dict)
+    records: int = 0
+    created_by: str | None = None
+    # Where history was when it was taken (as `ReleaseDTO`).
+    local_seq: int | None = None
+    feed_seq: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "created_at": self.created_at.isoformat(),
+            "created_by": self.created_by,
+            "scope": self.scope,
+            "records": self.records,
+            "feed_seq": self.feed_seq,
+        }
 
 
 @dataclass

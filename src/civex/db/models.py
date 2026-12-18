@@ -535,6 +535,73 @@ class Release(Base):
     indexed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
+class ReleaseCapture(Base):
+    """What a release asked for now will hold, taken in one database snapshot
+    when it was asked for (`ReleaseService.capture`), so a release made later
+    (`create(capture=...)`) is the data as it was then: its scope, the
+    structure and the field names of that moment, and how many records were
+    copied into `release_capture_records`. Consumed by the release made from
+    it, or discarded. Local, never sent."""
+
+    __tablename__ = "release_captures"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    created_at: Mapped[datetime] = mapped_column(_UTCDateTime(), default=_now)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    scope: Mapped[dict[str, Any]] = mapped_column(_JSON, nullable=False, default=dict)
+    records: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    local_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    feed_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # `structure.json` as it was (`release.structure_of`), the bundle's schemas
+    # (`BundleService` export form) and collections, and each kind's field
+    # names by id ({schema id: {"name", "id_to_name", "names"}}).
+    structure: Mapped[dict[str, Any]] = mapped_column(_JSON, nullable=False)
+    schemas: Mapped[list[Any]] = mapped_column(_JSON, nullable=False)
+    collections: Mapped[list[Any]] = mapped_column(_JSON, nullable=False)
+    shapes: Mapped[dict[str, Any]] = mapped_column(_JSON, nullable=False)
+
+
+class ReleaseCaptureRecord(Base):
+    """One record as it was when its capture was taken, as stored (values by
+    field id). `level` orders them as a bundle reads them: the records above
+    the chosen ones first (farthest up first, negative), the chosen ones (0),
+    then those beneath them (by depth)."""
+
+    __tablename__ = "release_capture_records"
+    __table_args__ = (
+        # Each record once per capture (the copy's own invariant).
+        Index(
+            "ux_release_capture_records_record", "capture_id", "record_id", unique=True
+        ),
+    )
+
+    capture_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("release_captures.id", ondelete="CASCADE"), primary_key=True
+    )
+    level: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(_UTCDateTime(), primary_key=True)
+    record_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    dataset_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    schema_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    parent_record_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    data: Mapped[dict[str, Any]] = mapped_column(_JSON, nullable=False, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(_UTCDateTime(), nullable=False)
+
+
+class ReleaseCaptureFile(Base):
+    """A file a captured record cited when its capture was taken: kept from
+    clean-up (`FileReferenceRepository.copies_in_use`) until the release is
+    made from the capture or it is discarded, since the live records may have
+    let go of it meanwhile."""
+
+    __tablename__ = "release_capture_files"
+
+    capture_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("release_captures.id", ondelete="CASCADE"), primary_key=True
+    )
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
 class AuditBatch(Base):
     """A set of audit entries that happened as one thing: an import, a delete
     that took a whole tree with it, a workflow run. Gives a bulk operation a

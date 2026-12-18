@@ -113,6 +113,9 @@ def populated(ctx: AppContext, make_schema, make_collection) -> Engine:
     # file_references).
     ctx.release_svc.create("v1", "A release", authors=[{"name": "A. Person"}])
     ctx.commit()
+    # A release taken but not made yet: its copied records and the file they
+    # cite.
+    ctx.release_svc.capture()
     # A field index, which no migration makes: the copy leaves it out (it is
     # this computer's choice, built in the background after a switch).
     ctx.index_svc.set_indexed("patient", "name", True)

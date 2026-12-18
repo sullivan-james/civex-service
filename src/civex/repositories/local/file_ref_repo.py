@@ -6,7 +6,13 @@ from typing import Any, Iterable
 from sqlalchemy import case, delete, func, insert, select, update
 from sqlalchemy.orm import Session
 
-from civex.db.models import FileReference, Record, Release, WorkflowJob
+from civex.db.models import (
+    FileReference,
+    Record,
+    Release,
+    ReleaseCaptureFile,
+    WorkflowJob,
+)
 from civex.domain.file_refs import collect_sha256_refs
 from civex.domain.ids import row_id
 from civex.domain.placement import Pointer
@@ -101,6 +107,15 @@ class LocalFileReferenceRepository:
                     keep_all.add(sha)
                 else:
                     pointed[sha].add(volume)
+            # A file a release's capture cited when taken is used, every copy
+            # of it, until the release is made or the capture discarded.
+            keep_all.update(
+                self._s.scalars(
+                    select(ReleaseCaptureFile.sha256)
+                    .where(ReleaseCaptureFile.sha256.in_(chunk))
+                    .distinct()
+                )
+            )
             present: dict[str, set[str]] = {}
             for sha, volume in self._s.execute(
                 select(StoredObject.sha256, StoredObject.volume).where(

@@ -28,7 +28,7 @@ import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, Protocol
 
 from civex import __version__
 from civex.domain import bundle as spec
@@ -52,7 +52,7 @@ from civex.domain.release_rules import OMITTED_FILES, RULES_JSON
 from civex.services.dataset_service import DatasetService
 from civex.services.file_service import FileService
 from civex.services.progress import Progress
-from civex.services.record_service import MAX_REPORTED, RecordService
+from civex.services.record_service import MAX_REPORTED, MAX_TRAIL_DEPTH, RecordService
 from civex.services.schema_service import SchemaService
 
 # Records written per commit while importing: a commit per record made a large
@@ -63,6 +63,41 @@ _CHUNK = 1024 * 1024
 
 # Restrictions that can name other fields, set once every field exists.
 _DEFERRED_RESTRICTIONS = ("filename_template", "from_filename")
+
+
+class RecordSource(Protocol):
+    """What a bundle is written from instead of the project as it is now: a
+    release's capture (`release_capture.CapturedRecords`). The kinds in the
+    bundle's own form, the collections (objects with `id`, `name`,
+    `description`, `scope`, `timezone`) and the records a page at a time
+    (`RecordDTO`s with values keyed by field name, as kept)."""
+
+    def schemas(self) -> list[dict[str, Any]]: ...
+
+    def collections(self) -> list[Any]: ...
+
+    def total(self) -> int: ...
+
+    def pages(self) -> Iterator[list[Any]]: ...
+
+
+class CaptureTarget(Protocol):
+    """Where `BundleService.copy_selection` copies the records it would write
+    (`LocalReleaseCaptureRepository`), each as one statement in the database."""
+
+    def copy_collections(
+        self, capture_id: uuid.UUID, dataset_ids: list[uuid.UUID]
+    ) -> None: ...
+
+    def copy_ids(self, capture_id: uuid.UUID, ids: list[uuid.UUID]) -> None: ...
+
+    def copy_query(self, capture_id: uuid.UUID, query: Any) -> None: ...
+
+    def copy_above(self, capture_id: uuid.UUID, depth: int) -> None: ...
+
+    def copy_below(self, capture_id: uuid.UUID, depth: int) -> None: ...
+
+    def dataset_ids(self, capture_id: uuid.UUID) -> set[uuid.UUID]: ...
 
 
 @dataclass
@@ -215,11 +250,16 @@ class BundleService:
         path: Path,
         options: ExportOptions | None = None,
         progress: Progress | None = None,
+        source: RecordSource | None = None,
     ) -> BundlePlan:
-        """Write the bundle to `path` and say what went in."""
+        """Write the bundle to `path` and say what went in. With a `source`
+        (a release's capture) its kinds, collections and records are written
+        instead of the project's own as they are now."""
         options = options or ExportOptions()
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            plan, schemas, collections = self._walk(options, sink=zf, progress=progress)
+            plan, schemas, collections = self._walk(
+                options, sink=zf, progress=progress, source=source
+            )
             refs = self._cited  # set by _walk
             missing: list[str] = []
             absent: set[str] = set()
@@ -270,26 +310,30 @@ class BundleService:
         options: ExportOptions,
         sink: zipfile.ZipFile | None,
         progress: Progress | None = None,
+        source: RecordSource | None = None,
     ) -> tuple[BundlePlan, list[dict[str, Any]], list[dict[str, Any]]]:
         """Count (and, with a `sink`, write) the records: one pass, a page at a
         time. Sets `self._cited` to the files they cite (sha -> size)."""
         plan = BundlePlan(include_files=options.include_files)
         rules = options.rules
-        schemas = self._export_schemas()
+        schemas = self._export_schemas() if source is None else source.schemas()
         if rules is not None:
             schemas = self._without_left_out(schemas, rules)
         plan.schemas = len(schemas)
         chosen = (
             self._chosen_records(options.query, options.record_ids, options.below)
-            if options.include_records
+            if source is None
+            and options.include_records
             and (options.query is not None or options.record_ids is not None)
             else None
         )
         self.written_ids = [r.id for r in chosen] if chosen is not None else None
-        datasets = (
-            self._selected_collections(options, chosen)
-            if options.include_records
-            else []
+        datasets: list[Any] = (
+            []
+            if not options.include_records
+            else source.collections()
+            if source is not None
+            else self._selected_collections(options, chosen)
         )
         collections = [
             {
@@ -309,7 +353,11 @@ class BundleService:
             else None
         )
         total = (
-            len(chosen) if chosen is not None else sum(d.record_count for d in datasets)
+            source.total()
+            if source is not None
+            else len(chosen)
+            if chosen is not None
+            else sum(d.record_count for d in datasets)
         )
         if progress:
             progress.phase("Writing records", total)
@@ -320,7 +368,10 @@ class BundleService:
         )
         try:
             names = {d.id: d.name for d in datasets}
-            for page in self._pages(datasets, chosen):
+            pages = (
+                source.pages() if source is not None else self._pages(datasets, chosen)
+            )
+            for page in pages:
                 for record in page:
                     data = spec.plain_data(record.data)
                     if rules is not None:
@@ -466,6 +517,44 @@ class BundleService:
                     seen.add(record.id)
                     out.append(record)
         return out
+
+    def copy_selection(
+        self, options: ExportOptions, into: CaptureTarget, capture_id: uuid.UUID
+    ) -> tuple[list[dict[str, Any]], list[Any]]:
+        """Copy the records `export` would write for `options` into a release's
+        capture, as they are (`_chosen_records` and `_pages`' rule, each step
+        one statement in the database, so nothing is held in memory however
+        many records there are). Returns the kinds as `export` writes them and
+        the collections it would write, in its order."""
+        schemas = self._export_schemas()
+        if options.query is None and options.record_ids is None:
+            datasets = self._selected_collections(options)
+            into.copy_collections(capture_id, [d.id for d in datasets])
+            return schemas, datasets
+        if options.record_ids is not None:
+            ids: dict[uuid.UUID, None] = {}
+            for raw in options.record_ids:  # as `get_many` reads them, each once
+                try:
+                    ids[uuid.UUID(raw)] = None
+                except (ValueError, AttributeError, TypeError):
+                    continue
+            into.copy_ids(capture_id, list(ids))
+        elif options.query is not None:
+            into.copy_query(capture_id, self._records.resolve(options.query))
+        # Beneath first: both start from the chosen records (level 0), and
+        # going up moves a chosen record that is above another one out of it.
+        if options.below:
+            into.copy_below(capture_id, MAX_TRAIL_DEPTH)
+        into.copy_above(capture_id, MAX_TRAIL_DEPTH)
+        used = into.dataset_ids(capture_id)
+        every = self._datasets.list_all(with_count=False)
+        if used - {d.id for d in every}:
+            raise ValidationError(
+                "A record this release needs (one above those chosen) is in a "
+                "collection that has been deleted: restore it, or leave that "
+                "record out"
+            )
+        return schemas, [d for d in every if d.id in used]
 
     def _selected_collections(self, options: ExportOptions, chosen=None):
         every = self._datasets.list_all(with_count=True)
