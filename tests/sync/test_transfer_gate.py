@@ -9,6 +9,7 @@ from __future__ import annotations
 import inspect
 import io
 import logging
+import os
 import threading
 import time
 from collections import Counter
@@ -802,3 +803,116 @@ def test_the_cli_names_hashes_that_matched_nothing(project, server, monkeypatch)
     bad = runner.invoke(app, ["sync", "send", "nope"])
     assert bad.exit_code != 0 and "Traceback" not in bad.output
     assert laptop.sync_svc.cancelled()[0] == {shas["scan"]}
+
+
+# -- the holds file on Windows and under load ------------------------------------
+
+
+def test_reading_cancels_never_waits_for_a_change(tmp_path, monkeypatch):
+    """`held` is asked at every part: a change in progress elsewhere (even a
+    slow one) does not hold it up."""
+    from civex.services import transfer_holds
+
+    holds = TransferHolds(tmp_path)
+    holds.hold(UP, ["a"])
+    writing, finish = threading.Event(), threading.Event()
+    real = transfer_holds.TransferHolds._write
+
+    def slow_write(self, held):
+        writing.set()
+        finish.wait(10)
+        real(self, held)
+
+    monkeypatch.setattr(transfer_holds.TransferHolds, "_write", slow_write)
+    changer = threading.Thread(target=lambda: TransferHolds(tmp_path).hold(UP, ["b"]))
+    changer.start()
+    assert writing.wait(5)
+    began = time.monotonic()
+    assert holds.held(UP) == {"a"}  # the last answer, at once
+    assert time.monotonic() - began < 0.5
+    finish.set()
+    changer.join(10)
+    assert holds.held(UP) == {"a", "b"}
+
+
+def test_a_rename_refused_for_a_moment_is_tried_again(tmp_path, monkeypatch):
+    """Windows refuses to rename over a file another process has open."""
+    from civex.services import transfer_holds
+    from civex.domain.exceptions import TransferHoldsBusyError
+
+    holds = TransferHolds(tmp_path)
+    holds.hold(UP, ["a"])
+    real = os.replace
+    refusals = {"n": 2}
+
+    def replace(src, dst):
+        if refusals["n"] > 0:
+            refusals["n"] -= 1
+            raise PermissionError("in use")
+        real(src, dst)
+
+    monkeypatch.setattr(transfer_holds.os, "replace", replace)
+    assert holds.hold(UP, ["b"]) == 1
+    refusals["n"] = 100  # refused throughout: nothing changed, ask again
+    with pytest.raises(TransferHoldsBusyError):
+        holds.hold(UP, ["c"])
+    monkeypatch.setattr(transfer_holds.os, "replace", real)
+    assert TransferHolds(tmp_path).held(UP) == {"a", "b"}
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_a_change_waits_a_bounded_time_for_the_lock(tmp_path, monkeypatch):
+    from civex.services import transfer_holds
+    from civex.domain.exceptions import TransferHoldsBusyError
+
+    monkeypatch.setattr(transfer_holds, "LOCK_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(transfer_holds, "_try_lock", lambda f: False)
+    began = time.monotonic()
+    with pytest.raises(TransferHoldsBusyError):
+        TransferHolds(tmp_path).hold(UP, ["a"])
+    assert time.monotonic() - began < 2
+
+
+def test_the_windows_lock_is_tried_without_blocking(tmp_path, monkeypatch):
+    """With `msvcrt` standing in: a busy lock (`LK_NBLCK` refused) is tried
+    again, never taken with the blocking `LK_LOCK`, and let go after."""
+    import sys
+    import types
+
+    from civex.services import transfer_holds
+
+    calls: list[int] = []
+    busy = {"n": 3}
+
+    def locking(fd, mode, nbytes):
+        calls.append(mode)
+        if mode == fake.LK_NBLCK and busy["n"] > 0:
+            busy["n"] -= 1
+            raise OSError("locked")
+
+    fake = types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, LK_LOCK=1, locking=locking)
+    monkeypatch.setitem(sys.modules, "msvcrt", fake)
+    monkeypatch.setattr(transfer_holds, "_WINDOWS", True)
+    assert TransferHolds(tmp_path).hold(DOWN, ["a"]) == 1
+    assert calls == [2, 2, 2, 2, 0]  # three refusals, the lock, its release
+    assert fake.LK_LOCK not in calls
+
+
+def test_a_change_in_the_same_clock_tick_is_still_seen(tmp_path, monkeypatch):
+    """Another process's change can leave the file's stat as it was (same
+    size, a coarse clock): while the file is that fresh, it is read again."""
+    from civex.services import transfer_holds
+
+    holds = TransferHolds(tmp_path)
+    holds.hold(UP, ["a" * 64])
+    assert holds.held(UP) == {"a" * 64}
+    path = tmp_path / "cancelled_transfers.json"
+    frozen = os.stat(path)
+    real_stat = os.stat
+    path.write_text(path.read_text().replace("a" * 64, "b" * 64))
+
+    def stat(p, *args, **kwargs):
+        return frozen if str(p) == str(path) else real_stat(p, *args, **kwargs)
+
+    monkeypatch.setattr(transfer_holds.os, "stat", stat)
+    assert holds.held(UP) == {"b" * 64}
