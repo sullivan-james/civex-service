@@ -51,6 +51,7 @@ from civex.domain.exceptions import (
 )
 from civex.domain.file_types import kind_of
 from civex.domain.query import RecordQuery
+from civex.domain.release import RELEASE_JSON
 from civex.domain.release_rules import OMITTED_FILES, RULES_JSON
 from civex.services.collection_service import CollectionService
 from civex.services.file_service import FileService
@@ -245,6 +246,10 @@ class BundleService:
         # files not on a drive here (`SyncService.fetch_files`), so an export
         # from a computer that downloads files when opened carries them.
         self.fetch_missing: Callable[[list[str]], Any] | None = None
+        # Injected by the context: this project's id (`sync_meta.project_id`),
+        # written into every bundle, and where a copy records its origin.
+        self.project_id: Callable[[], uuid.UUID] | None = None
+        self.set_derived_from: Callable[[dict[str, Any]], None] | None = None
         self._cited: dict[str, int] = {}
 
         # `index_svc.after_bulk_write`: the planner's statistics, refreshed
@@ -309,6 +314,7 @@ class BundleService:
                     missing=missing,
                 ),
                 workflows=workflows,
+                project_id=str(self.project_id()) if self.project_id else None,
             )
             zf.writestr(spec.MANIFEST, json.dumps(manifest.to_dict(), indent=1))
         return plan
@@ -730,6 +736,7 @@ class BundleService:
         *,
         install_code: bool = True,
         workflows_off: bool = False,
+        copy: bool = False,
     ) -> ImportResult:
         """Read a bundle into this project. See the module docstring for what
         is new, what is reused and what is left out. With `install_code`
@@ -737,10 +744,17 @@ class BundleService:
         bundle's workflow definitions are counted in the result
         but never written. With `workflows_off` each workflow arrives switched
         off: a copy of another project's design must not start runs here
-        until a person switches them on."""
+        until a person switches them on.
+
+        With `copy` this project is being made as a copy of the bundle's (a
+        new project read from another's bundle or release): it records where
+        it came from (`derived_from`: the bundle's `project_id` and, for a
+        release, its name). This project keeps its own id."""
         result = ImportResult()
         with self._open(path) as zf:
             manifest = self._manifest(zf)
+            if copy:
+                self._derive_from(zf, manifest)
             if self._batch is not None:
                 with self._batch("import", label or path.name):
                     self._import(
@@ -753,6 +767,20 @@ class BundleService:
         if self._after_bulk_write is not None and result.records_added:
             self._after_bulk_write()
         return result
+
+    def _derive_from(self, zf: zipfile.ZipFile, manifest: Manifest) -> None:
+        """Record that this project is a copy of the bundle's: the one place a
+        project's origin is set."""
+        if self.set_derived_from is None:
+            return
+        ours = str(self.project_id()) if self.project_id else None
+        if manifest.project_id is not None and manifest.project_id == ours:
+            raise ValidationError(
+                "This bundle is of this project: a copy is made into a new one"
+            )
+        self.set_derived_from(
+            {"project_id": manifest.project_id, "release": _release_name(zf)}
+        )
 
     def add_design(
         self, schemas: list[dict[str, Any]], collections: list[dict[str, Any]]
@@ -1210,6 +1238,17 @@ class BundleService:
         """Every record id in the bundle (a first, cheap pass), so a record
         can wait for one that comes later rather than being refused."""
         return {line.id for line in self._lines(zf)}
+
+
+def _release_name(zf: zipfile.ZipFile) -> str | None:
+    """The name of the release a bundle is, from its `release.json` (None for
+    a bundle that is not a release's)."""
+    try:
+        raw = json.loads(zf.read(RELEASE_JSON))
+    except (KeyError, ValueError):
+        return None
+    name = raw.get("name") if isinstance(raw, dict) else None
+    return str(name) if name else None
 
 
 def _still_on(text: str) -> str | None:

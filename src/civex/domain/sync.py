@@ -1089,6 +1089,9 @@ class SyncMetaDTO:
     # and read from it when looked at, not kept here; None when this device
     # holds all of it.
     history_from: int | None = None
+    # The project this one was copied from (`{"project_id", "release"}`), when
+    # it was made from another's bundle or release; None otherwise.
+    derived_from: dict[str, Any] | None = None
 
 
 # -- Who a device is ---------------------------------------------------------

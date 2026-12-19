@@ -75,6 +75,11 @@ def test_a_release_is_cloned_into_a_new_read_only_project(
             copy.record_svc.add("study", "encounter", {"site": "new"})
         # What the authority holds was not touched.
         assert len(authority.release_svc.list_all()) == 1
+        # A copy: a project of its own that remembers where it came from.
+        origin = str(authority.sync_repo.meta().project_id)
+        meta = copy.sync_repo.meta()
+        assert str(meta.project_id) != origin
+        assert meta.derived_from == {"project_id": origin, "release": "v1"}
     finally:
         copy.close()
     assert "read_only = true" in (target / "_civex" / "config.toml").read_text()
