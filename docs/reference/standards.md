@@ -12,7 +12,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 | [RO-Crate](https://www.researchobject.org/ro-crate/) | 1.2 | not yet |
 | [DataCite Metadata Schema](https://datacite-metadata-schema.readthedocs.io/en/4.6/) | 4.6 | not yet |
 | [BagIt (RFC 8493)](https://www.rfc-editor.org/rfc/rfc8493) | 1.0 | not yet |
-| [Darwin Core](https://dwc.tdwg.org/) | 2023-09-18 | not yet |
+| [Darwin Core](https://dwc.tdwg.org/) |  | not yet |
 
 | Grade | Means |
 |---|---|
@@ -58,8 +58,8 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `field.formula.restriction.unit` | extension | `civex:unit` | Table Schema has no unit property | [yes](https://datapackage.org/standard/table-schema/) |
 | `field.date.restriction.min` | lossy | `constraints.minimum` | civex compares whole periods (2020 against 2020-03); the standard compares values | [yes](https://datapackage.org/standard/table-schema/) |
 | `field.date.restriction.max` | lossy | `constraints.maximum` | civex compares whole periods (2020 against 2020-03); the standard compares values | [yes](https://datapackage.org/standard/table-schema/) |
-| `field.datetime.restriction.min` | exact | `constraints.minimum` | the audit graded date and date-time bounds together as lossy; an instant compares exactly | not yet |
-| `field.datetime.restriction.max` | exact | `constraints.maximum` | the audit graded date and date-time bounds together as lossy; an instant compares exactly | not yet |
+| `field.datetime.restriction.min` | exact | `constraints.minimum` | an instant compares exactly, unlike a partial date | not yet |
+| `field.datetime.restriction.max` | exact | `constraints.maximum` | an instant compares exactly, unlike a partial date | not yet |
 | `field.date.restriction.precision` | extension | `civex:precision` | a field fixed to one precision is type year, yearmonth or date exactly | [yes](https://datapackage.org/standard/table-schema/) |
 | `field.datetime.restriction.timezone` | extension | `civex:timezone` | the zone naive input is read in; values are UTC | [yes](https://datapackage.org/standard/table-schema/) |
 | `field.geo.restriction.geometry_types` | extension | `civex:geometryTypes` | constraints.jsonSchema is for array and object columns only | [yes](https://datapackage.org/standard/table-schema/) |
@@ -73,11 +73,11 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `field.file_list.restriction.filename_template` | extension | `civex:filenameTemplate` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `field.file_list.restriction.upload_to_host` | extension | `civex:uploadToHost` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `field.reference.restriction.schema` | exact | `foreignKeys reference.resource` |  | [yes](https://datapackage.org/standard/table-schema/) |
-| `field.reference_list.restriction.schema` | extension | `civex:targetSchema` | a list column can't carry a foreign key | [yes](https://datapackage.org/standard/table-schema/) |
+| `field.reference_list.restriction.schema` | extension | `civex:targetSchema` | a list column can't carry a foreign key | not yet |
 | `field.formula.restriction.expression` | extension | `civex:expression` |  | [yes](https://datapackage.org/standard/table-schema/) |
-| `field.formula.restriction.result` | exact | `the column's type` |  | [yes](https://datapackage.org/standard/table-schema/) |
-| `field.formula.restriction.decimals` | extension | `civex:decimals` | how the value is rounded when shown | [yes](https://datapackage.org/standard/table-schema/) |
-| `field.id` | extension | `civex:id` | a field descriptor may carry extra properties | [yes](https://datapackage.org/standard/table-schema/) |
+| `field.formula.restriction.result` | exact | `the column's type` |  | not yet |
+| `field.formula.restriction.decimals` | extension | `civex:decimals` | how the value is rounded when shown | not yet |
+| `field.id` | extension | `civex:id` | a field descriptor may carry extra properties | not yet |
 | `field.name` | exact | `name` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `field.label` | exact | `title` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `field.required` | exact | `constraints.required` |  | [yes](https://datapackage.org/standard/table-schema/) |
@@ -87,8 +87,8 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `field.term` | extension | `civex:term` | rdfType names a class, not a property | [yes](https://datapackage.org/standard/table-schema/) |
 | `unit.ucum` | extension | `civex:unitCode` | Table Schema has no unit property | [yes](https://datapackage.org/standard/table-schema/) |
 | `schema` | exact | `a Data Resource with type: table and a schema` |  | [yes](https://datapackage.org/standard/data-resource/) |
-| `schema.id` | extension | `civex:id` |  | [yes](https://datapackage.org/standard/data-resource/) |
-| `schema.name` | exact | `name (of the resource)` |  | [yes](https://datapackage.org/standard/data-resource/) |
+| `schema.id` | extension | `civex:id` |  | not yet |
+| `schema.name` | exact | `name (of the resource)` |  | not yet |
 | `schema.label` | exact | `title` |  | [yes](https://datapackage.org/standard/data-resource/) |
 | `schema.description` | exact | `description` |  | [yes](https://datapackage.org/standard/data-resource/) |
 | `schema.parent_id` | exact | `foreignKeys on parent_record_id to the parent kind's table` |  | [yes](https://datapackage.org/standard/table-schema/) |
@@ -97,25 +97,25 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `schema.charts` | none |  | charts are civex's own | not yet |
 | `collection` | lossy | `a Data Package per collection, or a collection column` | collections as a level above tables in one package | [yes](https://datapackage.org/standard/data-package/) |
 | `collection.id` | extension | `civex:id` |  | not yet |
-| `collection.name` | exact | `name (of the package)` |  | [yes](https://datapackage.org/standard/data-package/) |
-| `collection.description` | exact | `description (of the package)` |  | [yes](https://datapackage.org/standard/data-package/) |
+| `collection.name` | exact | `name (of the package)` |  | not yet |
+| `collection.description` | exact | `description (of the package)` |  | not yet |
 | `collection.timezone` | extension | `civex:timezone` |  | [yes](https://datapackage.org/standard/data-package/) |
 | `collection.scope` | extension | `civex:scope` |  | [yes](https://datapackage.org/standard/data-package/) |
 | `record` | exact | `a row` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `record.id` | exact | `an id column, type: string, format: uuid` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `record.iri` | extension | `civex:iri` |  | not yet |
-| `record.dataset_id` | lossy | `the package, or a collection column` | collections as a level above tables in one package | [yes](https://datapackage.org/standard/data-package/) |
-| `record.schema_id` | exact | `which resource (table) the row is in` |  | [yes](https://datapackage.org/standard/data-resource/) |
+| `record.dataset_id` | lossy | `the package, or a collection column` | collections as a level above tables in one package | not yet |
+| `record.schema_id` | exact | `which resource (table) the row is in` |  | not yet |
 | `record.parent_record_id` | exact | `a parent_record_id column with foreignKeys` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `record.created_at` | exact | `a created_at column, type: datetime` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `record.updated_at` | exact | `an updated_at column, type: datetime` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `record.missing_value` | exact | `missingValues` | civex writes a blank | [yes](https://datapackage.org/standard/table-schema/) |
 | `file` | exact | `a Data Resource with path` |  | [yes](https://datapackage.org/standard/data-resource/) |
 | `file.sha256` | exact | `hash (sha256:...)` |  | [yes](https://datapackage.org/standard/data-resource/) |
-| `file.filename` | lossy | `path` | the name alone: it becomes part of the path | [yes](https://datapackage.org/standard/data-resource/) |
+| `file.filename` | lossy | `path` | the name alone: it becomes part of the path | not yet |
 | `file.size` | exact | `bytes` |  | [yes](https://datapackage.org/standard/data-resource/) |
 | `file.media_type` | exact | `mediatype` |  | [yes](https://datapackage.org/standard/data-resource/) |
-| `project` | exact | `a Data Package` |  | [yes](https://datapackage.org/standard/data-package/) |
+| `project` | exact | `a Data Package` |  | not yet |
 | `project.id` | exact | `id` | a globally unique identifier such as a UUID | [yes](https://datapackage.org/standard/data-package/) |
 | `bundle` | lossy | `a zipped Data Package` | notes, views, charts, workflows and history: a bundle is civex's lossless form | not yet |
 | `history` | none |  | a package is one state, with no history | not yet |
@@ -133,11 +133,11 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `release.created_at` | exact | `created` |  | [yes](https://datapackage.org/standard/data-package/) |
 | `release.published_at` | none |  | a package says when it was made (release.created_at), not when it was published | not yet |
 | `release.content_hash` | extension | `civex:contentHash` |  | [yes](https://datapackage.org/standard/data-package/) |
-| `release.bundle_sha256` | exact | `hash of the bundle's resource` |  | [yes](https://datapackage.org/standard/data-resource/) |
-| `release.bundle_size` | exact | `bytes of the bundle's resource` |  | [yes](https://datapackage.org/standard/data-resource/) |
+| `release.bundle_sha256` | exact | `hash of the bundle's resource` |  | not yet |
+| `release.bundle_size` | exact | `bytes of the bundle's resource` |  | not yet |
 | `release.scope` | extension | `civex:scope` |  | [yes](https://datapackage.org/standard/data-package/) |
 | `release.counts` | extension | `civex:counts` |  | [yes](https://datapackage.org/standard/data-package/) |
-| `release.civex_version` | extension | `civex:version` |  | [yes](https://datapackage.org/standard/data-package/) |
+| `release.civex_version` | extension | `civex:version` |  | not yet |
 | `release.withdrawn_at` | none |  | a package does not say it was withdrawn | not yet |
 | `release.yanked_at` | none |  | a package does not say it was yanked | not yet |
 
@@ -157,7 +157,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `field.datetime` | exact | `format: date-time` |  | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
 | `field.geo` | extension | `civex:geojson` | type: object; no GeoJSON primitive | not yet |
 | `field.file` | lossy | `type: string (path)` | the file itself | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
-| `field.file_list` | lossy | `type: array of strings (paths)` | the files themselves | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
+| `field.file_list` | lossy | `type: array of strings (paths)` | the files themselves | not yet |
 | `field.reference` | lossy | `type: string, format: uuid` | that the id must be a record of the target kind | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
 | `field.reference_list` | lossy | `type: array, format: uuid items` | that each id must be a record of the target kind | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
 | `field.url` | exact | `format: uri` |  | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
@@ -177,10 +177,10 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `field.float.restriction.max` | exact | `maximum` |  | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
 | `field.float.restriction.unit` | extension | `civex:unit` | no unit keyword | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
 | `field.formula.restriction.unit` | extension | `civex:unit` | no unit keyword | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
-| `field.date.restriction.min` | extension | `civex:min` | no keyword bounds a date | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
-| `field.date.restriction.max` | extension | `civex:max` | no keyword bounds a date | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
-| `field.datetime.restriction.min` | extension | `civex:min` | no keyword bounds a date-time | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
-| `field.datetime.restriction.max` | extension | `civex:max` | no keyword bounds a date-time | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
+| `field.date.restriction.min` | extension | `civex:min` | no keyword bounds a date | not yet |
+| `field.date.restriction.max` | extension | `civex:max` | no keyword bounds a date | not yet |
+| `field.datetime.restriction.min` | extension | `civex:min` | no keyword bounds a date-time | not yet |
+| `field.datetime.restriction.max` | extension | `civex:max` | no keyword bounds a date-time | not yet |
 | `field.date.restriction.precision` | extension | `civex:precision` | the pattern says what is accepted; the precision names it | not yet |
 | `field.datetime.restriction.timezone` | extension | `civex:timezone` |  | not yet |
 | `field.geo.restriction.geometry_types` | exact | `enum on the geometry's type` |  | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
@@ -194,9 +194,9 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `field.file_list.restriction.filename_template` | extension | `civex:filenameTemplate` |  | not yet |
 | `field.file_list.restriction.upload_to_host` | extension | `civex:uploadToHost` |  | not yet |
 | `field.reference.restriction.schema` | none |  | no keyword links one document's values to another's | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
-| `field.reference_list.restriction.schema` | none |  | no keyword links one document's values to another's | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
+| `field.reference_list.restriction.schema` | none |  | no keyword links one document's values to another's | not yet |
 | `field.formula.restriction.expression` | extension | `civex:expression` |  | not yet |
-| `field.formula.restriction.result` | exact | `type` |  | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
+| `field.formula.restriction.result` | exact | `type` |  | not yet |
 | `field.formula.restriction.decimals` | extension | `civex:decimals` |  | not yet |
 | `field.id` | extension | `civex:id` |  | not yet |
 | `field.name` | exact | `the property's key` |  | not yet |
@@ -238,8 +238,8 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `field.date` | extension | `valueType Date` | schema.org Date takes year and year-month forms | not yet |
 | `field.datetime` | extension | `valueType DateTime` |  | not yet |
 | `field.geo` | extension | `GeoShape` |  | not yet |
-| `field.file` | exact | `File data entity` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/data-entities.html) |
-| `field.file_list` | exact | `hasPart, one File each` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/data-entities.html) |
+| `field.file` | exact | `File data entity` |  | not yet |
+| `field.file_list` | exact | `hasPart, one File each` |  | not yet |
 | `field.reference` | exact | `@id link between entities` | needs an IRI for records (record.iri) | not yet |
 | `field.reference_list` | exact | `repeated @id links` |  | not yet |
 | `field.url` | extension | `valueType URL` |  | not yet |
@@ -307,7 +307,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `record` | extension | `Thing` | a contextual entity per record | not yet |
 | `record.id` | exact | `@id (urn:uuid:...)` |  | not yet |
 | `record.iri` | exact | `@id` |  | not yet |
-| `record.dataset_id` | exact | `hasPart (from the collection's Dataset)` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/data-entities.html) |
+| `record.dataset_id` | exact | `hasPart (from the collection's Dataset)` |  | not yet |
 | `record.schema_id` | extension | `civex:kind` |  | not yet |
 | `record.parent_record_id` | exact | `isPartOf` |  | not yet |
 | `record.created_at` | exact | `dateCreated` |  | not yet |
@@ -318,7 +318,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `file.filename` | exact | `name` |  | not yet |
 | `file.size` | exact | `contentSize` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/data-entities.html) |
 | `file.media_type` | exact | `encodingFormat` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/data-entities.html) |
-| `project` | exact | `the Root Data Entity` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html) |
+| `project` | exact | `the Root Data Entity` |  | not yet |
 | `project.id` | exact | `identifier` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html) |
 | `bundle` | lossy | `a zipped crate` | notes, views, charts and history: a bundle is civex's lossless form | not yet |
 | `history` | lossy | `CreateAction / UpdateAction` | history is pruned after a time, so it is not exported as provenance | not yet |
@@ -330,14 +330,14 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `release.title` | exact | `name` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html) |
 | `release.description` | exact | `description` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html) |
 | `release.authors` | exact | `author: Person with ORCID @id, affiliation` |  | not yet |
-| `release.licence` | lossy | `license` | free text: only a recognised licence gets a URL | [yes](https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html) |
+| `release.licence` | lossy | `license` | free text: only a recognised licence gets a URL | not yet |
 | `release.doi` | exact | `identifier` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html) |
 | `release.keywords` | exact | `keywords` |  | not yet |
 | `release.created_at` | exact | `datePublished` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html) |
 | `release.published_at` | lossy | `datePublished` | kept apart from when it was made | not yet |
 | `release.content_hash` | extension | `civex:contentHash` | no standard term for a hash of the content as a whole | not yet |
 | `release.bundle_sha256` | extension | `sha256` |  | not yet |
-| `release.bundle_size` | exact | `contentSize` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/data-entities.html) |
+| `release.bundle_size` | exact | `contentSize` |  | not yet |
 | `release.scope` | extension | `civex:scope` |  | not yet |
 | `release.counts` | extension | `civex:counts` |  | not yet |
 | `release.civex_version` | extension | `civex:version` |  | not yet |
@@ -385,10 +385,10 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `field.file_list` | exact | `payload files under data/` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `file` | exact | `a payload file under data/` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `file.sha256` | exact | `manifest-sha256.txt` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
-| `file.filename` | lossy | `the path under data/` | the name alone: it becomes part of the path | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `file.filename` | lossy | `the path under data/` | the name alone: it becomes part of the path | not yet |
 | `file.size` | lossy | `Payload-Oxum` | a size per file; the bag has a total | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `file.media_type` | none |  | a bag has no media types | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
-| `project` | exact | `a bag` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `project` | exact | `a bag` |  | not yet |
 | `project.id` | exact | `External-Identifier` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `bundle` | lossy | `a bag` | nothing of the files; a bag knows nothing of records | not yet |
 | `history` | none |  | a bag is one state, with no history | not yet |
@@ -406,8 +406,8 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `release.created_at` | lossy | `Bagging-Date` | the time of day | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `release.published_at` | none |  | bag-info has no publication date | not yet |
 | `release.content_hash` | none |  | a bag checks files, not civex's records | not yet |
-| `release.bundle_sha256` | exact | `manifest-sha256.txt` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
-| `release.bundle_size` | lossy | `Payload-Oxum` | a size per file; the bag has a total | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `release.bundle_sha256` | exact | `manifest-sha256.txt` |  | not yet |
+| `release.bundle_size` | lossy | `Payload-Oxum` | a size per file; the bag has a total | not yet |
 | `release.scope` | none |  | which collections went in is civex's own | not yet |
 | `release.counts` | none |  | a bag counts bytes and files, not records | not yet |
 | `release.civex_version` | extension | `Bag-Software-Agent` | a field bag-info allows by convention | not yet |

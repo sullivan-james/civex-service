@@ -121,6 +121,10 @@ class _Fake:
                     f["restrictions"].pop("unit", None)
                 if self.drop == "ids":
                     f.pop("id", None)
+                if self.drop == "retype" and f["type"] == "date":
+                    f.update(type="string", restrictions={}, label=None)
+            if self.drop == "date":
+                s["fields"] = [f for f in s["fields"] if f["type"] != "date"]
         return doc
 
     def validate(self, files: Files) -> list[str]:
@@ -148,10 +152,35 @@ def test_losing_what_the_registry_says_is_kept_fails() -> None:
         _Fake(drop="unit"), crosswalk.registry(), sample_design()
     )
     assert (
-        "frictionless: round trip changed field.float.restriction.unit, which the registry does not list as lost"
+        "frictionless: round trip lost field.float.restriction.unit, which the registry does not grade none"
         in found
     )
     assert any("field.formula.restriction.unit" in p for p in found)
+
+
+def test_a_lossy_concept_may_change_but_not_vanish() -> None:
+    # A date field is `lossy` in Frictionless: it may come back changed, never gone.
+    found = round_trip_problems(
+        _Fake(drop="date"), crosswalk.registry(), sample_design()
+    )
+    assert found == [
+        "frictionless: round trip lost field.date, which the registry does not grade none"
+    ]
+
+
+def test_a_type_change_still_counts_what_the_field_lost() -> None:
+    found = round_trip_problems(
+        _Fake(drop="retype"), crosswalk.registry(), sample_design()
+    )
+    assert not any(
+        "field.date:" in p or p.endswith("changed field.date") for p in found
+    )
+    for concept in (
+        "field.label",
+        "field.date.restriction.precision",
+        "field.date.restriction.from_filename",
+    ):
+        assert any(f" {concept}," in p for p in found), (concept, found)
 
 
 def test_losing_ids_is_seen() -> None:
@@ -178,8 +207,8 @@ def test_differences_are_named_as_concepts() -> None:
     del sample["fields"][1]
     removed_type = before["schemas"][1]["fields"][1]["type"]
     assert design_differences(before, after) == {
-        "schema.label",
-        "field.label",
-        "collection.scope",
-        f"field.{removed_type}",
+        "schema.label": "changed",
+        "field.label": "changed",
+        "collection.scope": "changed",
+        f"field.{removed_type}": "missing",
     }
