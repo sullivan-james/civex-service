@@ -704,7 +704,7 @@ export function UnitControl({ desc, rules, set }: ControlProps) {
         onChange={(e) => {
           const next = e.target.value
           set(desc.key, next.trim() ? next : undefined)
-          if (coded.current === null && rules.unit_code !== undefined)
+          if (rules.unit_code !== undefined)
             coded.current = { unit: value, code: rules.unit_code }
           if (coded.current === null) return
           const same =
