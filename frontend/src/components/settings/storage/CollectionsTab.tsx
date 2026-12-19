@@ -43,14 +43,16 @@ function VolumeOptions({ volumes }: { volumes: VolumeStats[] }) {
   return (
     <>
       <option value={NONE}>General write order</option>
-      {volumes.map((v) => (
-        <option key={v.name} value={v.name}>
-          {driveName(v)}
-          {v.state !== 'online'
-            ? ` (${STATE_LABEL[v.state].toLowerCase()})`
-            : ''}
-        </option>
-      ))}
+      {volumes
+        .filter((v) => v.kind !== 'tracked') // never a home: only read
+        .map((v) => (
+          <option key={v.name} value={v.name}>
+            {driveName(v)}
+            {v.state !== 'online'
+              ? ` (${STATE_LABEL[v.state].toLowerCase()})`
+              : ''}
+          </option>
+        ))}
     </>
   )
 }

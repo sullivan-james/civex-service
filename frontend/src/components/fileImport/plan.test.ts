@@ -33,6 +33,7 @@ const plan: Plan = {
     },
   ],
   duplicates: DEFAULT_DUPLICATES,
+  keep: 'copy',
 }
 
 const schema = {
@@ -56,6 +57,7 @@ describe('plan', () => {
     expect(spec.last_folder).toBe('/mnt/drive')
     const fresh = buildSpec(plan, undefined)
     expect(fresh.rules[0].create).toBe(true)
+    expect(buildSpec({ ...plan, keep: 'track' }, schema).keep).toBe('track')
   })
 
   it('says what is missing', () => {

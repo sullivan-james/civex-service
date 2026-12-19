@@ -51,7 +51,11 @@ export function CheckStep({
             {check.files.toLocaleString()} {plan.kind} records in{' '}
             {plan.collection}
           </Figure>
-          <Figure label="Copied into Civex storage">
+          <Figure
+            label={
+              check.track ? 'Read where they are' : 'Copied into Civex storage'
+            }
+          >
             up to {formatSize(check.bytes)}
           </Figure>
           <Figure label="Takes about">
@@ -59,15 +63,17 @@ export function CheckStep({
               ? `${aboutTime(check.estimate_seconds)} (drive reads at ${formatSize(check.read_rate)}/s)`
               : 'Not known'}
           </Figure>
-          <Figure label="Room">
-            {room
-              ? `${formatSize(room.connected_bytes)} on drives connected now` +
-                (room.offline.length
-                  ? ` · ${formatSize(room.connected_bytes + room.offline_bytes)} with ${room.offline.join(', ')}` +
-                    (room.offline_unknown.length ? ' (some unknown)' : '')
-                  : '')
-              : 'In the project’s bucket'}
-          </Figure>
+          {!check.track && (
+            <Figure label="Room">
+              {room
+                ? `${formatSize(room.connected_bytes)} on drives connected now` +
+                  (room.offline.length
+                    ? ` · ${formatSize(room.connected_bytes + room.offline_bytes)} with ${room.offline.join(', ')}` +
+                      (room.offline_unknown.length ? ' (some unknown)' : '')
+                    : '')
+                : 'In the project’s bucket'}
+            </Figure>
+          )}
           <Figure label="Sent to the host">
             {check.sends_to_host_bytes
               ? `up to ${formatSize(check.sends_to_host_bytes)}`

@@ -31,7 +31,9 @@ export function NewTransferModal({
   preset: TransferPreset
   onClose: () => void
 }) {
-  const { data: volumes = [] } = useVolumes()
+  const { data: all = [] } = useVolumes()
+  // A tracked drive is never moved off or onto: Civex only reads it.
+  const volumes = all.filter((v) => v.kind !== 'tracked')
   const { data: collections = [] } = useCollections()
   const advanced = useUISettings().data?.show_advanced ?? false
   const start = useStartTransfer()

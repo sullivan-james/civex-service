@@ -41,6 +41,7 @@ const EMPTY: Plan = {
   newFileField: true,
   rows: [],
   duplicates: DEFAULT_DUPLICATES,
+  keep: 'copy',
 }
 
 /** Bringing a folder of files in as records: look at the folder (names and
@@ -136,6 +137,7 @@ export function FileImportWizard({
       newFileField: false,
       rows: rowsFromRules(s.spec.rules),
       duplicates: { ...DEFAULT_DUPLICATES, ...s.spec.duplicates },
+      keep: s.spec.keep,
     })
   }
 
@@ -242,6 +244,8 @@ export function FileImportWizard({
           onExtensions={(extensions) => setPlan({ ...plan, extensions })}
           folders={plan.folders}
           onFolders={(folders) => setPlan({ ...plan, folders })}
+          keep={plan.keep}
+          onKeep={(keep) => setPlan({ ...plan, keep })}
           saved={saved}
           chosenSaved={savedKey}
           onSaved={(s) => {
@@ -284,8 +288,16 @@ export function FileImportWizard({
       )}
       {confirm && (
         <ConfirmDialog
-          title={`Copy ${formatSize(confirm.bytes)}?`}
-          body="Files already in Civex are not copied again. You can stop at any time and carry on later."
+          title={
+            plan.keep === 'track'
+              ? `Read ${formatSize(confirm.bytes)}?`
+              : `Copy ${formatSize(confirm.bytes)}?`
+          }
+          body={
+            plan.keep === 'track'
+              ? 'Each file is read once to fingerprint it, and never changed. You can stop at any time and carry on later.'
+              : 'Files already in Civex are not copied again. You can stop at any time and carry on later.'
+          }
           confirmLabel="Start"
           isPending={starting}
           onConfirm={() => void start(confirm.bytes)}

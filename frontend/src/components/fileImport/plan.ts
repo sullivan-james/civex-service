@@ -28,6 +28,8 @@ export interface Plan {
   newFileField: boolean
   rows: RuleRow[]
   duplicates: Record<DuplicateCase, string>
+  /** Copied into Civex storage, or left where they are and tracked. */
+  keep: 'copy' | 'track'
 }
 
 export const DEFAULT_DUPLICATES: Record<DuplicateCase, string> = {
@@ -83,7 +85,7 @@ export function buildSpec(
     extensions: plan.extensions,
     folders: plan.folders,
     duplicates: plan.duplicates,
-    keep: 'copy',
+    keep: plan.keep,
     new_collection: false,
     last_folder: plan.folder,
   }

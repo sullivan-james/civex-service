@@ -28,6 +28,11 @@ export interface VolumeStats {
    * counts them, so collections' shares overlap by these. */
   shared_files: number
   shared_bytes: number
+  /** store: Civex keeps files here. tracked: a drive whose files Civex uses
+   * where they are and never changes (`/tracked-drives`). */
+  kind: 'store' | 'tracked'
+  /** A tracked drive's tracked folders, from its root. */
+  folders: string[]
 }
 
 export interface StorageLocation {

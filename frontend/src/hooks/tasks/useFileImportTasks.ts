@@ -10,6 +10,9 @@ const TITLES = {
   check: 'Checking an import',
   run: 'Bringing in files',
   decide: 'Bringing in files you chose',
+  check_drive: 'Checking a tracked drive',
+  pick_drive: 'Checking the drive you picked',
+  untrack: 'Stopping tracking a folder',
 } as const
 
 /** Folder imports going on now, as tasks: a run with how many bytes are
@@ -48,7 +51,7 @@ export function useFileImportTasks(): BackgroundTask[] {
     else if (run && run.total_bytes > 0)
       task.progress = {
         fraction: Math.min(run.done_bytes / run.total_bytes, 1),
-        label: 'Copied',
+        label: run.spec.keep === 'track' ? 'Read' : 'Copied',
         count: `${formatSize(run.done_bytes)} of ${formatSize(run.total_bytes)}`,
       }
     return task
