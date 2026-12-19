@@ -20,7 +20,9 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
+from civex.domain import units
 from civex.domain.dtos import SchemaDTO
+from civex.domain.field_descriptors import COMPUTED_DTYPES
 from civex.domain.exceptions import ValidationError
 from civex.domain.templating import referenced_names
 from civex.repositories.protocols import RecordRepository
@@ -86,16 +88,41 @@ class ProjectRules:
                 "meanwhile)"
             )
 
-    def check_field_change(
-        self, field_id: uuid.UUID, restrictions: dict[str, Any] | None
+    def check_structure_state(
+        self, kind: str, entity_id: uuid.UUID, state: dict[str, Any]
     ) -> None:
-        """A device's change to a field, judged before it is written: the
-        unit lock (`SchemaService.check_unit_lock`, the same rule an edit here
-        meets) against the values this server holds, which a device that holds
-        only some collections can't see all of."""
-        found = self._schemas.find_fields({field_id}).get(field_id)
+        """A device's kind of record or field, judged before it is written by
+        the rules an edit here meets: its values (`SchemaService.check_state`)
+        and, for a field this server holds, the unit lock
+        (`SchemaService.check_unit_lock`) against the values this server
+        holds, which a device that holds only some collections can't see all
+        of."""
+        self._schemas.check_state(kind, state)
+        if kind != "field":
+            return
+        found = self._schemas.find_fields({entity_id}).get(entity_id)
         if found is not None:
-            self._schemas.check_unit_lock(found[0], restrictions)
+            self._schemas.check_unit_lock(found[0], state.get("restrictions"))
+
+    def units_moved(self, had: dict[uuid.UUID, Any]) -> tuple[uuid.UUID, str] | None:
+        """Values a device set under each field's restrictions as it had them
+        (`had`, field id -> restrictions): the first field whose unit here
+        differs from that (`units.unit_changes`, the lock's one rule: a unit
+        given here to a field that had none does not), with why. Nothing
+        stored is converted, so such a value is never taken under this
+        server's unit."""
+        found = self._schemas.find_fields(set(had))
+        for fid, was in had.items():
+            if fid not in found:
+                continue
+            field = found[fid][0]
+            if field.dtype in COMPUTED_DTYPES:
+                continue
+            if units.unit_changes(was, field.restrictions):
+                return fid, units.moved_message(
+                    field.display_name, was, field.restrictions
+                )
+        return None
 
     def _check_schema(self, schema: SchemaDTO, duplicates: bool = True) -> None:
         names = {rf.field.name for rf in self._schemas.collect_fields(schema)}

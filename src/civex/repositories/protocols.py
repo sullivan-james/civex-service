@@ -1358,6 +1358,9 @@ class SyncRepository(Protocol):
     def changed_by_others(
         self, record_ids: list[uuid.UUID], device_id: str | None
     ) -> dict[uuid.UUID, int]: ...
+    def rule_changes_by_others(
+        self, after: int, device_id: str | None
+    ) -> dict[uuid.UUID, list[tuple[int, Any]]]: ...
     def list_conflicts(
         self,
         status: str | None = "open",

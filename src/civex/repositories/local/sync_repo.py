@@ -2861,6 +2861,42 @@ class LocalSyncRepository:
                 out[rid] = max(out.get(rid, 0), int(floor))
         return out
 
+    def rule_changes_by_others(
+        self, after: int, device_id: str | None
+    ) -> dict[uuid.UUID, list[tuple[int, Any]]]:
+        """Fields whose restrictions anyone but `device_id` changed after feed
+        number `after` (the authority's own changes included): for each, in
+        feed order, (number, its restrictions before that change). What a
+        device that had applied the feed up to `after` still had."""
+        try:
+            mine = uuid.UUID(str(device_id)) if device_id else None
+        except ValueError:
+            mine = None
+        q = (
+            select(
+                AuditLog.entity_id,
+                AuditLog.hub_seq,
+                AuditLog.old_data,
+                AuditLog.new_data,
+                AuditLog.delta,
+            )
+            .where(
+                AuditLog.entity_type == "field",
+                AuditLog.action == "update",
+                AuditLog.hub_seq > after,
+            )
+            .order_by(AuditLog.hub_seq)
+        )
+        if mine is not None:
+            q = q.where(or_(AuditLog.device_id.is_(None), AuditLog.device_id != mine))
+        out: dict[uuid.UUID, list[tuple[int, Any]]] = {}
+        for fid, seq, old, new, delta in self._s.execute(q):
+            before, now = entry_snapshots(old, new, delta)
+            before, now = before or {}, now or {}
+            if before.get("restrictions") != now.get("restrictions"):
+                out.setdefault(fid, []).append((int(seq), before.get("restrictions")))
+        return out
+
     def latest_hlc(self) -> str | None:
         return newest_stamp.newest(self._s)
 

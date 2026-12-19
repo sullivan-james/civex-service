@@ -968,9 +968,10 @@ class LocalRecordRepository:
     def field_holds_values(
         self, field_id: uuid.UUID, schema_ids: list[uuid.UUID]
     ) -> bool:
-        """Whether any live record of `schema_ids` (the field's kind and the
-        kinds below it, which hold its fields too) holds a value (not null)
-        for `field_id`, whatever the caller may see."""
+        """Whether any record of `schema_ids` (the field's kind and the kinds
+        below it, which hold its fields too) holds a value (not null) for
+        `field_id`, whatever the caller may see. A deleted record counts (it
+        can be restored, its values with it); a purged one is gone."""
         if not schema_ids:
             return False
         with read_scope.unscoped(self._s):
@@ -979,7 +980,6 @@ class LocalRecordRepository:
                     select(
                         exists().where(
                             Record.schema_id.in_(schema_ids),
-                            Record.deleted_at.is_(None),
                             field_value(Record, str(field_id), "text").is_not(None),
                         )
                     )

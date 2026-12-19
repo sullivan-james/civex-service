@@ -33,6 +33,24 @@ SLUG_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 MAX_NAME_LENGTH = 255
 
+#: The longest description a kind of record or a field may have (its column).
+MAX_DESCRIPTION_LENGTH = 1000
+
+
+def validate_description(value: object) -> str | None:
+    """A description as stored: free text up to `MAX_DESCRIPTION_LENGTH`, or
+    None for none (None or empty). Raises ValidationError for anything
+    else."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValidationError("description must be text")
+    if len(value) > MAX_DESCRIPTION_LENGTH:
+        raise ValidationError(
+            f"description is longer than {MAX_DESCRIPTION_LENGTH} characters"
+        )
+    return value
+
 
 def is_slug(name: str) -> bool:
     """Whether `name` is already a valid machine key."""

@@ -35,7 +35,12 @@ from civex.domain.field_descriptors import (
     restriction_keys,
 )
 from civex.domain import permissions
-from civex.domain.naming import is_slug, slugify, validate_name
+from civex.domain.naming import (
+    is_slug,
+    slugify,
+    validate_description,
+    validate_name,
+)
 from civex.domain.permissions import EVERYTHING, Permissions
 from civex.domain.timezones import validate_timezone
 from civex.domain.uniqueness import UNIQUE_DTYPES, normalise_keys
@@ -141,9 +146,7 @@ def _validate_restriction_values(dtype: str, restrictions: dict[str, Any]) -> No
     for desc in FIELD_TYPES[dtype].restrictions if dtype in FIELD_TYPES else ():
         if desc.key in restrictions:
             _check_control_value(desc, restrictions[desc.key])
-    if "unit" in restrictions:
-        restrictions["unit"] = units.validate_symbol(restrictions["unit"])
-    units.normalise_code(restrictions)
+    units.normalise(restrictions)
     if "precision" in restrictions:
         if restrictions["precision"] not in partial_dates.PRECISIONS:
             raise ValidationError(
@@ -362,6 +365,7 @@ class SchemaService:
         if not allow_legacy_name:
             validate_name(name, "schema name")
         term = iris.validate_term(term)
+        description = validate_description(description)
         if self._repo.get_by_name(name):
             raise AlreadyExistsError(f"Schema '{name}' already exists")
 
@@ -471,6 +475,7 @@ class SchemaService:
             validate_name(field_name, "field name")
         _check_computed(dtype, required, default_value)
         term = iris.validate_term(term)
+        description = validate_description(description)
 
         schema = self.get(schema_name)
 
@@ -541,6 +546,7 @@ class SchemaService:
         part as it is, None or "" clears a label, template or term."""
         self._permissions.require(permissions.CHANGE_STRUCTURE)
         schema = self.get(name)
+        validate_description(description)
         if new_name and new_name != name:
             validate_name(new_name, "schema name")
             if self._repo.get_by_name(new_name):
@@ -1316,7 +1322,7 @@ class SchemaService:
         if label is not ...:
             kwargs["label"] = label or None
         if description is not ...:
-            kwargs["description"] = description or None
+            kwargs["description"] = validate_description(description)
         if term is not ...:
             kwargs["term"] = iris.validate_term(term)
         holders = self._template_holders(field) if renaming else []
@@ -1340,14 +1346,26 @@ class SchemaService:
             )
         return updated
 
+    @staticmethod
+    def check_state(kind: str, state: dict[str, Any]) -> None:
+        """A kind of record's or a field's state as a device pushed it, checked
+        by the validators an edit here meets (the same ones, not copies): its
+        description, its term and a field's unit and UCUM code. A device runs
+        them too, so a state that fails was made around them."""
+        validate_description(state.get("description"))
+        iris.validate_term(state.get("term"))
+        if kind == "field":
+            units.normalise(dict(state.get("restrictions") or {}))
+
     def check_unit_lock(
         self, field: FieldDTO, restrictions: dict[str, Any] | None
     ) -> None:
         """The unit lock, enforced here for every path that changes a field
         (an edit, a design change, and the authority judging a device's
         push): `field` (as it is now) can't take `restrictions` if that
-        changes its unit (`units.unit_changes`) while a live record of its
-        kind or a kind below holds a value for it. Nothing stored is ever
+        changes its unit (`units.unit_changes`) while a record of its kind or
+        a kind below holds a value for it (a deleted one too: it can be
+        restored, its values with it; a purged one is gone). Nothing stored is ever
         converted, so the values would silently change meaning. A formula
         stores nothing."""
         if field.dtype in COMPUTED_DTYPES:
@@ -1356,11 +1374,17 @@ class SchemaService:
             return
         if self._records is None:
             return
-        schema = self._repo.get_by_id(field.schema_id)
-        if schema is None:
-            return
-        below = [schema.id, *(s.id for s, _ in self.descendants(schema))]
-        if self._records.field_holds_values(field.id, below):
+        # Its kind and every kind below, deleted ones too (restored, they
+        # bring their records back).
+        every = [*self._repo.list_all(), *self._repo.list_deleted()]
+        below, frontier = {field.schema_id}, [field.schema_id]
+        while frontier:
+            parent = frontier.pop()
+            for s in every:
+                if s.parent_id == parent and s.id not in below:
+                    below.add(s.id)
+                    frontier.append(s.id)
+        if self._records.field_holds_values(field.id, sorted(below, key=str)):
             raise ValidationError(units.locked_message(field.display_name))
 
     @_one_action

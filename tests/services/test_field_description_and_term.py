@@ -55,6 +55,18 @@ def test_a_term_that_is_not_an_iri_is_refused(ctx: AppContext) -> None:
         ctx.schema_svc.update("sample", term="nope")
 
 
+def test_a_description_longer_than_its_column_is_refused(ctx: AppContext) -> None:
+    _made(ctx)
+    long = "x" * 1001
+    with pytest.raises(ValidationError, match="longer than 1000"):
+        ctx.schema_svc.update_field("sample", "depth", description=long)
+    with pytest.raises(ValidationError, match="longer than 1000"):
+        ctx.schema_svc.add_field("sample", "x", "string", description=long)
+    with pytest.raises(ValidationError, match="longer than 1000"):
+        ctx.schema_svc.update("sample", description=long)
+    ctx.schema_svc.update_field("sample", "depth", description="x" * 1000)
+
+
 def test_the_api_reads_and_writes_them(client) -> None:
     assert (
         client.post("/api/schemas", json={"name": "s", "term": SAMPLE}).status_code
@@ -71,6 +83,10 @@ def test_the_api_reads_and_writes_them(client) -> None:
     assert changed.json()["term"] == DEPTH  # left as it was
     refused = client.patch("/api/schemas/s/fields/depth", json={"term": "x"})
     assert refused.status_code == 422
+    too_long = client.patch(
+        "/api/schemas/s/fields/depth", json={"description": "x" * 1001}
+    )
+    assert too_long.status_code == 422
     assert client.get("/api/schemas/s").json()["term"] == SAMPLE
 
 

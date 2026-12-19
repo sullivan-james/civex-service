@@ -1,7 +1,8 @@
-"""The unit lock: a field's unit (its symbol or UCUM code) can't change once a
-live record holds a value for it, because nothing stored is converted. One
-check (`SchemaService.update_field`), which every path goes through; a design
-change says so before it is applied."""
+"""The unit lock: a field's unit (its symbol or UCUM code) can't change or go
+once a record (a deleted one too: it can be restored) holds a value for it,
+because nothing stored is converted. Giving a unit or a code to a field that
+had none is allowed. One check (`SchemaService.check_unit_lock`), which every
+path goes through; a design change says so before it is applied."""
 
 from __future__ import annotations
 
@@ -72,12 +73,51 @@ def test_a_value_in_a_kind_below_counts(ctx: AppContext) -> None:
         ctx.schema_svc.update_field("site", "depth", restrictions={"unit": "ft"})
 
 
-def test_a_deleted_record_or_a_blank_holds_nothing(depth: AppContext) -> None:
-    gone = depth.record_svc.add("field", "sample", {"depth": 1.0})
+def test_a_blank_holds_nothing(depth: AppContext) -> None:
     depth.record_svc.add("field", "sample", {"depth": None, "note": "x"})
-    depth.record_svc.delete(str(gone.id))
     depth.commit()
     depth.schema_svc.update_field("sample", "depth", restrictions={"unit": "cm"})
+
+
+def test_a_deleted_record_still_holds_its_value(depth: AppContext) -> None:
+    # Deleted, it can be restored: its value would come back under the new
+    # unit. Purged, it is gone and holds nothing.
+    gone = depth.record_svc.add("field", "sample", {"depth": 1.0})
+    depth.record_svc.delete(str(gone.id))
+    depth.commit()
+    with pytest.raises(ValidationError, match="can't change"):
+        depth.schema_svc.update_field("sample", "depth", restrictions={"unit": "cm"})
+    depth.record_svc.purge(str(gone.id))
+    depth.commit()
+    depth.schema_svc.update_field("sample", "depth", restrictions={"unit": "cm"})
+
+
+def test_a_deleted_kind_below_still_holds_its_records(ctx: AppContext) -> None:
+    ctx.schema_svc.create("site")
+    ctx.schema_svc.add_field("site", "depth", "float", restrictions={"unit": "m"})
+    ctx.schema_svc.create("station", parent="site")
+    ctx.collection_svc.create("sea")
+    site = ctx.record_svc.add("sea", "site", {})
+    ctx.record_svc.add("sea", "station", {"depth": 10.0}, str(site.id))
+    ctx.commit()
+    ctx.schema_svc.delete("station")
+    ctx.commit()
+    with pytest.raises(ValidationError, match="can't change"):
+        ctx.schema_svc.update_field("site", "depth", restrictions={"unit": "ft"})
+
+
+def test_a_field_without_a_unit_may_be_given_one(ctx: AppContext) -> None:
+    # Its values were in some unit all along: naming it converts nothing.
+    ctx.schema_svc.create("cast")
+    ctx.schema_svc.add_field("cast", "depth", "float")
+    ctx.collection_svc.create("sea")
+    ctx.record_svc.add("sea", "cast", {"depth": 12.0})
+    ctx.commit()
+    ctx.schema_svc.update_field("cast", "depth", restrictions={"unit": "m"})
+    with pytest.raises(ValidationError, match="can't change"):
+        ctx.schema_svc.update_field("cast", "depth", restrictions={"unit": "ft"})
+    with pytest.raises(ValidationError, match="can't change"):
+        ctx.schema_svc.update_field("cast", "depth", restrictions={})
 
 
 def test_a_plain_label_may_gain_a_code_but_not_change_or_lose_it(
@@ -133,6 +173,24 @@ def test_a_design_change_of_unit_is_harmful_and_not_applicable(
     assert change.key in result.failed and not result.applied
 
 
-def test_removing_a_unit_is_harmful_in_a_design() -> None:
+def test_removing_a_unit_is_harmful_in_a_design_and_adding_one_is_not() -> None:
     safe, reason = d.restriction_change({"unit": "m", "max": 3}, {"max": 3})
     assert not safe and "nothing converted" in reason
+    safe, _ = d.restriction_change({"max": 3}, {"unit": "m", "max": 3})
+    assert safe
+    # The same unit spelled otherwise is no change (one encoding: units).
+    safe, _ = d.restriction_change({"unit": "°C"}, {"unit": "degC"})
+    assert safe
+
+
+def test_a_design_change_meets_the_lock_for_deleted_records(
+    depth: AppContext,
+) -> None:
+    gone = depth.record_svc.add("field", "sample", {"depth": 3.5})
+    depth.record_svc.delete(str(gone.id))
+    depth.commit()
+    wanted = d.normalise(depth.design_svc.current())
+    (field,) = [f for f in wanted["schemas"][0]["fields"] if f["name"] == "depth"]
+    field["restrictions"] = {"unit": "ft"}
+    (change,) = depth.design_svc.changes(None, wanted)
+    assert not change.applicable and "can't change" in change.reason

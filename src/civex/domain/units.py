@@ -15,10 +15,10 @@ whose unit is a plain label may carry one in `restrictions.unit_code`, checked
 for its form (`civex.domain.ucum`); a table unit's code is always the
 table's, never stored. `code_of` is the one way to read a field's code.
 
-A field's unit (its symbol, or a code it has) can't change once it holds a
-value (`unit_changes`, applied by `SchemaService.check_unit_lock`): nothing
+A field's unit (its symbol, or a code it has) can't change or go once it holds
+a value (`unit_changes`, applied by `SchemaService.check_unit_lock`): nothing
 stored is converted, so the values would silently change meaning. Giving a
-plain label a code it lacked is allowed.
+field a unit, or a plain label a code, it lacked is allowed.
 """
 
 from __future__ import annotations
@@ -133,6 +133,15 @@ def validate_symbol(symbol: object) -> str:
     return s
 
 
+def normalise(restrictions: dict) -> None:
+    """Check a field's unit and its code (in place): the symbol made
+    canonical (`validate_symbol`), the code as `normalise_code` keeps it. The
+    one check for every path that saves a field, a device's push included."""
+    if "unit" in restrictions:
+        restrictions["unit"] = validate_symbol(restrictions["unit"])
+    normalise_code(restrictions)
+
+
 def normalise_code(restrictions: dict) -> None:
     """Check `restrictions`' `unit_code` (in place): a unit of the table has
     its own code, so one given with it must be that code and is dropped; a
@@ -179,13 +188,31 @@ def unit_of(restrictions: dict | None) -> tuple[str | None, str | None]:
 def unit_changes(before: dict | None, after: dict | None) -> bool:
     """Whether going from `before` to `after` restrictions changes what a
     field's values mean: the rule the unit lock applies wherever a field
-    changes (an edit here, a design change, a device's push). A different
-    symbol, or a code changed or removed, does; the same unit spelled
-    otherwise, or a code given to a plain label that had none, does not."""
+    changes (an edit here, a design change, a device's push). Changing or
+    removing a unit or a code does; giving a unit (or a code) to a field that
+    had none says what its values already were, and does not, nor does the
+    same unit spelled otherwise."""
     (was_unit, was_code), (now_unit, now_code) = unit_of(before), unit_of(after)
-    if was_unit != now_unit:
+    if was_unit is not None and was_unit != now_unit:
         return True
     return was_code is not None and was_code != now_code
+
+
+def moved_message(field: str, was: dict | None, now: dict | None) -> str:
+    """Why a value entered under one unit is not taken where the field now has
+    another."""
+
+    def show(rules: dict | None) -> str:
+        symbol, code = unit_of(rules)
+        if symbol is None:
+            return "no unit"
+        return f"{symbol} ({code})" if code and code != symbol else symbol
+
+    return (
+        f"'{field}' is in {show(now)} here, but this value was entered in "
+        f"{show(was)}, and nothing stored is converted: enter it again in "
+        f"{show(now)}, or add a field for {show(was)}."
+    )
 
 
 def locked_message(field: str) -> str:

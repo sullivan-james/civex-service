@@ -4,7 +4,12 @@ applies, `check_unit_lock`), since a device may not hold them all."""
 
 from __future__ import annotations
 
-from civex.testing.peers import join, push
+import pytest
+
+from civex.domain.sync import SyncEntry
+from civex.testing.peers import join, principal, push, wire
+
+DEPTH = "http://vocab.nerc.ac.uk/collection/P01/current/ADEPZZ01/"
 
 
 def _authority(project):
@@ -63,3 +68,146 @@ def test_a_code_given_to_a_plain_label_goes_in_with_values_held(project):
     (result,) = push(authority, laptop).results
     assert result.status == "applied", result.message
     assert _field(authority).restrictions == rules
+
+
+# A value is entered under the unit its device has. The authority never takes
+# one under another unit (`SyncAuthorityService._unit_moved`): refused, the
+# record stays on the device as refused work, never re-labelled.
+
+
+def _held(ctx, record) -> bool:
+    return ctx.record_svc.records_repo.get_by_id(record.id) is not None
+
+
+def test_values_in_a_refused_unit_are_refused_with_it(project):
+    authority = _authority(project)
+    authority.collection_svc.create("lake")
+    authority.commit()
+    laptop = project("laptop")
+    join(authority, laptop)
+    authority.record_svc.add("sea", "cast", {"o2": 210.0})
+    authority.commit()
+    laptop.schema_svc.update_field("cast", "o2", restrictions={"unit": "mmol/kg"})
+    laptop.commit()
+    lake = laptop.record_svc.add("lake", "cast", {"o2": 0.2})  # in mmol/kg
+    laptop.commit()
+    field, record = push(authority, laptop).results
+    assert field.status == "rejected" and "can't change" in (field.message or "")
+    assert record.status == "rejected"
+    assert "mmol/kg" in (record.message or "") and "converted" in record.message
+    assert not _held(authority, lake)
+    assert _field(authority).restrictions == {"unit": "umol/kg"}
+
+
+def test_values_entered_before_the_server_changed_the_unit_are_refused(project):
+    authority = _authority(project)
+    laptop = project("laptop")
+    join(authority, laptop)
+    # Offline, the laptop enters a value in umol/kg; meanwhile the unit is
+    # changed on the server, where nothing held a value yet.
+    entered = laptop.record_svc.add("sea", "cast", {"o2": 210.0})
+    laptop.commit()
+    authority.schema_svc.update_field("cast", "o2", restrictions={"unit": "mmol/kg"})
+    authority.commit()
+    (record,) = push(authority, laptop).results
+    assert record.status == "rejected" and "umol/kg" in (record.message or "")
+    assert not _held(authority, entered)
+
+
+def test_values_entered_before_a_unit_was_given_go_in(project):
+    # A unit given to a field that had none says what its values were all
+    # along (the lock's own rule), so they still go in.
+    authority = project("authority")
+    authority.schema_svc.create("cast")
+    authority.schema_svc.add_field("cast", "depth", "float")
+    authority.collection_svc.create("sea")
+    authority.commit()
+    laptop = project("laptop")
+    join(authority, laptop)
+    laptop.record_svc.add("sea", "cast", {"depth": 12.0})
+    laptop.commit()
+    authority.schema_svc.update_field("cast", "depth", restrictions={"unit": "m"})
+    authority.commit()
+    (record,) = push(authority, laptop).results
+    assert record.status == "applied", record.message
+
+
+def test_a_device_changing_a_unit_then_entering_values_goes_in(project):
+    # Its own change, taken in the same push, is the unit it entered them in.
+    authority = _authority(project)
+    laptop = project("laptop")
+    join(authority, laptop)
+    laptop.schema_svc.update_field("cast", "o2", restrictions={"unit": "mmol/kg"})
+    laptop.commit()
+    laptop.record_svc.add("sea", "cast", {"o2": 0.2})
+    laptop.commit()
+    results = push(authority, laptop).results
+    assert [r.status for r in results] == ["applied", "applied"]
+    assert _field(authority).restrictions == {"unit": "mmol/kg"}
+
+
+def test_a_first_push_of_new_fields_and_their_values_goes_in(project):
+    authority = project("authority")
+    laptop = project("laptop")
+    join(authority, laptop)
+    laptop.schema_svc.create("cast")
+    laptop.schema_svc.add_field("cast", "o2", "float", restrictions={"unit": "m"})
+    laptop.collection_svc.create("sea")
+    laptop.record_svc.add("sea", "cast", {"o2": 1.0})
+    laptop.commit()
+    result = push(authority, laptop)
+    assert {r.status for r in result.results} == {"applied"}, result.results
+
+
+def test_an_unchanged_value_in_an_edit_is_not_judged_again(project):
+    authority = _authority(project)
+    laptop = project("laptop")
+    rec = authority.record_svc.add("sea", "cast", {"o2": 210.0})
+    authority.commit()
+    join(authority, laptop)
+    laptop.record_svc.update(str(rec.id), {"o2": 210.0})  # no value changes
+    laptop.commit()
+    for r in push(authority, laptop).results:
+        assert r.status == "applied", r.message
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"term": "depth in metres"}, "IRI"),
+        ({"description": "x" * 1001}, "longer than 1000"),
+        ({"restrictions": {"unit": "umol/kg", "unit_code": "not ucum!"}}, "UCUM"),
+        ({"restrictions": {"unit": "m", "unit_code": "ft"}}, "UCUM code of m"),
+    ],
+)
+def test_a_pushed_field_meets_the_same_checks(project, change, why) -> None:
+    # A device runs these checks too: a state that fails them was made around
+    # them, and the authority refuses it before it is written.
+    authority = project("authority")
+    authority.schema_svc.create("sample")
+    authority.schema_svc.add_field(
+        "sample", "depth", "float", description="Below the surface", term=DEPTH
+    )
+    authority.commit()
+    laptop = project("laptop")
+    join(authority, laptop)
+    laptop.schema_svc.update_field("sample", "depth", label="Depth (m)")
+    laptop.commit()
+    (entry,) = [
+        SyncEntry.from_dict(wire(e.to_dict()))
+        for e in laptop.sync_repo.pending_entries(10)
+    ]
+    held = {"term": DEPTH, "description": "Below the surface", "restrictions": {}}
+    for key, value in change.items():
+        entry.delta[key] = {"before": held[key], "after": value}
+    (result,) = authority.authority_svc.push(
+        principal(authority, "laptop"), [entry]
+    ).results
+    authority.commit()
+    assert result.status == "rejected" and why in (result.message or ""), result
+    (depth,) = authority.schema_svc.get("sample").fields
+    assert (depth.term, depth.description, depth.restrictions) == (
+        DEPTH,
+        "Below the surface",
+        {},
+    )

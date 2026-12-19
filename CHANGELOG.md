@@ -24,11 +24,17 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   `[kn_i]`, ...); a unit civex doesn't know may carry one
   (`restrictions.unit_code`, `--unit-code`, checked for its form). Changing
   a field's unit (its symbol, or changing or removing its code) is refused
-  while any record holds a value in it, since nothing stored is converted:
-  add a new field instead. Giving a plain label the code it lacked is allowed.
-  A design change that would do it is harmful and can't be applied, and an
-  authority refuses a device's push that would do it against the values it
-  holds.
+  while any record holds a value in it (a deleted record too, since it can be
+  restored), since nothing stored is converted: add a new field instead.
+  Giving a unit to a field that had none, or a plain label the code it
+  lacked, is allowed. A design change that would do it is harmful and can't
+  be applied, and an authority refuses a device's push that would do it
+  against the values it holds. An authority also refuses a pushed record
+  whose values were entered under another unit than the field has there (its
+  unit changed after the record was made, or the device's own change of unit
+  was refused); the device keeps it as refused work. Descriptions are checked
+  for length (1000 characters), and an authority checks a pushed field's
+  description, term and UCUM code as an edit does.
 
 - **Fields have a description, and fields and schemas a vocabulary term.**
   A field's `description` is free text about what it holds; `term` (on a

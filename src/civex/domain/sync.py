@@ -500,11 +500,12 @@ class SyncEntry:
     # The action it is part of (`audit_log.op_id`): an authority takes the
     # entries sharing it together or not at all. None for one on its own.
     op: str | None = None
-    # A record's delete: how far into the authority's feed the deleting device
-    # had applied everything. The authority refuses the delete when anyone else
-    # changed the record after that number; the delete carries no values to
-    # compare (`audit_diff.SLIM`). None for anything else (a delete without it
-    # is judged as made before anything was seen).
+    # A record's change: how far into the authority's feed the device had
+    # applied everything when it was made. The authority refuses a delete when
+    # anyone else changed the record after that number (the delete carries no
+    # values to compare, `audit_diff.SLIM`), and a value whose field's unit
+    # anyone else changed after it. None for anything else (a change without
+    # it is judged as made before anything was seen).
     base_seq: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
