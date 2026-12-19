@@ -748,6 +748,19 @@ class BundleService:
             self._after_bulk_write()
         return result
 
+    def add_design(
+        self, schemas: list[dict[str, Any]], collections: list[dict[str, Any]]
+    ) -> ImportResult:
+        """Make what these design entries (as a bundle's manifest has them)
+        hold that this project lacks, the way reading a bundle does: a schema
+        already here only gains the fields it lacks. What `DesignService`
+        adds goes through here, so a design applied and one read in from a
+        bundle can't come out different."""
+        result = ImportResult()
+        self._import_schemas(schemas, result)
+        self._import_collections(collections, result)
+        return result
+
     def _import(
         self,
         zf: zipfile.ZipFile,

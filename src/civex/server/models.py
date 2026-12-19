@@ -5741,3 +5741,50 @@ class ImportBatchResponse(BaseModel):
     skipped: int
     problems: list[str] = Field(description="Why rows were skipped, by row.")
     done: bool = Field(description="No rows are left after this part.")
+
+
+# -- a project's design, compared and changed (`domain/design`) ---------------
+
+
+class DesignChangeResponse(BaseModel):
+    """One difference between two designs (`civex.domain.design.DesignChange`)."""
+
+    key: str = Field(description="Names the change for `POST /design/apply`.")
+    kind: Literal["add", "remove", "rename", "change"]
+    target: Literal["schema", "field", "collection"]
+    safe: bool = Field(
+        description="Nothing held can stop fitting. A harmful change could make "
+        "records held stop fitting, or hide values."
+    )
+    reason: str = Field(description="What changes, in plain words.")
+    schema_name: str | None = Field(default=None, description="The schema it is about.")
+    field: str | None = None
+    collection: str | None = None
+    attr: str | None = Field(default=None, description="What about it changes.")
+    before: Any = None
+    after: Any = None
+    applicable: bool = Field(
+        default=True, description="False: it can't be made here (`reason` says why)."
+    )
+    records: int | None = Field(
+        default=None,
+        description="Records here it could affect (harmful changes; None: not counted).",
+    )
+
+    @classmethod
+    def of(cls, c: Any) -> DesignChangeResponse:
+        d = c.to_dict()
+        d["schema_name"] = d.pop("schema")
+        return cls(**d)
+
+
+class DesignChangesResponse(BaseModel):
+    changes: list[DesignChangeResponse]
+
+
+class DesignApplyResponse(BaseModel):
+    applied: list[str] = Field(description="The keys of the changes made.")
+    failed: dict[str, str] = Field(description="Key -> why it was not made.")
+    base: dict[str, Any] = Field(
+        description="The design `base` is at now, the applied changes made to it."
+    )

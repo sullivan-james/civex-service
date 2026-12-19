@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from civex.services.store_service import StoreService
     from civex.services.tracking_service import TrackingService
     from civex.services.bundle_service import BundleService
+    from civex.services.design_service import DesignService
     from civex.services.export_definition_service import ExportDefinitionService
     from civex.services.history_compaction import HistoryCompactionService
     from civex.services.index_service import IndexService
@@ -132,6 +133,9 @@ class AppContext:
     deposit_svc: DepositService
     export_def_svc: ExportDefinitionService
     bundle_svc: BundleService
+    # The project's design, compared with another version and changed to it
+    # (`domain/design`).
+    design_svc: DesignService
     sync_repo: LocalSyncRepository
     authority_svc: SyncAuthorityService
     device_keys: DeviceKeys
@@ -634,6 +638,7 @@ def build_context(
     from civex.services.tracking_service import TrackingService
     from civex.repositories.local.file_store import VolumeAwareFileObjectStore
     from civex.services.bundle_service import BundleService
+    from civex.services.design_service import DesignService
     from civex.services.export_definition_service import ExportDefinitionService
     from civex.services.view_service import ViewService
     from civex.services.workflow_job_service import WorkflowJobService
@@ -1125,6 +1130,14 @@ def build_context(
         deposit_svc=deposit_svc,
         export_def_svc=export_def_svc,
         bundle_svc=bundle_svc,
+        design_svc=DesignService(
+            schema_svc,
+            dataset_svc,
+            record_svc,
+            lambda schemas, collections: bundle_svc.add_design(schemas, collections),
+            session.commit,
+            session.rollback,
+        ),
         sync_repo=sync_repo,
         authority_svc=authority_svc,
         device_keys=device_keys,
