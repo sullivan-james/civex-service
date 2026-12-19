@@ -313,3 +313,147 @@ def test_a_unit_the_device_gives_its_own_values_goes_in_with_them(project):
     laptop.commit()
     results = push(authority, laptop).results
     assert {r.status for r in results} == {"applied"}, results
+
+
+# A value carries the unit it was entered in, per field, whatever is sent with
+# it later: an edit of a record the authority never took sends it whole, each
+# value stamped from the entry that last set it.
+
+
+def _o2_and_note(project):
+    authority = _authority(project)
+    authority.schema_svc.add_field("cast", "note", "string")
+    authority.commit()
+    return authority
+
+
+def test_an_edit_keeping_a_refused_value_is_refused_and_re_entering_it_goes(
+    project,
+):
+    from civex.testing.peers import connect, device
+
+    authority = _o2_and_note(project)
+    laptop = device(project, authority, "laptop")
+    connect(laptop)
+    rec = laptop.record_svc.add("sea", "cast", {"o2": 210.0})  # umol/kg
+    laptop.commit()
+    authority.schema_svc.update_field("cast", "o2", restrictions={"unit": "mmol/kg"})
+    authority.commit()
+    laptop.sync_svc.sync()
+    assert not _held(authority, rec)
+    # Another value edited, this one left as it was: still in umol/kg.
+    laptop.record_svc.update(str(rec.id), {"o2": 210.0, "note": "checked"})
+    laptop.commit()
+    laptop.sync_svc.sync()
+    assert not _held(authority, rec)
+    # Entered again, in the field's unit now: it goes.
+    laptop.record_svc.update(str(rec.id), {"o2": 0.21, "note": "checked"})
+    laptop.commit()
+    laptop.sync_svc.sync()
+    held = authority.record_svc.records_repo.get_by_id(rec.id)
+    assert held is not None
+    assert sorted(held.data.values(), key=str) == sorted([0.21, "checked"], key=str)
+
+
+def test_a_push_tried_again_keeps_the_units_values_were_entered_in(project):
+    from civex.testing.peers import connect, device
+
+    authority = _authority(project)
+    laptop = device(project, authority, "laptop", flaky=True)
+    connect(laptop)
+    rec = laptop.record_svc.add("sea", "cast", {"o2": 210.0})  # umol/kg
+    laptop.commit()
+    authority.schema_svc.update_field("cast", "o2", restrictions={"unit": "mmol/kg"})
+    authority.commit()
+    laptop._holder["transport"].fail("push", times=1)
+    try:
+        laptop.sync_svc.sync()  # pulled the new unit; the push failed
+    except Exception:
+        pass
+    laptop._holder["transport"].clear()
+    laptop.sync_svc.sync()
+    assert not _held(authority, rec)
+    assert _field(laptop).restrictions == {"unit": "mmol/kg"}
+
+
+def test_values_either_side_of_a_unit_change_keep_their_own(project):
+    from civex.testing.peers import connect, device
+
+    authority = _authority(project)
+    laptop = device(project, authority, "laptop")
+    connect(laptop)
+    first = laptop.record_svc.add("sea", "cast", {"o2": 210.0})  # umol/kg
+    laptop.commit()
+    authority.schema_svc.update_field("cast", "o2", restrictions={"unit": "mmol/kg"})
+    authority.commit()
+    # The new unit arrives; nothing is sent yet.
+    laptop.sync_svc._pull(laptop.sync_svc._transport())
+    laptop.commit()
+    later = laptop.record_svc.add("sea", "cast", {"o2": 0.3})  # mmol/kg
+    laptop.commit()
+    stamps = {
+        e.entity_id: e.units
+        for e in laptop.sync_repo.pending_entries(10)
+        if e.entity_type == "record"
+    }
+    o2 = str(_field(laptop).id)
+    assert stamps == {
+        first.id: {o2: ["umol/kg", None]},
+        later.id: {o2: ["mmol/kg", None]},
+    }
+    laptop.sync_svc.sync()
+    assert not _held(authority, first) and _held(authority, later)
+
+
+@pytest.mark.parametrize(
+    "bad", ["x", ["a"], {"F": 5}, {"F": ["kg"]}, {"F": [1, None]}, {"F": "kg"}]
+)
+def test_malformed_units_are_refused_alone(project, bad):
+    authority = _authority(project)
+    laptop = project("laptop")
+    join(authority, laptop)
+    laptop.record_svc.add("sea", "cast", {"o2": 1.0})
+    good = laptop.record_svc.add("sea", "cast", {"o2": 2.0})
+    laptop.commit()
+    entries = [
+        SyncEntry.from_dict(wire(e.to_dict()))
+        for e in laptop.sync_repo.pending_entries(10)
+    ]
+    fid = str(_field(authority).id)
+    entries[0].units = (
+        {fid: v for v in bad.values()} if isinstance(bad, dict) else bad
+    )
+    first, second = authority.authority_svc.push(
+        principal(authority, "laptop"), entries
+    ).results
+    authority.commit()
+    assert first.status == "rejected" and "units" in (first.message or "")
+    assert second.status == "applied" and _held(authority, good)
+
+
+def test_kept_units_go_once_everything_is_taken(project):
+    from civex.repositories.local import _unit_stamps as unit_stamps
+
+    authority = _authority(project)
+    laptop = project("laptop")
+    join(authority, laptop)
+    laptop.record_svc.add("sea", "cast", {"o2": 1.0})
+    laptop.commit()
+    fid = _field(laptop).id
+    s = laptop._session
+    unit_stamps.freeze(s, fid, ["umol/kg", None])
+    assert list(unit_stamps.held(s)) == [str(fid)]
+    unit_stamps.prune(s)  # still waiting to be sent: kept
+    assert list(unit_stamps.held(s)) == [str(fid)]
+    push(authority, laptop)  # taken
+    unit_stamps.prune(s)
+    assert unit_stamps.held(s) == {}
+    # And a second change lets go of a first whose changes went meanwhile.
+    laptop.record_svc.add("sea", "cast", {"o2": 2.0})
+    laptop.commit()
+    unit_stamps.freeze(s, fid, ["umol/kg", None])
+    push(authority, laptop)
+    laptop.record_svc.add("sea", "cast", {"o2": 3.0})
+    laptop.commit()
+    unit_stamps.freeze(s, fid, ["mmol/kg", None])
+    assert [m[1] for m in unit_stamps.held(s)[str(fid)]] == [["mmol/kg", None]]

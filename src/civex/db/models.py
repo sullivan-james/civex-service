@@ -1349,8 +1349,9 @@ class SyncMeta(Base):
     # from, `{"project_id", "release"}` (`BundleService.import_bundle` with
     # `copy`). NULL: not a copy. A project's own fact, never synced.
     derived_from: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
-    # Device: the unit a field had before a change from the authority gave it
-    # another, while changes not yet sent gave it values: field id -> list of
+    # Device: the unit a field had before a change (here or from the
+    # authority) gave it another, while changes the authority has not taken
+    # gave it values: field id -> list of
     # [the last `audit_log.local_seq` written under it, its unit stamp]
     # (`_unit_stamps.freeze`, read by `sync_repo.stamp_units`). NULL: none.
     unit_stamps: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
