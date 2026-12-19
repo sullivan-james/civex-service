@@ -409,3 +409,79 @@ def test_every_way_of_reading_a_tracked_file_catches_a_silent_change(
     ctx.commit()
     tracked_index_row = tracked_index.get(ctx._session, _drive(ctx).key, [A])[A]
     assert tracked_index_row.state == tracked_index.CHANGED
+
+
+def test_an_unconfirmed_run_leaves_nothing_on_the_drive_or_in_the_settings(
+    ctx: AppContext, usb: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from civex.domain import file_import as fi
+    from civex.services import file_import_service
+
+    from .tracked_helpers import spec
+
+    monkeypatch.setattr(fi, "CONFIRM_ABOVE", 10)
+    monkeypatch.setattr(file_import_service.fi, "CONFIRM_ABOVE", 10)
+    made = ctx.file_import_svc.start(spec(), str(usb / "survey"))
+    stopped = ctx.file_import_svc.run(made.id)
+    assert stopped.needs_confirm == 6000
+    assert not (usb / ".civex-volume").exists()
+    assert not any(
+        v.tracked for v in ctx.config_store.load().store_config.volumes.values()
+    )
+    assert ctx.tracking_svc.drives() == []
+    # Confirmed: tracked from now on.
+    ctx.file_import_svc.resume(made.id, confirm_bytes=6000)
+    assert ctx.file_import_svc.run(made.id).status == runs.DONE
+    assert (usb / ".civex-volume").exists()
+    assert _drive(ctx).files == 3
+
+
+@pytest.mark.parametrize(
+    ("size", "seconds", "expected"),
+    [
+        (0, 0, "same"),
+        (0, 2, "same"),  # FAT keeps times to 2 s
+        (0, -2, "same"),
+        (0, 3, "different"),
+        (1, 0, "different"),  # another size is always a change
+        (0, 3600, "shifted"),  # summer time or a time zone, on FAT
+        (0, -7201, "shifted"),
+        (0, 3604, "different"),
+        (0, 15 * 3600, "different"),
+        (1, 3600, "different"),
+    ],
+)
+def test_one_comparison_of_a_file_with_its_fingerprint(size, seconds, expected):
+    import stat as stat_mod
+    from types import SimpleNamespace
+
+    from civex.repositories.local.file_store import tracked_match
+
+    row = tracked_index.Tracked("a", "0" * 64, 100, 1_700_000_000_000_000_000, "ok")
+    fake = SimpleNamespace(
+        st_mode=stat_mod.S_IFREG | 0o644,
+        st_size=100 + size,
+        st_mtime_ns=row.mtime_ns + seconds * 1_000_000_000,
+    )
+    assert tracked_match(fake, row) == expected  # type: ignore[arg-type]
+
+
+def test_a_whole_hour_shift_is_the_same_file_only_if_it_hashes_so(
+    ctx: AppContext, usb: Path
+):
+    track(ctx, usb / "survey")
+    a, b = usb / A, usb / "survey/site_A/2024-03-15/cam1_0001.tif"
+    for p in (a, b):
+        st = p.stat()
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 3600 * 10**9))
+    st = b.stat()
+    b.write_bytes(b"Z" * st.st_size)  # and this one changed too
+    os.utime(b, ns=(st.st_atime_ns, st.st_mtime_ns))
+    report = ctx.tracking_svc.check(_drive(ctx).key)
+    assert (report.ok, report.changed) == (2, 1)
+    row = tracked_index.get(ctx._session, _drive(ctx).key, [A])[A]
+    assert row.mtime_ns == a.stat().st_mtime_ns  # its new time kept
+    # Within 2 s: the same, nothing read.
+    st = a.stat()
+    os.utime(a, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    assert ctx.tracking_svc.check(_drive(ctx).key).changed == 1

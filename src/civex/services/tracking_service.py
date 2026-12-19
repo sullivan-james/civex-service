@@ -58,6 +58,9 @@ from civex.repositories.local.file_store import (
     SUSPECT,
     VolumeAwareFileObjectStore,
     read_marker,
+    SAME,
+    SHIFTED,
+    tracked_match,
     tracked_unchanged,
 )
 from civex.repositories.local.tracked_index import CHANGED, MISSING, OK, Tracked
@@ -469,10 +472,13 @@ class TrackingService:
             if (
                 st is not None
                 and known.state != CHANGED
-                and tracked_unchanged(st, known)
                 and str(full) not in SUSPECT
+                and (
+                    tracked_unchanged(st, known)
+                    or self._same_after_shift(key, known, full, st)
+                )
             ):
-                back = Tracked(known.path, known.sha256, known.size, known.mtime_ns, OK)
+                back = Tracked(known.path, known.sha256, known.size, st.st_mtime_ns, OK)
                 self._store.record_tracked(key, [back])
                 return FileRef(known.sha256, filename, known.size, key)
             if st is not None:
@@ -484,6 +490,19 @@ class TrackingService:
         row = self.fingerprint(key, path, stop=stop, pace=pace)
         self._store.record_tracked(key, [row])
         return FileRef(row.sha256, filename, row.size, key)
+
+    def _same_after_shift(
+        self, key: str, row: Tracked, full: Path, st: os.stat_result
+    ) -> bool:
+        """A file whose time moved by whole hours (a FAT drive across a time
+        zone or summer time change) is the same file only if it still hashes
+        to what was fingerprinted."""
+        if tracked_match(st, row) != SHIFTED:
+            return False
+        try:
+            return self.fingerprint(key, row.path).sha256 == row.sha256
+        except OSError:
+            return False
 
     def flag_changed(self, key: str, rows: list[Tracked]) -> None:
         """These files of the drive are not as fingerprinted: flagged changed,
@@ -544,7 +563,9 @@ class TrackingService:
         """Look at one batch; False (nothing changed) when files were not
         found because the drive itself is no longer there."""
         to_state: dict[str, list[str]] = {OK: [], CHANGED: [], MISSING: []}
-        for row in rows:
+        shifted: list[Tracked] = []
+        rows = list(rows)
+        for i, row in enumerate(rows):
             report.looked += 1
             full = root / row.path
             try:
@@ -553,6 +574,16 @@ class TrackingService:
                 now = MISSING
             else:
                 now = OK if tracked_unchanged(st, row) else CHANGED
+                if now == CHANGED and self._same_after_shift(key, row, full, st):
+                    now = OK
+                    if row.state == OK:  # its new time noted: SAME from now
+                        shifted.append(
+                            Tracked(row.path, row.sha256, row.size, st.st_mtime_ns, OK)
+                        )
+                    else:  # back: recorded below with its new time
+                        row = rows[i] = Tracked(
+                            row.path, row.sha256, row.size, st.st_mtime_ns, row.state
+                        )
                 if str(full) in SUSPECT:  # read through and found changed
                     now = CHANGED
                     SUSPECT.discard(str(full))
@@ -568,9 +599,11 @@ class TrackingService:
             if paths:
                 tracked_index.set_state(self._session, key, paths, state)
         back = [r for r in rows if r.path in set(to_state[OK])]
-        if back:
+        if back or shifted:
             self._store.record_tracked(
-                key, [Tracked(r.path, r.sha256, r.size, r.mtime_ns, OK) for r in back]
+                key,
+                [Tracked(r.path, r.sha256, r.size, r.mtime_ns, OK) for r in back]
+                + shifted,
             )
         gone = {
             r.sha256
@@ -697,10 +730,15 @@ class TrackingService:
                 st = os.stat(full)
             except OSError:
                 continue
-            if not tracked_unchanged(st, row):
+            how = tracked_match(st, row)
+            if how != SAME and how != SHIFTED:
                 continue
-            matched += 1
-            if hashed >= SAMPLE_FILES or budget + row.size > SAMPLE_BYTES:
+            over = hashed >= SAMPLE_FILES or budget + row.size > SAMPLE_BYTES
+            if how == SHIFTED and over:
+                continue  # a shifted time counts only once hashed
+            if how == SAME:
+                matched += 1
+            if over:
                 continue
             got = hashlib.sha256()
             try:
@@ -716,6 +754,8 @@ class TrackingService:
                     f"{row.path} on that drive isn't the file Civex fingerprinted, "
                     "so it isn't this drive. Nothing was changed."
                 )
+            if how == SHIFTED:
+                matched += 1
         if matched == 0:
             raise ValidationError(
                 "None of the tracked files is on that drive as Civex knew it, so "
