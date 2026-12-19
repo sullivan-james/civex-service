@@ -125,24 +125,58 @@ def parse_by_format(raw: str, fmt: str, kind: str) -> str:
     return _date_value(m.groupdict(), kind)
 
 
+def captured(m: re.Match[str]) -> str:
+    """The text a match takes: its first capture group, else the whole match."""
+    return m.group(1) if m.lastindex and m.lastindex >= 1 else m.group(0)
+
+
+def as_kind(text: str, kind: str) -> Any:
+    """Captured text as a value of `kind` (text, a whole number or a number),
+    or ValueError saying plainly why it can't be one."""
+    if kind == "integer":
+        try:
+            return int(text)
+        except ValueError:
+            raise ValueError(f"'{text}' is not a whole number") from None
+    if kind == "float":
+        try:
+            return float(text)
+        except ValueError:
+            raise ValueError(f"'{text}' is not a number") from None
+    return text
+
+
 def _value_of(m: re.Match[str], kind: str) -> Any:
     if kind in DATE_KINDS:
         try:
             return _date_value(m.groupdict(), kind)
         except ValueError as e:
             raise ValueError(f"'{m.group(0)}' is not a {kind}: {e}") from None
-    captured = m.group(1) if m.lastindex and m.lastindex >= 1 else m.group(0)
-    if kind == "integer":
-        try:
-            return int(captured)
-        except ValueError:
-            raise ValueError(f"'{captured}' is not a whole number") from None
-    if kind == "float":
-        try:
-            return float(captured)
-        except ValueError:
-            raise ValueError(f"'{captured}' is not a number") from None
-    return captured
+    return as_kind(captured(m), kind)
+
+
+def read(
+    name: str, pattern: str, kind: str, date_format: str | None = None
+) -> tuple[Any, str]:
+    """`(value, text taken)` the regex `pattern` reads out of `name`: its first
+    capture group (else the whole match), as `kind`; a date or a date and time
+    is that text read with the token format `date_format`. The two-step form of
+    the `civex.value_from_filename` step. ValueError when it doesn't match or
+    the text isn't a `kind`."""
+    try:
+        m = re.search(pattern, name)
+    except re.error as e:
+        raise ValueError(f"not a valid regular expression: {e}") from None
+    if m is None:
+        raise ValueError(f"Pattern '{pattern}' did not match filename '{name}'")
+    text = captured(m)
+    if kind in DATE_KINDS:
+        if not date_format:
+            raise ValueError(
+                "date_format is required when output_type is 'date' or 'datetime'"
+            )
+        return parse_by_format(text, date_format, kind), text
+    return as_kind(text, kind), text
 
 
 def extract(filename: str, patterns: str | Sequence[str], kind: str) -> Any:
