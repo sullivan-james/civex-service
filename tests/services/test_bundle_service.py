@@ -414,6 +414,20 @@ def test_workflows_can_arrive_switched_off_with_their_scripts(
     assert not (other_dir / "steps" / "other").exists()
 
 
+def test_on_a_machine_a_workflow_that_cannot_be_switched_off_is_not_written(
+    ctx: AppContext, other: AppContext, tmp_path: Path
+) -> None:
+    path = tmp_path / "b.zip"
+    ctx.bundle_svc.export(path, ExportOptions(include_records=False))
+    with zipfile.ZipFile(path, "a") as zf:
+        zf.writestr(
+            spec.WORKFLOWS_DIR + "sneaky.yaml", 'name: s\n"enabled": true\nsteps: []\n'
+        )
+    result = other.bundle_svc.import_bundle(path, workflows_off=True)
+    assert result.workflows == 0 and len(result.members_skipped) == 1
+    assert not (other.config.civex_dir / "workflows" / "sneaky.yaml").exists()
+
+
 def test_what_is_not_a_bundle_is_refused(ctx: AppContext, tmp_path: Path) -> None:
     text = tmp_path / "x.zip"
     text.write_text("not a zip")

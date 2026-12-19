@@ -130,3 +130,44 @@ def test_without_install_code_nothing_is_written(
         0,
     )
     assert dst.library_svc.running("cs") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'name: sneaky\n"enabled": true\nrecord_schema: doc\nsteps: []\n',
+        "{name: sneaky, enabled: true, record_schema: doc, steps: []}\n",
+    ],
+)
+def test_a_workflow_that_cannot_be_switched_off_is_left_out(
+    pair: tuple[AppContext, AppContext], tmp_path: Path, text: str
+) -> None:
+    src, dst = pair
+    src.schema_svc.create("doc")
+    src.commit()
+    path = tmp_path / "b.zip"
+    src.bundle_svc.export(path, ExportOptions(include_records=False))
+    with zipfile.ZipFile(path, "a") as zf:
+        zf.writestr(spec.WORKFLOWS_DIR + "sneaky.yaml", text)
+    result = dst.bundle_svc.import_bundle(path, workflows_off=True)
+    dst.commit()
+    assert result.workflows == 0
+    assert [s.id for s in result.members_skipped] == [
+        spec.WORKFLOWS_DIR + "sneaky.yaml"
+    ]
+    assert dst.library_svc.running("sneaky") is None
+
+
+def test_a_workflow_with_folder_files_still_runs_off(
+    pair: tuple[AppContext, AppContext], tmp_path: Path
+) -> None:
+    src, dst = pair
+    _with_workflow(src)
+    src.workflow_svc.write_script("steps/cs/more.py", "y = 2\n")
+    src.commit()
+    path = tmp_path / "b.zip"
+    src.bundle_svc.export(path, ExportOptions(include_records=False))
+    result = dst.bundle_svc.import_bundle(path, workflows_off=True)
+    dst.commit()
+    assert result.workflow_files == 2
+    assert dst.library_svc.running("cs")["enabled"] is False

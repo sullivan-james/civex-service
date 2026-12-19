@@ -58,7 +58,7 @@ from civex.services.progress import Progress
 from civex.services.record_service import MAX_REPORTED, MAX_TRAIL_DEPTH, RecordService
 from civex.services.schema_service import SchemaService
 from civex.services.workflow_service import WorkflowService
-from civex.workflows.definition import set_enabled_text
+from civex.workflows.definition import parse_workflow, set_enabled_text
 
 # Records written per commit while importing: a commit per record made a large
 # import dominated by fsyncs.
@@ -1090,6 +1090,7 @@ class BundleService:
                     problem = "it is not a text file"
             if problem is None and text is not None and workflows_off:
                 text = set_enabled_text(text, False)
+                problem = _still_on(text)
             if problem is None and in_library:
                 assert self.workflows is not None and text is not None
                 try:
@@ -1112,6 +1113,13 @@ class BundleService:
             result.workflows += 1
             written.add(stem)
         self._import_steps(zf, result, written)
+        if workflows_off and in_library:
+            # Saving a file of a workflow's folder makes a new version of it:
+            # whatever was saved, the one that runs is off.
+            assert self.workflows is not None
+            for stem in written:
+                self.workflows.set_enabled(stem, False)
+                self._commit()
 
     def _import_steps(
         self, zf: zipfile.ZipFile, result: ImportResult, written: set[str]
@@ -1178,6 +1186,19 @@ class BundleService:
         """Every record id in the bundle (a first, cheap pass), so a record
         can wait for one that comes later rather than being refused."""
         return {line.id for line in self._lines(zf)}
+
+
+def _still_on(text: str) -> str | None:
+    """Why a workflow rewritten to be off would not be, or None when it is off:
+    `set_enabled_text` changes only a plain top-level `enabled:` line, so a
+    definition that says it another way (a quoted key, flow style) is never
+    let in rather than let in switched on."""
+    try:
+        if parse_workflow(text).enabled is False:
+            return None
+    except Exception:  # noqa: BLE001 -- not a workflow this civex reads
+        return "it is not a workflow this civex can read"
+    return "it could not be brought in switched off"
 
 
 def _uuid(value: str) -> uuid.UUID | None:
