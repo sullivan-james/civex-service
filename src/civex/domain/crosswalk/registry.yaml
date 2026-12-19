@@ -350,12 +350,10 @@ concepts:
     json_schema: {grade: lossy, term: "properties", loses: "the order: an object's keys have none", source: json_schema_core}
     ro_crate: {grade: none, note: "RO-Crate has no model of columns"}
   field.description:
-    pending: "field description (phase 2a)"
     frictionless: {grade: exact, term: "description", source: fl_table_schema, verified: true}
     json_schema: {grade: exact, term: "description", source: json_schema_validation, verified: true}
     ro_crate: {grade: extension, ext: "description", note: "on the column's PropertyValue"}
   field.term:
-    pending: "term URI (phase 2a)"
     frictionless: {grade: extension, ext: "civex:term", note: "rdfType names a class, not a property", source: fl_table_schema, verified: true}
     json_schema: {grade: extension, ext: "civex:term"}
     ro_crate: {grade: exact, term: "propertyID"}
@@ -363,11 +361,12 @@ concepts:
 
   # ---------------------------------------------------------------- units
 
-  unit.ucum:
-    pending: "UCUM unit codes (phase 2a)"
+  field.float.restriction.unit_code: &unit_code
+    note: "set only for a unit civex doesn't know; a known unit's code comes from units.code_of"
     frictionless: {grade: extension, ext: "civex:unitCode", note: "Table Schema has no unit property", source: fl_table_schema, verified: true}
     json_schema: {grade: extension, ext: "civex:unitCode"}
     ro_crate: {grade: extension, ext: "unitCode", note: "schema.org PropertyValue"}
+  field.formula.restriction.unit_code: *unit_code
 
   # ---------------------------------------------------------------- schemas
 
@@ -392,6 +391,11 @@ concepts:
     frictionless: {grade: exact, term: "description", source: fl_data_resource, verified: true}
     json_schema: {grade: exact, term: "description", source: json_schema_validation, verified: true}
     ro_crate: {grade: exact, term: "description"}
+  schema.term:
+    frictionless: {grade: extension, ext: "civex:term", note: "rdfType is on fields, not resources"}
+    json_schema: {grade: extension, ext: "civex:term"}
+    ro_crate: {grade: extension, ext: "additionalType"}
+    darwin_core: {grade: exact, term: "the class's IRI, e.g. http://rs.tdwg.org/dwc/terms/Occurrence", source: darwin_core}
   schema.parent_id:
     frictionless: {grade: exact, term: "foreignKeys on parent_record_id to the parent kind's table", source: fl_table_schema, verified: true}
     json_schema: {grade: lossy, term: "$defs", loses: "which kind goes inside which", source: json_schema_core}
@@ -446,8 +450,9 @@ concepts:
     json_schema: {grade: exact, term: "format: uuid", source: json_schema_validation, verified: true}
     ro_crate: {grade: exact, term: "@id (urn:uuid:...)"}
   record.iri:
-    pending: "stable ids: urn:uuid inside a file, the host URL on a host (phase 2a)"
+    note: "urn:uuid:<id> in a file, <host>/<owner>/<repo>/records/<id> on a host (iris.record_iri)"
     frictionless: {grade: extension, ext: "civex:iri"}
+    json_schema: {grade: exact, term: "format: iri"}
     ro_crate: {grade: exact, term: "@id"}
   record.dataset_id:
     frictionless: {grade: lossy, term: "the package, or a collection column", loses: "collections as a level above tables in one package", source: fl_data_package}
@@ -505,7 +510,7 @@ concepts:
     datacite: {grade: exact, term: "the resource (ResourceType Dataset)"}
     bagit: {grade: exact, term: "a bag", source: bagit}
   project.id:
-    pending: "project id in bundles (phase 2a)"
+    note: "project_id in bundle.json and release.json"
     frictionless: {grade: exact, term: "id", note: "a globally unique identifier such as a UUID", source: fl_data_package, verified: true}
     json_schema: {grade: exact, term: "$id"}
     ro_crate: {grade: exact, term: "identifier", source: ro_crate_root, verified: true}

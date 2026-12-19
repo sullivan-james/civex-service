@@ -27,6 +27,7 @@ _RESTRICTION_SAMPLES: dict[str, Any] = {
     "min": 0,
     "max": 10,
     "unit": "m",
+    "unit_code": "umol/kg",
     "precision": "month",
     "timezone": "Europe/London",
     "geometry_types": ["Point"],
