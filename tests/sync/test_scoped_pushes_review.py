@@ -23,8 +23,8 @@ def world(project, authority):
     authority.schema_svc.create("encounter")
     authority.schema_svc.add_field("encounter", "site", "string")
     authority.schema_svc.add_field("encounter", "scan", "file")
-    open_ = authority.dataset_svc.create("open")
-    vault = authority.dataset_svc.create("vault")
+    open_ = authority.collection_svc.create("open")
+    vault = authority.collection_svc.create("vault")
     secret = authority.file_svc.store_bytes(b"secret bytes", "secret.bin")
     plain = authority.file_svc.store_bytes(b"plain bytes", "plain.bin")
     seen = authority.record_svc.add(

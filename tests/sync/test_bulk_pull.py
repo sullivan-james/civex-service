@@ -502,7 +502,7 @@ def test_a_page_of_moves_is_not_read_again_for_each_move(
 
     n = 40
     t = Trio(project, authority, backend, n=n)
-    t.laptop.dataset_svc.create("other")
+    t.laptop.collection_svc.create("other")
     t.laptop.commit()
     t.send()
     t.catch_up()

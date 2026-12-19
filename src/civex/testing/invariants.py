@@ -30,8 +30,8 @@ def populate(ctx) -> None:
     ctx.schema_svc.add_field("sample", "label", "string")
     ctx.schema_svc.create("note")
     ctx.schema_svc.add_field("note", "text", "string")
-    ctx.dataset_svc.create("study")
-    ctx.dataset_svc.create("extra")
+    ctx.collection_svc.create("study")
+    ctx.collection_svc.create("extra")
     for n in range(3):
         e = ctx.record_svc.add("study", "encounter", {"site": f"s{n}", "depth": 1.0})
         ctx.record_svc.add(
@@ -130,7 +130,7 @@ def act(ctx, rng: random.Random, step: int) -> None:
             schema = rng.choice(["encounter", "note"])
             if records := _live_records(ctx, schema):
                 picked = ctx.record_svc.get(rng.choice(records)["id"])
-                here = ctx.dataset_svc.get_by_id(picked.dataset_id).name
+                here = ctx.collection_svc.get_by_id(picked.dataset_id).name
                 ctx.record_svc.move(
                     "extra" if here == "study" else "study", ids=[str(picked.id)]
                 )
@@ -139,9 +139,9 @@ def act(ctx, rng: random.Random, step: int) -> None:
         elif choice == "restore_schema" and (gone := _deleted(ctx, "schema")):
             ctx.schema_svc.restore(rng.choice(gone)["name"])
         elif choice == "delete_collection":
-            ctx.dataset_svc.delete("extra")
+            ctx.collection_svc.delete("extra")
         elif choice == "restore_collection" and (gone := _deleted(ctx, "dataset")):
-            ctx.dataset_svc.restore(rng.choice(gone)["name"])
+            ctx.collection_svc.restore(rng.choice(gone)["name"])
         elif choice == "unique":
             ctx.schema_svc.set_unique_keys("encounter", rng.choice([[], [["site"]]]))
         elif choice == "rename_field":

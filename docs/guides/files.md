@@ -2,7 +2,8 @@
 
 A `file` field holds one file and a `file_list` field holds several. civex stores
 the bytes once per drive, named by their content hash, and the record keeps a
-reference: `{sha256, filename, size}`. Where the bytes live is covered in
+reference: `{sha256, filename, size, media_type}` (the media type, such as
+`image/png`, is judged from the name when the file is stored). Where the bytes live is covered in
 [Storage volumes](storage.md). Getting files back out as folders is in
 [Exports](exports.md).
 

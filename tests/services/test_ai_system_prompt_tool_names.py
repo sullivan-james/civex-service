@@ -35,7 +35,7 @@ class _FakeDatasetSvc:
 
 class _FakeCtx:
     schema_svc = _FakeSchemaSvc()
-    dataset_svc = _FakeDatasetSvc()
+    collection_svc = _FakeDatasetSvc()
 
 
 def _mandatory_rules_section() -> str:

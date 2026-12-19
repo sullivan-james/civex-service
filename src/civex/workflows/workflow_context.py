@@ -337,7 +337,7 @@ class WorkflowContext:
         if dto.dataset_name:
             return dto.dataset_name
         try:
-            return self._app_ctx.dataset_svc.get_by_id(dto.dataset_id).name
+            return self._app_ctx.collection_svc.get_by_id(dto.dataset_id).name
         except Exception:  # noqa: BLE001 - gone: no collection to name
             return None
 
@@ -570,10 +570,10 @@ class WorkflowContext:
         return self._app_ctx.schema_svc.list_all()
 
     def get_collection(self, name: str) -> DatasetDTO:
-        return self._app_ctx.dataset_svc.get(name)
+        return self._app_ctx.collection_svc.get(name)
 
     def list_collections(self) -> list[DatasetDTO]:
-        return self._app_ctx.dataset_svc.list_all()
+        return self._app_ctx.collection_svc.list_all()
 
 
 def _new_pending() -> Any:

@@ -58,7 +58,6 @@ VALID_DTYPES = frozenset(
         "reference",
         "date",
         "datetime",
-        "enum",
         "url",
         "reference_list",
         "tags",

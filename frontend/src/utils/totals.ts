@@ -11,7 +11,6 @@ import { formatSummaryValue } from './summary'
 
 const isNumber = (f: Field) => f.type === 'integer' || f.type === 'float'
 const isChoice = (f: Field) =>
-  f.type === 'enum' ||
   f.type === 'boolean' ||
   (Array.isArray(f.restrictions?.choices) && f.restrictions.choices.length > 0)
 

@@ -21,7 +21,7 @@ def study(ctx):
     ctx.schema_svc.add_field("site", "contact", "string")
     ctx.schema_svc.add_field("site", "photo", "file")
     ctx.schema_svc.add_field("site", "sound", "file")
-    ctx.dataset_svc.create("north")
+    ctx.collection_svc.create("north")
     for i in range(3):
         photo = ctx.file_svc.store_bytes(f"p{i}".encode() + b"x" * 8, f"p{i}.jpg")
         sound = ctx.file_svc.store_bytes(b"s" * (100 + i), f"s{i}.wav")

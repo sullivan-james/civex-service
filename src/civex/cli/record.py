@@ -29,7 +29,7 @@ def record_add(
     """Add a record, prompting for each field defined on the schema."""
     ctx = _ctx()
     try:
-        dataset = ctx.dataset_svc.get(dataset_name)
+        dataset = ctx.collection_svc.get(dataset_name)
         schema = ctx.schema_svc.get(schema_name)
         fields = ctx.record_svc.get_resolved_fields(schema_name)
     except NotFoundError as e:
@@ -187,7 +187,7 @@ def record_update(
         raise typer.Exit(1)
 
     collection_timezone = (
-        ctx.dataset_svc.get_by_id(record.dataset_id).timezone
+        ctx.collection_svc.get_by_id(record.dataset_id).timezone
         if record.dataset_id
         else None
     )
@@ -373,7 +373,7 @@ def record_summarise(
         )
         result = ctx.record_svc.summarise(
             RecordQuery(
-                dataset=collection,
+                collection=collection,
                 schema=schema,
                 within=within,
                 where=where or [],
@@ -477,7 +477,7 @@ def record_check(
 
     ctx = _ctx()
     query = RecordQuery(
-        dataset=collection,
+        collection=collection,
         schema=schema,
         within=within,
         where=where or [],
@@ -756,7 +756,7 @@ def record_move_all(
     """Move every record of a collection (or of one schema in it) to another."""
     from civex.domain.query import RecordQuery
 
-    query = RecordQuery(dataset=dataset_name, schema=schema)
+    query = RecordQuery(collection=dataset_name, schema=schema)
     if not yes and not dry_run:
         target = f"all '{schema}' records" if schema else "ALL records"
         typer.confirm(f"Move {target} from '{dataset_name}' to '{to}'?", abort=True)
@@ -855,7 +855,7 @@ def record_set(
     try:
         query = (
             RecordQuery(
-                dataset=collection, schema=schema, where=where or [], search=search
+                collection=collection, schema=schema, where=where or [], search=search
             )
             if collection
             else None

@@ -78,7 +78,7 @@ def stage(
         if not found:
             raise NotFoundError("There is no record to open the step on.")
         record = found[0]
-    dataset = ctx.dataset_svc._datasets.get_by_id(record.dataset_id)
+    dataset = ctx.collection_svc._datasets.get_by_id(record.dataset_id)
     wf_ctx = WorkflowContext(
         record=record,
         dataset=dataset,

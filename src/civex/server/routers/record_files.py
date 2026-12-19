@@ -226,7 +226,7 @@ async def create_record_with_files(
     except (ValueError, PydanticValidationError) as e:
         raise HTTPException(422, detail=f"The record part can't be read: {e}")
     try:
-        dataset = ctx.dataset_svc.get(dataset_name)
+        dataset = ctx.collection_svc.get(dataset_name)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     stored: list[tuple[FileRef, bool]] = []

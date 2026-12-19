@@ -24,7 +24,7 @@ def world(project):
     laptop.schema_svc.create("encounter")
     laptop.schema_svc.add_field("encounter", "site", "string")
     laptop.schema_svc.add_field("encounter", "depth", "float")
-    laptop.dataset_svc.create("study")
+    laptop.collection_svc.create("study")
     record = laptop.record_svc.add("study", "encounter", {"site": "x", "depth": 1.0})
     laptop.commit()
     first = push(authority, laptop, "laptop")
@@ -43,7 +43,7 @@ def test_a_devices_changes_arrive_whole_and_the_authority_holds_the_same_things(
     authority, laptop = project("authority"), project("laptop")
     laptop.schema_svc.create("encounter")
     laptop.schema_svc.add_field("encounter", "site", "string")
-    laptop.dataset_svc.create("study")
+    laptop.collection_svc.create("study")
     laptop.record_svc.add("study", "encounter", {"site": "x"})
     laptop.commit()
 
@@ -408,7 +408,7 @@ def unique_world(project):
     laptop.schema_svc.add_field("encounter", "site", "string")
     laptop.schema_svc.add_field("encounter", "depth", "float")
     laptop.schema_svc.set_unique_keys("encounter", [["site"]])
-    laptop.dataset_svc.create("study")
+    laptop.collection_svc.create("study")
     laptop.commit()
     push(authority, laptop, "laptop")
     join(authority, phone)
@@ -440,7 +440,7 @@ def test_a_value_outside_its_restriction_is_taken_in_and_flagged(project):
     laptop.schema_svc.add_field(
         "encounter", "depth", "float", restrictions={"min": 0, "max": 10}
     )
-    laptop.dataset_svc.create("study")
+    laptop.collection_svc.create("study")
     record = laptop.record_svc.add("study", "encounter", {"depth": 5.0})
     laptop.commit()
     # The device's own copy of the rule changed after it saved, so what it holds
@@ -492,7 +492,7 @@ def test_a_policy_decides_what_a_caller_may_change(project, monkeypatch):
     any change that breaks a rule is, and the rest of the push goes in."""
     authority, laptop = project("authority"), project("laptop")
     laptop.schema_svc.create("thing")
-    laptop.dataset_svc.create("study")
+    laptop.collection_svc.create("study")
     laptop.commit()
 
     class NoCollections:
@@ -517,8 +517,8 @@ def test_a_persons_permissions_are_the_policy_a_device_is_held_to(project, monke
 
     authority, laptop = project("authority"), project("laptop")
     laptop.schema_svc.create("sample")
-    mine = laptop.dataset_svc.create("mine")
-    laptop.dataset_svc.create("theirs")
+    mine = laptop.collection_svc.create("mine")
+    laptop.collection_svc.create("theirs")
     laptop.commit()
     assert set(statuses(push(authority, laptop, "laptop"))) == {"applied"}
 
@@ -529,7 +529,7 @@ def test_a_persons_permissions_are_the_policy_a_device_is_held_to(project, monke
     )
     laptop.record_svc.add("mine", "sample", {})
     laptop.record_svc.add("theirs", "sample", {})
-    laptop.dataset_svc.update("theirs", description="renamed by a device")
+    laptop.collection_svc.update("theirs", description="renamed by a device")
     laptop.commit()
     result = push(authority, laptop, "laptop")
     assert statuses(result) == ["applied", "rejected", "rejected"]

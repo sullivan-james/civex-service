@@ -114,7 +114,7 @@ def test_a_file_the_server_has_not_got_is_never_removed(pair, authority):
 def test_a_file_a_kept_collection_also_uses_stays(pair):
     laptop, _, record = pair
     ref = _with_file(laptop, record, b"shared")
-    laptop.dataset_svc.create("archive")
+    laptop.collection_svc.create("archive")
     laptop.record_svc.add(
         "archive", "encounter", {"site": "a", "depth": 1.0, "scan": ref.to_dict()}
     )
@@ -142,7 +142,7 @@ def test_picked_files_are_downloaded_and_freed_by_the_same_rules(pair):
     ref = _with_file(laptop, record, b"picked")
     phone.sync_svc.sync()
     svc = phone.file_access_svc
-    everything = FileSelection(query=RecordQuery(dataset="study"))
+    everything = FileSelection(query=RecordQuery(collection="study"))
 
     on_server = svc.chosen(everything, place="server")
     assert [i.sha256 for i in on_server] == [ref.sha256]
@@ -176,7 +176,7 @@ def test_moving_a_file_only_on_the_server_downloads_it_onto_that_drive(pair, tmp
     phone.store_svc.add_volume("archive", str(drive))
     phone.commit()
     svc = phone.file_access_svc
-    items = svc.chosen(FileSelection(query=RecordQuery(dataset="study")))
+    items = svc.chosen(FileSelection(query=RecordQuery(collection="study")))
 
     shas, downloaded, _ = svc.to_move(items, "archive")
     phone.commit()
@@ -200,7 +200,7 @@ def test_a_drive_named_by_its_label_takes_the_download_too(pair, tmp_path):
     phone.store_svc.rename_volume("archive", "Lab archive")
     phone.commit()
     svc = phone.file_access_svc
-    items = svc.chosen(FileSelection(query=RecordQuery(dataset="study")))
+    items = svc.chosen(FileSelection(query=RecordQuery(collection="study")))
 
     shas, downloaded, _ = svc.to_move(items, "lab ARCHIVE")
     phone.commit()
@@ -227,7 +227,7 @@ def test_a_download_says_how_many_listed_files_it_covers_and_where_the_rest_are(
     laptop.sync_svc.send_files()
     phone.sync_svc.sync()
     svc = phone.file_access_svc
-    everything = FileSelection(query=RecordQuery(dataset="study"))
+    everything = FileSelection(query=RecordQuery(collection="study"))
     rows = svc.chosen(everything, place="server")
     assert len(rows) == 2  # two records, one file
 
@@ -317,7 +317,7 @@ def test_the_files_list_says_which_files_the_server_has(pair):
     laptop.commit()
 
     svc = laptop.file_access_svc
-    everything = FileSelection(query=RecordQuery(dataset="study"))
+    everything = FileSelection(query=RecordQuery(collection="study"))
     listing = svc.listing(everything)
     assert listing.server == [
         {"state": "sent", "files": 1, "bytes": len(b"went up")},

@@ -62,7 +62,7 @@ def test_renaming_a_collection_changes_nothing(
     study = make_collection("study")
     ctx.store_svc.set_placement(str(study.id), "archive")
 
-    ctx.dataset_svc.update("study", new_name="trial")
+    ctx.collection_svc.update("study", new_name="trial")
     ctx.commit()
 
     assert str(study.id) in load_config().store_config.placement
@@ -79,9 +79,9 @@ def test_purging_a_collection_drops_its_placement(
     ctx.store_svc.set_placement(str(study.id), "archive")
     ctx.store_svc.set_placement(str(keep.id), "archive")
 
-    ctx.dataset_svc.delete("study")
+    ctx.collection_svc.delete("study")
     assert str(study.id) in ctx.store_svc.placements()  # recoverable until purged
-    ctx.dataset_svc.purge("study")
+    ctx.collection_svc.purge("study")
 
     assert set(ctx.store_svc.placements()) == {str(keep.id)}
 
@@ -134,7 +134,7 @@ def test_a_workflow_plugin_stores_files_in_the_trigger_records_collection(
     record = make_record("study", "doc", {})
     ctx.store_svc.set_placement(str(study.id), "archive")
     wf = WorkflowContext(
-        record=record, dataset=ctx.dataset_svc.get("study"), _app_ctx=ctx
+        record=record, dataset=ctx.collection_svc.get("study"), _app_ctx=ctx
     )
 
     assert wf.store_file(b"made by a plugin", "out.txt").volume == "archive"

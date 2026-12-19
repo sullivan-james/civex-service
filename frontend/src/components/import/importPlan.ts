@@ -30,7 +30,6 @@ const MATCHABLE = new Set([
   'boolean',
   'date',
   'datetime',
-  'enum',
   'url',
 ])
 

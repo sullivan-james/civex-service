@@ -18,7 +18,7 @@ from civex.services.ai.tools.builtins.workflow_tools import (
 def _tool_ctx(ctx: AppContext) -> AiToolContext:
     return AiToolContext(
         schema_svc=ctx.schema_svc,
-        dataset_svc=ctx.dataset_svc,
+        collection_svc=ctx.collection_svc,
         record_svc=ctx.record_svc,
         job_svc=ctx.job_svc,
         workflow_svc=ctx.workflow_svc,

@@ -117,7 +117,7 @@ def _files_selection(
                 f"[error]The view '{escape(view)}' has no file columns.[/error]"
             )
             raise typer.Exit(1)
-        selection.query.dataset = collection
+        selection.query.collection = collection
         selection.query.within = under
         if layout:
             selection.layout = layout
@@ -130,7 +130,7 @@ def _files_selection(
         raise typer.Exit(1)
     return FileSelection(
         query=RecordQuery(
-            dataset=collection,
+            collection=collection,
             schema=schema,
             within=under,
             where=where or [],

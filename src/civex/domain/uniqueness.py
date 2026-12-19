@@ -25,7 +25,6 @@ UNIQUE_DTYPES = frozenset(
         "boolean",
         "date",
         "datetime",
-        "enum",
         "url",
         "reference",
     }

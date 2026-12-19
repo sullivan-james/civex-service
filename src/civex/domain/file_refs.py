@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import mimetypes
 import re
 from typing import Any
 
@@ -65,6 +66,32 @@ def without_file_locations(value: Any) -> Any:
     if isinstance(value, list):
         return [without_file_locations(v) for v in value]
     return value
+
+
+# Python's own table only, never the computer's (`/etc/mime.types`, the
+# Windows registry): the same name gives the same type on every machine.
+_MEDIA_TYPES = mimetypes.MimeTypes()
+UNKNOWN_MEDIA_TYPE = "application/octet-stream"
+
+
+def media_type_of(filename: str) -> str:
+    """A file's media (MIME) type, judged by its name's extension when it is
+    stored: `UNKNOWN_MEDIA_TYPE` for a name that says nothing."""
+    kind, _ = _MEDIA_TYPES.guess_type(filename or "", strict=True)
+    return kind or UNKNOWN_MEDIA_TYPE
+
+
+def media_type(ref: Any) -> str:
+    """A stored file value's media type: the one it was stored with, else
+    judged by its name (a value stored before files carried one)."""
+    if not isinstance(ref, dict):
+        return UNKNOWN_MEDIA_TYPE
+    kind = ref.get("media_type")
+    return (
+        kind
+        if isinstance(kind, str) and kind
+        else media_type_of(str(ref.get("filename") or ""))
+    )
 
 
 def accepted_extensions(accept: Any) -> set[str]:

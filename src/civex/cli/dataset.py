@@ -46,7 +46,7 @@ def dataset_create(
     """Create a new collection."""
     ctx = _ctx()
     try:
-        dataset = ctx.dataset_svc.create(
+        dataset = ctx.collection_svc.create(
             name,
             description=description,
             timezone=timezone,
@@ -63,7 +63,7 @@ def dataset_create(
 def dataset_list() -> None:
     """List all collections."""
     ctx = _ctx()
-    datasets = ctx.dataset_svc.list_all()
+    datasets = ctx.collection_svc.list_all()
     if not datasets:
         console.print(
             "[info]No collections yet. Use `civex collection create` to add one.[/info]"
@@ -81,7 +81,7 @@ def dataset_show(name: str = typer.Argument(..., help="Collection name")) -> Non
     """Show a collection summary with record counts per schema."""
     ctx = _ctx()
     try:
-        d = ctx.dataset_svc.get(name)
+        d = ctx.collection_svc.get(name)
     except NotFoundError as e:
         console.print(f"[error]{e}[/error]")
         raise typer.Exit(1)
@@ -94,7 +94,7 @@ def dataset_show(name: str = typer.Argument(..., help="Collection name")) -> Non
     console.print(f"  Scope     {d.scope}")
 
     if d.record_count > 0:
-        counts = ctx.record_svc.schema_counts(RecordQuery(dataset=name))
+        counts = ctx.record_svc.schema_counts(RecordQuery(collection=name))
         table = Table("Schema", "Records")
         for schema_name, count in sorted(counts.items()):
             table.add_row(schema_name, str(count))
@@ -137,7 +137,7 @@ def dataset_update(
         raise typer.Exit(1)
     ctx = _ctx()
     try:
-        dataset = ctx.dataset_svc.update(
+        dataset = ctx.collection_svc.update(
             name,
             new_name=rename,
             description=description,
@@ -169,7 +169,7 @@ def dataset_delete(
         typer.confirm(f"Delete collection '{name}' and all its records?", abort=True)
     ctx = _ctx()
     try:
-        ctx.dataset_svc.delete(name)
+        ctx.collection_svc.delete(name)
         ctx.commit()
         console.print(f"[success]Deleted '{name}'.[/success]")
     except (NotFoundError, ValidationError) as e:
@@ -182,7 +182,7 @@ def dataset_restore(name: str = typer.Argument(..., help="Collection name")) -> 
     """Restore a soft-deleted collection (and the records cascade-deleted with it)."""
     ctx = _ctx()
     try:
-        ctx.dataset_svc.restore(name)
+        ctx.collection_svc.restore(name)
         ctx.commit()
         console.print(f"[success]Restored '{name}'.[/success]")
     except (NotFoundError, ValidationError) as e:
@@ -202,7 +202,7 @@ def dataset_purge(
         )
     ctx = _ctx()
     try:
-        ctx.dataset_svc.purge(name)
+        ctx.collection_svc.purge(name)
         ctx.commit()
         console.print(f"[success]Permanently deleted '{name}'.[/success]")
     except (NotFoundError, ValidationError) as e:
@@ -215,12 +215,12 @@ def dataset_graph(name: str = typer.Argument(..., help="Collection name")) -> No
     """Show the schema hierarchy for schemas present in a collection."""
     ctx = _ctx()
     try:
-        ctx.dataset_svc.get(name)
+        ctx.collection_svc.get(name)
     except NotFoundError as e:
         console.print(f"[error]{e}[/error]")
         raise typer.Exit(1)
 
-    counts_by_name = ctx.record_svc.schema_counts(RecordQuery(dataset=name))
+    counts_by_name = ctx.record_svc.schema_counts(RecordQuery(collection=name))
     if not counts_by_name:
         console.print("[info]Collection has no records yet.[/info]")
         return

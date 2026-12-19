@@ -222,7 +222,7 @@ def test_a_local_run_keeps_artifacts_beside_its_record(tmp_path) -> None:
     scaffold_project(root)
     owner = build_local_context(load_config_at(root))
     owner.schema_svc.create("sample")
-    owner.dataset_svc.create("c")
+    owner.collection_svc.create("c")
     rec = owner.record_svc.add("c", "sample", {})
     owner.commit()
     wf = WorkflowDef.model_validate(

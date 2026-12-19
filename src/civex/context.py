@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     from civex.services.ai_usage_service import AiUsageService
     from civex.services.analytics_service import AnalyticsService
     from civex.services.audit_service import AuditService
-    from civex.services.dataset_service import DatasetService
+    from civex.services.collection_service import CollectionService
     from civex.services.file_service import FileService
     from civex.services.gc_service import GCService
     from civex.services.file_access_service import FileAccessService
@@ -107,7 +107,7 @@ def _cached_engine(url: str, client_check_interval: int) -> Engine:
 @dataclass
 class AppContext:
     schema_svc: SchemaService
-    dataset_svc: DatasetService
+    collection_svc: CollectionService
     record_svc: RecordService
     file_svc: FileService
     job_svc: WorkflowJobService
@@ -450,7 +450,7 @@ def _frame_query(
 ) -> RecordQuery:
     """The query `AppContext.frame`/`rows` take apart as keyword arguments."""
     return RecordQuery(
-        dataset=collection,
+        collection=collection,
         schema=schema,
         within=within,
         filter_tree=where if isinstance(where, dict) else None,
@@ -619,7 +619,7 @@ def build_context(
     from civex.services.ai_usage_service import AiUsageService
     from civex.services.analytics_service import AnalyticsService
     from civex.services.audit_service import AuditService
-    from civex.services.dataset_service import DatasetService
+    from civex.services.collection_service import CollectionService
     from civex.services.file_service import FileService
     from civex.services.gc_service import GCService
     from civex.services.file_access_service import FileAccessService
@@ -733,7 +733,7 @@ def build_context(
         permissions=may,
         actor=project.actor,
     )
-    dataset_svc = DatasetService(
+    collection_svc = CollectionService(
         dataset_repo,
         audit_repo,
         record_svc,
@@ -815,10 +815,10 @@ def build_context(
             session.commit,
             session.rollback,
         )
-    ai_svc = AiService(schema_svc, dataset_svc, record_svc, job_svc)
+    ai_svc = AiService(schema_svc, collection_svc, record_svc, job_svc)
     ai_usage_svc = AiUsageService(engine)
     analytics_svc = AnalyticsService(
-        record_repo, job_repo, audit_repo, ai_usage_svc, schema_svc, dataset_svc
+        record_repo, job_repo, audit_repo, ai_usage_svc, schema_svc, collection_svc
     )
     from civex.domain.features import workflows_in_library
 
@@ -852,7 +852,7 @@ def build_context(
         audit_repo,
         schema_svc,
         record_svc,
-        dataset_svc,
+        collection_svc,
         file_store,
         # `sync_svc` is built below; history only asks for it when it is read.
         sync_conflicts=lambda ids: sync_svc.conflicts_of_entries(ids),
@@ -860,7 +860,7 @@ def build_context(
 
     retention_svc = RetentionService(
         record_svc,
-        dataset_svc,
+        collection_svc,
         schema_svc,
         audit_repo,
         job_repo,
@@ -991,7 +991,7 @@ def build_context(
 
     bundle_svc = BundleService(
         schema_svc,
-        dataset_svc,
+        collection_svc,
         record_svc,
         file_svc,
         session.commit,
@@ -1008,7 +1008,7 @@ def build_context(
         permissions=may,
         actor=project.actor,
         collections=lambda: {
-            d.id: d.name for d in dataset_svc.list_all(with_count=False)
+            d.id: d.name for d in collection_svc.list_all(with_count=False)
         },
         refs=LocalFileReferenceRepository(session),
         captures=LocalReleaseCaptureRepository(
@@ -1034,7 +1034,7 @@ def build_context(
     release_svc.scratch = project.scratch_dir
     release_svc.savepoint = lambda: ctx.all_or_nothing()
     release_svc.structure = lambda: release_rules.structure_of(
-        schema_svc.list_all(), dataset_svc.list_all(with_count=False)
+        schema_svc.list_all(), collection_svc.list_all(with_count=False)
     )
     release_svc.records_by_id = lambda ids: record_svc.get_many(ids)
 
@@ -1093,7 +1093,7 @@ def build_context(
 
     ctx: AppContext = AppContext(
         schema_svc=schema_svc,
-        dataset_svc=dataset_svc,
+        collection_svc=collection_svc,
         record_svc=record_svc,
         file_svc=file_svc,
         job_svc=job_svc,
@@ -1132,7 +1132,7 @@ def build_context(
         bundle_svc=bundle_svc,
         design_svc=DesignService(
             schema_svc,
-            dataset_svc,
+            collection_svc,
             record_svc,
             lambda schemas, collections: bundle_svc.add_design(schemas, collections),
             session.commit,

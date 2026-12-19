@@ -91,7 +91,7 @@ def test_records_beneath_count_only_if_they_match_the_filter_at_their_level(
     svc = ctx.file_access_svc
     selection = FileSelection(
         query=RecordQuery(
-            dataset="hb",
+            collection="hb",
             schema="encounter",
             filter_tree={
                 "and": [
@@ -105,7 +105,7 @@ def test_records_beneath_count_only_if_they_match_the_filter_at_their_level(
     assert [i.filename for i in items] == ["s1.txt"]
 
     no_filter = FileSelection(
-        query=RecordQuery(dataset="hb", schema="encounter"), below=True
+        query=RecordQuery(collection="hb", schema="encounter"), below=True
     )
     items = svc.chosen(no_filter)
     assert sorted(i.filename for i in items) == ["s1.txt", "s2.txt"]

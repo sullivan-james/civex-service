@@ -48,7 +48,7 @@ def project(tmp_path, monkeypatch):
     ctx = _open(root)
     ctx.schema_svc.create("site")
     ctx.schema_svc.add_field("site", "name", "string")
-    ctx.dataset_svc.create("north")
+    ctx.collection_svc.create("north")
     for k in range(50):
         ctx.record_svc.add("north", "site", {"name": f"S{k}"})
     ctx.commit()
@@ -74,7 +74,7 @@ def test_a_capture_reads_one_moment(project, monkeypatch):
             # Committed after the capture's snapshot began, before it copies.
             other.record_svc.add("north", "site", {"name": "late"})
             first = other.record_svc.query_records(
-                RecordQuery(dataset="north"), limit=1
+                RecordQuery(collection="north"), limit=1
             )[0]
             other.record_svc.update(str(first.id), {"name": "changed"})
             other.schema_svc.add_field("site", "extra", "string")

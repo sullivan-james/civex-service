@@ -770,7 +770,7 @@ class RecordQueryRequest(BaseModel):
 
     def to_query(self) -> RecordQuery:
         return RecordQuery(
-            dataset=self.collection,
+            collection=self.collection,
             schema=self.schema_name,
             within=self.within,
             filter_tree=self.filter,
@@ -1657,6 +1657,20 @@ class FileRefResponse(BaseModel):
     filename: str
     size: int
     volume: str = "default"
+    media_type: str = Field(
+        default="application/octet-stream",
+        description="The file's media (MIME) type, judged by its name when stored.",
+    )
+
+    @classmethod
+    def from_ref(cls, ref: Any) -> FileRefResponse:
+        return cls(
+            sha256=ref.sha256,
+            filename=ref.filename,
+            size=ref.size,
+            volume=ref.volume,
+            media_type=ref.media_type,
+        )
 
 
 class VolumeStatsResponse(BaseModel):

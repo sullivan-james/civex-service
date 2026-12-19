@@ -247,7 +247,7 @@ def test_workflows_see_a_files_identity_not_where_it_is_stored(
     assert "location" in located.data["scan"]  # what the API returns
 
     wf = WorkflowContext(
-        record=located, dataset=ctx.dataset_svc.get("study"), _app_ctx=ctx
+        record=located, dataset=ctx.collection_svc.get("study"), _app_ctx=ctx
     )
 
     for value in (wf.record.data["scan"], wf.record.data["extras"][0]):

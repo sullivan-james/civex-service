@@ -27,7 +27,7 @@ def _places(ctx: AppContext) -> tuple[dict[str, set[str]], set[str | None]]:
 def with_files(ctx: AppContext):
     ctx.schema_svc.create("site")
     ctx.schema_svc.add_field("site", "photo", "file")
-    ctx.dataset_svc.create("north")
+    ctx.collection_svc.create("north")
     a = ctx.file_svc.store_bytes(b"a photo", "a.jpg")
     b = ctx.file_svc.store_bytes(b"another", "b.jpg")
     ctx.record_svc.add("north", "site", {"photo": a.to_dict()})

@@ -210,7 +210,7 @@ def move(
     if collection:
         ctx = get_ctx()
         try:
-            ids = [str(ctx.dataset_svc.get(n).id) for n in collection]
+            ids = [str(ctx.collection_svc.get(n).id) for n in collection]
         except CivexError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1)

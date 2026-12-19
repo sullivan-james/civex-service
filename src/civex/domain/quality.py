@@ -86,7 +86,7 @@ MAX_EXAMPLES = 5
 # Field types whose empty value is "" as well as no value at all, so a filter
 # can list exactly the blank ones. A list field's empty value ([]) has no
 # filter condition.
-_TEXT_DTYPES = frozenset({"string", "longtext", "enum", "url"})
+_TEXT_DTYPES = frozenset({"string", "longtext", "url"})
 
 
 def check_issue(issue: str) -> None:

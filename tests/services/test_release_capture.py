@@ -39,8 +39,8 @@ def study(ctx: AppContext):
     ctx.schema_svc.add_field("site", "photo", "file")
     ctx.schema_svc.create("sample", parent="site")
     ctx.schema_svc.add_field("sample", "depth", "float")
-    ctx.dataset_svc.create("north")
-    ctx.dataset_svc.create("south")
+    ctx.collection_svc.create("north")
+    ctx.collection_svc.create("south")
     photo = ctx.file_svc.store_bytes(b"a photo", "p.jpg")
     a = ctx.record_svc.add("north", "site", {"name": "A", "photo": photo.to_dict()})
     s1 = ctx.record_svc.add(
@@ -93,7 +93,7 @@ def _edit(ctx: AppContext, rnd: random.Random, study) -> None:
     """One change of any kind a project sees: records added, edited, moved,
     deleted; a field added, renamed or removed; a collection added."""
     sites = ctx.record_svc.query_records(
-        RecordQuery(schema="site", dataset="north"), limit=1000
+        RecordQuery(schema="site", collection="north"), limit=1000
     )
     move = rnd.randrange(7)
     if move == 0:
@@ -115,7 +115,7 @@ def _edit(ctx: AppContext, rnd: random.Random, study) -> None:
     elif move == 5 and len(sites) > 1:
         ctx.record_svc.delete(str(sites[-1].id))
     else:
-        ctx.dataset_svc.create(f"c{rnd.randrange(10**6)}")
+        ctx.collection_svc.create(f"c{rnd.randrange(10**6)}")
     ctx.commit()
 
 
@@ -218,7 +218,7 @@ def test_chosen_records_come_once_each_and_parents_first(ctx, study):
 
 
 def test_a_long_trail_is_followed_as_far_as_a_live_release(ctx):
-    ctx.dataset_svc.create("deep")
+    ctx.collection_svc.create("deep")
     ctx.schema_svc.create("k0")
     top = ctx.record_svc.add("deep", "k0", {})
     chain = [top]
@@ -240,7 +240,7 @@ def test_a_long_trail_is_followed_as_far_as_a_live_release(ctx):
 
 
 def test_whoever_takes_or_makes_it_reads_every_collection(ctx, study, project_dir):
-    north = ctx.dataset_svc.get("north").id
+    north = ctx.collection_svc.get("north").id
     taken = ctx.release_svc.capture()
     ctx.commit()
     limited = build_context(
@@ -288,10 +288,10 @@ def test_clean_up_keeps_a_file_the_capture_cites(ctx, study):
 def test_taking_a_large_release_holds_no_records_in_memory(ctx):
     ctx.schema_svc.create("row")
     ctx.schema_svc.add_field("row", "text", "string")
-    ctx.dataset_svc.create("big")
+    ctx.collection_svc.create("big")
     ctx.commit()
     field = ctx.schema_svc.resolver()(ctx.schema_svc.get("row").id).name_to_id["text"]
-    dataset, schema = ctx.dataset_svc.get("big").id, ctx.schema_svc.get("row").id
+    dataset, schema = ctx.collection_svc.get("big").id, ctx.schema_svc.get("row").id
     now = datetime.now(timezone.utc)
     filler = "x" * 400
     for start in range(0, 20_000, 2_000):
@@ -351,7 +351,7 @@ def test_on_a_project_that_serves_devices_it_holds_no_lock_while_it_copies(
     served = build_local_context(load_config_at(root))
     try:
         served.schema_svc.create("site")
-        served.dataset_svc.create("north")
+        served.collection_svc.create("north")
         served.record_svc.add("north", "site", {})
         served.commit()
         taken = served.release_svc.capture()

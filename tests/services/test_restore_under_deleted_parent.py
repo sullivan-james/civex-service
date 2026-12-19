@@ -41,8 +41,8 @@ def test_a_collection_restore_brings_back_a_parent_and_child_deleted_with_it(
     ctx: AppContext, make_schema, make_collection, make_record
 ):
     site, visit = _tree(ctx, make_schema, make_collection, make_record)
-    ctx.dataset_svc.delete("survey")
+    ctx.collection_svc.delete("survey")
     ctx.commit()
-    ctx.dataset_svc.restore("survey")
+    ctx.collection_svc.restore("survey")
     ctx.commit()
     assert not _deleted(ctx, site) and not _deleted(ctx, visit)

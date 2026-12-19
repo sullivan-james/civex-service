@@ -87,7 +87,7 @@ def test_an_export_fetches_what_is_on_the_server_first(pair):
     laptop, phone, record = pair
     ref = _with_file(laptop, record, b"exported")
     phone.sync_svc.sync()
-    selection = FileSelection(query=RecordQuery(dataset="study"))
+    selection = FileSelection(query=RecordQuery(collection="study"))
 
     looked = phone.file_access_svc.plan(selection)  # a preview fetches nothing
     assert [i.state for i in looked.items] == ["remote"]
@@ -124,7 +124,7 @@ def test_a_preview_counts_files_to_download_and_the_export_says_it_is_downloadin
     laptop, phone, record = pair
     _with_file(laptop, record, b"to fetch")
     phone.sync_svc.sync()
-    selection = FileSelection(query=RecordQuery(dataset="study"))
+    selection = FileSelection(query=RecordQuery(collection="study"))
 
     preview = phone.file_access_svc.plan(selection)
     assert preview.complete  # downloading it first is part of the export
@@ -158,7 +158,7 @@ def test_a_file_the_server_lacks_is_unreachable_once_the_export_has_tried(
     authority.file_svc._store.delete(ref.sha256)
     authority.commit()
     phone.sync_svc.sync()
-    selection = FileSelection(query=RecordQuery(dataset="study"))
+    selection = FileSelection(query=RecordQuery(collection="study"))
 
     plan = phone.file_access_svc.plan(selection, fetch=True)
     assert not plan.complete

@@ -50,7 +50,7 @@ class ListCollectionsTool(AiTool):
     def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
         return [
             {"name": d.name, "record_count": d.record_count}
-            for d in ctx.dataset_svc.list_all()
+            for d in ctx.collection_svc.list_all()
         ]
 
 
@@ -90,7 +90,7 @@ def _record_query(tool_input: dict[str, Any], schema: str | None) -> RecordQuery
     API all list from."""
     search_field = tool_input.get("search_field")
     return RecordQuery(
-        dataset=tool_input.get("collection") or None,
+        collection=tool_input.get("collection") or None,
         schema=schema,
         within=tool_input.get("within") or None,
         filter_tree=_filter_tree(tool_input.get("filter")),
@@ -398,7 +398,7 @@ class ListRecordsTool(AiTool):
     def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
         collection = tool_input["collection"]
         if collection not in {
-            d.name for d in ctx.dataset_svc.list_all(with_count=False)
+            d.name for d in ctx.collection_svc.list_all(with_count=False)
         }:
             return tool_error(f"Collection '{collection}' does not exist.")
         schema = tool_input.get("schema") or None

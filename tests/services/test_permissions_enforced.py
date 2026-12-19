@@ -26,8 +26,8 @@ def study(tmp_path: Path):
     owner.schema_svc.create("sample")
     owner.schema_svc.add_field("sample", "label", "string")
     owner.schema_svc.add_field("sample", "scan", "file")
-    mine = owner.dataset_svc.create("mine")
-    theirs = owner.dataset_svc.create("theirs")
+    mine = owner.collection_svc.create("mine")
+    theirs = owner.collection_svc.create("theirs")
     kept = owner.record_svc.add("theirs", "sample", {"label": "kept"})
     owner.commit()
 
@@ -80,9 +80,9 @@ def test_structure_and_files_take_their_own_rights(study):
         with pytest.raises(NotAllowedError):
             writer.schema_svc.create("other")
         with pytest.raises(NotAllowedError):
-            writer.dataset_svc.update("mine", description="x")
+            writer.collection_svc.update("mine", description="x")
         with pytest.raises(NotAllowedError, match="You may not delete"):
-            writer.dataset_svc.delete("mine")
+            writer.collection_svc.delete("mine")
         with pytest.raises(NotAllowedError, match="You may not add files"):
             writer.file_svc.store_bytes(b"scan", "scan.bin")
     finally:
@@ -90,7 +90,7 @@ def test_structure_and_files_take_their_own_rights(study):
     builder = as_(Permissions.of(p.READ, p.CHANGE_STRUCTURE, p.MANAGE_FILES))
     try:
         builder.schema_svc.add_field("sample", "weight", "float")
-        builder.dataset_svc.update("mine", description="x")
+        builder.collection_svc.update("mine", description="x")
         builder.file_svc.store_bytes(b"scan", "scan.bin")
         with pytest.raises(NotAllowedError):
             builder.record_svc.add("mine", "sample", {"label": "no"})
@@ -206,7 +206,7 @@ def test_a_hidden_collection_is_not_there_for_the_services(study):
     try:
         from civex.domain.exceptions import NotFoundError
 
-        assert [d.name for d in seeing.dataset_svc.list_all()] == ["mine"]
+        assert [d.name for d in seeing.collection_svc.list_all()] == ["mine"]
         with pytest.raises(NotFoundError):
             seeing.record_svc.get(str(kept.id))
         with pytest.raises(NotFoundError):

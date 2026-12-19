@@ -175,7 +175,7 @@ def test_a_chart_card_holds_its_chart_and_its_records(ctx: AppContext, study):
         ("b", 1),
     ]
     # Narrowed to another collection, it counts that one's records.
-    ctx.dataset_svc.create("other")
+    ctx.collection_svc.create("other")
     other = ctx.dashboard_svc.query_for(first.card, collection="other")
     assert ctx.record_svc.summarise(
         other, first.card.chart.summary.request()
@@ -234,7 +234,7 @@ def test_a_card_stays_when_its_field_or_collection_is_gone(ctx: AppContext, stud
     )
     card = ctx.dashboard_svc.cards()[-1]
     ctx.schema_svc.delete_field("sample", "site")
-    ctx.dataset_svc.delete("survey")
+    ctx.collection_svc.delete("survey")
     shown = ctx.dashboard_svc.page().cards[-1]
     assert shown.problem == "That collection is gone"
     # Saving the page with it still on is fine; it goes when someone removes it.
@@ -264,7 +264,7 @@ def as_reader(tmp_path: Path):
     owner = build_local_context(load_config_at(root))
     owner.schema_svc.create("sample")
     owner.schema_svc.add_field("sample", "site", "string")
-    owner.dataset_svc.create("mine")
+    owner.collection_svc.create("mine")
     owner.commit()
     view = {"group_by": ["site"]}
 

@@ -50,8 +50,8 @@ def test_seeding_sends_what_a_record_needs_before_the_record(project, authority)
     )
     laptop.schema_svc.create("recording", parent="encounter")
     laptop.schema_svc.add_field("recording", "label", "string")
-    laptop.dataset_svc.create("taxonomy", scope="global")
-    laptop.dataset_svc.create("study")
+    laptop.collection_svc.create("taxonomy", scope="global")
+    laptop.collection_svc.create("study")
 
     encounter = laptop.record_svc.add("study", "encounter", {})
     species = laptop.record_svc.add("taxonomy", "species", {"latin": "orcinus"})
@@ -84,7 +84,7 @@ def test_something_the_server_refuses_while_seeding_is_kept_for_review(
     laptop.schema_svc.add_field(
         "item", "grade", "string", restrictions={"choices": ["a", "b"]}
     )
-    laptop.dataset_svc.create("things")
+    laptop.collection_svc.create("things")
     fine = laptop.record_svc.add("things", "item", {"grade": "b"})
     odd = laptop.record_svc.add("things", "item", {"grade": "a"})
     laptop.schema_svc.update_field("item", "grade", restrictions={"choices": ["b"]})
@@ -112,7 +112,7 @@ def test_following_a_different_authority_forgets_the_old_ones_cursor_and_items(
     laptop.schema_svc.add_field(
         "item", "grade", "string", restrictions={"choices": ["a", "b"]}
     )
-    laptop.dataset_svc.create("things")
+    laptop.collection_svc.create("things")
     kept = laptop.record_svc.add("things", "item", {"grade": "b"})
     laptop.record_svc.add("things", "item", {"grade": "a"})
     laptop.schema_svc.update_field("item", "grade", restrictions={"choices": ["b"]})

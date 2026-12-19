@@ -42,7 +42,7 @@ def survey(ctx: AppContext, make_schema, make_collection, make_record):
 
 
 def _q(schema: str = "sample") -> RecordQuery:
-    return RecordQuery(dataset="survey", schema=schema)
+    return RecordQuery(collection="survey", schema=schema)
 
 
 def _kind(report: quality.QualityReport, schema: str) -> quality.KindReport:
@@ -97,7 +97,7 @@ def test_a_required_field_left_empty_is_an_issue_other_blanks_are_counts(
     }
     # Its filter lists exactly that record.
     listed = ctx.record_svc.query_records(
-        RecordQuery(dataset="survey", schema="sample", filter_tree=blank.filter)
+        RecordQuery(collection="survey", schema="sample", filter_tree=blank.filter)
     )
     assert [r.id for r in listed] == [samples[0].id]
     # Not required: counted, not an issue.
@@ -195,7 +195,7 @@ def test_a_query_narrows_the_check(ctx: AppContext, survey):
     ctx.schema_svc.update_field("sample", "depth", restrictions={"max": 25})
     ctx.commit()
     query = RecordQuery(
-        dataset="survey",
+        collection="survey",
         schema="sample",
         filter_tree={"field": "depth", "op": "gte", "value": 40},
     )
@@ -205,7 +205,7 @@ def test_a_query_narrows_the_check(ctx: AppContext, survey):
 
 
 def test_without_a_kind_every_kind_is_checked(ctx: AppContext, survey):
-    report = ctx.quality_svc.check(RecordQuery(dataset="survey"))
+    report = ctx.quality_svc.check(RecordQuery(collection="survey"))
     assert {k.schema for k in report.kinds} == {"site", "sample"}
     assert report.records == 7
 
@@ -289,7 +289,8 @@ def test_a_check_costs_the_same_however_many_records(
         ctx.schema_svc.update_field("trial", "depth", restrictions={"max": n // 2})
         ctx.commit()
         return _queries(
-            ctx, lambda: ctx.quality_svc.check(RecordQuery(dataset=tag, schema="trial"))
+            ctx,
+            lambda: ctx.quality_svc.check(RecordQuery(collection=tag, schema="trial")),
         )
 
     small, big = check(3, "small"), check(30, "big")

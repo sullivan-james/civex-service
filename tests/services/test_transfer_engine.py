@@ -648,7 +648,7 @@ def test_consolidating_moves_a_collections_files_and_only_those(
     other = _collection_with_files(
         ctx, make_schema, make_collection, make_record, "other", [b"o1" * 99]
     )
-    cid = str(ctx.dataset_svc.get("mine").id)
+    cid = str(ctx.collection_svc.get("mine").id)
 
     outcome = _run(
         ctx, TransferSpec(kind=KIND_CONSOLIDATE, targets=["home"], collection_ids=[cid])
@@ -670,7 +670,7 @@ def test_files_already_home_are_skipped(
     refs = _collection_with_files(
         ctx, make_schema, make_collection, make_record, "mine", [b"x" * 90, b"y" * 90]
     )
-    cid = str(ctx.dataset_svc.get("mine").id)
+    cid = str(ctx.collection_svc.get("mine").id)
 
     outcome = _run(
         ctx, TransferSpec(kind=KIND_CONSOLIDATE, targets=["home"], collection_ids=[cid])
@@ -698,7 +698,7 @@ def test_a_copy_other_records_point_at_stays_copied_not_moved(
     make_record("mine", "doc", {"scan": private.to_dict()})
     theirs = make_record("theirs", "doc", {"scan": shared.to_dict()})
     ctx.commit()
-    mine_id = str(ctx.dataset_svc.get("mine").id)
+    mine_id = str(ctx.collection_svc.get("mine").id)
 
     spec = TransferSpec(
         kind=KIND_CONSOLIDATE, targets=["home"], collection_ids=[mine_id]

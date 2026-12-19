@@ -52,7 +52,7 @@ from civex.domain.exceptions import (
 from civex.domain.file_types import kind_of
 from civex.domain.query import RecordQuery
 from civex.domain.release_rules import OMITTED_FILES, RULES_JSON
-from civex.services.dataset_service import DatasetService
+from civex.services.collection_service import CollectionService
 from civex.services.file_service import FileService
 from civex.services.progress import Progress
 from civex.services.record_service import MAX_REPORTED, MAX_TRAIL_DEPTH, RecordService
@@ -215,7 +215,7 @@ class BundleService:
     def __init__(
         self,
         schema_svc: SchemaService,
-        dataset_svc: DatasetService,
+        collection_svc: CollectionService,
         record_svc: RecordService,
         file_svc: FileService,
         commit: Callable[[], None],
@@ -224,7 +224,7 @@ class BundleService:
         after_bulk_write: Callable[[], None] | None = None,
     ) -> None:
         self._schemas = schema_svc
-        self._datasets = dataset_svc
+        self._datasets = collection_svc
         self._records = record_svc
         self._files = file_svc
         self._commit = commit
@@ -492,7 +492,7 @@ class BundleService:
             # As kept: the bundle holds the records, and asks no drive where
             # a file is.
             yield from self._records.stream_records(
-                RecordQuery(dataset=dataset.name), as_stored=True
+                RecordQuery(collection=dataset.name), as_stored=True
             )
 
     def _chosen_records(

@@ -37,7 +37,7 @@ def outside(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture()
 def usb(ctx: AppContext, outside: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    ctx.dataset_svc.create("photos")
+    ctx.collection_svc.create("photos")
     ctx.commit()
     root = make_drive(outside / "usb")
     use_drives(monkeypatch, root)

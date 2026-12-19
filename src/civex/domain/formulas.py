@@ -63,7 +63,6 @@ KIND_OF_DTYPE: dict[str, str] = {
     "float": NUMBER,
     "string": TEXT,
     "longtext": TEXT,
-    "enum": TEXT,
     "url": TEXT,
     "boolean": BOOL,
     "date": DATE,

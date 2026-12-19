@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, NamedTuple
 
+from civex.domain.file_refs import media_type_of
 from civex.domain.naming import display_label
 from civex.domain.templating import from_field_list
 
@@ -26,7 +27,7 @@ class FieldDTO:
     id: uuid.UUID
     schema_id: uuid.UUID
     name: str
-    dtype: str  # "integer" | "float" | "string" | "boolean" | "file" | "reference" | "enum" | "url" | "reference_list" | "tags" | "longtext"
+    dtype: str  # "integer" | "float" | "string" | "boolean" | "file" | "reference" | "url" | "reference_list" | "tags" | "longtext"
     required: bool
     restrictions: dict[str, Any]
     created_at: datetime
@@ -438,6 +439,13 @@ class FileRef:
     filename: str  # original user-facing filename
     size: int  # bytes
     volume: str = "default"  # which named volume holds this object
+    # Its media (MIME) type, judged by the name's extension when it is stored
+    # (`file_refs.media_type_of`). Not part of a release's record hash.
+    media_type: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.media_type:
+            self.media_type = media_type_of(self.filename)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -445,6 +453,7 @@ class FileRef:
             "filename": self.filename,
             "size": self.size,
             "volume": self.volume,
+            "media_type": self.media_type,
         }
 
     @classmethod
@@ -454,6 +463,7 @@ class FileRef:
             filename=d["filename"],
             size=d["size"],
             volume=d.get("volume", "default"),
+            media_type=d.get("media_type") or "",
         )
 
 

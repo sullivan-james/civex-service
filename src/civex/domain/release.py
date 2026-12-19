@@ -362,9 +362,10 @@ def record_hash(
 ) -> str:
     """A record's comparison hash (see the module docstring). `data` is keyed
     by field id, as stored; only the ids in `fields` (the stored fields of its
-    kind) count, blank values are left out and derived file keys stripped."""
+    kind) count, blank values are left out and derived file keys stripped,
+    with a file's media type (judged from its name, which is hashed)."""
     values = {
-        fid: strip_derived(value)
+        fid: _without_media_type(strip_derived(value))
         for fid, value in data.items()
         if fid in fields and value is not None and value != [] and value != ""
     }
@@ -379,6 +380,17 @@ def record_hash(
             ]
         )
     ).hexdigest()
+
+
+def _without_media_type(value: Any) -> Any:
+    """A value without the media type of the files it holds: worked out from
+    the file's name when it was stored, so it adds nothing to the hash, and a
+    file stored before files carried one hashes the same."""
+    if isinstance(value, dict) and isinstance(value.get("sha256"), str):
+        return {k: v for k, v in value.items() if k != "media_type"}
+    if isinstance(value, list):
+        return [_without_media_type(v) for v in value]
+    return value
 
 
 def read_structure(zf: zipfile.ZipFile) -> dict[str, Any] | None:
@@ -688,7 +700,7 @@ def citation(c: CitationFacts, form: str) -> str:
 
 
 _QUERY_FIELDS = (
-    "dataset",
+    "collection",
     "schema",
     "within",
     "parent_record_id",
@@ -765,7 +777,15 @@ class ReleaseScope:
                 records=[str(r) for r in raw["records"]], below=below, rules=rules
             )
         if isinstance(raw.get("query"), dict):
-            q = {k: v for k, v in raw["query"].items() if k in _QUERY_FIELDS}
+            # A key civex doesn't know (one since renamed, such as `dataset`)
+            # is refused, never dropped: dropping it would widen the scope.
+            unknown = sorted(set(raw["query"]) - set(_QUERY_FIELDS))
+            if unknown:
+                raise ValidationError(
+                    "A release scope's query has keys civex doesn't know: "
+                    + ", ".join(unknown)
+                )
+            q = dict(raw["query"])
             for k in ("created_after", "created_before"):
                 if isinstance(q.get(k), str):
                     q[k] = datetime.fromisoformat(q[k])

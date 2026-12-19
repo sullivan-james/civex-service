@@ -47,7 +47,7 @@ from .tracked_helpers import (
 
 @pytest.fixture()
 def usb(ctx: AppContext, tmp_path_factory: pytest.TempPathFactory, monkeypatch) -> Path:
-    ctx.dataset_svc.create("photos")
+    ctx.collection_svc.create("photos")
     ctx.commit()
     root = make_drive(tmp_path_factory.mktemp("drives") / "usb")
     use_drives(monkeypatch, root)
@@ -118,7 +118,7 @@ def test_moves_copy_from_the_drive_and_never_empty_it(ctx: AppContext, usb: Path
             progress=lambda p: None,
         )
         assert outcome.status == STATUS_COMPLETED
-        collection = str(ctx.dataset_svc.get("photos").id)
+        collection = str(ctx.collection_svc.get("photos").id)
         run_transfer(
             _store(ctx),
             refs,
@@ -141,7 +141,7 @@ def test_settings_that_would_write_or_empty_the_drive_are_refused(
     ctx: AppContext, usb: Path
 ):
     key = _key(ctx)
-    collection = str(ctx.dataset_svc.get("photos").id)
+    collection = str(ctx.collection_svc.get("photos").id)
     with read_only_guard(usb):
         for attempt in (
             lambda: ctx.store_svc.set_volume_state(key, "active"),
@@ -202,7 +202,7 @@ def test_exports_copy_tracked_files_and_never_write_into_tracked_folders(
 ):
     out = tmp_path_factory.mktemp("exports")
     with read_only_guard(usb):
-        sel = FileSelection(query=RecordQuery(dataset="photos", schema="photo"))
+        sel = FileSelection(query=RecordQuery(collection="photos", schema="photo"))
         result = ctx.file_access_svc.export(sel, out / "a", mode="link")
         assert result.copied == 3 and result.linked == 0
         with pytest.raises(TrackedReadOnlyError):

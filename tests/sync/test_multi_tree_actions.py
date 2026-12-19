@@ -39,7 +39,7 @@ def _study(project, server, trees=2, children=2):
     laptop.schema_svc.add_field("encounter", "site", "string")
     laptop.schema_svc.create("recording", parent="encounter")
     laptop.schema_svc.add_field("recording", "label", "string")
-    laptop.dataset_svc.create("study")
+    laptop.collection_svc.create("study")
     laptop.commit()
     connect(laptop)
     parents, everyone = [], []

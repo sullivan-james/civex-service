@@ -88,8 +88,8 @@ def test_deleting_a_field_takes_the_right_to_delete_too():
 def world(project, authority):
     authority.schema_svc.create("encounter")
     authority.schema_svc.add_field("encounter", "site", "string")
-    open_ = authority.dataset_svc.create("open")
-    vault = authority.dataset_svc.create("vault")
+    open_ = authority.collection_svc.create("open")
+    vault = authority.collection_svc.create("vault")
     authority.commit()
     contexts = []
 
@@ -115,8 +115,8 @@ def test_services_refuse_structure_to_a_limited_reader(world):
         lambda: ctx.schema_svc.add_field("encounter", "x", "string"),
         lambda: ctx.schema_svc.update_field("encounter", "site", required=True),
         lambda: ctx.schema_svc.update("encounter", description="new"),
-        lambda: ctx.dataset_svc.create("third"),
-        lambda: ctx.dataset_svc.update("open", description="new"),
+        lambda: ctx.collection_svc.create("third"),
+        lambda: ctx.collection_svc.update("open", description="new"),
     ):
         with pytest.raises(NotAllowedError):
             call()
@@ -151,8 +151,8 @@ CHANGES = {
     "change field": lambda c: c.schema_svc.update_field(
         "encounter", "site", required=True
     ),
-    "new collection": lambda c: c.dataset_svc.create("third"),
-    "change collection": lambda c: c.dataset_svc.update("open", description="new"),
+    "new collection": lambda c: c.collection_svc.create("third"),
+    "change collection": lambda c: c.collection_svc.update("open", description="new"),
 }
 
 
@@ -222,7 +222,7 @@ def test_release_follows_the_structure_rule_however_the_permissions_were_built()
 
 
 def _global_with_hidden_referrer(authority):
-    shared = authority.dataset_svc.create("shared", scope="global")
+    shared = authority.collection_svc.create("shared", scope="global")
     authority.schema_svc.add_field(
         "encounter", "friend", "reference", restrictions={"schema": "encounter"}
     )
@@ -239,18 +239,18 @@ def test_deleting_or_localising_a_collection_respects_hidden_referrers(world):
     shared = _global_with_hidden_referrer(authority)
     ctx = limited(Permissions.of(p.READ, p.DELETE, read_collections=[shared.id]))
     with pytest.raises(ValidationError, match="cannot see"):
-        ctx.dataset_svc.delete("shared")
+        ctx.collection_svc.delete("shared")
     # making it local is structure, refused to a limited reader outright; the
     # referrer check behind it is the same one, kept as a second line
     with pytest.raises(NotAllowedError):
-        ctx.dataset_svc.update("shared", scope="local")
+        ctx.collection_svc.update("shared", scope="local")
     with pytest.raises(ValidationError, match="cannot see"):
-        ctx.dataset_svc._check_not_referenced(shared, "make local")
+        ctx.collection_svc._check_not_referenced(shared, "make local")
     authority.commit()
-    assert authority.dataset_svc.get("shared").scope == "global"
+    assert authority.collection_svc.get("shared").scope == "global"
     # someone who sees everything is told what points at it, as before
     with pytest.raises(ValidationError, match="reference it"):
-        authority.dataset_svc.delete("shared")
+        authority.collection_svc.delete("shared")
 
 
 # -- pushes that would leave references dangling or break structure ---------------
@@ -266,7 +266,7 @@ def _push(limited, perms, entries, name):
 def _refs_world(authority, *, referrer_in="vault"):
     """A global collection `shared` whose record `target` a record in
     `referrer_in` points at (None: no referrer, the control)."""
-    shared = authority.dataset_svc.create("shared", scope="global")
+    shared = authority.collection_svc.create("shared", scope="global")
     authority.schema_svc.add_field(
         "encounter", "friend", "reference", restrictions={"schema": "encounter"}
     )
@@ -333,7 +333,7 @@ def test_deleting_the_referenced_records_first_does_not_get_past_the_collection_
     authority, limited, open_, vault = world
     shared, target = _refs_world(authority, referrer_in=referrer_in)
     clone, first = _forced_clone(project, authority, target, "clone")
-    clone.dataset_svc.delete("shared")
+    clone.collection_svc.delete("shared")
     second = _pending(clone)
     assert any(e.entity_type == "dataset" and e.action == "delete" for e in second)
     perms = _deleter(open_, shared)
@@ -345,7 +345,7 @@ def test_deleting_the_referenced_records_first_does_not_get_past_the_collection_
         assert set(statuses(one)) == {"rejected"}
         assert "applied" not in statuses(two)
         authority.commit()
-        assert authority.dataset_svc.get("shared").deleted_at is None
+        assert authority.collection_svc.get("shared").deleted_at is None
     else:
         assert set(statuses(two)) == {"applied"}
 
@@ -359,16 +359,16 @@ def test_a_full_reader_cannot_push_a_collection_away_from_its_referrers(
     shared, target = _refs_world(authority, referrer_in=referrer_in)
     clone, _ = _forced_clone(project, authority, target, "clone")
     if change == "delete":
-        clone.dataset_svc.delete("shared")
+        clone.collection_svc.delete("shared")
     else:
-        clone.dataset_svc.update("shared", scope="local")
+        clone.collection_svc.update("shared", scope="local")
     entries = _pending(clone)
     assert any(e.entity_type == "dataset" for e in entries)
     perms = Permissions.of(p.READ, p.WRITE_RECORDS, p.DELETE, p.CHANGE_STRUCTURE)
     result = _push(limited, perms, entries, "a")
     authority.commit()
     if referrer_in:
-        kept = authority.dataset_svc.get("shared")
+        kept = authority.collection_svc.get("shared")
         assert "applied" not in statuses(result)
         assert kept.deleted_at is None and kept.scope == "global"
     else:
@@ -377,8 +377,8 @@ def test_a_full_reader_cannot_push_a_collection_away_from_its_referrers(
 
 def _lifecycle(authority, kind):
     if kind == "dataset restore" or kind == "dataset purge":
-        authority.dataset_svc.create("scratch")
-        authority.dataset_svc.delete("scratch")
+        authority.collection_svc.create("scratch")
+        authority.collection_svc.delete("scratch")
     elif kind == "schema restore" or kind == "schema purge":
         authority.schema_svc.create("scratch")
         authority.schema_svc.delete("scratch")
@@ -388,8 +388,8 @@ def _lifecycle(authority, kind):
 
 
 LIFECYCLE = {
-    "dataset restore": lambda c: c.dataset_svc.restore("scratch"),
-    "dataset purge": lambda c: c.dataset_svc.purge("scratch"),
+    "dataset restore": lambda c: c.collection_svc.restore("scratch"),
+    "dataset purge": lambda c: c.collection_svc.purge("scratch"),
     "schema restore": lambda c: c.schema_svc.restore("scratch"),
     "schema purge": lambda c: c.schema_svc.purge("scratch"),
     "field restore": lambda c: c.schema_svc.restore_field(
@@ -439,7 +439,7 @@ def test_no_action_name_gets_a_collection_made_local_past_its_referrers(
     authority, limited, open_, vault = world
     shared, target = _refs_world(authority, referrer_in="open")
     clone, _ = _forced_clone(project, authority, target, "clone")
-    clone.dataset_svc.update("shared", scope="local")
+    clone.collection_svc.update("shared", scope="local")
     entries = [
         dataclasses.replace(e, action=action) if e.entity_type == "dataset" else e
         for e in _pending(clone)
@@ -449,7 +449,7 @@ def test_no_action_name_gets_a_collection_made_local_past_its_referrers(
     result = _push(limited, perms, entries, "a")
     authority.commit()
     assert "applied" not in statuses(result)
-    assert authority.dataset_svc.get("shared").scope == "global"
+    assert authority.collection_svc.get("shared").scope == "global"
 
 
 def _answers(result):

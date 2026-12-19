@@ -595,3 +595,32 @@ def test_writing_tables_in_each_folder_costs_the_same_however_many_folders(
 
     assert many == few
     assert (tmp_path / "many").rglob("Metadata.csv")
+
+
+def test_a_location_is_written_with_its_latitude_and_longitude_columns(
+    ctx: AppContext, make_schema, make_collection, make_record, tmp_path: Path
+) -> None:
+    make_schema("site", fields=[("name", "string"), ("place", "geo")])
+    make_collection("sites")
+    make_record(
+        "sites",
+        "site",
+        {"name": "North", "place": {"type": "Point", "coordinates": [-3.41, 56.12]}},
+    )
+    sel = FileSelection(
+        query=RecordQuery(schema="site"),
+        tables=[TableSpec("csv", ["name", "place"], kind="site")],
+        files=False,
+    )
+    dest = tmp_path / "out"
+
+    ctx.file_access_svc.export(sel, dest, "copy")
+
+    (table,) = dest.rglob("*.csv")
+    (row,) = _rows(table)
+    assert row == {
+        "name": "North",
+        "place": '{"type":"Point","coordinates":[-3.41,56.12]}',
+        "place_lat": "56.12",
+        "place_lon": "-3.41",
+    }

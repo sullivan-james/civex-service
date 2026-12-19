@@ -281,8 +281,8 @@ def test_stopping_mid_download_confirms_only_whole_files(project, server, monkey
 def test_a_hidden_collections_file_is_never_in_a_pack(project, authority):
     authority.schema_svc.create("encounter")
     authority.schema_svc.add_field("encounter", "scan", "file")
-    shown = authority.dataset_svc.create("open")
-    hidden = authority.dataset_svc.create("vault")
+    shown = authority.collection_svc.create("open")
+    hidden = authority.collection_svc.create("vault")
     refs = {}
     for name, ds in (("open", shown), ("vault", hidden)):
         ref = authority.file_svc.store_bytes(f"{name} bytes".encode(), f"{name}.bin")

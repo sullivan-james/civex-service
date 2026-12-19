@@ -26,7 +26,7 @@ def setup(project, authority):
     a.schema_svc.create("visit", parent="site")
     a.schema_svc.add_field("visit", "when", "string")
     a.schema_svc.create("other")
-    a.dataset_svc.create("survey")
+    a.collection_svc.create("survey")
     site = a.record_svc.add("survey", "site", {"name": "x", "code": "1"})
     visit = a.record_svc.add(
         "survey", "visit", {"when": "may"}, parent_record_id=str(site.id)
@@ -450,7 +450,7 @@ def test_letting_go_of_a_refused_create_is_refused_while_records_under_it_are_un
     b.sync_svc.sync()
     a.sync_svc.sync()
     (item,) = refusals(a)
-    a.dataset_svc.create("extra")
+    a.collection_svc.create("extra")
     a.record_svc.add("extra", "dup", {})
     a.commit()
     with pytest.raises(ValidationError, match="Send or undo your other change"):

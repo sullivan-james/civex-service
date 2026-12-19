@@ -19,7 +19,7 @@ def _setup() -> None:
     ctx.schema_svc.create("patient")
     ctx.schema_svc.add_field("patient", "mass", "float")
     ctx.schema_svc.add_field("patient", "height", "float")
-    ctx.dataset_svc.create("study")
+    ctx.collection_svc.create("study")
     ctx.record_svc.add("study", "patient", {"mass": 81.0, "height": 1.8})
     ctx.commit()
     ctx.close()

@@ -77,7 +77,7 @@ def test_none_clears_a_field(ctx: AppContext, survey):
 
 def test_a_query_chooses_everything_it_lists(ctx: AppContext, survey):
     _, samples = survey
-    query = RecordQuery(dataset="survey", schema="sample", where=["status=new"])
+    query = RecordQuery(collection="survey", schema="sample", where=["status=new"])
     plan = ctx.record_svc.plan_bulk_edit({"status": "done"}, query=query)
     assert plan.changing == 4
     ctx.record_svc.bulk_edit({"status": "done"}, query=query)
@@ -157,7 +157,7 @@ def test_editing_needs_write_records_in_every_collection_involved(
     make_collection("archive")
     make_record("archive", "site", {"name": "elsewhere"})
     elsewhere = ctx.record_svc.find("archive", "site")[0]
-    survey_id = ctx.dataset_svc.get("survey").id
+    survey_id = ctx.collection_svc.get("survey").id
     svc = ctx.record_svc
     original = svc._permissions
     try:

@@ -144,7 +144,7 @@ from civex.domain.summary import GroupBy, Measure, SummaryRequest
 
 with civex.open() as project:
     result = project.record_svc.summarise(
-        RecordQuery(dataset="survey-2024", schema="sample"),
+        RecordQuery(collection="survey-2024", schema="sample"),
         SummaryRequest(
             group_by=[GroupBy("region", schema="site"), GroupBy("taken", bucket="month")],
             measures=[Measure("count"), Measure("mean", "depth")],
@@ -178,7 +178,7 @@ from civex.domain.query import RecordQuery
 
 with civex.open() as project:
     found = project.record_svc.points(
-        RecordQuery(dataset="survey-2024", schema="sample"), "place", schema="site"
+        RecordQuery(collection="survey-2024", schema="sample"), "place", schema="site"
     )
     for p in found.points:
         print(p.name, p.geometry["type"], p.geometry["coordinates"])
@@ -199,7 +199,7 @@ import civex
 from civex.domain.query import RecordQuery
 
 with civex.open() as project:
-    query = RecordQuery(dataset="survey-2024", schema="sample")
+    query = RecordQuery(collection="survey-2024", schema="sample")
     for kind in project.quality_svc.check(query).kinds:
         for line in kind.issues:
             print(kind.schema, line.field, line.issue, line.count)
@@ -225,7 +225,7 @@ with civex.open() as project:
     project.note_svc.reply(str(note.id), "it was the sensor")
     project.note_svc.resolve(str(note.id))
     open_ones = RecordQuery(
-        dataset="survey-2024",
+        collection="survey-2024",
         schema="sample",
         filter_tree={"field": "@open_notes", "op": "eq", "value": True},
     )
@@ -248,7 +248,7 @@ field:
 from pathlib import Path
 
 with civex.open() as project:
-    survey = project.dataset_svc.get("survey-2024")
+    survey = project.collection_svc.get("survey-2024")
     ref = project.file_svc.store(Path("out/profile.png"), collection_id=str(survey.id))
     project.record_svc.patch(record_id, {"profile": ref.to_dict()})
 ```
@@ -278,7 +278,7 @@ The opened project has one service per area, for example:
 | Attribute | For |
 |---|---|
 | `schema_svc` | Schemas and their fields |
-| `dataset_svc` | Collections |
+| `collection_svc` | Collections |
 | `record_svc` | Records: find, summarise, points, add, patch, update, delete, restore, move |
 | `file_svc` | Storing and reading files |
 | `view_svc` | Saved views |

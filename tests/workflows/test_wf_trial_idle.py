@@ -39,7 +39,7 @@ def _setup(ctx):
     ctx.schema_svc.create("doc")
     ctx.schema_svc.add_field("doc", "subject", "string")
     ctx.schema_svc.add_field("doc", "title", "string")
-    ctx.dataset_svc.create("c")
+    ctx.collection_svc.create("c")
     rec = ctx.record_svc.add("c", "doc", {"subject": "Whale", "title": "old"})
     ctx.commit()
     return rec

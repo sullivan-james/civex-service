@@ -50,7 +50,7 @@ def study(named, ctx):
     ctx.schema_svc.create("site")
     ctx.schema_svc.add_field("site", "name", "string")
     ctx.schema_svc.add_field("site", "photo", "file")
-    ctx.dataset_svc.create("north")
+    ctx.collection_svc.create("north")
     first = None
     for i, data in enumerate((b"photo one", b"photo two")):
         f = ctx.file_svc.store_bytes(data, f"p{i}.jpg")

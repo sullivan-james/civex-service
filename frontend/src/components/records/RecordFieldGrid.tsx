@@ -37,9 +37,6 @@ const isEmpty = (v: unknown) =>
   v === '' ||
   (Array.isArray(v) && v.length === 0)
 
-/** Types whose editor commits the moment a choice is made. Everything else
- * commits when focus leaves the row (or on Enter for single-line inputs). */
-const COMMIT_ON_CHANGE = new Set(['enum'])
 const COMMIT_ON_ENTER = new Set([
   'string',
   'integer',
@@ -442,9 +439,10 @@ export function EditableValue({
           value={draft}
           onChange={(v) => {
             setDraft(v)
+            // A pick from a list commits at once; everything else commits
+            // when focus leaves the row (or on Enter for single-line inputs).
             const choice =
-              COMMIT_ON_CHANGE.has(field.type) ||
-              (field.type === 'string' && toInputProps(field).choices?.length)
+              field.type === 'string' && toInputProps(field).choices?.length
             if (choice) finish(v)
           }}
           aria-invalid={undefined}
@@ -516,7 +514,6 @@ export function restrictionHints(field: Field): string[] {
       )
       break
     case 'string':
-    case 'enum':
     case 'longtext':
       if (Array.isArray(r.choices) && r.choices.length)
         hints.push(`one of ${(r.choices as string[]).join(', ')}`)
