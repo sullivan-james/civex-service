@@ -85,12 +85,14 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `field.position` | exact | `the order of fields` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `field.description` | exact | `description` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `field.term` | extension | `civex:term` | rdfType names a class, not a property | [yes](https://datapackage.org/standard/table-schema/) |
-| `unit.ucum` | extension | `civex:unitCode` | Table Schema has no unit property | [yes](https://datapackage.org/standard/table-schema/) |
+| `field.float.restriction.unit_code` | extension | `civex:unitCode` | Table Schema has no unit property | [yes](https://datapackage.org/standard/table-schema/) |
+| `field.formula.restriction.unit_code` | extension | `civex:unitCode` | Table Schema has no unit property | [yes](https://datapackage.org/standard/table-schema/) |
 | `schema` | exact | `a Data Resource with type: table and a schema` |  | [yes](https://datapackage.org/standard/data-resource/) |
 | `schema.id` | extension | `civex:id` |  | not yet |
 | `schema.name` | exact | `name (of the resource)` |  | not yet |
 | `schema.label` | exact | `title` |  | [yes](https://datapackage.org/standard/data-resource/) |
 | `schema.description` | exact | `description` |  | [yes](https://datapackage.org/standard/data-resource/) |
+| `schema.term` | extension | `civex:term` | rdfType is on fields, not resources | not yet |
 | `schema.parent_id` | exact | `foreignKeys on parent_record_id to the parent kind's table` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `schema.display_template` | extension | `civex:displayTemplate` |  | [yes](https://datapackage.org/standard/table-schema/) |
 | `schema.unique_keys` | exact | `uniqueKeys` | the key must include parent_record_id (or the collection for top-level records), as civex scopes it; without it the key is stricter than civex | [yes](https://datapackage.org/standard/table-schema/) |
@@ -206,18 +208,21 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `field.position` | lossy | `properties` | the order: an object's keys have none | not yet |
 | `field.description` | exact | `description` |  | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
 | `field.term` | extension | `civex:term` |  | not yet |
-| `unit.ucum` | extension | `civex:unitCode` |  | not yet |
+| `field.float.restriction.unit_code` | extension | `civex:unitCode` |  | not yet |
+| `field.formula.restriction.unit_code` | extension | `civex:unitCode` |  | not yet |
 | `schema` | exact | `a $defs entry` |  | not yet |
 | `schema.id` | extension | `civex:id` |  | not yet |
 | `schema.name` | exact | `the $defs key` |  | not yet |
 | `schema.label` | exact | `title` |  | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
 | `schema.description` | exact | `description` |  | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
+| `schema.term` | extension | `civex:term` |  | not yet |
 | `schema.parent_id` | lossy | `$defs` | which kind goes inside which | not yet |
 | `schema.display_template` | extension | `civex:displayTemplate` |  | not yet |
 | `schema.unique_keys` | lossy | `uniqueItems` | uniqueness over chosen fields | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
 | `schema.charts` | none |  | charts are civex's own | not yet |
 | `record` | exact | `an instance` |  | not yet |
 | `record.id` | exact | `format: uuid` |  | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
+| `record.iri` | exact | `format: iri` |  | not yet |
 | `record.dataset_id` | none |  | a schema says nothing of which set a value belongs to | not yet |
 | `record.schema_id` | exact | `which $defs entry it fits` |  | not yet |
 | `record.parent_record_id` | lossy | `type: string, format: uuid` | that the id must be the parent's | [yes](https://json-schema.org/draft/2020-12/json-schema-validation) |
@@ -288,12 +293,14 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `field.position` | none |  | RO-Crate has no model of columns | not yet |
 | `field.description` | extension | `description` | on the column's PropertyValue | not yet |
 | `field.term` | exact | `propertyID` |  | not yet |
-| `unit.ucum` | extension | `unitCode` | schema.org PropertyValue | not yet |
+| `field.float.restriction.unit_code` | extension | `unitCode` | schema.org PropertyValue | not yet |
+| `field.formula.restriction.unit_code` | extension | `unitCode` | schema.org PropertyValue | not yet |
 | `schema` | extension | `civex:kind` | RO-Crate has no model of tables | [yes](https://www.researchobject.org/ro-crate/specification/1.2/data-entities.html) |
 | `schema.id` | extension | `identifier` |  | not yet |
 | `schema.name` | extension | `civex:kind` |  | not yet |
 | `schema.label` | exact | `name` |  | not yet |
 | `schema.description` | exact | `description` |  | not yet |
+| `schema.term` | extension | `additionalType` |  | not yet |
 | `schema.parent_id` | exact | `hasPart / isPartOf` |  | not yet |
 | `schema.display_template` | none |  | how records are named on screen is civex's own | not yet |
 | `schema.unique_keys` | none |  | RO-Crate describes no rules on values | not yet |
@@ -421,6 +428,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 | civex | Grade | Term | Lost, or why | Checked |
 |---|---|---|---|---|
 | `field.term` | exact | `the term's IRI, e.g. http://rs.tdwg.org/dwc/terms/eventDate` |  | not yet |
+| `schema.term` | exact | `the class's IRI, e.g. http://rs.tdwg.org/dwc/terms/Occurrence` |  | not yet |
 
 ## civex's own properties
 
@@ -452,11 +460,9 @@ Where a standard has no place for something, civex writes it under its own name.
 | `civex:precision` | `field.date.restriction.precision` |
 | `civex:scope` | `collection.scope`, `release.scope` |
 | `civex:targetSchema` | `field.reference.restriction.schema`, `field.reference_list.restriction.schema` |
-| `civex:term` | `field.term` |
+| `civex:term` | `field.term`, `schema.term` |
 | `civex:timezone` | `collection.timezone`, `field.datetime.restriction.timezone` |
 | `civex:unit` | `field.float.restriction.unit`, `field.formula.restriction.unit` |
-| `civex:unitCode` | `unit.ucum` |
+| `civex:unitCode` | `field.float.restriction.unit_code`, `field.formula.restriction.unit_code` |
 | `civex:uploadToHost` | `field.file.restriction.upload_to_host`, `field.file_list.restriction.upload_to_host` |
 | `civex:version` | `release.civex_version` |
-
-Coming to civex: `field.description`, `field.term`, `unit.ucum`, `record.iri`, `project.id`.
