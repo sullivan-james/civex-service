@@ -53,6 +53,8 @@ from civex.domain.exceptions import (
 )
 from civex.domain.field_descriptors import UPLOAD_KEY
 from civex.domain.naming import slugify, validate_name
+from civex.pid_lock import LockBusy, pid_lock
+from civex.pid_lock import held as pid_lock_held
 from civex.services import folder_scan
 from civex.services.file_import_runs import (
     ADDED,
@@ -276,11 +278,44 @@ class FileImportService:
         return out
 
     def _walk_fitting(
-        self, root: Path, spec: fi.FileImportSpec, after: str | None = None
+        self,
+        root: Path,
+        spec: fi.FileImportSpec,
+        after: str | None = None,
+        *,
+        on_error: Callable[[str, OSError], None] | None = None,
+        stop: Callable[[], bool] | None = None,
     ) -> Iterator[tuple[folder_scan.ScannedFile, path_fields.Reading]]:
-        for f in folder_scan.walk(root, after=after):
+        """The files of `root` the import takes, with what their paths read;
+        never the project's own folders (its drives may be on the same disk)."""
+        for n, f in enumerate(
+            folder_scan.walk(
+                root, after=after, on_error=on_error, exclude=self._own_folders()
+            )
+        ):
+            if stop is not None and n % 500 == 0 and stop():
+                raise CopyStopped("Stopped.")
             if folder_scan.matches(f.path, spec.extensions, spec.folders):
                 yield f, path_fields.apply(f.path, spec.rules)
+
+    def _own_folders(self) -> set[str]:
+        """The project folder and every drive's, as real paths."""
+        config = self._ctx.config
+        root = config.project_root
+        out = {os.path.realpath(root)}
+        for v in (config.store.volumes if config.store else {}).values():
+            out.add(os.path.realpath(root / Path(v.path).expanduser()))
+        return out
+
+    def _keying(self, spec: fi.FileImportSpec) -> tuple[dict[str, str], str | None]:
+        """How values are compared: the rules' fields and types, and the
+        collection's zone (an offset-less datetime is read in it)."""
+        dtypes = {r.field: r.dtype for r in spec.rules}
+        try:
+            tz = self._ctx.dataset_svc.get(spec.collection).timezone
+        except NotFoundError:
+            tz = None
+        return dtypes, tz
 
     def check(
         self,
@@ -299,7 +334,20 @@ class FileImportService:
         biggest: tuple[int, str] | None = None
         stopped = False
         told = time.monotonic()
-        for f in folder_scan.walk(root):
+        unreadable: list[str] = []
+        for f in folder_scan.walk(
+            root,
+            on_error=lambda p, e: unreadable.append(p),
+            exclude=self._own_folders(),
+        ):
+            now = time.monotonic()
+            if now - told >= 0.5:
+                told = now
+                if should_stop is not None and should_stop():
+                    stopped = True
+                    break
+                if progress is not None:
+                    progress(fits, bytes_)
             if not folder_scan.matches(f.path, spec.extensions, spec.folders):
                 left_out += 1
                 continue
@@ -319,14 +367,11 @@ class FileImportService:
             bytes_ += f.size
             if biggest is None or f.size > biggest[0]:
                 biggest = (f.size, f.path)
-            now = time.monotonic()
-            if now - told >= 0.5:
-                told = now
-                if should_stop is not None and should_stop():
-                    stopped = True
-                    break
-                if progress is not None:
-                    progress(fits, bytes_)
+        if unreadable:
+            warnings.append(
+                f"{len(unreadable)} folders or files can't be read, such as "
+                f"{unreadable[0]}; they are left out."
+            )
         room = self._room(spec)
         if room is not None and bytes_ > room.connected_bytes:
             warnings.append(
@@ -431,8 +476,8 @@ class FileImportService:
         info = self.run_info(run_id)
         if info.status == DONE:
             raise ValidationError("That import has finished.")
-        if info.status == RUNNING:
-            return info
+        if pid_lock_held(self.runs.lock_path(run_id)):
+            raise ValidationError(_BUSY)
         left = max(info.total_bytes - info.done_bytes, 0)
         _confirmed(left, confirm_bytes)
         info.status, info.error, info.finished = RUNNING, None, None
@@ -531,7 +576,23 @@ class FileImportService:
         info = self.run_info(run_id)
         if info.status in (DONE,):
             return info
-        info.status = RUNNING
+        try:
+            with pid_lock(self.runs.lock_path(run_id)):
+                return self._run_locked(info, should_stop, progress)
+        except LockBusy:
+            raise ValidationError(_BUSY) from None
+
+    def _run_locked(
+        self,
+        info: RunInfo,
+        should_stop: Callable[[], bool] | None,
+        progress: Callable[[RunInfo], None] | None,
+    ) -> RunInfo:
+        run_id = info.id
+        info = self.run_info(run_id)  # as it is now we hold it
+        if info.status == DONE:
+            return info
+        info.status, info.error = RUNNING, None
         self.runs.save(info)
         spec = fi.FileImportSpec.from_dict(info.spec)
         stop = should_stop or (lambda: False)
@@ -541,19 +602,31 @@ class FileImportService:
             file_dtype = self._prepare(spec)
             self._ctx.commit()
             with self.runs.rows(run_id) as rows:
+
+                def unreadable(path: str, e: OSError) -> None:
+                    # A drive unplugged (or a share dropped) stops the run, to
+                    # carry on later; a folder it may not read is noted.
+                    if not _still_there(root):
+                        raise FolderGone(info.folder)
+                    rows.write([FileRow(path, 0, 0, FAILED, reason=_why_unreadable(e))])
+
                 batch: list[tuple[folder_scan.ScannedFile, path_fields.Reading]] = []
-                size = 0
-                for f, reading in self._walk_fitting(root, spec, after=info.checkpoint):
-                    if (
-                        info.limit is not None
-                        and info.done_files + len(batch) >= info.limit
-                    ):
-                        break
+                size = fitting = 0
+                for f, reading in self._walk_fitting(
+                    root, spec, after=info.checkpoint, on_error=unreadable, stop=stop
+                ):
+                    if reading.problem is None:
+                        if (
+                            info.limit is not None
+                            and info.done_files + fitting >= info.limit
+                        ):
+                            break
+                        fitting += 1
+                        size += f.size
                     batch.append((f, reading))
-                    size += f.size if reading.problem is None else 0
                     if len(batch) >= BATCH_FILES or size >= BATCH_BYTES:
                         self._batch(info, spec, root, file_dtype, batch, rows, stop)
-                        batch, size = [], 0
+                        batch, size, fitting = [], 0, 0
                         if progress is not None:
                             progress(info)
                     if stop():
@@ -564,6 +637,12 @@ class FileImportService:
         except CopyStopped:
             self._ctx.rollback()
             info.status = STOPPED
+        except FolderGone:
+            self._ctx.rollback()
+            info.status = STOPPED
+            info.error = (
+                "The folder isn't there any more. Plug the drive back in and carry on."
+            )
         except AllVolumesFull as e:
             self._ctx.rollback()
             info.status, info.error = STOPPED, f"Out of room: {e}"
@@ -574,6 +653,8 @@ class FileImportService:
             if not isinstance(e, CivexError):
                 log.exception("file import %s failed", run_id)
         info.finished = time.time()
+        with self.runs.rows(run_id) as rows:
+            info.counts = _counts(rows)
         self.runs.save(info)
         if progress is not None:
             progress(info)
@@ -594,6 +675,7 @@ class FileImportService:
         (the files copied stay in the store, so the next try finds them)."""
         collection_id = self._collection_id(spec)
         names = [r.field for r in spec.rules]
+        keying = self._keying(spec)
         out: list[FileRow] = []
         copied: list[tuple[FileRow, FileRef]] = []
         for f, reading in batch:
@@ -610,9 +692,13 @@ class FileImportService:
                     stop=stop,
                 )
             except OSError as e:
-                out.append(FileRow(f.path, f.size, f.mtime, FAILED, reason=str(e)))
+                if not _still_there(root):
+                    raise FolderGone(str(root)) from e
+                out.append(
+                    FileRow(f.path, f.size, f.mtime, FAILED, reason=_why_unreadable(e))
+                )
                 continue
-            key = fi.values_key(reading.values, names)
+            key = fi.values_key(reading.values, *keying)
             row = FileRow(
                 f.path,
                 f.size,
@@ -685,12 +771,13 @@ class FileImportService:
                     row.state, row.record_id = ADDED, str(made.id)
                 elif what == fi.REPLACE:
                     targets = {rid for rid, _ in holders if rid is not None}
-                    if len(targets) != 1:
+                    if any(rid is None for rid, _ in holders) or len(targets) != 1:
+                        # Never one file of this import over another's.
                         row.state = LEFT
                         row.reason = (
-                            "several records have these values"
-                            if targets
-                            else "another file of this import has these values"
+                            "another file of this import has these values"
+                            if any(rid is None for rid, _ in holders)
+                            else "several records have these values"
                         )
                     else:
                         (target,) = targets
@@ -703,10 +790,12 @@ class FileImportService:
             except CivexError as e:
                 row.state, row.reason = FAILED, str(e)
                 continue
-            if row.state in (ADDED, REPLACED) and key is not None:
-                # Later files of the batch see it as the collection would.
+            if row.state in (ADDED, REPLACED):
+                # Later files of the batch see it as later batches would: a
+                # file of this import (no record to replace).
                 content.setdefault(ref.sha256, []).append(key)
-                by_values.setdefault(key, []).append((row.record_id, ref.sha256))
+                if key is not None:
+                    by_values.setdefault(key, []).append((None, ref.sha256))
 
     def _content_holders(
         self, spec: fi.FileImportSpec, names: list[str], shas: list[str]
@@ -723,13 +812,14 @@ class FileImportService:
             if r.schema_name == spec.kind
         }
         collection = self._collection_id(spec)
+        keying = self._keying(spec)
         out: dict[str, list[tuple | None]] = {}
         for sha, rids in using.items():
             for rid in rids:
                 r = records.get(rid)
                 if r is None or str(r.dataset_id) != collection:
                     continue
-                out.setdefault(sha, []).append(fi.values_key(r.data, names))
+                out.setdefault(sha, []).append(fi.values_key(r.data, *keying))
         return out
 
     def _value_holders(
@@ -746,9 +836,16 @@ class FileImportService:
             return {}
         from civex.workflows.builtins._table_rows import found_by_key
 
-        dtypes = {r.field: r.dtype for r in spec.rules}
+        dtypes, tz = self._keying(spec)
+        # Dates and datetimes are asked for as stored (a datetime as its UTC
+        # instant), so one read without an offset finds its record.
         asks = [
-            [v.get(n) for n in names]
+            [
+                fi.same(v[n], dtypes[n], tz)
+                if dtypes[n] in ("date", "datetime")
+                else v[n]
+                for n in names
+            ]
             for v in values
             if all(v.get(n) is not None for n in names)
         ]
@@ -761,9 +858,13 @@ class FileImportService:
         for records in found.values():
             for record in records:
                 data = record.get("data") or {}
-                key = fi.values_key(data, names)
-                for sha in _shas_in(data.get(spec.file_field)):
-                    out.setdefault(key, []).append((str(record["id"]), sha))  # type: ignore[arg-type]
+                key = fi.values_key(data, dtypes, tz)
+                if key is None:
+                    continue
+                # A record with these values and no file is one too: its
+                # file is "another" (none), to be filled or left.
+                for sha in _shas_in(data.get(spec.file_field)) or [""]:
+                    out.setdefault(key, []).append((str(record["id"]), sha))
         return out
 
     # -- deciding later -------------------------------------------------------
@@ -773,6 +874,13 @@ class FileImportService:
         `case` (add them, replace the file of the record with their values,
         or leave them out for good). A file whose copy isn't in the store any
         more is copied again from the folder, when it is there."""
+        try:
+            with pid_lock(self.runs.lock_path(run_id)):
+                return self._decide(run_id, case, choice)
+        except LockBusy:
+            raise ValidationError(_BUSY) from None
+
+    def _decide(self, run_id: str, case: str, choice: str) -> dict[str, int]:
         info = self.run_info(run_id)
         if case not in fi.CHOICES or choice not in fi.CHOICES[case]:
             raise ValidationError(f"'{choice}' is not a choice for {case}.")
@@ -818,9 +926,7 @@ class FileImportService:
                 for row in page:
                     counts[row.state] = counts.get(row.state, 0) + 1
             # The run's counts are what its rows say now.
-            info.counts = {
-                state: sum(by_case.values()) for state, by_case in rows.counts().items()
-            }
+            info.counts = _counts(rows)
         self.runs.save(info)
         return counts
 
@@ -899,6 +1005,31 @@ def _shas_in(value: Any) -> list[str]:
 def _reason(problem: str) -> str:
     """A path's problem as the group it is counted in (the value left out)."""
     return re.sub(r"'[^']*'", "'…'", problem)
+
+
+_BUSY = "That import is being run already (here, in another window or from the command line)."
+
+
+class FolderGone(Exception):
+    """The folder being brought in went away (a drive unplugged)."""
+
+
+def _still_there(root: Path) -> bool:
+    try:
+        with os.scandir(root) as it:
+            next(it, None)
+    except OSError:
+        return False
+    return True
+
+
+def _why_unreadable(e: OSError) -> str:
+    return f"Couldn't read it: {e.strerror or e}"
+
+
+def _counts(rows: Any) -> dict[str, int]:
+    """A run's counts, as its rows say."""
+    return {state: sum(by_case.values()) for state, by_case in rows.counts().items()}
 
 
 class SizeNotConfirmed(ValidationError):

@@ -103,7 +103,26 @@ def test_matches_and_glob():
     assert fs.matches("a/b.TIF", [".tif"], ["a"])
     assert not fs.matches("top.tif", [".tif"], ["a"])
     assert fs.matches("any/x.bin", [], [])
-    assert fs.glob_match("a/b/c.jpg", "*.jpg")
-    assert fs.glob_match("a/b/c.jpg", "b/*.jpg")
-    assert not fs.glob_match("a/b/c.png", "*.jpg")
     assert fs.extension_of("a/.b") == "" and fs.extension_of("a/b.Tar") == ".tar"
+
+
+def test_names_that_are_not_text_and_project_folders_are_passed_over(tmp_path):
+    import os
+
+    (tmp_path / "ok.txt").write_bytes(b"x")
+    os.makedirs(tmp_path / "proj" / "vol")
+    (tmp_path / "proj" / "vol" / "blob").write_bytes(b"x")
+    bad = os.fsencode(tmp_path) + b"/bad\xff.txt"
+    with open(bad, "wb") as f:
+        f.write(b"x")
+    errors: list[str] = []
+    got = [
+        f.path
+        for f in fs.walk(
+            tmp_path,
+            on_error=lambda p, e: errors.append(p),
+            exclude={os.path.realpath(tmp_path / "proj")},
+        )
+    ]
+    assert got == ["ok.txt"]
+    assert errors == ["bad\\xff.txt"]

@@ -39,8 +39,21 @@ def test_defaults_never_overwrite_or_add_a_flagged_file():
 
 
 def test_values_compare_numbers_by_value():
-    assert fi.values_key({"n": "01"}, ["n"]) == fi.values_key({"n": 1}, ["n"])
-    assert fi.values_key({"n": 1}, []) is None
+    n = {"n": "integer"}
+    assert fi.values_key({"n": "01"}, n) == fi.values_key({"n": 1}, n)
+    assert fi.values_key({"n": 1}, {}) is None
+    # Text is compared as text; a datetime as the instant it stands for.
+    t = {"t": "string"}
+    assert fi.values_key({"t": "007"}, t) != fi.values_key({"t": "7"}, t)
+    d = {"d": "datetime"}
+    assert fi.values_key({"d": "2024-03-14T10:20:30"}, d) == fi.values_key(
+        {"d": "2024-03-14T10:20:30+00:00"}, d
+    )
+    assert fi.values_key({"d": "2024-03-14T10:20:30"}, d, "Europe/Paris") == (
+        fi.values_key({"d": "2024-03-14T09:20:30Z"}, d)
+    )
+    # A path read only in part is compared by its content alone.
+    assert fi.values_key({"n": 1}, {"n": "integer", "t": "string"}) is None
 
 
 def test_tracking_is_refused_until_it_is_built():

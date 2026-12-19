@@ -34,6 +34,7 @@ KEEP = 20
 
 SCAN, CHECK, RUN, DECIDE = "scan", "check", "run", "decide"
 WRITES = (RUN, DECIDE)
+BUSY = "Files are being brought in already. Wait for that, or stop it."
 
 
 @dataclass
@@ -75,9 +76,7 @@ class FileImportJobs:
                 j.status == "running" and j.kind in WRITES and j.project == project
                 for j in self._jobs.values()
             ):
-                raise ValidationError(
-                    "Files are being brought in already. Wait for that, or stop it."
-                )
+                raise ValidationError(BUSY)
             self._jobs[job.id] = job
             done = [k for k, j in self._jobs.items() if j.status != "running"]
             for old in done[:-KEEP]:

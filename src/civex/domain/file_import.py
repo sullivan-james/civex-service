@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from civex.domain.path_fields import FieldRule
+from civex.domain.timezones import parse_datetime
 
 # Where a file's bytes go.
 COPY = "copy"  # copied into Civex storage
@@ -150,28 +151,42 @@ def problems(spec: FileImportSpec) -> list[str]:
     return out
 
 
-def same(value: Any) -> Any:
-    """A value as two files' values are compared: numbers by value ("1" and
-    1.0 and 1 alike), text by its text, anything else as it is."""
+def same(value: Any, dtype: str = "string", tz: str | None = None) -> Any:
+    """A value as two files' values are compared, read as a field of `dtype`
+    stores it: numbers by value ("01", 1 and 1.0 alike), a datetime as the
+    UTC instant it stands for (offset-less ones read in `tz`, the
+    collection's zone), a date by its day, anything else by its text ("007"
+    is not "7" in a text field)."""
+    if value is None:
+        return None
+    if dtype in ("integer", "float"):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return str(value)
+        return number if number == number else "nan"
+    if dtype == "datetime":
+        try:
+            return parse_datetime(str(value), tz)
+        except ValueError:
+            return str(value)
+    if dtype == "date":
+        return str(value)[:10]
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        try:
-            return float(value)
-        except ValueError:
-            return value
-    return value
+    return str(value)
 
 
-def values_key(values: Mapping[str, Any], fields: Iterable[str]) -> tuple | None:
-    """The values a file is compared by, in `fields` order; None when there
-    are no fields to compare (then only content decides)."""
-    names = list(fields)
-    if not names:
+def values_key(
+    values: Mapping[str, Any], dtypes: Mapping[str, str], tz: str | None = None
+) -> tuple | None:
+    """The values a file is compared by, in `dtypes` order (field: dtype);
+    None when there are no fields to compare, or a field has no value (a
+    path read only in part): then only the content decides."""
+    if not dtypes:
         return None
-    return tuple(same(values.get(n)) for n in names)
+    key = tuple(same(values.get(n), d, tz) for n, d in dtypes.items())
+    return None if any(v is None for v in key) else key
 
 
 def classify(

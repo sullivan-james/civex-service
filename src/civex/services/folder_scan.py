@@ -23,13 +23,13 @@ whole tree, for proposing fields (`domain/path_fields`).
 
 from __future__ import annotations
 
-import fnmatch
+import errno
 import os
 import random
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 #: Folders that systems keep on drives, never brought in.
 SYSTEM_FOLDERS = frozenset(
@@ -102,9 +102,13 @@ def walk(
     subfolders: bool = True,
     on_error: Callable[[str, OSError], None] | None = None,
     on_folder: Callable[[str], None] | None = None,
+    exclude: Collection[str] = (),
 ) -> Iterator[ScannedFile]:
     """Every file under `root` (see the module), in walk order, starting after
-    `after` (a relative path from an earlier walk) when given."""
+    `after` (a relative path from an earlier walk) when given. Folders whose
+    real path is in `exclude` are passed over (a project's own folders). A
+    name that isn't text (bytes no encoding reads) is told to `on_error` with
+    its bytes escaped, and passed over."""
     mark = order_key(after) if after else None
 
     def descend(folder: Path, parts: tuple[str, ...]) -> Iterator[ScannedFile]:
@@ -118,6 +122,13 @@ def walk(
         for entry in entries:
             if skipped(entry.name):
                 continue
+            if not _is_text(entry.name):
+                if on_error is not None:
+                    on_error(
+                        "/".join((*parts, _escaped(entry.name))),
+                        OSError(errno.EILSEQ, "The name isn't readable text"),
+                    )
+                continue
             here = (*parts, entry.name)
             # A folder before the mark is passed over unless the mark is in it.
             if mark is not None and here < mark[: len(here)]:
@@ -126,6 +137,8 @@ def walk(
                 if entry.is_symlink():
                     continue
                 if entry.is_dir(follow_symlinks=False):
+                    if exclude and os.path.realpath(entry.path) in exclude:
+                        continue
                     if subfolders:
                         if on_folder is not None:
                             on_folder("/".join(here))
@@ -157,12 +170,16 @@ def matches(path: str, extensions: Sequence[str], folders: Sequence[str]) -> boo
     return True
 
 
-def glob_match(path: str, pattern: str) -> bool:
-    """Whether a relative path matches a file filter such as `*.jpg` (or one
-    with folders, `raw/*.tif`), matched from the end of the path."""
-    if "/" not in pattern:
-        return fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern)
-    return PurePosixPath(path).match(pattern)
+def _is_text(name: str) -> bool:
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _escaped(name: str) -> str:
+    return name.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
 def summarise(

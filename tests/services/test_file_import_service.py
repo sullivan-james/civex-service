@@ -3,6 +3,7 @@ carry on after a stop, and the four duplicate cases."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -216,3 +217,120 @@ def test_teach_adds_the_shape_the_rules_do_not_read(ctx: AppContext, drive: Path
     taught = ctx.file_import_svc.teach(spec, scan.samples)
     rows = dict(ctx.file_import_svc.preview(taught, scan.samples))
     assert rows["site_B/2024-3-9/cam1_0002.tif"].problem is None
+
+
+def _plain(rules=(), **choices) -> fi.FileImportSpec:
+    from civex.domain.path_fields import FieldRule
+
+    return fi.FileImportSpec(
+        name="Plain",
+        collection="photos",
+        kind="photo",
+        kind_label="Photo",
+        file_field="image",
+        create_file_field=True,
+        rules=[
+            FieldRule(field=f, dtype=d, patterns=(p,), create=True) for f, d, p in rules
+        ],
+        duplicates={**fi.DEFAULTS, **choices},
+    )
+
+
+def test_a_datetime_read_from_a_path_matches_the_record_holding_it(
+    ctx: AppContext, tmp_path: Path
+):
+    ctx.dataset_svc.create("photos")
+    ctx.commit()
+    drive = _drive(tmp_path / "d", {"rec_20240314_102030.wav": b"1"})
+    spec = _plain([("taken", "datetime", r"rec_(\d{8}_\d{6})")])
+    spec = replace(
+        spec,
+        rules=[
+            replace(
+                spec.rules[0],
+                patterns=(
+                    r"rec_(?P<year>\d{4})(?P<month>\d{2})(?P<day>\d{2})_"
+                    r"(?P<hour>\d{2})(?P<minute>\d{2})(?P<second>\d{2})",
+                ),
+            )
+        ],
+    )
+    assert _run(ctx, spec, drive).counts == {runs.ADDED: 1}
+    assert _run(ctx, spec, drive).counts == {runs.SKIPPED: 1}
+    (drive / "rec_20240314_102030.wav").write_bytes(b"changed")
+    assert _run(ctx, spec, drive).counts == {runs.LEFT: 1}
+
+
+def test_one_file_of_a_run_never_replaces_another(ctx: AppContext, tmp_path: Path):
+    ctx.dataset_svc.create("photos")
+    ctx.commit()
+    drive = _drive(
+        tmp_path / "d", {"a/cam1.tif": b"1", "b/cam1.tif": b"2", "c/cam1.tif": b"3"}
+    )
+    spec = _plain(
+        [("cam", "integer", r"cam(\d+)")],
+        **{fi.SAME_VALUES_OTHER_FILE: fi.REPLACE},
+    )
+    done = _run(ctx, spec, drive)
+    assert done.counts == {runs.ADDED: 1, runs.LEFT: 2}
+    assert len(_records(ctx)) == 1
+
+
+def test_without_fields_the_same_content_twice_in_a_batch_comes_in_once(
+    ctx: AppContext, tmp_path: Path
+):
+    ctx.dataset_svc.create("photos")
+    ctx.commit()
+    drive = _drive(tmp_path / "d", {"a.tif": b"same", "b.tif": b"same"})
+    assert _run(ctx, _plain(), drive).counts == {runs.ADDED: 1, runs.SKIPPED: 1}
+
+
+def test_what_cannot_be_read_is_noted_and_the_rest_comes_in(
+    ctx: AppContext, tmp_path: Path
+):
+    import os
+
+    ctx.dataset_svc.create("photos")
+    ctx.commit()
+    drive = _drive(tmp_path / "d", {"ok/a.tif": b"1", "shut/b.tif": b"2"})
+    with open(os.fsencode(drive) + b"/bad\xff.tif", "wb") as f:
+        f.write(b"3")
+    (drive / "shut").chmod(0)
+    try:
+        done = _run(ctx, _plain(), drive)
+    finally:
+        (drive / "shut").chmod(0o755)
+    assert done.status == runs.DONE
+    assert done.counts == {runs.ADDED: 1, runs.FAILED: 2}
+
+
+def test_a_drive_gone_mid_run_stops_it_to_carry_on(ctx: AppContext, tmp_path: Path):
+    ctx.dataset_svc.create("photos")
+    ctx.commit()
+    drive = _drive(tmp_path / "d", {f"f{i:03}.tif": bytes([i]) for i in range(60)})
+    away = tmp_path / "away"
+    made = ctx.file_import_svc.start(_plain(), str(drive), confirm_bytes=None)
+
+    def unplug(info: runs.RunInfo) -> None:
+        if drive.exists() and info.status == runs.RUNNING:
+            drive.rename(away)  # after the first batch
+
+    stopped = ctx.file_import_svc.run(made.id, None, unplug)
+    assert stopped.status == runs.STOPPED and "isn't there" in (stopped.error or "")
+    assert stopped.counts == {runs.ADDED: 50}
+    away.rename(drive)
+    ctx.file_import_svc.resume(made.id)
+    done = ctx.file_import_svc.run(made.id)
+    assert done.status == runs.DONE
+    assert done.counts == {runs.ADDED: 60}
+
+
+def test_a_run_is_worked_on_by_one_holder_at_a_time(ctx: AppContext, drive: Path):
+    from civex.pid_lock import pid_lock
+
+    made = ctx.file_import_svc.start(_spec(ctx, drive), str(drive))
+    with pid_lock(ctx.file_import_svc.runs.lock_path(made.id)):
+        with pytest.raises(ValidationError, match="being run"):
+            ctx.file_import_svc.run(made.id)
+        with pytest.raises(ValidationError, match="being run"):
+            ctx.file_import_svc.resume(made.id)

@@ -220,14 +220,15 @@ class WorkflowContext:
         pattern = pattern or "*"
         if Path(pattern).is_absolute() or ".." in Path(pattern).parts:
             raise ValidationError("The file filter must stay inside the folder.")
-        from civex.services import folder_scan
-
-        # The one walker (`services/folder_scan`): no links, nothing hidden.
-        paths = [
-            root / f.path
-            for f in folder_scan.walk(root, subfolders=subfolders)
-            if folder_scan.glob_match(f.path, pattern)
-        ]
+        matches = root.rglob(pattern) if subfolders else root.glob(pattern)
+        real_root = root.resolve()
+        paths = sorted(
+            p
+            for p in matches
+            if p.is_file()
+            and p.resolve().is_relative_to(real_root)
+            and not any(part.startswith(".") for part in p.relative_to(root).parts)
+        )
         refs: list[dict[str, Any]] = []
         new = 0
         for number, path in enumerate(paths, start=1):

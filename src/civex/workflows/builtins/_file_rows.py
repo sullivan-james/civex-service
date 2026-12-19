@@ -20,7 +20,6 @@ import logging
 import re
 from typing import Any
 
-from civex.domain import filename_extract
 from civex.domain.exceptions import CivexError
 from civex.workflows.builtins._host import context_dataset_name, schema_dict
 from civex.workflows.workflow_context import WorkflowContext
@@ -70,7 +69,7 @@ def key_of(pat: re.Pattern[str], filename: str) -> str | None:
     """The key a file's name holds, as a record's field is compared; None when
     the pattern doesn't match."""
     found = pat.search(filename)
-    return _normalise(filename_extract.captured(found)) if found else None
+    return _normalise(found.group(1)) if found else None
 
 
 def record_for_key(

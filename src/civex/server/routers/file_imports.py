@@ -17,7 +17,17 @@ from pydantic import BaseModel, Field
 from civex.context import AppContext, context_factory
 from civex.domain import file_import as fi
 from civex.domain.exceptions import NotFoundError, ValidationError
-from civex.services.file_import_jobs import CHECK, DECIDE, RUN, SCAN, ImportJob, jobs
+from civex.pid_lock import held
+from civex.services.file_import_jobs import (
+    BUSY,
+    CHECK,
+    DECIDE,
+    RUN,
+    SCAN,
+    WRITES,
+    ImportJob,
+    jobs,
+)
 from civex.services.file_import_runs import RUNNING, STOPPED, RunInfo
 from civex.server.deps import get_ctx
 
@@ -196,9 +206,7 @@ def _shown(ctx: AppContext, info: RunInfo) -> dict[str, Any]:
     """A run as the app shows it: one the server is not running now (it was
     stopped with the server) is stopped."""
     out = asdict(info)
-    if info.status == RUNNING and not any(
-        j.run_id == info.id for j in jobs.running(_project(ctx))
-    ):
+    if info.status == RUNNING and not held(ctx.file_import_svc.runs.lock_path(info.id)):
         out["status"] = STOPPED
     return out
 
@@ -329,6 +337,8 @@ def start_run(body: RunRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
     """Copy the folder's files into Civex storage and make their records, in
     the background. Above `confirm_above` bytes (from the check) the size
     must be repeated in `confirm_bytes`."""
+    if any(j.kind in WRITES for j in jobs.running(_project(ctx))):
+        raise ValidationError(BUSY)
     info = ctx.file_import_svc.start(
         body.spec.spec(),
         body.folder,

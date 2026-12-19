@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import time
 import uuid
@@ -93,6 +94,10 @@ class RunInfo:
     error: str | None = None
 
 
+# What `new_id` makes: nothing else names a run folder.
+_RUN_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
+
+
 class RunStore:
     """The runs of a project's file imports (see the module)."""
 
@@ -100,9 +105,13 @@ class RunStore:
         self._folder = folder
 
     def _dir(self, run_id: str) -> Path:
-        if not run_id or "/" in run_id or "\\" in run_id or run_id.startswith("."):
+        if not _RUN_ID.fullmatch(run_id or ""):
             raise ValueError("not a run id")
         return self._folder / run_id
+
+    def lock_path(self, run_id: str) -> Path:
+        """The lock held while the run is worked on, by any process."""
+        return self._dir(run_id) / "lock"
 
     def create(self, info: RunInfo) -> RunInfo:
         self._dir(info.id).mkdir(parents=True, exist_ok=False)
