@@ -98,6 +98,7 @@ def test_the_field_type_says_it_is_computed(client: TestClient) -> None:
         "expression",
         "result",
         "unit",
+        "unit_code",
         "decimals",
     ]
     assert any(k["type"] == "formula" for k in types["kinds"])

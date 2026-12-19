@@ -42,7 +42,7 @@ import {
   isValidPartialDate,
   type Precision,
 } from '../../utils/partialDates'
-import { UNIT_GROUPS, canonicalUnit } from '../../utils/units'
+import { UNIT_GROUPS, dimensionOf } from '../../utils/units'
 import { displayLabel } from '../../utils/naming'
 import { FILENAME_FORMAT_TOKENS_HELP } from '../../utils/filenamePattern'
 import { DATE_KINDS, fromFilenameRule } from '../../utils/filenameExtract'
@@ -683,12 +683,9 @@ export function DatetimeBoundControl({
   )
 }
 
-export function UnitControl({ desc, rules, set, ctx }: ControlProps) {
+export function UnitControl({ desc, rules, set }: ControlProps) {
   const value =
     typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
-  const saved = ctx.existing?.restrictions?.unit
-  const relabelling =
-    typeof saved === 'string' && saved !== '' && canonicalUnit(value) !== saved
   return (
     <Shell label={desc.label} help={desc.help}>
       <Input
@@ -711,12 +708,29 @@ export function UnitControl({ desc, rules, set, ctx }: ControlProps) {
           )),
         )}
       </datalist>
-      {relabelling && (
-        <p role="alert" className="text-xs text-warning">
-          Relabels {String(saved)} as {value.trim() || 'none'}: stored values
-          are not converted. For a different unit, add a new field.
-        </p>
-      )}
+    </Shell>
+  )
+}
+
+/** A unit's UCUM code: asked only for a unit civex doesn't know (the codes
+ * of its own are known). */
+export function UnitCodeControl({ desc, rules, set }: ControlProps) {
+  const unit = typeof rules.unit === 'string' ? rules.unit.trim() : ''
+  if (!unit || dimensionOf(unit) !== null) return null
+  const value =
+    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  return (
+    <Shell label={desc.label} help={desc.help}>
+      <Input
+        size="sm"
+        value={value}
+        placeholder="e.g. umol/kg"
+        aria-label={desc.label}
+        onChange={(e) =>
+          set(desc.key, e.target.value.trim() ? e.target.value : undefined)
+        }
+        className="w-48"
+      />
     </Shell>
   )
 }

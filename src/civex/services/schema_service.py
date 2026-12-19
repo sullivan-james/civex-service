@@ -143,6 +143,7 @@ def _validate_restriction_values(dtype: str, restrictions: dict[str, Any]) -> No
             _check_control_value(desc, restrictions[desc.key])
     if "unit" in restrictions:
         restrictions["unit"] = units.validate_symbol(restrictions["unit"])
+    units.normalise_code(restrictions)
     if "precision" in restrictions:
         if restrictions["precision"] not in partial_dates.PRECISIONS:
             raise ValidationError(
@@ -1299,6 +1300,7 @@ class SchemaService:
             _validate_from_filename(field.dtype, restrictions, known_fields)
             if field.dtype in COMPUTED_DTYPES:
                 self._validate_formula(schema, field_name, restrictions)
+            self._check_unit_lock(schema, field, restrictions)
         old_dict = field.to_dict()
         kwargs: dict[str, Any] = dict(
             name=new_name, required=required, restrictions=restrictions
@@ -1331,6 +1333,23 @@ class SchemaService:
                 "update", "field", updated.id, old_dict, updated.to_dict()
             )
         return updated
+
+    def _check_unit_lock(
+        self, schema: SchemaDTO, field: FieldDTO, restrictions: dict[str, Any]
+    ) -> None:
+        """The unit lock, the one place it is enforced: a field's unit (its
+        symbol or its UCUM code, set, changed or removed) can't change once a
+        live record holds a value for it. Nothing stored is ever converted, so
+        the values would silently change meaning. A formula stores nothing."""
+        if field.dtype in COMPUTED_DTYPES:
+            return
+        if units.unit_of(field.restrictions) == units.unit_of(restrictions):
+            return
+        if self._records is None:
+            return
+        below = [schema.id, *(s.id for s, _ in self.descendants(schema))]
+        if self._records.field_holds_values(field.id, below):
+            raise ValidationError(units.locked_message(field.display_name))
 
     @_one_action
     def reorder_fields(

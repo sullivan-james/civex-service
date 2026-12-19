@@ -17,6 +17,7 @@ import {
   SchemaControl,
   TimezoneControl,
   ToggleControl,
+  UnitCodeControl,
   UnitControl,
   type ControlProps,
 } from './RestrictionControls'
@@ -37,6 +38,7 @@ export const CONTROLS: Record<string, ComponentType<ControlProps>> = {
   date_bound: DateBoundControl,
   datetime_bound: DatetimeBoundControl,
   unit: UnitControl,
+  unit_code: UnitCodeControl,
   precision: PrecisionControl,
   geometry_types: GeometryTypesControl,
   bbox: BboxControl,
