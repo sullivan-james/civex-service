@@ -142,7 +142,6 @@ _COERCE: dict[str, Any] = {
     ),
     "date": _parse_date,
     "datetime": _parse_datetime,
-    "enum": str,
     "url": str,
     "longtext": str,
     "tags": lambda v: (
@@ -272,13 +271,6 @@ def _check_restrictions(
         if max_length is not None and len(value) > int(max_length):
             raise RuleBroken(
                 f"Field '{field_name}': value length {len(value)} exceeds max_length {max_length}"
-            )
-
-    elif dtype == "enum":
-        choices = restrictions.get("choices")
-        if choices is not None and value not in choices:
-            raise RuleBroken(
-                f"Field '{field_name}': '{value}' must be one of: {', '.join(str(c) for c in choices)}"
             )
 
     elif dtype == "date" and isinstance(value, str):
@@ -556,7 +548,7 @@ def _kind_problem(value: Any, dtype: str, name: str) -> str | None:
     must hold before a restriction can be said to be broken. Only called for
     fields that carry restrictions, so what a person's own write accepts of an
     unrestricted field (text of any kind, say) is accepted here too."""
-    if dtype in ("string", "longtext", "enum") and not isinstance(value, str):
+    if dtype in ("string", "longtext") and not isinstance(value, str):
         return f"Field '{name}': '{value}' is not text"
     if dtype in ("date", "datetime"):
         if not isinstance(value, str):

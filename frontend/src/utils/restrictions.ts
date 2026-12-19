@@ -57,7 +57,7 @@ export function summarise(
   }
   if (type === 'date' && typeof restrictions.precision === 'string')
     parts.push(`${restrictions.precision} or finer`)
-  if (type === 'string' || type === 'enum') {
+  if (type === 'string') {
     if (Array.isArray(restrictions.choices))
       parts.push(`choices: ${(restrictions.choices as string[]).join(', ')}`)
     if (restrictions.max_length !== undefined)
@@ -96,7 +96,7 @@ export function toInputProps(
 ): InputProps {
   const restrictions = field.restrictions ?? {}
   const props: InputProps = {}
-  if (field.type === 'string' || field.type === 'enum') {
+  if (field.type === 'string') {
     if (Array.isArray(restrictions.choices))
       props.choices = restrictions.choices as string[]
   }

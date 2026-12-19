@@ -60,7 +60,6 @@ def _study(ctx, n: int):
         ("count", "integer"),
         ("ok", "boolean"),
         ("taken", "date"),
-        ("kind", "enum"),
     ]:
         ctx.schema_svc.add_field("sample", name, dtype)
     ctx.dataset_svc.create("study")

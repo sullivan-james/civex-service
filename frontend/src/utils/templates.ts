@@ -148,7 +148,6 @@ export function formatsFor(dtype: string | undefined): FormatChoice[] {
     case 'float':
       return FLOAT_FORMATS
     case 'string':
-    case 'enum':
     case 'url':
     case undefined:
       return TEXT_FORMATS
@@ -171,7 +170,6 @@ export function sampleValue(dtype: string, label: string): unknown {
     case 'datetime':
       return '2019-06-14T08:30:00+00:00'
     case 'string':
-    case 'enum':
     case 'url':
       return label || 'Example'
     default:

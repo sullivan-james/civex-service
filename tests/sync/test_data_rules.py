@@ -36,7 +36,7 @@ class Rules(Batch):
             "encounter", "kind", "string", restrictions={"choices": ["a", "b"]}
         )
         laptop.schema_svc.add_field(
-            "encounter", "tag", "enum", restrictions={"choices": ["x", "y"]}
+            "encounter", "tag", "string", restrictions={"choices": ["x", "y"]}
         )
         laptop.schema_svc.add_field(
             "encounter", "seen", "date", restrictions={"precision": "day"}

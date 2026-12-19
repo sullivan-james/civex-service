@@ -264,7 +264,7 @@ def annotated(ctx, make_collection, make_schema, make_record):
     ctx.schema_svc.create("selection", parent="recording")
     ctx.schema_svc.add_field("selection", "number", "integer")
     ctx.schema_svc.add_field(
-        "selection", "grade", "enum", restrictions={"choices": ["Y", "M", "N"]}
+        "selection", "grade", "string", restrictions={"choices": ["Y", "M", "N"]}
     )
     ctx.commit()
     return WorkflowContext(record=parent, dataset=dataset, _app_ctx=ctx), parent

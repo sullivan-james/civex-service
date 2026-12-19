@@ -67,7 +67,6 @@ the kind of field you pick.
 | `reference` / `reference_list` | Link(s) to records | Record ids | an id or unique prefix |
 | `tags` | Tags | A list of short labels | `seal, tagged` |
 | `url` | Web address | `http(s)://` text | `https://example.org` |
-| `enum` | Choice (legacy) | Use `string` with `--choices` instead | |
 | `formula` | Formula | Nothing: worked out from other fields when read | (can't be typed in) |
 
 ## Rules on a field

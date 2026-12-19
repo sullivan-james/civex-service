@@ -18,7 +18,6 @@ const READABLE = new Set([
   'float',
   'string',
   'longtext',
-  'enum',
   'url',
   'boolean',
   'date',

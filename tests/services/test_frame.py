@@ -25,7 +25,9 @@ def survey(ctx: AppContext, make_collection):
     s.add_field("lab", "title", "string")
     s.create("site")
     s.add_field("site", "sname", "string")
-    s.add_field("site", "region", "enum", restrictions={"choices": ["north", "south"]})
+    s.add_field(
+        "site", "region", "string", restrictions={"choices": ["north", "south"]}
+    )
     s.add_field("site", "place", "geo")
     s.add_field("site", "photo", "file")
     s.create("sample", parent="site")

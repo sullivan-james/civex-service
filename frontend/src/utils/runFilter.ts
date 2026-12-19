@@ -18,7 +18,9 @@ export function runFilterFields(
       id: `run-${f.name}`,
       name: f.name,
       label: f.label,
-      type: options ? 'enum' : f.type,
+      // A server-side choice kind ('enum') is text with choices here: a
+      // record field has no such type.
+      type: options || f.type === 'enum' ? 'string' : f.type,
       required: false,
       restrictions: options ? { choices: options } : {},
       default: null,

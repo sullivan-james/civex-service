@@ -450,7 +450,7 @@ def group_value(
         if each:
             return GroupValue(None, "No value"), None
         blank = _leaf(column, "is_null")
-        if dtype in ("string", "enum", "url"):
+        if dtype in ("string", "url"):
             blank = {"or": [blank, _leaf(column, "eq", "")]}
         return GroupValue(None, "No value"), blank
     if each:

@@ -97,16 +97,6 @@ def test_string_max_length_exceeded_raises() -> None:
 
 
 # ---------------------------------------------------------------------------
-# enum: choices
-# ---------------------------------------------------------------------------
-
-
-def test_enum_choice_disallowed_raises() -> None:
-    with pytest.raises(ValidationError, match="must be one of"):
-        _check_restrictions("green", "enum", {"choices": ["red", "blue"]}, "f")
-
-
-# ---------------------------------------------------------------------------
 # url: always validated, independent of the `restrictions` dict
 # ---------------------------------------------------------------------------
 
