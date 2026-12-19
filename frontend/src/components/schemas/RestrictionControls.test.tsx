@@ -181,24 +181,14 @@ describe('unit and precision controls', () => {
     expect(rules()).toEqual({})
   })
 
-  it('warns that changing a saved unit only relabels', async () => {
-    const existing = {
-      name: 'depth',
-      restrictions: { unit: 'm' },
-    } as unknown as ControlContext['existing']
-    render(
-      <Harness
-        d={desc('unit', 'unit', 'Unit')}
-        initial={{ unit: 'm' }}
-        context={{ ...ctx, existing }}
-      />,
-    )
-    expect(screen.queryByRole('alert')).toBeNull()
-    const input = screen.getByLabelText('Unit')
-    await userEvent.clear(input)
-    await userEvent.type(input, 'ft')
-    expect(screen.getByRole('alert')).toHaveTextContent(/Relabels m as ft/)
-    expect(screen.getByRole('alert')).toHaveTextContent(/not converted/)
+  it('asks for a UCUM code only for a unit it does not know', async () => {
+    const code = desc('unit_code', 'unit_code', 'UCUM code')
+    const { unmount } = render(<Harness d={code} initial={{ unit: 'm' }} />)
+    expect(screen.queryByLabelText('UCUM code')).toBeNull()
+    unmount()
+    render(<Harness d={code} initial={{ unit: 'umol/kg' }} />)
+    await userEvent.type(screen.getByLabelText('UCUM code'), 'umol/kg')
+    expect(rules()).toEqual({ unit: 'umol/kg', unit_code: 'umol/kg' })
   })
 
   it('omits the default precision', async () => {

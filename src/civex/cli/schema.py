@@ -371,12 +371,14 @@ def _typed_restrictions(
     precision: Optional[str],
     geometry_types: Optional[str],
     bbox: Optional[str],
+    unit_code: Optional[str] = None,
 ) -> dict:
     """Restrictions for the float/date/geo flags, rejecting a flag used on the
     wrong type the way the older flags do."""
     out: dict = {}
     for flag, value, types, key in (
         ("--unit", unit, ("float", "formula"), "unit"),
+        ("--unit-code", unit_code, ("float", "formula"), "unit_code"),
         ("--precision", precision, ("date",), "precision"),
         ("--geometry-types", geometry_types, ("geo",), "geometry_types"),
         ("--bbox", bbox, ("geo",), "bbox"),
@@ -492,8 +494,14 @@ def schema_add_field(
     unit: Optional[str] = typer.Option(
         None,
         "--unit",
-        help="Unit every value is stored in, e.g. m or degC (float). Values are "
-        "never converted after the fact.",
+        help="Unit every value is stored in, e.g. m or degC (float). It can't "
+        "change once the field holds a value.",
+    ),
+    unit_code: Optional[str] = typer.Option(
+        None,
+        "--unit-code",
+        help="UCUM code of a unit civex doesn't know, e.g. umol/kg (float). "
+        "Units civex knows have theirs already.",
     ),
     # date
     precision: Optional[str] = typer.Option(
@@ -617,7 +625,7 @@ def schema_add_field(
         raise typer.Exit(1)
 
     restrictions.update(
-        _typed_restrictions(dtype, unit, precision, geometry_types, bbox)
+        _typed_restrictions(dtype, unit, precision, geometry_types, bbox, unit_code)
     )
     restrictions.update(_formula_restrictions(dtype, expression, result, decimals))
     if from_file is not None or filename_pattern is not None:
@@ -774,8 +782,14 @@ def schema_update_field(
     unit: Optional[str] = typer.Option(
         None,
         "--unit",
-        help="Unit every value is stored in, e.g. m or degC (float). Values are "
-        "never converted after the fact.",
+        help="Unit every value is stored in, e.g. m or degC (float). It can't "
+        "change once the field holds a value.",
+    ),
+    unit_code: Optional[str] = typer.Option(
+        None,
+        "--unit-code",
+        help="UCUM code of a unit civex doesn't know, e.g. umol/kg (float). "
+        "Units civex knows have theirs already.",
     ),
     # date
     precision: Optional[str] = typer.Option(
@@ -840,6 +854,7 @@ def schema_update_field(
             accept,
             max_size,
             unit,
+            unit_code,
             precision,
             geometry_types,
             bbox,
@@ -931,8 +946,13 @@ def schema_update_field(
                     new_restrictions["accept"] = accept
                 if max_size is not None:
                     new_restrictions["max_size"] = max_size
+            if unit is not None and unit_code is None:
+                # A code given with the old unit is not the new one's.
+                new_restrictions.pop("unit_code", None)
             new_restrictions.update(
-                _typed_restrictions(dtype, unit, precision, geometry_types, bbox)
+                _typed_restrictions(
+                    dtype, unit, precision, geometry_types, bbox, unit_code
+                )
             )
             new_restrictions.update(
                 _formula_restrictions(dtype, expression, result, decimals)
@@ -946,14 +966,6 @@ def schema_update_field(
                 if filename_pattern is not None:
                     rule["pattern"] = _one_or_many(filename_pattern)
                 new_restrictions["from_filename"] = rule
-            old_unit = (field.restrictions or {}).get("unit")
-            if unit is not None and old_unit and old_unit != unit:
-                console.print(
-                    f"[warning]This relabels '{field_name}' from {old_unit} to {unit}. "
-                    "Stored values are NOT converted: use it only to correct a wrong "
-                    "label. For a different unit going forward, add a new field.[/warning]"
-                )
-                typer.confirm("Relabel the unit anyway?", abort=True)
 
         if new_restrictions:
             # Changing a rule doesn't re-check what is stored: say what it

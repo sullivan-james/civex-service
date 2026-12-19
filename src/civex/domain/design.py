@@ -53,8 +53,11 @@ Target = Literal["schema", "field", "collection"]
 #   upper    an upper bound: lowering it (or adding one) tightens
 #   lower    a lower bound: raising it (or adding one) tightens
 #   exact    any change can make a value held stop fitting
+#   fixed    what the values held mean: any change, setting or removing it
+#            included, changes that (the unit lock refuses it while values
+#            are held)
 #   neutral  not a rule on values held (how they are filled or shown)
-RestrictionRule = Literal["allowed", "upper", "lower", "exact", "neutral"]
+RestrictionRule = Literal["allowed", "upper", "lower", "exact", "fixed", "neutral"]
 RESTRICTION_RULES: dict[str, RestrictionRule] = {
     "choices": "allowed",
     "accept": "allowed",
@@ -67,7 +70,8 @@ RESTRICTION_RULES: dict[str, RestrictionRule] = {
     "schema": "exact",
     "precision": "exact",
     "timezone": "exact",
-    "unit": "exact",
+    "unit": "fixed",
+    "unit_code": "fixed",
     "from_filename": "neutral",
     "filename_template": "neutral",
     "upload_to_host": "neutral",
@@ -180,6 +184,12 @@ def restriction_change(
         rule = RESTRICTION_RULES.get(key, "exact")
         label = _label_of(key)
         if rule == "neutral":
+            continue
+        if rule == "fixed":
+            tightened.append(
+                f"{label}: {_show(b) if b is not None else 'none'} to "
+                f"{_show(a) if a is not None else 'none'}, nothing converted"
+            )
             continue
         if a is None:
             continue  # a rule dropped takes nothing away

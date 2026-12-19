@@ -8,6 +8,16 @@ service layer never converts; it only checks the unit symbol.
 The table covers units that can be converted. A field may also carry any other
 symbol (say ``umol/kg``) as a plain label: it is shown but nothing can be
 converted to or from it, so entry in that field is always in the stated unit.
+
+Each unit of the table has its code in UCUM (`UCUM`), the machine-readable
+name other tools understand (`Cel` for °C, `[ft_i]` for a foot). A field
+whose unit is a plain label may carry one in `restrictions.unit_code`, checked
+for its form (`civex.domain.ucum`); a table unit's code is always the
+table's, never stored. `code_of` is the one way to read a field's code.
+
+A field's unit (its symbol or code) can't change once it holds a value
+(`SchemaService.update_field`): nothing stored is converted, so the values
+would silently change meaning.
 """
 
 from __future__ import annotations
@@ -15,6 +25,7 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
+from civex.domain import ucum
 from civex.domain.exceptions import ValidationError
 
 
@@ -59,6 +70,37 @@ UNITS: dict[str, Unit] = {
     "lb": Unit("mass", 0.45359237),
 }
 
+# Each table unit's code in UCUM (https://ucum.org/ucum): the customary units
+# are UCUM's international ones (`_i`), the pound avoirdupois.
+UCUM: dict[str, str] = {
+    "m": "m",
+    "mm": "mm",
+    "cm": "cm",
+    "km": "km",
+    "in": "[in_i]",
+    "ft": "[ft_i]",
+    "fathom": "[fth_i]",
+    "nmi": "[nmi_i]",
+    "°C": "Cel",
+    "K": "K",
+    "°F": "[degF]",
+    "dbar": "dbar",
+    "Pa": "Pa",
+    "hPa": "hPa",
+    "kPa": "kPa",
+    "bar": "bar",
+    "s": "s",
+    "min": "min",
+    "h": "h",
+    "d": "d",
+    "m/s": "m/s",
+    "km/h": "km/h",
+    "kn": "[kn_i]",
+    "g": "g",
+    "kg": "kg",
+    "lb": "[lb_av]",
+}
+
 # Typed variants people actually write.
 ALIASES = {
     "degC": "°C",
@@ -88,6 +130,57 @@ def validate_symbol(symbol: object) -> str:
             f"unit '{symbol}' must be a short symbol with no spaces, e.g. 'm' or 'umol/kg'"
         )
     return s
+
+
+def normalise_code(restrictions: dict) -> None:
+    """Check `restrictions`' `unit_code` (in place): a unit of the table has
+    its own code, so one given with it must be that code and is dropped; a
+    plain label's code must be UCUM by its form; a code needs a unit."""
+    if "unit_code" not in restrictions:
+        return
+    code = restrictions["unit_code"]
+    if code is None or code == "":
+        del restrictions["unit_code"]
+        return
+    unit = restrictions.get("unit")
+    if not unit:
+        raise ValidationError("A UCUM code goes with a unit: set the unit too")
+    known = UCUM.get(canonical(str(unit)))
+    if known is not None:
+        if code != known:
+            raise ValidationError(
+                f"The UCUM code of {unit} is '{known}', not '{code}': "
+                "civex knows the codes of its own units"
+            )
+        del restrictions["unit_code"]
+        return
+    restrictions["unit_code"] = ucum.check(code)
+
+
+def code_of(restrictions: dict | None) -> str | None:
+    """A field's unit's UCUM code: the table's for a unit it has, else the
+    code given with a plain label, else None."""
+    rules = restrictions or {}
+    unit = rules.get("unit")
+    if not unit:
+        return None
+    return UCUM.get(canonical(str(unit))) or rules.get("unit_code") or None
+
+
+def unit_of(restrictions: dict | None) -> tuple[str | None, str | None]:
+    """What a field's unit is, as the unit lock compares it: the canonical
+    symbol and the UCUM code."""
+    rules = restrictions or {}
+    unit = rules.get("unit")
+    return (canonical(str(unit)) if unit else None, code_of(rules))
+
+
+def locked_message(field: str) -> str:
+    """Why a field's unit can't change (the unit lock)."""
+    return (
+        f"The unit of '{field}' can't change: records hold values in it, and "
+        "nothing stored is converted. Add a new field for another unit."
+    )
 
 
 def dimension_of(symbol: str) -> str | None:

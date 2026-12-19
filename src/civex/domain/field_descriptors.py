@@ -26,6 +26,8 @@ descriptors later; nothing here assumes they live in `restrictions`.
     date_bound           year, month or day text (partial dates allowed)
     datetime_bound       a date and time in the field's zone
     unit                 a unit symbol, grouped by what it measures
+    unit_code            the unit's UCUM code (only for a unit civex doesn't
+                         know)
     precision            year / month / day
     geometry_types       tick the shapes accepted
     bbox                 west, south, east, north in degrees
@@ -126,6 +128,16 @@ _FROM_FILENAME = _R(
     "changes.",
 )
 
+# The unit's code in UCUM, for a unit civex doesn't know (`domain/units.py`:
+# the code of one it knows is never stored).
+_UNIT_CODE = _R(
+    "unit_code",
+    "UCUM code",
+    "unit_code",
+    "The unit's code in UCUM, such as umol/kg, so other tools read it. Units "
+    "civex knows have theirs already.",
+)
+
 #: The file-field restriction that keeps a field's bytes on devices: `false`
 #: means a device never uploads that field's files to the host in sync.
 UPLOAD_KEY = "upload_to_host"
@@ -211,9 +223,10 @@ FIELD_TYPES: dict[str, FieldTypeDescriptor] = {
                     "unit",
                     "Unit",
                     "unit",
-                    "Every value is stored in this unit. Nothing already stored is "
-                    "ever converted if you change it.",
+                    "Every value is stored in this unit. It can't change once "
+                    "the field holds a value: add a new field for another unit.",
                 ),
+                _UNIT_CODE,
                 _FROM_FILENAME,
             ),
             measures=_NUMBERS,
@@ -395,6 +408,7 @@ FIELD_TYPES: dict[str, FieldTypeDescriptor] = {
                     "unit",
                     "For a decimal result: the unit the formula gives its value in.",
                 ),
+                _UNIT_CODE,
                 _R("decimals", "Decimal places", "decimals"),
             ),
             supports_default=False,

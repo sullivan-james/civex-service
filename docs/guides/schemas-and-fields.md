@@ -107,9 +107,23 @@ file's download-name template.
 
 A `float` with a unit stores every value in that unit. Conversion happens only
 as data comes in: typing `1024 ft` into a metres field stores `312.1152`, and the
-CSV import asks which unit each column is in. Changing a field's unit later
-*relabels* it and converts nothing, so to switch units add a new field. Units
-civex doesn't know (`umol/kg`) are plain labels.
+CSV import asks which unit each column is in.
+
+**A field's unit can't change once it holds a value.** Nothing stored is ever
+converted, so a new unit would silently change what every value means: civex
+refuses it (setting, changing or removing the unit, or its code) while any
+record holds a value in that field. To switch units, add a new field. An empty
+field's unit can be changed freely.
+
+Every unit civex knows has its code in [UCUM](https://ucum.org/ucum), the
+machine-readable form other tools read (`Cel` for °C, `[ft_i]` for a foot,
+`[kn_i]` for a knot). Units civex doesn't know (`umol/kg`) are plain labels;
+give one its UCUM code with `--unit-code` (in the app: **UCUM code**), and
+civex checks the code's form:
+
+```bash
+civex schema add-field water oxygen --type float --unit umol/kg --unit-code umol/kg
+```
 
 ### Partial dates
 

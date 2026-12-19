@@ -28,6 +28,7 @@ from typing import Any
 
 from civex.domain import bundle as spec
 from civex.domain import design as d
+from civex.domain import units
 from civex.domain.design import Design, DesignChange
 from civex.domain.exceptions import CivexError, NotFoundError, ValidationError
 from civex.domain.field_descriptors import COMPUTED_DTYPES
@@ -82,6 +83,12 @@ def _merged(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         else:
             by[e["name"]] = {**e, "fields": list(e.get("fields") or [])}
     return list(by.values())
+
+
+def _unit_changes(c: DesignChange) -> bool:
+    return c.attr == "restrictions" and units.unit_of(c.before) != units.unit_of(
+        c.after
+    )
 
 
 def _empty(value: Any) -> bool:
@@ -277,6 +284,11 @@ class DesignService:
                     for c, test in mine:
                         if test(record.data):
                             c.records = (c.records or 0) + 1
+        for c, _ in tests:
+            if c.records and _unit_changes(c):
+                # `SchemaService.update_field` refuses it: say so up front.
+                c.applicable = False
+                c.reason = units.locked_message(c.field or "")
 
     def _test(
         self, schema: Any, c: DesignChange
@@ -293,6 +305,9 @@ class DesignService:
             return lambda data: not _empty(data.get(name))
         if c.attr == "required":
             return lambda data: _empty(data.get(name))
+        if c.attr == "restrictions" and own is not None and _unit_changes(c):
+            # The unit lock: any value held stops the change.
+            return lambda data: not _empty(data.get(name))
         if c.attr == "restrictions" and own is not None:
             dtype, rules = own.dtype, dict(c.after or {})
 

@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import (
     and_,
     case,
+    exists,
     cast,
     delete,
     false,
@@ -962,6 +963,27 @@ class LocalRecordRepository:
                         rr.field_id.in_(field_ids),
                     )
                     .distinct()
+                )
+            )
+
+    def field_holds_values(
+        self, field_id: uuid.UUID, schema_ids: list[uuid.UUID]
+    ) -> bool:
+        """Whether any live record of `schema_ids` (the field's kind and the
+        kinds below it, which hold its fields too) holds a value (not null)
+        for `field_id`, whatever the caller may see."""
+        if not schema_ids:
+            return False
+        with read_scope.unscoped(self._s):
+            return bool(
+                self._s.scalar(
+                    select(
+                        exists().where(
+                            Record.schema_id.in_(schema_ids),
+                            Record.deleted_at.is_(None),
+                            field_value(Record, str(field_id), "text").is_not(None),
+                        )
+                    )
                 )
             )
 
