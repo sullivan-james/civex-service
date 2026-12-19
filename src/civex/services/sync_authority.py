@@ -176,12 +176,11 @@ class SyncAuthorityService:
         # for the changes `_take` settles one at a time; None outside a push.
         self._cache: IncomingCache | None = None
         self._push_started = 0.0  # when the push now settling began (monotonic)
-        # The fields' restrictions the pushing device had where they differ
-        # from what is here (`_units_had`): those it sent in this push that
-        # were refused (field id -> its restrictions), and the changes others
-        # made after the oldest record change of the push was made (read once,
-        # `rule_changes_by_others`).
-        self._refused_rules: dict[uuid.UUID, Any] = {}
+        # The fields' restrictions the pushing device had (`_unit_moved`):
+        # those it sent in this push, taken or refused (field id -> its
+        # restrictions), and the changes others made after the oldest record
+        # change of the push was made (read once, `rule_changes_by_others`).
+        self._sent_rules: dict[uuid.UUID, Any] = {}
         self._rules_after: int | None = None
         self._rule_changes: dict[uuid.UUID, list[tuple[int, Any]]] | None = None
         # How many deletes (or restores) `_prefetch_changes` reads at once, and
@@ -442,7 +441,7 @@ class SyncAuthorityService:
         # project's records only where the question is its own: see `sees`)
         cache.sees = self._sees
         self._cache = cache
-        self._refused_rules, self._rule_changes = {}, None
+        self._sent_rules, self._rule_changes = {}, None
         self._rules_after = min(
             (e.base_seq or 0 for e in taken if e.entity_type == "record"),
             default=None,
@@ -454,7 +453,7 @@ class SyncAuthorityService:
             self._settle_push(who, taken, results, cache, position)
         finally:
             self._cache = None
-            self._refused_rules, self._rule_changes = {}, None
+            self._sent_rules, self._rule_changes = {}, None
             self._rules_after = None
         self._log_push(who, entries, results)
         return PushResult(results, self._repo.head_seq())
@@ -544,7 +543,7 @@ class SyncAuthorityService:
                         if len(action) == 1
                         else self._settle_action(who, action)
                     )
-                    self._note_refused_rules(action, answers)
+                    self._note_sent_rules(action, answers)
                     settled += answers
                     if len(action) == 1 and settled[-1].replayed:
                         pass  # answered from before: nothing was written
@@ -1378,33 +1377,31 @@ class SyncAuthorityService:
             for entry in action
         ]
 
-    def _note_refused_rules(
+    def _note_sent_rules(
         self, action: list[SyncEntry], answers: list[OpResult]
     ) -> None:
-        """Which fields' restrictions the device keeps although this push
-        could not change them here (refused now, or answered as refused
-        before): the values it sets for them later in the push were entered
-        under those (`_unit_moved`)."""
+        """The fields' restrictions the device sent in this push, whether
+        taken or not (refused now, or answered as refused before): the values
+        it sets for them later in the push were entered under those
+        (`_unit_moved`). One deferred is not answered yet."""
         status = {r.op_id: r.status for r in answers}
         for e in action:
-            if e.entity_type != "field" or e.id not in status:
+            if e.entity_type != "field" or status.get(e.id) in (None, DEFERRED):
                 continue
             _, now = _said(e)
-            if "restrictions" not in now:
-                continue
-            if status[e.id] == REJECTED:
-                self._refused_rules[e.entity_id] = now["restrictions"]
-            else:
-                self._refused_rules.pop(e.entity_id, None)
+            if "restrictions" in now:
+                self._sent_rules[e.entity_id] = now["restrictions"]
 
     def _unit_moved(self, who: Principal, entry: SyncEntry) -> str | None:
         """Why a record's change can't be taken: it sets a value for a field
         whose unit here differs from the one the device had when the change
         was made, so the value would be read in a unit it was not entered in.
-        The device had the field as it sent it in this push where that was
-        refused, else as it was before the first change anyone else made to
+        The device had the field as it sent it earlier in this push (taken or
+        refused), else as it was before the first change anyone else made to
         its restrictions after the change's feed position (`base_seq`). The
-        unit lock's one rule decides (`ProjectRules.units_moved`)."""
+        unit lock's one rule decides (`ProjectRules.units_moved`). A refusal
+        in an earlier push is not remembered: the device does not send that
+        change again, and may since have let it go."""
         if entry.action not in ("create", "update"):
             return None
         valued = _valued_fields(entry)
@@ -1412,8 +1409,8 @@ class SyncAuthorityService:
             return None
         had: dict[uuid.UUID, Any] = {}
         for fid in valued:
-            if fid in self._refused_rules:
-                had[fid] = self._refused_rules[fid]
+            if fid in self._sent_rules:
+                had[fid] = self._sent_rules[fid]
                 continue
             if self._rule_changes is None:
                 self._rule_changes = self._repo.rule_changes_by_others(

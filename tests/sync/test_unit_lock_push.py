@@ -211,3 +211,59 @@ def test_a_pushed_field_meets_the_same_checks(project, change, why) -> None:
         "Below the surface",
         {},
     )
+
+
+def _entry_state(ctx, record_id) -> str:
+    from sqlalchemy import select
+
+    from civex.db.models import AuditLog
+
+    return ctx._session.scalar(
+        select(AuditLog.sync_state).where(
+            AuditLog.entity_id == record_id, AuditLog.action == "create"
+        )
+    )
+
+
+def test_a_refused_value_stays_on_the_device_and_goes_once_re_entered(project):
+    from civex.testing.peers import connect, device
+
+    authority = _authority(project)
+    laptop = device(project, authority, "laptop")
+    connect(laptop)
+    rec = laptop.record_svc.add("sea", "cast", {"o2": 210.0})  # in umol/kg
+    laptop.commit()
+    authority.schema_svc.update_field("cast", "o2", restrictions={"unit": "mmol/kg"})
+    authority.commit()
+    laptop.sync_svc.sync()
+    assert not _held(authority, rec)
+    # Kept on the laptop as refused work, never re-labelled.
+    assert laptop.record_svc.records_repo.get_by_id(rec.id).data
+    assert _entry_state(laptop, rec.id) == "rejected"
+    assert _field(laptop).restrictions == {"unit": "mmol/kg"}  # (pulled)
+    # Entered again in the field's unit, it goes in.
+    laptop.record_svc.update(str(rec.id), {"o2": 0.21})
+    laptop.commit()
+    laptop.sync_svc.sync()
+    assert _held(authority, rec)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="a field change refused in an earlier push is not remembered: "
+    "values pushed later under it go in under the server's unit",
+)
+def test_values_pushed_after_their_unit_change_was_refused_are_refused(project):
+    authority = _authority(project)
+    laptop = project("laptop")
+    join(authority, laptop)
+    authority.record_svc.add("sea", "cast", {"o2": 210.0})
+    authority.commit()
+    laptop.schema_svc.update_field("cast", "o2", restrictions={"unit": "mmol/kg"})
+    laptop.commit()
+    (field,) = push(authority, laptop).results
+    assert field.status == "rejected"
+    later = laptop.record_svc.add("sea", "cast", {"o2": 0.2})  # in mmol/kg
+    laptop.commit()
+    push(authority, laptop)
+    assert not _held(authority, later)
