@@ -226,3 +226,45 @@ def test_advance_takes_only_what_was_applied() -> None:
     left = d.compare(now, wanted)
     assert [c.key for c in left] == ["field-:s1:f3"]
     assert d.compare(d.advance(now, wanted, ["field-:s1:f3"]), wanted) == []
+
+
+def test_renames_carry_to_everything_that_names_them() -> None:
+    """After the safe changes are made, comparing again finds nothing: no
+    false uniqueness rule, no stuck move, no retargeted reference."""
+    base = {
+        "schemas": [
+            {
+                "id": "s1",
+                "name": "site",
+                "unique_keys": [["a", "b"]],
+                "fields": [
+                    {"id": "fa", "name": "a", "type": "string"},
+                    {"id": "fb", "name": "b", "type": "string"},
+                ],
+            },
+            {
+                "id": "s2",
+                "name": "plot",
+                "parent": "site",
+                "fields": [
+                    {
+                        "id": "fr",
+                        "name": "near",
+                        "type": "reference",
+                        "restrictions": {"schema": "site"},
+                    },
+                ],
+            },
+        ],
+        "collections": [],
+    }
+    wanted = copy.deepcopy(base)
+    wanted["schemas"][0]["name"] = "location"
+    wanted["schemas"][0]["fields"][0]["name"] = "aa"
+    wanted["schemas"][0]["unique_keys"] = [["aa", "b"]]
+    wanted["schemas"][1]["parent"] = "location"
+    wanted["schemas"][1]["fields"][0]["restrictions"] = {"schema": "location"}
+    first = d.compare(base, wanted)
+    assert all(c.safe for c in first), [c.reason for c in first if not c.safe]
+    now = d.advance(base, wanted, [c.key for c in first])
+    assert d.compare(now, wanted) == []

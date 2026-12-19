@@ -374,15 +374,21 @@ def _compare_schema(
             )
         )
     for bf, wf in fpairs:
-        out.extend(_compare_field(sref, sname, bf, wf))
+        out.extend(_compare_field(sref, sname, bf, wf, renamed))
     return out
 
 
 def _compare_field(
-    sref: str, sname: str, b: dict[str, Any], w: dict[str, Any]
+    sref: str,
+    sname: str,
+    b: dict[str, Any],
+    w: dict[str, Any],
+    renamed: dict[str, str] | None = None,
 ) -> list[DesignChange]:
     out: list[DesignChange] = []
     fref = _ref(b)
+    # A reference to a schema that was renamed points at the same schema.
+    b = _retargeted(b, renamed or {})
 
     def change(attr: str, safe: bool, reason: str) -> None:
         out.append(
@@ -435,6 +441,14 @@ def _compare_field(
         safe, reason = restriction_change(b.get("restrictions"), w.get("restrictions"))
         change("restrictions", safe, reason)
     return out
+
+
+def _retargeted(f: dict[str, Any], renamed: dict[str, str]) -> dict[str, Any]:
+    """`f` with a reference's target schema under its new name."""
+    target = (f.get("restrictions") or {}).get("schema")
+    if not isinstance(target, str) or target not in renamed:
+        return f
+    return f | {"restrictions": {**f["restrictions"], "schema": renamed[target]}}
 
 
 def _compare_collections(base: Design, wanted: Design) -> list[DesignChange]:
@@ -511,7 +525,30 @@ def advance(base: Design, wanted: Design, applied: Iterable[str]) -> Design:
         _advance_one(out, c, w_schemas, w_cols)
     for c in renames:
         _advance_one(out, c, w_schemas, w_cols)
+        _carry_rename(out, c)
     return out
+
+
+def _carry_rename(out: Design, c: DesignChange) -> None:
+    """Everything in `out` that names what `c` renamed, under the new name:
+    a schema's children and the references to it, a field's uniqueness
+    rules (what civex itself rewrites when a project renames them)."""
+    old, new = c.before, c.after
+    if c.target == "schema":
+        for s in out["schemas"]:
+            if s.get("parent") == old:
+                s["parent"] = new
+            for f in s.get("fields") or []:
+                r = f.get("restrictions") or {}
+                if r.get("schema") == old:
+                    f["restrictions"] = {**r, "schema": new}
+    elif c.target == "field":
+        _, _, rest = c.key.partition(":")
+        s = _find(out["schemas"], rest.split(":")[0])
+        if s is not None:
+            s["unique_keys"] = [
+                [new if n == old else n for n in k] for k in s.get("unique_keys") or []
+            ]
 
 
 def _find(items: list[dict[str, Any]], ref: str) -> dict[str, Any] | None:

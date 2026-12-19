@@ -49,6 +49,41 @@ class ApplyResult:
         return {"applied": self.applied, "failed": self.failed, "base": self.base}
 
 
+def _matches(here: Any, wanted: dict[str, Any]) -> bool:
+    """Whether a field here is the one `wanted` describes (type and rules)."""
+    norm = d.normalise({"schemas": [{"name": "_", "fields": [wanted]}]})
+    w = norm["schemas"][0]["fields"][0]
+    return (
+        here.dtype == w.get("type")
+        and bool(here.required) == bool(w.get("required"))
+        and _rules(here.restrictions) == _rules(w.get("restrictions"))
+    )
+
+
+def _rules(restrictions: dict[str, Any] | None) -> dict[str, Any]:
+    """The restrictions that judge values (not how they are filled or shown,
+    which civex may store in its own spelling)."""
+    return {
+        k: v
+        for k, v in (restrictions or {}).items()
+        if d.RESTRICTION_RULES.get(k, "exact") != "neutral"
+    }
+
+
+def _merged(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Design entries for the same schema as one (its fields together)."""
+    by: dict[str, dict[str, Any]] = {}
+    for e in entries:
+        if e["name"] in by:
+            by[e["name"]]["fields"] = [
+                *by[e["name"]].get("fields", []),
+                *e.get("fields", []),
+            ]
+        else:
+            by[e["name"]] = {**e, "fields": list(e.get("fields") or [])}
+    return list(by.values())
+
+
 def _empty(value: Any) -> bool:
     return value is None or value == "" or value == [] or value == {}
 
@@ -124,8 +159,42 @@ class DesignService:
         each harmful change with the number of records here it could affect.
         A schema or collection that still holds records can't be removed."""
         found = d.compare(base if base is not None else self.current(), wanted)
+        self._clashes(found)
         self._count(found)
         return found
+
+    def _clashes(self, found: list[DesignChange]) -> None:
+        """An addition of something this project already has otherwise (a
+        field of that name with another type or rules, a collection with
+        other settings) is no addition: making it replaces what is here, so
+        it is harmful and says so."""
+        for c in found:
+            if c.kind != "add" or not isinstance(c.after, dict):
+                continue
+            if c.target == "collection":
+                here = self._collection(c.after["name"])
+                if here is not None and (
+                    (here.scope or "local") != (c.after.get("scope") or "local")
+                    or (here.timezone or None) != (c.after.get("timezone") or None)
+                ):
+                    c.safe = False
+                    c.reason = (
+                        f"A collection '{here.name}' is already here with other "
+                        "settings: applying gives it the original's"
+                    )
+                continue
+            schema = c.schema or ""
+            wanted = c.after.get("fields") if c.target == "schema" else [c.after]
+            for w in wanted or []:
+                here = self._field(schema, w["name"])
+                if here is not None and not _matches(here, w):
+                    c.safe = False
+                    c.reason = (
+                        f"A field '{here.name}' is already here as {here.dtype}"
+                        f" with other rules: applying hides it (it can be restored)"
+                        f" and adds the original's {w.get('type')} field"
+                    )
+                    break
 
     def _count(self, found: list[DesignChange]) -> None:
         by_schema: dict[str, list[DesignChange]] = {}
@@ -257,10 +326,15 @@ class DesignService:
     ) -> ApplyResult:
         """Make the changes named by `keys` (from `changes(base, wanted)`).
         Renames go first (everything after finds things by their new
-        names), then what is added, then what changes, then what is removed.
-        Each is made and kept on its own; one refused is reported with its
-        reason. A key no longer among the changes (made already, or gone from
-        `wanted`) is skipped."""
+        names), then what is added (all at once, so a reference or formula to
+        something else new finds it), then what changes, then what is removed.
+        Each is kept on its own; one refused is reported with its reason.
+
+        Idempotent: a change already made here (a rename done, something
+        added that is here as the design says, a field already removed) counts
+        as made, so a caller that lost the `base` it got back can ask again
+        with the old one and catch up. A key no longer among the changes is
+        skipped."""
         base = base if base is not None else self.current()
         chosen = set(keys)
         # Not counted (a pass over the records): a removal checks for itself
@@ -294,54 +368,133 @@ class DesignService:
                 self._rollback()
                 result.failed[c.key] = str(e)
                 return False
-            result.applied.append(c.key)
+            result.failed.pop(c.key, None)
+            if c.key not in result.applied:
+                result.applied.append(c.key)
             return True
 
         def of(kind: str, target: str | None = None) -> list[DesignChange]:
             return [c for c in todo if c.kind == kind and target in (None, c.target)]
 
         # Renames: schemas and collections, then fields (found by their
-        # schema's new name).
+        # schema's new name). One already made counts as made.
         for c in of("rename", "schema"):
-            if run(c, self._schemas.update, c.schema or "", new_name=c.after):
+            if run(c, self._rename, self._schemas.get, self._schemas.update, c):
                 schema_names[c.schema or ""] = c.after
         for c in of("rename", "collection"):
-            if run(c, self._datasets.update, c.collection or "", new_name=c.after):
+            if run(c, self._rename, self._datasets.get, self._datasets.update, c):
                 collection_names[c.collection or ""] = c.after
         for c in of("rename", "field"):
-            if run(
-                c,
-                self._schemas.update_field,
-                sname(c.schema),
-                c.field or "",
-                new_name=c.after,
-            ):
+            if run(c, self._rename_field, sname(c.schema), c):
                 field_names[(c.schema or "", c.field or "")] = c.after
-        # Added: schemas (parents first), collections, then fields.
-        added = {id(c.after): c for c in of("add", "schema")}
-        for entry in spec.sort_schemas([c.after for c in added.values()]):
-            run(added[id(entry)], self._add_design, [entry], [])
-        for c in of("add", "collection"):
-            run(c, self._add_design, [], [c.after])
+        # Added. What is new here goes in one call (parents first, formulas
+        # and rules naming other fields last), then each is checked; one
+        # already here is kept if it is as the design says, else replaced
+        # (hidden, restorable): `changes` calls that harmful.
+        fresh: list[dict[str, Any]] = []
+        for c in of("add", "schema"):
+            if self._schema(c.after["name"]) is None:
+                fresh.append(c.after)
         for c in of("add", "field"):
-            run(
-                c,
-                self._add_design,
-                [{"name": sname(c.schema), "fields": [c.after]}],
-                [],
-            )
+            if self._field(sname(c.schema), c.after["name"]) is None:
+                fresh.append({"name": sname(c.schema), "fields": [c.after]})
+        new_cols = [
+            c.after
+            for c in of("add", "collection")
+            if self._collection(c.after["name"]) is None
+        ]
+        if fresh or new_cols:
+            try:
+                self._add_design(spec.sort_schemas(_merged(fresh)), new_cols)
+                self._commit()
+            except CivexError:
+                self._rollback()  # each is tried on its own below
+        for c in of("add", "schema"):
+            run(c, self._add_schema, c.after)
+        for c in of("add", "field"):
+            run(c, self._add_field, sname(c.schema), c.after)
+        for c in of("add", "collection"):
+            run(c, self._add_collection, c.after)
         for c in of("change"):
             run(c, self._change, c, wanted, sname, fname, cname)
         for c in of("remove", "field"):
-            run(
-                c, self._schemas.delete_field, sname(c.schema), fname(c.schema, c.field)
-            )
+            run(c, self._remove_field, sname(c.schema), fname(c.schema, c.field))
         for c in of("remove", "schema"):
             run(c, self._remove_empty_schema, sname(c.schema))
         for c in of("remove", "collection"):
             run(c, self._remove_empty_collection, cname(c.collection))
         result.base = d.advance(base, wanted, result.applied)
         return result
+
+    # -- one change each, idempotent ------------------------------------------
+
+    def _schema(self, name: str) -> Any:
+        try:
+            return self._schemas.get(name)
+        except NotFoundError:
+            return None
+
+    def _field(self, schema: str, name: str) -> Any:
+        s = self._schema(schema)
+        return next((f for f in s.fields if f.name == name), None) if s else None
+
+    def _collection(self, name: str) -> Any:
+        try:
+            return self._datasets.get(name)
+        except NotFoundError:
+            return None
+
+    @staticmethod
+    def _rename(
+        get: Callable[[str], Any], update: Callable[..., Any], c: DesignChange
+    ) -> None:
+        old = c.schema if c.target == "schema" else c.collection
+        try:
+            get(old or "")
+        except NotFoundError:
+            get(c.after)  # made already (else NotFound: neither is here)
+            return
+        update(old or "", new_name=c.after)
+
+    def _rename_field(self, schema: str, c: DesignChange) -> None:
+        if self._field(schema, c.field or "") is None and self._field(schema, c.after):
+            return  # made already
+        self._schemas.update_field(schema, c.field or "", new_name=c.after)
+
+    def _add_field(self, schema: str, wanted: dict[str, Any]) -> None:
+        here = self._field(schema, wanted["name"])
+        if here is not None and _matches(here, wanted):
+            return
+        if here is not None:
+            # Another field of that name: hidden (restorable), the design's added.
+            self._schemas.delete_field(schema, here.name)
+        self._add_design([{"name": schema, "fields": [wanted]}], [])
+        if self._field(schema, wanted["name"]) is None:
+            raise ValidationError(f"Field '{wanted['name']}' could not be added")
+
+    def _add_schema(self, wanted: dict[str, Any]) -> None:
+        if self._schema(wanted["name"]) is None:
+            self._add_design([wanted], [])
+        for f in wanted.get("fields") or []:
+            self._add_field(wanted["name"], f)
+
+    def _add_collection(self, wanted: dict[str, Any]) -> None:
+        here = self._collection(wanted["name"])
+        if here is None:
+            self._add_design([], [wanted])
+            return
+        if (here.scope or "local") != (wanted.get("scope") or "local") or (
+            here.timezone or None
+        ) != (wanted.get("timezone") or None):
+            self._datasets.update(
+                here.name,
+                scope=wanted.get("scope") or "local",
+                timezone=wanted.get("timezone") or "",
+            )
+
+    def _remove_field(self, schema: str, name: str) -> None:
+        if self._field(schema, name) is not None:
+            self._schemas.delete_field(schema, name)
 
     def _change(
         self,
@@ -377,9 +530,11 @@ class DesignService:
         if attr == "type":
             # Hidden, not deleted: the old field (and its values) can be
             # restored once the new one is renamed or removed.
-            whole = self._wanted_field(wanted, c)
-            self._schemas.delete_field(schema, name)
-            self._add_design([{"name": schema, "fields": [whole | {"name": name}]}], [])
+            whole = self._wanted_field(wanted, c) | {"name": name}
+            here = self._field(schema, name)
+            if here is not None and here.dtype == whole.get("type"):
+                return  # made already
+            self._add_field(schema, whole)
         elif attr == "label":
             self._schemas.update_field(schema, name, label=c.after)
         elif attr == "default_value":
@@ -401,11 +556,15 @@ class DesignService:
         raise NotFoundError(f"Field '{c.field}' is not in the design")
 
     def _remove_empty_schema(self, name: str) -> None:
+        if self._schema(name) is None:
+            return  # removed already
         if self._schema_records(name):
             raise ValidationError(f"Schema '{name}' holds records: it is kept")
         self._schemas.delete(name)
 
     def _remove_empty_collection(self, name: str) -> None:
+        if self._collection(name) is None:
+            return  # removed already
         if self._collection_records(name):
             raise ValidationError(f"Collection '{name}' holds records: it is kept")
         self._datasets.delete(name)

@@ -234,3 +234,74 @@ def test_the_design_routes(client, tmp_path: Path) -> None:
         client.post("/api/design/changes", json={"wanted": wanted}).json()["changes"]
         == []
     )
+
+
+def test_applying_again_with_the_old_base_catches_up(
+    ctx: AppContext, copy: AppContext, tmp_path: Path
+) -> None:
+    """A caller that lost the base `apply` returned asks again with the old
+    one: what was made counts as made, nothing fails, and it catches up."""
+    _origin(ctx)
+    base = _copy_of(ctx, copy, tmp_path)
+    ctx.schema_svc.update("sample", new_name="specimen")
+    ctx.schema_svc.update_field("specimen", "code", new_name="specimen_code")
+    ctx.schema_svc.add_field("specimen", "site", "string")
+    ctx.schema_svc.delete_field("specimen", "note")
+    ctx.dataset_svc.create("lab")
+    ctx.commit()
+    wanted = ctx.design_svc.current()
+    keys = [c.key for c in copy.design_svc.changes(base, wanted)]
+    first = copy.design_svc.apply(base, wanted, keys)
+    assert first.failed == {}
+    again = copy.design_svc.apply(base, wanted, keys)
+    assert again.failed == {} and sorted(again.applied) == sorted(keys)
+    assert copy.design_svc.changes(again.base, wanted) == []
+
+
+def test_an_addition_of_something_here_otherwise_is_harmful(
+    ctx: AppContext, copy: AppContext, tmp_path: Path
+) -> None:
+    _origin(ctx)
+    ctx.record_svc.add("field", "sample", {"code": "x1", "note": "kept"})
+    ctx.commit()
+    base = _copy_of(ctx, copy, tmp_path)
+    # The original removes `note` (the copy keeps it, not applied) and adds
+    # a new `note` of another type.
+    ctx.schema_svc.delete_field("sample", "note")
+    ctx.schema_svc.add_field("sample", "note", "integer")
+    ctx.commit()
+    wanted = ctx.design_svc.current()
+    found = copy.design_svc.changes(base, wanted)
+    add = next(c for c in found if c.kind == "add" and c.field == "note")
+    assert not add.safe and "already here" in add.reason
+    result = copy.design_svc.apply(base, wanted, [add.key])
+    assert result.applied == [add.key]
+    fields = {f.name: f for f in copy.schema_svc.get("sample").fields}
+    assert fields["note"].dtype == "integer"
+    assert "note" in {f.name for f in copy.schema_svc.get("sample").deleted_fields}
+
+
+def test_new_schemas_go_in_together_so_references_find_each_other(
+    ctx: AppContext, copy: AppContext, tmp_path: Path
+) -> None:
+    _origin(ctx)
+    base = _copy_of(ctx, copy, tmp_path)
+    wanted = ctx.design_svc.current()
+    wanted["schemas"] = [
+        *wanted["schemas"],
+        {
+            "name": "visit",
+            "fields": [
+                {
+                    "name": "site",
+                    "type": "reference",
+                    "restrictions": {"schema": "place"},
+                }
+            ],
+        },
+        {"name": "place", "fields": [{"name": "title", "type": "string"}]},
+    ]
+    keys = [c.key for c in copy.design_svc.changes(base, wanted)]
+    result = copy.design_svc.apply(base, wanted, keys)
+    assert result.failed == {}
+    assert copy.schema_svc.get("visit").fields[0].restrictions == {"schema": "place"}
