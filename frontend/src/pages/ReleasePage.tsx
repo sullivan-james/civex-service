@@ -65,6 +65,7 @@ import { errorMessage } from '../lib/errors'
 import { pluralise } from '../lib/utils'
 import { licenceName } from '../utils/licences'
 import { formatBytes } from '../utils/restrictions'
+import { useVolumeLabel } from '../hooks/useStore'
 
 const TABS = [
   { id: 'overview' as const, label: 'Overview' },
@@ -507,6 +508,7 @@ function Verify({ name }: { name: string }) {
 function Files({ release }: { release: Release }) {
   const flow = useFlow()
   const hosted = useHostedFiles()
+  const driveLabel = useVolumeLabel()
   const plan = useReleaseFilePlan(release.name)
   const [exporting, setExporting] = useState(false)
   const [method, setMethod] = useState<Method>('link')
@@ -544,7 +546,8 @@ function Files({ release }: { release: Release }) {
               <p>{p.summary}</p>
               {p.unavailable.map((g) => (
                 <p key={g.volume ?? '-'} className="text-attention">
-                  {pluralise(g.files, 'file')} on {g.volume ?? 'no drive here'}:{' '}
+                  {pluralise(g.files, 'file')} on{' '}
+                  {g.volume ? driveLabel(g.volume) : 'no drive here'}:{' '}
                   {g.reason} {g.fix}
                 </p>
               ))}

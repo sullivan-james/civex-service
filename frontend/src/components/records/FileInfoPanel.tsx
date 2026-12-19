@@ -6,6 +6,7 @@ import { Badge, Button, Skeleton } from '../ui'
 import { Network } from '../ui/icons'
 import { errorMessage } from '../../lib/errors'
 import { formatSize } from '../../utils/storage'
+import { useVolumeLabel } from '../../hooks/useStore'
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false)
@@ -34,6 +35,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
  * many records use it, so "used by" is how to see what shares it. */
 export function FileInfoPanel({ sha256 }: { sha256: string }) {
   const { data, isLoading, error } = useFileInfo(sha256)
+  const name = useVolumeLabel()
 
   if (isLoading)
     return (
@@ -61,7 +63,7 @@ export function FileInfoPanel({ sha256 }: { sha256: string }) {
             {data.copies.map((copy) => (
               <li key={copy.volume} className="space-y-0.5">
                 <p className="flex flex-wrap items-center gap-1.5 text-fg">
-                  <span className="font-medium">{copy.volume}</span>
+                  <span className="font-medium">{name(copy.volume)}</span>
                   {copy.network && (
                     <Badge variant="accent">
                       <Network size={10} className="mr-1" aria-hidden="true" />
@@ -85,7 +87,7 @@ export function FileInfoPanel({ sha256 }: { sha256: string }) {
                   </span>
                   <CopyButton
                     text={copy.path}
-                    label={`Copy path on ${copy.volume}`}
+                    label={`Copy path on ${name(copy.volume)}`}
                   />
                 </p>
                 {copy.present === null && (

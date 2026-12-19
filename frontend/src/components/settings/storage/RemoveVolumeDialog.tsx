@@ -3,6 +3,7 @@ import { ConfirmDialog } from '../../ui'
 import { useRemoveVolume } from '../../../hooks/useStore'
 import { errorMessage } from '../../../lib/errors'
 import { formatSize } from '../../../utils/storage'
+import { driveName } from '../../../utils/volumes'
 
 /** Removing a volume from Civex, with what it will and won't do spelled out.
  * Nothing is ever deleted from the drive. */
@@ -24,12 +25,12 @@ export function RemoveVolumeDialog({
 
   return (
     <ConfirmDialog
-      title={`Remove drive “${vol.name}”?`}
+      title={`Remove drive “${driveName(vol)}”?`}
       confirmLabel="Remove drive"
       variant="danger"
       // Losing track of files is the one consequential outcome, so it takes a
       // typed confirmation; an unused volume is just one click.
-      typedConfirmationValue={holdsFiles ? vol.name : undefined}
+      typedConfirmationValue={holdsFiles ? driveName(vol) : undefined}
       isPending={removeVolume.isPending}
       warning={
         removeVolume.isError ? errorMessage(removeVolume.error) : undefined

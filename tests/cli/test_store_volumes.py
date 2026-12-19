@@ -126,3 +126,28 @@ def test_where_shows_which_volume_each_file_is_on(
     assert detailed.exit_code == 0
     assert ref.sha256[:12] in detailed.output and "used by 1 record" in detailed.output
     assert runner.invoke(app, ["store", "where", "zzzzzzzz"]).exit_code == 1
+
+
+def test_rename_by_key_or_name_and_list_shows_the_name(
+    project_dir: Path, tmp_path: Path
+) -> None:
+    drive = tmp_path / "usb"
+    drive.mkdir()
+    runner.invoke(app, ["store", "add", "usb", "--path", str(drive)])
+
+    renamed = runner.invoke(app, ["store", "rename", "usb", "Lab archive"])
+    assert renamed.exit_code == 0, renamed.output
+    assert "Volume 'usb' is now called 'Lab archive'" in _plain(renamed)
+
+    listed = _plain(runner.invoke(app, ["store", "list"]))
+    assert "Lab archive" in listed and "(usb)" in listed  # (a table may wrap)
+
+    again = runner.invoke(app, ["store", "rename", "lab archive", "Cold store"])
+    assert again.exit_code == 0, again.output
+    assert "Cold store" in _plain(runner.invoke(app, ["store", "list"]))
+
+    taken = runner.invoke(app, ["store", "rename", "usb", "default"])
+    assert taken.exit_code == 1
+    assert "already called" in _plain(taken)
+    missing = runner.invoke(app, ["store", "rename", "nope", "X"])
+    assert missing.exit_code == 1

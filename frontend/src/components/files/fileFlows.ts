@@ -17,6 +17,7 @@ import { describeAmounts } from '../../utils/amounts'
 import { percentDone } from '../../utils/transfers'
 import type { TaskProgress } from '../../utils/backgroundTasks'
 import { reportExport } from './reportExport'
+import { loadedVolumeLabel } from '../../hooks/useStore'
 
 export type Kind = 'open' | 'copy' | 'zip'
 
@@ -337,8 +338,9 @@ export function moveFiles(ctx: FlowContext, pick: FilePick, volume: string) {
     )
     refreshPlaces(ctx)
     const fetched = started.downloaded ?? 0
+    const drive = loadedVolumeLabel(ctx.qc, volume)
     if (started.transfer_id) {
-      const title = `Moving ${plural(started.files, 'file')} to ${volume}…`
+      const title = `Moving ${plural(started.files, 'file')} to ${drive}…`
       j.update({ title, detail: undefined, progress: undefined })
       await waitForMove(ctx, j, started.transfer_id, title)
       refreshPlaces(ctx)
@@ -351,7 +353,7 @@ export function moveFiles(ctx: FlowContext, pick: FilePick, volume: string) {
           : null,
       ]
         .filter(Boolean)
-        .join(' and ') + ` onto ${volume}.`,
+        .join(' and ') + ` onto ${drive}.`,
     )
   })
 }

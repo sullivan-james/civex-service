@@ -4,6 +4,7 @@ import { useFileListing } from '../../hooks/useFileListing'
 import { placeCount } from '../../utils/places'
 import { MoveToDriveButton } from '../files/MoveDialog'
 import { HardDrive } from '../ui/icons'
+import { useVolumeLabel } from '../../hooks/useStore'
 
 /** Where a record's files are, with everything beneath it, shown only when
  * some can't be reached or are missing: how many are in
@@ -21,6 +22,7 @@ export function RecordStorageSummary({
   filesHref?: string
 }) {
   const hosted = useHostedFiles()
+  const driveLabel = useVolumeLabel()
   const pick = { within: recordId }
   const { data } = useFileListing({ ...pick, limit: 1 })
   const places = data?.summary ?? []
@@ -84,7 +86,7 @@ export function RecordStorageSummary({
         <HardDrive size={13} aria-hidden="true" />
         {files.toLocaleString()} {files === 1 ? 'file' : 'files'}
         {filesHref ? ' here and in what it contains' : ''}:{' '}
-        {places.map(placeCount).join(' · ')}
+        {places.map((p) => placeCount(p, driveLabel)).join(' · ')}
       </span>
       <span className="ml-auto flex items-center gap-2">
         {filesHref && (

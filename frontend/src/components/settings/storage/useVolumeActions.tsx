@@ -10,8 +10,10 @@ import { errorMessage } from '../../../lib/errors'
 import { ConfirmDialog } from '../../ui'
 import { EditVolumeModal } from './EditVolumeModal'
 import { RemoveVolumeDialog } from './RemoveVolumeDialog'
+import { RenameVolumeModal } from './RenameVolumeModal'
+import { driveName } from '../../../utils/volumes'
 
-/** What can be done to a volume (edit, remove, re-recognise a drive, change its
+/** What can be done to a volume (rename, edit, remove, re-recognise a drive, change its
  * place in the write queue), shared by the volume list and a volume's own page
  * so neither has its own copy. `dialogs` must be rendered by the caller. */
 export function useVolumeActions(onRemoved?: () => void) {
@@ -20,6 +22,7 @@ export function useVolumeActions(onRemoved?: () => void) {
   const setQueue = useSetQueue()
   const adopt = useAdoptVolume()
   const [editing, setEditing] = useState<VolumeStats | null>(null)
+  const [renaming, setRenaming] = useState<VolumeStats | null>(null)
   const [removing, setRemoving] = useState<VolumeStats | null>(null)
   const [adopting, setAdopting] = useState<VolumeStats | null>(null)
 
@@ -51,6 +54,9 @@ export function useVolumeActions(onRemoved?: () => void) {
       {editing && (
         <EditVolumeModal vol={editing} onClose={() => setEditing(null)} />
       )}
+      {renaming && (
+        <RenameVolumeModal vol={renaming} onClose={() => setRenaming(null)} />
+      )}
       {removing && (
         <RemoveVolumeDialog
           vol={removing}
@@ -66,14 +72,14 @@ export function useVolumeActions(onRemoved?: () => void) {
       )}
       {adopting && (
         <ConfirmDialog
-          title={`Treat this drive as “${adopting.name}”?`}
+          title={`Treat this drive as “${driveName(adopting)}”?`}
           confirmLabel="Yes, this is the drive"
           isPending={adopt.isPending}
           warning={adopt.isError ? errorMessage(adopt.error) : undefined}
           body={
             <p className="text-sm text-fg">
               {adopting.reason} If it is the right drive, Civex marks it as{' '}
-              {adopting.name}. Nothing else on the drive changes.
+              {driveName(adopting)}. Nothing else on the drive changes.
             </p>
           }
           onConfirm={() =>
@@ -91,6 +97,7 @@ export function useVolumeActions(onRemoved?: () => void) {
     setQueueOrder,
     toggleQueue,
     edit: setEditing,
+    rename: setRenaming,
     remove: setRemoving,
     adopt: setAdopting,
     dialogs,

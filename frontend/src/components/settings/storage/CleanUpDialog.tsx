@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { GCReport } from '../../../api/store'
-import { useRunGC } from '../../../hooks/useStore'
+import { useRunGC, useVolumeLabel } from '../../../hooks/useStore'
 import { errorMessage } from '../../../lib/errors'
 import { formatSize } from '../../../utils/storage'
 import {
@@ -39,7 +39,8 @@ export function CleanUpDialog({
   const started = useRef(false)
 
   const days = Math.max(0, Math.floor(Number(graceDays) || 0))
-  const where = volume ? `on '${volume}'` : 'on any drive'
+  const name = useVolumeLabel()
+  const where = volume ? `on '${name(volume)}'` : 'on any drive'
 
   function look() {
     setReport(null)
@@ -80,7 +81,7 @@ export function CleanUpDialog({
   return (
     <Modal onClose={onClose} size="md" dismissible={!deleting}>
       <ModalHeader onClose={onClose}>
-        Clean up unused files{volume ? ` on ${volume}` : ''}
+        Clean up unused files{volume ? ` on ${name(volume)}` : ''}
       </ModalHeader>
       <ModalBody>
         <div className="space-y-4 text-sm" aria-live="polite">
@@ -134,7 +135,7 @@ export function CleanUpDialog({
                 <ul className="text-fg-muted">
                   {byVolume.map((v) => (
                     <li key={v.volume}>
-                      {v.volume}: {plural(v.files, 'file', 'files')} (
+                      {name(v.volume)}: {plural(v.files, 'file', 'files')} (
                       {formatSize(v.bytes)})
                     </li>
                   ))}

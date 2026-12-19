@@ -2,6 +2,7 @@ import type { PlaceKind } from '../../api/fileAccess'
 import { PLACE_TONE, placeLabel } from '../../utils/places'
 import { STATE_LABEL, STATE_TONE, type VolumeState } from '../../utils/volumes'
 import { SegmentBar, Status } from '../ui'
+import { useVolumeLabel } from '../../hooks/useStore'
 
 /** A volume's state, as it is shown everywhere: its dot and word, and why
  * (with what to do) in a tooltip. */
@@ -37,9 +38,10 @@ export function PlaceStatus({
   fix?: string | null
 }) {
   const why = [reason, fix].filter(Boolean).join(' ')
+  const name = useVolumeLabel()
   return (
     <Status tone={PLACE_TONE[kind]} why={why || undefined}>
-      {placeLabel({ place, kind })}
+      {placeLabel({ place, kind }, name)}
     </Status>
   )
 }
@@ -53,12 +55,13 @@ export function PlacesBar({
   places: { place: string; kind: PlaceKind; files: number; bytes: number }[]
   label?: string
 }) {
+  const name = useVolumeLabel()
   return (
     <SegmentBar
       label={label}
       parts={places.map((p) => ({
         key: `${p.kind}:${p.place}`,
-        label: `${placeLabel(p)}: ${p.files.toLocaleString()}`,
+        label: `${placeLabel(p, name)}: ${p.files.toLocaleString()}`,
         value: Math.max(p.bytes, 1),
         tone: PLACE_TONE[p.kind],
       }))}

@@ -16,6 +16,7 @@ from civex.domain.dtos import (
     StorageLocation,
     VolumeStatus,
 )
+from civex.domain.file_access import PLACE_WORDS
 from civex.domain.placement import PLACEMENT_POLICIES, PLACEMENT_SPILL
 from civex.domain.exceptions import (
     AlreadyExistsError,
@@ -28,6 +29,8 @@ from civex import fs_locations
 
 _UNSET = object()
 _NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_LABEL_MAX = 100
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _normalize_path(path: str) -> str:
@@ -55,6 +58,10 @@ class StoreService:
     def volume_stats(self) -> list[dict]:
         return self._store.volume_stats()
 
+    def volume_names(self) -> list[str]:
+        """Every volume's key."""
+        return list(self._config.store_config.volumes)
+
     def add_volume(
         self,
         name: str,
@@ -71,6 +78,11 @@ class StoreService:
         sc = self._config.store_config
         if name in sc.volumes:
             raise AlreadyExistsError(f"Volume '{name}' already exists")
+        taken = sc.find_volume(name)
+        if taken is not None:
+            raise AlreadyExistsError(
+                f"Volume '{sc.label_of(taken)}' is already called '{name}'"
+            )
         path = _prepare_path(path)
         inspection = self.inspect_path(path)
         if inspection.problems:
@@ -93,14 +105,15 @@ class StoreService:
             raise
         if add_to_queue:
             sc.volume_queue.append(name)
+        # The same key added again is that volume again.
+        sc.removed_volumes = [k for k in sc.removed_volumes if k != name]
         self._config_store.save(self._config)
 
     def adopt_volume(self, name: str) -> VolumeStatus:
         """Declare that the drive at the volume's path is that volume: rewrite
         its identity marker. For a volume reported as the wrong drive when it
         is in fact the right one (marker lost, drive re-formatted)."""
-        if name not in self._config.store_config.volumes:
-            raise NotFoundError(f"Volume '{name}' not found")
+        name = self._config.store_config.resolve_volume(name)
         status = self._store.adopt_volume(name)
         self._config_store.save(self._config)
         return status
@@ -117,14 +130,62 @@ class StoreService:
                 f"A volume's state must be one of: {', '.join(VOLUME_CONFIG_STATES)}"
             )
         sc = self._config.store_config
-        if name not in sc.volumes:
-            raise NotFoundError(f"Volume '{name}' not found")
+        name = sc.resolve_volume(name)
         fresh = self._config_store.load()
         if name not in fresh.store_config.volumes:
             raise NotFoundError(f"Volume '{name}' not found")
         fresh.store_config.volumes[name].state = state
         self._config_store.save(fresh)
         sc.volumes[name].state = state
+
+    def rename_volume(self, ref: str, label: str) -> str:
+        """Give a volume a new display name; answers its key. `ref` is the
+        volume's key or its current label. Only the label changes: the key
+        everything else refers to (the inventory, placements, exports,
+        transfers) stays, so nothing else needs rewriting. Naming a volume
+        after its own key clears the label.
+
+        A label must be unique among the volumes, ignoring case, and must not
+        be another volume's key, so a key or a label names one volume.
+
+        Re-reads config.toml before writing it, as `set_volume_state` does."""
+        sc = self._config.store_config
+        name = sc.resolve_volume(ref)
+        if _CONTROL_RE.search(label.strip()):
+            raise ValidationError("A volume's name must be one line.")
+        label = " ".join(label.split())
+        if not label:
+            raise ValidationError("A volume's name can't be empty.")
+        if len(label) > _LABEL_MAX:
+            raise ValidationError(
+                f"A volume's name can be at most {_LABEL_MAX} characters."
+            )
+        wanted = label.casefold()
+        if wanted in PLACE_WORDS and wanted != name.casefold():
+            raise ValidationError(
+                f"'{label}' means a kind of place in Civex; choose another name."
+            )
+        # Judged against config.toml as it is now, not this process's copy.
+        fresh = self._config_store.load()
+        current = fresh.store_config
+        if name not in current.volumes:
+            raise NotFoundError(f"Volume '{ref}' not found")
+        for other, vc in current.volumes.items():
+            if other == name:
+                continue
+            if wanted in (other.casefold(), vc.display.casefold()):
+                raise AlreadyExistsError(
+                    f"Another volume is already called '{vc.display}'"
+                )
+        if wanted in {k.casefold() for k in current.removed_volumes}:
+            raise AlreadyExistsError(
+                f"'{label}' was the name of a removed volume; choose another name."
+            )
+        new = None if label == name else label
+        current.volumes[name].label = new
+        self._config_store.save(fresh)
+        sc.volumes[name].label = new
+        return name
 
     def restore_volume_state(self, name: str, before: str) -> None:
         """Put back the state a transfer changed, but only if it is still the one
@@ -138,8 +199,7 @@ class StoreService:
         self, name: str, *, path: str | None = None, allocated_gb=_UNSET
     ) -> None:
         sc = self._config.store_config
-        if name not in sc.volumes:
-            raise NotFoundError(f"Volume '{name}' not found")
+        name = sc.resolve_volume(name)
         vc = sc.volumes[name]
         if path is not None:
             vc.path = _prepare_path(path)
@@ -150,12 +210,12 @@ class StoreService:
 
     def remove_volume(self, name: str, force: bool = False) -> None:
         sc = self._config.store_config
-        if name not in sc.volumes:
-            raise NotFoundError(f"Volume '{name}' not found")
+        name = sc.resolve_volume(name)
+        shown = sc.label_of(name)
         homed = [cid for cid, place in sc.placement.items() if place.volume == name]
         if homed and not force:
             raise ValidationError(
-                f"{len(homed)} collection(s) are homed on volume '{name}'. Clear "
+                f"{len(homed)} collection(s) are homed on volume '{shown}'. Clear "
                 "their placement first, or use force to clear it for them."
             )
         if not force:
@@ -167,7 +227,7 @@ class StoreService:
                     if _.is_file()
                 )
                 raise ValidationError(
-                    f"Volume '{name}' contains {count} object(s) ({used / 1_048_576:.1f} MB). "
+                    f"Volume '{shown}' contains {count} object(s) ({used / 1_048_576:.1f} MB). "
                     "Move or delete them before removing the volume, or use force=true to remove anyway "
                     "(existing file references will become unresolvable)."
                 )
@@ -175,6 +235,8 @@ class StoreService:
         for cid in homed:
             del sc.placement[cid]
         del sc.volumes[name]
+        if name not in sc.removed_volumes:
+            sc.removed_volumes.append(name)
         self._config_store.save(self._config)
 
     def queue(self) -> list[str]:
@@ -183,10 +245,8 @@ class StoreService:
 
     def set_queue(self, names: list[str]) -> None:
         sc = self._config.store_config
-        for n in names:
-            if n not in sc.volumes:
-                raise NotFoundError(f"Volume '{n}' not found")
-        sc.volume_queue = list(names)
+        keys = [sc.resolve_volume(n) for n in names]
+        sc.volume_queue = keys
         self._config_store.save(self._config)
 
     # -- placement: which volume a collection's new files go to ------------
@@ -209,8 +269,7 @@ class StoreService:
         except ValueError:
             raise ValidationError(f"'{collection_id}' is not a collection id") from None
         sc = self._config.store_config
-        if volume not in sc.volumes:
-            raise NotFoundError(f"Volume '{volume}' not found")
+        volume = sc.resolve_volume(volume)
         if on_unavailable not in PLACEMENT_POLICIES:
             raise ValidationError(
                 f"on_unavailable must be one of: {', '.join(PLACEMENT_POLICIES)}"

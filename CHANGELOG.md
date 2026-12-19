@@ -6,6 +6,16 @@ One section per tagged release: `## vX.Y.Z — <label> (YYYY-MM-DD)`. Every
 PRODUCTION_READINESS.md §4a). A pre-release tag (`v1.3.0rc1`) may use the
 final version's entry or `## Unreleased` instead of one of its own. The version itself has one source of truth,
 
+## Unreleased
+
+### Added
+
+- **Volumes can be renamed.** A volume's name is now its permanent key, and what it is called is a separate label (`label` under `[store.volumes.<name>]` in config.toml; absent, the name is shown). `civex store rename <volume> <new name>` (the volume by its key or current name), `StoreService.rename_volume`, `PATCH /store/volumes/{name}` with `label`, and **Rename…** on a drive's page in the app change only the label, so nothing that refers to the volume (the inventory, file references, placements, exports, moves) is rewritten. A label is unique among volumes ignoring case and is never another volume's key; naming a volume after its own key clears the label. `GET /store/volumes` adds `label` beside `name`, and the CLI, the app and messages about a volume show the label. A config.toml without labels reads and writes as before. Every command and request that takes a volume (store, place, gc, move, files `--on`/`--to`, export `--to`, the store, file-access, transfer, release-gather and export-definition API inputs) accepts its key or its label in any case, through one resolver (`StoreConfig.resolve_volume`, `ObjectStore.resolve_volume`); what is saved is always the key. URLs stay keyed. `ObjectStore` gains `resolve_volume(ref)` and `volume_label(name)`. A volume can't be called a kind of place (`server`, `missing`, `here`, `unreachable`, `arriving`, `kept`, `project`), nor the key of a removed volume: config.toml keeps those keys (`removed_volumes`) so something saved that still names one is never read as another volume. A config.toml whose labels clash loads with a warning, a key always meaning its own volume.
+
+### Fixed
+
+- **Free text with a character beyond the Basic Multilingual Plane (an emoji, say) in config.toml made the file unreadable**: it was written as a JSON surrogate pair, which TOML refuses. It is now written as UTF-8.
+
 ## v2.6.3 — releases taken when asked for; deposit errors name their HTTP status (2026-12-18)
 
 Sync protocol unchanged (8): v2.6.2 and v2.6.3 sync with each other.

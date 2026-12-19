@@ -173,6 +173,19 @@ PLACE_UNREACHABLE = "unreachable"  # on a drive of this computer that can't
 PLACE_SENT = "sent"  # the server holds it
 PLACE_UNSENT = "unsent"  # on a drive here (readable or not), not on the server
 SERVER_STATES = (PLACE_SENT, PLACE_UNSENT)
+# Words that mean a kind of place, never a drive: no drive may be called one,
+# so a place filter or a destination can't be taken for a drive.
+PLACE_WORDS = frozenset(
+    {
+        PLACE_SERVER,
+        PLACE_MISSING,
+        PLACE_ARRIVING,
+        PLACE_KEPT,
+        PLACE_HERE,
+        PLACE_UNREACHABLE,
+        PROJECT,
+    }
+)
 
 
 def place_of(item: FileItem) -> tuple[str, str]:
@@ -344,6 +357,8 @@ class UnavailableGroup:
     files: int
     bytes: int
     records: list[str]  # names of the records affected (first few)
+    # What the drive is called, for sentences (`volume` is its key).
+    label: str | None = None
 
 
 @dataclass
@@ -467,7 +482,11 @@ class FilePlan:
             return f"{self.total} file(s), all available."
         parts = []
         for g in self.unavailable:
-            where = f"on '{g.volume}'" if g.volume else "not stored on any known drive"
+            where = (
+                f"on '{g.label or g.volume}'"
+                if g.volume
+                else "not stored on any known drive"
+            )
             parts.append(f"{g.files} {where} ({g.reason or g.state})")
         return (
             f"{self.total - self.available} of {self.total} file(s) can't be "

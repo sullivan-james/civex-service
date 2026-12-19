@@ -70,6 +70,8 @@ describe('RecordStorageSummary', () => {
         place('archive', 'drive', 10),
         place('field', 'unreachable', 2),
       ]),
+      // A renamed drive is shown by its name, not its key.
+      '/api/store/volumes': [{ name: 'archive', label: 'Archive disk' }],
     })
     show('?show=files')
 
@@ -77,12 +79,14 @@ describe('RecordStorageSummary', () => {
       name: "Where this record's files are stored",
     })
     expect(note).toHaveTextContent(
-      "12 files here and in what it contains: 10 on archive · 2 on field, which can't be reached",
+      "12 files here and in what it contains: 10 on Archive disk · 2 on field, which can't be reached",
     )
     expect(
       within(note).getByRole('link', { name: 'Show all files' }),
     ).toHaveAttribute('href', '/?show=files')
-    expect(calls[0].body).toMatchObject({ within: 'enc7' })
+    expect(
+      calls.find((c) => c.path === '/api/file-access/files')?.body,
+    ).toMatchObject({ within: 'enc7' })
   })
 
   it('moves them onto a drive with the one move dialog', async () => {

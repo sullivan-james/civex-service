@@ -7,6 +7,7 @@ from dataclasses import asdict
 from fastapi import APIRouter, Depends, HTTPException
 
 from civex.context import AppContext
+from civex.domain.dtos import VOLUME_CONFIG_STATES
 from civex.domain.exceptions import (
     AlreadyExistsError,
     NotFoundError,
@@ -71,12 +72,26 @@ def add_volume(body: AddVolumeRequest, ctx: AppContext = Depends(get_ctx)):
 def update_volume(
     name: str, body: UpdateVolumeRequest, ctx: AppContext = Depends(get_ctx)
 ):
+    """Change a volume: rename it (`label`), move its path, set its allocation
+    or state. `name` is the volume's key, which a rename leaves as it is."""
     alloc = _UNSET
     if body.allocated_gb is not None:
         alloc = body.allocated_gb
     elif body.clear_allocation:
         alloc = None
+    if name not in ctx.store_svc.volume_names():
+        raise HTTPException(404, detail=f"Volume '{name}' not found")
+    # Everything that can be refused is checked before anything is saved: the
+    # state here, the label by the rename (which goes first); a path and an
+    # allocation are taken as given.
+    if body.state is not None and body.state not in VOLUME_CONFIG_STATES:
+        raise HTTPException(
+            422,
+            detail=f"A volume's state must be one of: {', '.join(VOLUME_CONFIG_STATES)}",
+        )
     try:
+        if body.label is not None:
+            ctx.store_svc.rename_volume(name, body.label)
         ctx.store_svc.update_volume(name, path=body.path, allocated_gb=alloc)
         if body.state is not None:
             ctx.store_svc.set_volume_state(name, body.state)

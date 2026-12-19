@@ -40,6 +40,7 @@ volume_queue = ["new-archive", "default"]
 path = "/media/new-archive/civex"
 allocated_gb = 500.0
 id = "6c1f…"            # matches the .civex-volume marker on the drive
+label = "Lab archive"   # what it is called; absent = its name
 ```
 
 | Command | Does |
@@ -51,6 +52,13 @@ id = "6c1f…"            # matches the .civex-volume marker on the drive
 | `civex store set-state <name> active\|readonly\|retired` | Stop writing to it |
 | `civex store adopt <name>` | "This *is* that drive" (marker lost or drive re-formatted) |
 | `civex store remove <name>` | Forget it. Nothing on the drive is deleted |
+| `civex store rename <name> <new name>` | Call it something else. Only the label changes |
+
+**Names.** The name a volume is added with is its key: everything that refers
+to the volume (which files are on it, a collection's home, exports, moves) uses
+it, and it never changes. Renaming a volume sets its `label`, which is what
+civex shows from then on; every command and request that takes a volume
+accepts its key or its name, in any case. A name must be unique among the volumes, ignoring case.
 
 **Identity.** `civex store add` writes a `.civex-volume` marker into the folder.
 A drive is recognised wherever it is mounted, and a different drive (or an empty

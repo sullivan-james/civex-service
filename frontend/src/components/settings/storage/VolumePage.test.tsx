@@ -246,6 +246,31 @@ describe('a volume’s page', () => {
     ).toBeInTheDocument()
   })
 
+  it('shows a renamed drive by its name, reached by its key', async () => {
+    volumes[1] = volume('archive', { label: 'Archive disk' })
+    renderAt('archive')
+    expect(
+      await screen.findByRole('heading', { name: /Archive disk/ }),
+    ).toBeInTheDocument()
+  })
+
+  it('renames the drive, changing only what it is called', async () => {
+    renderAt('archive')
+    await openActions()
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Rename…' }))
+    const box = await screen.findByRole('textbox', { name: 'Name' })
+    await userEvent.clear(box)
+    await userEvent.type(box, 'Archive disk')
+    await userEvent.click(screen.getByRole('button', { name: 'Rename' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: '/api/store/volumes/archive',
+        body: { label: 'Archive disk' },
+      }),
+    )
+  })
+
   it('adds an unqueued volume to the queue', async () => {
     renderAt('archive')
     await openActions()

@@ -8,6 +8,7 @@ import {
   isBusy,
   percentDone,
 } from '../../utils/transfers'
+import { useLoadedVolumeLabel } from '../useStore'
 import { usePauseTransfer, useTransfers } from '../useTransfers'
 
 const DETAILS = '/settings/storage?tab=tasks'
@@ -19,6 +20,8 @@ const DETAILS = '/settings/storage?tab=tasks'
 export function useMoveTasks(): BackgroundTask[] {
   const { data = [] } = useTransfers()
   const pause = usePauseTransfer()
+  // From the volumes list if it is loaded: the status bar asks for nothing.
+  const name = useLoadedVolumeLabel()
 
   if (!data.some(isBusy)) return []
   const running = data.find((t) => t.status === 'running')
@@ -37,7 +40,7 @@ export function useMoveTasks(): BackgroundTask[] {
         id: 'moves',
         tone: 'info',
         icon: HardDrive,
-        title: describeTransfer(running, true),
+        title: describeTransfer(running, true, name),
         progress: {
           fraction: pct / 100,
           label: 'Move progress',
@@ -71,7 +74,7 @@ export function useMoveTasks(): BackgroundTask[] {
         tone: 'attention',
         icon: HardDrive,
         title:
-          `${describeTransfer(waitingForDrive, true)} is waiting` +
+          `${describeTransfer(waitingForDrive, true, name)} is waiting` +
           (waitingForDrive.pause_reason
             ? `: ${waitingForDrive.pause_reason}`
             : ' for a drive to come back.') +

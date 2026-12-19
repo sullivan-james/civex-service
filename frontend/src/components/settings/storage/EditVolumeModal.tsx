@@ -17,6 +17,7 @@ import { errorMessage } from '../../../lib/errors'
 import { browseFolderDesktop } from '../../../utils/nativeFolder'
 import { VolumeStatus } from '../../files/Where'
 import { FolderPickerModal } from '../FolderPickerModal'
+import { driveName } from '../../../utils/volumes'
 
 /** Change a volume's folder or space limit. The folder is only repointed:
  * no files are moved. */
@@ -67,7 +68,7 @@ export function EditVolumeModal({
 
   return (
     <Modal onClose={onClose} size="lg" dismissible={!updateVolume.isPending}>
-      <ModalHeader onClose={onClose}>Edit drive “{vol.name}”</ModalHeader>
+      <ModalHeader onClose={onClose}>Edit drive “{driveName(vol)}”</ModalHeader>
       <ModalBody>
         <div className="space-y-5">
           <p className="text-sm">

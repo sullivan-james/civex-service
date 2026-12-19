@@ -1,6 +1,6 @@
 import { useTransfers } from './useTransfers'
 import { useVolumes } from './useStore'
-import { NEEDS_ATTENTION } from '../utils/volumes'
+import { driveName, NEEDS_ATTENTION } from '../utils/volumes'
 import { filesHandled } from '../utils/transfers'
 
 export type StorageTab = 'volumes' | 'collections' | 'tasks'
@@ -27,14 +27,14 @@ export function useStorageAttention(): AttentionItem[] {
       items.push({
         key: `volume-${v.name}`,
         tone: v.state === 'wrong_drive' ? 'danger' : 'attention',
-        text: `${v.name}: ${v.reason || 'not available'}`,
+        text: `${driveName(v)}: ${v.reason || 'not available'}`,
         tab: 'volumes',
       })
     else if (v.available && v.warning)
       items.push({
         key: `space-${v.name}`,
         tone: 'attention',
-        text: `${v.name} is running low on space. You can move files off it.`,
+        text: `${driveName(v)} is running low on space. You can move files off it.`,
         tab: 'volumes',
       })
   }

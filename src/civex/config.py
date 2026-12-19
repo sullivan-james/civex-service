@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Mapping, Protocol
 
-from civex.domain.exceptions import ConfigError, ValidationError
+from civex.domain.exceptions import ConfigError, NotFoundError, ValidationError
 from civex.domain.file_types import normalise_rule
 
 
@@ -440,6 +440,16 @@ class VolumeConfig:
     # adopt`; None for a volume that predates identities (checked by path only).
     id: str | None = None
     state: str = "active"  # active | readonly | retired
+    # What the volume is called wherever a person sees it; None = its name.
+    # `name` is the volume's permanent key: the inventory, file references,
+    # placements, exports and transfers all refer to it, so renaming a volume
+    # changes only this (`StoreService.rename_volume`), never the key.
+    label: str | None = None
+
+    @property
+    def display(self) -> str:
+        """The volume as a person knows it: its label, else its name."""
+        return self.label or self.name
 
 
 @dataclass
@@ -496,6 +506,10 @@ class StoreConfig:
     # collection id -> home volume. Per-machine like the volumes it names, so
     # it lives here and not on the collection (which dump/sync carry elsewhere).
     placement: dict[str, PlacementConfig] = field(default_factory=dict)
+    # Keys of volumes removed from this project. Something saved may still
+    # name one (an export, a move); it must never be read as another volume
+    # that happens to be called that, so no label may take one.
+    removed_volumes: list[str] = field(default_factory=list)
 
     def homes(self) -> dict[str, str]:
         """Collection id -> its home drive, for drives that exist."""
@@ -504,6 +518,40 @@ class StoreConfig:
             for cid, place in self.placement.items()
             if place.volume in self.volumes
         }
+
+    def label_of(self, name: str) -> str:
+        """What the volume whose key is `name` is called: its label, else the
+        key itself (also for a volume this computer does not know). Keys only:
+        a name someone typed goes through `find_volume` first."""
+        vc = self.volumes.get(name)
+        return vc.display if vc is not None else name
+
+    def find_volume(self, ref: str) -> str | None:
+        """The key of the volume `ref` names: a key exactly, else a key or a
+        label regardless of case. None if neither. Unambiguous because a label
+        may not equal another volume's key or label (`rename_volume`), nor a
+        new key an existing one in another case (`add_volume`)."""
+        if ref in self.volumes:
+            return ref
+        wanted = " ".join(ref.split()).casefold()
+        for name in self.volumes:
+            if name.casefold() == wanted:
+                return name
+        if wanted in {k.casefold() for k in self.removed_volumes}:
+            return None  # a removed volume's key is never another's label
+        for name, vc in self.volumes.items():
+            if vc.label is not None and vc.label.casefold() == wanted:
+                return name
+        return None
+
+    def resolve_volume(self, ref: str) -> str:
+        """The key of the volume `ref` names (its key or its label, in any
+        case), or NotFoundError. The one reading of a volume someone typed or
+        sent: every command and request that takes a volume goes through it."""
+        key = self.find_volume(ref)
+        if key is None:
+            raise NotFoundError(f"Volume '{ref}' not found")
+        return key
 
 
 def _default_store(project_root: Path) -> StoreConfig:
@@ -604,6 +652,29 @@ def load_config_at(root: Path) -> Config:
     return parse_config(data, root)
 
 
+def _warn_label_clashes(sc: StoreConfig) -> None:
+    """Say so when a hand-edited config.toml gives two volumes the same
+    name, or one the key of another: it still loads (a key always means its
+    own volume), but the label can't name a volume."""
+    import logging
+
+    taken: dict[str, str] = {k.casefold(): k for k in sc.volumes}
+    taken.update({k.casefold(): k for k in sc.removed_volumes})
+    for name, vc in sc.volumes.items():
+        if vc.label is None:
+            continue
+        other = taken.get(vc.label.casefold())
+        if other is not None and other != name:
+            logging.getLogger(__name__).warning(
+                "Volume '%s' is labelled '%s', which is already the name of "
+                "volume '%s'; rename one of them (civex store rename).",
+                name,
+                vc.label,
+                other,
+            )
+        taken.setdefault(vc.label.casefold(), name)
+
+
 def parse_config(data: dict, root: Path) -> Config:
     """A `Config` from what a config.toml holds (the parsed TOML), for the
     project at `root`. Pure: whoever keeps the text (a file beside the
@@ -620,6 +691,7 @@ def parse_config(data: dict, root: Path) -> Config:
                 allocated_gb=vcfg.get("allocated_gb"),
                 id=vcfg.get("id"),
                 state=vcfg.get("state", "active"),
+                label=vcfg.get("label") or None,
             )
             for name, vcfg in raw_vols.items()
         }
@@ -656,7 +728,9 @@ def parse_config(data: dict, root: Path) -> Config:
             full_below_gb=float(sd.get("full_below_gb", 1.0)),
             placement=placement,
             s3=s3,
+            removed_volumes=[str(k) for k in sd.get("removed_volumes", [])],
         )
+        _warn_label_clashes(store)
 
     ai: AIConfig | None = None
     ai_data = data.get("ai", {})
@@ -800,10 +874,13 @@ def _ts(s: str) -> str:
 
 
 def _tv(s: str) -> str:
-    """A TOML basic string for free text that may contain quotes."""
+    """A TOML basic string for free text that may contain quotes. Written as
+    UTF-8, not escaped: JSON escapes a character beyond the BMP as a surrogate
+    pair (`\\ud83d...`), which TOML refuses, so the file would not load. DEL is
+    the one character JSON leaves raw that TOML does not allow."""
     import json
 
-    return json.dumps(s)
+    return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def _tk(s: str) -> str:
@@ -862,10 +939,12 @@ def render_config(config: Config) -> str:
             and sc.volumes["default"].allocated_gb is None
             and sc.volumes["default"].id is None
             and sc.volumes["default"].state == "active"
+            and sc.volumes["default"].label is None
             and sc.volume_queue == ["default"]
             and sc.warn_below_pct == 10.0
             and sc.full_below_gb == 1.0
             and not sc.placement
+            and not sc.removed_volumes
             and sc.s3 is None
         )
         if not is_default:
@@ -876,6 +955,9 @@ def render_config(config: Config) -> str:
                 f"warn_below_pct = {sc.warn_below_pct}\n",
                 f"full_below_gb = {sc.full_below_gb}\n",
             ]
+            if sc.removed_volumes:
+                removed = ", ".join(_tv(k) for k in sc.removed_volumes)
+                lines.append(f"removed_volumes = [{removed}]\n")
             for vol in sc.volumes.values():
                 key = f"store.volumes.{_tk(vol.name)}"
                 lines.append(f"\n[{key}]\n")
@@ -886,6 +968,8 @@ def render_config(config: Config) -> str:
                     lines.append(f'id = "{_ts(vol.id)}"\n')
                 if vol.state != "active":
                     lines.append(f'state = "{_ts(vol.state)}"\n')
+                if vol.label is not None and vol.label != vol.name:
+                    lines.append(f"label = {_tv(vol.label)}\n")
             for cid, place in sc.placement.items():
                 lines.append(f"\n[store.placement.{_tk(cid)}]\n")
                 lines.append(f'volume = "{_ts(place.volume)}"\n')

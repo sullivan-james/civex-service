@@ -210,7 +210,7 @@ _LAYOUT = typer.Option(
 def _print_unreachable(plan: FilePlan) -> None:
     console.print(f"[warning]{escape(plan.summary())}[/warning]")
     for g in plan.unavailable:
-        where = f"'{g.volume}'" if g.volume else "no known drive"
+        where = f"'{escape(g.label or g.volume)}'" if g.volume else "no known drive"
         console.print(
             f"  • {g.files} file(s) on {where}: {escape(g.reason or g.state)}"
         )
@@ -250,6 +250,7 @@ def files_list(
     ctx = get_ctx()
     try:
         plan = ctx.file_access_svc.plan(selection, with_sources=paths)
+        label = ctx.config.store_config.label_of
         if on or name:
             picked = ctx.file_access_svc.chosen(selection, on, name)
             keep = {(i.record_id, i.field, i.sha256) for i in picked}
@@ -277,10 +278,11 @@ def files_list(
     table.add_column("Size", justify="right")
     table.add_column("Where")
     for item in plan.items:
+        drive = label(item.volume) if item.volume else ""
         where_text = (
-            item.volume or ""
+            escape(drive)
             if item.available
-            else f"[warning]{escape(item.volume or 'not stored')} (unavailable)[/warning]"
+            else f"[warning]{escape(drive or 'not stored')} (unavailable)[/warning]"
         )
         table.add_row(escape(item.path), format_bytes(item.size), where_text)
     console.print(table)
@@ -658,6 +660,8 @@ def files_gather(
     ctx = get_ctx()
     try:
         svc = ctx.file_access_svc
+        to = svc.drive_key(to)  # a key or a label: the key from here on
+        shown = svc.volume_label(to)
         items = svc.chosen(selection, on, name)
         if dry_run:  # the move's usual preview; nothing is downloaded or moved
             p = svc.plan_move(items, to)
@@ -665,7 +669,7 @@ def files_gather(
             if p.from_server:
                 console.print(
                     f"{p.from_server} file(s) would be downloaded from the server "
-                    f"straight onto '{escape(to)}'."
+                    f"straight onto '{escape(shown)}'."
                 )
             if p.copied:
                 console.print(
@@ -674,7 +678,7 @@ def files_gather(
                 )
             if p.repointed:
                 console.print(
-                    f"[dim]{p.repointed} file(s) are on '{escape(to)}' already: "
+                    f"[dim]{p.repointed} file(s) are on '{escape(shown)}' already: "
                     "these records will use those copies (nothing copied).[/dim]"
                 )
             if p.freed_bytes:
@@ -694,7 +698,7 @@ def files_gather(
         ctx.close()
     if downloaded:
         console.print(
-            f"Downloaded {downloaded} file(s) from the server onto '{escape(to)}'."
+            f"Downloaded {downloaded} file(s) from the server onto '{escape(shown)}'."
         )
     if plan.copied:
         console.print(
@@ -704,7 +708,7 @@ def files_gather(
     if not shas:
         if not downloaded:
             console.print(
-                f"[dim]Every file that can move is already on '{escape(to)}'.[/dim]"
+                f"[dim]Every file that can move is already on '{escape(shown)}'.[/dim]"
             )
         return
     _start(FileAccessService.move_spec(shas, to, _records_of(items)), dry_run)

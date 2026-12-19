@@ -333,14 +333,15 @@ def gather_files(
     answered and nothing is done. 422 when they are all already there."""
     items = _picked(body, ctx, progress)
     svc = ctx.file_access_svc
+    try:
+        volume = svc.drive_key(body.volume)  # a key or a label: the key
+    except NotFoundError as e:
+        raise HTTPException(404, detail=str(e))
     if dry_run:
-        try:
-            plan = svc.plan_move(items, body.volume)
-        except NotFoundError as e:
-            raise HTTPException(404, detail=str(e))
+        plan = svc.plan_move(items, volume)
         return JSONResponse({"plan": vars(plan)}, status_code=200)
     try:
-        shas, downloaded, _ = svc.to_move(items, body.volume, progress)
+        shas, downloaded, _ = svc.to_move(items, volume, progress)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     except CivexError as e:
@@ -351,7 +352,7 @@ def gather_files(
             return JSONResponse(
                 {
                     "transfer_id": None,
-                    "volume": body.volume,
+                    "volume": volume,
                     "files": 0,
                     "bytes": 0,
                     "downloaded": downloaded,
@@ -359,14 +360,16 @@ def gather_files(
                 status_code=200,
             )
         raise HTTPException(
-            422, detail=f"Every file that can move is already on '{body.volume}'."
+            422,
+            detail="Every file that can move is already on "
+            f"'{svc.volume_label(volume)}'.",
         )
     record = jobs.start(
-        svc.move_spec(shas, body.volume, sorted({i.record_id for i in items}))
+        svc.move_spec(shas, volume, sorted({i.record_id for i in items}))
     )
     return {
         "transfer_id": record.id,
-        "volume": body.volume,
+        "volume": volume,
         "files": record.plan.files if record.plan else len(shas),
         "bytes": record.plan.bytes if record.plan else 0,
         "downloaded": downloaded,
