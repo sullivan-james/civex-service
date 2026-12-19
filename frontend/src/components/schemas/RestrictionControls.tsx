@@ -694,9 +694,11 @@ export function UnitControl({ desc, rules, set }: ControlProps) {
         value={value}
         placeholder="none (plain number)"
         aria-label={desc.label}
-        onChange={(e) =>
+        onChange={(e) => {
           set(desc.key, e.target.value.trim() ? e.target.value : undefined)
-        }
+          // A code given with the old unit is not the new one's.
+          set('unit_code', undefined)
+        }}
         className="w-48"
       />
       <datalist id="restriction-units">

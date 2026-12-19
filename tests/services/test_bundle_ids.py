@@ -87,3 +87,28 @@ def test_release_json_names_the_project(ctx: AppContext, tmp_path: Path):
             manifest = json.loads(zf.read("bundle.json"))
     origin = str(ctx.sync_repo.meta().project_id)
     assert written["project_id"] == manifest["project_id"] == origin
+
+
+def test_a_copy_follows_its_origin_from_the_bundles_design(
+    ctx: AppContext, others: Projects, tmp_path: Path
+):
+    """The bundle's design (with the origin's ids) is the base a copy is at:
+    a rename in the origin since then is one rename on the copy."""
+    path = _bundle(ctx, tmp_path)
+    manifest = json.loads(zipfile.ZipFile(path).read("bundle.json"))
+    base = {"schemas": manifest["schemas"], "collections": manifest["collections"]}
+    copy = others("copy")
+    copy.bundle_svc.import_bundle(path, copy=True)
+    copy.commit()
+    ctx.schema_svc.update_field("sample", "depth", new_name="depth_m")
+    ctx.commit()
+    changes = copy.design_svc.changes(base, ctx.design_svc.current())
+    # The rename, and the record name template that follows it.
+    assert sorted((c.kind, c.target, c.attr) for c in changes) == [
+        ("change", "schema", "display_template"),
+        ("rename", "field", "name"),
+    ]
+    keys = [c.key for c in changes]
+    result = copy.design_svc.apply(base, ctx.design_svc.current(), keys)
+    assert sorted(result.applied) == sorted(keys) and not result.failed
+    assert [f.name for f in copy.schema_svc.get("sample").fields] == ["depth_m"]

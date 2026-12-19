@@ -247,10 +247,7 @@ WIRE_FIELDS: dict[str, frozenset[str]] = {
 # `snapshot_for`; applied in the peer router, never in the core): a kind, or a
 # kind's field, and the version it travels from.
 KINDS_SINCE: dict[str, int] = {"dashboard": 4, "note": 4}
-FIELDS_SINCE: dict[str, dict[str, int]] = {
-    "schema": {"charts": 4, "term": 9},
-    "field": {"description": 9, "term": 9},
-}
+FIELDS_SINCE: dict[str, dict[str, int]] = {"schema": {"charts": 4}}
 
 
 def kinds_for(protocol: int) -> tuple[str, ...]:

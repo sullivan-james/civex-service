@@ -191,12 +191,13 @@ civex schema lint                                                # names that ar
 ### Descriptions and terms
 
 A field (like a schema) can have a **description**: free text saying what it
-holds, shown to people and written into exports. A field or a schema can also
+holds, shown to people and carried in bundles and releases. A field or a schema can also
 name a **term**: the concept it stands for in a shared vocabulary, as a web
 address (an absolute IRI, such as
 `http://vocab.nerc.ac.uk/collection/P01/current/ADEPZZ01/`). civex checks only
 that a term is an IRI; tools that read a release use it to match your fields
-with other people's. In the app a field's term is under **More**.
+with other people's. In the app a field's term is under **More rules** (**More** for a type
+with no rules).
 
 ```bash
 civex schema add-field sample depth --type float --unit m \
