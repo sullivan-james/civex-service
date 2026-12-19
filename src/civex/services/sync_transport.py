@@ -30,6 +30,13 @@ from typing import Any
 
 from civex import keys
 from civex.domain.dtos import DirectPart, DirectUpload
+from civex.services.transfer_gate import (
+    HALTED,
+    STOPPING,
+    Stop,
+    TransferGate,
+    open_gate,
+)
 from civex.domain.sync import (
     FILE_NOT_STORED,
     NotStored,
@@ -194,9 +201,11 @@ class HttpSyncTransport:
     # Big files sent at once: their parts share one pool, and the round trips
     # that open and finish one overlap the parts of the other.
     upload_large_files = 2
-    # Asked between the parts of a big file: True ends the upload (the parts
-    # sent stay with the authority, for the next try) with `UploadStopped`.
-    cancel: Callable[[], bool] | None = None
+    # Asked at every part boundary, up and down (`transfer_gate`): a file no
+    # longer wanted ends its upload with `UploadStopped` (the parts sent stay
+    # with the authority, for the next try) and its download unfinished. The
+    # sender sets its own for a pass; otherwise one that always says yes.
+    gate: TransferGate = open_gate()
     # And how many files it may download at once.
     download_threads = 6
 
@@ -209,6 +218,7 @@ class HttpSyncTransport:
         self._base = base_url.rstrip("/")
         self._credentials = credentials
         self._timeout = timeout
+        self.gate = open_gate()
         # One keep-alive client for everything this transport says (and the
         # presigned storage URLs it is sent to, which never get the session).
         self._shared = _shared_for(self._base, credentials)
@@ -459,8 +469,13 @@ class HttpSyncTransport:
         pool = self._storage()
         try:
             for sha, source, size, ticket, target, etags in sending:
-                if failure is not None or (self.cancel is not None and self.cancel()):
+                if failure is not None:
                     break
+                why = self.gate.why_not(sha)
+                if why in (HALTED, STOPPING):
+                    break  # the rest are left for the next pass
+                if why is not None:
+                    continue  # this file no longer goes: not answered
                 self._window.take(size)
                 flying.append(
                     (
@@ -548,6 +563,11 @@ class HttpSyncTransport:
         None when the authority stored it, else why not; a file the answer
         does not mention is not in the dict. Raises `SyncError` when the
         request itself fails: then nothing is known to have arrived."""
+        # (Small files have no parts: each is asked about once, before. A
+        # pass stopping still sends what it held back: it is on its way.)
+        items = [item for item in items if self.gate.unwanted(item[0]) is None]
+        if not items:
+            return {}
         body = _PackBody(items)
 
         def send() -> dict[str, Any]:
@@ -577,6 +597,8 @@ class HttpSyncTransport:
         }
 
     def upload_file(self, sha256: str, source: UploadSource, size: int) -> None:
+        if self.gate.unwanted(sha256) is not None:
+            raise UploadStopped()  # no longer to go (its parts are asked too)
         start = source.tell()
         big = size > PARTS_MIN_BYTES
         if self._offers(DIRECT_FILES) and self._upload_direct(sha256, source, size):
@@ -640,7 +662,7 @@ class HttpSyncTransport:
 
             self._again_if_expired(send)
 
-        _in_parts(source, size, part_size, held, put, self.cancel)
+        _in_parts(source, size, part_size, held, put, self.gate.checker(sha256))
         self._json(
             "POST",
             f"/files/{sha256}/parts/complete",
@@ -758,7 +780,9 @@ class HttpSyncTransport:
                     log.debug("a part's URL was refused (%s): asking again", e)
                     again(number, url)
 
-        _in_parts(source, size, target.part_size, set(etags), put, self.cancel)
+        _in_parts(
+            source, size, target.part_size, set(etags), put, self.gate.checker(sha256)
+        )
         return [{"number": n, "etag": etags[n]} for n in sorted(etags)]
 
     def _resumed(
@@ -844,9 +868,7 @@ class HttpSyncTransport:
             self._offers(FILE_PACK_DOWNLOADS) or self._offers(DIRECT_FILES)
         )
 
-    def fetch_pack(
-        self, shas: list[str], stop: threading.Event | None = None
-    ) -> PackAnswer:
+    def fetch_pack(self, shas: list[str], stop: Stop | None = None) -> PackAnswer:
         """Ask for many files in one request. Whatever arrived whole is kept
         (each slice of one spool), and the rest is named in `alone` for the
         caller to ask for one at a time: a request that fails before anything
@@ -854,6 +876,19 @@ class HttpSyncTransport:
         garbled) costs only the files after the cut."""
         if self._offers(DIRECT_FILES):
             return self._fetch_linked(shas, stop)
+        # A file no longer wanted is not asked for: left to the caller, alone.
+        unwanted = [s for s in shas if self.gate.unwanted(s) is not None]
+        if unwanted:
+            asked = [s for s in shas if s not in set(unwanted)]
+            answer = (
+                self.fetch_pack(asked, stop)
+                if asked
+                else PackAnswer(
+                    spool=tempfile.SpooledTemporaryFile(max_size=PACK_SPOOL_BYTES)
+                )
+            )
+            answer.alone += unwanted
+            return answer
         body = json.dumps({"sha256": shas}).encode("utf-8")
         answer = PackAnswer(
             spool=tempfile.SpooledTemporaryFile(max_size=PACK_SPOOL_BYTES)
@@ -921,9 +956,7 @@ class HttpSyncTransport:
             answer.close()
             raise
 
-    def _fetch_linked(
-        self, shas: list[str], stop: threading.Event | None = None
-    ) -> PackAnswer:
+    def _fetch_linked(self, shas: list[str], stop: Stop | None = None) -> PackAnswer:
         """Many files straight from storage: one request for where (`POST
         /files/downloads`), then each small one fetched from its URL, as many
         at once as the storage window lets, into one spool (a slice each, as a
@@ -969,7 +1002,9 @@ class HttpSyncTransport:
             spool = answer.spool
 
             def fetch(sha: str, at: int, size: int, url: str) -> str | None:
-                if stop is not None and stop.is_set():
+                # This file's stop (the gate's), and the caller's.
+                mine = self.gate.stop_for(sha, stop)
+                if mine.is_set():
                     return None
                 for attempt in range(1, DOWNLOAD_PART_TRIES + 1):
                     digest = hashlib.sha256()
@@ -977,6 +1012,8 @@ class HttpSyncTransport:
                     try:
                         with self._open_storage(url, sha) as reply:
                             while chunk := reply.read(_CHUNK):
+                                if mine.is_set():
+                                    return None  # asked for alone, if at all
                                 if got + len(chunk) > size:
                                     raise SyncError("A file came down too long")
                                 digest.update(chunk)
@@ -1102,7 +1139,7 @@ class HttpSyncTransport:
 
         return read()
 
-    def fetch_file(self, sha256: str, stop: threading.Event | None = None) -> Any:
+    def fetch_file(self, sha256: str, stop: Stop | None = None) -> Any:
         """A file's bytes from the server in a spool, read from its start; None
         when the server has not got it (or it was stopped). The first request
         asks for the first range: a small file comes whole in it, a big one
@@ -1112,12 +1149,14 @@ class HttpSyncTransport:
         presigned download that ignored the range) is one stream, never asked
         for again. The caller checks the hash of the whole, and closes the
         spool."""
+        if stop is None:  # still asked between chunks, in the one place
+            stop = self.gate.stop_for(sha256)
         try:
             return self._fetch_file(sha256, stop)
         finally:
             self._storage_urls.pop(sha256, None)
 
-    def _fetch_file(self, sha256: str, stop: threading.Event | None) -> Any:
+    def _fetch_file(self, sha256: str, stop: Stop | None) -> Any:
         reply: Reply | None = None
         if url := self._linked.pop(sha256, None):
             # A batch of links gave its URL: the first range straight there.
@@ -1156,7 +1195,7 @@ class HttpSyncTransport:
         reply: Reply,
         out: Any,
         at: int,
-        stop: threading.Event | None,
+        stop: Stop | None,
         digest: Any = None,
     ) -> int:
         """Write a reply's body to `out` from offset `at`; the offset after it.
@@ -1177,7 +1216,7 @@ class HttpSyncTransport:
         return at
 
     def _stream_from(
-        self, sha256: str, total: int, stop: threading.Event | None, first: Reply
+        self, sha256: str, total: int, stop: Stop | None, first: Reply
     ) -> Any:
         spool = tempfile.SpooledTemporaryFile(max_size=FILE_SPOOL_BYTES)
         try:
@@ -1221,7 +1260,7 @@ class HttpSyncTransport:
         self,
         sha256: str,
         total: int,
-        stop: threading.Event | None,
+        stop: Stop | None,
         first: Reply,
     ) -> Any:
         """The ranges after the first (which `first` holds) are fetched by the
@@ -1242,7 +1281,9 @@ class HttpSyncTransport:
                 done.add(begin)
                 keep(done)
 
-        def put(reply: Reply, at: int, last: int) -> None:
+        def put(reply: Reply, at: int, last: int) -> bool:
+            """Write the range; True only when all of it is on disk (a stop
+            part-way leaves it unnoted, whatever the stop says later)."""
             with reply:
                 while chunk := reply.read(_CHUNK):
                     if at + len(chunk) > last + 1:
@@ -1252,9 +1293,12 @@ class HttpSyncTransport:
                         out.write(chunk)
                     at += len(chunk)
                     if failed.is_set() or (stop is not None and stop.is_set()):
-                        return
+                        return at == last + 1
             if at != last + 1:
                 raise SyncError("A range came down cut short", retryable=True)
+            return True
+
+        short = threading.Event()  # a range left part-way by a stop
 
         def fetch(begin: int, answer: Reply | None = None) -> None:
             if begin in done:  # arrived on an earlier try
@@ -1264,12 +1308,17 @@ class HttpSyncTransport:
             last = min(total, begin + DOWNLOAD_PART_BYTES) - 1
             for attempt in range(1, DOWNLOAD_PART_TRIES + 1):
                 if failed.is_set() or (stop is not None and stop.is_set()):
+                    short.set()
                     if answer is not None:
                         answer.close()
                     return
                 try:
-                    put(answer or self._open_range(sha256, begin, last), begin, last)
-                    if not (failed.is_set() or (stop is not None and stop.is_set())):
+                    whole = put(
+                        answer or self._open_range(sha256, begin, last), begin, last
+                    )
+                    if not whole:
+                        short.set()
+                    elif not failed.is_set():
                         arrived(begin)
                     return
                 except (OSError, SyncError) as e:
@@ -1302,7 +1351,7 @@ class HttpSyncTransport:
                     error = error or e
             if error is not None:
                 raise error
-            if stop is not None and stop.is_set():
+            if short.is_set() or (stop is not None and stop.is_set()):
                 return None  # not all of it came: what did stays for next time
             complete = True
             out.seek(0)
@@ -1765,7 +1814,8 @@ def _part_size_for(size: int) -> int:
 
 
 class UploadStopped(Exception):
-    """An upload was ended between parts because the sender is stopping."""
+    """An upload was ended between parts because it is no longer wanted (the
+    sender is stopping, or this file is no longer to go: `transfer_gate`)."""
 
 
 _lane_lock = threading.Lock()
@@ -1807,7 +1857,7 @@ def _in_parts(
     part_size: int,
     held: set[int],
     put: Callable[[int, memoryview], None],
-    stop: Callable[[], bool] | None = None,
+    stop: Callable[[], bool],
 ) -> None:
     """Read `source` a part at a time and `put` each (but those in `held`)
     through the shared part pool. One thread per file reads, in order, so the
@@ -1846,7 +1896,7 @@ def _in_parts(
                 continue
             if failure:
                 break
-            if stop is not None and stop():
+            if stop():
                 stopped = True
                 break
             buf = buffers.get()
@@ -1855,7 +1905,7 @@ def _in_parts(
             except BaseException:
                 buffers.put(buf)
                 raise
-            if failure or (stop is not None and stop()):
+            if failure or stop():
                 stopped = not failure
                 budget.release(charged)
                 buffers.put(buf)

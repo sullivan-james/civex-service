@@ -35,6 +35,7 @@ from civex.domain.query import RecordQuery
 from civex.project import Project, live_channel
 from civex.store_copy import CopyResult as CopyResult
 from civex.store_copy import copy_objects as copy_objects
+from civex.services.transfer_gate import TransferGate as TransferGate
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
@@ -919,6 +920,7 @@ def build_context(
 
     record_svc.files_from_server = lambda: _sync().fetches_files
     record_svc.not_on_server = lambda shas: _sync().not_on_server(shas)
+    record_svc.cancelled_transfers = lambda: _sync().cancelled()
     record_svc.server_lacks = lambda shas: _sync().server_lacks(shas)
 
     def _recently_received(

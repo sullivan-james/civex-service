@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from civex.domain.exceptions import ValidationError
+from civex.services.transfer_gate import TransferGate, open_gate
 
 _SHA = re.compile(r"[0-9a-f]{64}")
 _CHUNK = 1024 * 1024
@@ -49,6 +50,9 @@ class CopyResult:
     bytes_copied: int = 0
     # How the copied ones travelled: "link", "copy", "server_side", "stream".
     methods: dict[str, int] = field(default_factory=dict)
+    # Not copied because the copy was no longer wanted (`gate`): left for
+    # another run, nothing of them stored.
+    stopped: list[str] = field(default_factory=list)
 
 
 def copy_objects(
@@ -59,6 +63,7 @@ def copy_objects(
     on_progress: Callable[[int, int], None] | None = None,
     commit: Callable[[], None] | None = None,
     workers: int | None = None,
+    gate: TransferGate | None = None,
 ) -> CopyResult:
     """Copy the files `shas` (sha256 hex) from `source` to `destination`, both
     stores from `civex.context.make_store`.
@@ -77,7 +82,12 @@ def copy_objects(
 
     `workers` files at once where a bucket is on either side (default
     `S3_WORKERS`; 1 is one at a time); drive to drive is always one at a time
-    (a link or a local copy gains nothing from more)."""
+    (a link or a local copy gains nothing from more).
+
+    `gate` (`civex.services.transfer_gate`) is asked before each file: one
+    no longer wanted is not copied and is listed in `stopped`. (A copy has
+    no smaller boundary a caller can see: a file under way finishes.)"""
+    gate = gate or open_gate()
     wanted = list(dict.fromkeys(shas))
     for sha in wanted:
         if not isinstance(sha, str) or not _SHA.fullmatch(sha):
@@ -96,12 +106,21 @@ def copy_objects(
     done = result.skipped
     if on_progress and done:
         on_progress(done, total)
+
+    def go(sha: str) -> bool:
+        why = gate.why_not(sha)
+        gate.done(sha)  # asked once: a copy has no smaller boundary
+        if why is None:
+            return True
+        result.stopped.append(sha)
+        return False
+
     if (workers is None or workers > 1) and _bucket_on_a_side(source, destination):
         moves: Iterator[tuple[str, tuple[str, int] | None]] = _copy_parallel(
-            source, destination, todo, workers
+            source, destination, todo, workers, go
         )
     else:
-        moves = ((sha, _copy_one(source, destination, sha)) for sha in todo)
+        moves = ((sha, _copy_one(source, destination, sha)) for sha in todo if go(sha))
     for sha, moved in moves:
         if moved is None:
             result.absent.append(sha)
@@ -136,7 +155,11 @@ def _bucket_on_a_side(source: Any, destination: Any) -> bool:
 
 
 def _copy_parallel(
-    source: Any, destination: Any, shas: list[str], workers: int | None
+    source: Any,
+    destination: Any,
+    shas: list[str],
+    workers: int | None,
+    go: Callable[[str], bool],
 ) -> Iterator[tuple[str, tuple[str, int] | None]]:
     """`_copy_one` for each, several at once, yielded in order on the
     caller's thread: where each is (a drive path, a bucket size) is asked here,
@@ -167,6 +190,8 @@ def _copy_parallel(
 
     def jobs() -> Iterator[tuple[str, Any, int]]:
         for sha in shas:  # read on this thread, as the pool frees up
+            if not go(sha):
+                continue
             if src_s3:
                 size = sizes.get(sha)
                 yield sha, size, size or 0

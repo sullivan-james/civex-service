@@ -890,3 +890,29 @@ def test_a_files_transfer_ignores_content_that_is_stored_nowhere(
     )
 
     assert outcome.status == STATUS_COMPLETED and outcome.progress.files_done == 0
+
+
+def test_a_move_asks_the_transfer_gate_at_every_chunk(
+    ctx: AppContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one check (`transfer_gate`) is what stops a move: asked between
+    files and for each file's chunks as they are reported."""
+    from collections import Counter
+
+    from civex.services.transfer_gate import TransferGate
+
+    _volumes(ctx, tmp_path, "a", "b")
+    files = _put_on(ctx, "a", 2, size=4000)
+    asked: Counter[str] = Counter()
+    real = TransferGate.why_not
+
+    def why_not(self, sha):
+        asked[sha] += 1
+        return real(self, sha)
+
+    monkeypatch.setattr(TransferGate, "why_not", why_not)
+    outcome = _run(ctx, _drain(["a"], ["b"]))
+    assert outcome.status == STATUS_COMPLETED
+    assert asked[""] >= len(files)  # between files
+    for sha in files:
+        assert asked[sha] >= 1  # its chunks

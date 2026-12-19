@@ -9,6 +9,12 @@ import {
   TEMPORARILY_UNAVAILABLE,
 } from '../../utils/hostedFiles'
 import { useFileLocationDisplay } from '../../hooks/useFileLocationDisplay'
+import {
+  useCancelFiles,
+  useFetchFilesNow,
+  useRemoteStatus,
+  useSendFilesNow,
+} from '../../hooks/useRemote'
 import { useLoadedVolumeLabel, useVolumeLabel } from '../../hooks/useStore'
 import { formatSize } from '../../utils/storage'
 import { PlaceStatus, VolumeStatus } from '../files/Where'
@@ -202,14 +208,16 @@ function DownloadLink({
 function chipText(file: FileLike, label: (key: string) => string): string {
   const loc = file.location
   if (!loc) return ''
-  if (loc.state === 'remote') return 'not on this computer'
+  if (loc.state === 'remote')
+    return loc.cancelled ? 'download cancelled' : 'not on this computer'
   if (loc.state === 'arriving') return 'uploading'
   if (loc.state === 'kept') return 'kept on devices'
   if (loc.state === 'absent') return 'missing'
   if (loc.volume === null) return 'location unknown'
   if (loc.available === false)
     return `${label(loc.volume)} · ${loc.state.replace('_', ' ')}`
-  if (loc.sent === false) return `${label(loc.volume)} · not on the server yet`
+  if (loc.sent === false)
+    return `${label(loc.volume)} · ${loc.cancelled ? 'upload cancelled' : 'not on the server yet'}`
   return label(loc.volume)
 }
 
@@ -377,9 +385,10 @@ function FileLocationPanel({
             </>
           )}
         </p>
-        {loc.sent === false && loc.volume && (
+        {loc.sent === false && loc.volume && !loc.cancelled && (
           <p className="text-fg-muted">{NOT_SENT}</p>
         )}
+        <TransferControl file={file} />
         {loc.available === false && loc.volume && (
           <Link
             to={`/settings/storage/volumes/${encodeURIComponent(loc.volume)}`}
@@ -401,5 +410,45 @@ function FileLocationPanel({
         </div>
       )}
     </div>
+  )
+}
+
+/** Cancel a file's upload or download, or, once cancelled, send or fetch
+ * it again. Downloads are offered a Cancel only while files are coming. */
+function TransferControl({ file }: { file: FileLike }) {
+  const { data } = useRemoteStatus()
+  const cancel = useCancelFiles()
+  const send = useSendFilesNow()
+  const fetchNow = useFetchFilesNow()
+  const loc = file.location
+  if (!loc) return null
+  const up = loc.sent === false && loc.volume !== null
+  const down = loc.state === 'remote'
+  if (!up && !down) return null
+  const sha256 = [file.sha256]
+  if (loc.cancelled)
+    return (
+      <p className="flex flex-wrap items-center gap-2 text-fg-muted">
+        {up ? 'Upload cancelled.' : 'Download cancelled.'}
+        <Button
+          size="sm"
+          disabled={send.isPending || fetchNow.isPending}
+          onClick={() =>
+            up ? send.mutate({ sha256 }) : fetchNow.mutate({ sha256 })
+          }
+        >
+          {up ? 'Send now' : 'Fetch'}
+        </Button>
+      </p>
+    )
+  if (down && !data?.files_progress) return null
+  return (
+    <Button
+      size="sm"
+      disabled={cancel.isPending}
+      onClick={() => cancel.mutate({ sha256, direction: up ? 'up' : 'down' })}
+    >
+      {up ? 'Cancel upload' : 'Cancel download'}
+    </Button>
   )
 }

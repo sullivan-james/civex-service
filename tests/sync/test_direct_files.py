@@ -202,3 +202,106 @@ def test_an_older_desktop_is_refused_a_direct_upload_before_it_sends(
         laptop.sync_svc.send_files()
     assert not [k for _, k in bucket.objects if "/incoming/" in k]
     assert laptop.sync_svc.status().files_to_send == 1
+
+
+def test_every_direct_part_and_linked_download_asks_the_transfer_gate(
+    project, server, bucket, monkeypatch
+):
+    """Straight to and from the bucket, the one check (`transfer_gate`) is
+    asked for each part sent and for each file fetched by a link."""
+    from collections import Counter
+
+    from civex.services.transfer_gate import TransferGate
+
+    url, (invite, invite2), authority, direct = server
+    if not direct:
+        pytest.skip("only a bucket's presigned uploads and links")
+    monkeypatch.setattr(s3_module, "SINGLE_PUT_MAX", 64)
+    monkeypatch.setattr(s3_module, "PART_SIZE", 1024)
+    monkeypatch.setattr(sync_service, "LARGE_FILE_BYTES", 1000)
+    monkeypatch.setattr(sync_transport, "DIRECT_PACK_FILE_MAX", 1000)
+    asked: Counter[str] = Counter()
+    real = TransferGate.why_not
+
+    def why_not(self, sha):
+        asked[sha] += 1
+        return real(self, sha)
+
+    monkeypatch.setattr(TransferGate, "why_not", why_not)
+    laptop = project("laptop")
+    record = build_study(laptop)
+    big = os.urandom(3 * 1024 * 1024 + 1)  # four parts (whole MiB each)
+    ref = _with_file(laptop, record, big)
+    laptop.schema_svc.add_field("encounter", "note", "file")
+    small = laptop.file_svc.store_bytes(b"a small note", "note.bin")
+    laptop.record_svc.update(
+        str(record.id), {"scan": ref.to_dict(), "note": small.to_dict()}
+    )
+    laptop.commit()
+    assert laptop.sync_svc.connect(url, invite) == "seeded"
+    laptop.commit()
+    laptop.sync_svc.sync()
+    laptop.sync_svc.send_files()
+    laptop.commit()
+    assert authority.file_svc.retrieve(ref.sha256) == big
+    assert asked[ref.sha256] >= 4  # each part
+
+    asked.clear()
+    phone = project("phone")
+    assert phone.sync_svc.connect(url, invite2) == "joined"
+    phone.config.sync.download_files = "all"
+    phone.config_store.save(phone.config)
+    phone.commit()
+    phone.sync_svc.sync()
+    phone.commit()
+    assert phone.sync_svc.fetch_files().fetched == 2
+    assert asked[ref.sha256] >= 2  # alone, in ranges: between them
+    assert asked[small.sha256] >= 1  # by its link, with others
+
+
+def test_a_direct_upload_and_a_linked_download_stop_when_the_gate_says_no(
+    project, server, bucket, monkeypatch
+):
+    """Told by its gate that a file is no longer wanted, a bucket upload
+    sends none of it and a linked download fetches none of it."""
+    import io
+
+    from civex.services.transfer_gate import TransferGate
+
+    url, (invite, invite2), authority, direct = server
+    if not direct:
+        pytest.skip("only a bucket's presigned uploads and links")
+    laptop = project("laptop")
+    record = build_study(laptop)
+    content = b"a small note"
+    ref = _with_file(laptop, record, content)
+    assert laptop.sync_svc.connect(url, invite) == "seeded"
+    laptop.commit()
+    laptop.sync_svc.sync()
+    no = TransferGate(cancelled=lambda: {ref.sha256})
+    up = laptop.sync_svc.transport()
+    try:
+        up.gate = no
+        answer = up.upload_direct_batch(
+            [(ref.sha256, io.BytesIO(content), len(content))]
+        )
+        assert ref.sha256 not in answer
+    finally:
+        up.close()
+    assert not authority.file_svc.exists(ref.sha256)
+
+    laptop.sync_svc.send_files()
+    laptop.commit()
+    phone = project("phone")
+    assert phone.sync_svc.connect(url, invite2) == "joined"
+    phone.commit()
+    down = phone.sync_svc.transport()
+    try:
+        down.gate = no
+        got = down.fetch_pack([ref.sha256])
+        try:
+            assert ref.sha256 not in got.files
+        finally:
+            got.close()
+    finally:
+        down.close()

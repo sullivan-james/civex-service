@@ -118,6 +118,28 @@ Files move in the background, on their own, beside syncing.
   links, and a big download is kept in `_civex/incoming` with the ranges that
   arrived, so a try after a stop fetches only the others. An authority with its
   files on drives streams them as before.
+- **A change of mind stops a file mid-way:** every transfer asks, at each
+  part (each chunk or range of a download), whether it is still wanted, from
+  the settings as they are now, wherever they were changed (here, or on
+  another device and synced). A field set to keep its files on devices stops
+  its uploads at the next part, and a collection set to fetch its files when
+  opened stops its background downloads the same way; the other files carry on.
+  What arrived is kept for a later try (parts with the authority, ranges in
+  `_civex/incoming`) and nothing stored is removed; a clean-up
+  (`civex store gc`) later removes uploads that were never finished, after a
+  day.
+- **Cancelling:** **Cancel upload** / **Cancel download** on a file (click its
+  chip) stops that transfer at its next part, and **Stop all** in the status
+  bar cancels everything queued (files added later move as usual). A
+  cancelled file stays where it is (here, or on the server) until that file
+  is sent or fetched again: its own **Send now** / **Fetch**, opening it,
+  **Send them** / **Fetch them** on the cancelled files, or
+  `civex sync send <hash>` / `civex sync fetch <hash>` (`--cancelled` for all
+  of them). A plain Send now or `civex sync send` leaves cancels as they are.
+  From the command line: `civex sync cancel <hash>...` or
+  `civex sync cancel --all`. Nothing is deleted; the list is kept on this
+  computer only (`_civex/cancelled_transfers.json`), and a cancel on a file
+  that went up or came down anyway is dropped.
 - **Packs and parts:** small files go many to a request (`file_packs`; about
   32 MiB or 100 files, four requests at a time, answered per file), and a big
   file goes in 16 MiB parts four at a time (S3 multipart in a bucket, else

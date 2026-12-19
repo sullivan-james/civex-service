@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import re
 import json
 import tempfile
 import logging
@@ -119,6 +120,8 @@ from civex.services.sync_lock import sync_holder, sync_lock, sync_running
 from civex.services import ssh_tunnel, transfer_budget
 from civex.services import upload_pacer
 from civex.services.sync_transport import UploadStopped
+from civex.services.transfer_gate import TransferGate, open_gate
+from civex.services.transfer_holds import DOWN, UP, TransferHolds
 from civex.services.transfer_notes import TransferNotes
 
 # Changes per push. The authority settles at most 500 in one request
@@ -348,6 +351,15 @@ class RecordSyncState:
 
 
 @dataclass
+class HoldChange:
+    """What a cancel, or lifting one, changed: how many files, and the
+    hashes given that matched nothing (not cited here, or not cancelled)."""
+
+    changed: int
+    unknown: list[str] = field(default_factory=list)
+
+
+@dataclass
 class SyncStatus:
     configured: bool
     remote: str | None
@@ -394,6 +406,10 @@ class SyncStatus:
     # This copy was made from an authority that held history before it: Activity
     # can read further back from the server (`SyncService.earlier`).
     earlier_history: bool = False
+    # Uploads and downloads a person cancelled (`cancel_files`): held where
+    # they are until sent or fetched again. Not counted in `files_to_send`.
+    files_cancelled_up: int = 0
+    files_cancelled_down: int = 0
 
 
 @dataclass
@@ -538,6 +554,8 @@ class SyncService:
         # Where `[sync]` is saved (config.toml for a local project); never
         # written to directly, so a hosted project's settings live elsewhere.
         self._config_store = config_store
+        # Transfers a person cancelled (this computer's, never synced).
+        self._holds = TransferHolds(config.civex_dir)
         self._repo = repo
         self._applier = applier
         self._audit = audit
@@ -606,6 +624,7 @@ class SyncService:
         owed = self._repo.count_unconfirmed() if self.fetches_files else 0
         arriving, missing = self.files_lacked()
         waiting = self.files_waiting() if owed else None
+        held_up, held_down = self.cancelled_counts()
         return SyncStatus(
             configured=self.configured,
             remote=self._config.sync.remote,
@@ -633,11 +652,97 @@ class SyncService:
             files_kept=self.files_kept(),
             files_not_here=self.files_not_here(),
             earlier_history=bool(meta.history_from and self.fetches_files),
-            files_to_send=(
-                waiting.ready + sum(n for _, n, _ in waiting.offline) if waiting else 0
+            files_to_send=max(
+                0,
+                (
+                    waiting.ready + sum(n for _, n, _ in waiting.offline)
+                    if waiting
+                    else 0
+                )
+                - held_up,
             ),
             files_waiting=waiting,
+            files_cancelled_up=held_up,
+            files_cancelled_down=held_down,
         )
+
+    # -- cancelling transfers (a person's choice, on this computer) ------------
+
+    def cancel_files(self, shas: list[str], direction: str | None = None) -> HoldChange:
+        """Cancel these files' transfers: an upload stops at its next part
+        and the file stays here, a download stops and the file stays on the
+        server, until that file is sent or fetched again (`send_again`,
+        `fetch_again`, opening it). Without `direction`, a file here is an
+        upload and one not here a download. Nothing stored is removed. A hash
+        no record here cites is not held, and is named in `unknown`."""
+        listed = list(dict.fromkeys(_a_hash(s) for s in shas))
+        cited: set[str] = (
+            set().union(*self._repo.citing_records(listed).values())
+            if listed
+            else set()
+        )
+        known = [s for s in listed if s in cited]
+        unknown = [s for s in listed if s not in cited]
+        if direction is not None:
+            return HoldChange(self._holds.hold(direction, known), unknown)
+        here = [s for s in known if self._files.exists(s)]
+        away = [s for s in known if s not in set(here)]
+        return HoldChange(
+            self._holds.hold(UP, here) + self._holds.hold(DOWN, away), unknown
+        )
+
+    def stop_all_files(self) -> tuple[int, int]:
+        """Cancel every upload and download queued now (those under way stop
+        at their next part). Files added later move as usual. How many
+        uploads and downloads were cancelled."""
+        up: list[str] = []
+        after = ""
+        while page := self._repo.referenced_shas(after, 1000, unconfirmed=True):
+            up += page
+            after = page[-1]
+        down: list[str] = []
+        kept = self._kept_collections(self._config_store.load())
+        after = ""
+        while rows := self._repo.files_not_here(after, 1000, None, kept):
+            down += [sha for sha, _ in rows]
+            after = rows[-1][0]
+        return self._holds.hold(UP, up), self._holds.hold(DOWN, down)
+
+    def send_again(self, shas: list[str] | None = None) -> HoldChange:
+        """Lift cancelled uploads (these, or with None every one): they go
+        with the next send. A hash that was not cancelled is in `unknown`."""
+        return self._lift(UP, shas)
+
+    def fetch_again(self, shas: list[str] | None = None) -> HoldChange:
+        """Lift cancelled downloads (these, or with None every one)."""
+        return self._lift(DOWN, shas)
+
+    def _lift(self, direction: str, shas: list[str] | None) -> HoldChange:
+        if shas is None:
+            return HoldChange(self._holds.release(direction), [])
+        listed = list(dict.fromkeys(_a_hash(s) for s in shas))
+        held = self._holds.held(direction)
+        return HoldChange(
+            self._holds.release(direction, listed),
+            [s for s in listed if s not in held],
+        )
+
+    def cancelled(self) -> tuple[frozenset[str], frozenset[str]]:
+        """The uploads and the downloads cancelled here."""
+        return self._holds.held(UP), self._holds.held(DOWN)
+
+    def cancelled_counts(self) -> tuple[int, int]:
+        """Cancelled uploads still not on the server, and cancelled
+        downloads still not here (a hold on a file that moved since, or that
+        no record cites any more, is not counted). Two queries at most."""
+        if not self.fetches_files:
+            return 0, 0
+        up, down = self.cancelled()
+        n_up = len(self._repo.unconfirmed_of(set(up))) if up else 0
+        n_down = (
+            len(self._repo.files_not_here("", len(down), sorted(down))) if down else 0
+        )
+        return n_up, n_down
 
     def record_sync(self, record_id: uuid.UUID) -> RecordSyncState:
         """One record's standing with the authority, cheaply: a grouped read
@@ -2751,22 +2856,20 @@ class SyncService:
         tracked: dict[str, list[Any]] = {}
         sizes: dict[str, int] = {}
         asked = [0.0]
-        stop_state: list[Any] = [
-            0.0,
-            False,
-        ]  # when should_stop was last asked, and its answer
+        # Whether each file is still to go, asked at every part boundary (and
+        # whether the pass ends: the caller stopping, another upload failing,
+        # a connect to another server): one check, `transfer_gate`.
+        gate = TransferGate(
+            should_stop=should_stop,
+            halted=lambda: failed.is_set() or switched.is_set(),
+            judge=self._not_to_send,
+            cancelled=lambda: self._holds.held(UP),
+        )
 
         def stopping(fresh: bool = False) -> bool:
             """Whether the caller wants the pass to end (asked at most twice a
             second except `fresh`; once yes, always yes)."""
-            if should_stop is None:
-                return False
-            if not stop_state[1]:
-                now = time.monotonic()
-                if fresh or now - stop_state[0] >= 0.5:
-                    stop_state[0] = now
-                    stop_state[1] = bool(should_stop())
-            return bool(stop_state[1])
+            return gate.stopping(fresh)
 
         def over() -> bool:
             if seconds is None:
@@ -2899,12 +3002,11 @@ class SyncService:
         pack_bytes = 0
         failed = threading.Event()
         group_began: list[float] = []
-        # Between the parts of a big file: stop when another upload failed or
-        # the caller is stopping (what was sent stays with the authority).
-        if hasattr(transport, "cancel"):
-            transport.cancel = lambda: (
-                failed.is_set() or switched.is_set() or stopping()
-            )
+        # Between the parts of a big file: stop when the file is no longer to
+        # go, another upload failed or the caller is stopping (what was sent
+        # stays with the authority).
+        if hasattr(transport, "gate"):
+            transport.gate = gate
 
         def run(f: BinaryIO, sha: str, size: int) -> dict[str, str | None]:
             try:
@@ -2967,7 +3069,15 @@ class SyncService:
         def keep(shas: list[str], answer: dict[str, str | None]) -> None:
             for sha in shas:
                 if sha not in answer:
+                    # Stopped on its way because it is no longer to go (its
+                    # fields now keep it on the devices): settled as one that
+                    # stays. Else left for the next pass.
+                    why = gate.unwanted(sha)
+                    gate.done(sha)
+                    if why is not None:
+                        stays(sha, why)
                     continue
+                gate.done(sha)
                 said_ = answer[sha]
                 if said_ is None:
                     arrived.append(sha)
@@ -2992,6 +3102,7 @@ class SyncService:
                 raise
             self._repo.confirm_on_server(arrived)
             self._commit()
+            self._holds.release(UP, arrived)  # went anyway: no hold to keep
             report.sent += len(arrived)
             for sha in arrived:
                 log.debug("sent file %s", sha[:12])
@@ -3064,6 +3175,7 @@ class SyncService:
                     timeout=0.25,
                     return_when=FIRST_COMPLETED,
                 )
+                gate.refresh()  # is what is on its way still to go?
                 say()  # bytes move while it goes
             entry = finished[0]
             if entry[1].exception() is not None:
@@ -3112,6 +3224,7 @@ class SyncService:
                         timeout=0.25,
                         return_when=FIRST_COMPLETED,
                     )
+                    gate.refresh()
                     say()  # bytes move while the small files go
             failed.clear()
             inflight = 0  # the group is settled (or failed): nothing in flight
@@ -3195,6 +3308,12 @@ class SyncService:
             else:
                 try:
                     transport.upload_file(sha, _Counting(f, went), size)
+                except UploadStopped:
+                    why = gate.unwanted(sha)
+                    gate.done(sha)
+                    if why is not None:
+                        stays(sha, why)
+                    return  # else left for the next pass
                 except SyncError as e:
                     if e.code != FILE_NOT_STORED:
                         raise
@@ -3219,7 +3338,7 @@ class SyncService:
             last = ""
             while raw:
                 last = raw[-1]
-                kept = self._repo.kept_on_devices(raw, rule)
+                kept = gate.judge(raw)
                 if kept and progress:
                     owed_up = self._repo.unconfirmed_of(set(kept))
                     total_files -= len(owed_up)
@@ -3237,7 +3356,6 @@ class SyncService:
                 )
             return [], last
 
-        rule = self.file_rule()
         page, scanned = sendable(page)
         say(force=True)
         try:
@@ -3314,10 +3432,17 @@ class SyncService:
                     began = time.monotonic()
                     why = self._upload(transport, sha, went, size)
                     spent += time.monotonic() - began
+                    unwanted = gate.unwanted(sha) if why is _STOPPED else None
+                    gate.done(sha)
+                    if why is _STOPPED:
+                        if unwanted is not None:
+                            stays(sha, unwanted)
+                        continue  # else left for the next pass
                     if why is None:
                         same_server()
                         self._repo.confirm_on_server([sha])
                         self._commit()  # each file's arrival is kept, whatever follows
+                        self._holds.release(UP, [sha])
                         report.sent += 1
                         log.debug("sent file %s", sha[:12])
                     if isinstance(why, NotStored):
@@ -3343,12 +3468,24 @@ class SyncService:
                         "could not record the files that arrived", exc_info=True
                     )
             finally:
-                if hasattr(transport, "cancel"):
-                    transport.cancel = None
+                if hasattr(transport, "gate"):
+                    transport.gate = open_gate()
                 if pool is not None:
                     pool.shutdown(wait=True)
                 if big_pool is not None:
                     big_pool.shutdown(wait=True)
+
+    def _not_to_send(self, shas: list[str]) -> dict[str, str]:
+        """Of these files, those no longer to go to the authority, each with
+        why: every field citing it is set to keep it on the devices that have
+        it, or the authority does not store its kind. Read fresh (what was
+        committed since, a setting that came by sync, is seen)."""
+        self._commit()  # a new read: what other connections committed shows
+        kept = self._repo.kept_on_devices(shas, self.file_rule())
+        return {
+            sha: why or "its fields keep it on the devices that have it"
+            for sha, why in kept.items()
+        }
 
     def _upload(
         self,
@@ -3368,6 +3505,8 @@ class SyncService:
                 return "it isn't on this computer"
             with self._files.open(sha) as f:
                 transport.upload_file(sha, _Counting(f, on_bytes), size)
+        except UploadStopped:
+            return _STOPPED  # no longer wanted: the parts sent are kept
         except VolumeUnavailableError as e:
             return str(e)
         except FileNotFoundError:
@@ -4000,11 +4139,30 @@ class SyncService:
             "keep" if self._config.sync.download_files == "all" else "opened"
         )
 
-    def _kept_collections(self) -> set[uuid.UUID]:
+    def _kept_collections(self, config: Config | None = None) -> set[uuid.UUID]:
+        """The collections whose files are kept on this computer, by the
+        settings given (else those the service was opened with)."""
+        sync = (config or self._config).sync
+        default = "keep" if sync.download_files == "all" else "opened"
         return {
             cid
             for cid in self._repo.live_collections()
-            if self.collection_mode(str(cid)) == "keep"
+            if (sync.collection_files.get(str(cid)) or default) == "keep"
+        }
+
+    def _not_to_fetch(self, shas: list[str]) -> dict[str, str]:
+        """Of these files, those the background download no longer wants,
+        each with why: no collection that keeps its files here cites them now
+        (the settings and records as they are now, not as the pass began)."""
+        self._commit()  # a new read: what other connections committed shows
+        kept = self._kept_collections(self._config_store.load())
+        wanted = {
+            sha for sha, _ in self._repo.files_not_here("", len(shas), shas, kept)
+        }
+        return {
+            sha: "its collection's files are fetched when opened"
+            for sha in shas
+            if sha not in wanted and not self._files.exists(sha)
         }
 
     def _collection_id(self, ref: str) -> uuid.UUID:
@@ -4184,7 +4342,22 @@ class SyncService:
         # The background download fetches only what this computer keeps; a
         # file asked for by hash (opened, exported) comes whatever its
         # collection's setting.
-        collections = self._kept_collections() if shas is None else None
+        # (The settings as stored now, as the check below reads them.)
+        collections = (
+            self._kept_collections(self._config_store.load()) if shas is None else None
+        )
+        # Whether each file is still to come, asked between its chunks and
+        # ranges: the pass stopping, or (in the background) its collection no
+        # longer keeping its files here. One check, `transfer_gate`.
+        if shas is not None:
+            # Asked for by name (opened, exported, fetched): a person asking
+            # for it lifts its cancel.
+            self._holds.release(DOWN, shas)
+        gate = TransferGate(
+            should_stop=should_stop,
+            judge=self._not_to_fetch if shas is None else None,
+            cancelled=lambda: self._holds.held(DOWN),
+        )
         started = time.monotonic()
         # Several files come at once where the transport allows it: each is
         # read off the line by a pool thread into a spool (memory, spilling to
@@ -4195,6 +4368,8 @@ class SyncService:
         threads = max(1, int(getattr(transport, "download_threads", 1)))
         pool = ThreadPoolExecutor(threads) if threads > 1 else None
         window = threads * 2
+        if hasattr(transport, "gate"):  # asked by its own loops too (links)
+            transport.gate = gate
         # Where the authority takes it, small files come many to a request (a
         # pack: one answer held in one spool, each file a slice of it); the
         # authority says which are too big for one, and those are fetched alone.
@@ -4222,24 +4397,45 @@ class SyncService:
 
             def watch() -> None:
                 while not finished.wait(0.5):
-                    try:
-                        if should_stop():
-                            asked_to_stop.set()
-                            stop.set()
-                            return
-                    except Exception:  # noqa: BLE001 - a failing check is no stop
+                    if gate.stopping(fresh=True):
+                        asked_to_stop.set()
+                        stop.set()
                         return
 
             threading.Thread(target=watch, daemon=True, name="fetch-stop").start()
 
         def pull(sha: str) -> Any:
-            """The file's bytes in a spool, or None when the authority hasn't
-            got it. Runs on a pool thread: touches the transport only."""
+            """The file's bytes in a spool, None when the authority hasn't
+            got it, or `_UNWANTED` when it stopped because it is no longer to
+            come. Runs on a pool thread: touches the transport only."""
             if stop.is_set():
                 return None
+            if gate.unwanted(sha) is not None:
+                return _UNWANTED  # (a pack left it to be asked for alone)
+            mine = gate.stop_for(sha, stop)
+            got = _pull(sha, mine)
+            if gate.stopping():  # the pass ends: seen here first, maybe
+                asked_to_stop.set()
+                stop.set()
+            if mine.is_set():
+                # Stopped during this attempt (and the stop holds for all of
+                # it, even if a cancel was lifted meanwhile). A file that came
+                # whole is kept unless it is no longer wanted; one cut short is
+                # not, and nothing is noted against the server (a big one's
+                # ranges stay for next time). A pass that ends leaves it for
+                # the next one; a file no longer wanted is simply not here.
+                whole = got is not None and getattr(got, "digest", sha) == sha
+                if whole and (stop.is_set() or gate.unwanted(sha) is None):
+                    return got
+                if got is not None:
+                    got.close()
+                return None if stop.is_set() else _UNWANTED
+            return got
+
+        def _pull(sha: str, mine: Any) -> Any:
             try:
                 if fetch_whole is not None:
-                    return fetch_whole(sha, stop)
+                    return fetch_whole(sha, mine)
                 chunks = transport.file_chunks(sha)
             except FileNotFoundError:
                 return None
@@ -4248,7 +4444,7 @@ class SyncService:
             )
             try:
                 for chunk in chunks:
-                    if stop.is_set():
+                    if mine.is_set():
                         break
                     spool.write(chunk)
                 spool.seek(0)
@@ -4274,6 +4470,7 @@ class SyncService:
             if not switched.is_set():
                 if arrived:
                     self._repo.confirm_on_server(arrived)  # it came from there
+                    self._holds.release(DOWN, arrived)  # came anyway
                 if lacked:
                     # A file asked for by name (opened) doesn't lengthen the
                     # background wait.
@@ -4350,6 +4547,9 @@ class SyncService:
                 # No write stays open while the next answer is awaited: what
                 # has arrived so far is committed first.
                 record()
+            while not future.done():
+                wait([future], timeout=0.25)
+                gate.refresh()  # is what is on its way still to come?
             try:
                 settle(items, future, packed)
             finally:
@@ -4358,7 +4558,10 @@ class SyncService:
         def settle(items, future, packed) -> None:
             if not packed:
                 sha, collection = items[0]
+                gate.done(sha)
                 spool = future.result()
+                if spool is _UNWANTED:
+                    return  # no longer to come: nothing noted, nothing kept
                 if spool is None:
                     if not stop.is_set():
                         lacks([sha])
@@ -4376,6 +4579,8 @@ class SyncService:
                 finally:
                     spool.close()
                 return
+            for sha, _ in items:
+                gate.done(sha)
             answer = future.result()
             if answer is None:
                 return
@@ -4444,7 +4649,12 @@ class SyncService:
                 if not page:
                     break
                 after = page[-1][0]
+                # Settings now (a collection set to fetch only when opened
+                # since the pass began): those are not asked for.
+                unwanted = gate.judge(sha for sha, _ in page)
                 for sha, collection in page:
+                    if sha in unwanted:
+                        continue
                     if switched.is_set() or stop.is_set():
                         report.stopped = True
                         stopped = True
@@ -4488,9 +4698,11 @@ class SyncService:
             for _, future, packed in flying:
                 if not future.cancelled() and future.exception() is None:
                     got = future.result()
-                    if got is not None:
+                    if got is not None and got is not _UNWANTED:
                         got.close()
             flying.clear()
+            if hasattr(transport, "gate"):
+                transport.gate = open_gate()
             record()
             if asked_to_stop.is_set():
                 report.stopped = True  # what is left waits for the next pass
@@ -5195,6 +5407,26 @@ class _NotYet(Exception):
 class _Local(str):
     """Why a file could not be sent that is about this computer's copy, not the
     authority's answer (the answer for a file is None, or a reason from it)."""
+
+
+_HASH = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _a_hash(sha: str) -> str:
+    """A file's hash as given (64 hex digits), else ValidationError."""
+    sha = sha.strip().lower()
+    if not _HASH.match(sha):
+        raise ValidationError(f"Not a file hash: '{sha[:70]}'")
+    return sha
+
+
+class _Stopped(str):
+    """An upload ended between parts because it is no longer wanted."""
+
+
+_STOPPED = _Stopped("stopped")
+# A download that ended because the file is no longer to come.
+_UNWANTED = object()
 
 
 def _sent(transport: object) -> int:

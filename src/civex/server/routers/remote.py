@@ -5,7 +5,8 @@ is `/sync/v1`; this is for people.)"""
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Literal
 
 from civex import __version__
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -23,6 +24,7 @@ from civex.server.deps import allows, get_ctx, requires
 from civex.server.models import WorkflowRunResponse
 from civex.services import link_state
 from civex.services.sync_jobs import sync_jobs
+from civex.services.sync_service import HoldChange
 
 router = APIRouter(prefix="/remote", tags=["sync"])
 
@@ -131,6 +133,17 @@ class RemoteStatusResponse(BaseModel):
         default=None,
         description="Why files not on the server yet haven't gone; null when "
         "there are none.",
+    )
+    files_cancelled_up: int = Field(
+        default=0,
+        description="Uploads a person cancelled (`POST /remote/files/cancel`): "
+        "the files stay here until sent again (`POST /remote/files/send`). Not "
+        "in `files_to_send`.",
+    )
+    files_cancelled_down: int = Field(
+        default=0,
+        description="Downloads a person cancelled: the files stay on the server "
+        "until fetched again (`POST /remote/files/fetch`) or opened.",
     )
     last_result: SyncResultResponse | None = Field(
         default=None,
@@ -527,6 +540,8 @@ def _status(ctx: AppContext) -> RemoteStatusResponse:
         files_not_here=s.files_not_here,
         earlier_history=s.earlier_history,
         files_to_send=s.files_to_send,
+        files_cancelled_up=s.files_cancelled_up,
+        files_cancelled_down=s.files_cancelled_down,
         files_waiting=(
             FilesWaitingResponse(
                 ready=w.ready,
@@ -664,14 +679,91 @@ def sync_now(ctx: AppContext = Depends(get_ctx)):
     return {"requested": True}
 
 
+class FilesChosenRequest(BaseModel):
+    sha256: list[str] | None = Field(
+        default=None,
+        description="Cancelled files to move again (by hash): their cancel is "
+        "lifted. Absent: a cancel stays.",
+    )
+    cancelled: bool = Field(
+        default=False,
+        description="Lift every cancel this way (send or fetch the cancelled "
+        "files too).",
+    )
+
+
+def _lifted(change: HoldChange) -> dict[str, Any]:
+    return {"requested": True, "lifted": change.changed, "unknown": change.unknown}
+
+
+def _lift(
+    lift: Callable[[list[str] | None], HoldChange], body: FilesChosenRequest | None
+) -> HoldChange:
+    """What the body asks to lift: every cancel, those named, or none."""
+    if body is not None and body.cancelled:
+        return lift(None)
+    if body is not None and body.sha256:
+        return lift(body.sha256)
+    return lift([])
+
+
+class CancelFilesRequest(BaseModel):
+    sha256: list[str] = Field(description="The files whose transfer to cancel.")
+    direction: Literal["up", "down"] | None = Field(
+        default=None,
+        description="up or down; null: a file on this computer is an upload, "
+        "one not here a download.",
+    )
+
+
 @router.post("/files/send", status_code=202, dependencies=[requires(REMOTE_DIAL)])
-def send_files_now(ctx: AppContext = Depends(get_ctx)):
-    """Send the files the authority lacks now. Files go on their own, beside
-    syncing (a sync moves records only); `GET /remote` shows how far it has got."""
+def send_files_now(
+    body: FilesChosenRequest | None = None, ctx: AppContext = Depends(get_ctx)
+):
+    """Send the files the authority lacks now. A cancelled upload stays
+    cancelled unless named in `sha256`, or `cancelled` lifts every one (an
+    unknown hash is listed in `unknown`). Files go on their own, beside
+    syncing (a sync moves records only); `GET /remote` shows how far it has
+    got."""
     if not ctx.sync_svc.fetches_files:
         raise HTTPException(400, detail="This project is not following an authority")
+    change = _lift(ctx.sync_svc.send_again, body)
     sync_jobs.send_now()
-    return {"requested": True}
+    return _lifted(change)
+
+
+@router.post("/files/fetch", status_code=202, dependencies=[requires(REMOTE_DIAL)])
+def fetch_files_now(
+    body: FilesChosenRequest | None = None, ctx: AppContext = Depends(get_ctx)
+):
+    """Download the files this computer keeps now. A cancelled download stays
+    cancelled unless named in `sha256`, or `cancelled` lifts every one."""
+    if not ctx.sync_svc.fetches_files:
+        raise HTTPException(400, detail="This project is not following an authority")
+    change = _lift(ctx.sync_svc.fetch_again, body)
+    sync_jobs.fetch_now(ctx.sync_svc.files_to_try())
+    return _lifted(change)
+
+
+@router.post("/files/cancel", dependencies=[requires(REMOTE_DIAL)])
+def cancel_files(body: CancelFilesRequest, ctx: AppContext = Depends(get_ctx)):
+    """Cancel these files' transfers: an upload stops at its next part and the
+    file stays here, a download stops and the file stays on the server, until
+    sent or fetched again. Nothing is deleted."""
+    if not ctx.sync_svc.fetches_files:
+        raise HTTPException(400, detail="This project is not following an authority")
+    change = ctx.sync_svc.cancel_files(body.sha256, body.direction)
+    return {"cancelled": change.changed, "unknown": change.unknown}
+
+
+@router.post("/files/stop", dependencies=[requires(REMOTE_DIAL)])
+def stop_all_files(ctx: AppContext = Depends(get_ctx)):
+    """Cancel every upload and download queued now (those under way stop at
+    their next part). Files added later move as usual."""
+    if not ctx.sync_svc.fetches_files:
+        raise HTTPException(400, detail="This project is not following an authority")
+    up, down = ctx.sync_svc.stop_all_files()
+    return {"uploads": up, "downloads": down}
 
 
 # -- reviews waiting on the server for the person this computer belongs to ---

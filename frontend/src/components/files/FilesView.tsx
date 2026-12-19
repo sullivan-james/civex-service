@@ -643,7 +643,7 @@ function Sending({ unsent }: { unsent: number }) {
         <Button
           size="sm"
           disabled={sendNow.isPending}
-          onClick={() => sendNow.mutate()}
+          onClick={() => sendNow.mutate(undefined)}
         >
           Send now
         </Button>

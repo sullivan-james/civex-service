@@ -169,6 +169,15 @@ class UploadBusyError(CivexError):
     retryable = True
 
 
+class TransferHoldsBusyError(CivexError):
+    """The list of cancelled transfers was being changed elsewhere (another
+    window, the command line) for longer than a change waits: nothing was
+    changed, ask again."""
+
+    kind = "transfer_holds_busy"
+    retryable = True
+
+
 class DatabaseUnavailableError(CivexError):
     """Raised when a docker-managed project's database can't be reached/recovered."""
 
