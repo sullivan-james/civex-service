@@ -62,6 +62,7 @@ from civex.server.query_params import record_query
 from civex.server.routers.file_access import report_progress
 from civex.services.archive import write_zip
 from civex.services.progress import Progress
+from civex.domain.geo import is_geometry
 from civex.services.table_files import write_table
 
 T = TypeVar("T")
@@ -1098,12 +1099,15 @@ def export_records_csv(
         # order), never the records themselves.
         field_names: list[str] = []
         seen: set[str] = set()
+        points: set[str] = set()  # locations: each gets `_lat`/`_lon` columns
         for page in pages():
             for r in page:
-                for k in r.data:
+                for k, v in r.data.items():
                     if k not in seen:
                         seen.add(k)
                         field_names.append(k)
+                    if is_geometry(v):
+                        points.add(k)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
@@ -1129,6 +1133,6 @@ def export_records_csv(
     with temp_paths() as tmp:
         path = new_temp_path(".csv")
         tmp.append(path)
-        write_table(path, "csv", columns, rows())
+        write_table(path, "csv", columns, rows(), points=points)
         tmp.remove(path)
         return serve(path, "text/csv", f"{collection_name}.csv")

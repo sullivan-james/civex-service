@@ -143,7 +143,8 @@ write coordinates:
 N 56° 07.2' W 3° 24.6'                      POINT(-3.41 56.12)
 ```
 
-Exports and CSVs write a point as `lat, lon`, and other shapes as GeoJSON. A point
+Exports write a location as GeoJSON (longitude first), and tables in `csv`,
+`tsv` and `xlsx` add `<field>_lat` and `<field>_lon` columns for a point. A point
 may carry `uncertainty_m` and an elevation (negative for depth). A `--bbox` with
 west greater than east crosses the 180th meridian.
 
