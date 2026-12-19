@@ -87,7 +87,7 @@ class BundleImportResponse(BaseModel):
     )
     workflows: int
     workflow_files: int = Field(
-        default=0, description="Text files of the workflows' folders written."
+        default=0, description="The workflows' script files written (text only)."
     )
     workflows_dropped: int = Field(
         default=0,
