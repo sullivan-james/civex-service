@@ -110,3 +110,22 @@ def test_export_csv_invalid_where_filter_returns_422(client: TestClient) -> None
         "/api/collections/study/export.csv", params={"where": "not-a-filter"}
     )
     assert resp.status_code == 422
+
+
+def test_export_csv_gives_a_location_its_latitude_and_longitude(
+    client: TestClient,
+) -> None:
+    client.post("/api/schemas", json={"name": "site"})
+    client.post("/api/schemas/site/fields", json={"name": "place", "type": "geo"})
+    client.post("/api/collections", json={"name": "study"})
+    client.post(
+        "/api/collections/study/records",
+        json={
+            "schema_name": "site",
+            "data": {"place": {"type": "Point", "coordinates": [-3.41, 56.12]}},
+        },
+    )
+
+    (row,) = _rows(client.get("/api/collections/study/export.csv"))
+    assert (row["place_lat"], row["place_lon"]) == ("56.12", "-3.41")
+    assert row["place"] == '{"type":"Point","coordinates":[-3.41,56.12]}'

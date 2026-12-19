@@ -269,19 +269,9 @@ def is_geometry(value: Any) -> bool:
 
 
 def to_text(geometry: dict[str, Any]) -> str:
-    """Text for a CSV cell that `parse_text` reads back unchanged.
-
-    A plain point is "latitude, longitude"; anything else (including a point
-    that carries a depth or an uncertainty) is compact GeoJSON.
-    """
-    coords = geometry.get("coordinates")
-    if (
-        set(geometry) <= {"type", "coordinates"}
-        and geometry.get("type") == "Point"
-        and isinstance(coords, list)
-        and len(coords) == 2
-    ):
-        return f"{coords[1]}, {coords[0]}"
+    """Text for a table cell that `parse_text` reads back unchanged: compact
+    GeoJSON, longitude first, for a point as for any other geometry. Never
+    "latitude, longitude", whose order a reader would have to guess."""
     return json.dumps(geometry, separators=(",", ":"))
 
 

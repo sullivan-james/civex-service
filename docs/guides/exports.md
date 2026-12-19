@@ -58,8 +58,11 @@ added.
 ## Tables
 
 Formats: `csv`, `tsv`, `xlsx` (numbers stay numbers), `json` (joined values
-nest), `jsonl` (one record per line, for very large tables). A point is written
-`lat, lon` and a list as JSON in every format.
+nest), `jsonl` (one record per line, for very large tables). A list is written
+as JSON in every format. A location is GeoJSON, longitude first; in `csv`,
+`tsv` and `xlsx` its column is followed by `<field>_lat` and `<field>_lon`
+(numbers, blank for a line or an area), as in a
+[Python table](python.md), so no tool has to guess the order of a pair.
 
 A table has three independent choices:
 

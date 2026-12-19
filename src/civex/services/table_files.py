@@ -7,7 +7,7 @@ import csv
 import json
 import re
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Collection, Iterable
 
 from civex.domain import tables
 
@@ -21,15 +21,49 @@ def write_table(
     columns: list[str],
     batches: Iterable[list[dict[str, Any]]],
     sheet: str = "Sheet",
+    points: Collection[str] = (),
 ) -> int:
     """Write the rows to `dest` in `fmt`; returns how many rows were written. A
-    row is a dict keyed by column; a value it lacks is blank."""
+    row is a dict keyed by column; a value it lacks is blank. In a text or
+    spreadsheet format each column in `points` (a location) is followed by
+    `<column>_lat` and `<column>_lon`; json and jsonl keep the GeoJSON alone."""
     tables.check_format(fmt)
+    if points and fmt not in ("json", "jsonl"):
+        columns, batches = _split_points(columns, batches, points)
     if fmt in tables.TEXT_FORMATS:
         return _write_delimited(dest, fmt, columns, batches)
     if fmt == "xlsx":
         return _write_xlsx(dest, columns, batches, sheet)
     return _write_json(dest, fmt, batches)
+
+
+def _split_points(
+    columns: list[str],
+    batches: Iterable[list[dict[str, Any]]],
+    points: Collection[str],
+) -> tuple[list[str], Iterable[list[dict[str, Any]]]]:
+    wanted = [c for c in columns if c in points]
+    out = tables.point_columns(columns, wanted)
+    added = set(out) - set(columns)
+
+    def rows() -> Iterable[list[dict[str, Any]]]:
+        for batch in batches:
+            yield [
+                {
+                    **row,
+                    **{
+                        c + part: v
+                        for c in wanted
+                        for part, v in zip(
+                            tables.POINT_PARTS, tables.point_parts(row.get(c))
+                        )
+                        if c + part in added
+                    },
+                }
+                for row in batch
+            ]
+
+    return out, rows()
 
 
 def _write_delimited(
