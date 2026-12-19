@@ -83,19 +83,23 @@ project…**, above.
 ```bash
 civex bundle export --output backup.civex.zip
 civex bundle export --no-files --output light.civex.zip   # records cite the files, bytes left out
-civex bundle export --no-data --output structure.civex.zip # schemas and workflows only
+civex bundle export --no-data --output structure.civex.zip # the design: schemas, collections (empty), workflows
 civex bundle export --collection survey-2024               # one collection (repeatable)
 civex bundle show backup.civex.zip                         # what a bundle holds
 
 # into another project
 civex init other-project && cd other-project
 civex bundle import backup.civex.zip
+civex bundle import --workflows-off structure.civex.zip  # workflows arrive switched off
 ```
 
 Importing matches schemas and collections by name (one already there is
 reused, and a schema gains only the fields it lacks) and records by id (one
 already there, live or deleted, is left as it is), so a bundle can be imported
 again after more records were added. The import is one event in Activity.
+Workflows come with the text files of their own folders (the scripts their
+steps run). With `--workflows-off` every workflow arrives switched off, so
+nothing it would start runs until you switch it on.
 
 A bundle is **not** a full backup. It leaves out:
 

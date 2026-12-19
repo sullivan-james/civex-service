@@ -3,7 +3,9 @@
 One rule for `civex bundle export|import`, `GET /bundle`, `POST /bundle/import`
 and the app. A bundle (`domain/bundle.py`) is a zip: `bundle.json`,
 `records.jsonl` written a page of records at a time, the stored files its
-records cite (optional), and the project's workflows.
+records cite (optional), and the project's workflows with the text files of
+their folders. Without the records (`include_records` false) a bundle is the
+project's design: its schemas, its collections (empty) and its workflows.
 
 Reading one in: schemas by name (one already here only gains the fields it
 lacks), collections by name (one already here is reused), records by id (one
@@ -42,6 +44,7 @@ from civex.domain.bundle import (
 )
 from civex.domain.exceptions import (
     AlreadyExistsError,
+    CivexError,
     NotFoundError,
     ValidationError,
     VolumeUnavailableError,
@@ -54,6 +57,8 @@ from civex.services.file_service import FileService
 from civex.services.progress import Progress
 from civex.services.record_service import MAX_REPORTED, MAX_TRAIL_DEPTH, RecordService
 from civex.services.schema_service import SchemaService
+from civex.services.workflow_service import WorkflowService
+from civex.workflows.definition import set_enabled_text
 
 # Records written per commit while importing: a commit per record made a large
 # import dominated by fsyncs.
@@ -173,6 +178,8 @@ class ImportResult:
     # Files in the bundle whose bytes don't hash to their name: not stored.
     files_refused: int = 0
     workflows: int = 0
+    # Text files of the workflows' folders (their scripts) written.
+    workflow_files: int = 0
     # Workflow definitions the bundle carried that were not
     # installed because the host doesn't allow installing code (`install_code`
     # false): counted, never written.
@@ -198,6 +205,7 @@ class ImportResult:
             "files_missing": self.files_missing,
             "files_refused": self.files_refused,
             "workflows": self.workflows,
+            "workflow_files": self.workflow_files,
             "workflows_dropped": self.workflows_dropped,
             "members_skipped": [s.to_dict() for s in self.members_skipped],
         }
@@ -226,6 +234,13 @@ class BundleService:
         # The ids of the records the last walk chose (a query's or exactly
         # some), None when it took whole collections.
         self.written_ids: list[uuid.UUID] | None = None
+        # The project's workflows (`WorkflowService`), set by the context: a
+        # host keeps them in the project's library (`workflows_in_library`),
+        # not in `_civex/workflows`, so a bundle reads and writes them through
+        # the service there. The text files of each workflow's folder go
+        # through it everywhere.
+        self.workflows: WorkflowService | None = None
+        self.workflows_in_library = False
         # Injected by the context when this project follows a server: fetches
         # files not on a drive here (`SyncService.fetch_files`), so an export
         # from a computer that downloads files when opened carries them.
@@ -278,14 +293,7 @@ class BundleService:
                         progress.add_bytes(size)
             plan.files_unreachable = len(missing)
             plan.files_not_on_server = len(absent.intersection(missing))
-            workflows = 0
-            if options.include_workflows and self._civex_dir:
-                workflows = self._add_members(
-                    zf,
-                    self._civex_dir / "workflows",
-                    spec.WORKFLOWS_DIR,
-                    spec.WORKFLOW_SUFFIXES,
-                )
+            workflows = self._write_workflows(zf) if options.include_workflows else 0
             plan.workflows = workflows
             manifest = Manifest(
                 format=spec.FORMAT,
@@ -328,10 +336,10 @@ class BundleService:
             else None
         )
         self.written_ids = [r.id for r in chosen] if chosen is not None else None
+        # Without the records a bundle still names its collections (empty): a
+        # project's design is its kinds, its collections and its workflows.
         datasets: list[Any] = (
-            []
-            if not options.include_records
-            else source.collections()
+            source.collections()
             if source is not None
             else self._selected_collections(options, chosen)
         )
@@ -353,7 +361,9 @@ class BundleService:
             else None
         )
         total = (
-            source.total()
+            0
+            if not options.include_records
+            else source.total()
             if source is not None
             else len(chosen)
             if chosen is not None
@@ -368,8 +378,12 @@ class BundleService:
         )
         try:
             names = {d.id: d.name for d in datasets}
-            pages = (
-                source.pages() if source is not None else self._pages(datasets, chosen)
+            pages: Iterator[list[Any]] = (
+                iter(())
+                if not options.include_records
+                else source.pages()
+                if source is not None
+                else self._pages(datasets, chosen)
             )
             for page in pages:
                 for record in page:
@@ -439,10 +453,8 @@ class BundleService:
                 1 for sha in cited if not self._files.exists(sha)
             )
         self._cited = cited
-        if self._civex_dir and options.include_workflows:
-            plan.workflows = len(
-                self._members(self._civex_dir / "workflows", spec.WORKFLOW_SUFFIXES)
-            )
+        if options.include_workflows:
+            plan.workflows = len(self._workflow_stems())
         return plan, schemas, collections
 
     @staticmethod
@@ -656,17 +668,46 @@ class BundleService:
             and spec.member_name_problem(p.name, suffixes) is None
         )
 
-    def _add_members(
-        self,
-        zf: zipfile.ZipFile,
-        directory: Path,
-        prefix: str,
-        suffixes: tuple[str, ...],
-    ) -> int:
-        members = self._members(directory, suffixes)
-        for p in members:
-            zf.write(p, prefix + p.name)
-        return len(members)
+    def _workflow_stems(self) -> list[str]:
+        """The workflows a bundle carries: the library's on a host, else the
+        files of `_civex/workflows`."""
+        if self.workflows_in_library and self.workflows is not None:
+            return [Path(i["filename"]).stem for i in self.workflows.list_raw()]
+        if self._civex_dir is None:
+            return []
+        return [
+            p.stem
+            for p in self._members(
+                self._civex_dir / "workflows", spec.WORKFLOW_SUFFIXES
+            )
+        ]
+
+    def _write_workflows(self, zf: zipfile.ZipFile) -> int:
+        """Write the workflows, each with the text files of its own folder
+        (`steps/<workflow>/...`); returns how many workflows went in."""
+        stems: list[str] = []
+        if self.workflows_in_library and self.workflows is not None:
+            for item in self.workflows.list_raw():
+                zf.writestr(spec.WORKFLOWS_DIR + item["filename"], item["content"])
+                stems.append(Path(item["filename"]).stem)
+        elif self._civex_dir is not None:
+            for p in self._members(
+                self._civex_dir / "workflows", spec.WORKFLOW_SUFFIXES
+            ):
+                zf.write(p, spec.WORKFLOWS_DIR + p.name)
+                stems.append(p.stem)
+        if self.workflows is not None:
+            for stem in stems:
+                for path in self.workflows.list_files(stem):
+                    if not path.startswith(spec.STEPS_DIR):
+                        continue
+                    try:
+                        text = self.workflows.read_script(path)
+                    except ValidationError:
+                        continue  # not a text file: a bundle carries text only
+                    if text is not None:
+                        zf.writestr(path, text)
+        return len(stems)
 
     # -- import ------------------------------------------------------------
 
@@ -682,20 +723,27 @@ class BundleService:
         label: str | None = None,
         *,
         install_code: bool = True,
+        workflows_off: bool = False,
     ) -> ImportResult:
         """Read a bundle into this project. See the module docstring for what
         is new, what is reused and what is left out. With `install_code`
         false (a host that runs no workflows of its own) the
         bundle's workflow definitions are counted in the result
-        but never written."""
+        but never written. With `workflows_off` each workflow arrives switched
+        off: a copy of another project's design must not start runs here
+        until a person switches them on."""
         result = ImportResult()
         with self._open(path) as zf:
             manifest = self._manifest(zf)
             if self._batch is not None:
                 with self._batch("import", label or path.name):
-                    self._import(zf, manifest, result, progress, install_code)
+                    self._import(
+                        zf, manifest, result, progress, install_code, workflows_off
+                    )
             else:
-                self._import(zf, manifest, result, progress, install_code)
+                self._import(
+                    zf, manifest, result, progress, install_code, workflows_off
+                )
         if self._after_bulk_write is not None and result.records_added:
             self._after_bulk_write()
         return result
@@ -707,12 +755,13 @@ class BundleService:
         result: ImportResult,
         progress: Progress | None,
         install_code: bool,
+        workflows_off: bool = False,
     ) -> None:
         self._import_schemas(manifest.schemas, result)
         self._import_collections(manifest.collections, result)
         if spec.RECORDS in zf.namelist():
             self._import_records(zf, manifest, result, progress)
-        self._import_members(zf, result, install_code)
+        self._import_members(zf, result, install_code, workflows_off)
 
     def _import_formulas(self, fields: list[tuple[str, dict[str, Any]]]) -> None:
         """Add formula fields once every other field exists: a round adds each
@@ -995,39 +1044,102 @@ class BundleService:
         stored.add(sha)
 
     def _import_members(
-        self, zf: zipfile.ZipFile, result: ImportResult, install_code: bool = True
+        self,
+        zf: zipfile.ZipFile,
+        result: ImportResult,
+        install_code: bool = True,
+        workflows_off: bool = False,
     ) -> None:
-        """Workflows, written into the project as the files they
-        are. Without
-        `install_code` nothing is written: the ones that would have been are
-        counted as dropped."""
-        if install_code and self._civex_dir is None:
+        """Workflows, and the text files of their folders. Without
+        `install_code` nothing is written: the workflows that would have been
+        are counted as dropped. With `workflows_off` each arrives switched off
+        (`enabled: false`), so nothing it would start runs until a person
+        switches it on.
+
+        Into `_civex/workflows` each is written as the file it is (one already
+        there is replaced). Into a host's library each is saved like any
+        workflow, so checked: one that fails the check, or whose name a
+        workflow here already has, is skipped and named."""
+        prefix = spec.WORKFLOWS_DIR
+        names = [
+            n[len(prefix) :]
+            for n in zf.namelist()
+            if n.startswith(prefix) and n != prefix
+        ]
+        if not names:
             return
-        for prefix, suffixes, folder, counter in (
-            (spec.WORKFLOWS_DIR, spec.WORKFLOW_SUFFIXES, "workflows", "workflows"),
-        ):
-            names = [
-                n[len(prefix) :]
-                for n in zf.namelist()
-                if n.startswith(prefix) and n != prefix
-            ]
-            if not names:
+        if not install_code:
+            result.workflows_dropped += len(names)
+            return
+        in_library = self.workflows_in_library and self.workflows is not None
+        if not in_library and self._civex_dir is None:
+            return
+        here = set(self._workflow_stems()) if in_library else set()
+        written: set[str] = set()
+        for name in names:
+            member = prefix + name
+            problem = spec.member_name_problem(name, spec.WORKFLOW_SUFFIXES)
+            stem = Path(name).stem
+            if problem is None and stem in here:
+                problem = "a workflow of that name is already here"
+            text: str | None = None
+            if problem is None and (in_library or workflows_off):
+                try:
+                    text = zf.read(member).decode("utf-8")
+                except UnicodeDecodeError:
+                    problem = "it is not a text file"
+            if problem is None and text is not None and workflows_off:
+                text = set_enabled_text(text, False)
+            if problem is None and in_library:
+                assert self.workflows is not None and text is not None
+                try:
+                    self.workflows.save(stem, text)
+                    self._commit()
+                except (CivexError, ValueError) as e:
+                    problem = str(e) or "it is not a workflow this project can run"
+            elif problem is None:
+                assert self._civex_dir is not None
+                target = self._civex_dir / "workflows"
+                target.mkdir(parents=True, exist_ok=True)
+                if text is not None:
+                    (target / name).write_text(text, encoding="utf-8")
+                else:
+                    with zf.open(member) as src, (target / name).open("wb") as dst:
+                        shutil.copyfileobj(src, dst, _CHUNK)
+            if problem:
+                result.members_skipped.append(Skipped(member, problem))
                 continue
-            if not install_code:
-                key = counter + "_dropped"
-                setattr(result, key, getattr(result, key) + len(names))
+            result.workflows += 1
+            written.add(stem)
+        self._import_steps(zf, result, written)
+
+    def _import_steps(
+        self, zf: zipfile.ZipFile, result: ImportResult, written: set[str]
+    ) -> None:
+        """The text files of the folders of the workflows just written
+        (`steps/<workflow>/...`), through the workflow service; a file of any
+        other folder is left out."""
+        if self.workflows is None or not written:
+            return
+        for member in zf.namelist():
+            parts = member.split("/")
+            if (
+                not member.startswith(spec.STEPS_DIR)
+                or member.endswith("/")
+                or len(parts) < 3
+                or parts[1] not in written
+            ):
                 continue
-            assert self._civex_dir is not None
-            target = self._civex_dir / folder
-            target.mkdir(parents=True, exist_ok=True)
-            for name in names:
-                problem = spec.member_name_problem(name, suffixes)
-                if problem:
-                    result.members_skipped.append(Skipped(prefix + name, problem))
-                    continue
-                with zf.open(prefix + name) as src, (target / name).open("wb") as dst:
-                    shutil.copyfileobj(src, dst, _CHUNK)
-                setattr(result, counter, getattr(result, counter) + 1)
+            try:
+                self.workflows.write_script(member, zf.read(member).decode("utf-8"))
+                self._commit()
+            except UnicodeDecodeError:
+                result.members_skipped.append(Skipped(member, "it is not a text file"))
+                continue
+            except (CivexError, ValueError) as e:
+                result.members_skipped.append(Skipped(member, str(e)))
+                continue
+            result.workflow_files += 1
 
     # -- reading -------------------------------------------------------------
 

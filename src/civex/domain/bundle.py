@@ -31,6 +31,9 @@ MANIFEST = "bundle.json"
 RECORDS = "records.jsonl"
 FILES_DIR = "files/"
 WORKFLOWS_DIR = "workflows/"
+# The text files of the workflows' own folders (`steps/<workflow>/...`: the
+# scripts their steps run), under their path in the project.
+STEPS_DIR = "steps/"
 EXTENSION = ".civex.zip"
 
 # A workflow member keeps its own name inside the bundle: one plain

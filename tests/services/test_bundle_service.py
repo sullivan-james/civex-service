@@ -158,9 +158,43 @@ def test_without_files_or_data(ctx: AppContext, other: AppContext, tmp_path: Pat
 
     structure = tmp_path / "structure.zip"
     plan = ctx.bundle_svc.export(structure, ExportOptions(include_records=False))
-    assert plan.records == 0 and plan.collections == []
+    assert plan.records == 0 and plan.files == 0
+    assert sorted(plan.collections) == ["empty", "study"]
     with zipfile.ZipFile(structure) as zf:
         assert spec.RECORDS not in zf.namelist()
+        assert not any(n.startswith(spec.FILES_DIR) for n in zf.namelist())
+        manifest = json.loads(zf.read(spec.MANIFEST))
+    assert manifest["records"] == 0
+    assert {c["name"]: c["scope"] for c in manifest["collections"]} == {
+        "study": "global",
+        "empty": "local",
+    }
+
+
+def test_a_design_arrives_with_its_collections_empty(
+    ctx: AppContext, tmp_path: Path
+) -> None:
+    """A bundle without the records is the project's design: schemas, fields,
+    display templates, charts and collections, and not one record or file."""
+    _study(ctx)
+    path = tmp_path / "design.zip"
+    ctx.bundle_svc.export(
+        path, ExportOptions(include_records=False, include_files=False)
+    )
+    projects = Projects(tmp_path / "fresh")
+    try:
+        fresh = projects("fresh")
+        result = fresh.bundle_svc.import_bundle(path)
+        fresh.commit()
+        assert (result.schemas_new, result.collections_new) == (3, 2)
+        assert result.records_added == 0 and result.files_added == 0
+        study = {d.name: d for d in fresh.dataset_svc.list_all(with_count=True)}
+        assert study["study"].record_count == 0
+        assert study["study"].timezone == "Europe/London"
+        encounter = fresh.schema_svc.get("encounter")
+        assert encounter.display_template == "{depth}" and encounter.charts
+    finally:
+        projects.close()
 
 
 def test_only_some_collections(ctx: AppContext, make_schema, tmp_path: Path):
@@ -350,6 +384,34 @@ def test_workflows_travel_as_files(
         other_dir / "workflows" / "tidy.yaml"
     ).read_text() == "name: tidy\nsteps: []\n"
     assert not (other_dir / "escape.py").exists()
+
+
+def test_workflows_can_arrive_switched_off_with_their_scripts(
+    ctx: AppContext, other: AppContext, project_dir: Path, tmp_path: Path
+) -> None:
+    civex_dir = project_dir / "_civex"
+    (civex_dir / "workflows").mkdir(exist_ok=True)
+    (civex_dir / "workflows" / "tidy.yaml").write_text(
+        "name: tidy\nenabled: true\nsteps: []\n"
+    )
+    ctx.workflow_svc.write_script("steps/tidy/clean.py", "x = 1\n")
+    path = tmp_path / "b.zip"
+    ctx.bundle_svc.export(path, ExportOptions(include_records=False))
+    with zipfile.ZipFile(path) as zf:
+        assert "steps/tidy/clean.py" in zf.namelist()
+        # A script of a folder no workflow in the bundle has is never written.
+        zf_names = zf.namelist()
+    assert "workflows/tidy.yaml" in zf_names
+    with zipfile.ZipFile(path, "a") as zf:
+        zf.writestr("steps/other/stray.py", "y = 1\n")
+    result = other.bundle_svc.import_bundle(path, workflows_off=True)
+    other.commit()
+    assert (result.workflows, result.workflow_files) == (1, 1)
+    other_dir = other.config.civex_dir
+    text = (other_dir / "workflows" / "tidy.yaml").read_text()
+    assert "enabled: false" in text and "enabled: true" not in text
+    assert (other_dir / "steps" / "tidy" / "clean.py").read_text() == "x = 1\n"
+    assert not (other_dir / "steps" / "other").exists()
 
 
 def test_what_is_not_a_bundle_is_refused(ctx: AppContext, tmp_path: Path) -> None:
