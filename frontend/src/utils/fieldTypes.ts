@@ -19,7 +19,6 @@ export const FIELD_TYPES = [
   'file_list',
   'reference',
   'reference_list',
-  'enum',
   'url',
   'tags',
   'geo',

@@ -32,7 +32,7 @@ def _origin(ctx: AppContext) -> None:
     ctx.schema_svc.add_field("sample", "code", "string")
     ctx.schema_svc.add_field("sample", "depth", "float", restrictions={"max": 100})
     ctx.schema_svc.add_field(
-        "sample", "kind", "enum", restrictions={"choices": ["a", "b"]}
+        "sample", "kind", "string", restrictions={"choices": ["a", "b"]}
     )
     ctx.schema_svc.add_field("sample", "note", "string")
     ctx.dataset_svc.create("field")

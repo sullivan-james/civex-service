@@ -345,17 +345,6 @@ FIELD_TYPES: dict[str, FieldTypeDescriptor] = {
             grouping="each",
         ),
         FieldTypeDescriptor(
-            "enum",
-            "Choice (legacy)",
-            "One value from a fixed list. New fields should use Text with allowed values.",
-            "Text",
-            "Pick a value.",
-            "left",
-            (_R("choices", "Allowed values", "choices"),),
-            measures=_LABELS,
-            grouping="value",
-        ),
-        FieldTypeDescriptor(
             "url",
             "Web address",
             "A link starting with http:// or https://.",

@@ -672,29 +672,6 @@ export function DynamicField({
         </label>
       )
 
-    case 'enum': {
-      const { choices: enumChoices } = toInputProps(field)
-      return (
-        <Select
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-full"
-        >
-          {!field.required && <option value="">— optional —</option>}
-          {enumChoices?.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </Select>
-      )
-    }
-
     case 'longtext':
       return (
         <Textarea

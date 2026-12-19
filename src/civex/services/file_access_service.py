@@ -2541,7 +2541,6 @@ _PANDAS_DTYPES = {
     "integer": "Int64",
     "float": "float64",
     "boolean": "boolean",
-    "enum": "category",
     "string": "string",
     "longtext": "string",
     "url": "string",
@@ -2564,6 +2563,8 @@ def _pandas_column(
             if all(v is None or type(v).__name__ == "date" for v in values):
                 return pd.to_datetime(series)
             return series.astype("string")
+        if dtype == "string" and restrictions.get("choices"):
+            return series.astype("category")
         if dtype in _PANDAS_DTYPES:
             return series.astype(_PANDAS_DTYPES[dtype])
     except (TypeError, ValueError, OverflowError):

@@ -31,7 +31,6 @@ const TYPED_INPUT = new Set([
   'string',
   'integer',
   'float',
-  'enum',
   'date',
   'datetime',
   'url',
@@ -295,9 +294,7 @@ function hasValuesToPick(field: FilterableField): boolean {
   const choices = field.restrictions?.choices
   return (
     field.relation !== 'descendant' &&
-    (field.type === 'enum' ||
-      field.type === 'boolean' ||
-      (Array.isArray(choices) && choices.length > 0))
+    (field.type === 'boolean' || (Array.isArray(choices) && choices.length > 0))
   )
 }
 

@@ -44,7 +44,7 @@ def _design() -> d.Design:
                         "id": "f3",
                         "name": "kind",
                         "label": None,
-                        "type": "enum",
+                        "type": "string",
                         "required": False,
                         "restrictions": {"choices": ["a", "b"]},
                         "default_value": None,

@@ -41,7 +41,7 @@ def demo(
     ctx.schema_svc.add_field(
         "deployment",
         "habitat",
-        "enum",
+        "string",
         restrictions={"choices": ["forest", "grassland", "wetland", "coastal"]},
         label="Habitat Type",
     )
