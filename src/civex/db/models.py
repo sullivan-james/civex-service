@@ -1345,6 +1345,10 @@ class SyncMeta(Base):
     # Shared by every copy of the project: a device joining takes the
     # authority's, so a project can't be mistaken for another.
     project_id: Mapped[uuid.UUID] = mapped_column(nullable=False, default=_uuid)
+    # A project made as a copy of another's bundle or release: where it came
+    # from, `{"project_id", "release"}` (`BundleService.import_bundle` with
+    # `copy`). NULL: not a copy. A project's own fact, never synced.
+    derived_from: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
     # Authority: the last number handed out.
     head_seq: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     # Device: the last of the authority's numbers applied here.

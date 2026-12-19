@@ -10,6 +10,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **Bundles name things by id, and a copy remembers its origin.**
+  `bundle.json` holds the project's id (`project_id`) and the id of every
+  schema, field and collection; `release.json` holds the project's id too. A
+  record's global name is `urn:uuid:<id>`, or `<base>/records/<id>` under the
+  address a host gives (`civex.domain.iris.record_iri`). A project made as a
+  copy of a bundle or release (`civex clone --release`, or
+  `POST /bundle/import?copy=true` for a host) keeps its own id and records
+  `derived_from: {project_id, release}`.
+
 - **Units have UCUM codes, and a field's unit is locked once it holds a
   value.** Every unit civex knows has its code in UCUM (`Cel`, `[ft_i]`,
   `[kn_i]`, ...); a unit civex doesn't know may carry one

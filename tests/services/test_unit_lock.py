@@ -82,9 +82,7 @@ def test_a_deleted_record_or_a_blank_holds_nothing(depth: AppContext) -> None:
 
 def test_a_free_labels_code_is_locked_too(ctx: AppContext) -> None:
     ctx.schema_svc.create("water")
-    ctx.schema_svc.add_field(
-        "water", "o2", "float", restrictions={"unit": "umol/kg"}
-    )
+    ctx.schema_svc.add_field("water", "o2", "float", restrictions={"unit": "umol/kg"})
     ctx.collection_svc.create("sea")
     ctx.record_svc.add("sea", "water", {"o2": 200.0})
     ctx.commit()

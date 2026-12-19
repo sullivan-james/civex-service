@@ -228,6 +228,12 @@ def save_bundle(
 )
 async def import_bundle(
     file: UploadFile,
+    copy: bool = Query(
+        False,
+        description="This project is being made as a copy of the bundle's: "
+        "it records where it came from (`derived_from`: the bundle's project "
+        "id and, for a release, its name).",
+    ),
     progress: Progress | None = Depends(report_progress),
     ctx: AppContext = Depends(get_ctx),
 ):
@@ -252,6 +258,7 @@ async def import_bundle(
                     progress,
                     label=_label(file.filename),
                     install_code=install,
+                    copy=copy,
                 )
         except BundleError as e:
             raise HTTPException(status_code=400, detail=str(e))

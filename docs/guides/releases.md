@@ -261,7 +261,9 @@ civex clone https://data.example.org/ada/seals/data --release v1
 
 This makes a new project from the release: nothing is joined or synced, and
 it starts **read-only** (a copy to read and cite; `--writable` allows
-changes). A private repository needs the host's token (`--token`, or
+changes). The new project has an id of its own and remembers where it came
+from: the original project's id and the release's name. `release.json` names
+the project too (`project_id`, as `bundle.json` does). A private repository needs the host's token (`--token`, or
 `CIVEX_TOKEN`). Workflows in the bundle are not installed.
 
 

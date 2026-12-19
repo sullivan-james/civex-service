@@ -406,3 +406,11 @@ the files they cite and the project's workflows to one file, and `civex bundle
 import` reads it into another project; in the app, **Copy to another project…** and
 **Bring in from another project…** on the Collections page. It leaves out history and
 settings. See [Back up a project](../how-to/back-up.md).
+
+A bundle names everything by id: `bundle.json` holds the id of the project it
+came from (`project_id`) and of each schema, field and collection, and a record
+is named globally by its id, `urn:uuid:<id>` (where a host serves the project,
+also `https://<host>/<owner>/<repo>/records/<id>`). A project made as a
+*copy* of a bundle or a release (`civex clone --release`, or a host copying
+one) keeps an id of its own and records where it came from: the original's
+`project_id` and the release's name.

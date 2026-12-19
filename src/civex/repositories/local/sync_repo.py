@@ -245,6 +245,7 @@ class LocalSyncRepository:
             last_error_at=_iso(row.last_error_at),
             history_from=row.history_from,
             feed_floor=row.feed_floor or 0,
+            derived_from=row.derived_from,
         )
 
     def project_id_now(self, hold: bool = True) -> uuid.UUID:
@@ -909,6 +910,10 @@ class LocalSyncRepository:
 
     def set_project_id(self, project_id: uuid.UUID) -> None:
         self._meta_row().project_id = project_id
+        self._s.flush()
+
+    def set_derived_from(self, origin: dict[str, Any]) -> None:
+        self._meta_row().derived_from = dict(origin)
         self._s.flush()
 
     def dataset_created_seqs(self, ids: set[str]) -> dict[str, int]:
