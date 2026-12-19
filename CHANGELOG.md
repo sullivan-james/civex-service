@@ -10,6 +10,21 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **A project's design travels on its own.** A bundle without the records
+  (`civex bundle export --no-data`, `GET /bundle?data=false`) now carries the
+  collections too (empty), so it holds a project's whole design: schemas and
+  fields with their display templates and charts, collections and workflows.
+  Bundles also carry the text files of each workflow's own folder
+  (`steps/<workflow>/...`, the scripts its steps run). On a host that keeps
+  workflows in the project's library (`WORKFLOW_LIBRARY`), a bundle reads and
+  writes them there, through the workflow service: each is checked like any
+  save, and one that fails the check, or whose name a workflow there already
+  has, is skipped and named. Reading one in can bring every workflow in
+  switched off (`civex bundle import --workflows-off`,
+  `BundleService.import_bundle(..., workflows_off=True)`), so a copy of
+  another project's design starts no runs until a person switches its
+  workflows on. The import result adds `workflow_files`.
+
 - Tracked drives (desktop): bring a folder in with **Track them where they
   are** (`civex import-files run --track`) and Civex fingerprints its files and
   uses them on their drive, without copying them. Civex only ever reads a

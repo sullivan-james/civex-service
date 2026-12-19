@@ -75,7 +75,9 @@ def export(
         False, "--no-files", help="Leave the stored files out (records still cite them)"
     ),
     no_data: bool = typer.Option(
-        False, "--no-data", help="Structure only: no records and no files"
+        False,
+        "--no-data",
+        help="The design only: schemas, collections (empty) and workflows; no records or files",
     ),
     no_workflows: bool = typer.Option(
         False, "--no-workflows", help="Leave workflows out"
@@ -191,6 +193,11 @@ def import_(
         ..., help="A bundle written by `civex bundle export`"
     ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation"),
+    workflows_off: bool = typer.Option(
+        False,
+        "--workflows-off",
+        help="Bring the workflows in switched off, so none of them starts a run",
+    ),
 ) -> None:
     """Read a bundle into this project.
 
@@ -212,7 +219,9 @@ def import_(
         if not yes:
             typer.confirm("Import into this project?", abort=True)
         try:
-            result = ctx.bundle_svc.import_bundle(bundle_file)
+            result = ctx.bundle_svc.import_bundle(
+                bundle_file, workflows_off=workflows_off
+            )
         except BundleError as e:
             console.print(f"[error]{e}[/error]")
             raise typer.Exit(1)

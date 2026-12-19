@@ -1082,6 +1082,9 @@ def build_context(
     workflow_svc._config_workflows = config.workflows
     if in_library:
         workflow_svc.library = library_svc  # type: ignore[attr-defined]
+    # A bundle carries the workflows wherever they are kept (`bundle_service`).
+    bundle_svc.workflows = workflow_svc
+    bundle_svc.workflows_in_library = in_library
 
     ctx: AppContext = AppContext(
         schema_svc=schema_svc,

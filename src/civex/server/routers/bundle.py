@@ -30,7 +30,9 @@ _COLLECTIONS = Query(
 )
 _FILES = Query(True, description="Carry the stored files the records cite.")
 _DATA = Query(
-    True, description="Carry the records (and so the files); false for structure only."
+    True,
+    description="Carry the records (and so the files); false for the design only: "
+    "schemas, collections (empty) and workflows.",
 )
 _WORKFLOWS = Query(True, description="Carry the project's workflows.")
 
@@ -84,6 +86,9 @@ class BundleImportResponse(BaseModel):
         description="Files in the bundle whose bytes did not hash to their name; not stored."
     )
     workflows: int
+    workflow_files: int = Field(
+        default=0, description="The workflows' script files written (text only)."
+    )
     workflows_dropped: int = Field(
         default=0,
         description="Workflow definitions in the bundle that were not installed "
