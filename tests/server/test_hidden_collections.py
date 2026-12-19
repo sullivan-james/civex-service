@@ -35,10 +35,12 @@ class World:
         owner.schema_svc.add_field("sample", "label", "string")
         owner.schema_svc.add_field("sample", "scan", "file")
         owner.schema_svc.add_field("sample", "weight", "float")
-        self.open = owner.dataset_svc.create("open")
-        self.vault = owner.dataset_svc.create(f"{SECRET.lower()}-vault")
-        self.shared = owner.dataset_svc.create("shared", scope="global")
-        self.hidden_global = owner.dataset_svc.create("hidden-global", scope="global")
+        self.open = owner.collection_svc.create("open")
+        self.vault = owner.collection_svc.create(f"{SECRET.lower()}-vault")
+        self.shared = owner.collection_svc.create("shared", scope="global")
+        self.hidden_global = owner.collection_svc.create(
+            "hidden-global", scope="global"
+        )
         blob = owner.file_svc.store_bytes(f"{SECRET} bytes".encode(), "vault.bin")
         self.sha = blob.sha256
         self.visible = [

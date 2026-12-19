@@ -24,19 +24,19 @@ router = APIRouter(prefix="/collections", tags=["collections"])
 
 @router.get("", response_model=list[DatasetResponse])
 def list_datasets(ctx: AppContext = Depends(get_read_ctx)):
-    return [DatasetResponse.from_dto(d) for d in ctx.dataset_svc.list_all()]
+    return [DatasetResponse.from_dto(d) for d in ctx.collection_svc.list_all()]
 
 
 @router.get("/deleted", response_model=list[DatasetResponse])
 def list_deleted_datasets(ctx: AppContext = Depends(get_ctx)):
     """Collections currently in Recently Deleted, most recently deleted first."""
-    return [DatasetResponse.from_dto(d) for d in ctx.dataset_svc.list_deleted()]
+    return [DatasetResponse.from_dto(d) for d in ctx.collection_svc.list_deleted()]
 
 
 @router.post("", response_model=DatasetResponse, status_code=201)
 def create_dataset(body: CreateDatasetRequest, ctx: AppContext = Depends(get_ctx)):
     try:
-        dto = ctx.dataset_svc.create(
+        dto = ctx.collection_svc.create(
             body.name,
             description=body.description,
             timezone=body.timezone,
@@ -54,7 +54,7 @@ def create_dataset(body: CreateDatasetRequest, ctx: AppContext = Depends(get_ctx
 @router.get("/{name_or_id}", response_model=DatasetResponse)
 def get_dataset(name_or_id: str, ctx: AppContext = Depends(get_read_ctx)):
     try:
-        return DatasetResponse.from_dto(ctx.dataset_svc.lookup(name_or_id))
+        return DatasetResponse.from_dto(ctx.collection_svc.lookup(name_or_id))
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
 
@@ -69,10 +69,10 @@ def record_counts(
     loading. Takes the list endpoint's filters (except 'schema', which is the
     grouping), so e.g. 'within' counts what sits under one record."""
     try:
-        dataset = ctx.dataset_svc.lookup(name_or_id)
+        dataset = ctx.collection_svc.lookup(name_or_id)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
-    query.dataset = dataset.name
+    query.collection = dataset.name
     query.schema = None
     query.sort = None
     try:
@@ -103,11 +103,11 @@ def update_dataset(
 ):
     # Resolve by UUID or name
     try:
-        dataset = ctx.dataset_svc.lookup(name_or_id)
+        dataset = ctx.collection_svc.lookup(name_or_id)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     try:
-        updated = ctx.dataset_svc.update(
+        updated = ctx.collection_svc.update(
             dataset.name,
             new_name=body.rename,
             description=body.description,
@@ -132,7 +132,7 @@ def delete_dataset(
 ):
     try:
         with ctx.unlimited():
-            ctx.dataset_svc.delete(name, progress=progress)
+            ctx.collection_svc.delete(name, progress=progress)
             ctx.commit()
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
@@ -143,7 +143,7 @@ def restore_dataset_plan(name: str, ctx: AppContext = Depends(get_ctx)):
     """What restoring a deleted collection would bring back: it and the records
     deleted with it, not records deleted on their own earlier."""
     try:
-        return RestorePlanResponse.from_dto(ctx.dataset_svc.restore_plan(name))
+        return RestorePlanResponse.from_dto(ctx.collection_svc.restore_plan(name))
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:
@@ -158,7 +158,7 @@ def restore_dataset(
 ):
     try:
         with ctx.unlimited():
-            dto = ctx.dataset_svc.restore(name, progress=progress)
+            dto = ctx.collection_svc.restore(name, progress=progress)
             ctx.commit()
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
@@ -177,7 +177,7 @@ def purge_dataset(
         if progress:
             progress.phase("Deleting for good")
         with ctx.unlimited():
-            ctx.dataset_svc.purge(name)
+            ctx.collection_svc.purge(name)
             ctx.commit()
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))

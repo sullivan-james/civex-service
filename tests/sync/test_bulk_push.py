@@ -66,8 +66,8 @@ class Batch:
         laptop.schema_svc.add_field("encounter", "site", "string")
         laptop.schema_svc.add_field("encounter", "depth", "float")
         laptop.schema_svc.add_field("encounter", "scan", "file")
-        laptop.dataset_svc.create("mine")
-        laptop.dataset_svc.create("theirs")
+        laptop.collection_svc.create("mine")
+        laptop.collection_svc.create("theirs")
         laptop.commit()
         self.structure = self.take()
         self.file = laptop.file_svc.store_bytes(b"some bytes", "a.bin").to_dict()
@@ -184,7 +184,7 @@ def test_a_whole_batch_sent_again_does_nothing(project, monkeypatch):
 
 def test_each_entry_is_judged_by_the_collection_it_names(project, monkeypatch):
     b = Batch(project)
-    mine = b.laptop.dataset_svc.get("mine")
+    mine = b.laptop.collection_svc.get("mine")
     batch = [
         b.add("mine" if i % 2 == 0 else "theirs", site=f"s{i}", depth=float(i))
         for i in range(6)
@@ -290,9 +290,9 @@ class Family:
         laptop.schema_svc.set_unique_keys("recording", [["label"]])
         laptop.schema_svc.create("clip", parent="recording")
         laptop.schema_svc.add_field("clip", "secs", "float")
-        laptop.dataset_svc.create("mine")
-        laptop.dataset_svc.create("theirs")
-        laptop.dataset_svc.create("taxa", scope="global")
+        laptop.collection_svc.create("mine")
+        laptop.collection_svc.create("theirs")
+        laptop.collection_svc.create("taxa", scope="global")
         laptop.commit()
         self.structure = self.take()
 
@@ -474,7 +474,7 @@ def test_a_uniqueness_key_taken_by_stored_data(project, monkeypatch):
 
 def test_children_are_judged_by_the_collection_they_name(project, monkeypatch):
     f = Family(project)
-    mine = f.laptop.dataset_svc.get("mine")
+    mine = f.laptop.collection_svc.get("mine")
     e1 = f.add("mine", "encounter", {"site": "a"})
     e2 = f.add("theirs", "encounter", {"site": "b"})
     r1 = f.add("mine", "recording", {"label": "x"}, str(e1.entity_id))

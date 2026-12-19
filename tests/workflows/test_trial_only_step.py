@@ -30,7 +30,7 @@ steps:
 def world(ctx):
     ctx.schema_svc.create("doc")
     ctx.schema_svc.add_field("doc", "title", "string")
-    ctx.dataset_svc.create("c")
+    ctx.collection_svc.create("c")
     rec = ctx.record_svc.add("c", "doc", {"title": "t"})
     ctx.commit()
     ran: list[str] = []
@@ -70,7 +70,7 @@ def test_a_host_trial_keeps_more_changes_and_passes_only_step(ctx, monkeypatch) 
     from civex.workflows import host, trial
 
     ctx.schema_svc.create("doc")
-    ctx.dataset_svc.create("c")
+    ctx.collection_svc.create("c")
     rec = ctx.record_svc.add("c", "doc", {})
     ctx.commit()
     seen: list[str | None] = []
@@ -214,7 +214,7 @@ def test_a_shared_folder_keeps_a_try_for_another_process(world, tmp_path) -> Non
 def test_a_try_shows_what_a_code_step_would_change(ctx) -> None:
     ctx.schema_svc.create("doc")
     ctx.schema_svc.add_field("doc", "title", "string")
-    ctx.dataset_svc.create("c")
+    ctx.collection_svc.create("c")
     rec = ctx.record_svc.add("c", "doc", {"title": "t"})
     ctx.commit()
 

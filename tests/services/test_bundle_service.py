@@ -55,8 +55,8 @@ def _study(ctx: AppContext) -> dict[str, uuid.UUID]:
     )
     ctx.schema_svc.create("note", parent="encounter")
     ctx.schema_svc.add_field("note", "text", "string")
-    ctx.dataset_svc.create("study", timezone="Europe/London", scope="global")
-    ctx.dataset_svc.create("empty")
+    ctx.collection_svc.create("study", timezone="Europe/London", scope="global")
+    ctx.collection_svc.create("empty")
     ref = ctx.file_svc.store_bytes(b"photo bytes", "p.jpg")
     seal = ctx.record_svc.add("study", "species", {"common_name": "Grey seal"})
     enc = ctx.record_svc.add(
@@ -111,7 +111,7 @@ def test_a_bundle_round_trips_structure_records_ids_and_files(
     assert other.schema_svc.get("species").label == "Species"
     assert other.schema_svc.get("species").fields[0].label == "Common name"
     assert other.schema_svc.get("species").unique_key_names == [["common_name"]]
-    study = other.dataset_svc.get("study")
+    study = other.collection_svc.get("study")
     assert (study.timezone, study.scope) == ("Europe/London", "global")
 
     enc = other.record_svc.get(str(ids["enc"]))  # the same id
@@ -188,7 +188,7 @@ def test_a_design_arrives_with_its_collections_empty(
         fresh.commit()
         assert (result.schemas_new, result.collections_new) == (3, 2)
         assert result.records_added == 0 and result.files_added == 0
-        study = {d.name: d for d in fresh.dataset_svc.list_all(with_count=True)}
+        study = {d.name: d for d in fresh.collection_svc.list_all(with_count=True)}
         assert study["study"].record_count == 0
         assert study["study"].timezone == "Europe/London"
         encounter = fresh.schema_svc.get("encounter")
@@ -200,7 +200,7 @@ def test_a_design_arrives_with_its_collections_empty(
 def test_only_some_collections(ctx: AppContext, make_schema, tmp_path: Path):
     make_schema("patient", fields=[("name", "string")])
     for name in ("a", "b"):
-        ctx.dataset_svc.create(name)
+        ctx.collection_svc.create(name)
         ctx.record_svc.add(name, "patient", {"name": name})
     ctx.commit()
     plan = ctx.bundle_svc.plan_export(ExportOptions(collections=["b"]))
@@ -242,7 +242,7 @@ def test_what_is_already_here_is_left_alone(
     # collection, and one record, edited.
     other.schema_svc.create("species")
     other.schema_svc.add_field("species", "common_name", "string")
-    other.dataset_svc.create("study")
+    other.collection_svc.create("study")
     other.commit()
     other.bundle_svc.import_bundle(path)
     other.commit()
@@ -298,8 +298,8 @@ def test_a_parent_in_another_collection_is_refused_not_written(
     different collection."""
     ctx.schema_svc.create("trigger")
     ctx.schema_svc.create("child", parent="trigger")
-    ctx.dataset_svc.create("ds1")
-    ctx.dataset_svc.create("ds2")
+    ctx.collection_svc.create("ds1")
+    ctx.collection_svc.create("ds2")
     trigger = ctx.record_svc.add("ds1", "trigger", {})
     ctx.commit()
     path = tmp_path / "b.zip"

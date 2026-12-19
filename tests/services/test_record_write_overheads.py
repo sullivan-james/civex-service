@@ -113,7 +113,7 @@ def test_streaming_a_large_listing_never_pages_by_offset(
     repo.list_filtered = no_offset  # type: ignore[method-assign]
     pages = list(
         ctx.record_svc.stream_records(
-            RecordQuery(dataset="study", schema="patient"), page_size=10
+            RecordQuery(collection="study", schema="patient"), page_size=10
         )
     )
 

@@ -44,8 +44,8 @@ class Study:
         authority.schema_svc.create("encounter")
         authority.schema_svc.add_field("encounter", "site", "string")
         authority.schema_svc.add_field("encounter", "depth", "float")
-        self.open = authority.dataset_svc.create("open")
-        self.vault = authority.dataset_svc.create("vault")
+        self.open = authority.collection_svc.create("open")
+        self.vault = authority.collection_svc.create("vault")
         self.open_records = [
             authority.record_svc.add("open", "encounter", {"site": f"open {i}"})
             for i in range(2)

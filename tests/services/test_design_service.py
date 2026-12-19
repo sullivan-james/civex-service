@@ -35,8 +35,8 @@ def _origin(ctx: AppContext) -> None:
         "sample", "kind", "string", restrictions={"choices": ["a", "b"]}
     )
     ctx.schema_svc.add_field("sample", "note", "string")
-    ctx.dataset_svc.create("field")
-    ctx.dataset_svc.create("spare")
+    ctx.collection_svc.create("field")
+    ctx.collection_svc.create("spare")
     ctx.commit()
 
 
@@ -78,8 +78,8 @@ def test_changes_since_the_copy_with_what_they_affect(
     ctx.schema_svc.update_field("sample", "depth", restrictions={"max": 50})
     ctx.schema_svc.update_field("sample", "kind", restrictions={"choices": ["a"]})
     ctx.schema_svc.delete_field("sample", "note")
-    ctx.dataset_svc.delete("spare")
-    ctx.dataset_svc.create("lab")
+    ctx.collection_svc.delete("spare")
+    ctx.collection_svc.create("lab")
     ctx.commit()
     wanted = ctx.design_svc.current()
 
@@ -109,7 +109,7 @@ def test_apply_safe_then_a_removal_values_kept(
     ctx.schema_svc.add_field("sample", "site", "string")
     ctx.schema_svc.update_field("sample", "code", new_name="sample_code", label="Code")
     ctx.schema_svc.delete_field("sample", "note")
-    ctx.dataset_svc.create("lab")
+    ctx.collection_svc.create("lab")
     ctx.commit()
     wanted = ctx.design_svc.current()
 
@@ -122,7 +122,7 @@ def test_apply_safe_then_a_removal_values_kept(
     assert (
         copy.schema_svc.get("sample").fields[names.index("sample_code")].label == "Code"
     )
-    assert copy.dataset_svc.get("lab")
+    assert copy.collection_svc.get("lab")
 
     left = copy.design_svc.changes(result.base, wanted)
     assert [(c.kind, c.field) for c in left] == [("remove", "note")]
@@ -189,7 +189,7 @@ def test_a_schema_or_collection_holding_records_is_kept(
     result = copy.design_svc.apply(base, wanted, list(changes))
     assert set(result.failed) == {c.key for c in held}
     assert copy.schema_svc.get("sample")
-    assert copy.dataset_svc.get("field")
+    assert copy.collection_svc.get("field")
 
 
 def test_apply_takes_the_permission_to_change_the_design(tmp_path: Path) -> None:
@@ -211,7 +211,7 @@ def test_apply_takes_the_permission_to_change_the_design(tmp_path: Path) -> None
         result = locked.design_svc.apply(None, wanted, ["collection+:lab"])
         assert set(result.failed) == {"collection+:lab"}
         with pytest.raises(NotFoundError):
-            locked.dataset_svc.get("lab")
+            locked.collection_svc.get("lab")
     finally:
         locked.close()
         owner.close()
@@ -247,7 +247,7 @@ def test_applying_again_with_the_old_base_catches_up(
     ctx.schema_svc.update_field("specimen", "code", new_name="specimen_code")
     ctx.schema_svc.add_field("specimen", "site", "string")
     ctx.schema_svc.delete_field("specimen", "note")
-    ctx.dataset_svc.create("lab")
+    ctx.collection_svc.create("lab")
     ctx.commit()
     wanted = ctx.design_svc.current()
     keys = [c.key for c in copy.design_svc.changes(base, wanted)]

@@ -82,8 +82,8 @@ class Flow:
         laptop.schema_svc.add_field("recording", "must", "string", required=True)
         laptop.schema_svc.set_unique_keys("recording", [["label"]])
         for name in ("mine", "theirs", "secret"):
-            laptop.dataset_svc.create(name)
-        laptop.dataset_svc.create("taxa", scope="global")
+            laptop.collection_svc.create(name)
+        laptop.collection_svc.create("taxa", scope="global")
         laptop.commit()
         self.structure = self.take()
 
@@ -328,7 +328,7 @@ def test_a_limited_caller_is_judged_as_one_at_a_time(project, pair, spy):
     for a, bulk in zip(pair, (True, False)):
 
         def where(n, a=a):
-            return a.dataset_svc.get(n).id
+            return a.collection_svc.get(n).id
 
         perms = Permissions.of(
             p.READ,
@@ -382,7 +382,7 @@ def test_restores_by_a_limited_caller_are_judged_as_one_at_a_time(project, pair,
 def _limited(pair, names):
     out = []
     for a, bulk in zip(pair, (True, False)):
-        where = [a.dataset_svc.get(n).id for n in names]
+        where = [a.collection_svc.get(n).id for n in names]
         perms = Permissions.of(
             p.READ,
             p.WRITE_RECORDS,
@@ -439,7 +439,7 @@ def test_a_delete_after_a_refused_restore_still_sees_hidden_referrers(
     for a in pair:
         send(a, first)
     gone = next(e for e in f.deleted([sp]) if e.entity_id == sp)
-    secret = str(pair[0].dataset_svc.get("secret").id)
+    secret = str(pair[0].collection_svc.get("secret").id)
     forged = dataclasses.replace(
         gone,
         id=uuid.uuid4(),

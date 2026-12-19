@@ -5,7 +5,7 @@ civex-service/
   src/civex/
     cli/           # Typer commands — thin: parse args → call service → format output
     workflows/     # YAML definition models + topological executor + built-in steps (builtins/)
-    services/      # Business logic: SchemaService, DatasetService, RecordService, FileService
+    services/      # Business logic: SchemaService, CollectionService, RecordService, FileService
     repositories/  # Protocol interfaces + SQLAlchemy implementations
     domain/        # Plain dataclasses (DTOs) and exceptions — no framework dependency
     db/            # SQLAlchemy models and session factory

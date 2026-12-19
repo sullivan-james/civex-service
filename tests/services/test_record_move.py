@@ -30,7 +30,7 @@ def _tree(ctx: AppContext, make_schema, make_collection, make_record):
 
 def _in(ctx: AppContext, record_id, collection: str) -> bool:
     record = ctx.record_svc.get(str(record_id))
-    return record.dataset_id == ctx.dataset_svc.get(collection).id
+    return record.dataset_id == ctx.collection_svc.get(collection).id
 
 
 def test_a_record_moves_with_everything_beneath_it_and_keeps_its_ids(
@@ -58,8 +58,8 @@ def test_a_record_moves_with_everything_beneath_it_and_keeps_its_ids(
         assert ctx.record_svc.get(str(record.id)).data  # values kept
     deleted = ctx.record_svc.labels([str(sample.id)])[0]
     assert deleted.deleted_at is not None
-    assert deleted.dataset_id == ctx.dataset_svc.get("archive").id
-    assert ctx.dataset_svc.get("survey").record_count == 0
+    assert deleted.dataset_id == ctx.collection_svc.get("archive").id
+    assert ctx.collection_svc.get("survey").record_count == 0
     assert ctx.record_svc.get(str(visit.id)).parent_record_id == site.id
 
 
@@ -171,7 +171,7 @@ def test_a_reference_that_would_break_refuses_the_move(
     plan = ctx.record_svc.plan_move("archive", ids=[str(tag.id), str(note.id)])
     assert plan.can_move and plan.records == 2
     # A global target can be referenced from anywhere.
-    ctx.dataset_svc.update("archive", scope="global")
+    ctx.collection_svc.update("archive", scope="global")
     ctx.commit()
     assert ctx.record_svc.plan_move("archive", ids=[str(tag.id)]).can_move
 
@@ -220,11 +220,11 @@ def test_moving_everything_a_query_lists(
     make_record("survey", "site", {"name": "b"})
 
     result = ctx.record_svc.move(
-        "archive", query=RecordQuery(dataset="survey", schema="site")
+        "archive", query=RecordQuery(collection="survey", schema="site")
     )
     ctx.commit()
     assert (result.roots, result.records) == (2, 4)
-    assert ctx.dataset_svc.get("archive").record_count == 4
+    assert ctx.collection_svc.get("archive").record_count == 4
 
 
 def test_a_child_chosen_with_its_parent_moves_once(
@@ -239,8 +239,8 @@ def test_moving_needs_delete_where_they_are_and_write_where_they_go(
     ctx: AppContext, make_schema, make_collection, make_record
 ):
     site, _, _ = _tree(ctx, make_schema, make_collection, make_record)
-    survey = ctx.dataset_svc.get("survey").id
-    archive = ctx.dataset_svc.get("archive").id
+    survey = ctx.collection_svc.get("survey").id
+    archive = ctx.collection_svc.get("archive").id
     svc = ctx.record_svc
     original = svc._permissions
     try:

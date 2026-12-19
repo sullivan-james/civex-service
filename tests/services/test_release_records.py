@@ -76,7 +76,7 @@ def test_held_files_takes_time_in_step_with_the_release_size() -> None:
 def test_a_release_is_copied_into_the_hosts_scratch_folder(ctx, tmp_path) -> None:
     ctx.schema_svc.create("site")
     ctx.schema_svc.add_field("site", "name", "string")
-    ctx.dataset_svc.create("north")
+    ctx.collection_svc.create("north")
     ctx.record_svc.add("north", "site", {"name": "S"})
     ctx.commit()
     ctx.release_svc.create(

@@ -383,7 +383,7 @@ class ExportDefinitionService:
             scope = [s.name for s in self._scope(attached)]
         return FileSelection(
             query=RecordQuery(
-                dataset=collection,
+                collection=collection,
                 schema=definition.holder,
                 within=within,
                 filter_tree=definition.filter_tree,

@@ -20,7 +20,7 @@ def test_a_field_filter_without_a_schema_is_refused(
     with pytest.raises(ValidationError, match="choose a schema"):
         ctx.record_svc.find("survey", filters=["site=A3"])
     with pytest.raises(ValidationError, match="choose a schema"):
-        ctx.record_svc.resolve(RecordQuery(dataset="survey", where=["site=A3"]))
+        ctx.record_svc.resolve(RecordQuery(collection="survey", where=["site=A3"]))
 
     found = ctx.record_svc.find("survey", schema_name="sample", filters=["site=A3"])
     assert [r.data["site"] for r in found] == ["A3"]

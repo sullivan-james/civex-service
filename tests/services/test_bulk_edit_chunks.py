@@ -87,7 +87,7 @@ def test_the_plan_says_what_the_edit_does_on_a_mixed_selection(ctx: AppContext, 
     ):
         plan = ctx.record_svc.plan_bulk_edit(changes, ids=everything)
         asked = ctx.record_svc.plan_bulk_edit(
-            changes, query=RecordQuery(dataset="study")
+            changes, query=RecordQuery(collection="study")
         )
         result = ctx.record_svc.bulk_edit(changes, ids=everything)
         ctx.rollback()
@@ -128,7 +128,7 @@ def test_planning_costs_the_same_however_many_records(ctx: AppContext, trials):
                     ctx,
                     lambda: ctx.record_svc.plan_bulk_edit(
                         {"status": "x", "depth": 3},
-                        query=RecordQuery(dataset="study", schema="trial"),
+                        query=RecordQuery(collection="study", schema="trial"),
                     ),
                 )
             )

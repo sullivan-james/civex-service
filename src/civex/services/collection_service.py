@@ -27,7 +27,7 @@ def _both(first, second):
         yield
 
 
-class DatasetService:
+class CollectionService:
     def __init__(
         self,
         dataset_repo: DatasetRepository,

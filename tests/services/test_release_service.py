@@ -42,8 +42,8 @@ def study(ctx: AppContext):
     ctx.schema_svc.add_field("site", "photo", "file")
     ctx.schema_svc.create("sample", parent="site")
     ctx.schema_svc.add_field("sample", "depth", "float")
-    ctx.dataset_svc.create("north")
-    ctx.dataset_svc.create("south")
+    ctx.collection_svc.create("north")
+    ctx.collection_svc.create("south")
     photo = ctx.file_svc.store_bytes(b"a photo", "p.jpg")
     a = ctx.record_svc.add("north", "site", {"name": "A", "photo": photo.to_dict()})
     ctx.record_svc.add("north", "sample", {"depth": 1.0}, parent_record_id=str(a.id))
@@ -139,7 +139,7 @@ def test_scope_collections_a_query_or_chosen_records(ctx, study):
         "deep",
         scope=ReleaseScope(
             query=RecordQuery(
-                dataset="north",
+                collection="north",
                 schema="sample",
                 filter_tree={"field": "depth", "op": "gt", "value": 1.5},
             )
@@ -156,7 +156,7 @@ def test_scope_collections_a_query_or_chosen_records(ctx, study):
     assert plan.records == 3 and plan.collections == {"north": 3}
     assert plan.files == 1 and sum(d["files"] for d in plan.by_drive) == 1
     with pytest.raises(ValidationError):
-        ReleaseScope(collections=["north"], query=RecordQuery(dataset="north"))
+        ReleaseScope(collections=["north"], query=RecordQuery(collection="north"))
     with pytest.raises(ValidationError):
         ReleaseScope(records=[])
 
@@ -425,7 +425,7 @@ def _move(ctx: AppContext, spec: TransferSpec) -> None:
 
 
 def _consolidate(ctx: AppContext, collection: str, target: str) -> None:
-    cid = str(ctx.dataset_svc.get(collection).id)
+    cid = str(ctx.collection_svc.get(collection).id)
     _move(
         ctx,
         TransferSpec(kind=KIND_CONSOLIDATE, collection_ids=[cid], targets=[target]),
@@ -442,7 +442,7 @@ def _one_photo(ctx: AppContext, *collections: str):
     photo = ctx.file_svc.store_bytes(b"photo", "p.jpg")
     made = []
     for c in collections:
-        ctx.dataset_svc.create(c)
+        ctx.collection_svc.create(c)
         made.append(ctx.record_svc.add(c, "site", {"photo": photo.to_dict()}))
     ctx.commit()
     return photo, made
@@ -725,7 +725,7 @@ def test_who_may_make_withdraw_and_yank_releases(tmp_path: Path):
     scaffold_project(root)
     owner = build_local_context(load_config_at(root))
     owner.schema_svc.create("sample")
-    owner.dataset_svc.create("mine")
+    owner.collection_svc.create("mine")
     owner.record_svc.add("mine", "sample", {})
     owner.release_svc.create("v1", "t")
     owner.commit()

@@ -29,7 +29,7 @@ TWO_YEARS_AGO = datetime.now(timezone.utc) - timedelta(days=730)
 def service(ctx: AppContext, protect_unsynced: bool = False, **retention):
     return RetentionService(
         ctx.record_svc,
-        ctx.dataset_svc,
+        ctx.collection_svc,
         ctx.schema_svc,
         ctx.audit_svc,
         LocalWorkflowJobRepository(ctx._session),

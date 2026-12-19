@@ -140,7 +140,7 @@ def trash_purge_expired(
         s for s in ctx.schema_svc.list_deleted() if _deleted_at(s) <= cutoff
     ]
     expired_collections = [
-        d for d in ctx.dataset_svc.list_deleted() if _deleted_at(d) <= cutoff
+        d for d in ctx.collection_svc.list_deleted() if _deleted_at(d) <= cutoff
     ]
     expired_records = [
         r for r in ctx.record_svc.list_deleted() if _deleted_at(r) <= cutoff
@@ -166,7 +166,7 @@ def trash_purge_expired(
             pass
     for d in expired_collections:
         try:
-            ctx.dataset_svc.purge(d.name)
+            ctx.collection_svc.purge(d.name)
             purged += 1
         except NotFoundError:
             pass

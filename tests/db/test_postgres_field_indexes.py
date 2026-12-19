@@ -62,7 +62,7 @@ def _study(ctx, n: int):
         ("taken", "date"),
     ]:
         ctx.schema_svc.add_field("sample", name, dtype)
-    ctx.dataset_svc.create("study")
+    ctx.collection_svc.create("study")
     ctx.commit()
     rows = []
     for i in range(n):
@@ -121,7 +121,7 @@ def test_containment_matches_what_the_comparison_matches(pg):
         assert _ids(pg, schema, tree, pg=True) == _ids(pg, schema, tree, pg=False), tree
     # And the service's own path agrees with the counts.
     q = RecordQuery(
-        dataset="study",
+        collection="study",
         schema="sample",
         filter_tree={"field": "depth", "op": "eq", "value": 1},
     )
@@ -171,7 +171,7 @@ def test_an_equality_filter_uses_the_gin_index(pg):
     pg._session.execute(text("ANALYZE records"))
     pg._session.execute(text("SET enable_seqscan = off"))
     q = RecordQuery(
-        dataset="study",
+        collection="study",
         schema="sample",
         filter_tree={"field": "code", "op": "eq", "value": "S007"},
     )
@@ -193,13 +193,13 @@ def test_a_field_index_is_built_and_serves_a_sort_and_a_range(pg):
     assert set(result.created) == {index_name(depth.id), index_name(taken.id)}
     assert pg.index_svc.in_step()
 
-    sort = RecordQuery(dataset="study", schema="sample", sort=[{"field": "depth"}])
+    sort = RecordQuery(collection="study", schema="sample", sort=[{"field": "depth"}])
     plan = _plan(pg, lambda: pg.record_svc.query_records(sort, limit=50))
     assert index_name(depth.id) in plan, plan
 
     pg._session.execute(text("SET enable_seqscan = off"))
     rng = RecordQuery(
-        dataset="study",
+        collection="study",
         schema="sample",
         filter_tree={"field": "taken", "op": "gte", "value": "2020-01-27"},
     )

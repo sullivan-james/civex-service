@@ -16,7 +16,7 @@ except PackageNotFoundError:
 def open(path: str | os.PathLike[str] | None = None) -> AppContext:  # noqa: A001
     """Open the civex project at `path` (or above it; the current directory by
     default) in this process, with no server: the services the CLI and the
-    app use (`schema_svc`, `dataset_svc`, `record_svc`, `file_svc`,
+    app use (`schema_svc`, `collection_svc`, `record_svc`, `file_svc`,
     `view_svc`, `file_access_svc`, ...). See `civex.context.open_project`.
 
         with civex.open("~/fieldwork") as project:

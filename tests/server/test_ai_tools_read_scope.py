@@ -16,7 +16,7 @@ from .test_hidden_collections import SECRET, outsider_perms, world  # noqa: F401
 def _tool_ctx(ctx) -> AiToolContext:
     return AiToolContext(
         schema_svc=ctx.schema_svc,
-        dataset_svc=ctx.dataset_svc,
+        collection_svc=ctx.collection_svc,
         record_svc=ctx.record_svc,
         job_svc=ctx.job_svc,
         workflow_svc=ctx.workflow_svc,

@@ -32,7 +32,7 @@ from civex.domain.design import Design, DesignChange
 from civex.domain.exceptions import CivexError, NotFoundError, ValidationError
 from civex.domain.field_descriptors import COMPUTED_DTYPES
 from civex.domain.query import RecordQuery
-from civex.services.dataset_service import DatasetService
+from civex.services.collection_service import CollectionService
 from civex.services.record_service import RecordService, _check_restrictions
 from civex.services.schema_service import SchemaService
 
@@ -92,14 +92,14 @@ class DesignService:
     def __init__(
         self,
         schema_svc: SchemaService,
-        dataset_svc: DatasetService,
+        collection_svc: CollectionService,
         record_svc: RecordService,
         add_design: Callable[[list[dict[str, Any]], list[dict[str, Any]]], Any],
         commit: Callable[[], None],
         rollback: Callable[[], None],
     ) -> None:
         self._schemas = schema_svc
-        self._datasets = dataset_svc
+        self._datasets = collection_svc
         self._records = record_svc
         # `BundleService.add_design`: schemas, fields and collections made the
         # way reading a bundle makes them (formulas last, rules that name

@@ -770,7 +770,7 @@ class RecordQueryRequest(BaseModel):
 
     def to_query(self) -> RecordQuery:
         return RecordQuery(
-            dataset=self.collection,
+            collection=self.collection,
             schema=self.schema_name,
             within=self.within,
             filter_tree=self.filter,

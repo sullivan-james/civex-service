@@ -194,7 +194,7 @@ def try_workflow(
         )
     if only_step is not None and only_step not in {s.id for s in wf.steps}:
         raise ValidationError(f"There is no step '{only_step}' to run.")
-    dataset = ctx.dataset_svc._datasets.get_by_id(record.dataset_id)
+    dataset = ctx.collection_svc._datasets.get_by_id(record.dataset_id)
     if dataset is None:
         raise NotFoundError("The record's collection was not found")
 

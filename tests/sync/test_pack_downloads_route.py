@@ -59,8 +59,8 @@ def _host(
 def _two_collections(ctx):
     ctx.schema_svc.create("encounter")
     ctx.schema_svc.add_field("encounter", "scan", "file")
-    shown = ctx.dataset_svc.create("open")
-    hidden = ctx.dataset_svc.create("vault")
+    shown = ctx.collection_svc.create("open")
+    hidden = ctx.collection_svc.create("vault")
     refs = {}
     for name in ("open", "vault"):
         ref = ctx.file_svc.store_bytes(f"{name} bytes".encode(), f"{name}.bin")

@@ -126,7 +126,7 @@ def test_a_field_to_search_must_exist_and_be_searchable(
         _found(ctx, "x", search_fields=["site"])
     with pytest.raises(ValidationError, match="choose a schema"):
         ctx.record_svc.resolve(
-            RecordQuery(dataset="survey", search="x", search_fields=["label"])
+            RecordQuery(collection="survey", search="x", search_fields=["label"])
         )
 
 

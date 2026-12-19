@@ -352,7 +352,7 @@ def test_the_selection_for_a_run_is_the_definition_in_a_collection_or_a_record(
     run = tree.svc.selection(d, collection="hb", within="abcd")
 
     assert isinstance(run, FileSelection)
-    assert (run.query.dataset, run.query.schema, run.query.within) == (
+    assert (run.query.collection, run.query.schema, run.query.within) == (
         "hb",
         "selection",
         "abcd",

@@ -418,7 +418,7 @@ def place_set(
     """
     ctx = get_ctx()
     try:
-        dataset = ctx.dataset_svc.get(collection)
+        dataset = ctx.collection_svc.get(collection)
         place = ctx.store_svc.set_placement(str(dataset.id), volume, on_unavailable)
         shown = ctx.config.store_config.label_of(place.volume)
         console.print(
@@ -439,7 +439,7 @@ def place_clear(
     """Send a collection's new files back to the general write queue."""
     ctx = get_ctx()
     try:
-        dataset = ctx.dataset_svc.get(collection)
+        dataset = ctx.collection_svc.get(collection)
         if ctx.store_svc.clear_placement(str(dataset.id)):
             console.print(f"[green]'{collection}' uses the write queue again.[/green]")
         else:
@@ -457,7 +457,9 @@ def place_list() -> None:
     ctx = get_ctx()
     try:
         places = ctx.store_svc.placements()
-        names = {str(d.id): d.name for d in ctx.dataset_svc.list_all(with_count=False)}
+        names = {
+            str(d.id): d.name for d in ctx.collection_svc.list_all(with_count=False)
+        }
         label = ctx.config.store_config.label_of
     finally:
         ctx.close()
@@ -612,9 +614,11 @@ def store_collections(
     """
     ctx = get_ctx()
     try:
-        names = {str(d.id): d.name for d in ctx.dataset_svc.list_all(with_count=False)}
+        names = {
+            str(d.id): d.name for d in ctx.collection_svc.list_all(with_count=False)
+        }
         if name is not None:
-            ids = [str(ctx.dataset_svc.get(name).id)]
+            ids = [str(ctx.collection_svc.get(name).id)]
         else:
             ids = None
         reports = ctx.file_info_svc.all_collection_storage(ids)

@@ -38,14 +38,14 @@ def _kinds(ctx: AppContext, query: RecordQuery) -> list[str]:
 
 
 def test_every_kind_is_listed_and_counted(ctx: AppContext, tree):
-    assert _kinds(ctx, RecordQuery(dataset="survey")) == [
+    assert _kinds(ctx, RecordQuery(collection="survey")) == [
         "encounter",
         "recording",
         "selection",
     ]
     assert len(ctx.record_svc.query_records(RecordQuery())) == 4
     assert ctx.record_svc.count_records(RecordQuery()) == 4
-    assert ctx.record_svc.count_records(RecordQuery(dataset="pilot")) == 1
+    assert ctx.record_svc.count_records(RecordQuery(collection="pilot")) == 1
 
 
 def test_beneath_a_record_is_everything_under_it(ctx: AppContext, tree):
@@ -144,7 +144,7 @@ def test_a_page_of_every_kind_costs_the_same_however_many(
     ctx.commit()
 
     def cost(name: str) -> int:
-        query = RecordQuery(dataset=name, sort=[{"field": "@kind"}])
+        query = RecordQuery(collection=name, sort=[{"field": "@kind"}])
         with _statements(ctx) as seen:
             ctx.record_svc.query_records(query, child_counts=True)
             ctx.record_svc.count_records(query)

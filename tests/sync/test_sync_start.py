@@ -26,7 +26,7 @@ def tree(project, authority):
     a.schema_svc.add_field("visit", "when", "string")
     a.schema_svc.create("sample", parent="visit")
     a.schema_svc.add_field("sample", "tag", "string")
-    a.dataset_svc.create("survey")
+    a.collection_svc.create("survey")
     site = a.record_svc.add("survey", "site", {"name": "x"})
     other = a.record_svc.add("survey", "site", {"name": "y"})
     visit = a.record_svc.add(
@@ -181,7 +181,7 @@ def test_a_held_move_is_still_replayed(project, authority):
     a, site, other, visit, sample = tree(project, authority)
     b = device(project, authority, "b")
     connect(b)
-    a.dataset_svc.create("archive")
+    a.collection_svc.create("archive")
     a.commit()
     a.sync_svc.sync()
     b.sync_svc.sync()
@@ -193,7 +193,7 @@ def test_a_held_move_is_still_replayed(project, authority):
     b.sync_svc.sync()  # pulls the move while holding an unsent child edit
     b.sync_svc.sync()
     a.sync_svc.sync()
-    archive = str(a.dataset_svc.get("archive").id)
+    archive = str(a.collection_svc.get("archive").id)
     for ctx in (authority, a, b):
         for rid in (site.id, visit.id, sample.id):
             assert ctx.sync_repo.snapshot("record", rid)["dataset_id"] == archive
@@ -245,7 +245,7 @@ def test_a_long_start_says_what_it_is_on(project, authority, small_pages):
 
 def test_an_action_larger_than_a_batch_still_says_so(project, authority, small_pages):
     a, site, other, visit, sample = tree(project, authority)
-    a.dataset_svc.create("archive")
+    a.collection_svc.create("archive")
     for i in range(12):
         a.record_svc.add(
             "survey",

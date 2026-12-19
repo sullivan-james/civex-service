@@ -30,7 +30,7 @@ def study(ctx: AppContext, make_schema, make_collection, make_record):
 
 def _listed(ctx: AppContext, tree) -> set[str]:
     page = ctx.record_svc.query_records(
-        RecordQuery(dataset="survey", schema="sample", filter_tree=tree)
+        RecordQuery(collection="survey", schema="sample", filter_tree=tree)
     )
     return {r.data["site"] for r in page}
 
@@ -55,7 +55,7 @@ def test_a_list_shows_open_threads_and_the_latest_ones_first_line(
     listed = {
         r.data["site"]: (r.open_notes, r.latest_note)
         for r in ctx.record_svc.query_records(
-            RecordQuery(dataset="survey", schema="sample"),
+            RecordQuery(collection="survey", schema="sample"),
             columns=["@open_notes"],
         )
     }
@@ -79,7 +79,7 @@ def test_listing_open_notes_costs_the_same_however_many(
     def cost(name: str) -> int:
         with _statements(ctx) as seen:
             ctx.record_svc.query_records(
-                RecordQuery(dataset=name, schema="sample"), columns=["@open_notes"]
+                RecordQuery(collection=name, schema="sample"), columns=["@open_notes"]
             )
         return len(seen)
 
@@ -138,7 +138,7 @@ def test_open_notes_count_and_filter(ctx: AppContext, study):
     done = ctx.note_svc.add(str(b.id), "three")
     ctx.note_svc.resolve(str(done.id))
     ctx.commit()
-    counted = ctx.note_svc.open_notes(RecordQuery(dataset="survey", schema="sample"))
+    counted = ctx.note_svc.open_notes(RecordQuery(collection="survey", schema="sample"))
     assert (counted.notes, counted.records) == (2, 1)
     assert _listed(ctx, {"field": "@open_notes", "op": "eq", "value": True}) == {"a"}
     assert _listed(ctx, {"field": "@open_notes", "op": "eq", "value": False}) == {
@@ -167,7 +167,7 @@ def test_replies_are_listed_under_the_note_they_answer(ctx: AppContext, study):
     assert second.replies == []
     # Two threads open, however many replies.
     assert ctx.record_svc.get(str(a.id)).open_notes == 2
-    counted = ctx.note_svc.open_notes(RecordQuery(dataset="survey", schema="sample"))
+    counted = ctx.note_svc.open_notes(RecordQuery(collection="survey", schema="sample"))
     assert (counted.notes, counted.records) == (2, 1)
 
 
@@ -287,8 +287,8 @@ def test_a_record_purged_takes_its_notes_and_their_history(ctx: AppContext, stud
 def test_a_collection_purged_takes_its_records_notes(ctx: AppContext, study):
     note = ctx.note_svc.add(str(study[1].id), "look again")
     ctx.commit()
-    ctx.dataset_svc.delete("survey")
-    ctx.dataset_svc.purge("survey")
+    ctx.collection_svc.delete("survey")
+    ctx.collection_svc.purge("survey")
     ctx.commit()
     assert ctx._session.get(RecordNote, note.id) is None
     assert (
@@ -306,8 +306,8 @@ def as_someone(tmp_path: Path):
     owner = build_local_context(load_config_at(root))
     owner.schema_svc.create("sample")
     owner.schema_svc.add_field("sample", "site", "string")
-    mine = owner.dataset_svc.create("mine")
-    owner.dataset_svc.create("theirs")
+    mine = owner.collection_svc.create("mine")
+    owner.collection_svc.create("theirs")
     here = owner.record_svc.add("mine", "sample", {"site": "x"})
     there = owner.record_svc.add("theirs", "sample", {"site": "y"})
     owner.commit()

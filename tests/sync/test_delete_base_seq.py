@@ -125,7 +125,7 @@ def test_an_old_delete_never_shows_what_the_record_holds_now(project):
     f_ctx = project("p")
     f_ctx.schema_svc.create("thing")
     f_ctx.schema_svc.add_field("thing", "title", "string")
-    f_ctx.dataset_svc.create("box")
+    f_ctx.collection_svc.create("box")
     made = f_ctx.record_svc.add("box", "thing", {"title": "first"})
     f_ctx.commit()
     f_ctx.record_svc.delete(str(made.id))

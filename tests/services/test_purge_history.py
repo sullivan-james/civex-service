@@ -92,8 +92,8 @@ def test_purging_a_tree_leaves_a_tombstone_for_each_record(ctx: AppContext, surv
 def test_purging_a_collection_removes_its_records_history_and_it_is_the_tombstone(
     ctx: AppContext, survey
 ):
-    ctx.dataset_svc.delete("humpback")
-    ctx.dataset_svc.purge("humpback")
+    ctx.collection_svc.delete("humpback")
+    ctx.collection_svc.purge("humpback")
     ctx.commit()
     for key in ("enc", "rec", "keep"):
         assert _history(ctx, survey[key].id) == []  # nothing: the collection says it

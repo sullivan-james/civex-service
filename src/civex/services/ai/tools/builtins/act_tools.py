@@ -55,7 +55,9 @@ class CreateRecordTool(AiTool):
     def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
         collection, schema = tool_input["collection"], tool_input["schema"]
         data = tool_input.get("data") or {}
-        collection_names = {d.name for d in ctx.dataset_svc.list_all(with_count=False)}
+        collection_names = {
+            d.name for d in ctx.collection_svc.list_all(with_count=False)
+        }
         schema_names = {s.name for s in ctx.schema_svc.list_all()}
         if collection not in collection_names:
             return tool_error(f"Collection '{collection}' does not exist.")
@@ -563,7 +565,9 @@ class CreateCollectionTool(AiTool):
 
     def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
         name = tool_input["name"]
-        collection_names = {d.name for d in ctx.dataset_svc.list_all(with_count=False)}
+        collection_names = {
+            d.name for d in ctx.collection_svc.list_all(with_count=False)
+        }
         if name in collection_names:
             return tool_error(
                 f"Collection '{name}' already exists — do not retry create_collection for it. "
@@ -571,7 +575,7 @@ class CreateCollectionTool(AiTool):
             )
         err = validate_via(
             ctx,
-            ctx.dataset_svc.create,
+            ctx.collection_svc.create,
             name,
             tool_input.get("description"),
             scope=tool_input.get("scope") or "local",
@@ -615,7 +619,9 @@ class UpdateCollectionTool(AiTool):
 
     def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
         name = tool_input["name"]
-        collection_names = {d.name for d in ctx.dataset_svc.list_all(with_count=False)}
+        collection_names = {
+            d.name for d in ctx.collection_svc.list_all(with_count=False)
+        }
         if name not in collection_names:
             return tool_error(f"Collection '{name}' does not exist.")
         body = {
@@ -629,7 +635,7 @@ class UpdateCollectionTool(AiTool):
             )
         err = validate_via(
             ctx,
-            ctx.dataset_svc.update,
+            ctx.collection_svc.update,
             name,
             new_name=body.get("rename"),
             description=body.get("description"),
@@ -666,10 +672,12 @@ class DeleteCollectionTool(AiTool):
 
     def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
         name = tool_input["name"]
-        collection_names = {d.name for d in ctx.dataset_svc.list_all(with_count=False)}
+        collection_names = {
+            d.name for d in ctx.collection_svc.list_all(with_count=False)
+        }
         if name not in collection_names:
             return tool_error(f"Collection '{name}' does not exist.")
-        err = validate_via(ctx, ctx.dataset_svc.delete, name)
+        err = validate_via(ctx, ctx.collection_svc.delete, name)
         if err:
             return err
         return propose(
