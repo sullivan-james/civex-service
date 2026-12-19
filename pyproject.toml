@@ -113,7 +113,7 @@ local_scheme = "no-local-version"
 where = ["src"]
 
 [tool.setuptools.package-data]
-civex = ["server/static/**", "db/migrations/script.py.mako"]
+civex = ["server/static/**", "db/migrations/script.py.mako", "domain/crosswalk/registry.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
