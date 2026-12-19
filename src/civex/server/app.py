@@ -28,6 +28,7 @@ from civex.server.routers import (
     health,
     indexes,
     bundle,
+    design,
     export_definitions,
     file_access,
     imports,
@@ -251,6 +252,15 @@ _OPENAPI_TAGS = [
         ),
     },
     {
+        "name": "design",
+        "description": (
+            "A project's design (schemas, fields, collections) as a document; "
+            "what would change to bring it to another version of a design, each "
+            "change safe or harmful with the records it could affect; and making "
+            "the changes chosen."
+        ),
+    },
+    {
         "name": "legal",
         "description": (
             "Read-only endpoints for the software's own license text and "
@@ -462,6 +472,7 @@ def api_routers(
         (schemas.router, None),
         (datasets.router, None),
         (bundle.router, None),
+        (design.router, None),
         (
             steps.router,
             (

@@ -10,6 +10,17 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **Compare a project's design with another version of it, and catch up.**
+  `ctx.design_svc` (and `GET /design`, `POST /design/changes`,
+  `POST /design/apply`, for someone who can see every collection) gives a
+  project's design as a document with ids, lists what turns one version into
+  another (matched by id, so a rename is a rename), each change **safe** or
+  **harmful** with the number of records it could affect, and makes the
+  changes chosen. Nothing held is deleted: a removed field is hidden, a type
+  change hides the old field, and a schema or collection is removed only when
+  empty. A host uses it to keep a copy of a project in step with the
+  original's design (see the hosting guide).
+
 - **A project's design travels on its own.** A bundle without the records
   (`civex bundle export --no-data`, `GET /bundle?data=false`) now carries the
   collections too (empty), so it holds a project's whole design: schemas and

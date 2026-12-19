@@ -279,3 +279,32 @@ path when they would write into, or point at, what it may not read.
   device whose person reads everything is served on any version, as before.
 - The feed's numbers are shared by everyone, so a device can see gaps (that
   something happened it may not see), never what.
+
+## A project that follows another's design
+
+A host that copies one project into another (a fork) can keep the copy's design
+in step with the original's through `ctx.design_svc` (`civex.domain.design`),
+or over HTTP (`GET /design`, `POST /design/changes`, `POST /design/apply`, for
+someone who can see every collection):
+
+- `design_svc.current()` is the project's design as a document (schemas, fields
+  and collections, with their ids). Store the original's at the moment of the
+  copy: it is the `base` the copy is at.
+- `design_svc.changes(base, wanted)`, called on the copy with the original's
+  design now as `wanted`, lists what the original changed since. Items are
+  matched by id, so a rename is a rename. Each change is **safe** (a new field,
+  schema or collection, a rule loosened, a label or display setting) or
+  **harmful** (a field removed or its type changed, a rule tightened, a field
+  newly required, a new uniqueness rule, a schema or collection removed), and a
+  harmful one says how many of the copy's records it could affect. Anything not
+  recognised is harmful.
+- `design_svc.apply(base, wanted, keys)` makes the chosen changes, each on its
+  own (one refused is reported, the rest still go in), with the permissions of
+  the context it runs in. It returns the new `base`
+  (`civex.domain.design.advance`): store it for next time.
+
+Nothing held is deleted: a removed field is hidden (restorable, values kept), a
+type change hides the old field and adds an empty one of the new type, and a
+schema or collection is removed only while it holds no records. A host that
+locks the copy's design withholds `change_structure` from the people using it;
+its own context, which applies the changes, keeps it.
