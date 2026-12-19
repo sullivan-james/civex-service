@@ -42,6 +42,7 @@ from civex.domain.placement import (
     moving,
 )
 from civex.domain.rates import RateWindow, eta_seconds
+from civex.domain.exceptions import TrackedReadOnlyError
 from civex.services.transfer_gate import TransferGate
 from civex.domain.transfers import (
     KIND_CONSOLIDATE,
@@ -281,6 +282,9 @@ class _Run:
             if m.source and not m.keep_source and m.source not in candidates:
                 candidates.append(m.source)
             for volume in candidates:
+                # A tracked drive's file is the person's: never removed.
+                if self.store.is_tracked(volume):
+                    continue
                 if volume != m.target and not self.refs.pointing_at(m.sha256, volume):
                     gone.append((m.sha256, volume))
         self.store.record_moves([], gone)
@@ -334,6 +338,10 @@ def _items(
 ) -> Iterator[_Item]:
     if spec.kind == KIND_DRAIN:
         for source in spec.sources:
+            if store.is_tracked(source):  # never emptied (transfer_service.plan)
+                raise TrackedReadOnlyError(
+                    "A tracked drive's files are never moved off it."
+                )
             objects = store.iter_volume_objects(source)
             while page := list(islice(objects, PAGE)):
                 # Whatever points at the drive being emptied points at the
@@ -434,7 +442,9 @@ def plan_steps(
             rows = sorted(
                 copies.get(sha, []), key=lambda r: (r[0] not in mine_on, order[r[0]])
             )
-            keep = keeping(owners, scope)
+            # A copy on a tracked drive always stays: from there a file is
+            # copied, never moved.
+            keep = keeping(owners, scope) | {v for v, _ in rows if store.is_tracked(v)}
             step, source = file_step([v for v, _ in rows], targets, keep)
             there = next((v for v, _ in rows if v in targets), None)
             vacated = mine_on | ({source} if step == STEP_MOVE and source else set())

@@ -103,6 +103,13 @@ class RunInfo:
     counted: bool = False
     confirmed_bytes: int | None = None
     needs_confirm: int | None = None
+    # Files kept where they are (keep=track): the tracked drive (its key) and
+    # the folder's path on it, so a drive found at another mount point is
+    # still read; and at most how many bytes a second are read (None: no
+    # limit).
+    tracked_volume: str | None = None
+    tracked_folder: str | None = None
+    read_limit: int | None = None
 
 
 # What `new_id` makes: nothing else names a run folder.
