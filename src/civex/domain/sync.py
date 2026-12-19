@@ -29,8 +29,13 @@ from civex.domain import hlc
 # 8: a record's delete carries the record's identity and how far into the feed
 # it was made (`SyncEntry.base_seq`), not its values. No older version is
 # served: an authority and its devices update together.
-PROTOCOL_MIN = 8
-PROTOCOL_MAX = 8
+#
+# 9: a field carries a `description` and a `term`, a schema a `term` (an IRI
+# naming the concept in a shared vocabulary), and a unit's rules may carry a
+# UCUM code (`restrictions.unit_code`). No older version is served: an
+# authority and its devices update together.
+PROTOCOL_MIN = 9
+PROTOCOL_MAX = 9
 # The first version whose feed tells a device how far the authority looked
 # (`FeedPage.through`) and whose hello lists the collections it may read: what a
 # device whose person may not read the whole project needs to sync it.
@@ -159,6 +164,7 @@ WIRE_FIELDS: dict[str, frozenset[str]] = {
             "name",
             "label",
             "description",
+            "term",
             "parent_id",
             "display_template",
             "unique_keys",
@@ -173,6 +179,8 @@ WIRE_FIELDS: dict[str, frozenset[str]] = {
             "schema_id",
             "name",
             "label",
+            "description",
+            "term",
             "dtype",
             "required",
             "default_value",
@@ -239,7 +247,10 @@ WIRE_FIELDS: dict[str, frozenset[str]] = {
 # `snapshot_for`; applied in the peer router, never in the core): a kind, or a
 # kind's field, and the version it travels from.
 KINDS_SINCE: dict[str, int] = {"dashboard": 4, "note": 4}
-FIELDS_SINCE: dict[str, dict[str, int]] = {"schema": {"charts": 4}}
+FIELDS_SINCE: dict[str, dict[str, int]] = {
+    "schema": {"charts": 4, "term": 9},
+    "field": {"description": 9, "term": 9},
+}
 
 
 def kinds_for(protocol: int) -> tuple[str, ...]:

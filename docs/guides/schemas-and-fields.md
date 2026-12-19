@@ -174,6 +174,26 @@ civex schema update-field sample number --rename sample_no        # update workf
 civex schema lint                                                # names that aren't valid slugs
 ```
 
+### Descriptions and terms
+
+A field (like a schema) can have a **description**: free text saying what it
+holds, shown to people and written into exports. A field or a schema can also
+name a **term**: the concept it stands for in a shared vocabulary, as a web
+address (an absolute IRI, such as
+`http://vocab.nerc.ac.uk/collection/P01/current/ADEPZZ01/`). civex checks only
+that a term is an IRI; tools that read a release use it to match your fields
+with other people's. In the app a field's term is under **More**.
+
+```bash
+civex schema add-field sample depth --type float --unit m \
+  --description "Below the sea surface" \
+  --term http://vocab.nerc.ac.uk/collection/P01/current/ADEPZZ01/
+civex schema update sample --term http://purl.obolibrary.org/obo/OBI_0000747
+civex schema update-field sample depth --term ''                 # clear it
+```
+
+Both are display: changing one is always safe.
+
 ## Naming records and files
 
 A record's name comes from its record type's **template**. It shows in lists,

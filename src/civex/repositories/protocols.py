@@ -115,6 +115,7 @@ class SchemaRepository(Protocol):
         description: str | None,
         parent_id: uuid.UUID | None,
         label: str | None = None,
+        term: str | None = None,
     ) -> SchemaDTO: ...
     def update(
         self,
@@ -125,6 +126,7 @@ class SchemaRepository(Protocol):
         label: str | None = ...,
         unique_keys: list[list[str]] | None = ...,
         charts: list[dict[str, Any]] | None = ...,
+        term: str | None = ...,
     ) -> SchemaDTO: ...
     def delete(self, id: uuid.UUID, stamp: datetime | None = None) -> None: ...
     def restore(self, id: uuid.UUID) -> SchemaDTO: ...
@@ -140,6 +142,8 @@ class SchemaRepository(Protocol):
         default_value: Any = None,
         position: int | None = None,
         label: str | None = None,
+        description: str | None = None,
+        term: str | None = None,
     ) -> FieldDTO: ...
     def update_field(
         self,
@@ -150,6 +154,8 @@ class SchemaRepository(Protocol):
         restrictions: dict | None = None,
         default_value: Any = ...,
         label: str | None = ...,
+        description: str | None = ...,
+        term: str | None = ...,
     ) -> FieldDTO: ...
     def delete_field(
         self, field_id: uuid.UUID, stamp: datetime | None = None

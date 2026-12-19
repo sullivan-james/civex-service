@@ -121,6 +121,7 @@ class DesignService:
                     "name": s.name,
                     "label": s.label,
                     "description": s.description,
+                    "term": s.term,
                     "parent": names.get(s.parent_id) if s.parent_id else None,
                     "display_template": s.display_template,
                     "unique_keys": s.unique_key_names,
@@ -130,6 +131,8 @@ class DesignService:
                             "id": str(f.id),
                             "name": f.name,
                             "label": f.label,
+                            "description": f.description,
+                            "term": f.term,
                             "type": f.dtype,
                             "required": f.required,
                             "restrictions": f.restrictions,
@@ -520,6 +523,8 @@ class DesignService:
                 self._schemas.update(schema, label=c.after)
             elif attr == "description":
                 self._schemas.update(schema, description=c.after or "")
+            elif attr == "term":
+                self._schemas.update(schema, term=c.after)
             elif attr == "display_template":
                 self._schemas.update(schema, display_template=c.after)
             elif attr == "charts":
@@ -536,8 +541,8 @@ class DesignService:
             if here is not None and here.dtype == whole.get("type"):
                 return  # made already
             self._add_field(schema, whole)
-        elif attr == "label":
-            self._schemas.update_field(schema, name, label=c.after)
+        elif attr in ("label", "description", "term"):
+            self._schemas.update_field(schema, name, **{attr: c.after})
         elif attr == "default_value":
             self._schemas.update_field(schema, name, default_value=c.after)
         elif attr == "required":

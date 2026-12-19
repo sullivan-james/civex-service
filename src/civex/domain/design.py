@@ -4,10 +4,11 @@ A design is what a structure-only bundle carries: the schemas (kinds of
 record) with their fields, rules and display settings, and the collections.
 As a plain document it is::
 
-    {"schemas": [{"id", "name", "label", "description", "parent",
+    {"schemas": [{"id", "name", "label", "description", "term", "parent",
                   "display_template", "unique_keys", "charts",
-                  "fields": [{"id", "name", "label", "type", "required",
-                              "restrictions", "default_value"}]}],
+                  "fields": [{"id", "name", "label", "description", "term",
+                              "type", "required", "restrictions",
+                              "default_value"}]}],
      "collections": [{"id", "name", "description", "scope", "timezone"}]}
 
 `id`s are optional: two versions of one project's design match schemas,
@@ -18,7 +19,8 @@ an id on both sides is matched by name.
 classified:
 
 * **safe** -- nothing held can stop fitting: a new field, schema or
-  collection, a rule loosened, a label, name or display setting changed;
+  collection, a rule loosened, a label, description, term, name or display
+  setting changed;
 * **harmful** -- records held could stop fitting, or values be hidden: a
   field removed or its type changed, a rule tightened, a field newly
   required, a new uniqueness rule, a schema or collection removed. Anything
@@ -74,8 +76,15 @@ RESTRICTION_RULES: dict[str, RestrictionRule] = {
     "decimals": "neutral",
 }
 
-_FIELD_ATTRS = ("label", "default_value", "required", "restrictions")
-_SCHEMA_DISPLAY = ("label", "description", "display_template", "charts")
+_FIELD_ATTRS = (
+    "label",
+    "description",
+    "term",
+    "default_value",
+    "required",
+    "restrictions",
+)
+_SCHEMA_DISPLAY = ("label", "description", "term", "display_template", "charts")
 _COLLECTION_SAFE = ("description",)
 _COLLECTION_HARMFUL = ("scope", "timezone")
 
@@ -210,6 +219,7 @@ def _show(v: Any) -> str:
 _SCHEMA_DEFAULTS: dict[str, Any] = {
     "label": None,
     "description": None,
+    "term": None,
     "parent": None,
     "display_template": None,
     "unique_keys": [],
@@ -218,6 +228,8 @@ _SCHEMA_DEFAULTS: dict[str, Any] = {
 }
 _FIELD_DEFAULTS: dict[str, Any] = {
     "label": None,
+    "description": None,
+    "term": None,
     "required": False,
     "restrictions": {},
     "default_value": None,
@@ -430,6 +442,10 @@ def _compare_field(
         return out
     if not _same(b.get("label"), w.get("label")):
         change("label", True, "Label changed")
+    if not _same(b.get("description"), w.get("description")):
+        change("description", True, "Description changed")
+    if not _same(b.get("term"), w.get("term")):
+        change("term", True, "Term changed")
     if not _same(b.get("default_value"), w.get("default_value")):
         change("default_value", True, "Default for new records changed")
     if bool(b.get("required")) != bool(w.get("required")):
