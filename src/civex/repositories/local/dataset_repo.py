@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import func
+from civex.repositories.local._ids import kept_id
 from civex.repositories.local.record_repo import parent_allows_restore
 from sqlalchemy.orm import Session
 
@@ -75,8 +76,10 @@ class LocalDatasetRepository:
         description: str | None,
         timezone: str | None = None,
         scope: str = "local",
+        id: uuid.UUID | None = None,
     ) -> DatasetDTO:
         row = Dataset(
+            **kept_id(self._s, Dataset, id),
             name=name,
             description=description,
             timezone=timezone or None,

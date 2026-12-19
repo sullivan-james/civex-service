@@ -116,6 +116,7 @@ class SchemaRepository(Protocol):
         parent_id: uuid.UUID | None,
         label: str | None = None,
         term: str | None = None,
+        id: uuid.UUID | None = None,
     ) -> SchemaDTO: ...
     def update(
         self,
@@ -144,6 +145,7 @@ class SchemaRepository(Protocol):
         label: str | None = None,
         description: str | None = None,
         term: str | None = None,
+        id: uuid.UUID | None = None,
     ) -> FieldDTO: ...
     def update_field(
         self,
@@ -200,6 +202,7 @@ class DatasetRepository(Protocol):
         description: str | None,
         timezone: str | None = None,
         scope: str = "local",
+        id: uuid.UUID | None = None,
     ) -> DatasetDTO: ...
     def update(
         self,

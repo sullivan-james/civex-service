@@ -86,14 +86,21 @@ class CollectionService:
         description: str | None = None,
         timezone: str | None = None,
         scope: str = LOCAL,
+        id: uuid.UUID | None = None,
     ) -> DatasetDTO:
+        """Make a collection, with `id` when it is free here (a bundle read in
+        keeps the ids it names), else a new one."""
         self._permissions.require(permissions.CHANGE_STRUCTURE)
         self._check_name_free(name)
         if timezone:
             timezone = validate_timezone(timezone)
         scope = validate_scope(scope)
         dto = self._datasets.create(
-            name=name, description=description, timezone=timezone or None, scope=scope
+            name=name,
+            description=description,
+            timezone=timezone or None,
+            scope=scope,
+            id=id,
         )
         if self._audit:
             self._audit.log_change("create", "dataset", dto.id, None, dto.to_dict())

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import select
+from civex.repositories.local._ids import kept_id
 from civex.repositories.local.record_repo import parent_allows_restore
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -83,8 +84,10 @@ class LocalSchemaRepository:
         parent_id: uuid.UUID | None,
         label: str | None = None,
         term: str | None = None,
+        id: uuid.UUID | None = None,
     ) -> SchemaDTO:
         row = Schema(
+            **kept_id(self._s, Schema, id),
             name=name,
             label=label,
             description=description,
@@ -219,8 +222,10 @@ class LocalSchemaRepository:
         label: str | None = None,
         description: str | None = None,
         term: str | None = None,
+        id: uuid.UUID | None = None,
     ) -> FieldDTO:
         row = Field(
+            **kept_id(self._s, Field, id),
             schema_id=schema_id,
             name=name,
             label=label,

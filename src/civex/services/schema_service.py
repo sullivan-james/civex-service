@@ -350,7 +350,10 @@ class SchemaService:
         label: str | None = None,
         allow_legacy_name: bool = False,
         term: str | None = None,
+        id: uuid.UUID | None = None,
     ) -> SchemaDTO:
+        """Make a schema. `id` asks for that id (a bundle read in keeps the
+        ids it names); one already taken here gets a new one instead."""
         # allow_legacy_name is for restore/import paths only: a dump taken
         # before slug validation existed must round-trip byte-for-byte, and
         # silently slugifying its names would break the workflow YAML in the
@@ -375,6 +378,7 @@ class SchemaService:
             parent_id=parent_id,
             label=label or None,
             term=term,
+            id=id,
         )
         if self._audit:
             self._audit.log_change("create", "schema", dto.id, None, dto.to_dict())
@@ -451,8 +455,9 @@ class SchemaService:
         auto_name: bool = True,
         description: str | None = None,
         term: str | None = None,
+        id: uuid.UUID | None = None,
     ) -> FieldDTO:
-        """Add a field. With `auto_name` (restore paths turn it off), a schema
+        """Add a field (with `id` when it is free here: see `create`). With `auto_name` (restore paths turn it off), a schema
         that has no record name template yet is given `{field}` when this is
         its first field that can be written into a name, so a new schema's
         records have a visible, editable name from the start."""
@@ -495,6 +500,7 @@ class SchemaService:
             label=label or None,
             description=description or None,
             term=term,
+            id=id,
         )
         if self._audit:
             self._audit.log_change("create", "field", field.id, None, field.to_dict())

@@ -410,7 +410,8 @@ settings. See [Back up a project](../how-to/back-up.md).
 A bundle names everything by id: `bundle.json` holds the id of the project it
 came from (`project_id`) and of each schema, field and collection, and a record
 is named globally by its id, `urn:uuid:<id>` (where a host serves the project,
-also `https://<host>/<owner>/<repo>/records/<id>`). A project made as a
+also `https://<host>/<owner>/<repo>/records/<id>`). Reading a bundle in keeps those ids for what it makes, unless one is
+already taken in this project. A project made as a
 *copy* of a bundle or a release (`civex clone --release`, or a host copying
 one) keeps an id of its own and records where it came from: the original's
 `project_id` and the release's name.
