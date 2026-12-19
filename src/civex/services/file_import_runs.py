@@ -109,6 +109,12 @@ class RunInfo:
 _RUN_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 
 
+def undo_to(state: str, reason: str | None) -> str:
+    """A pending row's `undo`: the state (and reason) it goes back to if its
+    commit never happens ("" for a row that goes)."""
+    return f"{state}\t{reason}" if state and reason else state
+
+
 class RunStore:
     """The runs of a project's file imports (see the module)."""
 
@@ -320,10 +326,11 @@ class RunRows:
                 if not r.undo:
                     self.db.execute("DELETE FROM files WHERE path = ?", (r.path,))
                 else:
+                    state, _, reason = r.undo.partition("\t")
                     self.db.execute(
-                        "UPDATE files SET state = ?, record_id = NULL, reason = NULL,"
+                        "UPDATE files SET state = ?, record_id = NULL, reason = ?,"
                         " undo = NULL WHERE path = ?",
-                        (r.undo, r.path),
+                        (state, reason or None, r.path),
                     )
 
     def iter_state(self, state: str, case: str | None = None) -> Iterator[FileRow]:

@@ -417,3 +417,66 @@ def test_deciding_can_be_stopped(ctx: AppContext, drive: Path):
     case = fi.SAME_VALUES_OTHER_FILE
     assert ctx.file_import_svc.decide(again.id, case, fi.ADD, lambda: True) == {}
     assert ctx.file_import_svc.decide(again.id, case, fi.ADD) == {runs.ADDED: 2}
+
+
+def test_a_folder_that_grows_past_what_was_confirmed_is_asked_about_again(
+    ctx: AppContext, drive: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from civex.services import file_import_service
+
+    monkeypatch.setattr(fi, "CONFIRM_ABOVE", 4)
+    monkeypatch.setattr(file_import_service, "BATCH_FILES", 1)
+    spec = _spec(ctx, drive)
+    svc = ctx.file_import_svc
+    made = svc.start(spec, str(drive), confirm_bytes=8)  # 4 files, 8 bytes
+    grown = []
+
+    def grow(info):
+        # After the first file, the files not yet reached grow a lot.
+        if not grown and info.done_files:
+            grown.append(1)
+            for rel in (
+                "site_B/2024-04-02/cam3_0950.tif",
+                "site_B/2024-04-02/cam3_0951.tif",
+            ):
+                (drive / rel).write_bytes(b"x" * 100)
+
+    stopped = svc.run(made.id, progress=grow)
+    assert stopped.status == runs.STOPPED and "grown" in (stopped.error or "")
+    assert not stopped.counted  # counted again on carrying on
+    svc.resume(made.id)
+    asked = svc.run(made.id)
+    assert asked.needs_confirm is not None and asked.needs_confirm > 8
+    left = asked.needs_confirm
+    svc.resume(made.id, confirm_bytes=left)
+    assert svc.run(made.id).status == runs.DONE
+
+
+def test_a_decision_undone_keeps_the_reason_the_file_was_left(
+    ctx: AppContext, drive: Path, monkeypatch: pytest.MonkeyPatch
+):
+    spec = _spec(ctx, drive)
+    _run(ctx, spec, drive)
+    rel = "site_A/2024-03-14/cam2_0412.tif"
+    (drive / rel).write_bytes(b"changed")
+    again = _run(ctx, spec, drive)
+    svc = ctx.file_import_svc
+    (before,) = [r for r in svc.left_out(again.id) if r.state == runs.LEFT]
+    before.reason = "no single record has these values now"  # an earlier try
+    with svc.runs.rows(again.id) as rows:
+        rows.write([before])
+    real_commit = ctx.commit
+
+    def lost(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ctx, "commit", lost)
+    with pytest.raises(KeyboardInterrupt):
+        svc.decide(again.id, fi.SAME_VALUES_OTHER_FILE, fi.ADD)
+    monkeypatch.setattr(ctx, "commit", real_commit)
+    ctx.rollback()
+    svc.run_info(again.id)
+    with svc.runs.rows(again.id) as rows:
+        svc._settle(rows, spec)
+    (after,) = [r for r in svc.left_out(again.id) if r.path == rel]
+    assert (after.state, after.reason) == (runs.LEFT, before.reason)

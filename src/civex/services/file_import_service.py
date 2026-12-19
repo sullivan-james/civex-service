@@ -70,6 +70,7 @@ from civex.services.file_import_runs import (
     FileRow,
     RunInfo,
     RunStore,
+    undo_to,
 )
 
 if TYPE_CHECKING:
@@ -648,6 +649,11 @@ class FileImportService:
         except CopyStopped:
             self._ctx.rollback()
             info.status = STOPPED
+        except _Grew:
+            info.status = STOPPED
+            info.error = (
+                "The folder has grown since it was counted. Carry on to count it again."
+            )
         except _NeedsConfirm as e:
             info.status, info.needs_confirm = STOPPED, e.size
             info.error = (
@@ -798,16 +804,30 @@ class FileImportService:
                 info.done_files += 1
                 info.done_bytes += row.size
         self.runs.save(info)
+        if info.done_bytes > max(info.total_bytes, info.confirmed_bytes or 0) + (
+            fi.CONFIRM_ABOVE
+        ):
+            # The folder grew past what was counted and confirmed: counted
+            # again before more goes, and a large rest asked about again.
+            info.counted = False
+            self.runs.save(info)
+            raise _Grew()
 
     def _commit_rows(
-        self, rows: Any, out: list[FileRow], changed: set[int], undo: str
+        self,
+        rows: Any,
+        out: list[FileRow],
+        changed: set[int],
+        undo: str,
+        reasons: dict[str, str | None] | None = None,
     ) -> None:
         """Save the rows, then commit the database, then mark them saved: the
         rows of records made or changed are written as pending first (going
-        back to `undo` if the commit never happens, see `_settle`)."""
+        back to `undo`, with the reason they had (`reasons`, by path), if the
+        commit never happens, see `_settle`)."""
         pending = [r for r in out if id(r) in changed and r.state in (ADDED, REPLACED)]
         for r in pending:
-            r.undo = undo
+            r.undo = undo_to(undo, (reasons or {}).get(r.path))
         rows.write(out)
         try:
             self._ctx.commit()
@@ -1021,6 +1041,7 @@ class FileImportService:
                     counts[SKIPPED] = counts.get(SKIPPED, 0) + len(page)
                     continue
                 copied: list[tuple[FileRow, FileRef]] = []
+                reasons = {row.path: row.reason for row in page}
                 try:
                     for row in page:
                         ref = self._stored_ref(row, root, spec, stop)
@@ -1038,7 +1059,7 @@ class FileImportService:
                 except Exception:
                     self._ctx.rollback()
                     raise
-                self._commit_rows(rows, page, {id(r) for r, _ in copied}, LEFT)
+                self._commit_rows(rows, page, {id(r) for r, _ in copied}, LEFT, reasons)
                 for row in page:
                     counts[row.state] = counts.get(row.state, 0) + 1
             # The run's counts are what its rows say now.
@@ -1155,6 +1176,10 @@ def _why_unreadable(e: OSError) -> str:
 def _counts(rows: Any) -> dict[str, int]:
     """A run's counts, as its rows say."""
     return {state: sum(by_case.values()) for state, by_case in rows.counts().items()}
+
+
+class _Grew(Exception):
+    """More was brought in than was counted and confirmed (`_batch`)."""
 
 
 class _NeedsConfirm(Exception):
