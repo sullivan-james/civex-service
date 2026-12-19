@@ -305,3 +305,12 @@ def test_new_schemas_go_in_together_so_references_find_each_other(
     result = copy.design_svc.apply(base, wanted, keys)
     assert result.failed == {}
     assert copy.schema_svc.get("visit").fields[0].restrictions == {"schema": "place"}
+
+
+def test_a_change_response_carries_why_it_failed() -> None:
+    from civex.server.models import DesignChangeResponse
+
+    r = DesignChangeResponse(
+        key="k", kind="add", target="field", safe=False, reason="x", failed="no room"
+    )
+    assert r.failed == "no room"

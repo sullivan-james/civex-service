@@ -5770,6 +5770,11 @@ class DesignChangeResponse(BaseModel):
         default=None,
         description="Records here it could affect (harmful changes; None: not counted).",
     )
+    failed: str | None = Field(
+        default=None,
+        description="Why it could not be made the last time it was tried (a host "
+        "keeping the changes that wait says so here).",
+    )
 
     @classmethod
     def of(cls, c: Any) -> DesignChangeResponse:
