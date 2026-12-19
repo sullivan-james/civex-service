@@ -139,7 +139,8 @@ def test_a_changed_file_is_flagged_never_used_or_dropped(ctx: AppContext, usb: P
 
     # The person takes the new version: the record follows it.
     rel = path.relative_to(usb).as_posix()
-    assert ctx.tracking_svc.accept(_drive(ctx).key, [rel]) == 1
+    done = ctx.tracking_svc.accept(_drive(ctx).key, [rel])
+    assert (done.accepted, done.records_moved, done.records_kept) == (1, 1, 0)
     shas = {r["data"]["image"]["sha256"] for r in records(ctx)}
     assert sha not in shas
     assert _drive(ctx).changed == 0
@@ -338,3 +339,73 @@ def test_a_file_read_through_is_hashed_and_a_silent_change_fails(
         with pytest.raises(OSError, match="changed since"):
             while f.read(100):
                 pass
+
+
+def _silently(path: Path, data: bytes) -> None:
+    """Change a file's content, keeping its size and time."""
+    st = path.stat()
+    path.write_bytes(data)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+
+A = "survey/site_A/2024-03-14/cam2_0412.tif"
+
+
+def _sha_of(ctx: AppContext, rel: str) -> str:
+    return tracked_index.get(ctx._session, _drive(ctx).key, [rel])[rel].sha256
+
+
+def test_importing_a_changed_file_again_flags_it_never_replaces_it(
+    ctx: AppContext, usb: Path
+):
+    track(ctx, usb / "survey")
+    old = _sha_of(ctx, A)
+    (usb / A).write_bytes(b"edited by the person")
+    again = track(ctx, usb / "survey")
+    assert again.counts.get(runs.FAILED) == 1
+    row = tracked_index.get(ctx._session, _drive(ctx).key, [A])[A]
+    assert (row.sha256, row.state) == (old, tracked_index.CHANGED)
+    assert not ctx.file_svc.exists(old)  # its copy here is forgotten
+
+
+def test_a_drive_gone_during_a_check_flags_nothing_missing(
+    ctx: AppContext, usb: Path, monkeypatch: pytest.MonkeyPatch
+):
+    track(ctx, usb / "survey")
+    real = ctx.tracking_svc._still_here
+    monkeypatch.setattr(ctx.tracking_svc, "_still_here", lambda k, r: False)
+    (usb / A).unlink()  # seen as gone, but so is the drive
+    with pytest.raises(ValidationError, match="went away"):
+        ctx.tracking_svc.check(_drive(ctx).key)
+    assert _drive(ctx).missing == 0
+    monkeypatch.setattr(ctx.tracking_svc, "_still_here", real)
+    assert ctx.tracking_svc.check(_drive(ctx).key).missing == 1
+
+
+def test_accepting_keeps_records_on_content_held_elsewhere(ctx: AppContext, usb: Path):
+    track(ctx, usb / "survey")
+    old = _sha_of(ctx, A)
+    ctx.file_svc.store_bytes(FILES[A], "copy.tif")  # also in Civex storage
+    ctx.commit()
+    (usb / A).write_bytes(b"edited by the person")
+    ctx.tracking_svc.check(_drive(ctx).key)
+    done = ctx.tracking_svc.accept(_drive(ctx).key, [A])
+    assert (done.accepted, done.records_moved, done.records_kept) == (1, 0, 1)
+    assert old in {r["data"]["image"]["sha256"] for r in records(ctx)}
+
+
+def test_every_way_of_reading_a_tracked_file_catches_a_silent_change(
+    ctx: AppContext, usb: Path
+):
+    track(ctx, usb / "survey")
+    sha = _sha_of(ctx, A)
+    assert ctx.file_svc.local_path(sha) is None  # read through the store
+    assert ctx.file_svc.retrieve(sha) == FILES[A]
+    _silently(usb / A, b"Q" * len(FILES[A]))
+    with pytest.raises(FileNotFoundError):
+        ctx.file_svc.retrieve(sha)
+    # Found while read: flagged for good at the next check (or send).
+    ctx.file_svc._store.flag_suspects()
+    ctx.commit()
+    tracked_index_row = tracked_index.get(ctx._session, _drive(ctx).key, [A])[A]
+    assert tracked_index_row.state == tracked_index.CHANGED

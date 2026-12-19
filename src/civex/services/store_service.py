@@ -216,6 +216,8 @@ class StoreService:
         if path is not None:
             # A tracked drive is found by its marker, or picked by hand.
             self._not_tracked(name)
+            # Never into (or around) a tracked folder: Civex writes there.
+            self._store.refuse_tracked_place(Path(path).expanduser())
             vc.path = _prepare_path(path)
         if allocated_gb is not _UNSET:
             vc.allocated_gb = allocated_gb

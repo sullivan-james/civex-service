@@ -2763,6 +2763,9 @@ class SyncService:
             report.stopped = True
             report.resume_after = ""  # the new server: from the start
             return report
+        flag = getattr(self._files, "flag_suspects", None)  # tracked drives only
+        if flag is not None:
+            flag()  # tracked files found changed while sent: flagged for good
         self._commit()
         if report.owed:
             self._log_owed(report)
@@ -3040,6 +3043,10 @@ class SyncService:
                 ]
                 with budget.hold(transfer_budget.PACK_HELD_BYTES):
                     return transport.upload_pack(counted)  # type: ignore[attr-defined,arg-type]
+            except FileNotFoundError:
+                # One went while it was read (a tracked file found changed):
+                # the pack is left for the next pass, which settles that one.
+                return {}
             except BaseException:
                 failed.set()
                 raise
@@ -3057,8 +3064,8 @@ class SyncService:
                     (sha, _Counting(f, went_in_pool), size) for sha, f, size in items
                 ]
                 return transport.upload_direct_batch(counted)  # type: ignore[attr-defined,arg-type]
-            except UploadStopped:
-                return {}  # left for the next pass
+            except (UploadStopped, FileNotFoundError):
+                return {}  # left for the next pass (FileNotFoundError: see run_pack)
             except BaseException:
                 failed.set()
                 raise

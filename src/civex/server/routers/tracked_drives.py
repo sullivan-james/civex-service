@@ -18,7 +18,12 @@ from civex.context import AppContext
 from civex.domain.exceptions import ValidationError
 from civex.server.deps import get_ctx
 from civex.server.routers.file_imports import JobModel, _start
-from civex.services.file_import_jobs import CHECK_DRIVE, PICK_DRIVE, UNTRACK
+from civex.services.file_import_jobs import (
+    ACCEPT,
+    CHECK_DRIVE,
+    PICK_DRIVE,
+    UNTRACK,
+)
 from civex.services.tracking_service import TrackedDrive
 
 router = APIRouter(prefix="/tracked-drives", tags=["tracked drives"])
@@ -178,13 +183,20 @@ def pick_drive(
     )
 
 
-@router.post("/{key}/accept", response_model=dict[str, int])
+@router.post("/{key}/accept", response_model=JobModel, status_code=202)
 def accept_changes(
     key: str, body: PathsRequest, ctx: AppContext = Depends(get_ctx)
-) -> dict[str, int]:
-    """Use these changed files as they are now: fingerprinted again, and the
-    records that used their old content from this drive follow them."""
-    return {"accepted": ctx.tracking_svc.accept(key, body.paths)}
+) -> JobModel:
+    """Use these changed files as they are now, in the background: each is
+    fingerprinted again, and the records that used its old content follow it
+    when that content is held nowhere else (else they keep it)."""
+    ctx.tracking_svc.drive(key)
+    paths = list(body.paths)
+    return _start(
+        ctx,
+        ACCEPT,
+        lambda c, stop, progress: c.tracking_svc.accept(key, paths, stop),
+    )
 
 
 @router.post("/{key}/untrack/preview", response_model=UntrackPlanModel)

@@ -1265,6 +1265,10 @@ class VolumeAwareFileObjectStore:
         return "stream"
 
     def get(self, sha256: str) -> bytes:
+        located = self._locate(sha256)
+        if located is not None and self.is_tracked(located[0]):
+            with self.open(sha256) as f:  # hashed as it is read
+                return f.read()
         path = self._find_object(sha256)
         if path is None:
             raise FileNotFoundError(f"Object {sha256} not found in any volume")
@@ -1379,17 +1383,18 @@ class VolumeAwareFileObjectStore:
                 for volume, _ in rows:
                     if not self.volume_status(volume).reachable:
                         continue
+                    if self.is_tracked(volume):
+                        if self._verify_tracked(sha, volume):
+                            good.setdefault(volume, []).append(sha)
+                        else:
+                            bad.append(sha)
+                        continue
                     try:
                         same = _hash_file(self.path_on(sha, volume)) == sha
                     except FileNotFoundError:
                         continue
                     if same:
                         good.setdefault(volume, []).append(sha)
-                    elif self.is_tracked(volume):
-                        # The person's file, changed: flagged, never removed.
-                        log.warning("%s on tracked %s has changed", sha, volume)
-                        self.flag_tracked_changed(sha, volume)
-                        bad.append(sha)
                     else:
                         log.warning("%s on %s does not hash to its name", sha, volume)
                         self.delete(sha, volume=volume)
@@ -1524,6 +1529,15 @@ class VolumeAwareFileObjectStore:
         if path is None:
             raise FileNotFoundError(f"Object {sha256} not found in any volume")
         return path
+
+    def plain_path(self, sha256: str) -> Path | None:
+        """`object_path` for reading the bytes straight off the disk: None
+        when the copy is a tracked file, which is read through `open` (so a
+        change its size and time don't show is caught)."""
+        located = self._locate(sha256)
+        if located is not None and self.is_tracked(located[0]):
+            return None
+        return self.object_path(sha256)
 
     def iter_objects(self) -> Iterator[StoredObjectInfo]:
         """Every object actually on disk, across every configured volume --
@@ -2673,17 +2687,56 @@ class VolumeAwareFileObjectStore:
                 ": Civex never writes there. Choose a folder outside it."
             )
 
-    def flag_tracked_changed(self, sha256: str, volume: str) -> None:
-        """The drive's files holding this content no longer do: flag them
-        changed, and forget the copy when no file of the drive still holds
-        it. The files themselves are left as they are."""
+    def _verify_tracked(self, sha256: str, volume: str) -> bool:
+        """Hash each of the drive's files said to hold this content; those
+        that don't (or are no longer as fingerprinted) are flagged changed,
+        never removed. Whether one still holds it."""
         if self._session is None:
+            return False
+        changed: list[str] = []
+        held = False
+        for path, row in self._tracked_rows(sha256, volume):
+            try:
+                st = self._stat(volume, path)
+            except (OSError, VolumeNotResponding):
+                continue  # missing: a check says so; not changed
+            if tracked_unchanged(st, row) and _hash_file(path) == sha256:
+                held = True
+            else:
+                log.warning("%s on tracked %s has changed", row.path, volume)
+                changed.append(row.path)
+        if changed:
+            tracked_index.set_state(
+                self._session, volume, changed, tracked_index.CHANGED
+            )
+            self.forget_tracked_copies(volume, [sha256])
+        return held
+
+    def flag_suspects(self) -> None:
+        """Tracked files found changed while read (`SUSPECT`, this process
+        only) are flagged changed in the index, so the finding outlives the
+        process once the caller commits (a check, verify and each send of
+        files call it). They stay suspect here as well."""
+        if not SUSPECT or self._session is None:
             return
-        rows = tracked_index.paths_of(self._session, volume, [sha256]).get(sha256, [])
-        tracked_index.set_state(
-            self._session, volume, [r.path for r in rows], tracked_index.CHANGED
-        )
-        self.forget_tracked_copies(volume, [sha256])
+        for name, vc in self._cfg.volumes.items():
+            if not vc.tracked:
+                continue
+            root = str(self._resolve_path(vc))
+            rels = [
+                Path(os.path.relpath(p, root)).as_posix()
+                for p in list(SUSPECT)
+                if _within(p, root)
+            ]
+            if not rels:
+                continue
+            rows = tracked_index.get(self._session, name, rels)
+            ok = [r for r in rows.values() if r.state == tracked_index.OK]
+            if ok:
+                tracked_index.set_state(
+                    self._session, name, [r.path for r in ok], tracked_index.CHANGED
+                )
+                self.forget_tracked_copies(name, {r.sha256 for r in ok})
 
     def forget_tracked_copies(self, volume: str, shas: Iterable[str]) -> None:
         """Forget the drive's copy of each content no ok file of it holds any

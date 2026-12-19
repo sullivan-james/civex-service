@@ -54,6 +54,15 @@ export interface CheckReport {
   stopped: boolean
 }
 
+export interface AcceptReport {
+  accepted: number
+  /** Records now using the new content. */
+  records_moved: number
+  /** Records left on the old content, which is still kept elsewhere. */
+  records_kept: number
+  stopped: boolean
+}
+
 export interface UntrackPlan {
   folder: string
   files: number
@@ -88,7 +97,7 @@ export const trackedDrivesApi = {
   pick: (key: string, path: string) =>
     api.post<ImportJob<TrackedDrive>>(`${one(key)}/pick`, { path }),
   accept: (key: string, paths: string[]) =>
-    api.post<{ accepted: number }>(`${one(key)}/accept`, { paths }),
+    api.post<ImportJob<AcceptReport>>(`${one(key)}/accept`, { paths }),
   untrackPreview: (key: string, folder: string) =>
     api.post<UntrackPlan>(`${one(key)}/untrack/preview`, { folder }),
   untrack: (key: string, folder: string, removeRecords: boolean) =>

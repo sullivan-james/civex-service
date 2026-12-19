@@ -176,7 +176,8 @@ class FileService:
         the content is on no drive here."""
         if self._volumes is None:
             return None
-        return self._volumes.object_path(sha256)
+        # A tracked file: None, so it is read through `stream` (hashed).
+        return self._volumes.plain_path(sha256)
 
     def stream(self, sha256: str) -> Iterator[bytes]:
         """The object's bytes a chunk at a time, wherever they are kept."""

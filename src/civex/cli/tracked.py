@@ -177,8 +177,15 @@ def accept(
     that used their old content follow them."""
     ctx = get_ctx()
     try:
-        n = ctx.tracking_svc.accept(drive, paths)
-        console.print(f"Accepted {n:,} files.")
+        r = ctx.tracking_svc.accept(drive, paths)
+        console.print(
+            f"Accepted {r.accepted:,} files; {r.records_moved:,} records now use them."
+        )
+        if r.records_kept:
+            console.print(
+                f"{r.records_kept:,} records kept the old content: it is held "
+                "elsewhere too."
+            )
     except CivexError as e:
         _fail(e)
     finally:

@@ -131,6 +131,7 @@ export interface ImportJob<R = unknown> {
     | 'check_drive'
     | 'pick_drive'
     | 'untrack'
+    | 'accept_changes'
   run_id: string | null
   status: 'running' | 'done' | 'failed' | 'stopped'
   progress: unknown
