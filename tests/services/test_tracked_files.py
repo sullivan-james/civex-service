@@ -1,0 +1,316 @@
+"""Tracked drives: files fingerprinted and used where they are, never copied.
+One volume per drive with its folders inside it; changed and missing files
+flagged, never dropped; a drive whose marker is gone picked by hand."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from civex.context import AppContext
+from civex.domain.exceptions import (
+    FeatureUnavailableError,
+    TrackedReadOnlyError,
+    ValidationError,
+)
+from civex.repositories.local import tracked_index
+from civex.services import file_import_runs as runs
+from civex.services import tracking_service
+
+from .tracked_helpers import (
+    FILES,
+    make_drive,
+    read_only_guard,
+    records,
+    track,
+    use_drives,
+)
+
+
+@pytest.fixture()
+def outside(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A place outside the project (which is the test's tmp_path)."""
+    return tmp_path_factory.mktemp("drives")
+
+
+@pytest.fixture()
+def usb(ctx: AppContext, outside: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    ctx.dataset_svc.create("photos")
+    ctx.commit()
+    root = make_drive(outside / "usb")
+    use_drives(monkeypatch, root)
+    return root
+
+
+def _drive(ctx: AppContext):
+    (d,) = ctx.tracking_svc.drives()
+    return d
+
+
+def _read(ctx: AppContext, sha: str) -> bytes:
+    return b"".join(ctx.file_svc.stream(sha))
+
+
+def _store_objects(ctx: AppContext) -> list[Path]:
+    objects = ctx.config.project_root / "_civex" / "objects"
+    return [p for p in objects.rglob("*") if p.is_file() and len(p.name) == 62]
+
+
+def test_tracking_makes_records_without_copying(ctx: AppContext, usb: Path):
+    with read_only_guard(usb):
+        done = track(ctx, usb / "survey")
+    assert done.status == runs.DONE, done.error
+    assert done.counts.get(runs.ADDED) == 3
+    assert _store_objects(ctx) == []  # nothing copied into Civex storage
+
+    drive = _drive(ctx)
+    assert [f.path for f in drive.folders] == ["survey"]
+    assert (drive.files, drive.changed, drive.missing) == (3, 0, 0)
+    assert drive.status.reachable and not drive.status.writable
+    marker = (usb / ".civex-volume").read_text().strip()
+    assert marker == ctx.config.store_config.volumes[drive.key].id
+
+    # Read from where they are, as their content.
+    rec = records(ctx)[0]
+    sha = rec["data"]["image"]["sha256"]
+    assert _read(ctx, sha) in FILES.values()
+
+
+def test_one_volume_per_drive_with_its_folders_inside(ctx: AppContext, usb: Path):
+    track(ctx, usb / "survey" / "site_A")
+    track(ctx, usb / "other", name="Other")
+    drive = _drive(ctx)
+    assert [f.path for f in drive.folders] == ["other", "survey/site_A"]
+    # A folder holding tracked ones takes their place.
+    key, rel = ctx.tracking_svc.place(str(usb / "survey"))
+    assert (key, rel) == (drive.key, "survey")
+    assert [f.path for f in _drive(ctx).folders] == ["other", "survey"]
+    # A folder inside a tracked one is tracked already.
+    assert ctx.tracking_svc.place(str(usb / "survey" / "site_B")) == (
+        key,
+        "survey/site_B",
+    )
+    assert [f.path for f in _drive(ctx).folders] == ["other", "survey"]
+    tracked = [k for k, v in ctx.config.store_config.volumes.items() if v.tracked]
+    assert tracked == [key]
+
+
+def test_a_second_run_reads_nothing_unchanged_again(
+    ctx: AppContext, usb: Path, monkeypatch: pytest.MonkeyPatch
+):
+    track(ctx, usb / "survey")
+    read = []
+    real = tracking_service.TrackingService.fingerprint
+
+    def counting(self, key, path, **kw):
+        read.append(path)
+        return real(self, key, path, **kw)
+
+    monkeypatch.setattr(tracking_service.TrackingService, "fingerprint", counting)
+    (usb / "survey/site_B/2024-04-02/cam3_0951.tif").write_bytes(b"new")
+    done = track(ctx, usb / "survey")
+    assert read == ["survey/site_B/2024-04-02/cam3_0951.tif"]
+    assert done.counts.get(runs.SKIPPED) == 3
+
+
+def test_a_changed_file_is_flagged_never_used_or_dropped(ctx: AppContext, usb: Path):
+    track(ctx, usb / "survey")
+    before = records(ctx)
+    path = usb / "survey/site_A/2024-03-14/cam2_0412.tif"
+    sha = next(
+        r["data"]["image"]["sha256"]
+        for r in before
+        if r["data"]["image"]["sha256"]
+        == tracked_index.get(
+            ctx._session, _drive(ctx).key, [path.relative_to(usb).as_posix()]
+        )[path.relative_to(usb).as_posix()].sha256
+    )
+    path.write_bytes(b"edited by the person")
+    with pytest.raises(FileNotFoundError):
+        _read(ctx, sha)
+
+    report = ctx.tracking_svc.check(_drive(ctx).key)
+    assert (report.changed, report.ok) == (1, 2)
+    assert _drive(ctx).changed == 1
+    assert len(records(ctx)) == len(before)  # nothing removed
+    assert not ctx.file_svc.exists(sha)
+
+    # The person takes the new version: the record follows it.
+    rel = path.relative_to(usb).as_posix()
+    assert ctx.tracking_svc.accept(_drive(ctx).key, [rel]) == 1
+    shas = {r["data"]["image"]["sha256"] for r in records(ctx)}
+    assert sha not in shas
+    assert _drive(ctx).changed == 0
+
+
+def test_a_missing_file_is_shown_missing_and_comes_back(ctx: AppContext, usb: Path):
+    track(ctx, usb / "survey")
+    path = usb / "survey/site_A/2024-03-15/cam1_0001.tif"
+    kept = path.read_bytes()
+    st = path.stat()
+    path.unlink()
+    assert ctx.tracking_svc.check(_drive(ctx).key).missing == 1
+    assert len(records(ctx)) == 3
+    path.write_bytes(kept)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    report = ctx.tracking_svc.check(_drive(ctx).key)
+    assert (report.back, report.missing) == (1, 0)
+    rec = next(
+        r for r in records(ctx) if r["data"]["image"]["filename"] == "cam1_0001.tif"
+    )
+    assert ctx.file_svc.exists(rec["data"]["image"]["sha256"])
+
+
+def test_an_unplugged_drive_is_offline_and_its_files_wait(
+    ctx: AppContext, usb: Path, outside: Path
+):
+    track(ctx, usb / "survey")
+    usb.rename(outside / "away")
+    drive = _drive(ctx)
+    assert drive.status.state == "offline"
+    sha = records(ctx)[0]["data"]["image"]["sha256"]
+    assert not ctx.file_svc.exists(sha)
+    where = ctx.file_svc.offline_location(sha)
+    assert where is not None and where[0] == drive.key
+
+
+def test_a_drive_at_another_mount_point_is_followed_by_its_marker(
+    ctx: AppContext, usb: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+):
+    track(ctx, usb / "survey")
+    moved = outside / "E"
+    usb.rename(moved)
+    use_drives(monkeypatch, moved)
+    from civex.repositories.local import file_store
+
+    file_store._FOLLOW_MISSED.clear()
+    drive = _drive(ctx)
+    assert drive.status.reachable, drive.status.reason
+    assert drive.path == moved.as_posix()
+    sha = records(ctx)[0]["data"]["image"]["sha256"]
+    assert _read(ctx, sha) in FILES.values()
+
+
+def test_a_lost_marker_means_picking_the_drive_by_hand(
+    ctx: AppContext, usb: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+):
+    track(ctx, usb / "survey")
+    key = _drive(ctx).key
+    vid = ctx.config.store_config.volumes[key].id
+    (usb / ".civex-volume").unlink()
+    assert _drive(ctx).status.state == "wrong_drive"
+    # Never matched, nor given a marker, on its own.
+    with pytest.raises(ValidationError, match="pick it by hand"):
+        ctx.tracking_svc.place(str(usb / "other"))
+    assert not (usb / ".civex-volume").exists()
+    with pytest.raises(TrackedReadOnlyError):
+        ctx.store_svc.adopt_volume(key)
+
+    # Another drive, whose files aren't these: refused, nothing written.
+    other = make_drive(outside / "other_usb", {"survey/x.tif": b"x"})
+    use_drives(monkeypatch, usb, other)
+    names = {c.path for c in ctx.tracking_svc.candidates(key)}
+    assert {usb.as_posix(), other.as_posix()} <= names
+    with pytest.raises(ValidationError, match="isn't this drive"):
+        ctx.tracking_svc.pick(key, str(other))
+    assert not (other / ".civex-volume").exists()
+
+    # The right one: checked, then given its marker again.
+    drive = ctx.tracking_svc.pick(key, str(usb))
+    assert drive.status.reachable
+    assert (usb / ".civex-volume").read_text().strip() == vid
+
+
+def test_same_size_and_time_but_other_content_is_refused_when_picked(
+    ctx: AppContext, usb: Path
+):
+    track(ctx, usb / "survey")
+    key = _drive(ctx).key
+    (usb / ".civex-volume").unlink()
+    for rel in FILES:
+        p = usb / rel
+        if p.exists():
+            st = p.stat()
+            p.write_bytes(b"z" * st.st_size)
+            os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+    with pytest.raises(ValidationError, match="isn't this drive"):
+        ctx.tracking_svc.pick(key, str(usb))
+
+
+def test_a_drive_that_takes_no_marker_is_kept_by_its_path(
+    ctx: AppContext, usb: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from civex.repositories.local.file_store import VolumeAwareFileObjectStore
+
+    monkeypatch.setattr(
+        VolumeAwareFileObjectStore, "_write_marker", staticmethod(lambda r, v: False)
+    )
+    done = track(ctx, usb / "survey")
+    assert done.status == runs.DONE, done.error
+    drive = _drive(ctx)
+    assert drive.marker is False and drive.status.reachable
+    assert not (usb / ".civex-volume").exists()
+    from civex.config import load_config
+
+    assert load_config().store_config.volumes[drive.key].marker is False
+
+
+def test_stop_tracking_forgets_the_files_and_leaves_them(ctx: AppContext, usb: Path):
+    track(ctx, usb / "survey")
+    track(ctx, usb / "other", name="Other")
+    key = _drive(ctx).key
+    with read_only_guard(usb):
+        plan = ctx.tracking_svc.untrack(key, "survey", dry_run=True)
+        assert (plan.files, plan.records_only_here) == (3, 3)
+        assert not plan.done
+        plan = ctx.tracking_svc.untrack(key, "survey", remove_records=True)
+    assert plan.done and plan.records_removed == 3
+    assert len(records(ctx)) == 1
+    assert [f.path for f in _drive(ctx).folders] == ["other"]
+    assert all((usb / rel).exists() for rel in FILES)
+    # Records kept when asked.
+    ctx.tracking_svc.untrack(key, "other")
+    assert len(records(ctx)) == 1
+    assert ctx.tracking_svc.drives() == []  # the last folder took the drive with it
+    assert (usb / "other/site_C/2024-05-01/cam1_0003.tif").exists()
+
+
+def test_copying_from_a_tracked_folder_makes_civex_copies(ctx: AppContext, usb: Path):
+    track(ctx, usb / "survey")
+    from civex.domain import file_import as fi
+
+    with read_only_guard(usb):
+        done = track(
+            ctx,
+            usb / "survey",
+            name="Copied",
+            collection="copies",
+            new_collection=True,
+            keep=fi.COPY,
+        )
+    assert done.status == runs.DONE, done.error
+    assert len(_store_objects(ctx)) == 3  # Civex's own copies, not the tracked ones
+
+
+def test_civex_storage_cannot_be_tracked(ctx: AppContext, usb: Path):
+    with pytest.raises(ValidationError, match="own storage"):
+        ctx.tracking_svc.place(str(ctx.config.project_root))
+
+
+def test_tracking_is_refused_where_disks_are_not_read(
+    ctx: AppContext, usb: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import dataclasses
+
+    from civex.domain import features
+
+    hosted = dataclasses.replace(
+        ctx.project, features=features.LOCAL_FEATURES - {features.SERVER_PATH_IMPORT}
+    )
+    monkeypatch.setattr(ctx, "project", hosted)
+    with pytest.raises(FeatureUnavailableError):
+        ctx.tracking_svc.drives()
+    with pytest.raises(FeatureUnavailableError):
+        track(ctx, usb / "survey")

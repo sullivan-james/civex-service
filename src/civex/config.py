@@ -427,6 +427,11 @@ class DBLimits:
         return replace(limits, **chosen) if chosen else limits
 
 
+VOLUME_KIND_STORE = "store"
+VOLUME_KIND_TRACKED = "tracked"
+VOLUME_KINDS = (VOLUME_KIND_STORE, VOLUME_KIND_TRACKED)
+
+
 @dataclass
 class VolumeConfig:
     name: str
@@ -445,11 +450,25 @@ class VolumeConfig:
     # placements, exports and transfers all refer to it, so renaming a volume
     # changes only this (`StoreService.rename_volume`), never the key.
     label: str | None = None
+    # "store": Civex's own files, kept by content (`<root>/<sha[:2]>/...`).
+    # "tracked": a drive whose files Civex only reads where they are: `path`
+    # is the drive's root (its marker is there) and `folders` the folders on
+    # it that are tracked. Civex never writes, moves or deletes anything on a
+    # tracked drive but its own marker (`VolumeAwareFileObjectStore._mutable`).
+    kind: str = "store"
+    folders: list[str] = field(default_factory=list)  # tracked only: POSIX, relative
+    # False: no marker could be written on the drive (a read-only share); its
+    # identity is kept here only, and judged by its tracked files.
+    marker: bool = True
 
     @property
     def display(self) -> str:
         """The volume as a person knows it: its label, else its name."""
         return self.label or self.name
+
+    @property
+    def tracked(self) -> bool:
+        return self.kind == VOLUME_KIND_TRACKED
 
 
 @dataclass
@@ -692,6 +711,13 @@ def parse_config(data: dict, root: Path) -> Config:
                 id=vcfg.get("id"),
                 state=vcfg.get("state", "active"),
                 label=vcfg.get("label") or None,
+                kind=(
+                    VOLUME_KIND_TRACKED
+                    if vcfg.get("kind") == VOLUME_KIND_TRACKED
+                    else VOLUME_KIND_STORE
+                ),
+                folders=[str(f) for f in vcfg.get("folders") or []],
+                marker=vcfg.get("marker", True) is not False,
             )
             for name, vcfg in raw_vols.items()
         }
@@ -970,6 +996,12 @@ def render_config(config: Config) -> str:
                     lines.append(f'state = "{_ts(vol.state)}"\n')
                 if vol.label is not None and vol.label != vol.name:
                     lines.append(f"label = {_tv(vol.label)}\n")
+                if vol.tracked:
+                    lines.append(f'kind = "{VOLUME_KIND_TRACKED}"\n')
+                    folders = ", ".join(_tv(f) for f in vol.folders)
+                    lines.append(f"folders = [{folders}]\n")
+                    if not vol.marker:
+                        lines.append("marker = false\n")
             for cid, place in sc.placement.items():
                 lines.append(f"\n[store.placement.{_tk(cid)}]\n")
                 lines.append(f'volume = "{_ts(place.volume)}"\n')

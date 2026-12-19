@@ -105,6 +105,19 @@ def populated(ctx: AppContext, make_schema, make_collection) -> Engine:
     ctx._session.add(
         AiUsageEvent(provider="anthropic", model="m", input_tokens=1, output_tokens=2)
     )
+    # A file of a tracked drive (this computer's own index).
+    from civex.db.models import TrackedFile
+
+    ctx._session.add(
+        TrackedFile(
+            volume="tracked-usb",
+            path="survey/a.tif",
+            sha256="ab" * 32,
+            size=3,
+            mtime_ns=1_700_000_000_000_000_000,
+            state="ok",
+        )
+    )
     _add_storage_transfer(ctx)
     _add_sync_state(ctx)
     ctx.dashboard_svc.add(widget="storage")

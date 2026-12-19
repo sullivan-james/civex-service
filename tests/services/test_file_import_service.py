@@ -200,11 +200,11 @@ def test_a_large_copy_needs_its_size_confirmed(
     assert tried.status == runs.DONE and tried.total_files == 1
 
 
-def test_tracking_in_place_is_refused(ctx: AppContext, drive: Path):
+def test_an_unknown_way_to_keep_files_is_refused(ctx: AppContext, drive: Path):
     spec = _spec(ctx, drive)
-    with pytest.raises(ValidationError, match="not available yet"):
+    with pytest.raises(ValidationError, match="not a way to keep"):
         ctx.file_import_svc.start(
-            fi.FileImportSpec(**{**spec.__dict__, "keep": fi.TRACK}), str(drive)
+            fi.FileImportSpec(**{**spec.__dict__, "keep": "borrow"}), str(drive)
         )
 
 

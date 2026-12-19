@@ -32,7 +32,7 @@ from civex.domain.timezones import parse_datetime
 
 # Where a file's bytes go.
 COPY = "copy"  # copied into Civex storage
-TRACK = "track"  # left where they are and tracked (not built yet)
+TRACK = "track"  # left where they are, fingerprinted and tracked (desktop only)
 KEEPS = (COPY, TRACK)
 
 # The four cases.
@@ -117,12 +117,7 @@ def problems(spec: FileImportSpec) -> list[str]:
     from civex.domain import path_fields
 
     out: list[str] = []
-    if spec.keep == TRACK:
-        out.append(
-            "Tracking files where they are is not available yet. Copy them "
-            "into Civex storage."
-        )
-    elif spec.keep not in KEEPS:
+    if spec.keep not in KEEPS:
         out.append(f"'{spec.keep}' is not a way to keep the files.")
     if not spec.name.strip():
         out.append("Name the import.")

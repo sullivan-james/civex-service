@@ -341,7 +341,9 @@ def _copy_one(source: Any, destination: Any, sha: str) -> tuple[str, int] | None
             if path is None:
                 return None
             if dst_drive:
-                how, size = destination.import_object(sha, path)
+                # A tracked file is the person's own: copied, never linked.
+                link = source.tracked_place_of(path) is None
+                how, size = destination.import_object(sha, path, link=link)
                 return None if how == "absent" else (how, size)
             if dst_s3:
                 return "stream", destination.put_path_expecting(path, sha)

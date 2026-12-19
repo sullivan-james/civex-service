@@ -56,6 +56,7 @@ from civex.domain.naming import slugify, validate_name
 from civex.pid_lock import LockBusy, pid_lock
 from civex.pid_lock import held as pid_lock_held
 from civex.services import folder_scan
+from civex.services.tracking_service import FileChangedWhileRead
 from civex.services.file_import_runs import (
     ADDED,
     DONE,
@@ -134,6 +135,7 @@ class FileImportService:
     def __init__(self) -> None:
         # Set by `build_context` once the context exists.
         self._app_ctx: AppContext | None = None
+        self._pacers: dict[str, Any] = {}
 
     @property
     def _ctx(self) -> AppContext:
@@ -300,12 +302,14 @@ class FileImportService:
                 yield f, path_fields.apply(f.path, spec.rules)
 
     def _own_folders(self) -> set[str]:
-        """The project folder and every drive's, as real paths."""
+        """The project folder and every storage drive's, as real paths (not
+        a tracked drive's: it is the person's own files)."""
         config = self._ctx.config
         root = config.project_root
         out = {os.path.realpath(root)}
         for v in (config.store.volumes if config.store else {}).values():
-            out.add(os.path.realpath(root / Path(v.path).expanduser()))
+            if not v.tracked:
+                out.add(os.path.realpath(root / Path(v.path).expanduser()))
         return out
 
     def _keying(self, spec: fi.FileImportSpec) -> tuple[dict[str, str], str | None]:
@@ -383,7 +387,10 @@ class FileImportService:
                 f"{len(unreadable)} folders or files can't be read, such as "
                 f"{unreadable[0]}; they are left out."
             )
-        room = self._room(spec)
+        tracking = spec.keep == fi.TRACK
+        if tracking:
+            problems += self._tracking_problems(root)
+        room = None if tracking else self._room(spec)
         if room is not None and bytes_ > room.connected_bytes:
             warnings.append(
                 f"Up to {_size(bytes_)} may be copied and the drives connected "
@@ -409,6 +416,14 @@ class FileImportService:
             warnings=warnings,
             stopped=stopped,
         )
+
+    def _tracking_problems(self, root: Path) -> list[str]:
+        """Why the folder can't be tracked where it is, if it can't."""
+        try:
+            self._ctx.tracking_svc.can_track(str(root))
+        except (ValidationError, FeatureUnavailableError) as e:
+            return [str(e)]
+        return []
 
     def _collection_id(self, spec: fi.FileImportSpec) -> str | None:
         try:
@@ -445,13 +460,16 @@ class FileImportService:
         confirm_bytes: int | None = None,
         limit: int | None = None,
         saved: str | None = None,
+        read_limit: int | None = None,
     ) -> RunInfo:
         """Check the import can run and make its run, at once (nothing is
         walked here: `run` first counts what it will copy, then copies). A run
         of more than `CONFIRM_ABOVE` bytes copies only when `confirm_bytes`
         (the size the person was shown, by the check) is at least what it
         counts, else it stops asking for the size; so no terabyte copy starts
-        by accident. `limit`: only the first files (a try)."""
+        by accident. `limit`: only the first files (a try). `read_limit`:
+        files kept where they are are read at most this many bytes a second
+        (None: as fast as the drive gives them)."""
         root = self._root(folder)
         problems = fi.problems(spec)
         if problems:
@@ -464,7 +482,14 @@ class FileImportService:
             saved=saved,
             limit=limit,
             confirmed_bytes=confirm_bytes,
+            read_limit=read_limit,
         )
+        if spec.keep == fi.TRACK:
+            # The person chose to keep the files where they are: the folder
+            # is tracked on its drive from now on.
+            info.tracked_volume, info.tracked_folder = self._ctx.tracking_svc.place(
+                str(root)
+            )
         if saved is not None:
             self.save(replace(spec, last_folder=str(root)), saved)
         return self.runs.create(info)
@@ -598,7 +623,7 @@ class FileImportService:
         spec = fi.FileImportSpec.from_dict(info.spec)
         stop = should_stop or (lambda: False)
         try:
-            root = self._root(info.folder)
+            root = self._run_root(info)
             # The drive the folder is on: an empty mount point left behind
             # when it is unplugged is not it.
             device = root.stat().st_dev
@@ -656,8 +681,9 @@ class FileImportService:
             )
         except _NeedsConfirm as e:
             info.status, info.needs_confirm = STOPPED, e.size
+            verb = "reads" if info.tracked_volume else "copies"
             info.error = (
-                f"This copies up to {_size(e.size)}. Confirm that size to go on."
+                f"This {verb} up to {_size(e.size)}. Confirm that size to go on."
             )
         except FolderGone:
             self._ctx.rollback()
@@ -682,6 +708,21 @@ class FileImportService:
         if progress is not None:
             progress(info)
         return info
+
+    def _run_root(self, info: RunInfo) -> Path:
+        """The folder a run reads: for files kept where they are, the tracked
+        folder where its drive is now (found by its marker)."""
+        if info.tracked_volume is None:
+            return self._root(info.folder)
+        self.offered()
+        tracking = self._ctx.tracking_svc
+        status = tracking.status(info.tracked_volume)
+        if not status.reachable:
+            raise FolderGone(info.folder)
+        root = tracking.root(info.tracked_volume) / (info.tracked_folder or "")
+        if not root.is_dir():
+            raise FolderGone(info.folder)
+        return root
 
     def _count(
         self,
@@ -770,12 +811,10 @@ class FileImportService:
                 )
                 continue
             try:
-                ref = self._ctx.file_svc.store(
-                    root / f.path,
-                    collection_id,
-                    filename=f.path.rsplit("/", 1)[-1],
-                    stop=stop,
-                )
+                ref = self._keep(info, root, f.path, collection_id, stop)
+            except FileChangedWhileRead as e:
+                out.append(FileRow(f.path, f.size, f.mtime, FAILED, reason=str(e)))
+                continue
             except OSError as e:
                 if not _still_there(root, device):
                     raise FolderGone(str(root)) from e
@@ -812,6 +851,45 @@ class FileImportService:
             info.counted = False
             self.runs.save(info)
             raise _Grew()
+
+    def _keep(
+        self,
+        info: RunInfo,
+        root: Path,
+        path: str,
+        collection_id: str | None,
+        stop: Callable[[], bool] | None,
+    ) -> FileRef:
+        """The file at `path` (from the run's folder) as a file of the
+        records: copied into the store (hashed as it is copied), or, for a
+        run that keeps files where they are, fingerprinted where it is and
+        tracked. A run's own pace (`read_limit`) holds how fast it reads."""
+        name = path.rsplit("/", 1)[-1]
+        if info.tracked_volume is None:
+            return self._ctx.file_svc.store(
+                root / path, collection_id, filename=name, stop=stop
+            )
+        self._may_add(collection_id)
+        on_drive = "/".join(p for p in (info.tracked_folder, path) if p)
+        return self._ctx.tracking_svc.track(
+            info.tracked_volume, on_drive, name, stop=stop, pace=self._pace(info)
+        )
+
+    def _may_add(self, collection_id: str | None) -> None:
+        if collection_id is not None:
+            self._ctx.project.permissions.require(permissions.ADD_FILES, collection_id)
+
+    def _pace(self, info: RunInfo) -> Callable[[int], None] | None:
+        if not info.read_limit:
+            return None
+        pacer = self._pacers.get(info.id)
+        if pacer is None:
+            from civex.services.upload_pacer import UploadPacer
+
+            pacer = self._pacers[info.id] = UploadPacer(
+                str(info.read_limit / 1024 / 1024)
+            )
+        return pacer.take
 
     def _commit_rows(
         self,
@@ -1024,7 +1102,10 @@ class FileImportService:
         file_dtype = self._prepare(spec)
         names = [r.field for r in spec.rules]
         counts: dict[str, int] = {}
-        root = Path(info.folder)
+        try:
+            root = self._run_root(info)
+        except FolderGone:
+            root = Path(info.folder)
         stop = should_stop or (lambda: False)
         with self.runs.rows(run_id) as rows:
             self._settle(rows, spec)
@@ -1044,7 +1125,7 @@ class FileImportService:
                 reasons = {row.path: row.reason for row in page}
                 try:
                     for row in page:
-                        ref = self._stored_ref(row, root, spec, stop)
+                        ref = self._stored_ref(info, row, root, spec, stop)
                         if ref is None:
                             row.reason = (
                                 "not in Civex any more and the folder isn't here"
@@ -1114,6 +1195,7 @@ class FileImportService:
 
     def _stored_ref(
         self,
+        info: RunInfo,
         row: FileRow,
         root: Path,
         spec: fi.FileImportSpec,
@@ -1122,12 +1204,12 @@ class FileImportService:
         name = row.path.rsplit("/", 1)[-1]
         if row.sha256 and self._ctx.file_svc.exists(row.sha256):
             return FileRef(row.sha256, name, row.size)
-        path = root / row.path
-        if not path.is_file():
+        if not (root / row.path).is_file():
             return None
-        ref = self._ctx.file_svc.store(
-            path, self._collection_id(spec), filename=name, stop=stop
-        )
+        try:
+            ref = self._keep(info, root, row.path, self._collection_id(spec), stop)
+        except FileChangedWhileRead:
+            return None
         return ref if ref.sha256 == row.sha256 else None
 
     def left_out(

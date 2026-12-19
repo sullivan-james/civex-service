@@ -21,6 +21,7 @@ from civex.domain.placement import PLACEMENT_POLICIES, PLACEMENT_SPILL
 from civex.domain.exceptions import (
     AlreadyExistsError,
     NotFoundError,
+    TrackedReadOnlyError,
     ValidationError,
     VolumeUnavailableError,
 )
@@ -57,6 +58,16 @@ class StoreService:
 
     def volume_stats(self) -> list[dict]:
         return self._store.volume_stats()
+
+    def _not_tracked(self, name: str) -> None:
+        """Refuse a setting that would have Civex write to, empty or move a
+        tracked drive (its files are only ever read)."""
+        if self._store.is_tracked(name):
+            raise TrackedReadOnlyError(
+                f"'{self._config.store_config.label_of(name)}' is a tracked "
+                "drive: Civex only reads its files, so it can't take new files "
+                "or be moved, emptied or removed. Stop tracking its folders instead."
+            )
 
     def volume_names(self) -> list[str]:
         """Every volume's key."""
@@ -131,6 +142,7 @@ class StoreService:
             )
         sc = self._config.store_config
         name = sc.resolve_volume(name)
+        self._not_tracked(name)
         fresh = self._config_store.load()
         if name not in fresh.store_config.volumes:
             raise NotFoundError(f"Volume '{name}' not found")
@@ -202,6 +214,8 @@ class StoreService:
         name = sc.resolve_volume(name)
         vc = sc.volumes[name]
         if path is not None:
+            # A tracked drive is found by its marker, or picked by hand.
+            self._not_tracked(name)
             vc.path = _prepare_path(path)
         if allocated_gb is not _UNSET:
             vc.allocated_gb = allocated_gb
@@ -211,6 +225,7 @@ class StoreService:
     def remove_volume(self, name: str, force: bool = False) -> None:
         sc = self._config.store_config
         name = sc.resolve_volume(name)
+        self._not_tracked(name)  # its folders are stopped being tracked instead
         shown = sc.label_of(name)
         homed = [cid for cid, place in sc.placement.items() if place.volume == name]
         if homed and not force:
@@ -246,6 +261,8 @@ class StoreService:
     def set_queue(self, names: list[str]) -> None:
         sc = self._config.store_config
         keys = [sc.resolve_volume(n) for n in names]
+        for key in keys:
+            self._not_tracked(key)
         sc.volume_queue = keys
         self._config_store.save(self._config)
 
@@ -270,6 +287,7 @@ class StoreService:
             raise ValidationError(f"'{collection_id}' is not a collection id") from None
         sc = self._config.store_config
         volume = sc.resolve_volume(volume)
+        self._not_tracked(volume)
         if on_unavailable not in PLACEMENT_POLICIES:
             raise ValidationError(
                 f"on_unavailable must be one of: {', '.join(PLACEMENT_POLICIES)}"
@@ -334,6 +352,7 @@ class StoreService:
         if not name or name in (".", "..") or "/" in name or "\\" in name:
             raise ValidationError("A folder name can't be empty or contain slashes.")
         folder = fs_locations.normalise(os.path.join(parent, name))
+        self._store.refuse_tracked_place(folder)
         try:
             fs_locations.guarded(f"mkdir:{folder}", os.mkdir, folder)
         except FileExistsError:
@@ -416,6 +435,11 @@ class StoreService:
         warnings: list[str] = []
         if facts.exists and not facts.is_dir:
             problems.append(f"'{shown}' is a file, not a folder.")
+        if self._store.tracked_place_of(shown) is not None:
+            problems.append(
+                f"'{shown}' is in or around a tracked folder: Civex only reads "
+                "those, so it can't keep its own files there."
+            )
         if existing is not None:
             problems.append(f"That folder is already the volume '{existing}'.")
         elif marker_volume is not None:

@@ -193,6 +193,12 @@ class TransferService:
         if spec.kind == KIND_DRAIN:
             if not spec.sources:
                 plan.problems.append("Choose which volume to move the files off.")
+            tracked = [s for s in spec.sources if store.is_tracked(s)]
+            if tracked:
+                plan.problems.append(
+                    f"'{label(tracked[0])}' is a tracked drive: Civex never moves "
+                    "its files off it. Stop tracking its folders instead."
+                )
             overlap = sorted(set(spec.sources) & set(spec.targets))
             if overlap:
                 plan.problems.append(

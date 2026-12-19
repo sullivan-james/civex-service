@@ -1522,6 +1522,8 @@ class FileAccessService:
             root = Path(fs_locations.normalise(folder))
             if not root.is_dir():
                 raise NotFoundError(f"There is no folder '{folder}'.")
+            if self._volumes is not None:
+                self._volumes.refuse_tracked_place(root)
         else:
             root = self.exports_root(PROJECT)
             root.mkdir(parents=True, exist_ok=True)
@@ -1620,6 +1622,7 @@ class FileAccessService:
             raise FilesUnavailableError(plan)
 
         dest = Path(dest)
+        self._drives().refuse_tracked_place(dest)
         previous = _read_marker(dest)
         if dest.exists():
             if not dest.is_dir():
@@ -1636,7 +1639,11 @@ class FileAccessService:
         if mode == "link":
             for item in reachable:
                 if item.volume and item.volume not in linkable:
-                    linkable[item.volume] = self._can_link(self._source(item), dest)
+                    # A tracked drive's file is the person's own: a link would
+                    # be it, made read-only, so it is always copied.
+                    linkable[item.volume] = not self._drives().is_tracked(
+                        item.volume
+                    ) and self._can_link(self._source(item), dest)
 
         def how_now(item: FileItem) -> str:
             return "hardlinked" if linkable.get(item.volume or "") else "copied"
