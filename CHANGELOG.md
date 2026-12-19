@@ -10,6 +10,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **Fields have a description, and fields and schemas a vocabulary term.**
+  A field's `description` is free text about what it holds; `term` (on a
+  field or a schema) names the concept it stands for in a shared vocabulary,
+  as an absolute IRI. Both go through the API, `civex schema add-field` /
+  `update-field` / `create` / `update` (`--description`, `--term`), designs,
+  bundles and a release's `structure.json`. Sync protocol 9 carries them;
+  no older protocol is served, so a host and its devices update together.
+
 - **Compare a project's design with another version of it, and catch up.**
   `ctx.design_svc` (and `GET /design`, `POST /design/changes`,
   `POST /design/apply`, for someone who can see every collection) gives a

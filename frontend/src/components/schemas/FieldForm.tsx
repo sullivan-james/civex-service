@@ -22,6 +22,7 @@ import {
   Input,
   NameLabelFields,
   Skeleton,
+  Textarea,
 } from '../ui'
 import { nameError } from '../../utils/naming'
 import type { TemplateField } from '../templates/TemplateBuilder'
@@ -72,6 +73,8 @@ export function FieldForm(props: FieldFormProps) {
 
   const [name, setName] = useState(editing?.name ?? '')
   const [label, setLabel] = useState(editing?.label ?? '')
+  const [description, setDescription] = useState(editing?.description ?? '')
+  const [term, setTerm] = useState(editing?.term ?? '')
   const [required, setRequired] = useState(editing?.required ?? false)
   const [defaultVal, setDefaultVal] = useState('')
   const [rules, setRules] = useState<Rules>({
@@ -102,15 +105,29 @@ export function FieldForm(props: FieldFormProps) {
       mode === 'create'
         ? name !== '' ||
           label !== '' ||
+          description !== '' ||
+          term !== '' ||
           required ||
           defaultVal !== '' ||
           !!tidy(rules)
         : name !== editing!.name ||
           label !== (editing!.label ?? '') ||
+          description !== (editing!.description ?? '') ||
+          term !== (editing!.term ?? '') ||
           required !== editing!.required ||
           JSON.stringify(tidy(rules) ?? {}) !==
             JSON.stringify(tidy(editing!.restrictions ?? {}) ?? {}),
-    [mode, name, label, required, defaultVal, rules, editing],
+    [
+      mode,
+      name,
+      label,
+      description,
+      term,
+      required,
+      defaultVal,
+      rules,
+      editing,
+    ],
   )
   useEffect(() => {
     onDirtyChange?.(dirty)
@@ -158,12 +175,17 @@ export function FieldForm(props: FieldFormProps) {
         restrictions: built,
       }
       if (label.trim()) body.label = label.trim()
+      if (description.trim()) body.description = description.trim()
+      if (term.trim()) body.term = term.trim()
       if (descriptor?.supports_default !== false && defaultVal !== '')
         body.default = defaultVal
       addField.mutate(body, { onSuccess: (f) => onDone(f.name) })
     } else {
       const trimmedName = name.trim()
       const trimmedLabel = label.trim()
+      // '' clears one; undefined leaves it untouched.
+      const changed = (now: string, was: string | null | undefined) =>
+        now.trim() !== (was ?? '') ? now.trim() : undefined
       updateField.mutate(
         {
           fieldName: props.field.name,
@@ -173,6 +195,8 @@ export function FieldForm(props: FieldFormProps) {
             trimmedLabel !== (props.field.label ?? '')
               ? trimmedLabel
               : undefined,
+          description: changed(description, props.field.description),
+          term: changed(term, props.field.term),
           required,
           restrictions: built ?? {},
         },
@@ -248,6 +272,15 @@ export function FieldForm(props: FieldFormProps) {
             onEnter={submit}
             autoFocus
           />
+          <Field label="Description" span={12}>
+            <Textarea
+              size="sm"
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="What it holds"
+            />
+          </Field>
         </FormGrid>
         {!descriptor?.computed && (
           <CheckRow
@@ -279,13 +312,27 @@ export function FieldForm(props: FieldFormProps) {
           {lead.map(renderRule)}
         </section>
       )}
-      {more.length > 0 && (
+      {descriptor && (
         <Disclosure
-          summary="More rules"
+          summary={more.length > 0 ? 'More rules' : 'More'}
           defaultOpen={false}
           className="rounded-md border border-border"
         >
-          <div className="space-y-5 px-4 pb-4 pt-2">{more.map(renderRule)}</div>
+          <div className="space-y-5 px-4 pb-4 pt-2">
+            {more.map(renderRule)}
+            <Field
+              label="Term"
+              info="The concept this field stands for in a shared vocabulary, as a web address."
+            >
+              <Input
+                size="sm"
+                value={term}
+                onChange={(e) => setTerm(e.target.value)}
+                placeholder="https://…"
+                className="max-w-xl"
+              />
+            </Field>
+          </div>
         </Disclosure>
       )}
 

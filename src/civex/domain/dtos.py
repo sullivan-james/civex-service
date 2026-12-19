@@ -38,6 +38,11 @@ class FieldDTO:
     label: str | None = None
     # Soft-delete marker; None means live. See SchemaRepository.delete_field.
     deleted_at: datetime | None = None
+    # Free text: what the field holds, for people (and exports).
+    description: str | None = None
+    # The concept the field stands for in a shared vocabulary: an absolute IRI
+    # (`civex.domain.iris.validate_term`); None: none given.
+    term: str | None = None
 
     @property
     def display_name(self) -> str:
@@ -49,6 +54,8 @@ class FieldDTO:
             "schema_id": str(self.schema_id),
             "name": self.name,
             "label": self.label,
+            "description": self.description,
+            "term": self.term,
             "dtype": self.dtype,
             "required": self.required,
             "restrictions": self.restrictions,
@@ -65,6 +72,8 @@ class FieldDTO:
             schema_id=uuid.UUID(d["schema_id"]),
             name=d["name"],
             label=d.get("label"),
+            description=d.get("description"),
+            term=d.get("term"),
             dtype=d["dtype"],
             required=d["required"],
             restrictions=d.get("restrictions") or {},
@@ -99,6 +108,9 @@ class SchemaDTO:
     # The charts a list of this kind opens with (`civex.domain.charts`, each
     # as `Chart.to_dict` writes it); empty: none set.
     charts: list[dict[str, Any]] = field(default_factory=list)
+    # The concept this kind of record stands for in a shared vocabulary: an
+    # absolute IRI (`civex.domain.iris.validate_term`); None: none given.
+    term: str | None = None
 
     @property
     def display_name(self) -> str:
@@ -121,6 +133,7 @@ class SchemaDTO:
             "name": self.name,
             "label": self.label,
             "description": self.description,
+            "term": self.term,
             "parent_id": str(self.parent_id) if self.parent_id else None,
             "display_template": self.display_template,
             "unique_keys": self.unique_keys,
@@ -138,6 +151,7 @@ class SchemaDTO:
             name=d["name"],
             label=d.get("label"),
             description=d.get("description"),
+            term=d.get("term"),
             parent_id=uuid.UUID(d["parent_id"]) if d.get("parent_id") else None,
             # Dumps and audit rows older than templates carry a field list.
             display_template=d.get("display_template")

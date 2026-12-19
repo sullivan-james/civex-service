@@ -25,7 +25,7 @@ from civex.domain.exceptions import (
     NotFoundError,
     ValidationError,
 )
-from civex.domain import filename_extract, formulas
+from civex.domain import filename_extract, formulas, iris
 from civex.domain import geo as geo_domain
 from civex.domain import partial_dates, templating, units
 from civex.domain.field_descriptors import (
@@ -348,6 +348,7 @@ class SchemaService:
         parent: str | None = None,
         label: str | None = None,
         allow_legacy_name: bool = False,
+        term: str | None = None,
     ) -> SchemaDTO:
         # allow_legacy_name is for restore/import paths only: a dump taken
         # before slug validation existed must round-trip byte-for-byte, and
@@ -356,6 +357,7 @@ class SchemaService:
         self._permissions.require(permissions.CHANGE_STRUCTURE)
         if not allow_legacy_name:
             validate_name(name, "schema name")
+        term = iris.validate_term(term)
         if self._repo.get_by_name(name):
             raise AlreadyExistsError(f"Schema '{name}' already exists")
 
@@ -371,6 +373,7 @@ class SchemaService:
             description=description,
             parent_id=parent_id,
             label=label or None,
+            term=term,
         )
         if self._audit:
             self._audit.log_change("create", "schema", dto.id, None, dto.to_dict())
@@ -383,6 +386,7 @@ class SchemaService:
         parent: str | None = None,
         fields: list[dict[str, Any]] | None = None,
         label: str | None = None,
+        term: str | None = None,
     ) -> SchemaDTO:
         """Create a schema and all of its fields as one unit.
 
@@ -390,7 +394,9 @@ class SchemaService:
         one proposal/approval instead of one per field.
         """
         self._permissions.require(permissions.CHANGE_STRUCTURE)
-        self.create(name, description=description, parent=parent, label=label)
+        self.create(
+            name, description=description, parent=parent, label=label, term=term
+        )
         for f in fields or []:
             self.add_field(
                 name,
@@ -400,6 +406,8 @@ class SchemaService:
                 restrictions=f.get("restrictions"),
                 default_value=f.get("default"),
                 label=f.get("label"),
+                description=f.get("description"),
+                term=f.get("term"),
             )
         return self.get(name)
 
@@ -440,6 +448,8 @@ class SchemaService:
         label: str | None = None,
         allow_legacy_name: bool = False,
         auto_name: bool = True,
+        description: str | None = None,
+        term: str | None = None,
     ) -> FieldDTO:
         """Add a field. With `auto_name` (restore paths turn it off), a schema
         that has no record name template yet is given `{field}` when this is
@@ -454,6 +464,7 @@ class SchemaService:
         if not allow_legacy_name:  # see create() for why restore opts out
             validate_name(field_name, "field name")
         _check_computed(dtype, required, default_value)
+        term = iris.validate_term(term)
 
         schema = self.get(schema_name)
 
@@ -481,6 +492,8 @@ class SchemaService:
             restrictions=restrictions or {},
             default_value=default_value,
             label=label or None,
+            description=description or None,
+            term=term,
         )
         if self._audit:
             self._audit.log_change("create", "field", field.id, None, field.to_dict())
@@ -515,7 +528,10 @@ class SchemaService:
         description: str | None = None,
         display_template=...,
         label=...,
+        term=...,
     ) -> SchemaDTO:
+        """Change a schema; `...` (and a `description` of None) leaves that
+        part as it is, None or "" clears a label, template or term."""
         self._permissions.require(permissions.CHANGE_STRUCTURE)
         schema = self.get(name)
         if new_name and new_name != name:
@@ -541,6 +557,8 @@ class SchemaService:
         )
         if label is not ...:
             extra["label"] = label or None
+        if term is not ...:
+            extra["term"] = iris.validate_term(term)
         updated = self._repo.update(
             schema.id, name=new_name, description=description, **extra
         )
@@ -1244,7 +1262,12 @@ class SchemaService:
         restrictions: dict | None = None,
         default_value: Any = ...,
         label: Any = ...,
+        description: Any = ...,
+        term: Any = ...,
     ) -> FieldDTO:
+        """Change a field; `...` (and None for name, required, restrictions)
+        leaves that part as it is, None or "" clears a label, description or
+        term."""
         self._permissions.require(permissions.CHANGE_STRUCTURE)
         schema = self.get(schema_name)
         field = next((f for f in schema.fields if f.name == field_name), None)
@@ -1284,6 +1307,10 @@ class SchemaService:
             kwargs["default_value"] = default_value
         if label is not ...:
             kwargs["label"] = label or None
+        if description is not ...:
+            kwargs["description"] = description or None
+        if term is not ...:
+            kwargs["term"] = iris.validate_term(term)
         holders = self._template_holders(field) if renaming else []
         rule_holders = self._filename_rule_holders(field) if renaming else []
         formula_holders = self._formula_holders(field) if renaming else []

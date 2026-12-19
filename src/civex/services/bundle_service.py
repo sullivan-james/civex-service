@@ -345,6 +345,7 @@ class BundleService:
         )
         collections = [
             {
+                "id": str(d.id),
                 "name": d.name,
                 "description": d.description,
                 "scope": d.scope,
@@ -587,17 +588,22 @@ class BundleService:
         return spec.sort_schemas(
             [
                 {
+                    "id": str(s.id),
                     "name": s.name,
                     "label": s.label,
                     "description": s.description,
+                    "term": s.term,
                     "parent": names.get(s.parent_id) if s.parent_id else None,
                     "display_template": s.display_template,
                     "unique_keys": s.unique_key_names,
                     "charts": s.charts,
                     "fields": [
                         {
+                            "id": str(f.id),
                             "name": f.name,
                             "label": f.label,
+                            "description": f.description,
+                            "term": f.term,
                             "type": f.dtype,
                             "required": f.required,
                             "restrictions": f.restrictions,
@@ -792,6 +798,8 @@ class BundleService:
                         f["type"],
                         restrictions=f.get("restrictions") or {},
                         label=f.get("label"),
+                        description=f.get("description"),
+                        term=f.get("term"),
                         allow_legacy_name=True,
                         auto_name=False,
                     )
@@ -827,6 +835,7 @@ class BundleService:
                     description=s.get("description"),
                     parent=s.get("parent"),
                     label=s.get("label"),
+                    term=s.get("term"),
                     # A bundle from before slug validation reads back as it was.
                     allow_legacy_name=True,
                 )
@@ -852,6 +861,8 @@ class BundleService:
                         restrictions=restrictions,
                         default_value=f.get("default_value"),
                         label=f.get("label"),
+                        description=f.get("description"),
+                        term=f.get("term"),
                         allow_legacy_name=True,
                         auto_name=False,  # the bundle says what the name rule is
                     )

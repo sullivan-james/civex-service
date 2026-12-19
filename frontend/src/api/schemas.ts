@@ -7,6 +7,10 @@ export interface Field {
   name: string
   /** Human-facing display name; null means "derive one from name". */
   label: string | null
+  /** What the field holds, in free text. */
+  description?: string | null
+  /** The concept it stands for in a shared vocabulary: an absolute IRI. */
+  term?: string | null
   type: string
   required: boolean
   restrictions: Record<string, unknown>
@@ -40,6 +44,8 @@ export interface Schema {
   /** Human-facing display name; null means "derive one from name". */
   label: string | null
   description: string | null
+  /** The concept it stands for in a shared vocabulary: an absolute IRI. */
+  term?: string | null
   parent_id: string | null
   /** Template naming this schema's records; null means the first plain value. */
   display_template: string | null
@@ -245,6 +251,8 @@ export const schemasApi = {
     body: {
       name: string
       label?: string
+      description?: string
+      term?: string
       type: string
       required?: boolean
       restrictions?: Record<string, unknown>
@@ -258,6 +266,9 @@ export const schemasApi = {
       rename?: string
       // '' clears the label; omit the key to leave it unchanged.
       label?: string
+      // '' clears either; omit the key to leave it unchanged.
+      description?: string
+      term?: string
       required?: boolean
       restrictions?: Record<string, unknown> | null
     },

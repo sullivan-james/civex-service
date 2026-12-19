@@ -10,7 +10,8 @@ history position it was taken at and the civex that made it. The files the
 records cite are not copied: the release owns them where they already are.
 
 Beside the records the bundle holds `structure.json` (the schemas, with
-their fields, and the collections, each with its id, as they were) and
+their fields, and the collections, each with its id, as they were, terms and
+descriptions included) and
 `records.hashes`: one line per record, sorted by id, `<id> <record hash>
 <collection id>`. A **record hash** (`record_hash`) is the sha256 of the
 canonical JSON of the record's id, collection id, schema id, parent id and
@@ -223,6 +224,9 @@ def structure_of(schemas: list[Any], collections: list[Any]) -> dict[str, Any]:
                     "name": s.name,
                     "label": s.label,
                     "description": s.description,
+                    # None when none is given, as a release made before
+                    # kinds and fields had terms reads (the key is absent).
+                    "term": getattr(s, "term", None),
                     "parent_id": str(s.parent_id) if s.parent_id else None,
                     "display_template": s.display_template,
                     "unique_keys": [list(k) for k in s.unique_keys],
@@ -237,6 +241,8 @@ def structure_of(schemas: list[Any], collections: list[Any]) -> dict[str, Any]:
                                 "id": str(f.id),
                                 "name": f.name,
                                 "label": f.label,
+                                "description": getattr(f, "description", None),
+                                "term": getattr(f, "term", None),
                                 "type": f.dtype,
                                 "required": f.required,
                                 "restrictions": f.restrictions or {},
@@ -273,12 +279,22 @@ _SCHEMA_KEYS = (
     "name",
     "label",
     "description",
+    "term",
     "parent_id",
     "display_template",
     "unique_keys",
     "charts",
 )
-_FIELD_KEYS = ("name", "label", "type", "required", "restrictions", "default_value")
+_FIELD_KEYS = (
+    "name",
+    "label",
+    "description",
+    "term",
+    "type",
+    "required",
+    "restrictions",
+    "default_value",
+)
 
 
 def structure_changes(

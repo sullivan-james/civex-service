@@ -32,6 +32,11 @@ def schema_create(
     parent: Optional[str] = typer.Option(
         None, "--parent", "-p", help="Inherit fields from this schema"
     ),
+    term: Optional[str] = typer.Option(
+        None,
+        "--term",
+        help="IRI of the concept it stands for in a shared vocabulary",
+    ),
 ) -> None:
     """Define a new schema.
 
@@ -42,7 +47,7 @@ def schema_create(
     ctx = _ctx()
     try:
         schema = ctx.schema_svc.create(
-            name, description=description, parent=parent, label=label
+            name, description=description, parent=parent, label=label, term=term
         )
         ctx.commit()
         console.print(f"[success]Created schema '{schema.name}'.[/success]")
@@ -92,6 +97,8 @@ def schema_show(name: str = typer.Argument(..., help="Schema name")) -> None:
     console.print(f"[bold]{schema.display_name}[/bold] ([dim]{schema.name}[/dim])")
     if schema.description:
         console.print(f"  {schema.description}")
+    if schema.term:
+        console.print(f"  Term: {schema.term}")
     if schema.parent_id:
         parent = ctx.schema_svc.get_by_id(schema.parent_id)
         if parent:
@@ -437,6 +444,14 @@ def schema_add_field(
         "-l",
         help="Human-facing display name, free text (e.g. 'Visited On')",
     ),
+    description: Optional[str] = typer.Option(
+        None, "--description", "-d", help="What the field holds, in free text"
+    ),
+    term: Optional[str] = typer.Option(
+        None,
+        "--term",
+        help="IRI of the concept it stands for in a shared vocabulary",
+    ),
     dtype: str = typer.Option(
         ...,
         "--type",
@@ -625,6 +640,8 @@ def schema_add_field(
             required=required,
             restrictions=restrictions or None,
             label=label,
+            description=description,
+            term=term,
         )
         ctx.commit()
         req = " (required)" if field.required else ""
@@ -653,6 +670,11 @@ def schema_update(
     description: Optional[str] = typer.Option(
         None, "--description", "-d", help="New description for the schema"
     ),
+    term: Optional[str] = typer.Option(
+        None,
+        "--term",
+        help="IRI of the concept it stands for in a shared vocabulary; pass '' to clear it",
+    ),
     display_template: Optional[str] = typer.Option(
         None,
         "--display-template",
@@ -665,16 +687,17 @@ def schema_update(
         help="Remove the record name template (revert to auto)",
     ),
 ) -> None:
-    """Update a schema's name, label, description, or record name template."""
+    """Update a schema's name, label, description, term or record name template."""
     if (
         rename is None
         and label is None
         and description is None
+        and term is None
         and display_template is None
         and not clear_display_template
     ):
         console.print(
-            "[error]Provide at least one of --rename, --label, --description, --display-template, or --clear-display-template.[/error]"
+            "[error]Provide at least one of --rename, --label, --description, --term, --display-template, or --clear-display-template.[/error]"
         )
         raise typer.Exit(1)
     tpl: Any = ...
@@ -690,6 +713,7 @@ def schema_update(
             description=description,
             display_template=tpl,
             label=... if label is None else label,
+            term=... if term is None else term,
         )
         ctx.commit()
         console.print(f"[success]Updated schema '{schema.name}'.[/success]")
@@ -710,6 +734,17 @@ def schema_update_field(
         "--label",
         "-l",
         help="New display name for the field; pass '' to clear it",
+    ),
+    description: Optional[str] = typer.Option(
+        None,
+        "--description",
+        "-d",
+        help="What the field holds, in free text; pass '' to clear it",
+    ),
+    term: Optional[str] = typer.Option(
+        None,
+        "--term",
+        help="IRI of the concept it stands for in a shared vocabulary; pass '' to clear it",
     ),
     required: Optional[bool] = typer.Option(
         None, "--required/--optional", help="Set required/optional"
@@ -793,7 +828,8 @@ def schema_update_field(
         False, "--clear-restrictions", help="Remove all restrictions"
     ),
 ) -> None:
-    """Update a field's name, label, required flag, or restrictions."""
+    """Update a field's name, label, description, term, required flag, or
+    restrictions."""
     has_restriction_flags = any(
         v is not None
         for v in [
@@ -818,12 +854,14 @@ def schema_update_field(
     if (
         rename is None
         and label is None
+        and description is None
+        and term is None
         and required is None
         and not has_restriction_flags
         and not clear_restrictions
     ):
         console.print(
-            "[error]Provide at least one of: --rename, --label, --required/--optional, restriction flags, --clear-restrictions.[/error]"
+            "[error]Provide at least one of: --rename, --label, --description, --term, --required/--optional, restriction flags, --clear-restrictions.[/error]"
         )
         raise typer.Exit(1)
 
@@ -947,6 +985,8 @@ def schema_update_field(
             required=required,
             restrictions=new_restrictions,
             label=... if label is None else label,
+            description=... if description is None else description,
+            term=... if term is None else term,
         )
         ctx.commit()
         parts = [f"'{updated.name}'"]

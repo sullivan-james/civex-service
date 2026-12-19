@@ -82,9 +82,14 @@ class LocalSchemaRepository:
         description: str | None,
         parent_id: uuid.UUID | None,
         label: str | None = None,
+        term: str | None = None,
     ) -> SchemaDTO:
         row = Schema(
-            name=name, label=label, description=description, parent_id=parent_id
+            name=name,
+            label=label,
+            description=description,
+            parent_id=parent_id,
+            term=term,
         )
         self._s.add(row)
         self._s.flush()
@@ -101,6 +106,7 @@ class LocalSchemaRepository:
         label=_SENTINEL,
         unique_keys=_SENTINEL,
         charts=_SENTINEL,
+        term=_SENTINEL,
     ) -> SchemaDTO:
         row = self._s.query(Schema).filter_by(id=id).first()
         if row is None:
@@ -117,6 +123,8 @@ class LocalSchemaRepository:
             row.unique_keys = unique_keys or None
         if charts is not self._SENTINEL:
             row.charts = charts or None
+        if term is not self._SENTINEL:
+            row.term = term or None  # None/"" clears it
         self._s.flush()
         return _schema_to_dto(row)
 
@@ -209,11 +217,15 @@ class LocalSchemaRepository:
         default_value: Any = None,
         position: int | None = None,
         label: str | None = None,
+        description: str | None = None,
+        term: str | None = None,
     ) -> FieldDTO:
         row = Field(
             schema_id=schema_id,
             name=name,
             label=label,
+            description=description,
+            term=term,
             dtype=dtype,
             required=required,
             restrictions=restrictions,
@@ -233,6 +245,8 @@ class LocalSchemaRepository:
         restrictions: dict | None = None,
         default_value: Any = _SENTINEL,
         label: Any = _SENTINEL,
+        description: Any = _SENTINEL,
+        term: Any = _SENTINEL,
     ) -> FieldDTO:
         row = self._s.query(Field).filter_by(id=field_id).first()
         if row is None:
@@ -241,6 +255,10 @@ class LocalSchemaRepository:
             row.name = name
         if label is not self._SENTINEL:
             row.label = label or None  # None/"" reverts to the derived label
+        if description is not self._SENTINEL:
+            row.description = description or None  # None/"" clears it
+        if term is not self._SENTINEL:
+            row.term = term or None
         if required is not None:
             row.required = required
         if restrictions is not None:
@@ -298,6 +316,8 @@ def _field_to_dto(row: Field) -> FieldDTO:
         schema_id=row.schema_id,
         name=row.name,
         label=row.label,
+        description=row.description,
+        term=row.term,
         dtype=row.dtype,
         required=row.required,
         restrictions=row.restrictions or {},
@@ -318,6 +338,7 @@ def _schema_to_dto(row: Schema) -> SchemaDTO:
         display_template=row.display_template,
         unique_keys=row.unique_keys or [],
         charts=row.charts or [],
+        term=row.term,
         created_at=row.created_at,
         fields=[_field_to_dto(f) for f in row.fields if f.deleted_at is None],
         deleted_at=row.deleted_at,
