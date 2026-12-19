@@ -188,7 +188,7 @@ class DesignService:
             for w in wanted or []:
                 here = self._field(schema, w["name"])
                 if here is not None and not _matches(here, w):
-                    c.safe = False
+                    c.safe, c.field = False, here.name
                     c.reason = (
                         f"A field '{here.name}' is already here as {here.dtype}"
                         f" with other rules: applying hides it (it can be restored)"
@@ -280,12 +280,13 @@ class DesignService:
     ) -> Callable[[dict[str, Any]], bool] | None:
         """Whether one record's values are affected by `c` (None: none can be)."""
         name = c.field or ""
-        if c.kind == "add":  # a new required field: every record lacks it
-            return lambda data: True
         own = next((f for f in schema.fields if f.name == name), None)
+        if c.kind == "add" and own is None:  # a new required field: none has it
+            return lambda data: True
         if own is not None and own.dtype in COMPUTED_DTYPES:
             return None  # worked out when read: nothing held
-        if c.kind == "remove" or c.attr == "type":
+        if c.kind in ("add", "remove") or c.attr == "type":
+            # (an add: a field of that name is here otherwise, and is hidden)
             return lambda data: not _empty(data.get(name))
         if c.attr == "required":
             return lambda data: _empty(data.get(name))

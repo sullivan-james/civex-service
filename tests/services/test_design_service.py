@@ -263,6 +263,7 @@ def test_an_addition_of_something_here_otherwise_is_harmful(
 ) -> None:
     _origin(ctx)
     ctx.record_svc.add("field", "sample", {"code": "x1", "note": "kept"})
+    ctx.record_svc.add("field", "sample", {"code": "x2"})
     ctx.commit()
     base = _copy_of(ctx, copy, tmp_path)
     # The original removes `note` (the copy keeps it, not applied) and adds
@@ -274,6 +275,7 @@ def test_an_addition_of_something_here_otherwise_is_harmful(
     found = copy.design_svc.changes(base, wanted)
     add = next(c for c in found if c.kind == "add" and c.field == "note")
     assert not add.safe and "already here" in add.reason
+    assert add.records == 1  # the one record holding a value in the field hidden
     result = copy.design_svc.apply(base, wanted, [add.key])
     assert result.applied == [add.key]
     fields = {f.name: f for f in copy.schema_svc.get("sample").fields}
