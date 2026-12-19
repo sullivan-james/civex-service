@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
+
+import pytest
 
 from civex.services import folder_scan as fs
 
@@ -106,6 +109,10 @@ def test_matches_and_glob():
     assert fs.extension_of("a/.b") == "" and fs.extension_of("a/b.Tar") == ".tar"
 
 
+@pytest.mark.skipif(
+    sys.platform != "linux" or os.geteuid() == 0,
+    reason="Linux names are bytes; root reads anything",
+)
 def test_names_that_are_not_text_and_project_folders_are_passed_over(tmp_path):
     import os
 

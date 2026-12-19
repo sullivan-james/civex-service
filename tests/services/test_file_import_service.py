@@ -3,6 +3,8 @@ carry on after a stop, and the four duplicate cases."""
 
 from __future__ import annotations
 
+import os
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -285,6 +287,10 @@ def test_without_fields_the_same_content_twice_in_a_batch_comes_in_once(
     assert _run(ctx, _plain(), drive).counts == {runs.ADDED: 1, runs.SKIPPED: 1}
 
 
+@pytest.mark.skipif(
+    sys.platform != "linux" or os.geteuid() == 0,
+    reason="Linux names are bytes; root reads anything",
+)
 def test_what_cannot_be_read_is_noted_and_the_rest_comes_in(
     ctx: AppContext, tmp_path: Path
 ):

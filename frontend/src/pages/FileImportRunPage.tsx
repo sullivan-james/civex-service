@@ -135,6 +135,7 @@ export default function FileImportRunPage() {
                 <LeftOut key={c.id} runId={id} kase={c.id} onDone={refresh} />
               ),
             )}
+          {!busy && <NotBrought runId={id} />}
         </div>
       )}
       {confirm !== null && (
@@ -148,6 +149,34 @@ export default function FileImportRunPage() {
         />
       )}
     </Page>
+  )
+}
+
+/** The files that didn't come in: their paths didn't fit, or they (or a
+ * whole folder) couldn't be read, each with why. */
+function NotBrought({ runId }: { runId: string }) {
+  const files = useQuery({
+    queryKey: ['file-imports', 'run-files', runId, 'not-brought'],
+    queryFn: () => fileImportsApi.files(runId),
+  })
+  const rows = (files.data ?? []).filter((r) => r.state !== 'left')
+  if (!rows.length) return null
+  return (
+    <section className="space-y-2">
+      <Subheading>Not brought in</Subheading>
+      <DataTable
+        rows={rows}
+        getRowId={(r) => r.path}
+        columns={[
+          {
+            key: 'path',
+            header: 'File or folder',
+            render: (r) => <span className="font-mono text-xs">{r.path}</span>,
+          },
+          { key: 'reason', header: 'Why', render: (r) => r.reason ?? '' },
+        ]}
+      />
+    </section>
   )
 }
 

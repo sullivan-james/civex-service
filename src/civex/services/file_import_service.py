@@ -315,6 +315,16 @@ class FileImportService:
             tz = self._ctx.dataset_svc.get(spec.collection).timezone
         except NotFoundError:
             tz = None
+        # A datetime field's own zone comes first, as the record service
+        # reads it (one zone for all: the import's datetime fields share it).
+        try:
+            schema = self._ctx.schema_svc.get(spec.kind)
+        except NotFoundError:
+            return dtypes, tz
+        for rf in self._ctx.schema_svc.collect_fields(schema):
+            zone = (rf.field.restrictions or {}).get("timezone")
+            if rf.field.name in dtypes and dtypes[rf.field.name] == "datetime" and zone:
+                return dtypes, zone
         return dtypes, tz
 
     def check(
@@ -598,6 +608,9 @@ class FileImportService:
         stop = should_stop or (lambda: False)
         try:
             root = self._root(info.folder)
+            # The drive the folder is on: an empty mount point left behind
+            # when it is unplugged is not it.
+            device = root.stat().st_dev
             self._may_run(spec)
             file_dtype = self._prepare(spec)
             self._ctx.commit()
@@ -606,7 +619,7 @@ class FileImportService:
                 def unreadable(path: str, e: OSError) -> None:
                     # A drive unplugged (or a share dropped) stops the run, to
                     # carry on later; a folder it may not read is noted.
-                    if not _still_there(root):
+                    if not _still_there(root, device):
                         raise FolderGone(info.folder)
                     rows.write([FileRow(path, 0, 0, FAILED, reason=_why_unreadable(e))])
 
@@ -625,14 +638,16 @@ class FileImportService:
                         size += f.size
                     batch.append((f, reading))
                     if len(batch) >= BATCH_FILES or size >= BATCH_BYTES:
-                        self._batch(info, spec, root, file_dtype, batch, rows, stop)
+                        self._batch(
+                            info, spec, root, file_dtype, batch, rows, stop, device
+                        )
                         batch, size, fitting = [], 0, 0
                         if progress is not None:
                             progress(info)
                     if stop():
                         raise CopyStopped("Stopped.")
                 if batch:
-                    self._batch(info, spec, root, file_dtype, batch, rows, stop)
+                    self._batch(info, spec, root, file_dtype, batch, rows, stop, device)
             info.status = DONE
         except CopyStopped:
             self._ctx.rollback()
@@ -669,6 +684,7 @@ class FileImportService:
         batch: list[tuple[folder_scan.ScannedFile, path_fields.Reading]],
         rows: Any,
         stop: Callable[[], bool],
+        device: int,
     ) -> None:
         """Copy, sort and save one batch, then commit it and move the
         checkpoint past it. A stop in the middle keeps nothing of the batch
@@ -692,7 +708,7 @@ class FileImportService:
                     stop=stop,
                 )
             except OSError as e:
-                if not _still_there(root):
+                if not _still_there(root, device):
                     raise FolderGone(str(root)) from e
                 out.append(
                     FileRow(f.path, f.size, f.mtime, FAILED, reason=_why_unreadable(e))
@@ -1014,8 +1030,11 @@ class FolderGone(Exception):
     """The folder being brought in went away (a drive unplugged)."""
 
 
-def _still_there(root: Path) -> bool:
+def _still_there(root: Path, device: int) -> bool:
+    """Whether the folder is still there, on the drive it was on."""
     try:
+        if root.stat().st_dev != device:
+            return False
         with os.scandir(root) as it:
             next(it, None)
     except OSError:

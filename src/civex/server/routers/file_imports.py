@@ -203,10 +203,14 @@ def _project(ctx: AppContext) -> str:
 
 
 def _shown(ctx: AppContext, info: RunInfo) -> dict[str, Any]:
-    """A run as the app shows it: one the server is not running now (it was
-    stopped with the server) is stopped."""
+    """A run as the app shows it: one no job here is about to run and no
+    process holds (it was stopped with the server, or crashed) is stopped."""
     out = asdict(info)
-    if info.status == RUNNING and not held(ctx.file_import_svc.runs.lock_path(info.id)):
+    if (
+        info.status == RUNNING
+        and not any(j.run_id == info.id for j in jobs.running(_project(ctx)))
+        and not held(ctx.file_import_svc.runs.lock_path(info.id))
+    ):
         out["status"] = STOPPED
     return out
 
