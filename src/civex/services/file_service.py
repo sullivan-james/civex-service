@@ -7,7 +7,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, AsyncIterable, BinaryIO
 
 from civex.domain import permissions
-from civex.domain.dtos import DirectUpload, FileRef, ResumedUpload, UploadedPart
+from civex.domain.dtos import (
+    DirectUpload,
+    FileRef,
+    ResumedUpload,
+    RoomSummary,
+    UploadedPart,
+)
 from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.permissions import EVERYTHING, Permissions
 from civex.repositories.protocols import ObjectStore, VolumeStore
@@ -67,13 +73,22 @@ class FileService:
         path: Path,
         collection_id: str | None = None,
         filename: str | None = None,
+        stop: Callable[[], bool] | None = None,
     ) -> FileRef:
         """Copy a file from disk into the object store in fixed-size chunks
         (never reading the whole file into memory). `filename` is the name it
-        is stored under (default: the file's own)."""
+        is stored under (default: the file's own). `stop` is asked between
+        chunks: yes ends the copy, keeping nothing (`CopyStopped`)."""
         self._may_add(collection_id)
         return self._store.put_path(
-            path, original_filename=filename, collection_id=collection_id
+            path, original_filename=filename, collection_id=collection_id, stop=stop
+        )
+
+    def room(self, collection_id: str | None = None) -> RoomSummary | None:
+        """The room new files of a collection could use on the drives here
+        (`VolumeStore.room_summary`); None when files are kept in a bucket."""
+        return (
+            None if self._volumes is None else self._volumes.room_summary(collection_id)
         )
 
     async def store_for_library(
