@@ -72,7 +72,8 @@ names and sizes only (nothing is opened) and shows how many files, folders and
 bytes there are. Tick the types of file and the folders to take.
 
 **Copy into Civex storage** copies each file into the project's drives, so the
-original drive can be put away. (Tracking files where they are comes later.)
+original drive can be put away. **Track them where they are** leaves them on
+their drive instead: see [Track files where they are](#track-files-where-they-are).
 
 ### 2. Confirm what was found
 
@@ -116,6 +117,52 @@ civex import-files new "Camera survey" /media/drive -c photos -k photo --ext tif
 civex import-files check camera_survey /media/drive
 civex import-files run camera_survey /media/drive    # Ctrl-C stops; resume carries on
 civex import-files left <run> && civex import-files decide <run> same_values_other_file replace
+```
+
+## Track files where they are
+
+**Goal:** use files that stay on their own drive (a big external disk, a
+network share) without copying them into Civex. Copying is the usual way;
+track a drive only when it is always to hand and too big to copy.
+
+In step 1, choose **Track them where they are**. The check says how much Civex
+will read; above 1 GB you confirm it. Each file is read once, to fingerprint
+it, and becomes a record like any other. Civex **only reads** a tracked drive:
+it never changes, moves, renames or deletes anything on it. It writes one
+small hidden file at the drive's top, `.civex-volume`, to know the drive again
+wherever it is connected. (On a share that can't take it, Civex knows the
+drive by where it is instead.)
+
+The drive shows under **Settings → Storage** as one row marked *Tracked*. Its
+page lists the folders tracked on it and:
+
+- **Check now** looks at every file's size and time. A file that changed is
+  flagged as *Changed*, never replaced on its own: **Use as it is now** reads
+  it again and its records follow. A file that is gone is shown as *Missing*;
+  its records stay, and it is used again once it is back as it was.
+- **Stop tracking** makes Civex forget a folder's files. The files stay on the
+  drive. Records whose files were only there can go too (to Recently
+  deleted).
+- When the drive is unplugged, its files show as on that drive, not
+  connected. If Civex can't find the drive by its hidden file (deleted, or a
+  share mounted again), the page says so: pick the drive from those connected
+  now. Civex reads a few of its files again first, and refuses a drive that
+  isn't the same.
+
+Files on a tracked drive are sent to a server you sync with straight from the
+drive. Every time a file is used, its size and time are checked first; a file
+that changed without either showing is caught when it is read, and not used.
+
+Only in Civex Desktop. From the command line:
+
+```bash
+civex import-files run camera_survey /media/drive --track   # --read-limit 50 to read at most 50 MB/s
+civex store tracked list
+civex store tracked check tracked-drive
+civex store tracked files tracked-drive --state changed
+civex store tracked accept tracked-drive survey/site_A/2024-03-14/cam2_0412.tif
+civex store tracked pick tracked-drive            # lists the connected drives; add one's path to pick it
+civex store tracked untrack tracked-drive survey --remove-records
 ```
 
 ## A folder of files, inside a record

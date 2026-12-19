@@ -25,7 +25,8 @@ export interface FileImportSpec {
   extensions: string[]
   folders: string[]
   duplicates: Record<DuplicateCase, string>
-  /** copy: into Civex storage. track: not available yet. */
+  /** copy: into Civex storage. track: left where they are, fingerprinted
+   * and used from their drive, read only. */
   keep: 'copy' | 'track'
   kind_label?: string | null
   create_file_field?: boolean
@@ -92,6 +93,8 @@ export interface ImportCheck {
   problems: string[]
   warnings: string[]
   stopped: boolean
+  /** The files are read where they are, not copied. */
+  track: boolean
 }
 
 export interface ImportRun {
@@ -120,7 +123,14 @@ export interface ImportRun {
 
 export interface ImportJob<R = unknown> {
   id: string
-  kind: 'scan' | 'check' | 'run' | 'decide'
+  kind:
+    | 'scan'
+    | 'check'
+    | 'run'
+    | 'decide'
+    | 'check_drive'
+    | 'pick_drive'
+    | 'untrack'
   run_id: string | null
   status: 'running' | 'done' | 'failed' | 'stopped'
   progress: unknown
