@@ -23,10 +23,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   value.** Every unit civex knows has its code in UCUM (`Cel`, `[ft_i]`,
   `[kn_i]`, ...); a unit civex doesn't know may carry one
   (`restrictions.unit_code`, `--unit-code`, checked for its form). Changing
-  a field's unit (symbol or code, removing it included) is refused while any
-  record holds a value in it, since nothing stored is converted: add a new
-  field instead. A design change that would do it is harmful and can't be
-  applied.
+  a field's unit (its symbol, or changing or removing its code) is refused
+  while any record holds a value in it, since nothing stored is converted:
+  add a new field instead. Giving a plain label the code it lacked is allowed.
+  A design change that would do it is harmful and can't be applied, and an
+  authority refuses a device's push that would do it against the values it
+  holds.
 
 - **Fields have a description, and fields and schemas a vocabulary term.**
   A field's `description` is free text about what it holds; `term` (on a

@@ -15,9 +15,10 @@ whose unit is a plain label may carry one in `restrictions.unit_code`, checked
 for its form (`civex.domain.ucum`); a table unit's code is always the
 table's, never stored. `code_of` is the one way to read a field's code.
 
-A field's unit (its symbol or code) can't change once it holds a value
-(`SchemaService.update_field`): nothing stored is converted, so the values
-would silently change meaning.
+A field's unit (its symbol, or a code it has) can't change once it holds a
+value (`unit_changes`, applied by `SchemaService.check_unit_lock`): nothing
+stored is converted, so the values would silently change meaning. Giving a
+plain label a code it lacked is allowed.
 """
 
 from __future__ import annotations
@@ -173,6 +174,18 @@ def unit_of(restrictions: dict | None) -> tuple[str | None, str | None]:
     rules = restrictions or {}
     unit = rules.get("unit")
     return (canonical(str(unit)) if unit else None, code_of(rules))
+
+
+def unit_changes(before: dict | None, after: dict | None) -> bool:
+    """Whether going from `before` to `after` restrictions changes what a
+    field's values mean: the rule the unit lock applies wherever a field
+    changes (an edit here, a design change, a device's push). A different
+    symbol, or a code changed or removed, does; the same unit spelled
+    otherwise, or a code given to a plain label that had none, does not."""
+    (was_unit, was_code), (now_unit, now_code) = unit_of(before), unit_of(after)
+    if was_unit != now_unit:
+        return True
+    return was_code is not None and was_code != now_code
 
 
 def locked_message(field: str) -> str:

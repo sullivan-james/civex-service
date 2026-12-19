@@ -86,9 +86,7 @@ def _merged(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _unit_changes(c: DesignChange) -> bool:
-    return c.attr == "restrictions" and units.unit_of(c.before) != units.unit_of(
-        c.after
-    )
+    return c.attr == "restrictions" and units.unit_changes(c.before, c.after)
 
 
 def _empty(value: Any) -> bool:

@@ -111,9 +111,11 @@ CSV import asks which unit each column is in.
 
 **A field's unit can't change once it holds a value.** Nothing stored is ever
 converted, so a new unit would silently change what every value means: civex
-refuses it (setting, changing or removing the unit, or its code) while any
-record holds a value in that field. To switch units, add a new field. An empty
-field's unit can be changed freely.
+refuses it (setting, changing or removing the unit, or changing or removing
+its code) while any record holds a value in that field, whether the change is
+made here or arrives from another computer in sync. Giving a unit civex doesn't
+know the UCUM code it lacked is allowed. To switch units, add a new field. An
+empty field's unit can be changed freely.
 
 Every unit civex knows has its code in [UCUM](https://ucum.org/ucum), the
 machine-readable form other tools read (`Cel` for °C, `[ft_i]` for a foot,

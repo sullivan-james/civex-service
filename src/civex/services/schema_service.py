@@ -1300,7 +1300,7 @@ class SchemaService:
             _validate_from_filename(field.dtype, restrictions, known_fields)
             if field.dtype in COMPUTED_DTYPES:
                 self._validate_formula(schema, field_name, restrictions)
-            self._check_unit_lock(schema, field, restrictions)
+            self.check_unit_lock(field, restrictions)
         old_dict = field.to_dict()
         kwargs: dict[str, Any] = dict(
             name=new_name, required=required, restrictions=restrictions
@@ -1334,18 +1334,24 @@ class SchemaService:
             )
         return updated
 
-    def _check_unit_lock(
-        self, schema: SchemaDTO, field: FieldDTO, restrictions: dict[str, Any]
+    def check_unit_lock(
+        self, field: FieldDTO, restrictions: dict[str, Any] | None
     ) -> None:
-        """The unit lock, the one place it is enforced: a field's unit (its
-        symbol or its UCUM code, set, changed or removed) can't change once a
-        live record holds a value for it. Nothing stored is ever converted, so
-        the values would silently change meaning. A formula stores nothing."""
+        """The unit lock, enforced here for every path that changes a field
+        (an edit, a design change, and the authority judging a device's
+        push): `field` (as it is now) can't take `restrictions` if that
+        changes its unit (`units.unit_changes`) while a live record of its
+        kind or a kind below holds a value for it. Nothing stored is ever
+        converted, so the values would silently change meaning. A formula
+        stores nothing."""
         if field.dtype in COMPUTED_DTYPES:
             return
-        if units.unit_of(field.restrictions) == units.unit_of(restrictions):
+        if not units.unit_changes(field.restrictions, restrictions):
             return
         if self._records is None:
+            return
+        schema = self._repo.get_by_id(field.schema_id)
+        if schema is None:
             return
         below = [schema.id, *(s.id for s, _ in self.descendants(schema))]
         if self._records.field_holds_values(field.id, below):
