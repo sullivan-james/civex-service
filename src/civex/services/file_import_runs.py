@@ -1,0 +1,280 @@
+"""What a file import has done, file by file, kept on disk so it can stop and
+carry on.
+
+Each run has a folder `_civex/imports/runs/<id>/`: `run.json` (the import as
+it ran, the folder, where the walk got to, the counts, the outcome) and
+`files.sqlite`, a row per file looked at (its path relative to the folder,
+size, modification time, content hash, which duplicate case it was and what
+became of it). Rows are written a batch at a time and read a page at a time:
+a run of millions of files holds only a batch in memory.
+
+The walk order is fixed (`folder_scan.walk`), so `checkpoint`, the last path
+whose batch was committed, is where a stopped run carries on; nothing before
+it is read again. The rows are also what "decide later" works from: a file
+left out for the person (`LEFT`) keeps its hash, values and case.
+
+The path, size and time of each file, without its hash, is all a run needs to
+know a file again; tracking files where they are can keep the same rows.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+import uuid
+from collections.abc import Iterable, Iterator
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+# What became of a file.
+ADDED = "added"  # a record was made for it
+REPLACED = "replaced"  # it replaced the file of the record with its values
+SKIPPED = "skipped"  # already in the collection, as it is
+LEFT = "left"  # left out for the person to decide
+UNFIT = "unfit"  # its path doesn't fit the rules
+FAILED = "failed"  # it could not be read or saved
+STATES = (ADDED, REPLACED, SKIPPED, LEFT, UNFIT, FAILED)
+
+# How a run ended (or that it hasn't).
+RUNNING, STOPPED, DONE, FAILED_RUN = "running", "stopped", "done", "failed"
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS files (
+    path TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    mtime REAL NOT NULL,
+    sha256 TEXT,
+    vkey TEXT,
+    values_json TEXT,
+    case_ TEXT,
+    state TEXT NOT NULL,
+    reason TEXT,
+    record_id TEXT
+);
+CREATE INDEX IF NOT EXISTS files_sha ON files (sha256);
+CREATE INDEX IF NOT EXISTS files_vkey ON files (vkey);
+CREATE INDEX IF NOT EXISTS files_state ON files (state, case_);
+"""
+
+
+@dataclass
+class FileRow:
+    path: str
+    size: int
+    mtime: float
+    state: str
+    sha256: str | None = None
+    vkey: str | None = None  # the values compared, as JSON
+    values: dict[str, Any] | None = None
+    case: str | None = None
+    reason: str | None = None
+    record_id: str | None = None
+
+
+@dataclass
+class RunInfo:
+    id: str
+    folder: str
+    spec: dict[str, Any]  # the import as it ran (`FileImportSpec.to_dict`)
+    saved: str | None = None  # the saved import's key, when run from one
+    status: str = RUNNING
+    started: float = field(default_factory=time.time)
+    finished: float | None = None
+    checkpoint: str | None = None
+    limit: int | None = None  # at most this many files (a try)
+    total_files: int = 0  # what the run will look at, from its first walk
+    total_bytes: int = 0
+    done_files: int = 0
+    done_bytes: int = 0
+    counts: dict[str, int] = field(default_factory=dict)  # by state
+    error: str | None = None
+
+
+class RunStore:
+    """The runs of a project's file imports (see the module)."""
+
+    def __init__(self, folder: Path) -> None:
+        self._folder = folder
+
+    def _dir(self, run_id: str) -> Path:
+        if not run_id or "/" in run_id or "\\" in run_id or run_id.startswith("."):
+            raise ValueError("not a run id")
+        return self._folder / run_id
+
+    def create(self, info: RunInfo) -> RunInfo:
+        self._dir(info.id).mkdir(parents=True, exist_ok=False)
+        self.save(info)
+        with self.rows(info.id):
+            pass
+        return info
+
+    @staticmethod
+    def new_id() -> str:
+        return time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+
+    def save(self, info: RunInfo) -> None:
+        path = self._dir(info.id) / "run.json"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(asdict(info), indent=1), encoding="utf-8")
+        os.replace(tmp, path)
+
+    def get(self, run_id: str) -> RunInfo | None:
+        try:
+            path = self._dir(run_id) / "run.json"
+        except ValueError:
+            return None
+        if not path.is_file():
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return RunInfo(**raw)
+
+    def list(self, saved: str | None = None, limit: int = 50) -> list[RunInfo]:
+        """The latest runs first (of one saved import, when given)."""
+        if not self._folder.is_dir():
+            return []
+        out: list[RunInfo] = []
+        for entry in sorted(self._folder.iterdir(), key=lambda p: p.name, reverse=True):
+            info = self.get(entry.name)
+            if info is None or (saved is not None and info.saved != saved):
+                continue
+            out.append(info)
+            if len(out) >= limit:
+                break
+        return out
+
+    def rows(self, run_id: str) -> RunRows:
+        return RunRows(self._dir(run_id) / "files.sqlite")
+
+
+class RunRows:
+    """One run's rows: `with store.rows(id) as rows: ...`."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._db: sqlite3.Connection | None = None
+
+    def __enter__(self) -> RunRows:
+        self._db = sqlite3.connect(self._path)
+        self._db.executescript(_SCHEMA)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._db is not None:
+            self._db.close()
+            self._db = None
+
+    @property
+    def db(self) -> sqlite3.Connection:
+        assert self._db is not None, "use RunRows as a context manager"
+        return self._db
+
+    def write(self, rows: Iterable[FileRow]) -> None:
+        with self.db:
+            self.db.executemany(
+                "INSERT OR REPLACE INTO files (path, size, mtime, sha256, vkey, "
+                "values_json, case_, state, reason, record_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        r.path,
+                        r.size,
+                        r.mtime,
+                        r.sha256,
+                        r.vkey,
+                        None if r.values is None else json.dumps(r.values),
+                        r.case,
+                        r.state,
+                        r.reason,
+                        r.record_id,
+                    )
+                    for r in rows
+                ],
+            )
+
+    def vkeys_holding(self, shas: Iterable[str]) -> dict[str, list[str | None]]:
+        """For each content, the value keys of the files that brought it in."""
+        out: dict[str, list[str | None]] = {}
+        wanted = list(dict.fromkeys(shas))
+        for at in range(0, len(wanted), 500):
+            part = wanted[at : at + 500]
+            marks = ",".join("?" * len(part))
+            for sha, vkey in self.db.execute(
+                f"SELECT sha256, vkey FROM files WHERE sha256 IN ({marks}) "
+                f"AND state IN ('{ADDED}', '{REPLACED}')",
+                part,
+            ):
+                out.setdefault(sha, []).append(vkey)
+        return out
+
+    def shas_holding(self, vkeys: Iterable[str]) -> dict[str, list[str]]:
+        """For each value key, the contents brought in with it."""
+        out: dict[str, list[str]] = {}
+        wanted = list(dict.fromkeys(vkeys))
+        for at in range(0, len(wanted), 500):
+            part = wanted[at : at + 500]
+            marks = ",".join("?" * len(part))
+            for vkey, sha in self.db.execute(
+                f"SELECT vkey, sha256 FROM files WHERE vkey IN ({marks}) "
+                f"AND state IN ('{ADDED}', '{REPLACED}')",
+                part,
+            ):
+                out.setdefault(vkey, []).append(sha)
+        return out
+
+    def page(
+        self,
+        states: Iterable[str],
+        case: str | None = None,
+        after: str = "",
+        limit: int = 100,
+    ) -> list[FileRow]:
+        """Rows in these states (and case), in path order after `after`."""
+        wanted = list(states)
+        marks = ",".join("?" * len(wanted))
+        sql = (
+            "SELECT path, size, mtime, sha256, vkey, values_json, case_, state, "
+            f"reason, record_id FROM files WHERE state IN ({marks}) AND path > ?"
+        )
+        args: list[Any] = [*wanted, after]
+        if case is not None:
+            sql += " AND case_ = ?"
+            args.append(case)
+        sql += " ORDER BY path LIMIT ?"
+        args.append(limit)
+        return [
+            FileRow(
+                path=p,
+                size=s,
+                mtime=m,
+                sha256=sha,
+                vkey=vk,
+                values=None if vj is None else json.loads(vj),
+                case=c,
+                state=st,
+                reason=r,
+                record_id=rid,
+            )
+            for p, s, m, sha, vk, vj, c, st, r, rid in self.db.execute(sql, args)
+        ]
+
+    def iter_state(self, state: str, case: str | None = None) -> Iterator[FileRow]:
+        after = ""
+        while True:
+            page = self.page([state], case, after)
+            yield from page
+            if len(page) < 100:
+                return
+            after = page[-1].path
+
+    def counts(self) -> dict[str, dict[str, int]]:
+        """How many files are in each state, and for left-out ones by case."""
+        out: dict[str, dict[str, int]] = {}
+        for state, case, n in self.db.execute(
+            "SELECT state, coalesce(case_, ''), count(*) FROM files "
+            "GROUP BY state, case_"
+        ):
+            out.setdefault(state, {})[case] = n
+        return out

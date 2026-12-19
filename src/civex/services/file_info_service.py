@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from civex.domain.dtos import (
     RecordUse,
@@ -44,6 +44,13 @@ class FileInfoService:
         self.describe_records: Callable[[list[uuid.UUID]], list[RecordUse]] = (
             lambda ids: []
         )
+
+    def records_using(self, shas: Iterable[str]) -> dict[str, list[str]]:
+        """For each of these files, the ids of the live records that use it."""
+        return {
+            sha: sorted(str(r) for r in ids)
+            for sha, ids in self._refs.records_using(shas).items()
+        }
 
     def surplus_by_volume(self) -> dict[str, VolumeSurplus]:
         """For each volume, how much of what it holds no collection uses: files

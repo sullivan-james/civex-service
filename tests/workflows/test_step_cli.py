@@ -716,7 +716,11 @@ def test_an_older_host_says_so(step_dir, sock_dir, monkeypatch, capsys) -> None:
 
     def old(req: dict[str, Any]) -> list[str]:
         if req.get("op") != "find":
-            return [json.dumps({"v": 1, "ok": False, "error": f"unknown request '{req.get('op')}'"})]
+            return [
+                json.dumps(
+                    {"v": 1, "ok": False, "error": f"unknown request '{req.get('op')}'"}
+                )
+            ]
         return [json.dumps({"v": 1, "ok": True, "count": 0, "next": None})]
 
     server = _fake_host(sock_dir / "s", old, [])
@@ -1151,7 +1155,7 @@ def test_a_step_reads_its_parent_and_sees_parent_in_every_record(
                 "run": 'civex records get "$CIVEX_RECORD_ID" --parent --field title\n'
                 "civex records find part --where title=inside\n"
                 'head -c 2000 "$CIVEX_RECORDS"\n'
-                f'f=$(civex file get {pid} att)\n'
+                f"f=$(civex file get {pid} att)\n"
                 'case "$f" in "$TMPDIR"/*) echo in-step-tmp;; *) echo "elsewhere: $f";; esac\n'
                 'wc -c < "$f"\n',
             }

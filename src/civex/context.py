@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from civex.services.gc_service import GCService
     from civex.services.file_access_service import FileAccessService
     from civex.services.import_service import ImportService
+    from civex.services.file_import_service import FileImportService
     from civex.services.file_info_service import FileInfoService
     from civex.services.transfer_service import TransferService
     from civex.services.policy_service import PolicyService
@@ -112,6 +113,7 @@ class AppContext:
     file_info_svc: FileInfoService
     file_access_svc: FileAccessService
     import_svc: ImportService
+    file_import_svc: FileImportService
     audit_svc: LocalAuditRepository
     history_svc: AuditService
     retention_svc: RetentionService
@@ -607,6 +609,7 @@ def build_context(
     from civex.services.gc_service import GCService
     from civex.services.file_access_service import FileAccessService
     from civex.services.import_service import ImportService
+    from civex.services.file_import_service import FileImportService
     from civex.services.file_info_service import FileInfoService
     from civex.repositories.local.transfer_repo import LocalTransferRepository
     from civex.services.transfer_service import TransferService
@@ -775,6 +778,7 @@ def build_context(
     )
     file_access_svc.refs = LocalFileReferenceRepository(session)
     import_svc = ImportService()
+    file_import_svc = FileImportService()
     transfer_svc: TransferService | None = None
     if volumes is not None and store_svc is not None:
         transfer_svc = TransferService(
@@ -1070,6 +1074,7 @@ def build_context(
         file_info_svc=file_info_svc,
         file_access_svc=file_access_svc,
         import_svc=import_svc,
+        file_import_svc=file_import_svc,
         audit_svc=audit_repo,
         history_svc=history_svc,
         compaction_svc=HistoryCompactionService(
@@ -1117,4 +1122,5 @@ def build_context(
     )
     ai_svc._app_ctx = ctx
     import_svc._app_ctx = ctx
+    file_import_svc._app_ctx = ctx
     return ctx

@@ -64,7 +64,9 @@ def test_overlapping_upserts_in_opposite_orders_do_not_deadlock(engine):
             # ... the other names `b` first, then `a`: in the order it was
             # given, it would hold `b` and wait for `a`.
             try:
-                pids.append(second.execute(text("SELECT pg_backend_pid()")).scalar_one())
+                pids.append(
+                    second.execute(text("SELECT pg_backend_pid()")).scalar_one()
+                )
                 second.execute(text("SET LOCAL lock_timeout = '15s'"))
                 inventory.upsert_copies(
                     second, [(b, volume, 2), (a, volume, 2)], verified=True

@@ -62,7 +62,9 @@ def test_a_slow_bucket_call_does_not_stop_other_requests(
     bucket.on_call = noting
     result: list[object] = []
     worker = threading.Thread(
-        target=lambda: result.append(transport.upload_file(sha, io.BytesIO(data), len(data)))
+        target=lambda: result.append(
+            transport.upload_file(sha, io.BytesIO(data), len(data))
+        )
     )
     worker.start()
     try:

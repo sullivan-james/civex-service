@@ -243,6 +243,14 @@ def test_a_refusal_says_the_http_status_it_came_from() -> None:
     from civex.services.deposit_zenodo import ZenodoTarget
 
     refused = ZenodoTarget._refused  # noqa: SLF001 -- the one place the words are made
-    for status, shown in ((401, "HTTP 401"), (403, "HTTP 403"), (404, "HTTP 404"), (502, "HTTP 502"), (400, "HTTP 400")):
+    for status, shown in (
+        (401, "HTTP 401"),
+        (403, "HTTP 403"),
+        (404, "HTTP 404"),
+        (502, "HTTP 502"),
+        (400, "HTTP 400"),
+    ):
         assert shown in str(refused(None, status, b"{}"))  # type: ignore[arg-type]
-    assert "HTTP 502: Bad gateway" in str(refused(None, 502, b'{"message": "Bad gateway"}'))  # type: ignore[arg-type]
+    assert "HTTP 502: Bad gateway" in str(
+        refused(None, 502, b'{"message": "Bad gateway"}')
+    )  # type: ignore[arg-type]
