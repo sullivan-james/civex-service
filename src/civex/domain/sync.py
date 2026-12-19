@@ -557,7 +557,7 @@ class SyncEntry:
             delta=d.get("delta"),
             op=str(d["op"]) if d.get("op") else None,
             base_seq=int(d["base_seq"]) if d.get("base_seq") is not None else None,
-            units=d.get("units") or None,
+            units=d.get("units"),
         )
 
     def on_the_wire(self) -> SyncEntry:
@@ -614,7 +614,27 @@ def problem_with(entry: SyncEntry, now: datetime | None = None) -> str | None:
         return "This device's clock is more than an hour ahead of the server's"
     if entry.hlc is not None and not hlc.is_valid(entry.hlc):
         return "The change's clock stamp is not valid"
+    if entry.units is not None and not _units_readable(entry.units):
+        return "The change's units are not field ids with a unit and its code"
     return None
+
+
+def _units_readable(stamps: Any) -> bool:
+    """`SyncEntry.units` as it must be: field id -> [symbol, code or None]
+    (or None)."""
+    if not isinstance(stamps, dict):
+        return False
+    for key, stamp in stamps.items():
+        if not isinstance(key, str):
+            return False
+        if stamp is None:
+            continue
+        if not isinstance(stamp, (list, tuple)) or len(stamp) != 2:
+            return False
+        symbol, code = stamp
+        if not isinstance(symbol, str) or not (code is None or isinstance(code, str)):
+            return False
+    return True
 
 
 @dataclass
@@ -1496,9 +1516,12 @@ def values_set(entry: SyncEntry) -> list[str]:
     if entry.entity_type != "record" or entry.action not in ("create", "update"):
         return []
     before, after = entry_sides(entry)
-    was = before.get("data") or {}
+    was, now = before.get("data"), after.get("data")
+    if not isinstance(now, dict):
+        return []
+    was = was if isinstance(was, dict) else {}
     return [
         str(key)
-        for key, value in (after.get("data") or {}).items()
+        for key, value in now.items()
         if value is not None and was.get(key) != value
     ]

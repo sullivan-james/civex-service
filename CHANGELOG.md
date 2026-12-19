@@ -32,7 +32,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   against the values it holds. A pushed record change carries the unit each
   of its values was entered in (`SyncEntry.units`), and an authority refuses
   it where the field has another unit there (a value entered with no unit
-  included, once the field has one); the device keeps it as refused work. Descriptions are checked
+  included, once the field has one); the device keeps it as refused work, and
+  an edit that leaves such a value as it was is refused too until it is
+  entered again. Reading a bundle into a project whose field of the same name
+  has another unit is refused, naming the field and both units. Descriptions are checked
   for length (1000 characters), and an authority checks a pushed field's
   description, term and UCUM code as an edit does.
 

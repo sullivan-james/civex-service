@@ -166,3 +166,49 @@ def test_an_id_taken_here_is_replaced_by_a_new_one(
         other.collection_svc.get("field").id
         != other.collection_svc.get("older_field").id
     )
+
+
+@pytest.mark.parametrize(
+    ("theirs", "ours", "said"),
+    [
+        ({"unit": "ft"}, {"unit": "m"}, r"is in m here but in ft \(\[ft_i\]\) in the bundle"),
+        ({}, {"unit": "m"}, "is in m here but in no unit in the bundle"),
+    ],
+)
+def test_a_bundle_in_another_unit_is_not_read_into_a_field(
+    others: Projects, tmp_path: Path, theirs, ours, said
+):
+    src = others("src")
+    src.schema_svc.create("sample")
+    src.schema_svc.add_field("sample", "depth", "float", restrictions=theirs)
+    src.collection_svc.create("field")
+    src.record_svc.add("field", "sample", {"depth": 10.0})
+    src.commit()
+    path = tmp_path / "b.civex.zip"
+    src.bundle_svc.export(path, ExportOptions(include_files=False))
+    dst = others("dst")
+    dst.schema_svc.create("sample")
+    dst.schema_svc.add_field("sample", "depth", "float", restrictions=ours)
+    dst.collection_svc.create("field")
+    dst.commit()
+    with pytest.raises(ValidationError, match=said):
+        dst.bundle_svc.import_bundle(path)
+    assert not dst.collection_svc.get("field").record_count
+
+
+def test_a_bundle_in_the_same_unit_spelled_otherwise_is_read_in(
+    others: Projects, tmp_path: Path
+):
+    src = others("src")
+    src.schema_svc.create("cast")
+    src.schema_svc.add_field("cast", "t", "float", restrictions={"unit": "degC"})
+    src.collection_svc.create("sea")
+    src.record_svc.add("sea", "cast", {"t": 4.0})
+    src.commit()
+    path = tmp_path / "b.civex.zip"
+    src.bundle_svc.export(path, ExportOptions(include_files=False))
+    dst = others("dst")
+    dst.schema_svc.create("cast")
+    dst.schema_svc.add_field("cast", "t", "float", restrictions={"unit": "°C"})
+    dst.commit()
+    assert dst.bundle_svc.import_bundle(path).records_added == 1

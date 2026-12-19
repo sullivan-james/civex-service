@@ -220,17 +220,23 @@ def stamp_of(restrictions: dict | None) -> list[str | None] | None:
     return [symbol, code] if symbol is not None else None
 
 
+def shown(stamp: list | tuple | None) -> str:
+    """A unit stamp (`stamp_of`) as a person reads it: 'm', 'umol/kg
+    (umol/kg)', 'no unit'."""
+    symbol, code = (stamp or (None, None))[:2]
+    if symbol is None:
+        return "no unit"
+    return f"{symbol} ({code})" if code and code != symbol else symbol
+
+
 def moved_message(field: str, was: list | tuple | None, now: dict | None) -> str:
     """Why a value entered under one unit (a stamp, `stamp_of`) is not taken
     where the field now has another."""
 
     def show(symbol: str | None, code: str | None) -> str:
-        if symbol is None:
-            return "no unit"
-        return f"{symbol} ({code})" if code and code != symbol else symbol
+        return shown([symbol, code] if symbol else None)
 
-    then = show(*(was or (None, None))[:2])
-    here = show(*unit_of(now))
+    then, here = shown(was), show(*unit_of(now))
     return (
         f"'{field}' is in {here} here, but this value was entered in {then}, "
         f"and nothing stored is converted: enter it again in {here}."

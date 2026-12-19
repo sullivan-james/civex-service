@@ -2614,7 +2614,8 @@ class SyncService:
         total = 0
         last_first: uuid.UUID | None = None
         while True:
-            pending = self._repo.pending_entries(PUSH_BATCH)
+            # (stamped once, as sent: `_send_whole`)
+            pending = self._repo.pending_entries(PUSH_BATCH, stamp=False)
             if not pending:
                 return total
             if pending[0].id == last_first:
@@ -2647,6 +2648,8 @@ class SyncService:
                         "rejected" if r.status == REJECTED else "synced",
                     )
             held = self._note(result.results, sent, report, set(folded))
+            # (the units kept for what is now taken are let go)
+            self._repo.prune_unit_stamps()
             self._commit()
             total += len(result.results) - held
             if owed[0]:
@@ -2684,7 +2687,7 @@ class SyncService:
             }
         )
         if not untaken:
-            return pending, {}
+            return self._repo.stamp_units(pending), {}
         ready: list[SyncEntry] = []
         folded: dict[uuid.UUID, list[uuid.UUID]] = {}
         first: dict[uuid.UUID, uuid.UUID] = {}
@@ -2711,8 +2714,8 @@ class SyncService:
         for entry_id, entries in folded.items():
             if not any(e.id == entry_id for e in ready):
                 self._repo.mark_folded(entries, "synced")
-        # (an edit sent whole gives values its stamp did not cover)
-        self._repo.stamp_units(ready)
+        # (each value of one sent whole keeps the unit it was entered in)
+        self._repo.stamp_units(ready, whole={e.id for e in ready if e.id in folded})
         return ready, {k: v for k, v in folded.items() if any(e.id == k for e in ready)}
 
     @_closes_transports

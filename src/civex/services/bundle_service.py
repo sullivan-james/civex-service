@@ -34,6 +34,7 @@ from typing import Any, Callable, Iterator, Protocol
 
 from civex import __version__
 from civex.domain import bundle as spec
+from civex.domain import units
 from civex.domain.field_descriptors import COMPUTED_DTYPES
 from civex.domain.bundle import (
     BundleError,
@@ -803,11 +804,36 @@ class BundleService:
         install_code: bool,
         workflows_off: bool = False,
     ) -> None:
+        self._check_units(manifest.schemas)
         self._import_schemas(manifest.schemas, result)
         self._import_collections(manifest.collections, result)
         if spec.RECORDS in zf.namelist():
             self._import_records(zf, manifest, result, progress)
         self._import_members(zf, result, install_code, workflows_off)
+
+    def _check_units(self, schemas: list[dict[str, Any]]) -> None:
+        """A field already here that the bundle names takes its values: in
+        another unit they would be read in this one, since nothing is
+        converted (`units.stamp_differs`: a value with no unit included). Such
+        a bundle is refused, before anything is written."""
+        for s in schemas:
+            try:
+                here = {f.name: f for f in self._schemas.get(s["name"]).fields}
+            except NotFoundError:
+                continue
+            for f in s.get("fields", []):
+                mine = here.get(f["name"])
+                if mine is None or f["type"] in COMPUTED_DTYPES:
+                    continue
+                theirs = units.stamp_of(f.get("restrictions"))
+                if units.stamp_differs(theirs, mine.restrictions):
+                    raise ValidationError(
+                        f"'{s['name']}.{f['name']}' is in "
+                        f"{units.shown(units.stamp_of(mine.restrictions))} here "
+                        f"but in {units.shown(theirs)} in the bundle, and "
+                        "nothing is converted: give them the same unit, or "
+                        "rename one, before reading it in"
+                    )
 
     def _import_formulas(self, fields: list[tuple[str, dict[str, Any]]]) -> None:
         """Add formula fields once every other field exists: a round adds each
