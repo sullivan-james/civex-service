@@ -137,6 +137,7 @@ The docs site is under `docs/` (MkDocs Material). Some pages are generated; edit
 | `docs/reference/cli/*` | Generated from `civex.main:app` by `docs/_gen/_cli.py` |
 | `docs/reference/http-api.md` + `openapi.json` | Generated from `create_app().openapi()` |
 | `docs/reference/plugins/*` | Generated from `BUILTINS` + `docs/_prose/plugins/*.md` |
+| `docs/reference/standards.md` | Generated from `src/civex/domain/crosswalk/registry.yaml` by `docs/_gen/standards.py` (committed; a test checks it) |
 | everything else under `docs/` | Hand-written |
 
 - New CLI command: prose help only; no indented line art, never `\b` escapes.
