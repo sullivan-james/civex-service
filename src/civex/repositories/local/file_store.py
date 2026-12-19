@@ -191,9 +191,13 @@ def read_marker(root: Path) -> str | None:
 
 
 # How far a tracked file's modification time may be from the one it was
-# fingerprinted with and still be the same: FAT and exFAT keep times to 2 s,
-# and network shares round them.
+# fingerprinted with and still be the same, where times are coarse: FAT keeps
+# them to 2 s, exFAT to 10 ms, and network shares round them. A drive that
+# keeps exact times (ext4, NTFS, APFS) gets no slack.
 MTIME_SLACK_NS = 2_000_000_000
+# A time with nothing finer than this is a coarse one: on a drive keeping
+# times to the nanosecond (or 100 ns) that is about one file in 100,000.
+_COARSE_NS = 10_000_000
 # FAT keeps local time: a change of time zone or summer time moves every time
 # by whole hours (at most 14).
 MAX_SHIFT_HOURS = 14
@@ -203,16 +207,19 @@ SAME, SHIFTED, DIFFERENT = "same", "shifted", "different"
 
 def tracked_match(st: os.stat_result, row: tracked_index.Tracked) -> str:
     """The one comparison of a tracked file with what was fingerprinted:
-    SAME (a regular file of the same size, its time within `MTIME_SLACK_NS`),
-    SHIFTED (the same size, its time off by whole hours: the same file only if
-    hashing it says so) or DIFFERENT (another size is always a change)."""
+    SAME (a regular file of the same size and time, the time within
+    `MTIME_SLACK_NS` where times are coarse), SHIFTED (the same size, its time
+    off by whole hours: the same file only if hashing it says so) or
+    DIFFERENT (another size is always a change)."""
     if not stat.S_ISREG(st.st_mode) or st.st_size != row.size:
         return DIFFERENT
+    coarse = st.st_mtime_ns % _COARSE_NS == 0 or row.mtime_ns % _COARSE_NS == 0
+    slack = MTIME_SLACK_NS if coarse else 0
     off = abs(st.st_mtime_ns - row.mtime_ns)
-    if off <= MTIME_SLACK_NS:
+    if off <= slack:
         return SAME
     hours = round(off / _HOUR_NS)
-    if 1 <= hours <= MAX_SHIFT_HOURS and abs(off - hours * _HOUR_NS) <= MTIME_SLACK_NS:
+    if 1 <= hours <= MAX_SHIFT_HOURS and abs(off - hours * _HOUR_NS) <= slack:
         return SHIFTED
     return DIFFERENT
 
@@ -2718,16 +2725,26 @@ class VolumeAwareFileObjectStore:
             return False
         changed: list[str] = []
         held = False
+        moved: list[tracked_index.Tracked] = []
         for path, row in self._tracked_rows(sha256, volume):
             try:
                 st = self._stat(volume, path)
             except (OSError, VolumeNotResponding):
                 continue  # missing: a check says so; not changed
-            if tracked_unchanged(st, row) and _hash_file(path) == sha256:
+            how = tracked_match(st, row)
+            if how != DIFFERENT and _hash_file(path) == sha256:
                 held = True
+                if how == SHIFTED:  # the same file, its time moved: kept
+                    moved.append(
+                        tracked_index.Tracked(
+                            row.path, row.sha256, row.size, st.st_mtime_ns, row.state
+                        )
+                    )
             else:
                 log.warning("%s on tracked %s has changed", row.path, volume)
                 changed.append(row.path)
+        if moved:
+            tracked_index.upsert(self._session, volume, moved)
         if changed:
             tracked_index.set_state(
                 self._session, volume, changed, tracked_index.CHANGED
@@ -2789,13 +2806,11 @@ class VolumeAwareFileObjectStore:
             )
         self._used_cache.pop(volume, None)
 
-    def write_tracked_marker(self, volume: str, root: Path) -> bool:
-        """Write the drive's identity marker at `root`: the one file Civex
-        writes on a tracked drive. False when the drive won't take it (a
-        read-only share)."""
-        vc = self._cfg.volumes[volume]
-        assert vc.tracked and vc.id
-        return self._write_marker(root, vc.id)
+    def write_tracked_marker(self, volume_id: str, root: Path) -> bool:
+        """Write a tracked drive's identity marker at `root`: the one file
+        Civex writes on a tracked drive. False when the drive won't take it
+        (a read-only share)."""
+        return self._write_marker(root, volume_id)
 
     def find_tracked_root(self, volume: str) -> Path | None:
         """Where the drive is now, judged by its marker: its configured path

@@ -274,6 +274,56 @@ def test_importing_again_and_deciding_leave_the_drive_alone(ctx: AppContext, usb
         assert done.status == "done", done.error
 
 
+def test_every_tracking_action_leaves_the_drive_alone(
+    ctx: AppContext,
+    usb: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import os
+
+    from civex.domain import file_import as fi
+    from civex.domain.path_fields import FieldRule
+    from civex.services import file_import_runs as runs
+
+    key = _key(ctx)
+    a = "survey/site_A/2024-03-14/cam2_0412.tif"
+    b = "survey/site_A/2024-03-15/cam1_0001.tif"
+    # The person edits one file and the drive's times move by an hour.
+    (usb / a).write_bytes(b"edited by the person")
+    st = (usb / b).stat()
+    os.utime(usb / b, ns=(st.st_atime_ns, st.st_mtime_ns + 3600 * 10**9))
+    with read_only_guard(usb):
+        report = ctx.tracking_svc.check(key)  # hashes the shifted one
+        assert (report.changed, report.ok) == (1, 2)
+        assert ctx.tracking_svc.accept(key, [a]).accepted == 1  # Use as it is now
+    (usb / ".civex-volume").unlink()  # the marker is lost
+    with read_only_guard(usb):
+        ctx.tracking_svc.pick(key, str(usb))  # writes only the marker
+        # Another import, reading a field from the paths: every file is
+        # already in the collection with other values, so left for the person,
+        # who adds them.
+        rule = FieldRule("site", "string", (r"site_(\w+)/",), create=True)
+        again = track(ctx, usb / "survey", name="Sites", rules=[rule])
+        assert again.counts.get(runs.LEFT) == 3, again.counts
+        done = ctx.file_import_svc.decide(again.id, fi.SAME_FILE_OTHER_VALUES, fi.ADD)
+        assert done == {runs.ADDED: 3}
+
+    # A new drive whose size must be confirmed: placed only once it is.
+    monkeypatch.setattr(fi, "CONFIRM_ABOVE", 10)
+    usb2 = make_drive(tmp_path_factory.mktemp("drives2") / "usb2")
+    use_drives(monkeypatch, usb, usb2)
+    with read_only_guard(usb2):
+        from .tracked_helpers import spec
+
+        made = ctx.file_import_svc.start(spec(name="Second"), str(usb2 / "survey"))
+        asked = ctx.file_import_svc.run(made.id)
+        assert asked.needs_confirm and not (usb2 / ".civex-volume").exists()
+        ctx.file_import_svc.resume(made.id, confirm_bytes=asked.needs_confirm)
+        assert ctx.file_import_svc.run(made.id).status == runs.DONE
+    assert (usb2 / ".civex-volume").exists()
+
+
 # -- every method of the drive store is classified -----------------------------
 
 # Read only: never change a volume (they may record what they find).

@@ -481,7 +481,78 @@ def test_a_whole_hour_shift_is_the_same_file_only_if_it_hashes_so(
     assert (report.ok, report.changed) == (2, 1)
     row = tracked_index.get(ctx._session, _drive(ctx).key, [A])[A]
     assert row.mtime_ns == a.stat().st_mtime_ns  # its new time kept
-    # Within 2 s: the same, nothing read.
+    # Within 2 s on a drive with coarse times (a whole second): the same.
     st = a.stat()
-    os.utime(a, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    coarse = (st.st_mtime_ns // 10**9 + 1) * 10**9
+    os.utime(a, ns=(st.st_atime_ns, coarse))
     assert ctx.tracking_svc.check(_drive(ctx).key).changed == 1
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [
+        (0, "same"),
+        (1, "different"),  # a drive keeping exact times gets no slack
+        (3600, "shifted"),
+        (3601, "different"),
+    ],
+)
+def test_a_drive_keeping_exact_times_gets_no_slack(seconds, expected):
+    import stat as stat_mod
+    from types import SimpleNamespace
+
+    from civex.repositories.local.file_store import tracked_match
+
+    when = 1_700_000_000_123_456_789  # nanoseconds: not a coarse time
+    row = tracked_index.Tracked("a", "0" * 64, 100, when, "ok")
+    fake = SimpleNamespace(
+        st_mode=stat_mod.S_IFREG | 0o644,
+        st_size=100,
+        st_mtime_ns=when + seconds * 1_000_000_000,
+    )
+    assert tracked_match(fake, row) == expected  # type: ignore[arg-type]
+
+
+def _shift(path: Path, seconds: int) -> None:
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + seconds * 10**9))
+
+
+def test_a_file_found_changed_while_read_stays_changed_whatever_its_time(
+    ctx: AppContext, usb: Path
+):
+    from civex.repositories.local import file_store
+
+    track(ctx, usb / "survey")
+    _shift(usb / A, 3600)  # would be taken as the same file once hashed
+    file_store.SUSPECT.add(str(usb / A))  # but it was found changed when read
+    try:
+        assert ctx.tracking_svc.check(_drive(ctx).key).changed == 1
+    finally:
+        file_store.SUSPECT.discard(str(usb / A))
+    row = tracked_index.get(ctx._session, _drive(ctx).key, [A])[A]
+    assert row.state == tracked_index.CHANGED
+
+
+def test_verify_takes_a_shifted_time_that_still_hashes_the_same(
+    ctx: AppContext, usb: Path
+):
+    track(ctx, usb / "survey")
+    sha = _sha_of(ctx, A)
+    _shift(usb / A, -3600)
+    assert ctx.file_svc._store.verify([sha]) == []
+    row = tracked_index.get(ctx._session, _drive(ctx).key, [A])[A]
+    assert (row.state, row.mtime_ns) == (tracked_index.OK, (usb / A).stat().st_mtime_ns)
+
+
+def test_a_time_within_the_slack_is_not_taken_as_the_files_time(
+    ctx: AppContext, usb: Path
+):
+    st = (usb / A).stat()
+    whole = (st.st_mtime_ns // 10**9) * 10**9  # a coarse time, as on FAT
+    os.utime(usb / A, ns=(st.st_atime_ns, whole))
+    track(ctx, usb / "survey")
+    os.utime(usb / A, ns=(st.st_atime_ns, whole + 10**9))
+    track(ctx, usb / "survey", name="Again")  # not read again: the same
+    row = tracked_index.get(ctx._session, _drive(ctx).key, [A])[A]
+    assert row.mtime_ns == whole  # never an unhashed new time

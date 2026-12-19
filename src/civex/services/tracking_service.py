@@ -394,9 +394,8 @@ class TrackingService:
             kind=VOLUME_KIND_TRACKED,
             label=None if label == key else label,
         )
-        vols[key] = vc
-        self._config.store_config.volumes[key] = vc
-        if found != vid and not self._store.write_tracked_marker(key, root):
+        vols[key] = vc  # saved, and made live, by `place`
+        if found != vid and not self._store.write_tracked_marker(vid, root):
             vc.marker = False
             log.warning(
                 "Tracked drive %s: no marker could be written at %s; it is kept "
@@ -469,16 +468,21 @@ class TrackingService:
                 st = os.lstat(full)
             except OSError:
                 st = None
-            if (
-                st is not None
-                and known.state != CHANGED
-                and str(full) not in SUSPECT
-                and (
-                    tracked_unchanged(st, known)
-                    or self._same_after_shift(key, known, full, st)
-                )
-            ):
-                back = Tracked(known.path, known.sha256, known.size, st.st_mtime_ns, OK)
+            usable = st is not None and known.state != CHANGED
+            usable = usable and str(full) not in SUSPECT
+            same = usable and st is not None and tracked_unchanged(st, known)
+            shifted = (
+                usable
+                and not same
+                and st is not None
+                and self._same_after_shift(key, known, full, st)
+            )
+            if same or shifted:
+                # Its time stays as fingerprinted unless hashing confirmed a
+                # shifted one.
+                assert st is not None
+                when = st.st_mtime_ns if shifted else known.mtime_ns
+                back = Tracked(known.path, known.sha256, known.size, when, OK)
                 self._store.record_tracked(key, [back])
                 return FileRef(known.sha256, filename, known.size, key)
             if st is not None:
@@ -573,10 +577,18 @@ class TrackingService:
             except OSError:
                 now = MISSING
             else:
-                now = OK if tracked_unchanged(st, row) else CHANGED
-                if now == CHANGED and self._same_after_shift(key, row, full, st):
+                moved = False
+                if str(full) in SUSPECT:  # read through and found changed
+                    now = CHANGED
+                    SUSPECT.discard(str(full))
+                elif tracked_unchanged(st, row):
                     now = OK
-                    if row.state == OK:  # its new time noted: SAME from now
+                elif self._same_after_shift(key, row, full, st):
+                    now, moved = OK, True  # the same file, hashed
+                else:
+                    now = CHANGED
+                if moved:  # its new time kept, from the final state
+                    if row.state == OK:
                         shifted.append(
                             Tracked(row.path, row.sha256, row.size, st.st_mtime_ns, OK)
                         )
@@ -584,9 +596,6 @@ class TrackingService:
                         row = rows[i] = Tracked(
                             row.path, row.sha256, row.size, st.st_mtime_ns, row.state
                         )
-                if str(full) in SUSPECT:  # read through and found changed
-                    now = CHANGED
-                    SUSPECT.discard(str(full))
             if now != row.state:
                 to_state[now].append(row.path)
                 if now == OK:
