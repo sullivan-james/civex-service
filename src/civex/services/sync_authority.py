@@ -1641,6 +1641,9 @@ class SyncAuthorityService:
                 unfit = self._records.check_incoming(final, head, self._cache)
             elif kind == "note" and self._notes is not None:
                 self._check_note(who, final)
+            elif kind == "field" and head is not None:
+                # Judged against what this server holds, before it is written.
+                self._rules.check_field_change(eid, final.get("restrictions"))
             self._applier.apply_state(kind, eid, final)
         elif entry.action == "delete":
             if head is not None and head.get("deleted_at"):

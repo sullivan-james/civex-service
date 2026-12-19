@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
+from typing import Any
 
 from civex.domain.dtos import SchemaDTO
 from civex.domain.exceptions import ValidationError
@@ -84,6 +85,17 @@ class ProjectRules:
                 "sits under (something was added beneath it on the server "
                 "meanwhile)"
             )
+
+    def check_field_change(
+        self, field_id: uuid.UUID, restrictions: dict[str, Any] | None
+    ) -> None:
+        """A device's change to a field, judged before it is written: the
+        unit lock (`SchemaService.check_unit_lock`, the same rule an edit here
+        meets) against the values this server holds, which a device that holds
+        only some collections can't see all of."""
+        found = self._schemas.find_fields({field_id}).get(field_id)
+        if found is not None:
+            self._schemas.check_unit_lock(found[0], restrictions)
 
     def _check_schema(self, schema: SchemaDTO, duplicates: bool = True) -> None:
         names = {rf.field.name for rf in self._schemas.collect_fields(schema)}

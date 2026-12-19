@@ -186,6 +186,8 @@ def restriction_change(
         if rule == "neutral":
             continue
         if rule == "fixed":
+            if key == "unit_code" and b is None:
+                continue  # a code given to a plain label: same meaning
             tightened.append(
                 f"{label}: {_show(b) if b is not None else 'none'} to "
                 f"{_show(a) if a is not None else 'none'}, nothing converted"
