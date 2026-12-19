@@ -212,6 +212,11 @@ class DatabaseTooNewError(CivexError):
         self.known_head = known_head
 
 
+class CopyStopped(CivexError):
+    """Copying a file into the store was stopped before it finished (the
+    caller's `stop` said so); nothing of it was kept."""
+
+
 class JobCancelled(CivexError):
     """A workflow run was stopped by a person (or by Stop automation) while it
     was running. Raised between steps; the steps that already ran are attached

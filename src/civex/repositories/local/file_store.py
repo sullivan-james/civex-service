@@ -57,6 +57,7 @@ from civex.processes import (
 )
 from civex.config import StoreConfig, VolumeConfig
 from civex.domain.dtos import (
+    RoomSummary,
     VOLUME_OFFLINE,
     VOLUME_ONLINE,
     VOLUME_READONLY,
@@ -79,6 +80,7 @@ from civex.domain.transfers import (
     VolumeNotResponding,
 )
 from civex.domain.exceptions import (
+    CopyStopped,
     AllVolumesFull,
     GCAlreadyRunningError,
     UploadBusyError,
@@ -767,6 +769,7 @@ class VolumeAwareFileObjectStore:
         original_filename: str | None = None,
         collection_id: str | None = None,
         volume: str | None = None,
+        stop: Callable[[], bool] | None = None,
     ) -> FileRef:
         """Store a file from disk by copying it in fixed-size chunks, so a
         multi-GB file never has to fit in memory (put(path.read_bytes())
@@ -793,9 +796,14 @@ class VolumeAwareFileObjectStore:
             try:
                 with path.open("rb") as src, tmp_path.open("wb") as dst:
                     while chunk := src.read(_COPY_CHUNK):
+                        if stop is not None and stop():
+                            raise CopyStopped(f"Stopped copying {name}.")
                         hasher.update(chunk)
                         dst.write(chunk)
                         written += len(chunk)
+            except CopyStopped:
+                tmp_path.unlink(missing_ok=True)
+                raise
             except OSError as e:
                 tmp_path.unlink(missing_ok=True)
                 if e.errno == errno.ENOSPC:
@@ -1802,15 +1810,43 @@ class VolumeAwareFileObjectStore:
         vc = self._cfg.volumes[volume]
         if not self.volume_status(volume).reachable:
             return None
-        room: int | None = None
-        if vc.allocated_gb is not None:
-            room = max(0, int(vc.allocated_gb * 1024**3) - self._civex_used(volume))
+        room = self._allocation_room(volume)
         try:
             disk = self._disk_usage(vc, self._resolve_path(vc))
         except (OSError, fs_locations.Unresponsive):
             return None
         headroom = max(0, disk.free - int(self._cfg.full_below_gb * 1024**3))
         return headroom if room is None else min(room, headroom)
+
+    def _allocation_room(self, volume: str) -> int | None:
+        """What `volume`'s allocation leaves (from the catalog, so known when
+        it is offline too); None when it has no allocation."""
+        vc = self._cfg.volumes[volume]
+        if vc.allocated_gb is None:
+            return None
+        return max(0, int(vc.allocated_gb * 1024**3) - self._civex_used(volume))
+
+    def room_summary(self, collection_id: str | None = None) -> RoomSummary:
+        """The room new files of a collection could use, over the volumes a
+        write tries (`_write_candidates`): what the connected ones have
+        (`room_on`), and what the offline ones' allocations leave; an offline
+        volume with no allocation has room no one can say."""
+        out = RoomSummary()
+        for name in self._write_candidates(collection_id):
+            if name not in self._cfg.volumes:
+                continue
+            room = self.room_on(name)
+            if room is not None:
+                out.connected_bytes += room
+                continue
+            label = self._cfg.volumes[name].display
+            out.offline.append(label)
+            known = self._allocation_room(name)
+            if known is None:
+                out.offline_unknown.append(label)
+            else:
+                out.offline_bytes += known
+        return out
 
     def record_moves(
         self,

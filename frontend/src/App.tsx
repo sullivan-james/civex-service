@@ -21,6 +21,8 @@ const ReleasesPage = lazy(() => import('./pages/ReleasesPage'))
 const ReleasePage = lazy(() => import('./pages/ReleasePage'))
 const NewRecordPage = lazy(() => import('./pages/NewRecordPage'))
 const ImportPage = lazy(() => import('./pages/ImportPage'))
+const FileImportPage = lazy(() => import('./pages/FileImportPage'))
+const FileImportRunPage = lazy(() => import('./pages/FileImportRunPage'))
 const ConnectPage = lazy(() => import('./pages/ConnectPage'))
 const WorkflowsPage = lazy(() => import('./pages/WorkflowsPage'))
 const WorkflowEditorPage = lazy(() => import('./pages/WorkflowEditorPage'))
@@ -118,6 +120,11 @@ export default function App() {
             <Route path="/collections/:id/new" element={<NewRecordPage />} />
             <Route path="/collections/:id/import" element={<ImportPage />} />
             <Route path="/import" element={<ImportPage />} />
+            <Route path="/import-files" element={<FileImportPage />} />
+            <Route
+              path="/import-files/runs/:id"
+              element={<FileImportRunPage />}
+            />
             <Route path="/connect" element={<ConnectPage />} />
             <Route
               path="/views"

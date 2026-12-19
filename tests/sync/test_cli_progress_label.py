@@ -8,7 +8,12 @@ from civex.services import link_state
 def test_the_label_shows_time_left_and_the_note():
     link_state.forget()
     p = SyncProgress(
-        SENDING, 1, 4, bytes_done=1024 * 1024, rate=1024 * 1024, bytes_total=61 * 1024 * 1024
+        SENDING,
+        1,
+        4,
+        bytes_done=1024 * 1024,
+        rate=1024 * 1024,
+        bytes_total=61 * 1024 * 1024,
     )
     assert "left" in _progress_label(p)
     link_state.waiting(30, "the server is busy")

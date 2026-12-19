@@ -1,0 +1,170 @@
+import { useState } from 'react'
+import type { SavedImport, ScanSummary } from '../../api/fileImports'
+import { formatSize } from '../../utils/storage'
+import { FolderPickerModal } from '../settings/FolderPickerModal'
+import { Button, CheckRow, FormError, ListButton, Subheading } from '../ui'
+
+/** Step 1: which folder, what of it, and where its bytes go. The scan reads
+ * names and sizes only, so the totals are there before anything is copied. */
+export function FolderStep({
+  folder,
+  onFolder,
+  scan,
+  scanning,
+  onStop,
+  extensions,
+  onExtensions,
+  folders,
+  onFolders,
+  saved,
+  onSaved,
+  chosenSaved,
+  error,
+  onNext,
+}: {
+  folder: string
+  onFolder: (folder: string) => void
+  scan: ScanSummary | null
+  scanning: boolean
+  onStop: () => void
+  extensions: string[]
+  onExtensions: (next: string[]) => void
+  folders: string[]
+  onFolders: (next: string[]) => void
+  saved: SavedImport[]
+  onSaved: (s: SavedImport) => void
+  chosenSaved: string | null
+  error: string | null
+  onNext: () => void
+}) {
+  const [picking, setPicking] = useState(false)
+  const toggle = (list: string[], item: string, on: boolean) =>
+    on ? [...list, item] : list.filter((x) => x !== item)
+
+  return (
+    <div className="space-y-6">
+      {saved.length > 0 && (
+        <section className="space-y-2">
+          <Subheading>Start from a saved import</Subheading>
+          <div className="space-y-1">
+            {saved.map((s) => (
+              <ListButton
+                key={s.key}
+                onClick={() => onSaved(s)}
+                active={chosenSaved === s.key}
+              >
+                <span className="font-medium">{s.spec.name}</span>
+                <span className="ml-2 text-fg-muted">
+                  {s.spec.kind} in {s.spec.collection} · run {s.runs} times
+                </span>
+              </ListButton>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="space-y-2">
+        <Subheading>Folder</Subheading>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-sm text-fg">
+            {folder || 'No folder chosen'}
+          </span>
+          <Button onClick={() => setPicking(true)}>
+            {folder ? 'Change…' : 'Choose…'}
+          </Button>
+          {scanning && <Button onClick={onStop}>Stop</Button>}
+        </div>
+        {scan && (
+          <p className="text-sm text-fg-muted">
+            {scan.files.toLocaleString()} files in{' '}
+            {scan.folders.toLocaleString()} folders · {formatSize(scan.bytes)} (
+            {scan.seconds.toFixed(1)} s)
+            {scan.unreadable > 0 && ` · ${scan.unreadable} could not be read`}
+            {scanning && ' · still looking…'}
+          </p>
+        )}
+      </section>
+
+      {scan && !scanning && (
+        <>
+          <section className="space-y-2">
+            <Subheading>Types of file</Subheading>
+            <div className="flex flex-wrap gap-2">
+              {scan.extensions.slice(0, 12).map((g) => (
+                <CheckRow
+                  key={g.name}
+                  compact
+                  className="w-auto"
+                  checked={extensions.includes(g.name)}
+                  onChange={(on) =>
+                    onExtensions(toggle(extensions, g.name, on))
+                  }
+                  title={`${g.name || 'No extension'} · ${g.files.toLocaleString()} · ${formatSize(g.bytes)}`}
+                />
+              ))}
+            </div>
+          </section>
+          {scan.top_folders.length > 1 && (
+            <section className="space-y-2">
+              <Subheading>Folders</Subheading>
+              <div className="flex flex-wrap gap-2">
+                {scan.top_folders.slice(0, 30).map((g) => (
+                  <CheckRow
+                    key={g.name}
+                    compact
+                    className="w-auto"
+                    checked={folders.length === 0 || folders.includes(g.name)}
+                    onChange={(on) => {
+                      const all = scan.top_folders.map((t) => t.name)
+                      const now = folders.length === 0 ? all : folders
+                      const next = toggle(now, g.name, on)
+                      onFolders(next.length === all.length ? [] : next)
+                    }}
+                    title={`${g.name} · ${g.files.toLocaleString()} · ${formatSize(g.bytes)}`}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+          <section className="space-y-2">
+            <Subheading>Where the files are kept</Subheading>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <CheckRow
+                checked
+                onChange={() => undefined}
+                title="Copy into Civex storage"
+                description="The drive can be put away afterwards."
+              />
+              <CheckRow
+                checked={false}
+                disabled
+                onChange={() => undefined}
+                title="Track them where they are"
+                description="Coming later."
+              />
+            </div>
+          </section>
+        </>
+      )}
+
+      <FormError message={error} />
+      <div className="flex gap-2">
+        <Button
+          variant="primary"
+          disabled={!scan || scanning || scan.files === 0}
+          onClick={onNext}
+        >
+          Next: fields
+        </Button>
+      </div>
+
+      {picking && (
+        <FolderPickerModal
+          initialPath={folder || undefined}
+          onSelect={onFolder}
+          onClose={() => setPicking(false)}
+        />
+      )}
+    </div>
+  )
+}

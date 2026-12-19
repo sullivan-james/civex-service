@@ -50,7 +50,9 @@ class RunsOnly(SecretHost):
     secrets = set_secret = delete_secret = None  # type: ignore[assignment]
 
 
-def _client(project_dir: Path, hook, permissions: Permissions | None = None, features=HOSTED):
+def _client(
+    project_dir: Path, hook, permissions: Permissions | None = None, features=HOSTED
+):
     app = create_app(features=features)
     base = Project.local(load_config_at(project_dir))
     app.state.project_resolver = lambda request: dataclasses.replace(
@@ -63,13 +65,21 @@ def _client(project_dir: Path, hook, permissions: Permissions | None = None, fea
     return TestClient(app, raise_server_exceptions=False)
 
 
-def test_set_list_replace_and_remove_without_ever_showing_a_value(project_dir: Path) -> None:
+def test_set_list_replace_and_remove_without_ever_showing_a_value(
+    project_dir: Path,
+) -> None:
     host = SecretHost()
     assert isinstance(host, KeepsSecrets)
     c = _client(project_dir, host)
     assert c.get("/api/workflows/secrets").json() == {"secrets": []}
-    assert c.put("/api/workflows/secrets/API_KEY", json={"value": "s3cret"}).status_code == 204
-    assert c.put("/api/workflows/secrets/API_KEY", json={"value": "n3w"}).status_code == 204
+    assert (
+        c.put("/api/workflows/secrets/API_KEY", json={"value": "s3cret"}).status_code
+        == 204
+    )
+    assert (
+        c.put("/api/workflows/secrets/API_KEY", json={"value": "n3w"}).status_code
+        == 204
+    )
     listed = c.get("/api/workflows/secrets")
     assert listed.json() == {
         "secrets": [{"name": "API_KEY", "updated_at": "2026-12-03T01:00:00+00:00"}]
@@ -80,9 +90,13 @@ def test_set_list_replace_and_remove_without_ever_showing_a_value(project_dir: P
 
 
 @pytest.mark.parametrize("name", ["api_key", "1KEY", "A-B"])
-def test_a_name_that_cannot_be_a_variable_is_refused(project_dir: Path, name: str) -> None:
+def test_a_name_that_cannot_be_a_variable_is_refused(
+    project_dir: Path, name: str
+) -> None:
     c = _client(project_dir, SecretHost())
-    assert c.put(f"/api/workflows/secrets/{name}", json={"value": "v"}).status_code == 422
+    assert (
+        c.put(f"/api/workflows/secrets/{name}", json={"value": "v"}).status_code == 422
+    )
 
 
 def test_an_empty_value_or_one_the_host_refuses_is_422(project_dir: Path) -> None:
@@ -99,14 +113,23 @@ def test_only_who_edits_workflows_sees_or_sets_them(project_dir: Path) -> None:
 
 
 def test_no_keeper_or_no_host_runs_answers_501(project_dir: Path) -> None:
-    assert _client(project_dir, RunsOnly()).get("/api/workflows/secrets").status_code == 501
+    assert (
+        _client(project_dir, RunsOnly()).get("/api/workflows/secrets").status_code
+        == 501
+    )
     local = _client(project_dir, None, features=HOSTED - {f.HOSTED_RUNS})
     assert local.get("/api/workflows/secrets").status_code == 501
 
 
 def test_a_workflows_secret_names_are_variable_names() -> None:
-    base = {"name": "w", "steps": [{"id": "s", "run": "true"}], "setup": {"hub": {"image": "python:3.12"}}}
-    wf = WorkflowDef.model_validate({**base, "permissions": {"secrets": ["API_KEY", "API_KEY"]}})
+    base = {
+        "name": "w",
+        "steps": [{"id": "s", "run": "true"}],
+        "setup": {"hub": {"image": "python:3.12"}},
+    }
+    wf = WorkflowDef.model_validate(
+        {**base, "permissions": {"secrets": ["API_KEY", "API_KEY"]}}
+    )
     assert wf.permissions.secrets == ["API_KEY"]
     with pytest.raises(ValueError, match="capital letters"):
         WorkflowDef.model_validate({**base, "permissions": {"secrets": ["api_key"]}})

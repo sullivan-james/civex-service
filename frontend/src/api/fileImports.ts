@@ -1,0 +1,238 @@
+import { api } from './client'
+
+/** How one field is read from a file's path (relative to the folder, parts
+ * joined by /): patterns tried in order, read as `dtype`. */
+export interface FieldRule {
+  field: string
+  dtype: string
+  patterns: string[]
+  label?: string | null
+  /** Make the field when the import first runs. */
+  create?: boolean
+  /** Where in the path the value is, said to a person. */
+  where?: string
+}
+
+export type DuplicateCase =
+  'same_file_same_values' | 'same_file_other_values' | 'same_values_other_file'
+
+export interface FileImportSpec {
+  name: string
+  collection: string
+  kind: string
+  file_field: string
+  rules: FieldRule[]
+  extensions: string[]
+  folders: string[]
+  duplicates: Record<DuplicateCase, string>
+  /** copy: into Civex storage. track: not available yet. */
+  keep: 'copy' | 'track'
+  kind_label?: string | null
+  create_file_field?: boolean
+  new_collection?: boolean
+  last_folder?: string | null
+}
+
+export interface Group {
+  name: string
+  files: number
+  bytes: number
+}
+
+export interface ScanSummary {
+  root: string
+  files: number
+  bytes: number
+  folders: number
+  unreadable: number
+  extensions: Group[]
+  top_folders: Group[]
+  loose: Group
+  samples: string[]
+  seconds: number
+  stopped: boolean
+}
+
+export interface ProposedField {
+  rule: FieldRule
+  examples: unknown[]
+}
+
+export interface Proposal {
+  shape: string
+  fields: ProposedField[]
+  samples: number
+  example: string
+}
+
+export interface PreviewRow {
+  path: string
+  values: Record<string, unknown>
+  problem: string | null
+}
+
+export interface RoomSummary {
+  connected_bytes: number
+  offline_bytes: number
+  offline: string[]
+  offline_unknown: string[]
+}
+
+export interface ImportCheck {
+  files: number
+  bytes: number
+  unfit: number
+  unfit_groups: { reason: string; files: number; examples: string[] }[]
+  left_out: number
+  room: RoomSummary | null
+  sends_to_host_bytes: number
+  read_rate: number | null
+  estimate_seconds: number | null
+  confirm_above: number
+  problems: string[]
+  warnings: string[]
+  stopped: boolean
+}
+
+export interface ImportRun {
+  id: string
+  folder: string
+  spec: FileImportSpec
+  saved: string | null
+  status: 'running' | 'stopped' | 'done' | 'failed'
+  started: number
+  finished: number | null
+  checkpoint: string | null
+  limit: number | null
+  total_files: number
+  total_bytes: number
+  done_files: number
+  done_bytes: number
+  /** Files by what became of them: added, replaced, skipped, left, unfit, failed. */
+  counts: Record<string, number>
+  error: string | null
+  /** False while the run is still counting what it will copy. */
+  counted: boolean
+  confirmed_bytes: number | null
+  /** Stopped to have this size confirmed before copying. */
+  needs_confirm: number | null
+}
+
+export interface ImportJob<R = unknown> {
+  id: string
+  kind: 'scan' | 'check' | 'run' | 'decide'
+  run_id: string | null
+  status: 'running' | 'done' | 'failed' | 'stopped'
+  progress: unknown
+  result: R | null
+  error: string | null
+}
+
+export interface SavedImport {
+  key: string
+  spec: FileImportSpec
+  runs: number
+  last_run: ImportRun | null
+}
+
+export interface RunFile {
+  path: string
+  size: number
+  state: string
+  case: DuplicateCase | null
+  reason: string | null
+  values: Record<string, unknown> | null
+  record_id: string | null
+}
+
+const base = '/file-imports'
+
+export const fileImportsApi = {
+  saved: () => api.get<SavedImport[]>(base),
+  getSaved: (key: string) =>
+    api.get<FileImportSpec>(`${base}/saved/${encodeURIComponent(key)}`),
+  createSaved: (spec: FileImportSpec) =>
+    api.post<{ key: string }>(`${base}/saved`, spec),
+  updateSaved: (key: string, spec: FileImportSpec) =>
+    api.put<{ key: string }>(`${base}/saved/${encodeURIComponent(key)}`, spec),
+  deleteSaved: (key: string) =>
+    api.delete<void>(`${base}/saved/${encodeURIComponent(key)}`),
+  scan: (folder: string) =>
+    api.post<ImportJob<ScanSummary>>(`${base}/scan`, { folder }),
+  propose: (samples: string[], spec?: FileImportSpec) =>
+    api.post<Proposal[]>(`${base}/propose`, { samples, spec: spec ?? null }),
+  /** The import with the most common shape its rules don't read yet added. */
+  teach: (spec: FileImportSpec, samples: string[]) =>
+    api.post<FileImportSpec>(`${base}/teach`, { spec, samples }),
+  preview: (spec: FileImportSpec, samples: string[]) =>
+    api.post<PreviewRow[]>(`${base}/preview`, { spec, samples }),
+  check: (spec: FileImportSpec, folder: string) =>
+    api.post<ImportJob<ImportCheck>>(`${base}/check`, { spec, folder }),
+  start: (body: {
+    spec: FileImportSpec
+    folder: string
+    confirm_bytes?: number | null
+    limit?: number | null
+    saved?: string | null
+  }) => api.post<ImportJob<ImportRun>>(`${base}/runs`, body),
+  runs: (saved?: string) =>
+    api.get<ImportRun[]>(
+      `${base}/runs${saved ? `?saved=${encodeURIComponent(saved)}` : ''}`,
+    ),
+  run: (id: string) => api.get<ImportRun>(`${base}/runs/${id}`),
+  resume: (id: string, confirmBytes?: number | null) =>
+    api.post<ImportJob<ImportRun>>(`${base}/runs/${id}/resume`, {
+      confirm_bytes: confirmBytes ?? null,
+    }),
+  files: (id: string, kase?: DuplicateCase, after = '') => {
+    const q = new URLSearchParams({ after })
+    if (kase) q.set('case', kase)
+    return api.get<RunFile[]>(`${base}/runs/${id}/files?${q}`)
+  },
+  decide: (id: string, kase: DuplicateCase, choice: string) =>
+    api.post<ImportJob>(`${base}/runs/${id}/decide`, { case: kase, choice }),
+  jobs: () => api.get<ImportJob[]>(`${base}/jobs`),
+  job: <R>(id: string) => api.get<ImportJob<R>>(`${base}/jobs/${id}`),
+  stop: (id: string) => api.post<ImportJob>(`${base}/jobs/${id}/stop`, {}),
+}
+
+/** The one place the wording of each duplicate case and choice lives. */
+export const DUPLICATE_CASES: {
+  id: DuplicateCase
+  label: string
+  choices: { value: string; label: string }[]
+}[] = [
+  {
+    id: 'same_file_same_values',
+    label: 'Already in, same values',
+    choices: [
+      { value: 'skip', label: 'Skip' },
+      { value: 'add', label: 'Add again' },
+    ],
+  },
+  {
+    id: 'same_file_other_values',
+    label: 'Already in, other values',
+    choices: [
+      { value: 'leave', label: 'Leave out, I decide' },
+      { value: 'add', label: 'Add' },
+    ],
+  },
+  {
+    id: 'same_values_other_file',
+    label: 'Changed file (same values)',
+    choices: [
+      { value: 'leave', label: 'Leave out, I decide' },
+      { value: 'replace', label: 'Replace the file' },
+      { value: 'add', label: 'Add as new' },
+    ],
+  },
+]
+
+export const DTYPES = [
+  { value: 'string', label: 'Text' },
+  { value: 'integer', label: 'Whole number' },
+  { value: 'float', label: 'Number' },
+  { value: 'date', label: 'Date' },
+  { value: 'datetime', label: 'Date and time' },
+]

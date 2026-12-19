@@ -61,7 +61,9 @@ def test_saving_needs_what_the_data_rules_allow_not_only_the_capabilities() -> N
     assert save_capabilities(d) == ["delete", "find_records", "write_records"]
     (plain,), _ = list_definitions({"tag": _WF})
     assert save_capabilities(plain) == ["read"]
-    (open_,), _ = list_definitions({"tag": _WF.replace("needs: {capabilities: [read]}\n", "")})
+    (open_,), _ = list_definitions(
+        {"tag": _WF.replace("needs: {capabilities: [read]}\n", "")}
+    )
     assert save_capabilities(open_) is None
 
 

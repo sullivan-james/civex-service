@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCollections, useCreateCollection } from '../hooks/useCollections'
+import { useCanImportFolders } from '../hooks/useFileImports'
 import {
   Badge,
   Button,
@@ -70,6 +71,7 @@ function CreateCollectionModal({ onClose }: { onClose: () => void }) {
 
 export default function CollectionsPage() {
   const { data, isLoading, error } = useCollections()
+  const canImportFolders = useCanImportFolders()
   const queryClient = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -125,6 +127,9 @@ export default function CollectionsPage() {
           label: 'Import spreadsheet',
           to: '/import',
         },
+        ...(canImportFolders
+          ? [{ label: 'Bring in files from a folder', to: '/import-files' }]
+          : []),
         {
           label: 'Copy to another project…',
           onClick: () => setShowExport(true),

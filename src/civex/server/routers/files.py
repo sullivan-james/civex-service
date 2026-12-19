@@ -53,15 +53,47 @@ class FileRoomResponse(BaseModel):
         description="How many more bytes of files this project may take; null "
         "when there is no limit."
     )
+    connected_bytes: int | None = Field(
+        default=None,
+        description="Room on the drives connected now, over every drive a new "
+        "file may be written to; null when files are kept in a bucket.",
+    )
+    offline_bytes: int | None = Field(
+        default=None,
+        description="Room the allocations of drives not connected now leave.",
+    )
+    offline: list[str] = Field(
+        default_factory=list, description="Drives not connected now."
+    )
+    offline_unknown: list[str] = Field(
+        default_factory=list,
+        description="Drives not connected now whose room can't be known (no "
+        "allocation).",
+    )
 
 
 @router.get("/room", response_model=FileRoomResponse)
-def file_room(project: Project = Depends(current_project)) -> FileRoomResponse:
+def file_room(
+    collection: str | None = Query(
+        None, description="A collection's id: the drives its new files may use."
+    ),
+    project: Project = Depends(current_project),
+    ctx: AppContext = Depends(get_ctx),
+) -> FileRoomResponse:
     """How much room is left for files, so the app can refuse a file that will
-    not fit before sending it. A project with no limit answers null."""
+    not fit before sending it. A project with no limit answers null for
+    `room_bytes`. With drives here, also the room on them: connected now, and
+    what offline drives' allocations leave."""
     ask = project.upload_room
     room = ask() if ask is not None else None
-    return FileRoomResponse(room_bytes=None if room is None else max(int(room), 0))
+    drives = ctx.file_svc.room(collection)
+    return FileRoomResponse(
+        room_bytes=None if room is None else max(int(room), 0),
+        connected_bytes=drives.connected_bytes if drives else None,
+        offline_bytes=drives.offline_bytes if drives else None,
+        offline=drives.offline if drives else [],
+        offline_unknown=drives.offline_unknown if drives else [],
+    )
 
 
 @router.post("", response_model=FileRefResponse, status_code=201)

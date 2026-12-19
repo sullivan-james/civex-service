@@ -55,6 +55,7 @@ from civex.domain.dtos import (
 )
 from civex.domain.exceptions import (
     BucketBusyError,
+    CopyStopped,
     NotFoundError,
     GCAlreadyRunningError,
     ValidationError,
@@ -606,10 +607,13 @@ class S3ObjectStore:
         original_filename: str | None = None,
         collection_id: str | None = None,
         volume: str | None = None,
+        stop: Callable[[], bool] | None = None,
     ) -> FileRef:
         hasher = hashlib.sha256()
         with path.open("rb") as f:
             while chunk := f.read(_CHUNK):
+                if stop is not None and stop():
+                    raise CopyStopped(f"Stopped copying {path.name}.")
                 hasher.update(chunk)
         return self._upload(
             path,

@@ -40,6 +40,7 @@ from civex.domain.sync import (
     SyncMetaDTO,
 )
 from civex.domain.dtos import (
+    RoomSummary,
     DirectUpload,
     ResumedUpload,
     UploadedPart,
@@ -992,7 +993,12 @@ class ObjectStore(Protocol):
         original_filename: str | None = None,
         collection_id: str | None = None,
         volume: str | None = None,
-    ) -> FileRef: ...
+        stop: Callable[[], bool] | None = None,
+    ) -> FileRef:
+        """`stop` is asked between chunks; when it says yes, nothing is kept
+        and `CopyStopped` is raised."""
+        ...
+
     def get(self, sha256: str) -> bytes: ...
     def open(self, sha256: str) -> BinaryIO:
         """The bytes to read from, in order, without holding them all; it can
@@ -1156,6 +1162,7 @@ class VolumeStore(ObjectStore, Protocol):
         self, volumes: Iterable[str]
     ) -> dict[str, tuple[int, int]]: ...
     def room_on(self, volume: str) -> int | None: ...
+    def room_summary(self, collection_id: str | None = None) -> RoomSummary: ...
     def transfer_lock(self) -> ContextManager[None]: ...
     def touch_transfer_lock(self) -> None: ...
     def transfer_lock_held(self) -> bool: ...

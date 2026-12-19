@@ -588,6 +588,23 @@ class VolumeStatus:
 
 
 @dataclass
+class RoomSummary:
+    """Room for new files over every volume a write may use: on those
+    connected now, and what the offline ones' allocations leave. An offline
+    volume without an allocation is in `offline_unknown`: its room can't be
+    known until it is connected."""
+
+    connected_bytes: int = 0
+    offline_bytes: int = 0
+    offline: list[str] = field(default_factory=list)  # offline volumes' labels
+    offline_unknown: list[str] = field(default_factory=list)
+
+    @property
+    def with_offline_bytes(self) -> int:
+        return self.connected_bytes + self.offline_bytes
+
+
+@dataclass
 class DirectoryEntry:
     name: str
     path: str

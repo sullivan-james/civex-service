@@ -58,7 +58,67 @@ The wizard runs the [Table](../reference/plugins/table.md) and
 [Save as records](../reference/plugins/save_records.md) steps, so the same
 import can be scripted as a workflow, as below.
 
-## A folder of files
+## A folder or a drive
+
+**Goal:** bring a folder of files (an external drive, often many terabytes)
+into a collection, one record per file, with fields read from the folder and
+file names. Saved, so the next drive laid out the same way takes two clicks.
+Only in Civex Desktop: it reads folders on your computer.
+
+### 1. Choose the folder
+
+**Collections → Bring in files from a folder**, then **Choose…**. Civex reads
+names and sizes only (nothing is opened) and shows how many files, folders and
+bytes there are. Tick the types of file and the folders to take.
+
+**Copy into Civex storage** copies each file into the project's drives, so the
+original drive can be put away. (Tracking files where they are comes later.)
+
+### 2. Confirm what was found
+
+Each part of the paths that changes from file to file is offered as a field:
+`site_A/2024-03-14/cam2_0412.tif` gives *site* (A), *date* (2024-03-14), *cam*
+(2) and a fourth part (0412). Untick what you don't want, rename a field (to
+fill one the kind already has, use its name), or change how it is read. A
+number written with leading zeros (`0412`) is read as text until you say
+otherwise. The preview shows what each sample file gives.
+
+Files laid out another way are listed under **Other shapes of path**; **Read
+the most common one too** adds that layout. The pencil beside a field edits
+its pattern (a regular expression over the path), if you need to.
+
+### 3. Check, then start
+
+**Check** goes through the whole folder (names only) and says how many files
+fit, how much would be copied, the room on your drives (connected now, and with
+the ones that aren't), how much would be sent to a server you sync with, and
+about how long it takes. Choose what happens to files already in the
+collection:
+
+| The file is in the collection | Default | Or |
+|---|---|---|
+| with the same values | Skip | Add again |
+| with other values | Leave out, I decide | Add |
+| Another file has the same values (a changed file) | Leave out, I decide | Replace the file, Add as new |
+
+Name the import and **Start** (or **Try 20 files first**). Above 1 GB, you
+confirm the size first. **Stop** (on the run's page or the status bar) stops
+at the next chunk; **Carry on** starts where it stopped. Files already copied
+are never copied again.
+
+When it finishes, files left for you are listed by case, with what can be done
+with all of them. Nothing on the drive is changed, ever.
+
+From the command line:
+
+```bash
+civex import-files new "Camera survey" /media/drive -c photos -k photo --ext tif
+civex import-files check camera_survey /media/drive
+civex import-files run camera_survey /media/drive    # Ctrl-C stops; resume carries on
+civex import-files left <run> && civex import-files decide <run> same_values_other_file replace
+```
+
+## A folder of files, inside a record
 
 **Goal:** turn a folder of scans, images or documents into records without
 adding them one by one. Here, an author's scanned letters become *letter*

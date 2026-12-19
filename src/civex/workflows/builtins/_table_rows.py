@@ -217,7 +217,7 @@ _LOOKUP = 200
 _PAGE = 1000
 
 
-def _found(
+def found_by_key(
     ctx: WorkflowContext,
     dataset: str,
     schema_name: str,
@@ -418,7 +418,7 @@ def save_rows(
                 if marker not in seen:
                     ask.setdefault(marker, values)
         if ask:
-            existing = _found(
+            existing = found_by_key(
                 ctx, dataset_name, schema_name, parent_id, key, list(ask.values())
             )
 

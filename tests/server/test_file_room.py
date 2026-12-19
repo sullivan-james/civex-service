@@ -34,10 +34,23 @@ def serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 def test_no_limit_answers_null(serve) -> None:
     got = serve(None).get("/api/files/room")
-    assert got.status_code == 200 and got.json() == {"room_bytes": None}
+    assert got.status_code == 200 and got.json()["room_bytes"] is None
 
 
 def test_the_host_says_how_many_bytes_are_left(serve) -> None:
-    assert serve(lambda: 5_000).get("/api/files/room").json() == {"room_bytes": 5000}
-    assert serve(lambda: -3).get("/api/files/room").json() == {"room_bytes": 0}
-    assert serve(lambda: None).get("/api/files/room").json() == {"room_bytes": None}
+    def room(limit):  # noqa: ANN001, ANN202
+        return serve(limit).get("/api/files/room").json()["room_bytes"]
+
+    assert room(lambda: 5_000) == 5000
+    assert room(lambda: -3) == 0
+    assert room(lambda: None) is None
+
+
+def test_drive_room_connected_and_offline(serve) -> None:
+    """The room on the drives here, summed over every drive a new file may
+    use: connected ones measured, offline ones by what their allocation
+    leaves, or named as unknown."""
+    got = serve(None).get("/api/files/room").json()
+    assert got["connected_bytes"] > 0
+    assert got["offline_bytes"] == 0
+    assert got["offline"] == [] and got["offline_unknown"] == []

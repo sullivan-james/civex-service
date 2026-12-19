@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from civex.workflows.builtins.base import BuiltinStep, IOSpec
@@ -103,30 +102,10 @@ class Step(BuiltinStep):
                 f"Field '{config.field}' is not a file reference or string"
             )
 
-        m = re.search(config.pattern, filename)
-        if m is None:
-            raise ValueError(
-                f"Pattern '{config.pattern}' did not match filename '{filename}'"
-            )
-        extracted = m.group(1) if m.lastindex and m.lastindex >= 1 else m.group(0)
-
-        value: Any
-        if config.output_type == "integer":
-            value = int(extracted)
-        elif config.output_type == "float":
-            value = float(extracted)
-        elif config.output_type in ("date", "datetime"):
-            if not config.date_format:
-                raise ValueError(
-                    "date_format is required when output_type is 'date' or 'datetime'"
-                )
-            # The parsing is the domain's (`civex.domain.filename_extract`), the
-            # same the `from_filename` field rule uses; this plugin only adds
-            # the step around it.
-            value = filename_extract.parse_by_format(
-                extracted, config.date_format, config.output_type
-            )
-        else:
-            value = extracted
-
+        # The reading is the domain's (`civex.domain.filename_extract`), the
+        # same the `from_filename` field rule and the file importer use; this
+        # step only adds the record around it.
+        value, extracted = filename_extract.read(
+            filename, config.pattern, config.output_type, config.date_format
+        )
         return {"value": value, "filename": filename, "extracted": extracted}
