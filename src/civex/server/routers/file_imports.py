@@ -409,7 +409,7 @@ def decide(
     return _start(
         ctx,
         DECIDE,
-        lambda c, stop, progress: c.file_import_svc.decide(run_id, case, choice),
+        lambda c, stop, progress: c.file_import_svc.decide(run_id, case, choice, stop),
         run_id,
     )
 

@@ -111,6 +111,11 @@ export interface ImportRun {
   /** Files by what became of them: added, replaced, skipped, left, unfit, failed. */
   counts: Record<string, number>
   error: string | null
+  /** False while the run is still counting what it will copy. */
+  counted: boolean
+  confirmed_bytes: number | null
+  /** Stopped to have this size confirmed before copying. */
+  needs_confirm: number | null
 }
 
 export interface ImportJob<R = unknown> {

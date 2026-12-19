@@ -54,7 +54,6 @@ export default function FileImportRunPage() {
   })
   const info = run.data
   const busy = !!job || info?.status === 'running'
-  const left = Math.max((info?.total_bytes ?? 0) - (info?.done_bytes ?? 0), 0)
 
   return (
     <Page
@@ -74,19 +73,30 @@ export default function FileImportRunPage() {
               <span className="font-mono">{info.folder}</span> into{' '}
               {info.spec.kind} records in {info.spec.collection}
             </p>
-            <ProgressBar
-              label="Copied"
-              className="w-full max-w-xl"
-              fraction={
-                info.total_bytes ? info.done_bytes / info.total_bytes : 0
-              }
-            />
-            <p className="text-sm text-fg">
-              {formatSize(info.done_bytes)} of {formatSize(info.total_bytes)} ·{' '}
-              {info.done_files.toLocaleString()} of{' '}
-              {info.total_files.toLocaleString()} files ·{' '}
-              {busy ? 'running' : info.status}
-            </p>
+            {info.counted ? (
+              <>
+                <ProgressBar
+                  label="Copied"
+                  className="w-full max-w-xl"
+                  fraction={
+                    info.total_bytes ? info.done_bytes / info.total_bytes : 0
+                  }
+                />
+                <p className="text-sm text-fg">
+                  {formatSize(info.done_bytes)} of{' '}
+                  {formatSize(info.total_bytes)} ·{' '}
+                  {info.done_files.toLocaleString()} of{' '}
+                  {info.total_files.toLocaleString()} files ·{' '}
+                  {busy ? 'running' : info.status}
+                </p>
+              </>
+            ) : (
+              <p className="text-sm text-fg">
+                {busy ? 'Counting' : 'Counted'}:{' '}
+                {info.total_files.toLocaleString()} files,{' '}
+                {formatSize(info.total_bytes)} so far
+              </p>
+            )}
             <p className="text-sm text-fg-muted">
               {STATES.filter(([s]) => info.counts[s])
                 .map(
@@ -113,10 +123,12 @@ export default function FileImportRunPage() {
                     variant="primary"
                     disabled={resume.isPending}
                     onClick={() =>
-                      left > 1024 ** 3 ? setConfirm(left) : resume.mutate(null)
+                      info.needs_confirm
+                        ? setConfirm(info.needs_confirm)
+                        : resume.mutate(null)
                     }
                   >
-                    Carry on
+                    {info.needs_confirm ? 'Copy' : 'Carry on'}
                   </Button>
                 )}
               {info.saved && (
@@ -140,7 +152,7 @@ export default function FileImportRunPage() {
       )}
       {confirm !== null && (
         <ConfirmDialog
-          title={`Copy up to ${formatSize(confirm)} more?`}
+          title={`Copy up to ${formatSize(confirm)}?`}
           body="It carries on where it stopped."
           confirmLabel="Carry on"
           isPending={resume.isPending}

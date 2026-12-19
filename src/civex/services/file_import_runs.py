@@ -53,11 +53,15 @@ CREATE TABLE IF NOT EXISTS files (
     case_ TEXT,
     state TEXT NOT NULL,
     reason TEXT,
-    record_id TEXT
+    record_id TEXT,
+    -- Set while the database change this row says was made is not known to
+    -- be saved: the state to go back to ('' = no row) if it wasn't.
+    undo TEXT
 );
 CREATE INDEX IF NOT EXISTS files_sha ON files (sha256);
 CREATE INDEX IF NOT EXISTS files_vkey ON files (vkey);
 CREATE INDEX IF NOT EXISTS files_state ON files (state, case_);
+CREATE INDEX IF NOT EXISTS files_undo ON files (undo) WHERE undo IS NOT NULL;
 """
 
 
@@ -73,6 +77,7 @@ class FileRow:
     case: str | None = None
     reason: str | None = None
     record_id: str | None = None
+    undo: str | None = None  # see the table: pending until the commit is known
 
 
 @dataclass
@@ -92,6 +97,12 @@ class RunInfo:
     done_bytes: int = 0
     counts: dict[str, int] = field(default_factory=dict)  # by state
     error: str | None = None
+    # The run first counts what it will copy (in the background, names only),
+    # then copies; above CONFIRM_ABOVE the size must have been confirmed
+    # (`confirmed_bytes`), else it stops asking for `needs_confirm` bytes.
+    counted: bool = False
+    confirmed_bytes: int | None = None
+    needs_confirm: int | None = None
 
 
 # What `new_id` makes: nothing else names a run folder.
@@ -158,6 +169,29 @@ class RunStore:
         return RunRows(self._dir(run_id) / "files.sqlite")
 
 
+_COLUMNS = (
+    "SELECT path, size, mtime, sha256, vkey, values_json, case_, state, "
+    "reason, record_id, undo"
+)
+
+
+def _row(t: tuple[Any, ...]) -> FileRow:
+    p, s, m, sha, vk, vj, c, st, r, rid, undo = t
+    return FileRow(
+        path=p,
+        size=s,
+        mtime=m,
+        sha256=sha,
+        vkey=vk,
+        values=None if vj is None else json.loads(vj),
+        case=c,
+        state=st,
+        reason=r,
+        record_id=rid,
+        undo=undo,
+    )
+
+
 class RunRows:
     """One run's rows: `with store.rows(id) as rows: ...`."""
 
@@ -184,8 +218,8 @@ class RunRows:
         with self.db:
             self.db.executemany(
                 "INSERT OR REPLACE INTO files (path, size, mtime, sha256, vkey, "
-                "values_json, case_, state, reason, record_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "values_json, case_, state, reason, record_id, undo) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     (
                         r.path,
@@ -198,6 +232,7 @@ class RunRows:
                         r.state,
                         r.reason,
                         r.record_id,
+                        r.undo,
                     )
                     for r in rows
                 ],
@@ -243,31 +278,53 @@ class RunRows:
         """Rows in these states (and case), in path order after `after`."""
         wanted = list(states)
         marks = ",".join("?" * len(wanted))
-        sql = (
-            "SELECT path, size, mtime, sha256, vkey, values_json, case_, state, "
-            f"reason, record_id FROM files WHERE state IN ({marks}) AND path > ?"
-        )
+        sql = f"{_COLUMNS} FROM files WHERE state IN ({marks}) AND path > ?"
         args: list[Any] = [*wanted, after]
         if case is not None:
             sql += " AND case_ = ?"
             args.append(case)
         sql += " ORDER BY path LIMIT ?"
         args.append(limit)
+        return [_row(t) for t in self.db.execute(sql, args)]
+
+    def get(self, paths: Iterable[str]) -> dict[str, FileRow]:
+        """The rows of these paths that there are."""
+        out: dict[str, FileRow] = {}
+        wanted = list(paths)
+        for at in range(0, len(wanted), 500):
+            part = wanted[at : at + 500]
+            marks = ",".join("?" * len(part))
+            for t in self.db.execute(
+                f"{_COLUMNS} FROM files WHERE path IN ({marks})", part
+            ):
+                out[t[0]] = _row(t)
+        return out
+
+    def pending(self, limit: int = 500) -> list[FileRow]:
+        """Rows whose database change is not known to be saved."""
         return [
-            FileRow(
-                path=p,
-                size=s,
-                mtime=m,
-                sha256=sha,
-                vkey=vk,
-                values=None if vj is None else json.loads(vj),
-                case=c,
-                state=st,
-                reason=r,
-                record_id=rid,
+            _row(t)
+            for t in self.db.execute(
+                f"{_COLUMNS} FROM files WHERE undo IS NOT NULL LIMIT ?", (limit,)
             )
-            for p, s, m, sha, vk, vj, c, st, r, rid in self.db.execute(sql, args)
         ]
+
+    def settle(self, saved: Iterable[str], lost: Iterable[FileRow] = ()) -> None:
+        """The changes of `saved` (paths) are in the database; those of `lost`
+        never got there: back to how they were."""
+        with self.db:
+            self.db.executemany(
+                "UPDATE files SET undo = NULL WHERE path = ?", [(p,) for p in saved]
+            )
+            for r in lost:
+                if not r.undo:
+                    self.db.execute("DELETE FROM files WHERE path = ?", (r.path,))
+                else:
+                    self.db.execute(
+                        "UPDATE files SET state = ?, record_id = NULL, reason = NULL,"
+                        " undo = NULL WHERE path = ?",
+                        (r.undo, r.path),
+                    )
 
     def iter_state(self, state: str, case: str | None = None) -> Iterator[FileRow]:
         after = ""

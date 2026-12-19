@@ -174,13 +174,30 @@ def test_a_large_copy_needs_its_size_confirmed(
 ):
     monkeypatch.setattr(fi, "CONFIRM_ABOVE", 4)
     spec = _spec(ctx, drive)
-    with pytest.raises(ValidationError, match="Confirm"):
-        ctx.file_import_svc.start(spec, str(drive))
-    with pytest.raises(ValidationError, match="Confirm"):
-        ctx.file_import_svc.start(spec, str(drive), confirm_bytes=5)
-    assert ctx.file_import_svc.start(spec, str(drive), confirm_bytes=8)
+    svc = ctx.file_import_svc
+    # Starting walks nothing; the run counts, then asks for the size.
+    made = svc.start(spec, str(drive))
+    assert (made.counted, made.total_files) == (False, 0)
+    asked = svc.run(made.id)
+    assert asked.status == runs.STOPPED and asked.needs_confirm == 8
+    assert (asked.counted, asked.total_files, asked.done_files) == (True, 4, 0)
+    # Too little confirmed asks again; the size counted goes on, uncounted.
+    svc.resume(made.id, confirm_bytes=5)
+    assert svc.run(made.id).needs_confirm == 8
+    walks = []
+    real = svc._walk_fitting
+    monkeypatch.setattr(
+        svc, "_walk_fitting", lambda *a, **k: (walks.append(1), real(*a, **k))[1]
+    )
+    svc.resume(made.id, confirm_bytes=8)
+    assert svc.run(made.id).status == runs.DONE
+    assert walks == [1]  # copying only: the count was kept
+    # Confirmed up front (the check's size), it never stops to ask.
+    again = svc.start(spec, str(drive), confirm_bytes=8)
+    assert svc.run(again.id).status == runs.DONE
     # A try of the first file needs no confirmation.
-    assert ctx.file_import_svc.start(spec, str(drive), limit=1).total_files == 1
+    tried = svc.run(svc.start(spec, str(drive), limit=1).id)
+    assert tried.status == runs.DONE and tried.total_files == 1
 
 
 def test_tracking_in_place_is_refused(ctx: AppContext, drive: Path):
@@ -340,3 +357,63 @@ def test_a_run_is_worked_on_by_one_holder_at_a_time(ctx: AppContext, drive: Path
             ctx.file_import_svc.run(made.id)
         with pytest.raises(ValidationError, match="being run"):
             ctx.file_import_svc.resume(made.id)
+
+
+def test_a_batch_done_again_after_a_crash_never_makes_a_record_twice(
+    ctx: AppContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    ctx.dataset_svc.create("photos")
+    ctx.commit()
+    drive = _drive(tmp_path / "d", {"a.tif": b"1", "b.tif": b"1"})
+    spec = _plain(**{fi.SAME_FILE_SAME_VALUES: fi.ADD})
+    svc = ctx.file_import_svc
+
+    # A crash after the commit, before the checkpoint was saved.
+    made = svc.start(spec, str(drive))
+    real_save = runs.RunStore.save
+
+    def crash_on_checkpoint(store: runs.RunStore, info: runs.RunInfo) -> None:
+        if info.checkpoint:
+            raise KeyboardInterrupt  # the process dies
+        real_save(store, info)
+
+    monkeypatch.setattr(runs.RunStore, "save", crash_on_checkpoint)
+    with pytest.raises(KeyboardInterrupt):
+        svc.run(made.id)
+    monkeypatch.setattr(runs.RunStore, "save", real_save)
+    assert len(_records(ctx)) == 2
+    assert svc.run(made.id).counts == {runs.ADDED: 2}
+    assert len(_records(ctx)) == 2
+
+    # A crash before the commit: the rows written say added, nothing is saved.
+    made = svc.start(spec, str(drive))
+    real_commit = ctx.commit
+    commits: list[int] = []
+
+    def dies_saving_the_batch() -> None:
+        commits.append(1)
+        if len(commits) == 2:  # after the fields are made: the batch's
+            raise KeyboardInterrupt
+        real_commit()
+
+    monkeypatch.setattr(ctx, "commit", dies_saving_the_batch)
+    with pytest.raises(KeyboardInterrupt):
+        svc.run(made.id)
+    monkeypatch.undo()
+    ctx.rollback()
+    with svc.runs.rows(made.id) as rows:
+        assert rows.pending()  # written, the commit unknown
+    assert svc.run(made.id).counts == {runs.ADDED: 2}
+    assert len(_records(ctx)) == 4
+
+
+def test_deciding_can_be_stopped(ctx: AppContext, drive: Path):
+    spec = _spec(ctx, drive)
+    _run(ctx, spec, drive)
+    for rel in ("site_A/2024-03-14/cam2_0412.tif", "site_A/2024-03-15/cam1_0001.tif"):
+        (drive / rel).write_bytes(b"changed " + rel.encode())
+    again = _run(ctx, spec, drive)
+    assert again.counts[runs.LEFT] == 2
+    case = fi.SAME_VALUES_OTHER_FILE
+    assert ctx.file_import_svc.decide(again.id, case, fi.ADD, lambda: True) == {}
+    assert ctx.file_import_svc.decide(again.id, case, fi.ADD) == {runs.ADDED: 2}

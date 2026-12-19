@@ -18,7 +18,6 @@ from civex.domain import file_import as fi
 from civex.domain.exceptions import CivexError
 from civex.domain.path_fields import FieldRule
 from civex.services.file_import_runs import RunInfo
-from civex.services.file_import_service import SizeNotConfirmed
 
 app = typer.Typer(
     help="Bring a folder of files in as records, with fields read from the "
@@ -313,8 +312,20 @@ def _confirm(size: int, yes: bool) -> int | None:
     return size
 
 
-def _go(ctx: Any, info: RunInfo) -> None:
-    """Run in the foreground; Ctrl-C stops at the next chunk, to carry on later."""
+def _go(ctx: Any, info: RunInfo, yes: bool) -> None:
+    """Run in the foreground; Ctrl-C stops at the next chunk, to carry on later.
+    The run counts what it will copy first (one walk); a large copy is asked
+    about then, and carries on from the count."""
+    done = _foreground(ctx, info)
+    if done.needs_confirm:
+        confirm = _confirm(done.needs_confirm, yes)
+        done = _foreground(
+            ctx, ctx.file_import_svc.resume(done.id, confirm_bytes=confirm)
+        )
+    _said(done)
+
+
+def _foreground(ctx: Any, info: RunInfo) -> RunInfo:
     from rich.progress import (
         BarColumn,
         DownloadColumn,
@@ -334,18 +345,31 @@ def _go(ctx: Any, info: RunInfo) -> None:
             console=console,
         ) as bar:
             task = bar.add_task("Copying", total=max(info.total_bytes, 1))
+
+            def told(i: RunInfo) -> None:
+                bar.update(
+                    task,
+                    description="Copying"
+                    if i.counted
+                    else f"Counting: {i.total_files:,} files",
+                    total=max(i.total_bytes, 1),
+                    completed=i.done_bytes if i.counted else 0,
+                )
+
             done = ctx.file_import_svc.run(
-                info.id,
-                should_stop=stop.is_set,
-                progress=lambda i: bar.update(task, completed=i.done_bytes),
+                info.id, should_stop=stop.is_set, progress=told
             )
     finally:
         signal.signal(signal.SIGINT, previous)
+    return done
+
+
+def _said(done: RunInfo) -> None:
     counts = ", ".join(f"{n:,} {state}" for state, n in sorted(done.counts.items()))
     console.print(f"{done.status.capitalize()}: {counts or 'nothing'}")
     if done.error:
         console.print(f"[error]{escape(done.error)}[/error]")
-    if done.status == "stopped":
+    if done.status == "stopped" and not done.needs_confirm:
         console.print(f"Carry on: civex import-files resume {done.id}")
     if done.counts.get("left"):
         console.print(f"Left for you: civex import-files left {done.id}")
@@ -371,13 +395,8 @@ def run(
         if not where:
             _fail("Say which folder.")
         assert where is not None
-        try:
-            info = ctx.file_import_svc.start(spec, where, limit=try_, saved=key)
-        except SizeNotConfirmed as e:
-            info = ctx.file_import_svc.start(
-                spec, where, limit=try_, saved=key, confirm_bytes=_confirm(e.size, yes)
-            )
-        _go(ctx, info)
+        info = ctx.file_import_svc.start(spec, where, limit=try_, saved=key)
+        _go(ctx, info, yes)
     except CivexError as e:
         _fail(e)
     finally:
@@ -395,8 +414,8 @@ def resume(
     ctx = get_ctx()
     try:
         info = ctx.file_import_svc.run_info(run_id)
-        left = max(info.total_bytes - info.done_bytes, 0)
-        _go(ctx, ctx.file_import_svc.resume(run_id, confirm_bytes=_confirm(left, yes)))
+        confirm = _confirm(info.needs_confirm, yes) if info.needs_confirm else None
+        _go(ctx, ctx.file_import_svc.resume(run_id, confirm_bytes=confirm), yes)
     except CivexError as e:
         _fail(e)
     finally:
@@ -462,8 +481,12 @@ def decide(
 ) -> None:
     """Do one thing with every file a run left out for you in a case."""
     ctx = get_ctx()
+    stop = threading.Event()
+    previous = signal.signal(signal.SIGINT, lambda *_: stop.set())
     try:
-        got = ctx.file_import_svc.decide(run_id, case, choice)
+        got = ctx.file_import_svc.decide(run_id, case, choice, stop.is_set)
+        if stop.is_set():
+            console.print("Stopped: run it again to do the rest.")
         console.print(
             ", ".join(f"{n:,} {s}" for s, n in sorted(got.items()))
             or "Nothing to decide."
@@ -471,4 +494,5 @@ def decide(
     except CivexError as e:
         _fail(e)
     finally:
+        signal.signal(signal.SIGINT, previous)
         ctx.close()

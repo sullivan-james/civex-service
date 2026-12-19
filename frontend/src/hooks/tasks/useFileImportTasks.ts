@@ -43,7 +43,9 @@ export function useFileImportTasks(): BackgroundTask[] {
           : []),
       ],
     }
-    if (run && run.total_bytes > 0)
+    if (run && !run.counted)
+      task.detail = `Counting: ${run.total_files.toLocaleString()} files, ${formatSize(run.total_bytes)}`
+    else if (run && run.total_bytes > 0)
       task.progress = {
         fraction: Math.min(run.done_bytes / run.total_bytes, 1),
         label: 'Copied',

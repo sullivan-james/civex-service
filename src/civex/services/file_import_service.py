@@ -445,51 +445,41 @@ class FileImportService:
         limit: int | None = None,
         saved: str | None = None,
     ) -> RunInfo:
-        """Check the import can run and make its run (not started: `run`
-        does the work). Walks the folder once (names only) for the size: a
-        run of more than `CONFIRM_ABOVE` bytes is made only when
-        `confirm_bytes` repeats at least that size, so no terabyte copy
-        starts by accident. `limit`: only the first files (a try)."""
+        """Check the import can run and make its run, at once (nothing is
+        walked here: `run` first counts what it will copy, then copies). A run
+        of more than `CONFIRM_ABOVE` bytes copies only when `confirm_bytes`
+        (the size the person was shown, by the check) is at least what it
+        counts, else it stops asking for the size; so no terabyte copy starts
+        by accident. `limit`: only the first files (a try)."""
         root = self._root(folder)
         problems = fi.problems(spec)
         if problems:
             raise ValidationError(" ".join(problems))
         self._may_run(spec)
-        files = size = 0
-        for f, reading in self._walk_fitting(root, spec):
-            if reading.problem is not None:
-                continue
-            files += 1
-            size += f.size
-            if limit is not None and files >= limit:
-                break
-        if files == 0:
-            raise ValidationError("No file in the folder fits the import.")
-        _confirmed(size, confirm_bytes)
         info = RunInfo(
             id=self.runs.new_id(),
             folder=str(root),
             spec=spec.to_dict(),
             saved=saved,
             limit=limit,
-            total_files=files,
-            total_bytes=size,
+            confirmed_bytes=confirm_bytes,
         )
         if saved is not None:
             self.save(replace(spec, last_folder=str(root)), saved)
         return self.runs.create(info)
 
     def resume(self, run_id: str, *, confirm_bytes: int | None = None) -> RunInfo:
-        """Make a stopped run ready to carry on (`run` it again): the bytes
-        left are confirmed again when there are many."""
+        """Make a stopped run ready to carry on (`run` it again).
+        `confirm_bytes`: the size the person confirmed (see `start`)."""
         self.offered()
         info = self.run_info(run_id)
         if info.status == DONE:
             raise ValidationError("That import has finished.")
         if pid_lock_held(self.runs.lock_path(run_id)):
             raise ValidationError(_BUSY)
-        left = max(info.total_bytes - info.done_bytes, 0)
-        _confirmed(left, confirm_bytes)
+        if confirm_bytes is not None:
+            info.confirmed_bytes = max(info.confirmed_bytes or 0, confirm_bytes)
+        info.needs_confirm = None
         info.status, info.error, info.finished = RUNNING, None, None
         self.runs.save(info)
         return info
@@ -611,10 +601,16 @@ class FileImportService:
             # The drive the folder is on: an empty mount point left behind
             # when it is unplugged is not it.
             device = root.stat().st_dev
+            if not info.counted:
+                self._count(info, root, spec, stop, progress)
+            left = max(info.total_bytes - info.done_bytes, 0)
+            if not _confirmed(left, info.confirmed_bytes):
+                raise _NeedsConfirm(left)
             self._may_run(spec)
             file_dtype = self._prepare(spec)
             self._ctx.commit()
             with self.runs.rows(run_id) as rows:
+                self._settle(rows, spec)
 
                 def unreadable(path: str, e: OSError) -> None:
                     # A drive unplugged (or a share dropped) stops the run, to
@@ -652,6 +648,11 @@ class FileImportService:
         except CopyStopped:
             self._ctx.rollback()
             info.status = STOPPED
+        except _NeedsConfirm as e:
+            info.status, info.needs_confirm = STOPPED, e.size
+            info.error = (
+                f"This copies up to {_size(e.size)}. Confirm that size to go on."
+            )
         except FolderGone:
             self._ctx.rollback()
             info.status = STOPPED
@@ -669,11 +670,63 @@ class FileImportService:
                 log.exception("file import %s failed", run_id)
         info.finished = time.time()
         with self.runs.rows(run_id) as rows:
+            self._settle(rows, spec)
             info.counts = _counts(rows)
         self.runs.save(info)
         if progress is not None:
             progress(info)
         return info
+
+    def _count(
+        self,
+        info: RunInfo,
+        root: Path,
+        spec: fi.FileImportSpec,
+        stop: Callable[[], bool],
+        progress: Callable[[RunInfo], None] | None,
+    ) -> None:
+        """What the run will copy: the files that fit and their bytes, by one
+        walk of names, told as it goes (a stop keeps nothing: the next try
+        counts again)."""
+        info.total_files = info.total_bytes = 0
+        told = time.monotonic()
+        for f, reading in self._walk_fitting(root, spec, stop=stop):
+            if reading.problem is not None:
+                continue
+            info.total_files += 1
+            info.total_bytes += f.size
+            if info.limit is not None and info.total_files >= info.limit:
+                break
+            now = time.monotonic()
+            if now - told >= 0.5:
+                told = now
+                if stop():
+                    raise CopyStopped("Stopped.")
+                self.runs.save(info)
+                if progress is not None:
+                    progress(info)
+        if info.total_files == 0:
+            raise ValidationError("No file in the folder fits the import.")
+        info.counted = True
+        self.runs.save(info)
+
+    def _settle(self, rows: Any, spec: fi.FileImportSpec) -> None:
+        """Rows written before their database change was committed (a crash
+        or failure between the two): kept when the record holds the file,
+        else back to how they were. So a batch done again never makes a
+        record twice."""
+        while pending := rows.pending():
+            ids = sorted({r.record_id for r in pending if r.record_id})
+            held: dict[str, set[str]] = {}
+            for rec in self._ctx.record_svc.get_many(ids, as_stored=True):
+                held[str(rec.id)] = set(_shas_in(rec.data.get(spec.file_field)))
+            saved = [
+                r.path
+                for r in pending
+                if r.record_id and r.sha256 in held.get(r.record_id, set())
+            ]
+            kept = set(saved)
+            rows.settle(saved, [r for r in pending if r.path not in kept])
 
     def _batch(
         self,
@@ -694,7 +747,17 @@ class FileImportService:
         keying = self._keying(spec)
         out: list[FileRow] = []
         copied: list[tuple[FileRow, FileRef]] = []
+        # A batch done again (its checkpoint never saved): what it brought in
+        # already stays as it is.
+        done = {
+            p: r
+            for p, r in rows.get([f.path for f, _ in batch]).items()
+            if r.state in (ADDED, REPLACED)
+        }
         for f, reading in batch:
+            if f.path in done:
+                out.append(done[f.path])
+                continue
             if reading.problem is not None:
                 out.append(
                     FileRow(f.path, f.size, f.mtime, UNFIT, reason=reading.problem)
@@ -727,8 +790,7 @@ class FileImportService:
             copied.append((row, ref))
             out.append(row)
         self._sort_and_save(spec, file_dtype, names, copied, rows)
-        self._ctx.commit()
-        rows.write(out)
+        self._commit_rows(rows, out, {id(r) for r, _ in copied}, "")
         info.checkpoint = batch[-1][0].path
         for row in out:
             info.counts[row.state] = info.counts.get(row.state, 0) + 1
@@ -736,6 +798,25 @@ class FileImportService:
                 info.done_files += 1
                 info.done_bytes += row.size
         self.runs.save(info)
+
+    def _commit_rows(
+        self, rows: Any, out: list[FileRow], changed: set[int], undo: str
+    ) -> None:
+        """Save the rows, then commit the database, then mark them saved: the
+        rows of records made or changed are written as pending first (going
+        back to `undo` if the commit never happens, see `_settle`)."""
+        pending = [r for r in out if id(r) in changed and r.state in (ADDED, REPLACED)]
+        for r in pending:
+            r.undo = undo
+        rows.write(out)
+        try:
+            self._ctx.commit()
+        except Exception:
+            self._ctx.rollback()
+            raise
+        rows.settle([r.path for r in pending])
+        for r in pending:
+            r.undo = None
 
     def _wctx(self) -> WorkflowContext:
         from civex.workflows.workflow_context import WorkflowContext
@@ -885,18 +966,30 @@ class FileImportService:
 
     # -- deciding later -------------------------------------------------------
 
-    def decide(self, run_id: str, case: str, choice: str) -> dict[str, int]:
+    def decide(
+        self,
+        run_id: str,
+        case: str,
+        choice: str,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> dict[str, int]:
         """Do `choice` for every file the run left out for the person in
         `case` (add them, replace the file of the record with their values,
         or leave them out for good). A file whose copy isn't in the store any
         more is copied again from the folder, when it is there."""
         try:
             with pid_lock(self.runs.lock_path(run_id)):
-                return self._decide(run_id, case, choice)
+                return self._decide(run_id, case, choice, should_stop)
         except LockBusy:
             raise ValidationError(_BUSY) from None
 
-    def _decide(self, run_id: str, case: str, choice: str) -> dict[str, int]:
+    def _decide(
+        self,
+        run_id: str,
+        case: str,
+        choice: str,
+        should_stop: Callable[[], bool] | None,
+    ) -> dict[str, int]:
         info = self.run_info(run_id)
         if case not in fi.CHOICES or choice not in fi.CHOICES[case]:
             raise ValidationError(f"'{choice}' is not a choice for {case}.")
@@ -912,9 +1005,11 @@ class FileImportService:
         names = [r.field for r in spec.rules]
         counts: dict[str, int] = {}
         root = Path(info.folder)
+        stop = should_stop or (lambda: False)
         with self.runs.rows(run_id) as rows:
+            self._settle(rows, spec)
             after = ""
-            while True:
+            while not stop():
                 page = rows.page([LEFT], case, after, limit=BATCH_FILES)
                 if not page:
                     break
@@ -926,19 +1021,24 @@ class FileImportService:
                     counts[SKIPPED] = counts.get(SKIPPED, 0) + len(page)
                     continue
                 copied: list[tuple[FileRow, FileRef]] = []
-                for row in page:
-                    ref = self._stored_ref(row, root, spec)
-                    if ref is None:
-                        row.reason = "not in Civex any more and the folder isn't here"
-                        continue
-                    copied.append((row, ref))
+                try:
+                    for row in page:
+                        ref = self._stored_ref(row, root, spec, stop)
+                        if ref is None:
+                            row.reason = (
+                                "not in Civex any more and the folder isn't here"
+                            )
+                            continue
+                        copied.append((row, ref))
+                except CopyStopped:
+                    self._ctx.rollback()
+                    break
                 try:
                     self._decided(spec, file_dtype, names, copied, rows, case, choice)
-                    self._ctx.commit()
                 except Exception:
                     self._ctx.rollback()
                     raise
-                rows.write(page)
+                self._commit_rows(rows, page, {id(r) for r, _ in copied}, LEFT)
                 for row in page:
                     counts[row.state] = counts.get(row.state, 0) + 1
             # The run's counts are what its rows say now.
@@ -992,7 +1092,11 @@ class FileImportService:
                 row.state, row.reason = FAILED, str(e)
 
     def _stored_ref(
-        self, row: FileRow, root: Path, spec: fi.FileImportSpec
+        self,
+        row: FileRow,
+        root: Path,
+        spec: fi.FileImportSpec,
+        stop: Callable[[], bool] | None = None,
     ) -> FileRef | None:
         name = row.path.rsplit("/", 1)[-1]
         if row.sha256 and self._ctx.file_svc.exists(row.sha256):
@@ -1000,7 +1104,9 @@ class FileImportService:
         path = root / row.path
         if not path.is_file():
             return None
-        ref = self._ctx.file_svc.store(path, self._collection_id(spec), filename=name)
+        ref = self._ctx.file_svc.store(
+            path, self._collection_id(spec), filename=name, stop=stop
+        )
         return ref if ref.sha256 == row.sha256 else None
 
     def left_out(
@@ -1051,20 +1157,16 @@ def _counts(rows: Any) -> dict[str, int]:
     return {state: sum(by_case.values()) for state, by_case in rows.counts().items()}
 
 
-class SizeNotConfirmed(ValidationError):
-    """A copy larger than `CONFIRM_ABOVE` whose size the caller didn't repeat."""
-
+class _NeedsConfirm(Exception):
     def __init__(self, size: int) -> None:
-        super().__init__(
-            f"This copies up to {_size(size)}. Confirm that size to start it."
-        )
         self.size = size
 
 
-def _confirmed(size: int, confirm_bytes: int | None) -> None:
+def _confirmed(size: int, confirm_bytes: int | None) -> bool:
     """The one guard against a large copy started by accident."""
-    if size > fi.CONFIRM_ABOVE and (confirm_bytes is None or confirm_bytes < size):
-        raise SizeNotConfirmed(size)
+    return size <= fi.CONFIRM_ABOVE or (
+        confirm_bytes is not None and confirm_bytes >= size
+    )
 
 
 def _read_rate(path: Path) -> float | None:
