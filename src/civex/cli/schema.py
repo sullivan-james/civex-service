@@ -7,6 +7,7 @@ from rich.table import Table
 
 from civex.cli.utils import get_ctx as _ctx, queue_indexes
 from civex.console import console
+from civex.domain import units
 from civex.domain.exceptions import AlreadyExistsError, NotFoundError, ValidationError
 from civex.domain.query import RecordQuery
 
@@ -946,8 +947,14 @@ def schema_update_field(
                     new_restrictions["accept"] = accept
                 if max_size is not None:
                     new_restrictions["max_size"] = max_size
-            if unit is not None and unit_code is None:
-                # A code given with the old unit is not the new one's.
+            if (
+                unit is not None
+                and unit_code is None
+                and units.canonical(unit)
+                != units.canonical(str(new_restrictions.get("unit") or ""))
+            ):
+                # A code given with the old unit is not the new one's (the
+                # same unit, however spelled, keeps it).
                 new_restrictions.pop("unit_code", None)
             new_restrictions.update(
                 _typed_restrictions(

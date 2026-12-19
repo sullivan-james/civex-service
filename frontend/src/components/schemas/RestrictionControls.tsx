@@ -42,7 +42,7 @@ import {
   isValidPartialDate,
   type Precision,
 } from '../../utils/partialDates'
-import { UNIT_GROUPS, dimensionOf } from '../../utils/units'
+import { UNIT_GROUPS, canonicalUnit, dimensionOf } from '../../utils/units'
 import { displayLabel } from '../../utils/naming'
 import { FILENAME_FORMAT_TOKENS_HELP } from '../../utils/filenamePattern'
 import { DATE_KINDS, fromFilenameRule } from '../../utils/filenameExtract'
@@ -686,6 +686,13 @@ export function DatetimeBoundControl({
 export function UnitControl({ desc, rules, set }: ControlProps) {
   const value =
     typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  // The code a unit came with: dropped while the unit is another (it is not
+  // that one's code), back when it is the same unit again, however spelled.
+  const coded = useRef<{ unit: string; code: unknown } | null>(
+    rules.unit_code !== undefined
+      ? { unit: value, code: rules.unit_code }
+      : null,
+  )
   return (
     <Shell label={desc.label} help={desc.help}>
       <Input
@@ -695,9 +702,17 @@ export function UnitControl({ desc, rules, set }: ControlProps) {
         placeholder="none (plain number)"
         aria-label={desc.label}
         onChange={(e) => {
-          set(desc.key, e.target.value.trim() ? e.target.value : undefined)
-          // A code given with the old unit is not the new one's.
-          set('unit_code', undefined)
+          const next = e.target.value
+          set(desc.key, next.trim() ? next : undefined)
+          if (coded.current === null && rules.unit_code !== undefined)
+            coded.current = { unit: value, code: rules.unit_code }
+          if (coded.current === null) return
+          const same =
+            canonicalUnit(next.trim()) ===
+            canonicalUnit(coded.current.unit.trim())
+          if (!same) set('unit_code', undefined)
+          else if (rules.unit_code === undefined)
+            set('unit_code', coded.current.code)
         }}
         className="w-48"
       />
