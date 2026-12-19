@@ -828,6 +828,7 @@ class BundleService:
                         label=f.get("label"),
                         description=f.get("description"),
                         term=f.get("term"),
+                        id=_id_of(f),
                         allow_legacy_name=True,
                         auto_name=False,
                     )
@@ -864,6 +865,7 @@ class BundleService:
                     parent=s.get("parent"),
                     label=s.get("label"),
                     term=s.get("term"),
+                    id=_id_of(s),
                     # A bundle from before slug validation reads back as it was.
                     allow_legacy_name=True,
                 )
@@ -891,6 +893,7 @@ class BundleService:
                         label=f.get("label"),
                         description=f.get("description"),
                         term=f.get("term"),
+                        id=_id_of(f),
                         allow_legacy_name=True,
                         auto_name=False,  # the bundle says what the name rule is
                     )
@@ -937,6 +940,7 @@ class BundleService:
                     description=c.get("description"),
                     scope=c.get("scope") or "local",
                     timezone=c.get("timezone"),
+                    id=_id_of(c),
                 )
                 self._commit()
                 result.collections_new += 1
@@ -1262,6 +1266,13 @@ def _still_on(text: str) -> str | None:
     except Exception:  # noqa: BLE001 -- not a workflow this civex reads
         return "it is not a workflow this civex can read"
     return "it could not be brought in switched off"
+
+
+def _id_of(item: dict[str, Any]) -> uuid.UUID | None:
+    """The id a bundle names a schema, field or collection by (None: none, or
+    not an id), which reading it in keeps where it is free."""
+    raw = item.get("id")
+    return _uuid(str(raw)) if raw else None
 
 
 def _uuid(value: str) -> uuid.UUID | None:

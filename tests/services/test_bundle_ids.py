@@ -112,3 +112,42 @@ def test_a_copy_follows_its_origin_from_the_bundles_design(
     result = copy.design_svc.apply(base, ctx.design_svc.current(), keys)
     assert sorted(result.applied) == sorted(keys) and not result.failed
     assert [f.name for f in copy.schema_svc.get("sample").fields] == ["depth_m"]
+
+
+def test_a_fresh_copy_keeps_the_ids_so_its_design_is_the_bundles(
+    ctx: AppContext, others: Projects, tmp_path: Path
+):
+    path = _bundle(ctx, tmp_path)
+    manifest = json.loads(zipfile.ZipFile(path).read("bundle.json"))
+    copy = others("copy")
+    copy.bundle_svc.import_bundle(path, copy=True)
+    copy.commit()
+    design = {"schemas": manifest["schemas"], "collections": manifest["collections"]}
+    assert copy.design_svc.changes(None, design) == []
+    assert copy.design_svc.current()["schemas"][0]["id"] == str(
+        ctx.schema_svc.get("sample").id
+    )
+
+
+def test_an_id_taken_here_is_replaced_by_a_new_one(
+    ctx: AppContext, others: Projects, tmp_path: Path
+):
+    path = _bundle(ctx, tmp_path)
+    other = others("other")
+    other.bundle_svc.import_bundle(path)
+    other.commit()
+    # Renamed, so a second reading makes a new schema and collection by name
+    # while the bundle's ids are held by the renamed ones.
+    other.schema_svc.update("sample", new_name="older")
+    other.collection_svc.update("field", new_name="older_field")
+    other.commit()
+    other.bundle_svc.import_bundle(path)
+    other.commit()
+    kept = other.schema_svc.get("older")
+    made = other.schema_svc.get("sample")
+    assert str(kept.id) == str(ctx.schema_svc.get("sample").id)
+    assert made.id != kept.id and made.fields[0].id != kept.fields[0].id
+    assert (
+        other.collection_svc.get("field").id
+        != other.collection_svc.get("older_field").id
+    )
