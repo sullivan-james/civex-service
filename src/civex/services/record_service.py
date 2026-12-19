@@ -2679,7 +2679,7 @@ class RecordService:
 
     def add(
         self,
-        dataset_name: str,
+        collection_name: str,
         schema_name: str,
         data: dict[str, Any],
         parent_record_id: str | None = None,
@@ -2697,9 +2697,9 @@ class RecordService:
         project (a bundle): it keeps its identity, so what sits inside it and
         what references it still mean the same; the caller has checked the id
         is free."""
-        dataset = self._datasets.get_by_name(dataset_name, with_count=False)
+        dataset = self._datasets.get_by_name(collection_name, with_count=False)
         if not dataset:
-            raise NotFoundError(f"Dataset '{dataset_name}' not found")
+            raise NotFoundError(f"Dataset '{collection_name}' not found")
         self._permissions.require(permissions.WRITE_RECORDS, dataset.id)
 
         schema = self._schema_svc.get(schema_name)
@@ -3015,10 +3015,10 @@ class RecordService:
         a descendant) and the sort keys. Raises on anything that doesn't
         resolve, so a bad query fails loudly instead of matching nothing."""
         dataset_id = None
-        if query.dataset:
-            dataset = self._datasets.get_by_name(query.dataset, with_count=False)
+        if query.collection:
+            dataset = self._datasets.get_by_name(query.collection, with_count=False)
             if not dataset:
-                raise NotFoundError(f"Dataset '{query.dataset}' not found")
+                raise NotFoundError(f"Dataset '{query.collection}' not found")
             dataset_id = dataset.id
         schema = self._schema_svc.get(query.schema) if query.schema else None
 
@@ -3559,8 +3559,8 @@ class RecordService:
             )
         resolved = self.resolve(query)
         zone_default = "UTC"
-        if query.dataset:
-            dataset = self._datasets.get_by_name(query.dataset, with_count=False)
+        if query.collection:
+            dataset = self._datasets.get_by_name(query.collection, with_count=False)
             if dataset and dataset.timezone:
                 zone_default = dataset.timezone
 
@@ -3773,7 +3773,7 @@ class RecordService:
 
     def find(
         self,
-        dataset_name: str,
+        collection_name: str,
         schema_name: str | None = None,
         parent_record_id: str | None = None,
         filters: list[str] | None = None,
@@ -3785,7 +3785,7 @@ class RecordService:
     ) -> list[RecordDTO]:
         return self.query_records(
             RecordQuery(
-                dataset=dataset_name,
+                collection=collection_name,
                 schema=schema_name,
                 parent_record_id=parent_record_id,
                 where=filters or [],
@@ -3799,7 +3799,7 @@ class RecordService:
 
     def count(
         self,
-        dataset_name: str,
+        collection_name: str,
         schema_name: str | None = None,
         parent_record_id: str | None = None,
         filters: list[str] | None = None,
@@ -3809,7 +3809,7 @@ class RecordService:
     ) -> int:
         return self.count_records(
             RecordQuery(
-                dataset=dataset_name,
+                collection=collection_name,
                 schema=schema_name,
                 parent_record_id=parent_record_id,
                 where=filters or [],
@@ -3821,7 +3821,7 @@ class RecordService:
 
     def iter_find(
         self,
-        dataset_name: str,
+        collection_name: str,
         schema_name: str | None = None,
         parent_record_id: str | None = None,
         filters: list[str] | None = None,
@@ -3832,7 +3832,7 @@ class RecordService:
     ) -> Iterator[list[RecordDTO]]:
         return self.stream_records(
             RecordQuery(
-                dataset=dataset_name,
+                collection=collection_name,
                 schema=schema_name,
                 parent_record_id=parent_record_id,
                 where=filters or [],
@@ -4556,10 +4556,10 @@ class RecordService:
         )
 
     def delete_all(
-        self, dataset_name: str, schema_name: str | None = None, force: bool = False
+        self, collection_name: str, schema_name: str | None = None, force: bool = False
     ) -> int:
         return self.delete_matching(
-            RecordQuery(dataset=dataset_name, schema=schema_name), force
+            RecordQuery(collection=collection_name, schema=schema_name), force
         )
 
     def apply_changes(
@@ -4796,15 +4796,15 @@ class RecordService:
 
     def list_deleted(
         self,
-        dataset_name: str | None = None,
+        collection_name: str | None = None,
         offset: int = 0,
         limit: int | None = None,
     ) -> list[RecordDTO]:
         dataset_id = None
-        if dataset_name:
-            dataset = self._datasets.get_by_name(dataset_name, with_count=False)
+        if collection_name:
+            dataset = self._datasets.get_by_name(collection_name, with_count=False)
             if not dataset:
-                raise NotFoundError(f"Dataset '{dataset_name}' not found")
+                raise NotFoundError(f"Dataset '{collection_name}' not found")
             dataset_id = dataset.id
         return self._attach_reference_labels(
             self._with_names_many(

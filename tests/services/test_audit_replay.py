@@ -38,7 +38,7 @@ def _current(ctx: AppContext, kind: str, entity_id: Any) -> dict[str, Any] | Non
         pair = ctx.schema_svc._repo.find_fields({entity_id}).get(entity_id)
         found = pair
     elif kind == "dataset":
-        found = ctx.dataset_svc._datasets.get_by_id(entity_id, include_deleted=True)
+        found = ctx.collection_svc._datasets.get_by_id(entity_id, include_deleted=True)
     elif kind == "view":
         found = ctx.view_svc._views.get_by_id(entity_id)
     elif kind == "dashboard":
@@ -141,8 +141,8 @@ def test_history_describes_everything_a_person_can_do(ctx: AppContext) -> None:
     svc.add_field("encounter", "depth", "float")
     svc.create("recording", parent="encounter")
     svc.add_field("recording", "rate", "integer")
-    ctx.dataset_svc.create("c")
-    ctx.dataset_svc.update("c", timezone="UTC")
+    ctx.collection_svc.create("c")
+    ctx.collection_svc.update("c", timezone="UTC")
     ctx.commit()
 
     enc = ctx.record_svc.add("c", "encounter", {"site": "x", "depth": 1.0})
@@ -153,7 +153,7 @@ def test_history_describes_everything_a_person_can_do(ctx: AppContext) -> None:
     ctx.commit()
 
     # Moving a record (with what is beneath it) to another collection and back.
-    ctx.dataset_svc.create("c2")
+    ctx.collection_svc.create("c2")
     ctx.record_svc.move("c2", ids=[str(enc.id)])
     ctx.record_svc.move("c", ids=[str(enc.id)])
     ctx.commit()
@@ -194,7 +194,7 @@ def test_history_describes_everything_a_person_can_do(ctx: AppContext) -> None:
     )
     ctx.dashboard_svc.remove("widget-storage")
     ctx.dashboard_svc.resize("widget-ai_tokens", "small")
-    ctx.dataset_svc.update("c", description="study", scope="global")
+    ctx.collection_svc.update("c", description="study", scope="global")
     ctx.commit()
 
     # Notes on records, and their threads.
@@ -235,8 +235,8 @@ def test_history_describes_everything_a_person_can_do(ctx: AppContext) -> None:
     ctx.commit()
 
     # Renames reach into other things: a collection lists its schemas by name.
-    ctx.dataset_svc.delete("c")
-    ctx.dataset_svc.restore("c")
+    ctx.collection_svc.delete("c")
+    ctx.collection_svc.restore("c")
     svc.update("recording", new_name="take")
     ctx.commit()
 

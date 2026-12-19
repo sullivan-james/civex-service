@@ -58,7 +58,7 @@ def prepare_context(ctx: AppContext, job: WorkflowJobDTO) -> WorkflowContext:
             "longer exists, so the run can't start."
         )
     try:
-        dataset = ctx.dataset_svc.get_by_id(records[0].dataset_id)
+        dataset = ctx.collection_svc.get_by_id(records[0].dataset_id)
     except NotFoundError:
         raise ValueError("Dataset for record not found") from None
     return WorkflowContext(

@@ -123,7 +123,7 @@ class DashboardService:
                 raise NotFoundError(self._no_collection())
             dataset = found.name
         return RecordQuery(
-            dataset=dataset,
+            collection=dataset,
             schema=schema.name,
             within=scope.within,
             search=scope.search,

@@ -20,8 +20,8 @@ from civex.testing import principal, statuses
 def world(project, authority):
     authority.schema_svc.create("encounter")
     authority.schema_svc.add_field("encounter", "site", "string")
-    open_ = authority.dataset_svc.create("open")
-    vault = authority.dataset_svc.create("vault")
+    open_ = authority.collection_svc.create("open")
+    vault = authority.collection_svc.create("vault")
     seen = authority.record_svc.add("open", "encounter", {"site": "open"})
     hidden = authority.record_svc.add("vault", "encounter", {"site": "secret"})
     note = authority.note_svc.add(str(hidden.id), "secret note")
@@ -135,7 +135,7 @@ def test_a_hidden_collection_cannot_be_changed_by_a_push(world):
         result = structure.authority_svc.push(principal(structure, "builder"), [again])
         assert statuses(result) == ["rejected"]
         authority.commit()
-        assert authority.dataset_svc.get("vault").name == "vault"
+        assert authority.collection_svc.get("vault").name == "vault"
     finally:
         structure.close()
 
@@ -160,7 +160,7 @@ def test_a_delta_cannot_move_a_record_into_a_collection_it_may_not_write(world):
 
 def test_a_restricted_delete_does_not_leave_a_hidden_reference_dangling(world):
     authority, limited, open_, vault, seen, hidden, note = world
-    shared = authority.dataset_svc.create("shared", scope="global")
+    shared = authority.collection_svc.create("shared", scope="global")
     authority.schema_svc.add_field(
         "encounter", "friend", "reference", restrictions={"schema": "encounter"}
     )

@@ -700,7 +700,7 @@ def citation(c: CitationFacts, form: str) -> str:
 
 
 _QUERY_FIELDS = (
-    "dataset",
+    "collection",
     "schema",
     "within",
     "parent_record_id",
@@ -777,7 +777,15 @@ class ReleaseScope:
                 records=[str(r) for r in raw["records"]], below=below, rules=rules
             )
         if isinstance(raw.get("query"), dict):
-            q = {k: v for k, v in raw["query"].items() if k in _QUERY_FIELDS}
+            # A key civex doesn't know (one since renamed, such as `dataset`)
+            # is refused, never dropped: dropping it would widen the scope.
+            unknown = sorted(set(raw["query"]) - set(_QUERY_FIELDS))
+            if unknown:
+                raise ValidationError(
+                    "A release scope's query has keys civex doesn't know: "
+                    + ", ".join(unknown)
+                )
+            q = dict(raw["query"])
             for k in ("created_after", "created_before"):
                 if isinstance(q.get(k), str):
                     q[k] = datetime.fromisoformat(q[k])

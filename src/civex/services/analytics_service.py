@@ -12,7 +12,7 @@ from civex.repositories.protocols import (
     WorkflowJobRepository,
 )
 from civex.services.ai_usage_service import AiUsageService, TokenUsageBucket
-from civex.services.dataset_service import DatasetService
+from civex.services.collection_service import CollectionService
 from civex.services.schema_service import SchemaService
 
 
@@ -104,14 +104,14 @@ class AnalyticsService:
         audit_repo: AuditRepository,
         ai_usage_svc: AiUsageService,
         schema_svc: SchemaService,
-        dataset_svc: DatasetService,
+        collection_svc: CollectionService,
     ) -> None:
         self._records = record_repo
         self._jobs = job_repo
         self._audit = audit_repo
         self._ai_usage = ai_usage_svc
         self._schemas = schema_svc
-        self._datasets = dataset_svc
+        self._datasets = collection_svc
 
     def _dataset_id(self, name: str | None) -> uuid.UUID | None:
         return self._datasets.get(name).id if name else None

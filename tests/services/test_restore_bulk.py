@@ -33,7 +33,7 @@ def seed(
     """`parents` records each with `kids` under it, written straight to the
     table (no history): the number is what the test is about, not how it got
     there. Returns the parents' ids."""
-    dataset = ctx.dataset_svc.get(collection).id
+    dataset = ctx.collection_svc.get(collection).id
     parent_schema = ctx.schema_svc.get(schema).id
     child_schema = ctx.schema_svc.get(child).id
     now = datetime.now(timezone.utc)
@@ -314,7 +314,7 @@ def test_unique_key_clashes_of_a_restore_are_asked_a_chunk_at_a_time(
     ctx.schema_svc.set_unique_keys("plot", [["site", "number"]])
     ctx.commit()
     ids = ctx.schema_svc.resolver()(ctx.schema_svc.get("plot").id).name_to_id
-    dataset, schema = ctx.dataset_svc.get("c").id, ctx.schema_svc.get("plot").id
+    dataset, schema = ctx.collection_svc.get("c").id, ctx.schema_svc.get("plot").id
     now = datetime.now(timezone.utc)
     rows = [
         {
@@ -369,7 +369,7 @@ def test_key_clashes_find_what_the_database_calls_a_match(world: AppContext):
     about meets a live 7, a 7.0 meets it too, and another parent does not."""
     ctx = world
     field = ctx.schema_svc.resolver()(ctx.schema_svc.get("site").id).name_to_id["name"]
-    dataset, schema = ctx.dataset_svc.get("c").id, ctx.schema_svc.get("site").id
+    dataset, schema = ctx.collection_svc.get("c").id, ctx.schema_svc.get("site").id
     now = datetime.now(timezone.utc)
     ctx._session.execute(
         insert(Record),

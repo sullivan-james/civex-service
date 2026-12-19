@@ -84,8 +84,8 @@ def study(tmp_path: Path):
     owner = build_local_context(load_config_at(root))
     owner.schema_svc.create("sample")
     owner.schema_svc.add_field("sample", "label", "string")
-    mine = owner.dataset_svc.create("mine")
-    theirs = owner.dataset_svc.create("theirs")
+    mine = owner.collection_svc.create("mine")
+    theirs = owner.collection_svc.create("theirs")
     made = {
         "mine": [
             owner.record_svc.add("mine", "sample", {"label": f"m{i}"}) for i in range(3)

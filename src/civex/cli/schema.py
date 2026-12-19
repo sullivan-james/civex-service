@@ -839,13 +839,13 @@ def schema_update_field(
 
         # Warn if making required but existing records are missing this field.
         if required:
-            all_datasets = ctx.dataset_svc.list_all(with_count=False)
+            all_datasets = ctx.collection_svc.list_all(with_count=False)
             affected = []
             for d in all_datasets:
                 # Counted in SQL: records of this schema without a value.
                 missing = ctx.record_svc.count_records(
                     RecordQuery(
-                        dataset=d.name,
+                        collection=d.name,
                         schema=schema_name,
                         filter_tree={
                             "field": field_name,

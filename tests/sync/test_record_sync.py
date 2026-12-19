@@ -68,7 +68,7 @@ def test_a_refused_record_gives_the_authoritys_reason(project, authority):
     laptop = device(project, authority, "laptop")
     laptop.schema_svc.create("call")
     laptop.schema_svc.add_field("call", "annotation", "string")
-    laptop.dataset_svc.create("survey")
+    laptop.collection_svc.create("survey")
     laptop.commit()
     connect(laptop)
     phone = device(project, authority, "phone")

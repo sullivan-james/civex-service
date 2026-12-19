@@ -33,7 +33,7 @@ from civex.services.ai.tools.registry import dispatch as _registry_dispatch
 if TYPE_CHECKING:
     from civex.config import AIConfig
     from civex.context import AppContext
-    from civex.services.dataset_service import DatasetService
+    from civex.services.collection_service import CollectionService
     from civex.services.record_service import RecordService
     from civex.services.schema_service import SchemaService
     from civex.services.workflow_job_service import WorkflowJobService
@@ -53,7 +53,7 @@ def _sse(data: dict) -> str:
 # ---------------------------------------------------------------------------
 # AiService — the public entry point AppContext wires up. A thin wrapper: it
 # holds the same four services _dispatch_tool/_build_system_prompt already
-# expect on a "ctx"-shaped object (schema_svc, dataset_svc, record_svc,
+# expect on a "ctx"-shaped object (schema_svc, collection_svc, record_svc,
 # job_svc) and passes itself as that ctx, so none of the free functions
 # above needed to change shape for this to slot in.
 # ---------------------------------------------------------------------------
@@ -63,12 +63,12 @@ class AiService:
     def __init__(
         self,
         schema_svc: SchemaService,
-        dataset_svc: DatasetService,
+        collection_svc: CollectionService,
         record_svc: RecordService,
         job_svc: WorkflowJobService,
     ) -> None:
         self.schema_svc = schema_svc
-        self.dataset_svc = dataset_svc
+        self.collection_svc = collection_svc
         self.record_svc = record_svc
         self.job_svc = job_svc
         # Bound by build_local_context() right after construction (AppContext
@@ -126,7 +126,7 @@ def _is_proposal(result_str: str) -> bool:
 
 def _dispatch_tool(tool_name: str, tool_input: dict, ctx) -> str:
     """`ctx` is the AiService instance (or anything exposing the same
-    schema_svc/dataset_svc/record_svc/job_svc attributes plus a bound
+    schema_svc/collection_svc/record_svc/job_svc attributes plus a bound
     _app_ctx) -- builds the narrower AiToolContext the tool registry expects
     and delegates.
     """
@@ -134,7 +134,7 @@ def _dispatch_tool(tool_name: str, tool_input: dict, ctx) -> str:
 
     tool_ctx = AiToolContext(
         schema_svc=ctx.schema_svc,
-        dataset_svc=ctx.dataset_svc,
+        collection_svc=ctx.collection_svc,
         record_svc=ctx.record_svc,
         job_svc=ctx.job_svc,
         workflow_svc=ctx._app_ctx.workflow_svc,
@@ -150,7 +150,7 @@ def _dispatch_tool(tool_name: str, tool_input: dict, ctx) -> str:
 
 def _build_system_prompt(ctx, prompt_fragment: str = "") -> str:
     schemas = ctx.schema_svc.list_all()
-    collections = ctx.dataset_svc.list_all()
+    collections = ctx.collection_svc.list_all()
 
     schema_compact = []
     total_chars = 0

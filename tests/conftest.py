@@ -311,7 +311,7 @@ def make_collection(ctx: AppContext):
     """make_collection("study") -> DatasetDTO"""
 
     def _make(name: str, **kwargs: Any) -> DatasetDTO:
-        collection = ctx.dataset_svc.create(name, **kwargs)
+        collection = ctx.collection_svc.create(name, **kwargs)
         ctx.commit()
         return collection
 

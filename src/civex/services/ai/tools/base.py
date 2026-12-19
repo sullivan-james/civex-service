@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Iterator
 
 if TYPE_CHECKING:
     from civex.context import AppContext
-    from civex.services.dataset_service import DatasetService
+    from civex.services.collection_service import CollectionService
     from civex.services.record_service import RecordService
     from civex.services.schema_service import SchemaService
     from civex.services.workflow_job_service import WorkflowJobService
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 @dataclass
 class AiToolContext:
     schema_svc: SchemaService
-    dataset_svc: DatasetService
+    collection_svc: CollectionService
     record_svc: RecordService
     job_svc: WorkflowJobService
     workflow_svc: WorkflowService

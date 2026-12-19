@@ -69,7 +69,7 @@ def _run(ctx: AppContext, *, by=(), measures=("count",), **query):
         ],
     )
     return ctx.record_svc.summarise(
-        RecordQuery(dataset="survey", schema="sample", **query), request
+        RecordQuery(collection="survey", schema="sample", **query), request
     )
 
 
@@ -126,7 +126,7 @@ def test_numbers_into_ranges(ctx, survey) -> None:
         ]
     }
     listed = ctx.record_svc.count_records(
-        RecordQuery(dataset="survey", schema="sample", filter_tree=where)
+        RecordQuery(collection="survey", schema="sample", filter_tree=where)
     )
     assert listed == 2
 
@@ -142,7 +142,7 @@ def test_partial_dates_keep_their_own_group(ctx, survey) -> None:
     assert r.rows[0].groups[0].label == "2019, month not known"
     for row in r.rows:
         n = ctx.record_svc.count_records(
-            RecordQuery(dataset="survey", schema="sample", filter_tree=row.where)
+            RecordQuery(collection="survey", schema="sample", filter_tree=row.where)
         )
         assert n == row.values[0], row.groups[0].label
     by_year = _table(_run(ctx, by=[GroupBy("taken", bucket="year")]))
@@ -161,7 +161,7 @@ def test_datetimes_group_in_the_zone(ctx, survey) -> None:
     # Angeles (-7).
     utc = _table(_run(ctx, by=[GroupBy("seen", bucket="day")]))
     assert utc == {("2024-03-31",): [2], (None,): [3]}
-    ctx.dataset_svc.update("survey", timezone="America/Los_Angeles")
+    ctx.collection_svc.update("survey", timezone="America/Los_Angeles")
     ctx.commit()
     r = _run(ctx, by=[GroupBy("seen", bucket="day")])
     assert r.timezone == "America/Los_Angeles"
@@ -173,7 +173,7 @@ def test_datetimes_group_in_the_zone(ctx, survey) -> None:
     # Its condition is in stored UTC, and lists exactly its records.
     assert r.rows[0].where["and"][0]["value"] == "2024-03-30T07:00:00+00:00"
     n = ctx.record_svc.count_records(
-        RecordQuery(dataset="survey", schema="sample", filter_tree=r.rows[0].where)
+        RecordQuery(collection="survey", schema="sample", filter_tree=r.rows[0].where)
     )
     assert n == 2
     # The field's own zone wins over the collection's.
@@ -198,7 +198,7 @@ def test_datetimes_across_a_clock_change(ctx, survey, make_record) -> None:
             parent_record_id=str(survey["north"].id),
         )
     query = RecordQuery(
-        dataset="survey",
+        collection="survey",
         schema="sample",
         filter_tree={"field": "seen", "op": "gte", "value": "2024-10"},
     )
@@ -207,7 +207,7 @@ def test_datetimes_across_a_clock_change(ctx, survey, make_record) -> None:
         ("2024-10-26",): [1],
         ("2024-10-27",): [1],
     }
-    ctx.dataset_svc.update("survey", timezone="Europe/London")
+    ctx.collection_svc.update("survey", timezone="Europe/London")
     ctx.commit()
     assert _table(ctx.record_svc.summarise(query, by_day)) == {("2024-10-27",): [2]}
     by_week = SummaryRequest([GroupBy("seen", bucket="week")])
@@ -235,7 +235,7 @@ def test_group_by_a_field_of_the_kind_above(ctx, survey) -> None:
     assert where == {"field": "region", "schema": "site", "op": "eq", "value": "north"}
     assert (
         ctx.record_svc.count_records(
-            RecordQuery(dataset="survey", schema="sample", filter_tree=where)
+            RecordQuery(collection="survey", schema="sample", filter_tree=where)
         )
         == 3
     )
@@ -293,12 +293,12 @@ def test_what_a_field_allows(ctx, survey) -> None:
     with pytest.raises(ValidationError, match="not a number"):
         _run(ctx, by=[GroupBy("label", bin=2)])
     with pytest.raises(ValidationError, match="kind of record"):
-        ctx.record_svc.summarise(RecordQuery(dataset="survey"), SummaryRequest())
+        ctx.record_svc.summarise(RecordQuery(collection="survey"), SummaryRequest())
 
 
 def test_too_many_groups_is_truncated(ctx, survey) -> None:
     r = ctx.record_svc.summarise(
-        RecordQuery(dataset="survey", schema="sample"),
+        RecordQuery(collection="survey", schema="sample"),
         SummaryRequest([GroupBy("label")], limit=2),
     )
     assert r.truncated and len(r.rows) == 2 and r.total == [5]
@@ -317,7 +317,7 @@ def test_one_statement_however_many_records(
         [GroupBy("region", schema="site"), GroupBy("taken", bucket="month")],
         [Measure("count"), Measure("mean", "depth"), Measure("distinct", "label")],
     )
-    query = RecordQuery(dataset="survey", schema="sample")
+    query = RecordQuery(collection="survey", schema="sample")
 
     def statements() -> tuple[int, int]:
         seen: list[str] = []
@@ -354,7 +354,7 @@ def test_counting_the_records_inside_each_group(
     make_schema("reading", parent="sample", fields=[("value", "float")])
     ctx.commit()
     samples = ctx.record_svc.query_records(
-        RecordQuery(dataset="survey", schema="sample"), limit=10
+        RecordQuery(collection="survey", schema="sample"), limit=10
     )
     by_label = {s.data["label"]: str(s.id) for s in samples}
     for label, n in (("a", 2), ("d", 3)):
@@ -369,7 +369,7 @@ def test_counting_the_records_inside_each_group(
     ctx.commit()
 
     result = ctx.record_svc.summarise(
-        RecordQuery(dataset="survey", schema="site"),
+        RecordQuery(collection="survey", schema="site"),
         SummaryRequest(
             [GroupBy("region")],
             [
@@ -392,7 +392,7 @@ def test_counting_the_records_inside_each_group(
     # The list's own filter still decides which records are counted inside.
     one = ctx.record_svc.summarise(
         RecordQuery(
-            dataset="survey",
+            collection="survey",
             schema="site",
             filter_tree={"field": "region", "op": "eq", "value": "south"},
         ),
@@ -405,7 +405,7 @@ def test_inside_names_a_kind_beneath(ctx: AppContext, survey) -> None:
     for measure in (Measure("inside", "site"), Measure("inside", "nothing")):
         with pytest.raises(ValidationError, match="beneath"):
             ctx.record_svc.summarise(
-                RecordQuery(dataset="survey", schema="sample"),
+                RecordQuery(collection="survey", schema="sample"),
                 SummaryRequest([], [measure]),
             )
     with pytest.raises(ValidationError, match="beneath"):
@@ -418,7 +418,7 @@ def test_counting_inside_is_one_statement_however_many_records(
     request = SummaryRequest(
         [GroupBy("region")], [Measure("count"), Measure("inside", "sample")]
     )
-    query = RecordQuery(dataset="survey", schema="site")
+    query = RecordQuery(collection="survey", schema="site")
 
     def statements() -> int:
         seen: list[str] = []

@@ -60,7 +60,7 @@ def test_packaging_memory_does_not_grow_with_the_records(ctx, monkeypatch):
     ctx.schema_svc.add_field("site", "note", "string")
     ctx.schema_svc.add_field("site", "photo", "file")
     for name, n in (("small", SMALL), ("large", LARGE)):
-        ctx.dataset_svc.create(name)
+        ctx.collection_svc.create(name)
         _release(ctx, n, name)
     _peak(ctx, "small")  # imports and caches out of the way
     started = time.monotonic()

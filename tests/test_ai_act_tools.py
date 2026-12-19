@@ -47,7 +47,7 @@ def ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     c = build_local_context(load_config())
     c.schema_svc.create("trial", description="t")
     c.schema_svc.add_field("trial", "subject", "string")
-    c.dataset_svc.create("study")
+    c.collection_svc.create("study")
     c.commit()
     yield c
     c.close()
@@ -115,7 +115,7 @@ def test_delete_collection_proposes_without_mutating(ctx) -> None:
     result = _call("delete_collection", {"name": "study"}, ctx)
     assert result["status"] == "proposed"
     assert result["destructive"] is True
-    assert "study" in {d.name for d in ctx.dataset_svc.list_all()}
+    assert "study" in {d.name for d in ctx.collection_svc.list_all()}
 
 
 # ---------------------------------------------------------------------------
@@ -489,7 +489,7 @@ def test_update_schema_rejects_unknown_template_variable(ctx) -> None:
 def test_update_collection_rejects_rename_to_existing_name(ctx) -> None:
     """Regression: renaming a collection to a name already in use used to be
     proposed successfully and only fail at apply time."""
-    ctx.dataset_svc.create("other")
+    ctx.collection_svc.create("other")
     ctx.commit()
     result = _call("update_collection", {"name": "study", "rename": "other"}, ctx)
     assert result["status"] == "error"

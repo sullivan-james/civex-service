@@ -66,7 +66,7 @@ def test_a_commit_tells_what_records_changed(project_dir: Path):
     ctx = _ctx(channel)
     ctx.schema_svc.create("sample")
     ctx.schema_svc.add_field("sample", "label", "string")
-    shelf = ctx.dataset_svc.create("shelf")
+    shelf = ctx.collection_svc.create("shelf")
     ctx.commit()
     channel.published.clear()
 
@@ -98,7 +98,7 @@ def test_many_records_are_told_without_their_ids(project_dir: Path):
     ctx = _ctx(channel)
     ctx.schema_svc.create("sample")
     ctx.schema_svc.add_field("sample", "label", "string")
-    ctx.dataset_svc.create("shelf")
+    ctx.collection_svc.create("shelf")
     ctx.commit()
     channel.published.clear()
     for i in range(live.MAX_IDS + 5):

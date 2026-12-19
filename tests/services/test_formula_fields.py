@@ -161,14 +161,14 @@ def test_lists_cant_be_filtered_or_sorted_by_a_formula(ctx: AppContext, study):
     with pytest.raises(ValidationError, match="filtered"):
         ctx.record_svc.query_records(
             RecordQuery(
-                dataset="study",
+                collection="study",
                 schema="patient",
                 filter_tree={"field": "bmi", "op": "gt", "value": 1},
             )
         )
     with pytest.raises(ValidationError, match="sorted"):
         ctx.record_svc.query_records(
-            RecordQuery(dataset="study", schema="patient", sort=[{"field": "bmi"}])
+            RecordQuery(collection="study", schema="patient", sort=[{"field": "bmi"}])
         )
 
 
@@ -323,7 +323,7 @@ def test_tables_and_frames_have_formula_columns(ctx: AppContext, study):
     rows = [
         row
         for page in ctx.file_access_svc.typed_rows(
-            RecordQuery(dataset="study", schema="patient"),
+            RecordQuery(collection="study", schema="patient"),
             columns=["tag", "bmi", "stay", "mass_lb", "half_area"],
         )
         for row in page
@@ -332,7 +332,7 @@ def test_tables_and_frames_have_formula_columns(ctx: AppContext, study):
         {"tag": "p1", "bmi": 25.0, "stay": 10, "mass_lb": 178.6, "half_area": 5.0}
     ]
     pd = pytest.importorskip("pandas")
-    df = ctx.file_access_svc.frame(RecordQuery(dataset="study", schema="patient"))
+    df = ctx.file_access_svc.frame(RecordQuery(collection="study", schema="patient"))
     assert df["bmi"].dtype == "float64"
     assert str(df["stay"].dtype) == "Int64"
     assert df.attrs["units"]["mass_lb"] == "lb"
@@ -342,7 +342,7 @@ def test_tables_and_frames_have_formula_columns(ctx: AppContext, study):
 
 def test_explorer_columns_include_inherited_formulas(ctx: AppContext, study):
     listed = ctx.record_svc.query_records(
-        RecordQuery(dataset="study", schema="patient"),
+        RecordQuery(collection="study", schema="patient"),
         columns=["bmi", "half_area", "name"],
     )
     assert listed[0].derived["bmi"] == 25.0

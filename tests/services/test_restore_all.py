@@ -83,7 +83,7 @@ def test_collections_and_schemas_come_back_before_their_records(
     ctx: AppContext, survey
 ):
     ctx.record_svc.delete(str(survey["recs"][0].id))  # on its own, first
-    ctx.dataset_svc.delete("humpback")
+    ctx.collection_svc.delete("humpback")
     ctx.commit()
     result = ctx.history_svc.restore_all({"and": [leaf("collection", "humpback")]})
     ctx.commit()

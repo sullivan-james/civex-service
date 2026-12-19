@@ -168,7 +168,7 @@ def test_the_collection_can_be_given_by_id_and_unknown_ones_are_refused(
 ):
     from civex.domain.exceptions import NotFoundError
 
-    cid = str(ctx.dataset_svc.get("Test Datas").id)
+    cid = str(ctx.collection_svc.get("Test Datas").id)
     events, total = ctx.history_svc.events(
         where=_where(leaf("collection", cid)), limit=50
     )
@@ -296,7 +296,7 @@ def test_a_deleted_collection_or_schema_says_it_is_deleted_and_how_to_restore_it
     ctx: AppContext, survey, make_collection, make_schema
 ):
     make_schema("spare")
-    ctx.dataset_svc.delete("other")
+    ctx.collection_svc.delete("other")
     ctx.schema_svc.delete("spare")
     ctx.commit()
 
@@ -322,10 +322,10 @@ def test_a_deleted_collection_or_schema_says_it_is_deleted_and_how_to_restore_it
     )
     assert {e.entry.entity_type for e in events} == {"dataset", "schema"}
 
-    ctx.dataset_svc.restore("other")
+    ctx.collection_svc.restore("other")
     ctx.commit()
     assert entry_for("dataset", "delete").now["status"] == "live"
-    ctx.dataset_svc.delete("other")
-    ctx.dataset_svc.purge("other")
+    ctx.collection_svc.delete("other")
+    ctx.collection_svc.purge("other")
     ctx.commit()
     assert entry_for("dataset", "purge").now == {"kind": "collection", "status": "gone"}

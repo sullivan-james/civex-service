@@ -35,7 +35,7 @@ def test_a_block_that_finishes_is_saved(project_dir: Path):
     with civex.open(project_dir) as project:
         project.schema_svc.create("sample")
         project.schema_svc.add_field("sample", "depth", "float")
-        project.dataset_svc.create("survey")
+        project.collection_svc.create("survey")
         project.record_svc.add("survey", "sample", {"depth": 1.5})
 
     with civex.open(project_dir) as project:
@@ -47,7 +47,7 @@ def test_a_block_that_raises_leaves_nothing(project_dir: Path):
     with civex.open(project_dir) as project:
         project.schema_svc.create("sample")
         project.schema_svc.add_field("sample", "depth", "float")
-        project.dataset_svc.create("survey")
+        project.collection_svc.create("survey")
 
     with pytest.raises(RuntimeError):
         with civex.open(project_dir) as project:
@@ -65,7 +65,7 @@ def test_a_collection_as_a_typed_table(project_dir: Path):
             "sample", "depth", "float", restrictions={"unit": "m"}
         )
         project.schema_svc.add_field("sample", "count", "integer")
-        project.dataset_svc.create("survey")
+        project.collection_svc.create("survey")
         project.record_svc.add("survey", "sample", {"depth": 1.5, "count": 2})
 
     with civex.open(project_dir) as project:

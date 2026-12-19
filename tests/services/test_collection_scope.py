@@ -30,7 +30,7 @@ def test_create_with_scope(ctx: AppContext, make_collection):
 
 def test_invalid_scope_rejected(ctx: AppContext):
     with pytest.raises(ValidationError, match="scope"):
-        ctx.dataset_svc.create("x", scope="everywhere")
+        ctx.collection_svc.create("x", scope="everywhere")
 
 
 def test_a_collection_holds_records_of_every_schema(
@@ -113,9 +113,9 @@ def test_referenced_global_collection_cannot_go_local_or_be_deleted(
     sp = make_record("taxonomy", "species", {"name": "jaguar"})
     make_record("study", "sighting", {"species": str(sp.id)})
     with pytest.raises(ValidationError, match="reference it"):
-        ctx.dataset_svc.update("taxonomy", scope="local")
+        ctx.collection_svc.update("taxonomy", scope="local")
     with pytest.raises(ValidationError, match="reference it"):
-        ctx.dataset_svc.delete("taxonomy")
+        ctx.collection_svc.delete("taxonomy")
 
 
 def test_unreferenced_global_collection_can_go_local(
@@ -123,7 +123,7 @@ def test_unreferenced_global_collection_can_go_local(
 ):
     make_collection("taxonomy", scope="global")
     make_record("taxonomy", "species", {"name": "jaguar"})
-    assert ctx.dataset_svc.update("taxonomy", scope="local").scope == "local"
+    assert ctx.collection_svc.update("taxonomy", scope="local").scope == "local"
 
 
 # --- reference search ---

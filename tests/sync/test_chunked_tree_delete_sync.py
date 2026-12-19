@@ -73,7 +73,7 @@ def test_a_sync_between_chunks_of_a_move_and_a_purge_splits_no_tree(
     pair, authority, monkeypatch
 ):
     laptop, phone, _ = pair
-    laptop.dataset_svc.create("elsewhere")
+    laptop.collection_svc.create("elsewhere")
     laptop.commit()
     trees = _trees(laptop)
     phone.sync_svc.sync()

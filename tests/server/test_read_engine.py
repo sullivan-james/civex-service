@@ -236,7 +236,7 @@ def test_needs_primary_on_the_project_forces_the_primary(pair: Pair):
     ctx = build_context(pair.project, read_only=True)
     try:
         assert ctx.on_read_engine is False
-        ctx.dataset_svc.list_all()
+        ctx.collection_svc.list_all()
     finally:
         ctx.close()
     assert pair.engines(mark) == {"primary"}
@@ -262,7 +262,7 @@ def test_a_normal_context_never_uses_the_read_engine(pair: Pair):
         assert ctx.on_read_engine is False
         ctx.schema_svc.create("fine")
         with ctx.all_or_nothing():
-            ctx.dataset_svc.list_all()
+            ctx.collection_svc.list_all()
         ctx.commit()
     finally:
         ctx.close()

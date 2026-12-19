@@ -29,7 +29,7 @@ def test_restoring_a_pulled_delete_of_a_once_refused_record_goes_in(
     laptop.schema_svc.add_field("call", "annotation", "string")
     laptop.schema_svc.create("selection", parent="call")
     laptop.schema_svc.add_field("selection", "n", "integer")
-    laptop.dataset_svc.create("survey")
+    laptop.collection_svc.create("survey")
     laptop.commit()
     if refused_by == "push":
         connect(laptop)
@@ -91,7 +91,7 @@ def test_a_never_taken_record_deleted_and_restored_here_still_goes_whole(
     laptop = device(project, authority, "laptop")
     laptop.schema_svc.create("call")
     laptop.schema_svc.add_field("call", "annotation", "string")
-    laptop.dataset_svc.create("survey")
+    laptop.collection_svc.create("survey")
     laptop.commit()
     connect(laptop)
     authority.schema_svc.update_field(
@@ -121,7 +121,7 @@ def _refused_when_filling(project, authority):
     laptop = device(project, authority, "laptop")
     laptop.schema_svc.create("call")
     laptop.schema_svc.add_field("call", "annotation", "string")
-    laptop.dataset_svc.create("survey")
+    laptop.collection_svc.create("survey")
     laptop.commit()
     call = laptop.record_svc.add("survey", "call", {"annotation": "M (bold)"})
     laptop.schema_svc.update_field(

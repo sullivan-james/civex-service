@@ -97,7 +97,7 @@ def test_a_refused_change_in_the_middle_leaves_the_push_reading_what_is_true(
     laptop.schema_svc.create("encounter")
     laptop.schema_svc.add_field("encounter", "site", "string")
     laptop.schema_svc.add_field("encounter", "depth", "float")
-    laptop.dataset_svc.create("study")
+    laptop.collection_svc.create("study")
     record = laptop.record_svc.add("study", "encounter", {"site": "x", "depth": 1.0})
     laptop.commit()
     push(authority, laptop, "laptop")

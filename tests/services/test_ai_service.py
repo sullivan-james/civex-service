@@ -92,8 +92,8 @@ def test_build_system_prompt_lists_collections_or_says_none_yet(
 ) -> None:
     assert "(none yet)" in _build_system_prompt(ctx)
 
-    ctx.dataset_svc.create("study")
-    ctx.dataset_svc.create("cohort")
+    ctx.collection_svc.create("study")
+    ctx.collection_svc.create("cohort")
     ctx.commit()
 
     prompt = _build_system_prompt(ctx)
@@ -202,7 +202,7 @@ def test_run_stream_plain_text_response_ends_with_done(
 def test_run_stream_dispatches_a_real_non_mutating_tool_and_continues(
     ctx: AppContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ctx.dataset_svc.create("study")
+    ctx.collection_svc.create("study")
     ctx.commit()
     rounds = [
         {

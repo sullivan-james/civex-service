@@ -37,7 +37,7 @@ def test_collection_lookup_counts_records_only_when_asked(
     make_collection("study")
     make_record("study", "patient", {})
     make_record("study", "patient", {})
-    repo = ctx.dataset_svc._datasets
+    repo = ctx.collection_svc._datasets
 
     assert repo.get_by_name("study").record_count == 2
     with count_statements(ctx) as seen:
@@ -130,10 +130,10 @@ def test_listing_collections_counts_records_only_on_request(
         make_record(name, "patient", {})
 
     with count_statements(ctx) as seen:
-        listed = ctx.dataset_svc.list_all()
+        listed = ctx.collection_svc.list_all()
     assert {d.name: d.record_count for d in listed} == {n: 2 for n in "abcd"}
 
     with count_statements(ctx) as seen:
-        bare = ctx.dataset_svc.list_all(with_count=False)
+        bare = ctx.collection_svc.list_all(with_count=False)
     assert {d.record_count for d in bare} == {0}
     assert not any("count(" in s.lower() for s in seen)

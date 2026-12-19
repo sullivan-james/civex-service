@@ -186,7 +186,7 @@ def _base_selection(body: FileSelectionRequest, ctx: AppContext) -> FileSelectio
                 422, detail=f"The view '{body.view}' has no file columns."
             )
         if body.collection:
-            selection.query.dataset = body.collection
+            selection.query.collection = body.collection
         if body.within:
             selection.query.within = body.within
         if "layout" in body.model_fields_set:
@@ -194,7 +194,7 @@ def _base_selection(body: FileSelectionRequest, ctx: AppContext) -> FileSelectio
         return selection
     return FileSelection(
         query=RecordQuery(
-            dataset=body.collection,
+            collection=body.collection,
             schema=body.schema_name,
             within=body.within,
             filter_tree=body.filter,
@@ -544,8 +544,8 @@ def available_definitions(
         else:
             # A collection holds records of every schema: the exports to offer
             # on it are those saved with a schema it has records of.
-            ctx.dataset_svc.get(collection or "")
-            present = ctx.record_svc.schema_counts(RecordQuery(dataset=collection))
+            ctx.collection_svc.get(collection or "")
+            present = ctx.record_svc.schema_counts(RecordQuery(collection=collection))
             found = ctx.export_def_svc.for_collection(sorted(present))
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))

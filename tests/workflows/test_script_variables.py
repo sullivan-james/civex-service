@@ -15,7 +15,7 @@ from civex.workflows.trial import try_workflow
 def test_a_try_shows_the_values_a_script_got(ctx) -> None:
     ctx.schema_svc.create("doc")
     ctx.schema_svc.add_field("doc", "title", "string")
-    ctx.dataset_svc.create("c")
+    ctx.collection_svc.create("c")
     rec = ctx.record_svc.add("c", "doc", {"title": "t"})
     ctx.commit()
     here = build_context(

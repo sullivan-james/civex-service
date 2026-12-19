@@ -38,7 +38,7 @@ def tangled(ctx):
     s.add_field("slide", "image", "file")
     s.add_field("slide", "note", "string")
     for c in ("north", "south"):
-        ctx.dataset_svc.create(c)
+        ctx.collection_svc.create(c)
     store = ctx.file_svc.store_bytes
     shared = store(b"the same everywhere", "same.png")
     # A file this project has never held (another device's, not sent yet):
