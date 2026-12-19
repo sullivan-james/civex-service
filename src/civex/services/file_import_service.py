@@ -115,6 +115,7 @@ class ImportCheck:
     problems: list[str]  # what stops the run
     warnings: list[str]
     stopped: bool = False
+    track: bool = False  # the files are read where they are, not copied
 
 
 @dataclass
@@ -415,6 +416,7 @@ class FileImportService:
             problems=problems,
             warnings=warnings,
             stopped=stopped,
+            track=spec.keep == fi.TRACK,
         )
 
     def _tracking_problems(self, root: Path) -> list[str]:

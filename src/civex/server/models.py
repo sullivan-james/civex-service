@@ -1708,6 +1708,15 @@ class VolumeStatsResponse(BaseModel):
     network: bool = Field(
         default=False, description="The volume's folder is on a network drive."
     )
+    kind: str = Field(
+        default="store",
+        description="store: Civex keeps files here. tracked: a drive whose "
+        "files Civex uses where they are and never changes (see /tracked-drives).",
+    )
+    folders: list[str] = Field(
+        default_factory=list,
+        description="A tracked drive's tracked folders, from its root.",
+    )
 
 
 class PlacementResponse(BaseModel):

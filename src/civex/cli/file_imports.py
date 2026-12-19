@@ -139,6 +139,12 @@ def new(
     changed: str = typer.Option(
         fi.LEAVE, "--changed-file", help=_CHOICE_HELP[fi.SAME_VALUES_OTHER_FILE]
     ),
+    track: bool = typer.Option(
+        False,
+        "--track",
+        help="Leave the files where they are: Civex fingerprints them and uses "
+        "them from their drive, read only (see `civex store tracked`).",
+    ),
 ) -> None:
     """Make a saved import from what a folder's names show: the fields that
     vary between its files, read from the most common layout. Check them, and
@@ -183,6 +189,7 @@ def new(
                 fi.SAME_VALUES_OTHER_FILE: changed,
             },
             last_folder=folder,
+            keep=fi.TRACK if track else fi.COPY,
         )
         key = ctx.file_import_svc.save(spec)
         console.print(
@@ -257,7 +264,8 @@ def check(
     key: str = typer.Argument(help="A saved import."),
     folder: str = typer.Argument(help="The folder to bring in."),
 ) -> None:
-    """What running a saved import on a folder would do, before anything is copied."""
+    """What running a saved import on a folder would do, before anything is
+    copied (or read, for files left where they are)."""
     ctx = get_ctx()
     try:
         c = ctx.file_import_svc.check(ctx.file_import_svc.get_saved(key), folder)
@@ -271,7 +279,8 @@ def check(
 
 
 def _say_check(c: Any) -> None:
-    console.print(f"{c.files:,} files fit, {format_bytes(c.bytes)} at most to copy")
+    verb = "read" if c.track else "copy"
+    console.print(f"{c.files:,} files fit, {format_bytes(c.bytes)} at most to {verb}")
     if c.estimate_seconds:
         console.print(
             f"About {_duration(c.estimate_seconds)} at {format_bytes(c.read_rate)}/s"
@@ -304,10 +313,11 @@ def _duration(seconds: float) -> str:
     return f"{seconds / 3600:.1f} h"
 
 
-def _confirm(size: int, yes: bool) -> int | None:
+def _confirm(size: int, yes: bool, track: bool = False) -> int | None:
     if size <= fi.CONFIRM_ABOVE:
         return None
-    if not yes and not typer.confirm(f"This copies up to {format_bytes(size)}. Start?"):
+    verb = "reads" if track else "copies"
+    if not yes and not typer.confirm(f"This {verb} up to {format_bytes(size)}. Start?"):
         raise typer.Exit(1)
     return size
 
@@ -318,7 +328,7 @@ def _go(ctx: Any, info: RunInfo, yes: bool) -> None:
     about then, and carries on from the count."""
     done = _foreground(ctx, info)
     if done.needs_confirm:
-        confirm = _confirm(done.needs_confirm, yes)
+        confirm = _confirm(done.needs_confirm, yes, done.tracked_volume is not None)
         done = _foreground(
             ctx, ctx.file_import_svc.resume(done.id, confirm_bytes=confirm)
         )
@@ -344,12 +354,13 @@ def _foreground(ctx: Any, info: RunInfo) -> RunInfo:
             TimeRemainingColumn(),
             console=console,
         ) as bar:
-            task = bar.add_task("Copying", total=max(info.total_bytes, 1))
+            doing = "Reading" if info.tracked_volume is not None else "Copying"
+            task = bar.add_task(doing, total=max(info.total_bytes, 1))
 
             def told(i: RunInfo) -> None:
                 bar.update(
                     task,
-                    description="Copying"
+                    description=doing
                     if i.counted
                     else f"Counting: {i.total_files:,} files",
                     total=max(i.total_bytes, 1),
@@ -385,17 +396,38 @@ def run(
     yes: bool = typer.Option(
         False, "--yes", "-y", help="Don't ask before a large copy."
     ),
+    track: bool = typer.Option(
+        False,
+        "--track",
+        help="Leave the files where they are (fingerprinted, used from their "
+        "drive, read only), whatever the saved import says.",
+    ),
+    read_limit: Optional[float] = typer.Option(
+        None,
+        "--read-limit",
+        min=0.1,
+        help="Files left where they are are read at most this many MB a second.",
+    ),
 ) -> None:
-    """Copy the folder's files into Civex storage and make their records. Ctrl-C
-    stops it; `resume` carries on where it stopped."""
+    """Copy the folder's files into Civex storage, or with --track fingerprint
+    them where they are, and make their records. Ctrl-C stops it; `resume`
+    carries on where it stopped."""
     ctx = get_ctx()
     try:
         spec = ctx.file_import_svc.get_saved(key)
+        if track:
+            spec = replace(spec, keep=fi.TRACK)
         where = folder or spec.last_folder
         if not where:
             _fail("Say which folder.")
         assert where is not None
-        info = ctx.file_import_svc.start(spec, where, limit=try_, saved=key)
+        info = ctx.file_import_svc.start(
+            spec,
+            where,
+            limit=try_,
+            saved=key,
+            read_limit=int(read_limit * 1_000_000) if read_limit else None,
+        )
         _go(ctx, info, yes)
     except CivexError as e:
         _fail(e)
@@ -414,7 +446,11 @@ def resume(
     ctx = get_ctx()
     try:
         info = ctx.file_import_svc.run_info(run_id)
-        confirm = _confirm(info.needs_confirm, yes) if info.needs_confirm else None
+        confirm = (
+            _confirm(info.needs_confirm, yes, info.tracked_volume is not None)
+            if info.needs_confirm
+            else None
+        )
         _go(ctx, ctx.file_import_svc.resume(run_id, confirm_bytes=confirm), yes)
     except CivexError as e:
         _fail(e)
