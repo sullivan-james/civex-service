@@ -146,6 +146,7 @@ nav:
       - civex workflow: reference/cli/workflow.md
       - From Python: guides/python.md
       - HTTP API: reference/http-api.md
+      - Open standards: reference/standards.md
   - For administrators:
       - Run your own sync server: how-to/run-a-sync-server.md
       - Server & web UI: guides/server-and-web-ui.md
