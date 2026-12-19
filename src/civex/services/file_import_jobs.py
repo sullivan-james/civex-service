@@ -36,7 +36,8 @@ SCAN, CHECK, RUN, DECIDE = "scan", "check", "run", "decide"
 # A tracked drive looked over, picked by hand, or a folder stopped being
 # tracked (`tracked_drives` router): each writes what Civex knows of the drive.
 CHECK_DRIVE, PICK_DRIVE, UNTRACK = "check_drive", "pick_drive", "untrack"
-WRITES = (RUN, DECIDE, CHECK_DRIVE, PICK_DRIVE, UNTRACK)
+ACCEPT = "accept_changes"
+WRITES = (RUN, DECIDE, CHECK_DRIVE, PICK_DRIVE, UNTRACK, ACCEPT)
 BUSY = "Files are being brought in already. Wait for that, or stop it."
 
 

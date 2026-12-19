@@ -13,6 +13,7 @@ const TITLES = {
   check_drive: 'Checking a tracked drive',
   pick_drive: 'Checking the drive you picked',
   untrack: 'Stopping tracking a folder',
+  accept_changes: 'Reading changed files again',
 } as const
 
 /** Folder imports going on now, as tasks: a run with how many bytes are

@@ -172,8 +172,8 @@ class DecideRequest(BaseModel):
 class JobModel(BaseModel):
     id: str
     kind: str = Field(
-        description="scan, check, run or decide; check_drive, pick_drive or "
-        "untrack (a tracked drive)."
+        description="scan, check, run or decide; check_drive, pick_drive, "
+        "accept_changes or untrack (a tracked drive)."
     )
     run_id: str | None = None
     status: str = Field(description="running, done, failed or stopped.")

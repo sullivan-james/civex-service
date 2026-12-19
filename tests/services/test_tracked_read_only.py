@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from civex.context import AppContext
-from civex.domain.exceptions import TrackedReadOnlyError, ValidationError
+from civex.domain.exceptions import TrackedReadOnlyError
 from civex.domain.file_access import FileSelection
 from civex.domain.query import RecordQuery
 from civex.domain.transfers import (
@@ -201,8 +201,6 @@ def test_exports_copy_tracked_files_and_never_write_into_tracked_folders(
     ctx: AppContext, usb: Path, tmp_path_factory: pytest.TempPathFactory
 ):
     out = tmp_path_factory.mktemp("exports")
-    # The export folder on the same drive as the files, so a link could be made.
-    beside = usb / "exports_here"
     with read_only_guard(usb):
         sel = FileSelection(query=RecordQuery(dataset="photos", schema="photo"))
         result = ctx.file_access_svc.export(sel, out / "a", mode="link")
@@ -211,7 +209,15 @@ def test_exports_copy_tracked_files_and_never_write_into_tracked_folders(
             ctx.file_access_svc.export(sel, usb / "survey" / "out", mode="link")
         with pytest.raises(TrackedReadOnlyError):
             ctx.file_access_svc.save_to(str(usb / "survey"), "x.zip", lambda p: None)
-    _ = beside
+        # A folder of links from a tracked drive goes in the project instead.
+        managed = ctx.file_access_svc.export_managed(sel, "links", mode="link")
+        assert managed.copied == 3 and managed.linked == 0
+        # An export's folder is never cleaned up inside a tracked folder.
+        with pytest.raises(TrackedReadOnlyError):
+            ctx.file_access_svc.remove_export(usb / "survey")
+        # Nor does a store volume move into one.
+        with pytest.raises(TrackedReadOnlyError):
+            ctx.store_svc.update_volume("default", path=str(usb / "survey" / "x"))
 
 
 def test_copying_to_another_store_never_links_a_tracked_file(
@@ -291,6 +297,7 @@ READS = {
     "offline_location",
     "open",
     "path_on",
+    "plain_path",
     "read_manifest_names",
     "readable_first",
     "resolve_volume",
@@ -345,8 +352,8 @@ OWN_ONLY = {
     "touch_transfer_lock",
     "batched_registration",
     "flush_registrations",
-    "flag_tracked_changed",
     "forget_tracked_copies",
+    "flag_suspects",
     "record_tracked",
     "write_tracked_marker",
 }
@@ -375,6 +382,6 @@ def test_every_method_that_changes_a_volume_refuses_a_tracked_one(
     sha = _shas(ctx)[0]
     with read_only_guard(usb):
         for name, call in REFUSES.items():
-            with pytest.raises((TrackedReadOnlyError, ValidationError)):
+            with pytest.raises(TrackedReadOnlyError):
                 call(store, key, sha)
             ctx.rollback()

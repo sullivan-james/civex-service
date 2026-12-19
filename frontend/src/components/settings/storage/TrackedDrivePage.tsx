@@ -3,6 +3,7 @@ import { useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   trackedDrivesApi,
+  type AcceptReport,
   type CheckReport,
   type TrackedDrive,
   type TrackedFile,
@@ -53,6 +54,7 @@ export default function TrackedDrivePage() {
   const running = jobQ.data?.status === 'running'
   const [error, setError] = useState<string | null>(null)
   const [stopping, setStopping] = useState<TrackedFolder | null>(null)
+  const [accepting, setAccepting] = useState<string[] | null>(null)
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['tracked-drives'] })
@@ -143,6 +145,9 @@ export default function TrackedDrivePage() {
         {result?.kind === 'check_drive' && (
           <CheckSaid report={result.result as CheckReport} />
         )}
+        {result?.kind === 'accept_changes' && (
+          <AcceptSaid report={result.result as AcceptReport} />
+        )}
 
         {d.state === 'wrong_drive' && (
           <PickDrive
@@ -208,7 +213,8 @@ export default function TrackedDrivePage() {
             state="changed"
             title={`Changed (${d.changed.toLocaleString()})`}
             note="These files are not as Civex fingerprinted them. Their records still point at the old content, which is not here."
-            onAccepted={refresh}
+            busy={running}
+            onAccept={setAccepting}
           />
         )}
         {d.missing > 0 && (
@@ -221,6 +227,23 @@ export default function TrackedDrivePage() {
         )}
       </div>
 
+      {accepting && (
+        <ConfirmDialog
+          title={
+            accepting.length === 1
+              ? 'Use this file as it is now?'
+              : `Use ${accepting.length.toLocaleString()} files as they are now?`
+          }
+          body="Civex reads each again. Records that used the old content switch to the new one, unless the old content is still kept somewhere else."
+          confirmLabel="Use as they are now"
+          onConfirm={() => {
+            const paths = accepting
+            setAccepting(null)
+            void begin(() => trackedDrivesApi.accept(key, paths))
+          }}
+          onClose={() => setAccepting(null)}
+        />
+      )}
       {stopping && (
         <StopTracking
           driveKey={key}
@@ -252,6 +275,17 @@ function CheckSaid({ report }: { report: CheckReport }) {
       they were, {report.changed.toLocaleString()} changed,{' '}
       {report.missing.toLocaleString()} missing
       {report.back > 0 && ` · ${report.back.toLocaleString()} back`}
+    </p>
+  )
+}
+
+function AcceptSaid({ report }: { report: AcceptReport }) {
+  return (
+    <p className="text-sm text-fg-muted" role="status">
+      {report.accepted.toLocaleString()} files used as they are now ·{' '}
+      {report.records_moved.toLocaleString()} records follow them
+      {report.records_kept > 0 &&
+        ` · ${report.records_kept.toLocaleString()} kept the old content, which is kept elsewhere`}
     </p>
   )
 }
@@ -328,46 +362,32 @@ function FileList({
   state,
   title,
   note,
-  onAccepted,
+  busy = false,
+  onAccept,
 }: {
   driveKey: string
   state: TrackedFile['state']
   title: string
   note: string
-  onAccepted?: () => void
+  busy?: boolean
+  onAccept?: (paths: string[]) => void
 }) {
   const q = useQuery({
     queryKey: ['tracked-drives', driveKey, 'files', state],
     queryFn: () =>
       trackedDrivesApi.files(driveKey, { state: [state], limit: LIST }),
   })
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function accept(paths: string[]) {
-    setBusy(true)
-    setError(null)
-    try {
-      await trackedDrivesApi.accept(driveKey, paths)
-      onAccepted?.()
-    } catch (e) {
-      setError(errorMessage(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
   const rows = q.data ?? []
   return (
     <Card
       title={title}
       flush
       action={
-        onAccepted && rows.length > 0 ? (
+        onAccept && rows.length > 0 ? (
           <Button
             size="sm"
             disabled={busy}
-            onClick={() => void accept(rows.map((r) => r.path))}
+            onClick={() => onAccept(rows.map((r) => r.path))}
           >
             Use all as they are now
           </Button>
@@ -375,7 +395,7 @@ function FileList({
       }
     >
       <p className="px-4 pt-3 text-sm text-fg-muted">{note}</p>
-      <FormError message={error} />
+      {q.error && <FormError message={errorMessage(q.error)} />}
       <DataTable
         layout="auto"
         rows={rows}
@@ -389,14 +409,14 @@ function FileList({
           },
           { key: 'size', header: 'Size', render: (r) => formatSize(r.size) },
         ]}
-        {...(onAccepted
+        {...(onAccept
           ? {
               actionsWidth: '10rem',
               actions: (r: TrackedFile) => (
                 <Button
                   size="sm"
                   disabled={busy}
-                  onClick={() => void accept([r.path])}
+                  onClick={() => onAccept([r.path])}
                 >
                   Use as it is now
                 </Button>

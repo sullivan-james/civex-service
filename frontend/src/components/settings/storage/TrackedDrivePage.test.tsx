@@ -83,7 +83,11 @@ beforeEach(() => {
           done: false,
           examples: [],
         })
-      if (p === `${base}/accept`) return json({ accepted: 1 })
+      if (p === `${base}/accept`)
+        return json(
+          { id: 'j1', kind: 'accept_changes', status: 'running', run_id: null },
+          202,
+        )
       if (p === '/api/file-imports/jobs/j1')
         return json({ id: 'j1', kind: 'pick_drive', status: 'running' })
       return json({})
@@ -116,6 +120,12 @@ describe('a tracked drive’s page', () => {
     expect(screen.getByText('Changed (1)')).toBeInTheDocument()
     await userEvent.click(
       await screen.findByRole('button', { name: 'Use as it is now' }),
+    )
+    // Records may switch content: asked first.
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: 'Use as they are now',
+      }),
     )
     expect(calls).toContainEqual({
       method: 'POST',

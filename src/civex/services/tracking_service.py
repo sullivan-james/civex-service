@@ -132,6 +132,16 @@ class UntrackPlan:
     examples: list[str] = field(default_factory=list)
 
 
+@dataclass
+class AcceptReport:
+    accepted: int = 0  # files fingerprinted again
+    records_moved: int = 0  # records now using the new content
+    # Records left on the old content, which is still held elsewhere (another
+    # drive, Civex storage, or the host): never switched without the person.
+    records_kept: int = 0
+    stopped: bool = False
+
+
 class FileChangedWhileRead(OSError):
     """The file changed while it was being fingerprinted."""
 
@@ -445,19 +455,42 @@ class TrackingService:
     ) -> FileRef:
         """Fingerprint a file of the drive and record it as tracked (in this
         transaction: the caller commits it with the records that cite it). A
-        file tracked already and as it was then is not read again."""
+        file tracked already and as it was then is not read again (one
+        missing before is used again); one tracked already but not as it was
+        is flagged changed, never fingerprinted again here: the person
+        accepts it (`accept`)."""
         known = tracked_index.get(self._session, key, [path]).get(path)
-        if known is not None and known.state == OK:
+        if known is not None:
+            full = self.root(key) / path
             try:
-                st = os.lstat(self.root(key) / path)
+                st = os.lstat(full)
             except OSError:
                 st = None
-            if st is not None and tracked_unchanged(st, known):
-                self._store.record_tracked(key, [known])
+            if (
+                st is not None
+                and known.state != CHANGED
+                and tracked_unchanged(st, known)
+                and str(full) not in SUSPECT
+            ):
+                back = Tracked(known.path, known.sha256, known.size, known.mtime_ns, OK)
+                self._store.record_tracked(key, [back])
                 return FileRef(known.sha256, filename, known.size, key)
+            if st is not None:
+                self.flag_changed(key, [known])
+                raise FileChangedWhileRead(
+                    f"{path} has changed since Civex fingerprinted it: use it as "
+                    "it is now on the drive's page"
+                )
         row = self.fingerprint(key, path, stop=stop, pace=pace)
         self._store.record_tracked(key, [row])
         return FileRef(row.sha256, filename, row.size, key)
+
+    def flag_changed(self, key: str, rows: list[Tracked]) -> None:
+        """These files of the drive are not as fingerprinted: flagged changed,
+        and the copies no ok file holds any more forgotten (nothing on the
+        drive is touched)."""
+        tracked_index.set_state(self._session, key, [r.path for r in rows], CHANGED)
+        self._store.forget_tracked_copies(key, {r.sha256 for r in rows})
 
     # -- checking what is there ---------------------------------------------
 
@@ -484,13 +517,22 @@ class TrackingService:
             )
         report = CheckReport()
         root = self.root(key)
+        self._store.flag_suspects()
         for rows in tracked_index.iter_rows(
             self._session, key, prefix=folder.strip("/"), batch=CHECK_BATCH
         ):
             if should_stop is not None and should_stop():
                 report.stopped = True
                 break
-            self._check_rows(key, root, rows, report)
+            if not self._check_rows(key, root, rows, report):
+                # The drive went while it was looked at: what this batch
+                # found is not taken as files gone.
+                self._ctx.rollback()
+                report.stopped = True
+                raise ValidationError(
+                    f"'{self._volumes()[key].display}' went away while it was "
+                    "checked. Nothing more was flagged; check again once it is back."
+                )
             self._ctx.commit()
             if progress is not None:
                 progress(report)
@@ -498,7 +540,9 @@ class TrackingService:
 
     def _check_rows(
         self, key: str, root: Path, rows: list[Tracked], report: CheckReport
-    ) -> None:
+    ) -> bool:
+        """Look at one batch; False (nothing changed) when files were not
+        found because the drive itself is no longer there."""
         to_state: dict[str, list[str]] = {OK: [], CHANGED: [], MISSING: []}
         for row in rows:
             report.looked += 1
@@ -517,6 +561,9 @@ class TrackingService:
                 if now == OK:
                     report.back += 1
             setattr(report, now, getattr(report, now) + 1)
+        if any(r.state != MISSING for r in rows if r.path in set(to_state[MISSING])):
+            if not self._still_here(key, root):
+                return False
         for state, paths in to_state.items():
             if paths:
                 tracked_index.set_state(self._session, key, paths, state)
@@ -532,6 +579,18 @@ class TrackingService:
         }
         if gone:
             self._store.forget_tracked_copies(key, gone)
+        return True
+
+    def _still_here(self, key: str, root: Path) -> bool:
+        """The drive is where it was looked at, as itself (its marker, or for
+        a drive without one, its root)."""
+        vc = self._volumes()[key]
+        try:
+            if vc.marker:
+                return read_marker(root) == vc.id
+            return root.is_dir()
+        except OSError:
+            return False
 
     # -- a drive whose marker is gone: picked by hand ---------------------------
 
@@ -590,7 +649,15 @@ class TrackingService:
         stored.path = fs_locations.normalise(str(root))
         vc.path = stored.path
         assert vc.id
-        if self._store._write_marker(root, vc.id):
+        if marker and marker != vc.id:
+            # Another project's marker (or an old one of this drive): kept, and
+            # taken as this drive's id, so neither loses the drive.
+            log.warning(
+                "Tracked drive %s picked at %s: took its marker %s", key, root, marker
+            )
+            stored.id = vc.id = marker
+            stored.marker = vc.marker = True
+        elif self._store._write_marker(root, vc.id):
             stored.marker = vc.marker = True
         else:
             stored.marker = vc.marker = False
@@ -657,34 +724,66 @@ class TrackingService:
 
     # -- changed files: the person decides --------------------------------------
 
-    def accept(self, ref: str, paths: list[str]) -> int:
-        """Use these changed files as they are now: fingerprint each again,
-        and point the records that used its old content from this drive at
-        the new content (their history says so). Answers how many."""
+    def accept(
+        self,
+        ref: str,
+        paths: list[str],
+        should_stop: Callable[[], bool] | None = None,
+    ) -> AcceptReport:
+        """Use these changed files as they are now: fingerprint each again
+        (each committed as it is done). The records that used a file's old
+        content follow it to the new content (their history says so) only
+        when the old content is held nowhere else: not by another file of a
+        tracked drive, not in Civex storage, not on the host. Otherwise they
+        keep it, as nothing says they came from this file."""
         self.offered()
         key = self._key(ref)
         rows = tracked_index.get(self._session, key, paths)
-        done = 0
+        report = AcceptReport()
         for path in paths:
+            if should_stop is not None and should_stop():
+                report.stopped = True
+                break
             row = rows.get(path)
             if row is None or row.state != CHANGED:
                 continue
-            new = self.fingerprint(key, path)
+            new = self.fingerprint(key, path, stop=should_stop)
             SUSPECT.discard(str(self.root(key) / path))
+            self._store.record_tracked(key, [new])
+            self._store.forget_tracked_copies(key, [row.sha256])
             users = [
                 p
                 for p in self._refs.pointers([row.sha256]).get(row.sha256, [])
-                if p.live and p.record_id is not None and p.volume in (key, None)
+                if p.live and p.record_id is not None
             ]
-            self._store.record_tracked(key, [new])
-            self._store.forget_tracked_copies(key, [row.sha256])
-            for p in users:
-                self._repoint(
-                    str(p.record_id), row.sha256, new, posixpath.basename(path)
-                )
-            done += 1
-        self._ctx.commit()
-        return done
+            if users and new.sha256 != row.sha256:
+                if self._held_elsewhere(row.sha256):
+                    report.records_kept += len(users)
+                else:
+                    for p in users:
+                        self._repoint(
+                            str(p.record_id), row.sha256, new, posixpath.basename(path)
+                        )
+                    report.records_moved += len(users)
+            report.accepted += 1
+            self._ctx.commit()
+        return report
+
+    def _held_elsewhere(self, sha: str) -> bool:
+        """Whether content is still held anywhere known: a copy on any drive
+        (the drive's own was just forgotten), or the host has it."""
+        if self._store.copies([sha]).get(sha):
+            return True
+        from sqlalchemy import select
+
+        from civex.db.models import ServerFile
+
+        return (
+            self._session.execute(
+                select(ServerFile.sha256).where(ServerFile.sha256 == sha)
+            ).first()
+            is not None
+        )
 
     def _repoint(self, record_id: str, old: str, new: Tracked, name: str) -> None:
         rec = self._ctx.record_svc.get(record_id)
