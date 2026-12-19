@@ -60,6 +60,21 @@ def test_a_copy_records_where_it_came_from(
     assert meta.derived_from == {"project_id": origin, "release": None}
 
 
+def test_a_copy_that_fails_records_no_origin(
+    ctx: AppContext, others: Projects, tmp_path: Path, monkeypatch
+):
+    path = _bundle(ctx, tmp_path)
+    copy = others("copy")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("the disk filled up")
+
+    monkeypatch.setattr(copy.bundle_svc, "_import", broken)
+    with pytest.raises(RuntimeError):
+        copy.bundle_svc.import_bundle(path, copy=True)
+    assert copy.sync_repo.meta().derived_from is None
+
+
 def test_reading_a_bundle_in_is_not_a_copy_unless_said(
     ctx: AppContext, others: Projects, tmp_path: Path
 ):

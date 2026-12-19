@@ -8,9 +8,12 @@ no list, count, search, summary, export or lookup can show it and a direct
 request for it finds nothing (a 404, never a 403). It is one rule applied at
 the one layer every query goes through, not a check each service must remember.
 
-`unscoped(session)` lifts it for the sync authority, which sees the whole
-project to settle a push and then asks `Permissions` about each thing itself.
-Nothing else should use it.
+`unscoped(session)` lifts it where a rule about the whole project needs every
+record and answers nothing about them: the sync authority, which sees the
+whole project to settle a push and then asks `Permissions` about each thing
+itself; the unit lock (`record_repo.field_holds_values`: whether any record
+holds a value, yes or no); and keeping an id on import (`_ids.id_if_free`:
+whether the id is taken anywhere). Nothing else should use it.
 """
 
 from __future__ import annotations
