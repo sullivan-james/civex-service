@@ -8,7 +8,7 @@ Moved verbatim from CLAUDE.md; the rules an agent needs before touching any file
 
 - Record `data` is a JSON/JSONB dict keyed by **field UUID**, translated to names at the service boundary (`RecordService._names_to_ids()`/`_ids_to_names()`). Everything above the service sees name-keyed data. Audit snapshots are also id-keyed.
 - Field types: `VALID_DTYPES` in `schema_service.py` is the authority. A `formula` stores nothing (see **Formula fields**).
-- `file`/`file_list`: `FileRef` dict(s) `{sha256, filename, size}`; bytes stored by content (`<sha[:2]>/<sha[2:]>`).
+- `file`/`file_list`: `FileRef` dict(s) `{sha256, filename, size, volume, media_type}`; `media_type` is judged from the name when stored (`file_refs.media_type_of`, Python's own table) and left out of a release's record hash; bytes stored by content (`<sha[:2]>/<sha[2:]>`).
 - `date`: ISO string at the precision written (`2019`, `2019-06`, `2019-06-14`); `domain/partial_dates.py`, mirrored by `frontend/src/utils/partialDates.ts`.
 - `datetime`: always a UTC ISO string. `RecordService.add`/`update` normalise via `_normalise_datetimes()`, reading an offset-less value as wall time in the field's `timezone` restriction, else the collection's, else UTC; DST gaps/overlaps are rejected; `update` skips echoed-back values. Logic in `domain/timezones.py`, mirrored by `frontend/src/utils/dates.ts`, which works to the second: datetime inputs need `step={1}`.
 - `geo`: GeoJSON geometry (WGS84, `[lon, lat]`), validated by `domain/geo.py` on every write; text forms via `geo.parse_text`/`geo.to_text`. Mirrored by `frontend/src/utils/geo.ts`; both are tested against the same table of examples.

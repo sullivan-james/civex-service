@@ -362,9 +362,10 @@ def record_hash(
 ) -> str:
     """A record's comparison hash (see the module docstring). `data` is keyed
     by field id, as stored; only the ids in `fields` (the stored fields of its
-    kind) count, blank values are left out and derived file keys stripped."""
+    kind) count, blank values are left out and derived file keys stripped,
+    with a file's media type (judged from its name, which is hashed)."""
     values = {
-        fid: strip_derived(value)
+        fid: _without_media_type(strip_derived(value))
         for fid, value in data.items()
         if fid in fields and value is not None and value != [] and value != ""
     }
@@ -379,6 +380,17 @@ def record_hash(
             ]
         )
     ).hexdigest()
+
+
+def _without_media_type(value: Any) -> Any:
+    """A value without the media type of the files it holds: worked out from
+    the file's name when it was stored, so it adds nothing to the hash, and a
+    file stored before files carried one hashes the same."""
+    if isinstance(value, dict) and isinstance(value.get("sha256"), str):
+        return {k: v for k, v in value.items() if k != "media_type"}
+    if isinstance(value, list):
+        return [_without_media_type(v) for v in value]
+    return value
 
 
 def read_structure(zf: zipfile.ZipFile) -> dict[str, Any] | None:
