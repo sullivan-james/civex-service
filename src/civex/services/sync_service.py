@@ -3319,6 +3319,9 @@ class SyncService:
                         raise
                     stays(sha, str(e))
                     return
+                except FileNotFoundError:  # it went while it was read
+                    settle(sha, "its copy here couldn't be read")
+                    return
                 finally:
                     f.close()
                     inflight = 0  # counted as settled when it is confirmed

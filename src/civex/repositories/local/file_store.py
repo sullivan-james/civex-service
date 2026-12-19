@@ -200,6 +200,16 @@ def tracked_unchanged(st: os.stat_result, row: tracked_index.Tracked) -> bool:
     )
 
 
+class TrackedFileChanged(FileNotFoundError):
+    """A tracked file's content is not what was fingerprinted (found when it
+    was read through): to the reader, this content isn't here."""
+
+
+# Tracked files found changed while read, though their size and time were
+# not (paths): this process never uses them as their content again, and the
+# drive's next check flags them.
+SUSPECT: set[str] = set()
+
 # Tracked drives found by their marker away from their configured path (id ->
 # root), and when one was last looked for and not found.
 _FOLLOWED: dict[str, Path] = {}
@@ -211,43 +221,58 @@ class _CheckedRead:
     """A tracked file opened for reading: read through from the start, its
     bytes are hashed, and reaching the end with other content than the one
     asked for is an error (a file changed in a way its size and time don't
-    show). Reading parts of it (a seek) leaves the check to the receiver."""
+    show). A read anywhere but where the hashing got to (parts read out of
+    order) leaves the check to the receiver."""
 
-    def __init__(self, f: BinaryIO, sha256: str, where: str) -> None:
+    def __init__(self, f: BinaryIO, sha256: str, where: str, size: int) -> None:
         self._f = f
         self._sha = sha256
         self._where = where
+        self._size = size
         self._hash: Any = hashlib.sha256()
-        self._pos = 0
+        self._pos = 0  # bytes hashed
+        self._at = 0  # where the next read starts
 
     def _saw(self, data: bytes | memoryview) -> None:
+        at, self._at = self._at, self._at + len(data)
         if self._hash is None:
+            return
+        if at != self._pos:
+            self._hash = None
             return
         if len(data):
             self._hash.update(data)
             self._pos += len(data)
-            return
+            if self._pos < self._size:
+                return
         digest, self._hash = self._hash.hexdigest(), None
         if digest != self._sha:
-            raise OSError(f"{self._where} has changed since Civex fingerprinted it")
+            # Not used as this content again (`_tracked_present`) until a
+            # check flags it changed for the person.
+            SUSPECT.add(self._where)
+            raise TrackedFileChanged(
+                f"{self._where} has changed since Civex fingerprinted it"
+            )
 
     def read(self, n: int = -1) -> bytes:
+        if n == 0:
+            return b""
         data = self._f.read(n)
         self._saw(data)
-        if n is None or n < 0:
+        if n < 0:
             self._saw(b"")
         return data
 
     def readinto(self, buf: Any) -> int:
+        if not len(buf):
+            return 0
         got = self._f.readinto(buf)  # type: ignore[attr-defined]
         self._saw(memoryview(buf)[:got])
         return got
 
     def seek(self, offset: int, whence: int = 0) -> int:
-        at = self._f.seek(offset, whence)
-        if at != self._pos:
-            self._hash = None
-        return at
+        self._at = self._f.seek(offset, whence)
+        return self._at
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._f, name)
@@ -1264,7 +1289,7 @@ class VolumeAwareFileObjectStore:
             except BaseException:
                 f.close()
                 raise
-            return _CheckedRead(f, sha256, str(path))  # type: ignore[return-value]
+            return _CheckedRead(f, sha256, str(path), rows[0].size)  # type: ignore[return-value]
         return f
 
     def exists(self, sha256: str) -> bool:
@@ -2610,6 +2635,8 @@ class VolumeAwareFileObjectStore:
         and modification time it was fingerprinted with (the check made on
         every use of a tracked file), else None."""
         for path, row in self._tracked_rows(sha256, volume):
+            if str(path) in SUSPECT:
+                continue
             try:
                 st = self._stat(volume, path)
             except (OSError, VolumeNotResponding):

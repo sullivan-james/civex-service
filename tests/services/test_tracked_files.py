@@ -314,3 +314,27 @@ def test_tracking_is_refused_where_disks_are_not_read(
         ctx.tracking_svc.drives()
     with pytest.raises(FeatureUnavailableError):
         track(ctx, usb / "survey")
+
+
+def test_a_file_read_through_is_hashed_and_a_silent_change_fails(
+    ctx: AppContext, usb: Path
+):
+    track(ctx, usb / "survey")
+    store = ctx.file_svc._store
+    path = usb / "survey/site_A/2024-03-14/cam2_0412.tif"
+    sha = next(
+        r.sha256
+        for r in tracked_index.page(ctx._session, _drive(ctx).key)
+        if r.path.endswith("cam2_0412.tif")
+    )
+    with store.open(sha) as f:  # sized first, as an upload does
+        f.seek(0, 2)
+        f.seek(0)
+        assert f.read() == FILES["survey/site_A/2024-03-14/cam2_0412.tif"]
+    st = path.stat()
+    path.write_bytes(b"Q" * st.st_size)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    with store.open(sha) as f:
+        with pytest.raises(OSError, match="changed since"):
+            while f.read(100):
+                pass
