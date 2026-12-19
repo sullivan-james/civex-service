@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from typing import Any, cast
 
 from civex import __version__
-from civex.domain import hlc
+from civex.domain import hlc, units
 from civex.domain.audit_diff import (
     AFTER,
     BEFORE,
@@ -44,6 +44,7 @@ from civex.domain.scopes import GLOBAL, LOCAL
 from civex.services.sync_scope import FeedShaper
 from civex.domain.sync_page import budget as page_budget, json_size, take
 from civex.domain.sync import (
+    values_set,
     APPLIED,
     CAPABILITIES,
     SNAPSHOT_PAGE_BYTES,
@@ -176,13 +177,10 @@ class SyncAuthorityService:
         # for the changes `_take` settles one at a time; None outside a push.
         self._cache: IncomingCache | None = None
         self._push_started = 0.0  # when the push now settling began (monotonic)
-        # The fields' restrictions the pushing device had (`_unit_moved`):
-        # those it sent in this push, taken or refused (field id -> its
-        # restrictions), and the changes others made after the oldest record
-        # change of the push was made (read once, `rule_changes_by_others`).
-        self._sent_rules: dict[uuid.UUID, Any] = {}
-        self._rules_after: int | None = None
-        self._rule_changes: dict[uuid.UUID, list[tuple[int, Any]]] | None = None
+        # Field id -> (name as shown, restrictions) here, as read for the
+        # push being settled (`_unit_moved`); emptied when a change to the
+        # structure is settled.
+        self._field_units: dict[uuid.UUID, tuple[str, dict[str, Any]] | None] = {}
         # How many deletes (or restores) `_prefetch_changes` reads at once, and
         # how many of those are not yet judged.
         self._stretch = 16
@@ -441,11 +439,7 @@ class SyncAuthorityService:
         # project's records only where the question is its own: see `sees`)
         cache.sees = self._sees
         self._cache = cache
-        self._sent_rules, self._rule_changes = {}, None
-        self._rules_after = min(
-            (e.base_seq or 0 for e in taken if e.entity_type == "record"),
-            default=None,
-        )
+        self._field_units = {}
         position = 0
         self._push_started = time.monotonic()
         self._stretch, self._stretch_left = 16, 0
@@ -453,8 +447,7 @@ class SyncAuthorityService:
             self._settle_push(who, taken, results, cache, position)
         finally:
             self._cache = None
-            self._sent_rules, self._rule_changes = {}, None
-            self._rules_after = None
+            self._field_units = {}
         self._log_push(who, entries, results)
         return PushResult(results, self._repo.head_seq())
 
@@ -543,7 +536,8 @@ class SyncAuthorityService:
                         if len(action) == 1
                         else self._settle_action(who, action)
                     )
-                    self._note_sent_rules(action, answers)
+                    if any(e.entity_type in KEPT_STRUCTURE for e in action):
+                        self._field_units.clear()  # (a unit may have changed)
                     settled += answers
                     if len(action) == 1 and settled[-1].replayed:
                         pass  # answered from before: nothing was written
@@ -1148,7 +1142,7 @@ class SyncAuthorityService:
             return shape, REFUSAL_INVALID
         if self._policy and (denied := self._policy.refuses(who, entry)):
             return denied, REFUSAL_PERMISSION
-        if entry.entity_type == "record" and (moved := self._unit_moved(who, entry)):
+        if entry.entity_type == "record" and (moved := self._unit_moved(entry)):
             return moved, REFUSAL_INVALID
         if self._readable is not None and entry.entity_type == "record":
             # Citing a file makes it the record's, readable by whoever reads
@@ -1377,55 +1371,34 @@ class SyncAuthorityService:
             for entry in action
         ]
 
-    def _note_sent_rules(
-        self, action: list[SyncEntry], answers: list[OpResult]
-    ) -> None:
-        """The fields' restrictions the device sent in this push, whether
-        taken or not (refused now, or answered as refused before): the values
-        it sets for them later in the push were entered under those
-        (`_unit_moved`). One deferred is not answered yet."""
-        status = {r.op_id: r.status for r in answers}
-        for e in action:
-            if e.entity_type != "field" or status.get(e.id) in (None, DEFERRED):
-                continue
-            _, now = _said(e)
-            if "restrictions" in now:
-                self._sent_rules[e.entity_id] = now["restrictions"]
-
-    def _unit_moved(self, who: Principal, entry: SyncEntry) -> str | None:
-        """Why a record's change can't be taken: it sets a value for a field
-        whose unit here differs from the one the device had when the change
-        was made, so the value would be read in a unit it was not entered in.
-        The device had the field as it sent it earlier in this push (taken or
-        refused), else as it was before the first change anyone else made to
-        its restrictions after the change's feed position (`base_seq`). The
-        unit lock's one rule decides (`ProjectRules.units_moved`). A refusal
-        in an earlier push is not remembered: the device does not send that
-        change again, and may since have let it go."""
-        if entry.action not in ("create", "update"):
-            return None
-        valued = _valued_fields(entry)
+    def _unit_moved(self, entry: SyncEntry) -> str | None:
+        """Why a record's change can't be taken: it gives a value to a field
+        whose unit here differs from the one the device stamped it with
+        (`SyncEntry.units`, `units.stamp_differs`), so the value would be read
+        in a unit it was not entered in. Nothing stored is converted."""
+        valued = values_set(entry)
         if not valued:
             return None
-        had: dict[uuid.UUID, Any] = {}
-        for fid in valued:
-            if fid in self._sent_rules:
-                had[fid] = self._sent_rules[fid]
+        ids: list[uuid.UUID] = []
+        for key in valued:
+            try:
+                ids.append(uuid.UUID(key))
+            except ValueError:
                 continue
-            if self._rule_changes is None:
-                self._rule_changes = self._repo.rule_changes_by_others(
-                    self._rules_after or 0, who.device_id
-                )
-            base = entry.base_seq or 0
-            first = next(
-                (b for s, b in self._rule_changes.get(fid, ()) if s > base), _NONE
-            )
-            if first is not _NONE:
-                had[fid] = first
-        if not had:
-            return None
-        moved = self._rules.units_moved(had)
-        return moved[1] if moved else None
+        if missing := {i for i in ids if i not in self._field_units}:
+            found = self._rules.field_units(missing)
+            for fid in missing:
+                self._field_units[fid] = found.get(fid)
+        stamps = entry.units or {}
+        for fid in ids:
+            here = self._field_units.get(fid)
+            if here is None:
+                continue  # (not a field here, or a formula: judged elsewhere)
+            name, rules = here
+            stamp = stamps.get(str(fid))
+            if units.stamp_differs(stamp, rules):
+                return units.moved_message(name, stamp, rules)
+        return None
 
     def _refuse_structure(
         self, who: Principal, entry: SyncEntry, why: str, code: str = UNFIT_DATA
@@ -2285,36 +2258,6 @@ def _already_done(entry: SyncEntry, head: dict[str, Any]) -> bool:
 def _edited_since(base: dict[str, Any] | None, head: dict[str, Any]) -> bool:
     """Whether head differs from what an edit started from."""
     return _comparable(base or {}) != _comparable(head)
-
-
-_NONE: Any = object()
-
-
-def _said(entry: SyncEntry) -> tuple[dict[str, Any], dict[str, Any]]:
-    """An entry's two sides as far as it says (a delta's: only what changed)."""
-    if entry.delta is not None:
-        who = identity(entry.new_data)
-        return (
-            apply_delta(who, entry.delta, BEFORE) or {},
-            apply_delta(who, entry.delta, AFTER) or {},
-        )
-    return entry.old_data or {}, entry.new_data or {}
-
-
-def _valued_fields(entry: SyncEntry) -> list[uuid.UUID]:
-    """The fields a record's change gives a value (not null) that it did not
-    have before."""
-    before, after = _said(entry)
-    was = before.get("data") or {}
-    out: list[uuid.UUID] = []
-    for key, value in (after.get("data") or {}).items():
-        if value is None or was.get(key) == value:
-            continue
-        try:
-            out.append(uuid.UUID(str(key)))
-        except ValueError:
-            continue
-    return out
 
 
 def _changed_after(entry: SyncEntry, others: int | None) -> bool:

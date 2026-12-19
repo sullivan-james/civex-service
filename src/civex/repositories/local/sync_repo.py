@@ -72,7 +72,10 @@ from civex.domain.file_refs import named_file_refs
 from civex.domain.audit_diff import SLIM, entry_snapshots
 from civex.domain.merge import value_at
 from civex.domain.sync_page import ACTION_ENTRIES_MAX, budget, take
+from civex.domain import units
+from civex.repositories.local import _unit_stamps as unit_stamps
 from civex.domain.sync import (
+    values_set,
     KEPT_STRUCTURE,
     NOT_SYNCED_KINDS,
     LoginRequestDTO,
@@ -2411,7 +2414,69 @@ class LocalSyncRepository:
                     .all()
                     if r.id not in seen
                 ]
-        return self._entries(rows)
+        return self.stamp_units(self._entries(rows))
+
+    def stamp_units(self, entries: list[SyncEntry]) -> list[SyncEntry]:
+        """Each record change (in place) stamped with the unit this copy had
+        for every field it gives a value (`SyncEntry.units`): the field's unit
+        now, unless a change from the authority gave it another after the
+        entry was written (`_unit_stamps`): then the one before. Fields read
+        once for the whole batch."""
+        wanted: dict[uuid.UUID, str] = {}
+        for e in entries:
+            for key in values_set(e):
+                try:
+                    wanted[uuid.UUID(key)] = key
+                except ValueError:
+                    continue
+        if not wanted:
+            return entries
+        now: dict[str, list[str | None] | None] = {}
+        ids = sorted(wanted, key=str)
+        for at in range(0, len(ids), 500):
+            for fid, rules in self._s.execute(
+                select(Field.id, Field.restrictions).where(
+                    Field.id.in_(ids[at : at + 500])
+                )
+            ):
+                now[wanted[fid]] = units.stamp_of(rules)
+        frozen = unit_stamps.held(self._s)
+        order: dict[uuid.UUID, int] = {}
+        if frozen:
+            order = self._local_seqs([e.id for e in entries])
+        for e in entries:
+            mine: dict[str, list[str | None]] = {}
+            for key in values_set(e):
+                stamp = now.get(key)
+                at = order.get(e.id, 0)
+                for upto, then in frozen.get(key, ()):
+                    if upto >= at:
+                        stamp = then  # (its unit before the first change after it)
+                        break
+                if stamp is not None:
+                    mine[key] = stamp
+            e.units = mine or None
+        return entries
+
+    def unit_changing(
+        self,
+        field_id: uuid.UUID,
+        before: dict[str, Any] | None,
+        after: dict[str, Any] | None,
+    ) -> None:
+        """See `_unit_stamps.changed`."""
+        unit_stamps.changed(self._s, field_id, before, after)
+
+    def _local_seqs(self, ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        out: dict[uuid.UUID, int] = {}
+        for at in range(0, len(ids), 500):
+            for i, seq in self._s.execute(
+                select(AuditLog.id, AuditLog.local_seq).where(
+                    AuditLog.id.in_(ids[at : at + 500])
+                )
+            ):
+                out[i] = int(seq or 0)
+        return out
 
     def count_pending(self) -> int:
         return (
@@ -2859,42 +2924,6 @@ class LocalSyncRepository:
         if floor:
             for rid in record_ids:
                 out[rid] = max(out.get(rid, 0), int(floor))
-        return out
-
-    def rule_changes_by_others(
-        self, after: int, device_id: str | None
-    ) -> dict[uuid.UUID, list[tuple[int, Any]]]:
-        """Fields whose restrictions anyone but `device_id` changed after feed
-        number `after` (the authority's own changes included): for each, in
-        feed order, (number, its restrictions before that change). What a
-        device that had applied the feed up to `after` still had."""
-        try:
-            mine = uuid.UUID(str(device_id)) if device_id else None
-        except ValueError:
-            mine = None
-        q = (
-            select(
-                AuditLog.entity_id,
-                AuditLog.hub_seq,
-                AuditLog.old_data,
-                AuditLog.new_data,
-                AuditLog.delta,
-            )
-            .where(
-                AuditLog.entity_type == "field",
-                AuditLog.action == "update",
-                AuditLog.hub_seq > after,
-            )
-            .order_by(AuditLog.hub_seq)
-        )
-        if mine is not None:
-            q = q.where(or_(AuditLog.device_id.is_(None), AuditLog.device_id != mine))
-        out: dict[uuid.UUID, list[tuple[int, Any]]] = {}
-        for fid, seq, old, new, delta in self._s.execute(q):
-            before, now = entry_snapshots(old, new, delta)
-            before, now = before or {}, now or {}
-            if before.get("restrictions") != now.get("restrictions"):
-                out.setdefault(fid, []).append((int(seq), before.get("restrictions")))
         return out
 
     def latest_hlc(self) -> str | None:

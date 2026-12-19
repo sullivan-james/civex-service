@@ -198,20 +198,42 @@ def unit_changes(before: dict | None, after: dict | None) -> bool:
     return was_code is not None and was_code != now_code
 
 
-def moved_message(field: str, was: dict | None, now: dict | None) -> str:
-    """Why a value entered under one unit is not taken where the field now has
-    another."""
+def stamp_differs(stamp: list | tuple | None, restrictions: dict | None) -> bool:
+    """Whether a value entered under `stamp` (a device's [symbol, code] for
+    the field, None for no unit: `SyncEntry.units`) would be read in another
+    unit under `restrictions`. The lock's rule (`unit_changes`), and more: a
+    value entered with no unit is not taken where the field now has one. A
+    unit given to values already held says what they were; a value entered
+    without one says nothing, and could be in any unit. A code given to the
+    same plain label is the same unit."""
+    was_unit, was_code = (stamp or (None, None))[:2]
+    now_unit, now_code = unit_of(restrictions)
+    if was_unit != now_unit:
+        return True
+    return was_code is not None and was_code != now_code
 
-    def show(rules: dict | None) -> str:
-        symbol, code = unit_of(rules)
+
+def stamp_of(restrictions: dict | None) -> list[str | None] | None:
+    """A field's unit as a device stamps it (`SyncEntry.units`): [canonical
+    symbol, UCUM code or None], None for no unit."""
+    symbol, code = unit_of(restrictions)
+    return [symbol, code] if symbol is not None else None
+
+
+def moved_message(field: str, was: list | tuple | None, now: dict | None) -> str:
+    """Why a value entered under one unit (a stamp, `stamp_of`) is not taken
+    where the field now has another."""
+
+    def show(symbol: str | None, code: str | None) -> str:
         if symbol is None:
             return "no unit"
         return f"{symbol} ({code})" if code and code != symbol else symbol
 
+    then = show(*(was or (None, None))[:2])
+    here = show(*unit_of(now))
     return (
-        f"'{field}' is in {show(now)} here, but this value was entered in "
-        f"{show(was)}, and nothing stored is converted: enter it again in "
-        f"{show(now)}, or add a field for {show(was)}."
+        f"'{field}' is in {here} here, but this value was entered in {then}, "
+        f"and nothing stored is converted: enter it again in {here}."
     )
 
 
