@@ -753,8 +753,8 @@ class BundleService:
         result = ImportResult()
         with self._open(path) as zf:
             manifest = self._manifest(zf)
-            if copy:
-                self._derive_from(zf, manifest)
+            # (asked before anything is read in, recorded once all of it is)
+            origin = self._origin(zf, manifest) if copy else None
             if self._batch is not None:
                 with self._batch("import", label or path.name):
                     self._import(
@@ -764,23 +764,22 @@ class BundleService:
                 self._import(
                     zf, manifest, result, progress, install_code, workflows_off
                 )
+        if origin is not None and self.set_derived_from is not None:
+            self.set_derived_from(origin)
         if self._after_bulk_write is not None and result.records_added:
             self._after_bulk_write()
         return result
 
-    def _derive_from(self, zf: zipfile.ZipFile, manifest: Manifest) -> None:
-        """Record that this project is a copy of the bundle's: the one place a
-        project's origin is set."""
-        if self.set_derived_from is None:
-            return
+    def _origin(self, zf: zipfile.ZipFile, manifest: Manifest) -> dict[str, Any]:
+        """Where a copy made from this bundle comes from (`derived_from`, set
+        by `import_bundle` once the copy is whole: the one place a project's
+        origin is set). A bundle of this very project is refused."""
         ours = str(self.project_id()) if self.project_id else None
         if manifest.project_id is not None and manifest.project_id == ours:
             raise ValidationError(
                 "This bundle is of this project: a copy is made into a new one"
             )
-        self.set_derived_from(
-            {"project_id": manifest.project_id, "release": _release_name(zf)}
-        )
+        return {"project_id": manifest.project_id, "release": _release_name(zf)}
 
     def add_design(
         self, schemas: list[dict[str, Any]], collections: list[dict[str, Any]]
