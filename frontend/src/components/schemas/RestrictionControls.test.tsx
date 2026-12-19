@@ -191,6 +191,19 @@ describe('unit and precision controls', () => {
     expect(rules()).toEqual({ unit: 'umol/kg', unit_code: 'umol/kg' })
   })
 
+  it('drops a code given with the unit it changes', async () => {
+    render(
+      <Harness
+        d={desc('unit', 'unit', 'Unit')}
+        initial={{ unit: 'umol/kg', unit_code: 'umol/kg' }}
+      />,
+    )
+    const input = screen.getByLabelText('Unit')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'm')
+    expect(rules()).toEqual({ unit: 'm' })
+  })
+
   it('omits the default precision', async () => {
     render(<Harness d={desc('precision', 'precision', 'Least precise')} />)
     await userEvent.selectOptions(

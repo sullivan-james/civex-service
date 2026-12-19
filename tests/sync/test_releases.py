@@ -30,7 +30,7 @@ def test_a_release_sent_anyway_is_refused_and_not_kept(project, authority):
 
 
 def test_the_protocol_moved_on_and_release_is_no_kind_any_more():
-    assert PROTOCOL_MAX == 8
+    assert PROTOCOL_MAX == 9
     assert NOT_SYNCED_KINDS == {"release"}
     assert all("release" not in kinds_for(p) for p in range(3, PROTOCOL_MAX + 1))
 
