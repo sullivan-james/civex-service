@@ -31,6 +31,7 @@ from civex.server.routers import (
     export_definitions,
     file_access,
     imports,
+    file_imports,
     files,
     jobs,
     legal,
@@ -474,6 +475,7 @@ def api_routers(
         (record_files.router, None),
         (export_definitions.router, None),
         (imports.router, None),
+        (file_imports.router, features_.SERVER_PATH_IMPORT),
         (file_access.router, None),
         (files.router, None),
         # Edited in `_civex/` on a machine, or in the library on a host; the

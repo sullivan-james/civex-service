@@ -1,0 +1,426 @@
+"""Bringing a folder on this computer in as records (`FileImportService`).
+
+Only where the host reads folders on its own computer
+(`features.SERVER_PATH_IMPORT`): never a host serving other people's
+projects. Long work (a scan, a check, a run, a decision) is a background job
+(`file_import_jobs`) polled at `/file-imports/jobs/{id}`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, is_dataclass
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
+
+from civex.context import AppContext, context_factory
+from civex.domain import file_import as fi
+from civex.domain.exceptions import NotFoundError, ValidationError
+from civex.services.file_import_jobs import CHECK, DECIDE, RUN, SCAN, ImportJob, jobs
+from civex.services.file_import_runs import RUNNING, STOPPED, RunInfo
+from civex.server.deps import get_ctx
+
+router = APIRouter(prefix="/file-imports", tags=["file imports"])
+
+
+class RuleModel(BaseModel):
+    field: str = Field(description="The field the rule fills.")
+    dtype: str = Field(
+        "string", description="string, integer, float, date or datetime."
+    )
+    patterns: list[str] = Field(
+        description="Regular expressions over the file's path relative to the "
+        "folder (parts joined by /), tried in order; the first capture group "
+        "is the value (a date's named groups year, month, day...)."
+    )
+    label: str | None = Field(None, description="The field's label when it is made.")
+    create: bool = Field(False, description="Make the field when it isn't there.")
+    where: str = Field(
+        "", description="Where in the path the value is, said to a person."
+    )
+
+
+class SpecModel(BaseModel):
+    name: str = Field(description="What the import is called.")
+    collection: str = Field(description="The collection the records go in.")
+    kind: str = Field(description="The kind of record (its key).")
+    file_field: str = Field(description="The file field each file goes in.")
+    rules: list[RuleModel] = Field(
+        default_factory=list, description="How fields are read from paths."
+    )
+    extensions: list[str] = Field(
+        default_factory=list,
+        description="Only files with these extensions (.tif); empty: any.",
+    )
+    folders: list[str] = Field(
+        default_factory=list, description="Only these top-level folders; empty: all."
+    )
+    duplicates: dict[str, str] = Field(
+        default_factory=lambda: dict(fi.DEFAULTS),
+        description="For each kind of duplicate (same_file_same_values, "
+        "same_file_other_values, same_values_other_file), what to do: skip, "
+        "add, leave (out, for the person) or replace.",
+    )
+    keep: str = Field(
+        fi.COPY, description="copy: into Civex storage. track: not available yet."
+    )
+    kind_label: str | None = Field(
+        None, description="Makes the kind, so labelled, when it isn't there."
+    )
+    create_file_field: bool = Field(
+        False, description="Makes the file field when it isn't there."
+    )
+    new_collection: bool = Field(
+        False, description="Makes the collection: only when the person asked."
+    )
+    last_folder: str | None = Field(None, description="Where it last ran.")
+
+    def spec(self) -> fi.FileImportSpec:
+        return fi.FileImportSpec.from_dict(
+            {**self.model_dump(), "rules": [r.model_dump() for r in self.rules]}
+        )
+
+
+class SavedModel(BaseModel):
+    key: str = Field(description="The saved import's key.")
+    spec: SpecModel
+    runs: int = Field(description="How many times it has been run.")
+    last_run: dict[str, Any] | None = Field(None, description="Its latest run.")
+
+
+class FolderRequest(BaseModel):
+    folder: str = Field(description="A folder on this computer.")
+
+
+class ProposeRequest(BaseModel):
+    samples: list[str] = Field(description="Paths relative to the folder.")
+    spec: SpecModel | None = Field(
+        None, description="Only paths its rules don't read yet."
+    )
+
+
+class ProposedFieldModel(BaseModel):
+    rule: RuleModel
+    examples: list[Any] = Field(description="Values read from the sample paths.")
+
+
+class ProposalModel(BaseModel):
+    shape: str = Field(description="The shape of path, * where it varies.")
+    fields: list[ProposedFieldModel]
+    samples: int = Field(description="Sample paths of this shape.")
+    example: str = Field(description="One of them.")
+
+
+class PreviewRequest(BaseModel):
+    spec: SpecModel
+    samples: list[str] = Field(description="Paths relative to the folder.")
+
+
+class PreviewRow(BaseModel):
+    path: str
+    values: dict[str, Any] = Field(description="What the rules read.")
+    problem: str | None = Field(None, description="Why the path doesn't fit.")
+
+
+class CheckRequest(BaseModel):
+    spec: SpecModel
+    folder: str = Field(description="A folder on this computer.")
+
+
+class RunRequest(BaseModel):
+    spec: SpecModel
+    folder: str = Field(description="A folder on this computer.")
+    confirm_bytes: int | None = Field(
+        None,
+        description="The size the person was shown; needed above confirm_above bytes.",
+    )
+    limit: int | None = Field(None, ge=1, description="Only the first files (a try).")
+    saved: str | None = Field(
+        None, description="The saved import it runs (remembers the folder)."
+    )
+
+
+class ResumeRequest(BaseModel):
+    confirm_bytes: int | None = Field(None, description="The bytes left, as shown.")
+
+
+class DecideRequest(BaseModel):
+    case: str = Field(description="same_file_other_values or same_values_other_file.")
+    choice: str = Field(description="add, replace, or leave (out for good).")
+
+
+class JobModel(BaseModel):
+    id: str
+    kind: str = Field(description="scan, check, run or decide.")
+    run_id: str | None = None
+    status: str = Field(description="running, done, failed or stopped.")
+    progress: Any = None
+    result: Any = None
+    error: str | None = None
+
+
+class FileRowModel(BaseModel):
+    path: str
+    size: int
+    state: str
+    case: str | None = None
+    reason: str | None = None
+    values: dict[str, Any] | None = None
+    record_id: str | None = None
+
+
+def _plain(value: Any) -> Any:
+    if is_dataclass(value) and not isinstance(value, type):
+        return asdict(value)
+    return value
+
+
+def _job(job: ImportJob) -> JobModel:
+    return JobModel(
+        id=job.id,
+        kind=job.kind,
+        run_id=job.run_id,
+        status=job.status,
+        progress=_plain(job.progress),
+        result=_plain(job.result),
+        error=job.error,
+    )
+
+
+def _project(ctx: AppContext) -> str:
+    return str(ctx.config.project_root)
+
+
+def _shown(ctx: AppContext, info: RunInfo) -> dict[str, Any]:
+    """A run as the app shows it: one the server is not running now (it was
+    stopped with the server) is stopped."""
+    out = asdict(info)
+    if info.status == RUNNING and not any(
+        j.run_id == info.id for j in jobs.running(_project(ctx))
+    ):
+        out["status"] = STOPPED
+    return out
+
+
+def _saved(ctx: AppContext, s: Any) -> SavedModel:
+    return SavedModel(
+        key=s.key,
+        spec=SpecModel(**s.spec.to_dict()),
+        runs=s.runs,
+        last_run=_shown(ctx, s.last_run) if s.last_run else None,
+    )
+
+
+@router.get("", response_model=list[SavedModel])
+def list_saved(ctx: AppContext = Depends(get_ctx)) -> list[SavedModel]:
+    """The saved imports, to run again (on another folder with the same layout)."""
+    return [_saved(ctx, s) for s in ctx.file_import_svc.list_saved()]
+
+
+@router.get("/saved/{key}", response_model=SpecModel)
+def get_saved(key: str, ctx: AppContext = Depends(get_ctx)) -> SpecModel:
+    """One saved import."""
+    return SpecModel(**ctx.file_import_svc.get_saved(key).to_dict())
+
+
+@router.post("/saved", response_model=dict[str, str], status_code=201)
+def create_saved(body: SpecModel, ctx: AppContext = Depends(get_ctx)) -> dict[str, str]:
+    """Save an import to run again; answers its key. Changes nothing in the project."""
+    return {"key": ctx.file_import_svc.save(body.spec())}
+
+
+@router.put("/saved/{key}", response_model=dict[str, str])
+def update_saved(
+    key: str, body: SpecModel, ctx: AppContext = Depends(get_ctx)
+) -> dict[str, str]:
+    """Change a saved import."""
+    ctx.file_import_svc.get_saved(key)
+    return {"key": ctx.file_import_svc.save(body.spec(), key)}
+
+
+@router.delete("/saved/{key}", status_code=204)
+def delete_saved(key: str, ctx: AppContext = Depends(get_ctx)) -> None:
+    """Forget a saved import (its runs and records stay)."""
+    ctx.file_import_svc.delete_saved(key)
+
+
+def _start(
+    ctx: AppContext, kind: str, work: Any, run_id: str | None = None
+) -> JobModel:
+    return _job(
+        jobs.start(kind, _project(ctx), context_factory(ctx.project), work, run_id)
+    )
+
+
+@router.post("/scan", response_model=JobModel, status_code=202)
+def scan(body: FolderRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+    """Look at what a folder holds (names, sizes, counts; nothing is opened),
+    in the background: poll the job for its totals and sample paths."""
+    ctx.file_import_svc.check_folder(body.folder)
+    folder = body.folder
+    return _start(
+        ctx,
+        SCAN,
+        lambda c, stop, progress: c.file_import_svc.scan(folder, stop, progress),
+    )
+
+
+@router.post("/propose", response_model=list[ProposalModel])
+def propose(
+    body: ProposeRequest, ctx: AppContext = Depends(get_ctx)
+) -> list[ProposalModel]:
+    """The fields that vary between sample paths, for the person to confirm."""
+    out = ctx.file_import_svc.propose(
+        body.samples, body.spec.spec() if body.spec else None
+    )
+    return [ProposalModel(**asdict(p)) for p in out]
+
+
+@router.post("/teach", response_model=SpecModel)
+def teach(body: PreviewRequest, ctx: AppContext = Depends(get_ctx)) -> SpecModel:
+    """The import with the most common shape of the sample paths its rules
+    don't read yet added to its rules. Saves nothing."""
+    return SpecModel(
+        **ctx.file_import_svc.teach(body.spec.spec(), body.samples).to_dict()
+    )
+
+
+@router.post("/preview", response_model=list[PreviewRow])
+def preview(
+    body: PreviewRequest, ctx: AppContext = Depends(get_ctx)
+) -> list[PreviewRow]:
+    """What the rules read from each sample path."""
+    return [
+        PreviewRow(path=p, values=r.values, problem=r.problem)
+        for p, r in ctx.file_import_svc.preview(body.spec.spec(), body.samples)
+    ]
+
+
+@router.post("/check", response_model=JobModel, status_code=202)
+def check(body: CheckRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+    """What running the import on the folder would do (files, bytes, room,
+    what goes to the host, about how long), in the background."""
+    ctx.file_import_svc.check_folder(body.folder)
+    spec, folder = body.spec.spec(), body.folder
+    return _start(
+        ctx,
+        CHECK,
+        lambda c, stop, progress: c.file_import_svc.check(
+            spec,
+            folder,
+            stop,
+            lambda files, size: progress({"files": files, "bytes": size}),
+        ),
+    )
+
+
+def _run_job(ctx: AppContext, run_id: str) -> JobModel:
+    return _start(
+        ctx,
+        RUN,
+        lambda c, stop, progress: c.file_import_svc.run(run_id, stop, progress),
+        run_id,
+    )
+
+
+@router.post("/runs", response_model=JobModel, status_code=202)
+def start_run(body: RunRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+    """Copy the folder's files into Civex storage and make their records, in
+    the background. Above `confirm_above` bytes (from the check) the size
+    must be repeated in `confirm_bytes`."""
+    info = ctx.file_import_svc.start(
+        body.spec.spec(),
+        body.folder,
+        confirm_bytes=body.confirm_bytes,
+        limit=body.limit,
+        saved=body.saved,
+    )
+    return _run_job(ctx, info.id)
+
+
+@router.get("/runs", response_model=list[dict[str, Any]])
+def list_runs(
+    saved: str | None = Query(None, description="Only the runs of this saved import."),
+    ctx: AppContext = Depends(get_ctx),
+) -> list[dict[str, Any]]:
+    """The latest runs first."""
+    ctx.file_import_svc.offered()
+    return [_shown(ctx, r) for r in ctx.file_import_svc.runs.list(saved=saved)]
+
+
+@router.get("/runs/{run_id}", response_model=dict[str, Any])
+def get_run(run_id: str, ctx: AppContext = Depends(get_ctx)) -> dict[str, Any]:
+    """One run: how far it got, its counts, how it ended."""
+    ctx.file_import_svc.offered()
+    return _shown(ctx, ctx.file_import_svc.run_info(run_id))
+
+
+@router.post("/runs/{run_id}/resume", response_model=JobModel, status_code=202)
+def resume_run(
+    run_id: str, body: ResumeRequest, ctx: AppContext = Depends(get_ctx)
+) -> JobModel:
+    """Carry on a stopped run from where it got to."""
+    if any(j.run_id == run_id for j in jobs.running(_project(ctx))):
+        raise ValidationError("That run is running.")
+    ctx.file_import_svc.resume(run_id, confirm_bytes=body.confirm_bytes)
+    return _run_job(ctx, run_id)
+
+
+@router.get("/runs/{run_id}/files", response_model=list[FileRowModel])
+def run_files(
+    run_id: str,
+    case: str | None = Query(None, description="Only files left out in this case."),
+    after: str = Query("", description="Paths after this one (paging)."),
+    limit: int = Query(100, ge=1, le=500),
+    ctx: AppContext = Depends(get_ctx),
+) -> list[FileRowModel]:
+    """Files a run left out for the person, or couldn't fit or read."""
+    ctx.file_import_svc.offered()
+    return [
+        FileRowModel(
+            **{k: v for k, v in asdict(r).items() if k in FileRowModel.model_fields}
+        )
+        for r in ctx.file_import_svc.left_out(run_id, case, after, limit)
+    ]
+
+
+@router.post("/runs/{run_id}/decide", response_model=JobModel, status_code=202)
+def decide(
+    run_id: str, body: DecideRequest, ctx: AppContext = Depends(get_ctx)
+) -> JobModel:
+    """Do one thing with every file a run left out in a case, in the background."""
+    ctx.file_import_svc.run_info(run_id)
+    case, choice = body.case, body.choice
+    return _start(
+        ctx,
+        DECIDE,
+        lambda c, stop, progress: c.file_import_svc.decide(run_id, case, choice),
+        run_id,
+    )
+
+
+@router.get("/jobs", response_model=list[JobModel])
+def running_jobs(ctx: AppContext = Depends(get_ctx)) -> list[JobModel]:
+    """The scans, checks and runs going on now (the status bar)."""
+    ctx.file_import_svc.offered()
+    return [_job(j) for j in jobs.running(_project(ctx))]
+
+
+@router.get("/jobs/{job_id}", response_model=JobModel)
+def get_job(job_id: str, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+    """A scan, check, run or decision: its progress, then its result."""
+    job = jobs.get(job_id, _project(ctx))
+    if job is None:
+        raise NotFoundError("That job isn't here (the server may have restarted).")
+    return _job(job)
+
+
+@router.post("/jobs/{job_id}/stop", response_model=JobModel)
+def stop_job(job_id: str, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+    """Stop a job at its next chunk. A stopped run carries on later from where it got to."""
+    job = jobs.get(job_id, _project(ctx))
+    if job is None:
+        raise NotFoundError("That job isn't here.")
+    jobs.stop(job_id, _project(ctx))
+    return _job(job)

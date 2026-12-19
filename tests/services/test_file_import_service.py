@@ -206,3 +206,11 @@ def test_saved_imports(ctx: AppContext, drive: Path):
     assert first.runs == 1 and first.spec.last_folder == str(drive)
     ctx.file_import_svc.delete_saved("camera_survey_2")
     assert len(ctx.file_import_svc.list_saved()) == 1
+
+
+def test_teach_adds_the_shape_the_rules_do_not_read(ctx: AppContext, drive: Path):
+    spec = _spec(ctx, drive)
+    scan = ctx.file_import_svc.scan(str(drive))
+    taught = ctx.file_import_svc.teach(spec, scan.samples)
+    rows = dict(ctx.file_import_svc.preview(taught, scan.samples))
+    assert rows["site_B/2024-3-9/cam1_0002.tif"].problem is None

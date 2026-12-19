@@ -146,13 +146,18 @@ class FileImportService:
     def runs(self) -> RunStore:
         return RunStore(self._home() / "runs")
 
-    def _offered(self) -> None:
+    def offered(self) -> None:
+        """Refuse (501) where the host doesn't read folders on its computer."""
         if not features.enabled(self._ctx.features, features.SERVER_PATH_IMPORT):
             raise FeatureUnavailableError(features.SERVER_PATH_IMPORT)
 
+    def check_folder(self, folder: str) -> None:
+        """Refuse a folder that isn't one on this computer, before any work."""
+        self._root(folder)
+
     def _root(self, folder: str) -> Path:
         """The folder to read, which must be a folder on this computer."""
-        self._offered()
+        self.offered()
         root = Path(folder).expanduser()
         if not root.is_absolute() or not root.is_dir():
             raise ValidationError(f"'{folder}' is not a folder on this computer.")
@@ -166,7 +171,7 @@ class FileImportService:
         return self._home() / f"{key}.json"
 
     def list_saved(self) -> list[SavedImport]:
-        self._offered()
+        self.offered()
         home = self._home()
         if not home.is_dir():
             return []
@@ -182,7 +187,7 @@ class FileImportService:
         return out
 
     def get_saved(self, key: str) -> fi.FileImportSpec:
-        self._offered()
+        self.offered()
         path = self._saved_path(key)
         if not path.is_file():
             raise NotFoundError(f"No saved import '{key}'.")
@@ -191,7 +196,7 @@ class FileImportService:
     def save(self, spec: fi.FileImportSpec, key: str | None = None) -> str:
         """Keep the import to run again (as `key`, else a key made from its
         name, new). Saving changes nothing in the project."""
-        self._offered()
+        self.offered()
         problems = fi.problems(spec)
         if problems:
             raise ValidationError(" ".join(problems))
@@ -209,7 +214,7 @@ class FileImportService:
         return key
 
     def delete_saved(self, key: str) -> None:
-        self._offered()
+        self.offered()
         path = self._saved_path(key)
         if not path.is_file():
             raise NotFoundError(f"No saved import '{key}'.")
@@ -235,7 +240,7 @@ class FileImportService:
         With `spec`, only the samples its rules don't read yet (a shape to
         add); a proposed field is named like a field of the kind when it
         names one, so it fills that field."""
-        self._offered()
+        self.offered()
         paths = [path_fields.normalise(p) for p in samples]
         if spec is not None:
             paths = [
@@ -246,11 +251,20 @@ class FileImportService:
             ]
         return path_fields.propose(paths)
 
+    def teach(self, spec: fi.FileImportSpec, samples: list[str]) -> fi.FileImportSpec:
+        """`spec` with the most common shape of the sample paths its rules
+        don't read yet added (`path_fields.merge`): a field it already fills
+        gets another pattern, a new one is added."""
+        shapes = self.propose(samples, spec)
+        if not shapes:
+            return spec
+        return replace(spec, rules=path_fields.merge(spec.rules, shapes[0]))
+
     def preview(
         self, spec: fi.FileImportSpec, samples: list[str]
     ) -> list[tuple[str, path_fields.Reading]]:
         """What the rules read from each sample path of the chosen types."""
-        self._offered()
+        self.offered()
         problems = path_fields.check(spec.rules)
         if problems:
             raise ValidationError(" ".join(problems))
@@ -413,7 +427,7 @@ class FileImportService:
     def resume(self, run_id: str, *, confirm_bytes: int | None = None) -> RunInfo:
         """Make a stopped run ready to carry on (`run` it again): the bytes
         left are confirmed again when there are many."""
-        self._offered()
+        self.offered()
         info = self.run_info(run_id)
         if info.status == DONE:
             raise ValidationError("That import has finished.")
@@ -884,12 +898,20 @@ def _reason(problem: str) -> str:
     return re.sub(r"'[^']*'", "'…'", problem)
 
 
+class SizeNotConfirmed(ValidationError):
+    """A copy larger than `CONFIRM_ABOVE` whose size the caller didn't repeat."""
+
+    def __init__(self, size: int) -> None:
+        super().__init__(
+            f"This copies up to {_size(size)}. Confirm that size to start it."
+        )
+        self.size = size
+
+
 def _confirmed(size: int, confirm_bytes: int | None) -> None:
     """The one guard against a large copy started by accident."""
     if size > fi.CONFIRM_ABOVE and (confirm_bytes is None or confirm_bytes < size):
-        raise ValidationError(
-            f"This copies up to {_size(size)}. Confirm that size to start it."
-        )
+        raise SizeNotConfirmed(size)
 
 
 def _read_rate(path: Path) -> float | None:

@@ -13,6 +13,7 @@ from civex.cli import (
     retention,
     schema,
     files,
+    file_imports,
     store,
     logs as logs_cli,
     sync as sync_cli,
@@ -78,6 +79,7 @@ app.add_typer(dataset.app, name="collection", rich_help_panel=_WORK)
 app.add_typer(record.app, name="record", rich_help_panel=_WORK)
 app.add_typer(store.app, name="store", rich_help_panel=_WORK)
 app.add_typer(files.app, name="files", rich_help_panel=_WORK)
+app.add_typer(file_imports.app, name="import-files", rich_help_panel=_WORK)
 app.add_typer(workflow.app, name="workflow", rich_help_panel=_WORK)
 app.add_typer(policy.app, name="policy", rich_help_panel=_WORK)
 app.add_typer(worker.app, name="automation", rich_help_panel=_WORK)

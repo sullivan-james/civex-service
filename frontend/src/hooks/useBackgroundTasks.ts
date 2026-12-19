@@ -1,3 +1,4 @@
+import { useFileImportTasks } from './tasks/useFileImportTasks'
 import type { BackgroundTask } from '../utils/backgroundTasks'
 import { useAutomationTasks } from './tasks/useAutomationTasks'
 import { useFileJobTasks } from './tasks/useFileJobTasks'
@@ -16,6 +17,7 @@ export function useBackgroundTasks(): BackgroundTask[] {
   return [
     ...useFileJobTasks(),
     ...useMoveTasks(),
+    ...useFileImportTasks(),
     ...useSyncTasks(),
     ...useServerFilesTasks(),
     ...useAutomationTasks(),

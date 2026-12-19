@@ -1,0 +1,208 @@
+import { useState } from 'react'
+import { useParams } from 'react-router'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  DUPLICATE_CASES,
+  fileImportsApi,
+  type DuplicateCase,
+} from '../api/fileImports'
+import {
+  Button,
+  ConfirmDialog,
+  DataTable,
+  DetailSkeleton,
+  ErrorState,
+  FormError,
+  Page,
+  ProgressBar,
+  Subheading,
+} from '../components/ui'
+import { useImportRun, useRunningImports } from '../hooks/useFileImports'
+import { errorMessage } from '../lib/errors'
+import { formatSize } from '../utils/storage'
+
+const STATES: [string, string][] = [
+  ['added', 'added'],
+  ['replaced', 'replaced'],
+  ['skipped', 'already in'],
+  ['left', 'left for you'],
+  ['unfit', "didn't fit"],
+  ['failed', 'could not be read or saved'],
+]
+
+/** One run of a folder import: how far it got, Stop and Carry on, and the
+ * files it left for the person to decide, a case at a time. */
+export default function FileImportRunPage() {
+  const { id = '' } = useParams<{ id: string }>()
+  const queryClient = useQueryClient()
+  const run = useImportRun(id)
+  const { data: jobs = [] } = useRunningImports()
+  const job = jobs.find((j) => j.run_id === id)
+  const [confirm, setConfirm] = useState<number | null>(null)
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: ['file-imports'] })
+  const stop = useMutation({
+    mutationFn: () => fileImportsApi.stop(job!.id),
+    onSettled: refresh,
+  })
+  const resume = useMutation({
+    mutationFn: (bytes: number | null) => fileImportsApi.resume(id, bytes),
+    onSettled: () => {
+      setConfirm(null)
+      void refresh()
+    },
+  })
+  const info = run.data
+  const busy = !!job || info?.status === 'running'
+  const left = Math.max((info?.total_bytes ?? 0) - (info?.done_bytes ?? 0), 0)
+
+  return (
+    <Page
+      breadcrumbs={[
+        { label: 'Bring in files', to: '/import-files' },
+        { label: info?.spec.name ?? 'Run' },
+      ]}
+      loading={run.isLoading ? <DetailSkeleton /> : undefined}
+      error={
+        run.error ? <ErrorState message={errorMessage(run.error)} /> : undefined
+      }
+    >
+      {info && (
+        <div className="max-w-5xl space-y-6">
+          <section className="space-y-2">
+            <p className="text-sm text-fg-muted">
+              <span className="font-mono">{info.folder}</span> into{' '}
+              {info.spec.kind} records in {info.spec.collection}
+            </p>
+            <ProgressBar
+              label="Copied"
+              className="w-full max-w-xl"
+              fraction={
+                info.total_bytes ? info.done_bytes / info.total_bytes : 0
+              }
+            />
+            <p className="text-sm text-fg">
+              {formatSize(info.done_bytes)} of {formatSize(info.total_bytes)} ·{' '}
+              {info.done_files.toLocaleString()} of{' '}
+              {info.total_files.toLocaleString()} files ·{' '}
+              {busy ? 'running' : info.status}
+            </p>
+            <p className="text-sm text-fg-muted">
+              {STATES.filter(([s]) => info.counts[s])
+                .map(
+                  ([s, label]) => `${info.counts[s].toLocaleString()} ${label}`,
+                )
+                .join(' · ')}
+            </p>
+            <FormError
+              message={
+                info.error ??
+                (stop.error ? errorMessage(stop.error) : null) ??
+                (resume.error ? errorMessage(resume.error) : null)
+              }
+            />
+            <div className="flex gap-2">
+              {busy && job && (
+                <Button onClick={() => stop.mutate()} disabled={stop.isPending}>
+                  Stop
+                </Button>
+              )}
+              {!busy &&
+                (info.status === 'stopped' || info.status === 'failed') && (
+                  <Button
+                    variant="primary"
+                    disabled={resume.isPending}
+                    onClick={() =>
+                      left > 1024 ** 3 ? setConfirm(left) : resume.mutate(null)
+                    }
+                  >
+                    Carry on
+                  </Button>
+                )}
+              {info.saved && (
+                <Button
+                  to={`/import-files?saved=${encodeURIComponent(info.saved)}`}
+                >
+                  Run on another folder
+                </Button>
+              )}
+            </div>
+          </section>
+
+          {!busy &&
+            DUPLICATE_CASES.filter((c) => c.id !== 'same_file_same_values').map(
+              (c) => (
+                <LeftOut key={c.id} runId={id} kase={c.id} onDone={refresh} />
+              ),
+            )}
+        </div>
+      )}
+      {confirm !== null && (
+        <ConfirmDialog
+          title={`Copy up to ${formatSize(confirm)} more?`}
+          body="It carries on where it stopped."
+          confirmLabel="Carry on"
+          isPending={resume.isPending}
+          onConfirm={() => resume.mutate(confirm)}
+          onClose={() => setConfirm(null)}
+        />
+      )}
+    </Page>
+  )
+}
+
+/** The files of one case the run left for the person, with what can be done
+ * with all of them. */
+function LeftOut({
+  runId,
+  kase,
+  onDone,
+}: {
+  runId: string
+  kase: DuplicateCase
+  onDone: () => void
+}) {
+  const meta = DUPLICATE_CASES.find((c) => c.id === kase)!
+  const files = useQuery({
+    queryKey: ['file-imports', 'run-files', runId, kase],
+    queryFn: () => fileImportsApi.files(runId, kase),
+  })
+  const decide = useMutation({
+    mutationFn: (choice: string) => fileImportsApi.decide(runId, kase, choice),
+    onSettled: onDone,
+  })
+  const rows = files.data ?? []
+  if (!rows.length) return null
+  return (
+    <section className="space-y-2">
+      <Subheading>
+        {meta.label}: {rows.length >= 100 ? '100+' : rows.length} files
+      </Subheading>
+      <DataTable
+        rows={rows}
+        getRowId={(r) => r.path}
+        columns={[
+          {
+            key: 'path',
+            header: 'File',
+            render: (r) => <span className="font-mono text-xs">{r.path}</span>,
+          },
+          { key: 'size', header: 'Size', render: (r) => formatSize(r.size) },
+          { key: 'reason', header: '', render: (r) => r.reason ?? '' },
+        ]}
+      />
+      <FormError message={decide.error ? errorMessage(decide.error) : null} />
+      <div className="flex flex-wrap gap-2">
+        {meta.choices.map((o) => (
+          <Button
+            key={o.value}
+            disabled={decide.isPending}
+            onClick={() => decide.mutate(o.value)}
+          >
+            {o.value === 'leave' ? 'Leave them out' : o.label}
+          </Button>
+        ))}
+      </div>
+    </section>
+  )
+}
