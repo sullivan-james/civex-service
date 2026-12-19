@@ -190,14 +190,37 @@ def read_marker(root: Path) -> str | None:
     return _read_marker(root)
 
 
+# How far a tracked file's modification time may be from the one it was
+# fingerprinted with and still be the same: FAT and exFAT keep times to 2 s,
+# and network shares round them.
+MTIME_SLACK_NS = 2_000_000_000
+# FAT keeps local time: a change of time zone or summer time moves every time
+# by whole hours (at most 14).
+MAX_SHIFT_HOURS = 14
+_HOUR_NS = 3_600_000_000_000
+SAME, SHIFTED, DIFFERENT = "same", "shifted", "different"
+
+
+def tracked_match(st: os.stat_result, row: tracked_index.Tracked) -> str:
+    """The one comparison of a tracked file with what was fingerprinted:
+    SAME (a regular file of the same size, its time within `MTIME_SLACK_NS`),
+    SHIFTED (the same size, its time off by whole hours: the same file only if
+    hashing it says so) or DIFFERENT (another size is always a change)."""
+    if not stat.S_ISREG(st.st_mode) or st.st_size != row.size:
+        return DIFFERENT
+    off = abs(st.st_mtime_ns - row.mtime_ns)
+    if off <= MTIME_SLACK_NS:
+        return SAME
+    hours = round(off / _HOUR_NS)
+    if 1 <= hours <= MAX_SHIFT_HOURS and abs(off - hours * _HOUR_NS) <= MTIME_SLACK_NS:
+        return SHIFTED
+    return DIFFERENT
+
+
 def tracked_unchanged(st: os.stat_result, row: tracked_index.Tracked) -> bool:
-    """Whether a tracked file is still as it was fingerprinted: a regular
-    file of the same size and modification time."""
-    return (
-        stat.S_ISREG(st.st_mode)
-        and st.st_size == row.size
-        and st.st_mtime_ns == row.mtime_ns
-    )
+    """Whether a tracked file may be used as it was fingerprinted without
+    hashing it (`tracked_match` is SAME). A shifted one waits for a check."""
+    return tracked_match(st, row) == SAME
 
 
 class TrackedFileChanged(FileNotFoundError):

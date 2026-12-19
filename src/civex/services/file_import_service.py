@@ -487,11 +487,10 @@ class FileImportService:
             read_limit=read_limit,
         )
         if spec.keep == fi.TRACK:
-            # The person chose to keep the files where they are: the folder
-            # is tracked on its drive from now on.
-            info.tracked_volume, info.tracked_folder = self._ctx.tracking_svc.place(
-                str(root)
-            )
+            # Refused now if it can't be tracked; but nothing is written on
+            # the drive or in the settings until the run's size is confirmed
+            # (`_place_tracked`): a run never confirmed leaves nothing.
+            self._ctx.tracking_svc.can_track(str(root))
         if saved is not None:
             self.save(replace(spec, last_folder=str(root)), saved)
         return self.runs.create(info)
@@ -634,6 +633,9 @@ class FileImportService:
             left = max(info.total_bytes - info.done_bytes, 0)
             if not _confirmed(left, info.confirmed_bytes):
                 raise _NeedsConfirm(left)
+            if spec.keep == fi.TRACK and info.tracked_volume is None:
+                root = self._place_tracked(info, root)
+                device = root.stat().st_dev
             self._may_run(spec)
             file_dtype = self._prepare(spec)
             self._ctx.commit()
@@ -683,7 +685,7 @@ class FileImportService:
             )
         except _NeedsConfirm as e:
             info.status, info.needs_confirm = STOPPED, e.size
-            verb = "reads" if info.tracked_volume else "copies"
+            verb = "reads" if spec.keep == fi.TRACK else "copies"
             info.error = (
                 f"This {verb} up to {_size(e.size)}. Confirm that size to go on."
             )
@@ -710,6 +712,15 @@ class FileImportService:
         if progress is not None:
             progress(info)
         return info
+
+    def _place_tracked(self, info: RunInfo, root: Path) -> Path:
+        """The size confirmed: the folder is tracked on its drive from now on
+        (its marker and settings entry written), and the run reads it there."""
+        info.tracked_volume, info.tracked_folder = self._ctx.tracking_svc.place(
+            str(root)
+        )
+        self.runs.save(info)
+        return self._run_root(info)
 
     def _run_root(self, info: RunInfo) -> Path:
         """The folder a run reads: for files kept where they are, the tracked
@@ -868,6 +879,8 @@ class FileImportService:
         tracked. A run's own pace (`read_limit`) holds how fast it reads."""
         name = path.rsplit("/", 1)[-1]
         if info.tracked_volume is None:
+            if info.spec.get("keep") == fi.TRACK:  # never copied instead
+                raise ValidationError("Confirm the run's size first.")
             return self._ctx.file_svc.store(
                 root / path, collection_id, filename=name, stop=stop
             )

@@ -322,13 +322,18 @@ def _confirm(size: int, yes: bool, track: bool = False) -> int | None:
     return size
 
 
+def _tracks(info: RunInfo) -> bool:
+    """The run keeps its files where they are (reads, not copies)."""
+    return info.spec.get("keep") == fi.TRACK
+
+
 def _go(ctx: Any, info: RunInfo, yes: bool) -> None:
     """Run in the foreground; Ctrl-C stops at the next chunk, to carry on later.
     The run counts what it will copy first (one walk); a large copy is asked
     about then, and carries on from the count."""
     done = _foreground(ctx, info)
     if done.needs_confirm:
-        confirm = _confirm(done.needs_confirm, yes, done.tracked_volume is not None)
+        confirm = _confirm(done.needs_confirm, yes, _tracks(done))
         done = _foreground(
             ctx, ctx.file_import_svc.resume(done.id, confirm_bytes=confirm)
         )
@@ -354,7 +359,7 @@ def _foreground(ctx: Any, info: RunInfo) -> RunInfo:
             TimeRemainingColumn(),
             console=console,
         ) as bar:
-            doing = "Reading" if info.tracked_volume is not None else "Copying"
+            doing = "Reading" if _tracks(info) else "Copying"
             task = bar.add_task(doing, total=max(info.total_bytes, 1))
 
             def told(i: RunInfo) -> None:
@@ -447,7 +452,7 @@ def resume(
     try:
         info = ctx.file_import_svc.run_info(run_id)
         confirm = (
-            _confirm(info.needs_confirm, yes, info.tracked_volume is not None)
+            _confirm(info.needs_confirm, yes, _tracks(info))
             if info.needs_confirm
             else None
         )
