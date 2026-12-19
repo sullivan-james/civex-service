@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, Protocol
 
 from civex.domain import features
+from civex.domain.audit_diff import AFTER, BEFORE, apply_delta, identity
 from civex.domain.field_descriptors import FIELD_TYPES
 from civex.domain import hlc
 
@@ -500,13 +501,19 @@ class SyncEntry:
     # The action it is part of (`audit_log.op_id`): an authority takes the
     # entries sharing it together or not at all. None for one on its own.
     op: str | None = None
-    # A record's change: how far into the authority's feed the device had
-    # applied everything when it was made. The authority refuses a delete when
-    # anyone else changed the record after that number (the delete carries no
-    # values to compare, `audit_diff.SLIM`), and a value whose field's unit
-    # anyone else changed after it. None for anything else (a change without
-    # it is judged as made before anything was seen).
+    # A record's delete: how far into the authority's feed the deleting device
+    # had applied everything. The authority refuses the delete when anyone else
+    # changed the record after that number; the delete carries no values to
+    # compare (`audit_diff.SLIM`). None for anything else (a delete without it
+    # is judged as made before anything was seen).
     base_seq: int | None = None
+    # A record's create or edit: the unit the sending device has for each
+    # field it gives a value (`values_set`), as field id -> [canonical symbol,
+    # UCUM code or None] (`units.unit_of`), stamped when it is sent
+    # (`sync_repo.pending_entries`); a field it has no unit for is left out.
+    # The authority refuses the entry where its own unit differs
+    # (`units.stamp_differs`). None: no such field.
+    units: dict[str, list[str | None]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -527,6 +534,7 @@ class SyncEntry:
             "delta": self.delta,
             "op": self.op,
             "base_seq": self.base_seq,
+            "units": self.units,
         }
 
     @classmethod
@@ -549,6 +557,7 @@ class SyncEntry:
             delta=d.get("delta"),
             op=str(d["op"]) if d.get("op") else None,
             base_seq=int(d["base_seq"]) if d.get("base_seq") is not None else None,
+            units=d.get("units") or None,
         )
 
     def on_the_wire(self) -> SyncEntry:
@@ -1467,3 +1476,29 @@ def batch_by_budget(
         used += cost
         i = j
     return taken
+
+
+def entry_sides(entry: SyncEntry) -> tuple[dict[str, Any], dict[str, Any]]:
+    """An entry's two sides as far as it says (a delta's: only what changed)."""
+    if entry.delta is not None:
+        who = identity(entry.new_data)
+        return (
+            apply_delta(who, entry.delta, BEFORE) or {},
+            apply_delta(who, entry.delta, AFTER) or {},
+        )
+    return entry.old_data or {}, entry.new_data or {}
+
+
+def values_set(entry: SyncEntry) -> list[str]:
+    """The fields (ids, as a record's data keys them) a record's create or
+    edit gives a value (not null) it did not have before: what its unit stamp
+    (`SyncEntry.units`) covers."""
+    if entry.entity_type != "record" or entry.action not in ("create", "update"):
+        return []
+    before, after = entry_sides(entry)
+    was = before.get("data") or {}
+    return [
+        str(key)
+        for key, value in (after.get("data") or {}).items()
+        if value is not None and was.get(key) != value
+    ]

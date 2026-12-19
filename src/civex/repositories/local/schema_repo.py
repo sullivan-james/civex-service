@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import select
+from civex.repositories.local import _unit_stamps as unit_stamps
 from civex.repositories.local._ids import kept_id
 from civex.repositories.local.record_repo import parent_allows_restore
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -267,6 +268,7 @@ class LocalSchemaRepository:
         if required is not None:
             row.required = required
         if restrictions is not None:
+            unit_stamps.changed(self._s, row.id, row.restrictions, restrictions)
             row.restrictions = restrictions
         if default_value is not self._SENTINEL:
             row.default_value = default_value  # None clears it; a value sets it

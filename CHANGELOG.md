@@ -29,10 +29,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   Giving a unit to a field that had none, or a plain label the code it
   lacked, is allowed. A design change that would do it is harmful and can't
   be applied, and an authority refuses a device's push that would do it
-  against the values it holds. An authority also refuses a pushed record
-  whose values were entered under another unit than the field has there (its
-  unit changed after the record was made, or the device's own change of unit
-  was refused); the device keeps it as refused work. Descriptions are checked
+  against the values it holds. A pushed record change carries the unit each
+  of its values was entered in (`SyncEntry.units`), and an authority refuses
+  it where the field has another unit there (a value entered with no unit
+  included, once the field has one); the device keeps it as refused work. Descriptions are checked
   for length (1000 characters), and an authority checks a pushed field's
   description, term and UCUM code as an edit does.
 

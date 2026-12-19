@@ -2711,6 +2711,8 @@ class SyncService:
         for entry_id, entries in folded.items():
             if not any(e.id == entry_id for e in ready):
                 self._repo.mark_folded(entries, "synced")
+        # (an edit sent whole gives values its stamp did not cover)
+        self._repo.stamp_units(ready)
         return ready, {k: v for k, v in folded.items() if any(e.id == k for e in ready)}
 
     @_closes_transports

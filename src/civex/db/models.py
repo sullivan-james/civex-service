@@ -745,8 +745,8 @@ class AuditLog(Base):
     format: Mapped[int] = mapped_column(
         SmallInteger, nullable=False, default=1, server_default="1"
     )
-    # A record's change: how far into the authority's feed the copy that made
-    # it had applied everything (`SyncEntry.base_seq`). None for anything else.
+    # A record's delete: how far into the authority's feed the deleting copy had
+    # applied everything (`SyncEntry.base_seq`). None for anything else.
     base_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # The order entries were written on this machine, numbered by the database
     # (a sequence on PostgreSQL, a trigger on SQLite; migration e8b4f2c6a917),
@@ -1349,6 +1349,11 @@ class SyncMeta(Base):
     # from, `{"project_id", "release"}` (`BundleService.import_bundle` with
     # `copy`). NULL: not a copy. A project's own fact, never synced.
     derived_from: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
+    # Device: the unit a field had before a change from the authority gave it
+    # another, while changes not yet sent gave it values: field id -> list of
+    # [the last `audit_log.local_seq` written under it, its unit stamp]
+    # (`_unit_stamps.freeze`, read by `sync_repo.stamp_units`). NULL: none.
+    unit_stamps: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
     # Authority: the last number handed out.
     head_seq: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     # Device: the last of the authority's numbers applied here.

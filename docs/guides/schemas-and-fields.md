@@ -120,10 +120,11 @@ were. To switch units, add a new field. An empty field's unit can be changed
 freely.
 
 Values entered on another computer keep the unit they were entered in. If the
-field's unit was changed on the server meanwhile (or that computer's own
-change of unit was refused), the record is refused when it syncs and stays on
-that computer for review, with the reason; it is never taken under the other
-unit.
+field has another unit on the server when they sync (it was changed there
+meanwhile, that computer's own change of unit was refused, or the field was
+given a unit while the value was entered without one), the record is refused
+and stays on that computer for review, with the reason; it is never taken
+under the other unit.
 
 Every unit civex knows has its code in [UCUM](https://ucum.org/ucum), the
 machine-readable form other tools read (`Cel` for °C, `[ft_i]` for a foot,
