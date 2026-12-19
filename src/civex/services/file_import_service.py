@@ -808,16 +808,19 @@ class FileImportService:
                         row.reason = "not in Civex any more and the folder isn't here"
                         continue
                     copied.append((row, ref))
-                self._decided(spec, file_dtype, names, copied, rows, case, choice)
-                self._ctx.commit()
+                try:
+                    self._decided(spec, file_dtype, names, copied, rows, case, choice)
+                    self._ctx.commit()
+                except Exception:
+                    self._ctx.rollback()
+                    raise
                 rows.write(page)
                 for row in page:
                     counts[row.state] = counts.get(row.state, 0) + 1
-        for state, n in counts.items():
-            info.counts[state] = info.counts.get(state, 0) + n
-        info.counts[LEFT] = max(
-            0, info.counts.get(LEFT, 0) - sum(n for s, n in counts.items() if s != LEFT)
-        )
+            # The run's counts are what its rows say now.
+            info.counts = {
+                state: sum(by_case.values()) for state, by_case in rows.counts().items()
+            }
         self.runs.save(info)
         return counts
 

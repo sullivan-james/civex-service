@@ -108,6 +108,8 @@ def test_a_changed_file_is_left_for_the_person_then_replaced(
     got = ctx.file_import_svc.decide(again.id, fi.SAME_VALUES_OTHER_FILE, fi.REPLACE)
 
     assert got == {runs.REPLACED: 1}
+    after = ctx.file_import_svc.run_info(again.id).counts
+    assert after == {runs.SKIPPED: 3, runs.REPLACED: 1, runs.UNFIT: 1}
     records = _records(ctx)
     assert len(records) == 4
     (changed,) = [r for r in records if r["data"]["name_part_3"] == "0412"]
