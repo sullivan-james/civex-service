@@ -55,6 +55,7 @@ from civex.domain.exceptions import (
 from civex.domain.naming import slugify
 from civex.repositories.local import tracked_index
 from civex.repositories.local.file_store import (
+    SUSPECT,
     VolumeAwareFileObjectStore,
     read_marker,
     tracked_unchanged,
@@ -501,14 +502,16 @@ class TrackingService:
         to_state: dict[str, list[str]] = {OK: [], CHANGED: [], MISSING: []}
         for row in rows:
             report.looked += 1
+            full = root / row.path
             try:
-                st = self._store._stat(key, root / row.path)
-            except FileNotFoundError:
-                now = MISSING
+                st = self._store._stat(key, full)
             except OSError:
                 now = MISSING
             else:
                 now = OK if tracked_unchanged(st, row) else CHANGED
+                if str(full) in SUSPECT:  # read through and found changed
+                    now = CHANGED
+                    SUSPECT.discard(str(full))
             if now != row.state:
                 to_state[now].append(row.path)
                 if now == OK:
@@ -667,6 +670,7 @@ class TrackingService:
             if row is None or row.state != CHANGED:
                 continue
             new = self.fingerprint(key, path)
+            SUSPECT.discard(str(self.root(key) / path))
             users = [
                 p
                 for p in self._refs.pointers([row.sha256]).get(row.sha256, [])
