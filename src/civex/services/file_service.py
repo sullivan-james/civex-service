@@ -121,7 +121,11 @@ class FileService:
         sha256 = hasher.hexdigest()
         if self._store.exists(sha256):
             volume = self._store.locate_volumes([sha256]).get(sha256)
-            if volume is not None:
+            # A tracked drive's copy is the person's, and may change or go:
+            # content to be stored gets a copy of Civex's own.
+            if volume is not None and not (
+                self._volumes is not None and self._volumes.is_tracked(volume)
+            ):
                 size = self._store.size_of(sha256)
                 if size is None:
                     size = path.stat().st_size
@@ -172,7 +176,8 @@ class FileService:
         the content is on no drive here."""
         if self._volumes is None:
             return None
-        return self._volumes.object_path(sha256)
+        # A tracked file: None, so it is read through `stream` (hashed).
+        return self._volumes.plain_path(sha256)
 
     def stream(self, sha256: str) -> Iterator[bytes]:
         """The object's bytes a chunk at a time, wherever they are kept."""

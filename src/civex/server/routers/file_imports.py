@@ -73,7 +73,10 @@ class SpecModel(BaseModel):
         "add, leave (out, for the person) or replace.",
     )
     keep: str = Field(
-        fi.COPY, description="copy: into Civex storage. track: not available yet."
+        fi.COPY,
+        description="copy: into Civex storage. track: left where they are, "
+        "fingerprinted and used from there (the folder's drive becomes a "
+        "tracked drive).",
     )
     kind_label: str | None = Field(
         None, description="Makes the kind, so labelled, when it isn't there."
@@ -149,6 +152,12 @@ class RunRequest(BaseModel):
     saved: str | None = Field(
         None, description="The saved import it runs (remembers the folder)."
     )
+    read_limit: int | None = Field(
+        None,
+        ge=1,
+        description="Files kept where they are are read at most this many "
+        "bytes a second (none: as fast as the drive gives them).",
+    )
 
 
 class ResumeRequest(BaseModel):
@@ -162,7 +171,10 @@ class DecideRequest(BaseModel):
 
 class JobModel(BaseModel):
     id: str
-    kind: str = Field(description="scan, check, run or decide.")
+    kind: str = Field(
+        description="scan, check, run or decide; check_drive, pick_drive, "
+        "accept_changes or untrack (a tracked drive)."
+    )
     run_id: str | None = None
     status: str = Field(description="running, done, failed or stopped.")
     progress: Any = None
@@ -349,6 +361,7 @@ def start_run(body: RunRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
         confirm_bytes=body.confirm_bytes,
         limit=body.limit,
         saved=body.saved,
+        read_limit=body.read_limit,
     )
     return _run_job(ctx, info.id)
 

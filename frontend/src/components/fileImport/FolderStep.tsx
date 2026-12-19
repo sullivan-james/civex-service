@@ -16,6 +16,8 @@ export function FolderStep({
   onExtensions,
   folders,
   onFolders,
+  keep,
+  onKeep,
   saved,
   onSaved,
   chosenSaved,
@@ -31,6 +33,8 @@ export function FolderStep({
   onExtensions: (next: string[]) => void
   folders: string[]
   onFolders: (next: string[]) => void
+  keep: 'copy' | 'track'
+  onKeep: (keep: 'copy' | 'track') => void
   saved: SavedImport[]
   onSaved: (s: SavedImport) => void
   chosenSaved: string | null
@@ -130,17 +134,16 @@ export function FolderStep({
             <Subheading>Where the files are kept</Subheading>
             <div className="grid gap-2 sm:grid-cols-2">
               <CheckRow
-                checked
-                onChange={() => undefined}
+                checked={keep === 'copy'}
+                onChange={() => onKeep('copy')}
                 title="Copy into Civex storage"
                 description="The drive can be put away afterwards."
               />
               <CheckRow
-                checked={false}
-                disabled
-                onChange={() => undefined}
+                checked={keep === 'track'}
+                onChange={(on) => onKeep(on ? 'track' : 'copy')}
                 title="Track them where they are"
-                description="Coming later."
+                description="Civex reads them on their drive and never changes them. The drive must be connected to use them."
               />
             </div>
           </section>

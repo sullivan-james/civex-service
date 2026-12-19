@@ -63,6 +63,7 @@ if TYPE_CHECKING:
     from civex.services.schema_service import SchemaService
     from civex.services.bucket_service import BucketService
     from civex.services.store_service import StoreService
+    from civex.services.tracking_service import TrackingService
     from civex.services.bundle_service import BundleService
     from civex.services.export_definition_service import ExportDefinitionService
     from civex.services.history_compaction import HistoryCompactionService
@@ -149,6 +150,7 @@ class AppContext:
     # when they are in a bucket (`store_svc`/`transfer_svc` then say so).
     _store_svc: StoreService | None = None
     _transfer_svc: TransferService | None = None
+    _tracking_svc: TrackingService | None = None
     # True when this context reads from the project's `read_engine` (a replica):
     # it was built `read_only=True` and the project offers one and doesn't
     # need the primary for this request. Such a context refuses writes.
@@ -161,6 +163,15 @@ class AppContext:
         if self._store_svc is None:
             raise FeatureUnavailableError(features.VOLUMES)
         return self._store_svc
+
+    @property
+    def tracking_svc(self) -> TrackingService:
+        """Tracked drives: files used where they are, never copied. Only where
+        files are on drives on this machine (and then only where the host
+        reads its own disks: `TrackingService.offered`)."""
+        if self._tracking_svc is None:
+            raise FeatureUnavailableError(features.VOLUMES)
+        return self._tracking_svc
 
     @property
     def transfer_svc(self) -> TransferService:
@@ -620,6 +631,7 @@ def build_context(
     from civex.services.schema_service import SchemaService
     from civex.services.bucket_service import BucketService
     from civex.services.store_service import StoreService
+    from civex.services.tracking_service import TrackingService
     from civex.repositories.local.file_store import VolumeAwareFileObjectStore
     from civex.services.bundle_service import BundleService
     from civex.services.export_definition_service import ExportDefinitionService
@@ -752,8 +764,15 @@ def build_context(
         record_svc.may_cite = _may_cite
         record_svc.as_caller = lambda: read_scope.scoped(session)
     store_svc: StoreService | None = None
+    tracking_svc: TrackingService | None = None
     if isinstance(file_store, VolumeAwareFileObjectStore):
         store_svc = StoreService(config, file_store, project.config_store)
+        tracking_svc = TrackingService(
+            config,
+            project.config_store,
+            file_store,
+            LocalFileReferenceRepository(session),
+        )
     gc_svc = GCService(file_store, LocalFileReferenceRepository(session))
     file_info_svc = FileInfoService(
         file_store, LocalFileReferenceRepository(session), dataset_repo
@@ -1118,9 +1137,12 @@ def build_context(
         _session=session,
         _store_svc=store_svc,
         _transfer_svc=transfer_svc,
+        _tracking_svc=tracking_svc,
         on_read_engine=on_read_engine,
     )
     ai_svc._app_ctx = ctx
     import_svc._app_ctx = ctx
     file_import_svc._app_ctx = ctx
+    if tracking_svc is not None:
+        tracking_svc._app_ctx = ctx
     return ctx

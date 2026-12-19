@@ -781,6 +781,8 @@ def test_a_quick_listing_is_never_kept(client, study, monkeypatch) -> None:
     from civex.services.file_access_service import FileAccessService
 
     file_access.forget_listings()
+    # Quick by definition, whatever the runner's speed (a slow CI machine crossed 0.3 s).
+    monkeypatch.setattr(file_access, "LISTING_SLOW_SECONDS", 3600)
     study.add("a", b"a")
     calls: list[int] = []
     real = FileAccessService.listing

@@ -47,6 +47,9 @@ const ExportsPage = lazy(() => import('./pages/ExportsPage'))
 const ExportEditorPage = lazy(() => import('./pages/ExportEditorPage'))
 const TerminalPage = lazy(() => import('./pages/TerminalPage'))
 const AiPage = lazy(() => import('./pages/AiPage'))
+const TrackedDrivePage = lazy(
+  () => import('./components/settings/storage/TrackedDrivePage'),
+)
 const VolumePage = lazy(
   () => import('./components/settings/storage/VolumePage'),
 )
@@ -234,6 +237,14 @@ export default function App() {
               element={
                 <Gated feature="ai">
                   <AiPage />
+                </Gated>
+              }
+            />
+            <Route
+              path="/settings/storage/tracked/:key"
+              element={
+                <Gated feature={['settings', 'volumes', 'server_path_import']}>
+                  <TrackedDrivePage />
                 </Gated>
               }
             />

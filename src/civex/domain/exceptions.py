@@ -148,6 +148,14 @@ class VolumeUnavailableError(CivexError):
     retryable = True
 
 
+class TrackedReadOnlyError(ValidationError):
+    """Something tried to write, move or remove a file on a tracked drive,
+    whose files Civex only ever reads (`VolumeAwareFileObjectStore._mutable`).
+    Never retryable: the drive stays read-only."""
+
+    kind = "tracked_read_only"
+
+
 class BucketBusyError(VolumeUnavailableError):
     """A bucket that answered "slow down" or a 5xx, or did not answer in time,
     after civex asked again: it is there, and busy. Not a full or missing

@@ -35,7 +35,8 @@ import { VolumeSpace } from './VolumeSpace'
 import { driveName, NEEDS_ATTENTION } from '../../../utils/volumes'
 
 /** The volumes Civex keeps files on, one row each, and the order new files
- * are written in. */
+ * are written in. A tracked drive (files used where they are) is one row too,
+ * leading to its own page: nothing here changes it. */
 export function VolumesTab() {
   const { data: volumes, isLoading, error } = useVolumes()
   const { data: placements = [] } = usePlacements()
@@ -145,6 +146,7 @@ export function VolumesTab() {
               <>
                 <span className="flex items-center gap-2 font-medium">
                   {driveName(vol)}
+                  {vol.kind === 'tracked' && <Badge>Tracked</Badge>}
                   {vol.network && (
                     <Badge variant="accent">
                       <Network size={12} className="mr-1" aria-hidden="true" />
@@ -168,7 +170,12 @@ export function VolumesTab() {
             render: (vol) => (
               <>
                 <VolumeStatus
-                  state={vol.state}
+                  // A tracked drive is always read only: connected is all.
+                  state={
+                    vol.kind === 'tracked' && vol.state === 'readonly'
+                      ? 'online'
+                      : vol.state
+                  }
                   reason={vol.reason}
                   fix={vol.fix}
                 />
@@ -197,7 +204,9 @@ export function VolumesTab() {
         rows={volumes}
         getRowId={(vol) => vol.name}
         rowHref={(vol) =>
-          `/settings/storage/volumes/${encodeURIComponent(vol.name)}`
+          vol.kind === 'tracked'
+            ? `/settings/storage/tracked/${encodeURIComponent(vol.name)}`
+            : `/settings/storage/volumes/${encodeURIComponent(vol.name)}`
         }
         emptyTitle="No drives yet"
         emptyAction={
@@ -206,20 +215,22 @@ export function VolumesTab() {
           </Button>
         }
         actionsWidth="4rem"
-        actions={(vol) => (
-          <Menu
-            items={menuItems(vol)}
-            trigger={({ open, toggle }) => (
-              <IconButton
-                icon={MoreVertical}
-                aria-label={`Actions for ${driveName(vol)}`}
-                aria-haspopup="menu"
-                aria-expanded={open}
-                onClick={toggle}
-              />
-            )}
-          />
-        )}
+        actions={(vol) =>
+          vol.kind === 'tracked' ? null : (
+            <Menu
+              items={menuItems(vol)}
+              trigger={({ open, toggle }) => (
+                <IconButton
+                  icon={MoreVertical}
+                  aria-label={`Actions for ${driveName(vol)}`}
+                  aria-haspopup="menu"
+                  aria-expanded={open}
+                  onClick={toggle}
+                />
+              )}
+            />
+          )
+        }
       />
 
       {volumes.length > 0 && (

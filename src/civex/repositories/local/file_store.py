@@ -48,7 +48,7 @@ from typing import (
 )
 
 from civex import file_modes, fs_locations
-from civex.repositories.local import inventory
+from civex.repositories.local import inventory, tracked_index
 from civex.repositories.streaming import pump, release_connection
 from civex.processes import (
     pid_alive,
@@ -83,6 +83,7 @@ from civex.domain.exceptions import (
     CopyStopped,
     AllVolumesFull,
     GCAlreadyRunningError,
+    TrackedReadOnlyError,
     UploadBusyError,
     ValidationError,
     VolumeUnavailableError,
@@ -182,6 +183,155 @@ def _read_marker(root: Path) -> str | None:
         return str(uuid.UUID((root / _MARKER_FILENAME).read_text("utf-8").strip()))
     except (OSError, ValueError):
         return None
+
+
+def read_marker(root: Path) -> str | None:
+    """The volume id of the marker at `root`, if it has a valid one."""
+    return _read_marker(root)
+
+
+# How far a tracked file's modification time may be from the one it was
+# fingerprinted with and still be the same, where times are coarse: FAT keeps
+# them to 2 s, exFAT to 10 ms, and network shares round them. A drive that
+# keeps exact times (ext4, NTFS, APFS) gets no slack.
+MTIME_SLACK_NS = 2_000_000_000
+# A time with nothing finer than this is a coarse one: on a drive keeping
+# times to the nanosecond (or 100 ns) that is about one file in 100,000.
+_COARSE_NS = 10_000_000
+# FAT keeps local time: a change of time zone or summer time moves every time
+# by whole hours (at most 14).
+MAX_SHIFT_HOURS = 14
+_HOUR_NS = 3_600_000_000_000
+SAME, SHIFTED, DIFFERENT = "same", "shifted", "different"
+
+
+def tracked_match(st: os.stat_result, row: tracked_index.Tracked) -> str:
+    """The one comparison of a tracked file with what was fingerprinted:
+    SAME (a regular file of the same size and time, the time within
+    `MTIME_SLACK_NS` where times are coarse), SHIFTED (the same size, its time
+    off by whole hours: the same file only if hashing it says so) or
+    DIFFERENT (another size is always a change)."""
+    if not stat.S_ISREG(st.st_mode) or st.st_size != row.size:
+        return DIFFERENT
+    coarse = st.st_mtime_ns % _COARSE_NS == 0 or row.mtime_ns % _COARSE_NS == 0
+    slack = MTIME_SLACK_NS if coarse else 0
+    off = abs(st.st_mtime_ns - row.mtime_ns)
+    if off <= slack:
+        return SAME
+    hours = round(off / _HOUR_NS)
+    if 1 <= hours <= MAX_SHIFT_HOURS and abs(off - hours * _HOUR_NS) <= slack:
+        return SHIFTED
+    return DIFFERENT
+
+
+def tracked_unchanged(st: os.stat_result, row: tracked_index.Tracked) -> bool:
+    """Whether a tracked file may be used as it was fingerprinted without
+    hashing it (`tracked_match` is SAME). A shifted one waits for a check."""
+    return tracked_match(st, row) == SAME
+
+
+class TrackedFileChanged(FileNotFoundError):
+    """A tracked file's content is not what was fingerprinted (found when it
+    was read through): to the reader, this content isn't here."""
+
+
+# Tracked files found changed while read, though their size and time were
+# not (paths): this process never uses them as their content again, and the
+# drive's next check flags them.
+SUSPECT: set[str] = set()
+
+# Tracked drives found by their marker away from their configured path (id ->
+# root), and when one was last looked for and not found.
+_FOLLOWED: dict[str, Path] = {}
+_FOLLOW_MISSED: dict[str, float] = {}
+_FOLLOW_RETRY_SECONDS = 15.0
+
+
+class _CheckedRead:
+    """A tracked file opened for reading: read through from the start, its
+    bytes are hashed, and reaching the end with other content than the one
+    asked for is an error (a file changed in a way its size and time don't
+    show). A read anywhere but where the hashing got to (parts read out of
+    order) leaves the check to the receiver."""
+
+    def __init__(self, f: BinaryIO, sha256: str, where: str, size: int) -> None:
+        self._f = f
+        self._sha = sha256
+        self._where = where
+        self._size = size
+        self._hash: Any = hashlib.sha256()
+        self._pos = 0  # bytes hashed
+        self._at = 0  # where the next read starts
+
+    def _saw(self, data: bytes | memoryview) -> None:
+        at, self._at = self._at, self._at + len(data)
+        if self._hash is None:
+            return
+        if at != self._pos:
+            self._hash = None
+            return
+        if len(data):
+            self._hash.update(data)
+            self._pos += len(data)
+            if self._pos < self._size:
+                return
+        digest, self._hash = self._hash.hexdigest(), None
+        if digest != self._sha:
+            # Not used as this content again (`_tracked_present`) until a
+            # check flags it changed for the person.
+            SUSPECT.add(self._where)
+            raise TrackedFileChanged(
+                f"{self._where} has changed since Civex fingerprinted it"
+            )
+
+    def read(self, n: int = -1) -> bytes:
+        if n == 0:
+            return b""
+        data = self._f.read(n)
+        self._saw(data)
+        if n < 0:
+            self._saw(b"")
+        return data
+
+    def readinto(self, buf: Any) -> int:
+        if not len(buf):
+            return 0
+        got = self._f.readinto(buf)  # type: ignore[attr-defined]
+        self._saw(memoryview(buf)[:got])
+        return got
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self._at = self._f.seek(offset, whence)
+        return self._at
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._f, name)
+
+    def __iter__(self) -> Iterator[bytes]:
+        while chunk := self.read(_COPY_CHUNK):
+            yield chunk
+
+    def __enter__(self) -> _CheckedRead:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._f.close()
+
+
+def _within(path: str, folder: str) -> bool:
+    """Whether real path `path` is `folder` or inside it."""
+    try:
+        return os.path.commonpath([path, folder]) == folder
+    except ValueError:  # different drives (Windows)
+        return False
+
+
+def _drive_roots() -> list[Path]:
+    """The roots of the drives connected now (best effort)."""
+    try:
+        return [Path(d.path) for d in fs_locations.mounted_drives()]
+    except OSError:
+        return []
 
 
 _OWNER: dict[int, str] = {}
@@ -824,9 +974,14 @@ class VolumeAwareFileObjectStore:
         placement tries its home first -- which need not be in the general
         write queue -- then, unless it is set to fail, the queue. Everything
         that picks a volume for new content calls this."""
-        queue = list(self._cfg.volume_queue)
+        # A tracked drive is never written to, whatever the settings say.
+        queue = [v for v in self._cfg.volume_queue if not self.is_tracked(v)]
         place = self._cfg.placement.get(collection_id) if collection_id else None
-        if place is None or place.volume not in self._cfg.volumes:
+        if (
+            place is None
+            or place.volume not in self._cfg.volumes
+            or self.is_tracked(place.volume)
+        ):
             return queue
         if place.on_unavailable == PLACEMENT_FAIL:
             return [place.volume]
@@ -872,13 +1027,19 @@ class VolumeAwareFileObjectStore:
         return None if writing_to == home else copy
 
     def _any_copy(self, sha256: str) -> tuple[str, Path | None] | None:
-        """A copy of this content: one to read, else one recorded on a volume
-        that can't be reached right now (path None)."""
-        return self._locate(sha256) or self._offline_copy(sha256)
+        """A copy of this content to reuse: one to read, else one recorded on
+        a volume that can't be reached right now (path None). Civex's own
+        copies only: a file on a tracked drive is the person's, and may change
+        or go, so content asked to be stored is stored."""
+        return self._locate(sha256, tracked=False) or self._offline_copy(
+            sha256, tracked=False
+        )
 
     def _copy_on(self, sha256: str, volume: str) -> tuple[str, Path | None] | None:
         """The copy on that volume, if the inventory records one (or, with no
         inventory, it is on disk); path None when the volume can't be reached."""
+        if self.is_tracked(volume):
+            return None
         if self._session is not None:
             if volume not in dict(self.copies([sha256]).get(sha256, [])):
                 return None
@@ -891,13 +1052,17 @@ class VolumeAwareFileObjectStore:
         """The collection's home drive, if it has one that exists."""
         return self._cfg.homes().get(collection_id) if collection_id else None
 
-    def _offline_copy(self, sha256: str) -> tuple[str, None] | None:
+    def _offline_copy(
+        self, sha256: str, *, tracked: bool = True
+    ) -> tuple[str, None] | None:
         """A copy recorded on a volume that can't be reached now, when no
         reachable volume is recorded to hold one (a recorded copy on a
         reachable volume that isn't there is a stale row, not "unplugged")."""
         if self._session is None:
             return None
         rows = [v for v, _ in self.copies([sha256]).get(sha256, [])]
+        if not tracked:
+            rows = [v for v in rows if not self.is_tracked(v)]
         if any(self.volume_status(v).reachable for v in rows):
             return None
         return (rows[0], None) if rows else None
@@ -910,7 +1075,7 @@ class VolumeAwareFileObjectStore:
         size: int,
     ) -> FileRef:
         volume, path = existing
-        if path is not None:
+        if path is not None and not self.is_tracked(volume):
             self._touch(path)  # refreshes mtime, so GC's grace period protects it
         return FileRef(sha256=sha256, filename=filename, size=size, volume=volume)
 
@@ -919,6 +1084,7 @@ class VolumeAwareFileObjectStore:
         directory itself, never the volume root: if the volume went away
         after `_can_write` checked it, this fails instead of quietly
         recreating the root on the parent filesystem."""
+        self._mutable(vol_name)
         scratch_dir = self._resolve_path(self._cfg.volumes[vol_name]) / _SCRATCH_DIRNAME
         try:
             scratch_dir.mkdir(exist_ok=True)
@@ -974,6 +1140,7 @@ class VolumeAwareFileObjectStore:
         """Rename a fully-written scratch file into its content-addressed
         path, or discard it if the same content is already stored (and this
         isn't the copy the collection's home keeps: `_existing_copy`)."""
+        self._mutable(vol_name)
         existing = self._existing_copy(sha256, collection_id, writing_to=vol_name)
         if existing is not None:
             tmp_path.unlink(missing_ok=True)
@@ -993,7 +1160,9 @@ class VolumeAwareFileObjectStore:
             sha256=sha256, filename=original_filename, size=size, volume=vol_name
         )
 
-    def import_object(self, sha256: str, source: Path) -> tuple[str, int]:
+    def import_object(
+        self, sha256: str, source: Path, *, link: bool = True
+    ) -> tuple[str, int]:
         """Take the file at `source` (another store's copy of `sha256`) in as
         this store's own: a hard link when `source` is on the same filesystem as
         the drive it goes to (no bytes move, no room needed), else a copy, hashed
@@ -1003,7 +1172,7 @@ class VolumeAwareFileObjectStore:
         not a regular file: a symlink is never followed, not even one swapped in
         while this runs); size is that of the stored inode. Recorded in the
         inventory like any put; no name is known, so no manifest line is
-        written."""
+        written. `link=False`: always a copy (a tracked file is never linked)."""
         if self._existing_copy(sha256) is not None:
             return "present", 0
         try:
@@ -1028,6 +1197,8 @@ class VolumeAwareFileObjectStore:
             how = "link"
             try:
                 try:
+                    if not link:
+                        raise OSError("copy asked for")
                     os.link(source, tmp_path, follow_symlinks=False)
                 except OSError:  # another filesystem, or a drive without links
                     if not os.path.lexists(source):
@@ -1124,13 +1295,36 @@ class VolumeAwareFileObjectStore:
         return "stream"
 
     def get(self, sha256: str) -> bytes:
+        located = self._locate(sha256)
+        if located is not None and self.is_tracked(located[0]):
+            with self.open(sha256) as f:  # hashed as it is read
+                return f.read()
         path = self._find_object(sha256)
         if path is None:
             raise FileNotFoundError(f"Object {sha256} not found in any volume")
         return path.read_bytes()
 
     def open(self, sha256: str) -> BinaryIO:
-        return self.object_path(sha256).open("rb")
+        located = self._locate(sha256)
+        if located is None:
+            raise FileNotFoundError(f"Object {sha256} not found in any volume")
+        volume, path = located
+        f = path.open("rb")
+        if self.is_tracked(volume):
+            # Checked against the file opened, so one changed or swapped in
+            # since it was looked at is not read as this content; read through
+            # whole, it is hashed too.
+            rows = [r for p, r in self._tracked_rows(sha256, volume) if p == path]
+            try:
+                if not rows or not tracked_unchanged(os.fstat(f.fileno()), rows[0]):
+                    raise FileNotFoundError(
+                        f"{path} has changed since Civex fingerprinted it"
+                    )
+            except BaseException:
+                f.close()
+                raise
+            return _CheckedRead(f, sha256, str(path), rows[0].size)  # type: ignore[return-value]
+        return f
 
     def exists(self, sha256: str) -> bool:
         return self._find_object(sha256) is not None
@@ -1155,7 +1349,7 @@ class VolumeAwareFileObjectStore:
             for name, _size in rows:
                 if name not in reachable:
                     reachable[name] = self.volume_status(name).reachable
-                if reachable[name] and self._object_path(sha, name).exists():
+                if reachable[name] and self._present(sha, name) is not None:
                     held.add(sha)
                     break
         return held
@@ -1218,6 +1412,12 @@ class VolumeAwareFileObjectStore:
             for sha, rows in self.copies(page).items():
                 for volume, _ in rows:
                     if not self.volume_status(volume).reachable:
+                        continue
+                    if self.is_tracked(volume):
+                        if self._verify_tracked(sha, volume):
+                            good.setdefault(volume, []).append(sha)
+                        else:
+                            bad.append(sha)
                         continue
                     try:
                         same = _hash_file(self.path_on(sha, volume)) == sha
@@ -1284,7 +1484,8 @@ class VolumeAwareFileObjectStore:
 
         found: dict[str, str | None] = {}
         for sha, rows in copies.items():
-            volumes = [v for v, _ in rows]
+            # Civex's own copies before a tracked drive's.
+            volumes = sorted((v for v, _ in rows), key=self.is_tracked)
             found[sha] = next((v for v in volumes if readable(v)), volumes[0])
         if self._session is None:
             unknown = wanted
@@ -1314,7 +1515,7 @@ class VolumeAwareFileObjectStore:
             present: bool | None = None
             if status.reachable:
                 try:
-                    present = path.exists()
+                    present = self._present(sha256, name) is not None
                 except OSError:
                     present = None
             out.append(FileCopy(name, str(path), present, status.state, network))
@@ -1344,7 +1545,13 @@ class VolumeAwareFileObjectStore:
     def path_on(self, sha256: str, volume: str) -> Path:
         """Where this content would be on `volume`: pure path arithmetic, no
         disk access, for a caller that already knows the volume (from the
-        inventory) and so needn't search every volume for it."""
+        inventory) and so needn't search every volume for it. On a tracked
+        drive, only a file still as it was fingerprinted (else a path that
+        is not there)."""
+        if self.is_tracked(volume):
+            found = self._tracked_present(sha256, volume)
+            if found is not None:
+                return found
         return self._object_path(sha256, volume)
 
     def object_path(self, sha256: str) -> Path:
@@ -1352,6 +1559,15 @@ class VolumeAwareFileObjectStore:
         if path is None:
             raise FileNotFoundError(f"Object {sha256} not found in any volume")
         return path
+
+    def plain_path(self, sha256: str) -> Path | None:
+        """`object_path` for reading the bytes straight off the disk: None
+        when the copy is a tracked file, which is read through `open` (so a
+        change its size and time don't show is caught)."""
+        located = self._locate(sha256)
+        if located is not None and self.is_tracked(located[0]):
+            return None
+        return self.object_path(sha256)
 
     def iter_objects(self) -> Iterator[StoredObjectInfo]:
         """Every object actually on disk, across every configured volume --
@@ -1384,6 +1600,10 @@ class VolumeAwareFileObjectStore:
         `strict` is for callers that act on "that's everything" (a transfer
         emptying a volume): a volume or folder that can't be read then raises
         VolumeNotResponding instead of quietly yielding less."""
+        if self.is_tracked(name):
+            # Not Civex's files: a tracked drive is known from its index, never
+            # by walking it, so nothing that cleans up by walking sees it.
+            return
         status = self.volume_status(name)
         if not status.reachable:
             if strict:
@@ -1451,6 +1671,8 @@ class VolumeAwareFileObjectStore:
         cutoff = time.time() - older_than_seconds
         count = 0
         for vc in self._cfg.volumes.values():
+            if vc.tracked:  # Civex never writes scratch files there
+                continue
             scratch_dir = self._resolve_path(vc) / _SCRATCH_DIRNAME
             if not scratch_dir.exists():
                 continue
@@ -1475,14 +1697,18 @@ class VolumeAwareFileObjectStore:
     def delete(self, sha256: str, volume: str | None = None) -> bool:
         """Remove the copy on `volume`, or with no volume every copy that can
         be reached (one on a drive that isn't plugged in stays, and stays
-        recorded). Returns False if no copy was removed."""
+        recorded). Returns False if no copy was removed. A tracked drive's file
+        is never removed: naming its drive is refused, and with no volume its
+        copy stays."""
         if volume is not None:
+            self._mutable(volume)
             targets = [volume] if volume in self._cfg.volumes else []
         else:
             targets = [v for v, _ in self.copies([sha256]).get(sha256, [])]
             located = self._locate(sha256)
             if located is not None and located[0] not in targets:
                 targets.append(located[0])
+            targets = [v for v in targets if not self.is_tracked(v)]
         removed = False
         for name in targets:
             if not self.volume_status(name).reachable:
@@ -1619,6 +1845,7 @@ class VolumeAwareFileObjectStore:
         `on_chunk(n)` is told of each chunk and may raise TransferStopped to
         abandon the copy (its scratch file is discarded). Raises ItemFailed,
         TargetFull or VolumeNotResponding as appropriate."""
+        self._mutable(target)
         job = _CopyJob()
         external = not (
             self._inside_project(self._cfg.volumes[source])
@@ -1868,6 +2095,7 @@ class VolumeAwareFileObjectStore:
     def remove_from_volume(self, sha256: str, volume: str) -> bool:
         """Remove the object from exactly that volume (never searching others,
         which `delete()` falls back to). False if it was already gone."""
+        self._mutable(volume)
         path = self._object_path(sha256, volume)
         self._used_cache.pop(volume, None)
         vc = self._cfg.volumes[volume]
@@ -2052,6 +2280,8 @@ class VolumeAwareFileObjectStore:
             "fix": status.fix,
             "warning": warning,
             "in_queue": in_queue,
+            "kind": vc.kind,
+            "folders": list(vc.folders),
             "network": fs_locations.is_network_path(
                 fs_locations.normalise(str(path)), mounts
             ),
@@ -2081,11 +2311,41 @@ class VolumeAwareFileObjectStore:
     # ------------------------------------------------------------------
 
     def _resolve_path(self, vc: VolumeConfig) -> Path:
+        if vc.tracked and vc.id and vc.id in _FOLLOWED:
+            return _FOLLOWED[vc.id]  # the drive's marker is somewhere else now
         p = Path(vc.path)
         return p if p.is_absolute() else self._root / p
 
+    def _follow_tracked(self, name: str) -> bool:
+        """Look for a tracked drive whose marker isn't at its configured path
+        on the drives connected now (its drive letter or mount point
+        changed), and use it there, in memory: config.toml is changed only by
+        the person's own actions (`TrackingService`). At most every few
+        seconds while it can't be found. True when it was found."""
+        vc = self._cfg.volumes[name]
+        if not vc.tracked or not vc.id or not vc.marker:
+            return False
+        _FOLLOWED.pop(vc.id, None)
+        if time.monotonic() - _FOLLOW_MISSED.get(vc.id, -1e9) < _FOLLOW_RETRY_SECONDS:
+            return False
+        root = self.find_tracked_root(name)
+        if root is None or root == Path(vc.path):
+            _FOLLOW_MISSED[vc.id] = time.monotonic()
+            return False
+        _FOLLOWED[vc.id] = root
+        _FOLLOW_MISSED.pop(vc.id, None)
+        return True
+
     def _object_path(self, sha256: str, volume: str) -> Path:
+        """Where this content is on `volume`: the content-addressed path on a
+        store volume; on a tracked drive, the first file the index says holds
+        it (a path that is never there when none does). The one resolver."""
         vc = self._cfg.volumes[volume]
+        if vc.tracked:
+            rows = self._tracked_rows(sha256, volume)
+            if rows:
+                return rows[0][0]
+            return self._resolve_path(vc) / _MARKER_FILENAME / "untracked" / sha256
         return self._resolve_path(vc) / sha256[:2] / sha256[2:]
 
     def _append_manifest(
@@ -2099,6 +2359,7 @@ class VolumeAwareFileObjectStore:
         under different names, one line per name, which is useful rather
         than a bug.
         """
+        self._mutable(volume)
         vc = self._cfg.volumes[volume]
         manifest_path = self._resolve_path(vc) / "manifest.jsonl"
         line = json.dumps(
@@ -2127,28 +2388,41 @@ class VolumeAwareFileObjectStore:
                 exc_info=True,
             )
 
-    def _locate(self, sha256: str) -> tuple[str, Path] | None:
+    def _locate(self, sha256: str, *, tracked: bool = True) -> tuple[str, Path] | None:
         """(volume, path) of a copy to read. The inventory says which volumes
-        hold one: those that can be reached are tried, in order, and no other
-        volume is looked at. Only content the inventory knows nothing of is
-        looked for on the volumes (`_find_unrecorded`)."""
+        hold one: those that can be reached are tried, in order (Civex's own
+        copies before a tracked drive's), and no other volume is looked at.
+        Only content the inventory knows nothing of is looked for on the
+        volumes (`_find_unrecorded`). `tracked=False`: Civex's own copies only."""
         if self._session is not None:
             rows = self.copies([sha256]).get(sha256)
             if rows:
-                for name, _size in rows:
+                for name, _size in sorted(rows, key=lambda r: self.is_tracked(r[0])):
+                    if self.is_tracked(name) and not tracked:
+                        continue
                     if not self.volume_status(name).reachable:
                         continue
-                    path = self._object_path(sha256, name)
-                    if path.exists():
+                    path = self._present(sha256, name)
+                    if path is not None:
                         return name, path
                 return None
         return self._find_unrecorded(sha256)
+
+    def _present(self, sha256: str, volume: str) -> Path | None:
+        """The copy on `volume` if it is there now (on a tracked drive: a file
+        still as it was fingerprinted), else None."""
+        if self.is_tracked(volume):
+            return self._tracked_present(sha256, volume)
+        path = self._object_path(sha256, volume)
+        return path if path.exists() else None
 
     def _find_unrecorded(self, sha256: str) -> tuple[str, Path] | None:
         """Content the inventory doesn't know (stored before it existed, or a
         request rolled back after writing), looked for on each volume once:
         what is found is recorded, so it isn't looked for again."""
         for name, vc in self._cfg.volumes.items():
+            if vc.tracked:  # its files are known only from its index
+                continue
             # One dead network mount must not stall every read: a volume
             # outside the project that isn't answering is skipped.
             if not self._inside_project(vc) and self._probe_volume(name)[0]:
@@ -2251,6 +2525,10 @@ class VolumeAwareFileObjectStore:
 
         from civex.db.models import StoredObject
 
+        if self.is_tracked(name):
+            # Its rows follow its index (`tracked_files`), not a walk: its
+            # files are not at the content-addressed paths.
+            return 0, 0
         # An unavailable volume says nothing about what is on it: dropping
         # its rows because "no blob was found" would erase the accounting
         # for every object on a drive that is simply unplugged.
@@ -2360,6 +2638,198 @@ class VolumeAwareFileObjectStore:
         ).scalar_one()
         return int(total)
 
+    # -- tracked drives: read where they are, never changed ------------------
+    #
+    # A tracked volume (`VolumeConfig.kind == "tracked"`) is a drive whose
+    # files Civex fingerprinted where they are (`tracked_files`). Its copies
+    # are read like any other, but nothing is ever written, moved, renamed or
+    # removed there: every method that would asks `_mutable` first, the walks
+    # and clean-ups pass it by, new content is never deduplicated onto it, and
+    # no tracked file is hard-linked anywhere (a link is the same file: a
+    # change of mode or content made through it changes the original). Its
+    # marker is Civex's own file and the one thing written there
+    # (`write_tracked_marker`). tests/services/test_tracked_read_only.py holds
+    # every way in to this rule.
+
+    def is_tracked(self, volume: str | None) -> bool:
+        """Whether `volume` is a tracked drive (read only, ever)."""
+        vc = self._cfg.volumes.get(volume) if volume else None
+        return vc is not None and vc.tracked
+
+    def _mutable(self, volume: str) -> None:
+        """Refuse anything that would change a tracked drive: the one rule."""
+        if self.is_tracked(volume):
+            raise TrackedReadOnlyError(
+                f"'{self._cfg.label_of(volume)}' is a tracked drive: Civex only "
+                "reads its files, and never changes, moves or removes them."
+            )
+
+    def _tracked_rows(
+        self, sha256: str, volume: str
+    ) -> list[tuple[Path, tracked_index.Tracked]]:
+        """The files of the drive the index says hold this content."""
+        if self._session is None:
+            return []
+        root = self._resolve_path(self._cfg.volumes[volume])
+        rows = tracked_index.paths_of(self._session, volume, [sha256]).get(sha256, [])
+        return [(root / r.path, r) for r in rows]
+
+    def _tracked_present(self, sha256: str, volume: str) -> Path | None:
+        """A file of the drive holding this content that still has the size
+        and modification time it was fingerprinted with (the check made on
+        every use of a tracked file), else None."""
+        for path, row in self._tracked_rows(sha256, volume):
+            if str(path) in SUSPECT:
+                continue
+            try:
+                st = self._stat(volume, path)
+            except (OSError, VolumeNotResponding):
+                continue
+            if tracked_unchanged(st, row):
+                return path
+        return None
+
+    def tracked_file(self, volume: str, path: str) -> Path:
+        """Where a tracked file (`path` from the drive's root) is now."""
+        vc = self._cfg.volumes[volume]
+        return self._resolve_path(vc) / path
+
+    def tracked_place_of(self, path: Path | str) -> tuple[str, str] | None:
+        """(drive key, tracked folder) when `path` is in a tracked folder (or
+        is one, or holds one), else None: such a place is never written to."""
+        here = os.path.realpath(path)
+        for name, vc in self._cfg.volumes.items():
+            if not vc.tracked:
+                continue
+            root = self._resolve_path(vc)
+            for folder in vc.folders:
+                there = os.path.realpath(root / folder)
+                if _within(here, there) or _within(there, here):
+                    return name, folder
+        return None
+
+    def refuse_tracked_place(self, path: Path | str) -> None:
+        """Refuse to make or write anything at `path` in a tracked folder."""
+        found = self.tracked_place_of(path)
+        if found is not None:
+            raise TrackedReadOnlyError(
+                f"{path} is in a folder tracked on '{self._cfg.label_of(found[0])}'"
+                ": Civex never writes there. Choose a folder outside it."
+            )
+
+    def _verify_tracked(self, sha256: str, volume: str) -> bool:
+        """Hash each of the drive's files said to hold this content; those
+        that don't (or are no longer as fingerprinted) are flagged changed,
+        never removed. Whether one still holds it."""
+        if self._session is None:
+            return False
+        changed: list[str] = []
+        held = False
+        moved: list[tracked_index.Tracked] = []
+        for path, row in self._tracked_rows(sha256, volume):
+            try:
+                st = self._stat(volume, path)
+            except (OSError, VolumeNotResponding):
+                continue  # missing: a check says so; not changed
+            how = tracked_match(st, row)
+            if how != DIFFERENT and _hash_file(path) == sha256:
+                held = True
+                if how == SHIFTED:  # the same file, its time moved: kept
+                    moved.append(
+                        tracked_index.Tracked(
+                            row.path, row.sha256, row.size, st.st_mtime_ns, row.state
+                        )
+                    )
+            else:
+                log.warning("%s on tracked %s has changed", row.path, volume)
+                changed.append(row.path)
+        if moved:
+            tracked_index.upsert(self._session, volume, moved)
+        if changed:
+            tracked_index.set_state(
+                self._session, volume, changed, tracked_index.CHANGED
+            )
+            self.forget_tracked_copies(volume, [sha256])
+        return held
+
+    def flag_suspects(self) -> None:
+        """Tracked files found changed while read (`SUSPECT`, this process
+        only) are flagged changed in the index, so the finding outlives the
+        process once the caller commits (a check, verify and each send of
+        files call it). They stay suspect here as well."""
+        if not SUSPECT or self._session is None:
+            return
+        for name, vc in self._cfg.volumes.items():
+            if not vc.tracked:
+                continue
+            root = str(self._resolve_path(vc))
+            rels = [
+                Path(os.path.relpath(p, root)).as_posix()
+                for p in list(SUSPECT)
+                if _within(p, root)
+            ]
+            if not rels:
+                continue
+            rows = tracked_index.get(self._session, name, rels)
+            ok = [r for r in rows.values() if r.state == tracked_index.OK]
+            if ok:
+                tracked_index.set_state(
+                    self._session, name, [r.path for r in ok], tracked_index.CHANGED
+                )
+                self.forget_tracked_copies(name, {r.sha256 for r in ok})
+
+    def forget_tracked_copies(self, volume: str, shas: Iterable[str]) -> None:
+        """Forget the drive's copy of each content no ok file of it holds any
+        more (records using it then use another copy, or none). Inventory
+        only: nothing on the drive is touched."""
+        if self._session is None:
+            return
+        wanted = list(dict.fromkeys(shas))
+        left = tracked_index.copies_left(self._session, volume, wanted)
+        for sha in wanted:
+            if sha not in left:
+                inventory.forget_copy(self._session, sha, volume)
+        self._used_cache.pop(volume, None)
+
+    def record_tracked(self, volume: str, rows: list[tracked_index.Tracked]) -> None:
+        """Record fingerprinted files of the drive: the index, and a copy of
+        each content in the inventory (verified: it was just hashed)."""
+        if self._session is None or not rows:
+            return
+        tracked_index.upsert(self._session, volume, rows)
+        good = [r for r in rows if r.state == tracked_index.OK]
+        if good:
+            inventory.upsert_copies(
+                self._session,
+                [(r.sha256, volume, r.size) for r in good],
+                verified=True,
+            )
+        self._used_cache.pop(volume, None)
+
+    def write_tracked_marker(self, volume_id: str, root: Path) -> bool:
+        """Write a tracked drive's identity marker at `root`: the one file
+        Civex writes on a tracked drive. False when the drive won't take it
+        (a read-only share)."""
+        return self._write_marker(root, volume_id)
+
+    def find_tracked_root(self, volume: str) -> Path | None:
+        """Where the drive is now, judged by its marker: its configured path
+        when the marker there is its own, else the connected drive carrying
+        its marker (a drive letter or mount point that changed). None when
+        no connected drive carries it."""
+        vc = self._cfg.volumes[volume]
+        if not vc.tracked or not vc.id or not vc.marker:
+            return None
+        configured = Path(vc.path)
+        for root in [configured, *_drive_roots()]:
+            try:
+                found = fs_locations.guarded(f"{root}#marker", _read_marker, root)
+            except fs_locations.Unresponsive:
+                continue
+            if found == vc.id:
+                return root
+        return None
+
     # -- volume status: the single place that decides ------------------------
     #
     # Every code path that asks "can I use this volume?" -- writes, stats,
@@ -2423,6 +2893,9 @@ class VolumeAwareFileObjectStore:
         return self._probe_volume(name)[0]
 
     def volume_status(self, name: str) -> VolumeStatus:
+        vc = self._cfg.volumes.get(name)
+        if vc is not None and vc.tracked:
+            return self._tracked_status(name)
         offline, marker = self._probe_volume(name)
         if offline is not None:
             return offline
@@ -2466,6 +2939,47 @@ class VolumeAwareFileObjectStore:
             return VolumeStatus(VOLUME_RETIRED, "retired", volume_id=verified)
         return VolumeStatus(VOLUME_ONLINE, volume_id=verified)
 
+    def _tracked_status(self, name: str) -> VolumeStatus:
+        """A tracked drive's status: read-only whenever it can be used. Its
+        identity is its marker; a drive whose marker is gone is shown as
+        missing until the person picks it by hand (never matched or given a
+        marker on its own). One kept without a marker (a read-only share) is
+        judged by its tracked folders being there."""
+        vc = self._cfg.volumes[name]
+        offline, marker = self._probe_volume(name)
+        if vc.marker and (offline is not None or marker != vc.id):
+            if self._follow_tracked(name):
+                offline, marker = self._probe_volume(name)
+        if offline is not None:
+            return VolumeStatus(
+                VOLUME_OFFLINE,
+                offline.reason,
+                "Connect the drive. If it is connected, pick it on the drive's page.",
+            )
+        root = self._resolve_path(vc)
+        if vc.marker and marker != vc.id:
+            seen = "a different drive's marker" if marker else "no Civex marker"
+            return VolumeStatus(
+                VOLUME_WRONG_DRIVE,
+                f"expected the tracked drive '{vc.display}' at {root}, found {seen}",
+                "Pick the drive by hand on the drive's page.",
+            )
+        if (
+            not vc.marker
+            and vc.folders
+            and not any((root / f).is_dir() for f in vc.folders)
+        ):
+            return VolumeStatus(
+                VOLUME_WRONG_DRIVE,
+                f"none of the tracked folders is at {root}",
+                "Pick the drive by hand on the drive's page.",
+            )
+        return VolumeStatus(
+            VOLUME_READONLY,
+            "tracked: Civex only reads it",
+            volume_id=vc.id if vc.marker else None,
+        )
+
     def volume_label(self, name: str) -> str:
         """What volume `name` is called (its label, else the name)."""
         return self._cfg.label_of(name)
@@ -2486,6 +3000,7 @@ class VolumeAwareFileObjectStore:
     def register_volume(self, name: str) -> VolumeStatus:
         """Give `name` an identity if it has none. Leaves a drive that
         belongs to another volume alone."""
+        self._mutable(name)  # a tracked drive gets its marker when picked
         status = self.volume_status(name)
         if self._cfg.volumes[name].id is None and status.state == VOLUME_ONLINE:
             self._assign_identity(name)
@@ -2495,7 +3010,9 @@ class VolumeAwareFileObjectStore:
     def adopt_volume(self, name: str) -> VolumeStatus:
         """Declare that the drive at this volume's path *is* the volume,
         whatever its marker says: rewrite the marker with the volume's id (or
-        give the volume one, if it has none yet)."""
+        give the volume one, if it has none yet). Not a tracked drive: that
+        is picked by hand, and checked (`TrackingService.pick_drive`)."""
+        self._mutable(name)
         offline = self._path_status(name)
         if offline is not None:
             raise VolumeUnavailableError(

@@ -1017,6 +1017,31 @@ class StoredObject(Base):
     verified_at: Mapped[datetime | None] = mapped_column(_UTCDateTime(), nullable=True)
 
 
+class TrackedFile(Base):
+    """A file on a tracked drive (a volume of kind "tracked") that Civex
+    fingerprinted where it is and never copied: its path on the drive, the
+    size and modification time it had when it was hashed, and the hash. The
+    content is in `stored_objects` like any copy (volume = the drive's key);
+    this says where on the drive it is, since a tracked file is not at the
+    content-addressed path. Several paths may hold the same content.
+
+    `state`: `ok`; `changed` (its size or time is not what was hashed: never
+    used as that content again until the person says so); `missing` (not
+    there when last looked). Rows are this computer's only: never synced, and
+    a path never goes into record data."""
+
+    __tablename__ = "tracked_files"
+    __table_args__ = (Index("ix_tracked_files_sha", "volume", "sha256"),)
+
+    volume: Mapped[str] = mapped_column(String(255), primary_key=True)
+    path: Mapped[str] = mapped_column(Text, primary_key=True)  # POSIX, from the root
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    mtime_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="ok")
+    checked_at: Mapped[datetime] = mapped_column(_UTCDateTime(), default=_now)
+
+
 class RecordReference(Base):
     """A reference from one record's field to another record -- the reverse of
     what a `reference`/`reference_list` value says, so "what points at X" is an

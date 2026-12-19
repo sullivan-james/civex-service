@@ -29,6 +29,10 @@ from civex.cli.bucket import bucket_app  # noqa: E402
 
 app.add_typer(bucket_app, name="bucket")
 
+from civex.cli.tracked import tracked_app  # noqa: E402
+
+app.add_typer(tracked_app, name="tracked")
+
 
 @app.command("list")
 def store_list() -> None:
@@ -67,6 +71,8 @@ def store_list() -> None:
             status = "[dim]offline[/dim]"
         elif v["state"] == "wrong_drive":
             status = "[red]wrong drive[/red]"
+        elif v.get("kind") == "tracked" and v["state"] == "readonly":
+            status = "[dim]tracked[/dim]"
         elif v["state"] in ("readonly", "retired"):
             status = f"[dim]{v['state'].replace('readonly', 'read-only')}[/dim]"
         elif v["warning"]:
@@ -84,7 +90,14 @@ def store_list() -> None:
             console.print(f"\n[bold]{_shown(v)}[/bold]: {escape(v['reason'])}")
             if v["fix"]:
                 console.print(f"  {escape(v['fix'])}")
-            if v["state"] == "offline":
+            if v.get("kind") == "tracked":
+                console.print(
+                    "  See it: [bold]civex store tracked list[/bold]"
+                    if v["state"] == "offline"
+                    else "  Pick it by hand: [bold]civex store tracked pick "
+                    f"{escape(v['name'])}[/bold]"
+                )
+            elif v["state"] == "offline":
                 console.print(
                     f"  Change the path: [bold]civex store update {escape(v['name'])}"
                     " --path <new path>[/bold]"

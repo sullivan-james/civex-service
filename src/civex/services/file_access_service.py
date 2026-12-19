@@ -1522,6 +1522,8 @@ class FileAccessService:
             root = Path(fs_locations.normalise(folder))
             if not root.is_dir():
                 raise NotFoundError(f"There is no folder '{folder}'.")
+            if self._volumes is not None:
+                self._volumes.refuse_tracked_place(root)
         else:
             root = self.exports_root(PROJECT)
             root.mkdir(parents=True, exist_ok=True)
@@ -1570,8 +1572,11 @@ class FileAccessService:
         if not plan.complete and not allow_partial:
             raise FilesUnavailableError(plan)
         if mode == "link":
+            # Never a folder of links on a tracked drive: Civex only reads it.
             location = (
-                self.location_of(plan.link_volume) if plan.link_volume else PROJECT
+                self.location_of(plan.link_volume)
+                if plan.link_volume and not self._drives().is_tracked(plan.link_volume)
+                else PROJECT
             )
         else:
             location = (
@@ -1620,6 +1625,7 @@ class FileAccessService:
             raise FilesUnavailableError(plan)
 
         dest = Path(dest)
+        self._drives().refuse_tracked_place(dest)
         previous = _read_marker(dest)
         if dest.exists():
             if not dest.is_dir():
@@ -1636,7 +1642,11 @@ class FileAccessService:
         if mode == "link":
             for item in reachable:
                 if item.volume and item.volume not in linkable:
-                    linkable[item.volume] = self._can_link(self._source(item), dest)
+                    # A tracked drive's file is the person's own: a link would
+                    # be it, made read-only, so it is always copied.
+                    linkable[item.volume] = not self._drives().is_tracked(
+                        item.volume
+                    ) and self._can_link(self._source(item), dest)
 
         def how_now(item: FileItem) -> str:
             return "hardlinked" if linkable.get(item.volume or "") else "copied"
@@ -1690,15 +1700,22 @@ class FileAccessService:
                     result.missing.append(item)
                     continue
                 try:
+                    tracked = self._drives().is_tracked(item.volume)
                     source = self._source(item)
                     if not made:
                         where.mkdir(parents=True, exist_ok=True)
                         made = True
-                    how = _place(
-                        source,
-                        where / name,
-                        "link" if how_now(item) == "hardlinked" else "copy",
-                    )
+                    if tracked:
+                        # Read through the store, so content changed since
+                        # it was fingerprinted is caught, not exported.
+                        with self._drives().open(item.sha256) as f:
+                            how = _copy_in(f, where / name)
+                    else:
+                        how = _place(
+                            source,
+                            where / name,
+                            "link" if how_now(item) == "hardlinked" else "copy",
+                        )
                 except FileNotFoundError:
                     result.missing.append(_gone(item))
                     continue
@@ -1816,6 +1833,8 @@ class FileAccessService:
         make is yours and is left, with the folder. Only a folder with civex's
         marker is touched."""
         folder = Path(path)
+        if self._volumes is not None:
+            self._drives().refuse_tracked_place(folder)
         marker = _read_marker(folder)
         if marker is None:
             raise ValidationError(f"{folder} is not a folder a civex export made.")
@@ -2631,6 +2650,19 @@ def _place(source: Path, target: Path, mode: str) -> str:
     part = target.with_name(target.name + ".part")
     try:
         shutil.copyfile(source, part)
+        os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
+    return "copied"
+
+
+def _copy_in(f: Any, target: Path) -> str:
+    """`_place`'s copy, from an open file."""
+    file_modes.remove(target, missing_ok=True)
+    part = target.with_name(target.name + ".part")
+    try:
+        with open(part, "wb") as out:
+            shutil.copyfileobj(f, out, 1 << 20)
         os.replace(part, target)
     finally:
         part.unlink(missing_ok=True)
