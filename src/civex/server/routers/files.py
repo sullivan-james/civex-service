@@ -111,9 +111,7 @@ async def upload_file(
         )
     except (AllVolumesFull, VolumeUnavailableError) as e:
         raise volume_unavailable(e)
-    return FileRefResponse(
-        sha256=ref.sha256, filename=ref.filename, size=ref.size, volume=ref.volume
-    )
+    return FileRefResponse.from_ref(ref)
 
 
 @router.put("/stream", response_model=FileRefResponse, status_code=201)
@@ -146,9 +144,7 @@ async def upload_file_stream(
         )
     except (AllVolumesFull, VolumeUnavailableError) as e:
         raise volume_unavailable(e)
-    return FileRefResponse(
-        sha256=ref.sha256, filename=ref.filename, size=ref.size, volume=ref.volume
-    )
+    return FileRefResponse.from_ref(ref)
 
 
 class BatchStop(BaseModel):
@@ -234,14 +230,7 @@ async def upload_batch(
             return BatchUploadResponse(
                 files=stored, stopped=BatchStop(index=index, message=str(e))
             )
-        stored.append(
-            FileRefResponse(
-                sha256=ref.sha256,
-                filename=ref.filename,
-                size=ref.size,
-                volume=ref.volume,
-            )
-        )
+        stored.append(FileRefResponse.from_ref(ref))
     return BatchUploadResponse(files=stored)
 
 
@@ -326,9 +315,7 @@ def complete_upload(body: UploadCompleteRequest, ctx: AppContext = Depends(get_c
         [UploadedPart(p.number, p.etag) for p in body.parts],
     )
     ctx.commit()  # recorded before the answer says so
-    return FileRefResponse(
-        sha256=ref.sha256, filename=ref.filename, size=ref.size, volume=ref.volume
-    )
+    return FileRefResponse.from_ref(ref)
 
 
 @router.post("/uploads/abort", status_code=204)

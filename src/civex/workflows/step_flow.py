@@ -16,9 +16,10 @@ is cut, so a cut never splits what it would have hidden.
 from __future__ import annotations
 
 import json
-import mimetypes
 from collections.abc import Callable
 from typing import Any
+
+from civex.domain.file_refs import UNKNOWN_MEDIA_TYPE, media_type
 
 __all__ = [
     "FLOW_STEP_BYTES",
@@ -164,7 +165,12 @@ def _is_file(value: Any) -> bool:
 
 def _file(value: dict[str, Any], mask: Callable[[str], str] | None) -> dict[str, Any]:
     name = str(value.get("filename") or "")
-    kind = value.get("format") or value.get("mime") or mimetypes.guess_type(name)[0]
+    stored = media_type(value)
+    kind = (
+        value.get("format")
+        or value.get("mime")
+        or (stored if stored != UNKNOWN_MEDIA_TYPE else None)
+    )
     shown = mask(name) if mask else name
     out: dict[str, Any] = {"file": shown[:FLOW_VALUE_CHARS]}
     if isinstance(value.get("size"), int):

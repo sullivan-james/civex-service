@@ -75,6 +75,15 @@ def test_a_record_hash_is_by_field_id_and_ignores_what_is_not_stored():
     assert rules.record_hash("1", CID, SID, None, {F: located}, {F}) == (
         rules.record_hash("1", CID, SID, None, {F: plain}, {F})
     )
+    # A file's media type is judged from its name: it adds nothing to the hash,
+    # and a file stored before files carried one hashes the same.
+    typed = {**plain, "media_type": "text/plain"}
+    assert rules.record_hash("1", CID, SID, None, {F: typed}, {F}) == (
+        rules.record_hash("1", CID, SID, None, {F: plain}, {F})
+    )
+    assert rules.record_hash("1", CID, SID, None, {F: [typed]}, {F}) == (
+        rules.record_hash("1", CID, SID, None, {F: [plain]}, {F})
+    )
     assert one != rules.record_hash("1", CID, SID, None, {X: 2}, {X})
     assert one != rules.record_hash("1", "c-2", SID, None, {X: 1}, {X})
     assert one != rules.record_hash("1", CID, SID, "p", {X: 1}, {X})
