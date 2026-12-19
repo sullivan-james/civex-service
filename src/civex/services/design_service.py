@@ -283,10 +283,16 @@ class DesignService:
                         if test(record.data):
                             c.records = (c.records or 0) + 1
         for c, _ in tests:
-            if c.records and _unit_changes(c):
-                # `SchemaService.update_field` refuses it: say so up front.
-                c.applicable = False
-                c.reason = units.locked_message(c.field or "")
+            held = next((f for f in schema.fields if f.name == c.field), None)
+            if held is not None and _unit_changes(c):
+                # The lock itself (deleted records count, which the pass above
+                # does not read): what `update_field` would refuse, said up
+                # front.
+                try:
+                    self._schemas.check_unit_lock(held, c.after)
+                except ValidationError as e:
+                    c.applicable = False
+                    c.reason = str(e)
 
     def _test(
         self, schema: Any, c: DesignChange

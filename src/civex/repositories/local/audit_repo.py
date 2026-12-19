@@ -258,9 +258,12 @@ def _copy_value(column: str, value: Any) -> str:
     return text_.translate(_COPY_ESCAPES)
 
 
-def _slim(action: str, entity_type: str) -> bool:
-    """Whether `written_form` keeps only identity (a record's delete)."""
-    return action == "delete" and entity_type == "record"
+def _based(entity_type: str) -> bool:
+    """Whether an entry carries how far into the feed it was made
+    (`SyncEntry.base_seq`): every record change. A delete is refused when the
+    record changed after it; a value is refused when its field's unit changed
+    after it (`SyncAuthorityService._unit_moved`)."""
+    return entity_type == "record"
 
 
 class LocalAuditRepository:
@@ -541,9 +544,10 @@ class LocalAuditRepository:
     def _base_seq(self) -> int:
         """How far into the authority's feed this copy had applied everything:
         its cursor, lowered below any change it holds but has not applied (held
-        or arriving). A record's delete carries it (`SyncEntry.base_seq`): the
-        authority refuses the delete when anyone else changed the record after
-        it. 0 when this copy follows no authority yet."""
+        or arriving). A record's change carries it (`SyncEntry.base_seq`): the
+        authority refuses a delete when anyone else changed the record after
+        it, and a value when anyone else changed its field's unit after it. 0
+        when this copy follows no authority yet."""
         cursor = self._s.scalar(select(SyncMeta.cursor).where(SyncMeta.id == 1)) or 0
         unsettled = self._s.scalar(
             select(func.min(AuditLog.hub_seq)).where(
@@ -602,7 +606,7 @@ class LocalAuditRepository:
                 actor=self._actor,
                 device_id=self._device_id,
                 hlc=self._next_hlc(),
-                base_seq=self._base_seq() if form == SLIM else None,
+                base_seq=self._base_seq() if _based(entity_type) else None,
             )
         )
 
@@ -636,7 +640,7 @@ class LocalAuditRepository:
             )
         total = 0
         rows: list[dict[str, Any]] = []
-        base = self._base_seq() if _slim(action, entity_type) else None
+        base = self._base_seq() if _based(entity_type) else None
         for entity_id, old_data, new_data in changes:
             note_change(self._s, entity_type, entity_id, old_data, new_data)
             old_data, new_data, delta, form = written_form(
@@ -699,7 +703,7 @@ class LocalAuditRepository:
         }
         shared_op = _copy_value("op_id", op_id)
         base = _copy_value(
-            "base_seq", self._base_seq() if _slim(action, entity_type) else None
+            "base_seq", self._base_seq() if _based(entity_type) else None
         )
         head = f"{fixed['action']}\t{fixed['entity_type']}\t"
         tail = (

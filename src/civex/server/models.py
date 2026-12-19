@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from civex.domain.audit_diff import THINNED, entry_snapshots
 from civex.domain.query import RecordQuery
+from civex.domain.naming import MAX_DESCRIPTION_LENGTH
 from civex.domain.release import ReleaseScope
 from civex.domain.release_rules import ReleaseRules
 from civex.workflows import not_saved, step_counts
@@ -430,7 +431,9 @@ class AddFieldRequest(BaseModel):
         description="Optional human-facing display name; free text.",
     )
     description: str | None = Field(
-        default=None, description="Optional: what the field holds, in free text."
+        default=None,
+        max_length=MAX_DESCRIPTION_LENGTH,
+        description="Optional: what the field holds, in free text.",
     )
     term: str | None = Field(
         default=None,
@@ -456,7 +459,7 @@ class CreateSchemaRequest(BaseModel):
         default=None,
         description="Optional human-facing display name; free text.",
     )
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION_LENGTH)
     term: str | None = Field(
         default=None,
         description=(
@@ -477,7 +480,7 @@ class UpdateSchemaRequest(BaseModel):
             "back to the derived label; omit the key to leave it unchanged."
         ),
     )
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION_LENGTH)
     term: str | None = Field(
         default=None,
         description=(
@@ -506,6 +509,7 @@ class UpdateFieldRequest(BaseModel):
     )
     description: str | None = Field(
         default=None,
+        max_length=MAX_DESCRIPTION_LENGTH,
         description=(
             "What the field holds, in free text. Send an empty string to clear "
             "it; omit the key to leave it unchanged."

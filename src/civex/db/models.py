@@ -745,8 +745,8 @@ class AuditLog(Base):
     format: Mapped[int] = mapped_column(
         SmallInteger, nullable=False, default=1, server_default="1"
     )
-    # A record's delete: how far into the authority's feed the deleting copy had
-    # applied everything (`SyncEntry.base_seq`). None for anything else.
+    # A record's change: how far into the authority's feed the copy that made
+    # it had applied everything (`SyncEntry.base_seq`). None for anything else.
     base_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # The order entries were written on this machine, numbered by the database
     # (a sequence on PostgreSQL, a trigger on SQLite; migration e8b4f2c6a917),

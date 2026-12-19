@@ -176,6 +176,14 @@ class SyncAuthorityService:
         # for the changes `_take` settles one at a time; None outside a push.
         self._cache: IncomingCache | None = None
         self._push_started = 0.0  # when the push now settling began (monotonic)
+        # The fields' restrictions the pushing device had where they differ
+        # from what is here (`_units_had`): those it sent in this push that
+        # were refused (field id -> its restrictions), and the changes others
+        # made after the oldest record change of the push was made (read once,
+        # `rule_changes_by_others`).
+        self._refused_rules: dict[uuid.UUID, Any] = {}
+        self._rules_after: int | None = None
+        self._rule_changes: dict[uuid.UUID, list[tuple[int, Any]]] | None = None
         # How many deletes (or restores) `_prefetch_changes` reads at once, and
         # how many of those are not yet judged.
         self._stretch = 16
@@ -434,6 +442,11 @@ class SyncAuthorityService:
         # project's records only where the question is its own: see `sees`)
         cache.sees = self._sees
         self._cache = cache
+        self._refused_rules, self._rule_changes = {}, None
+        self._rules_after = min(
+            (e.base_seq or 0 for e in taken if e.entity_type == "record"),
+            default=None,
+        )
         position = 0
         self._push_started = time.monotonic()
         self._stretch, self._stretch_left = 16, 0
@@ -441,6 +454,8 @@ class SyncAuthorityService:
             self._settle_push(who, taken, results, cache, position)
         finally:
             self._cache = None
+            self._refused_rules, self._rule_changes = {}, None
+            self._rules_after = None
         self._log_push(who, entries, results)
         return PushResult(results, self._repo.head_seq())
 
@@ -524,11 +539,13 @@ class SyncAuthorityService:
                 # before it (it may depend on it) and in the order sent.
                 settled = self._flush_run(who, run)
                 if not any(r.status == DEFERRED for r in settled):
-                    settled += (
+                    answers = (
                         [self._settle(who, action[0])]
                         if len(action) == 1
                         else self._settle_action(who, action)
                     )
+                    self._note_refused_rules(action, answers)
+                    settled += answers
                     if len(action) == 1 and settled[-1].replayed:
                         pass  # answered from before: nothing was written
                     elif len(action) == 1 and action[0].entity_type == "record":
@@ -1132,6 +1149,8 @@ class SyncAuthorityService:
             return shape, REFUSAL_INVALID
         if self._policy and (denied := self._policy.refuses(who, entry)):
             return denied, REFUSAL_PERMISSION
+        if entry.entity_type == "record" and (moved := self._unit_moved(who, entry)):
+            return moved, REFUSAL_INVALID
         if self._readable is not None and entry.entity_type == "record":
             # Citing a file makes it the record's, readable by whoever reads
             # the record: only one this device could download may be cited.
@@ -1358,6 +1377,58 @@ class SyncAuthorityService:
             else self._refuse(who, entry, message, code=code)
             for entry in action
         ]
+
+    def _note_refused_rules(
+        self, action: list[SyncEntry], answers: list[OpResult]
+    ) -> None:
+        """Which fields' restrictions the device keeps although this push
+        could not change them here (refused now, or answered as refused
+        before): the values it sets for them later in the push were entered
+        under those (`_unit_moved`)."""
+        status = {r.op_id: r.status for r in answers}
+        for e in action:
+            if e.entity_type != "field" or e.id not in status:
+                continue
+            _, now = _said(e)
+            if "restrictions" not in now:
+                continue
+            if status[e.id] == REJECTED:
+                self._refused_rules[e.entity_id] = now["restrictions"]
+            else:
+                self._refused_rules.pop(e.entity_id, None)
+
+    def _unit_moved(self, who: Principal, entry: SyncEntry) -> str | None:
+        """Why a record's change can't be taken: it sets a value for a field
+        whose unit here differs from the one the device had when the change
+        was made, so the value would be read in a unit it was not entered in.
+        The device had the field as it sent it in this push where that was
+        refused, else as it was before the first change anyone else made to
+        its restrictions after the change's feed position (`base_seq`). The
+        unit lock's one rule decides (`ProjectRules.units_moved`)."""
+        if entry.action not in ("create", "update"):
+            return None
+        valued = _valued_fields(entry)
+        if not valued:
+            return None
+        had: dict[uuid.UUID, Any] = {}
+        for fid in valued:
+            if fid in self._refused_rules:
+                had[fid] = self._refused_rules[fid]
+                continue
+            if self._rule_changes is None:
+                self._rule_changes = self._repo.rule_changes_by_others(
+                    self._rules_after or 0, who.device_id
+                )
+            base = entry.base_seq or 0
+            first = next(
+                (b for s, b in self._rule_changes.get(fid, ()) if s > base), _NONE
+            )
+            if first is not _NONE:
+                had[fid] = first
+        if not had:
+            return None
+        moved = self._rules.units_moved(had)
+        return moved[1] if moved else None
 
     def _refuse_structure(
         self, who: Principal, entry: SyncEntry, why: str, code: str = UNFIT_DATA
@@ -1641,9 +1712,9 @@ class SyncAuthorityService:
                 unfit = self._records.check_incoming(final, head, self._cache)
             elif kind == "note" and self._notes is not None:
                 self._check_note(who, final)
-            elif kind == "field" and head is not None:
+            elif kind in ("schema", "field"):
                 # Judged against what this server holds, before it is written.
-                self._rules.check_field_change(eid, final.get("restrictions"))
+                self._rules.check_structure_state(kind, eid, final)
             self._applier.apply_state(kind, eid, final)
         elif entry.action == "delete":
             if head is not None and head.get("deleted_at"):
@@ -2217,6 +2288,36 @@ def _already_done(entry: SyncEntry, head: dict[str, Any]) -> bool:
 def _edited_since(base: dict[str, Any] | None, head: dict[str, Any]) -> bool:
     """Whether head differs from what an edit started from."""
     return _comparable(base or {}) != _comparable(head)
+
+
+_NONE: Any = object()
+
+
+def _said(entry: SyncEntry) -> tuple[dict[str, Any], dict[str, Any]]:
+    """An entry's two sides as far as it says (a delta's: only what changed)."""
+    if entry.delta is not None:
+        who = identity(entry.new_data)
+        return (
+            apply_delta(who, entry.delta, BEFORE) or {},
+            apply_delta(who, entry.delta, AFTER) or {},
+        )
+    return entry.old_data or {}, entry.new_data or {}
+
+
+def _valued_fields(entry: SyncEntry) -> list[uuid.UUID]:
+    """The fields a record's change gives a value (not null) that it did not
+    have before."""
+    before, after = _said(entry)
+    was = before.get("data") or {}
+    out: list[uuid.UUID] = []
+    for key, value in (after.get("data") or {}).items():
+        if value is None or was.get(key) == value:
+            continue
+        try:
+            out.append(uuid.UUID(str(key)))
+        except ValueError:
+            continue
+    return out
 
 
 def _changed_after(entry: SyncEntry, others: int | None) -> bool:
