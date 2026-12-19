@@ -56,9 +56,9 @@ def test_values_compare_numbers_by_value():
     assert fi.values_key({"n": 1}, {"n": "integer", "t": "string"}) is None
 
 
-def test_tracking_is_refused_until_it_is_built():
+def test_tracking_is_a_valid_choice():
     spec = fi.FileImportSpec("x", "c", "k", "file", keep=fi.TRACK)
-    assert any("not available yet" in p for p in fi.problems(spec))
+    assert not any("not available yet" in p for p in fi.problems(spec))
     assert fi.problems(fi.FileImportSpec("x", "c", "k", "file")) == []
 
 
