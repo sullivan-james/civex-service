@@ -338,7 +338,9 @@ class DepositService:
         if state.target != target.name:
             raise ValidationError("This deposit was made at a different repository.")
         release = self._releases.get(name)
-        meta = rules.metadata_from(self._releases.facts(release))
+        meta = rules.metadata_from(
+            self._releases.facts(release, self._releases.release_structure(name))
+        )
         count = state.records
         dois = state.dois[:count]
         for i, holder in enumerate(state.holders()[:count]):
@@ -427,7 +429,7 @@ class DepositService:
     ) -> Iterator[_Package]:
         release = self._releases.get(name)
         self._releases.require_published(release)
-        facts = self._releases.facts(release)
+        facts = self._releases.facts(release, self._releases.release_structure(name))
         meta = rules.metadata_from(facts, access=access, embargo_until=embargo_until)
         scratch = self._scratch()
         _clear_stale(scratch)

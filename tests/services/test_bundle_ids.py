@@ -94,7 +94,7 @@ def test_a_project_is_no_copy_of_itself(ctx: AppContext, tmp_path: Path):
 
 def test_release_json_names_the_project(ctx: AppContext, tmp_path: Path):
     _bundle(ctx, tmp_path)
-    made = ctx.release_svc.create("v1", "Depths", authors=[{"name": "Ada"}])
+    made = ctx.release_svc.create("v1", "Depths")
     ctx.commit()
     with ctx.release_svc.open_bundle(made.name) as (_, f):
         with zipfile.ZipFile(f) as zf:
@@ -171,7 +171,11 @@ def test_an_id_taken_here_is_replaced_by_a_new_one(
 @pytest.mark.parametrize(
     ("theirs", "ours", "said"),
     [
-        ({"unit": "ft"}, {"unit": "m"}, r"is in m here but in ft \(\[ft_i\]\) in the bundle"),
+        (
+            {"unit": "ft"},
+            {"unit": "m"},
+            r"is in m here but in ft \(\[ft_i\]\) in the bundle",
+        ),
         ({}, {"unit": "m"}, "is in m here but in no unit in the bundle"),
     ],
 )

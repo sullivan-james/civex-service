@@ -47,7 +47,8 @@ def test_concepts_come_from_the_model() -> None:
     for dtype, keys in restriction_keys().items():
         for key in keys:
             assert f"field.{dtype}.restriction.{key}" in restriction_concepts()
-    assert "release.authors" in live and "file.media_type" in live
+    assert "citation.creators" in live and "creator.orcid" in live
+    assert "file.media_type" in live
 
 
 def test_field_types_and_field_attributes_do_not_share_a_name() -> None:

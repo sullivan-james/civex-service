@@ -27,14 +27,13 @@ def study(ctx):
 
 
 def _release(ctx, **kw):
-    ctx.release_svc.create(
-        "v1",
-        "Lake cores",
-        authors=kw.pop("authors", [{"name": "Ada Lovelace"}]),
-        licence=kw.pop("licence", "CC BY 4.0"),
-        description="Cores.",
-        **kw,
+    ctx.release_svc.update_project_citation(
+        {
+            "creators": kw.pop("creators", [{"given": "Ada", "family": "Lovelace"}]),
+            "licence": kw.pop("licence", {"spdx_id": "CC-BY-4.0"}),
+        }
     )
+    ctx.release_svc.create("v1", "Lake cores", description="Cores.", **kw)
     ctx.commit()
 
 
@@ -140,7 +139,7 @@ def test_a_draft_is_published_later_and_never_twice(study, fake):
 def test_a_release_without_authors_or_licence_is_refused_before_anything_is_made(
     study, fake
 ):
-    _release(study, authors=[], licence=None)
+    _release(study, creators=[], licence=None)
     plan = study.deposit_svc.plan("v1", _target(fake))
     assert not plan.ready and len(plan.problems) == 2
     with pytest.raises(ValidationError):
@@ -293,7 +292,9 @@ def test_a_published_deposit_takes_the_corrected_details_and_keeps_its_doi(study
     result = study.deposit_svc.deposit("v1", t, access="restricted")
     (rid,) = fake.records
     files = dict(fake.records[rid]["files"])
-    study.release_svc.correct("v1", title="Lake cores, corrected", keywords=["mud"])
+    study.release_svc.correct(
+        "v1", title="Lake cores, corrected", citation={"keywords": ["mud"]}
+    )
     study.commit()
     study.deposit_svc.update_published("v1", t, result.state)
     rec = fake.records[rid]

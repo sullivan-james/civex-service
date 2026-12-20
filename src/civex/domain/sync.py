@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, Protocol
 
 from civex.domain import features
+from civex.domain.citation import CITATION_KIND
 from civex.domain.audit_diff import AFTER, BEFORE, apply_delta, identity
 from civex.domain.field_descriptors import FIELD_TYPES
 from civex.domain import hlc
@@ -146,10 +147,10 @@ ENTITY_ORDER = (
 )
 
 # A kind that is no longer synced (protocol 6): releases are published on a
-# host and never travel, so a device never sends one, the authority never feeds
+# host and never travel (nor does the project's citation they are made from), so a device never sends one, the authority never feeds
 # or snapshots one and refuses one it is sent (`REFUSAL_NOT_SYNCED`). Kept out
 # of `ENTITY_ORDER`, so nothing seeds, joins or counts them.
-NOT_SYNCED_KINDS = frozenset({"release"})
+NOT_SYNCED_KINDS = frozenset({"release", CITATION_KIND})
 # Releases were part of protocols 4 and 5, so a device on either may still ask
 # for their snapshot: it is answered with an empty page, never an error.
 NOT_SYNCED_AFTER = 5

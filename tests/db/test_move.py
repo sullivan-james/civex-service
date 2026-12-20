@@ -123,8 +123,11 @@ def populated(ctx: AppContext, make_schema, make_collection) -> Engine:
     ctx.dashboard_svc.add(widget="storage")
     ctx.note_svc.add(str(patients[0]), "a note")
     # A release, which owns its bundle and the scan's file (a third owner of
-    # file_references).
-    ctx.release_svc.create("v1", "A release", authors=[{"name": "A. Person"}])
+    # file_references), made from the project's citation.
+    ctx.release_svc.update_project_citation(
+        {"creators": [{"given": "A.", "family": "Person"}]}
+    )
+    ctx.release_svc.create("v1", "A release")
     ctx.commit()
     # A release taken but not made yet: its copied records and the file they
     # cite.

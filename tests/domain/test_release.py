@@ -150,52 +150,77 @@ def test_a_sidecar_that_does_not_match_the_lines_is_a_problem():
 
 
 def test_citation_forms():
+    from civex.domain.citation import check_citation
+
     facts = rules.CitationFacts(
         name="v1",
-        title="Seals & {stuff}",
-        authors=[
-            {"name": "Ada Lovelace", "orcid": "0000-0002-1825-0097"},
-            {"name": "Hopper, Grace", "affiliation": "Navy"},
-        ],
-        keywords=["seals"],
+        citation=check_citation(
+            {
+                "title": "Seals & {stuff}",
+                "creators": [
+                    {
+                        "given": "Ada Augusta",
+                        "family": "Lovelace",
+                        "orcid": "0000-0002-1825-0097",
+                    },
+                    {
+                        "given": "Grace",
+                        "family": "van der Hopper",
+                        "affiliations": [{"name": "Navy"}],
+                    },
+                    {"type": "organisation", "name": "Seal & Co"},
+                ],
+                "keywords": ["seals"],
+                "licence": {"name": "Our own terms"},
+            }
+        ),
         year="2026",
         date="2026-11-21",
         content_hash="sha256:abc",
         doi="10.1234/x",
     )
-    assert rules.citation_text(facts).startswith("Ada Lovelace & Hopper, Grace (2026).")
-    bib = rules.bibtex(facts)
-    assert (
-        "Seals \\& \\{stuff\\}" in bib
-        and "author = {Ada Lovelace and Hopper, Grace}" in bib
+    assert rules.citation_text(facts).startswith(
+        "Lovelace, A. A., van der Hopper, G., & Seal & Co (2026)."
     )
+    bib = rules.bibtex(facts)
+    assert "Seals \\& \\{stuff\\}" in bib
+    assert (
+        "author = {Lovelace, Ada Augusta and van der Hopper, Grace and {Seal \\& Co}}"
+        in bib
+    )
+    assert bib.startswith("@misc{Lovelace2026v1")
     cff = rules.citation_cff(facts)
-    assert 'family-names: "Hopper"' in cff and 'given-names: "Grace"' in cff
+    # Names are written as they were given, never split by guesswork.
+    assert 'family-names: "van der Hopper"' in cff and 'given-names: "Grace"' in cff
     assert 'orcid: "https://orcid.org/0000-0002-1825-0097"' in cff
     assert 'affiliation: "Navy"' in cff and 'keywords:\n  - "seals"' in cff
+    # Only an SPDX id is a CFF `license`.
+    assert "license:" not in cff
     assert rules.check_metadata({"doi": "doi:10.1234/x"})["doi"] == "10.1234/x"
 
 
-def test_authors_and_keywords_are_tidied():
-    meta = rules.check_metadata(
+def test_the_data_dictionary_in_words():
+    text = rules.data_dictionary(
         {
-            "authors": [
-                "Ada Lovelace",
-                {"name": " ", "orcid": "x"},
+            "schemas": [
                 {
-                    "name": "Bo",
-                    "orcid": "orcid.org/0000-0002-1825-009x",
-                    "affiliation": "",
-                },
-            ],
-            "keywords": [" seals ", "seals", ""],
+                    "name": "fish",
+                    "label": "Fish",
+                    "fields": [
+                        {
+                            "name": "length",
+                            "label": "Length",
+                            "description": "Fork length.",
+                            "type": "float",
+                            "restrictions": {"unit": "cm"},
+                        }
+                    ],
+                }
+            ]
         }
     )
-    assert meta["authors"] == [
-        {"name": "Ada Lovelace"},
-        {"name": "Bo", "orcid": "0000-0002-1825-009X"},
-    ]
-    assert meta["keywords"] == ["seals"]
+    assert text == "Fish:\n- length (float, cm): Length Fork length."
+    assert rules.data_dictionary(None) == ""
 
 
 def test_a_scope_query_key_civex_does_not_know_is_refused_not_dropped():

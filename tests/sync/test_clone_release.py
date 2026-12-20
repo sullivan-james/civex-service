@@ -36,7 +36,7 @@ def host(project, tmp_path: Path) -> Iterator[tuple[str, object, str]]:
     authority.record_svc.add(
         "study", "encounter", {"site": "z", "photo": photo.to_dict()}
     )
-    authority.release_svc.create("v1", "Seal survey", authors=[{"name": "Ada"}])
+    authority.release_svc.create("v1", "Seal survey")
     authority.commit()
     root = tmp_path / "authority"
     features = LOCAL_FEATURES | {RELEASES}

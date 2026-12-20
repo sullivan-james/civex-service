@@ -79,9 +79,7 @@ def test_a_release_is_copied_into_the_hosts_scratch_folder(ctx, tmp_path) -> Non
     ctx.collection_svc.create("north")
     ctx.record_svc.add("north", "site", {"name": "S"})
     ctx.commit()
-    ctx.release_svc.create(
-        "v1", "Sites", authors=[{"name": "Ada"}], licence="CC BY 4.0"
-    )
+    ctx.release_svc.create("v1", "Sites")
     ctx.commit()
     ctx.release_svc.scratch = tmp_path
     with ctx.release_svc.frozen("v1") as frozen:

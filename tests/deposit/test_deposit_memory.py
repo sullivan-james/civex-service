@@ -29,9 +29,13 @@ def _release(ctx, n: int, name: str) -> None:
             name, "site", {"name": f"S{i}", "note": "x" * 200, "photo": f.to_dict()}
         )
     ctx.commit()
-    ctx.release_svc.create(
-        name, "Lake cores", authors=[{"name": "Ada Lovelace"}], licence="CC BY 4.0"
+    ctx.release_svc.update_project_citation(
+        {
+            "creators": [{"given": "Ada", "family": "Lovelace"}],
+            "licence": {"spdx_id": "CC-BY-4.0"},
+        }
     )
+    ctx.release_svc.create(name, "Lake cores")
     ctx.commit()
 
 

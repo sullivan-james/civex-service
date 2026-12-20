@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, NamedTuple
 
+from civex.domain.citation import Citation
 from civex.domain.file_refs import media_type_of
 from civex.domain.naming import display_label
 from civex.domain.templating import from_field_list
@@ -1006,11 +1007,11 @@ class ReleaseDTO:
     bundle_size: int
     created_at: datetime
     description: str | None = None
-    # {name, orcid?, affiliation?} each.
-    authors: list[dict[str, str]] = field(default_factory=list)
-    licence: str | None = None
+    # The project's citation, frozen when the release was made (its title
+    # and description are the release's own, above): `cited` puts them
+    # together.
+    citation: Citation = field(default_factory=Citation)
     doi: str | None = None
-    keywords: list[str] = field(default_factory=list)
     # What it covers: {} the whole project, {"collections": [names]}, or
     # {"query": RecordQuery fields}, or {"records": [ids]}.
     scope: dict[str, Any] = field(default_factory=dict)
@@ -1042,10 +1043,8 @@ class ReleaseDTO:
             "name": self.name,
             "title": self.title,
             "description": self.description,
-            "authors": [dict(a) for a in self.authors],
-            "licence": self.licence,
+            "citation": self.citation.frozen(),
             "doi": self.doi,
-            "keywords": list(self.keywords),
             "scope": self.scope,
             "content_hash": self.content_hash,
             "bundle_sha256": self.bundle_sha256,
@@ -1067,6 +1066,14 @@ class ReleaseDTO:
         if self.local_seq is not None:
             out["local_seq"] = self.local_seq
         return out
+
+    @property
+    def cited(self) -> Citation:
+        """The whole citation: the frozen copy with the release's title and
+        description."""
+        whole = Citation.from_dict(self.citation.frozen())
+        whole.title, whole.description = self.title, self.description
+        return whole
 
 
 @dataclass
