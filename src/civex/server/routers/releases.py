@@ -33,7 +33,14 @@ from civex.domain.file_access import (
 from civex.domain.features import OPEN_FOLDER, SERVER_PATH_EXPORT, VOLUMES
 from civex.server.deps import get_ctx, reads_whole_project, requires
 from civex.server.downloads import new_temp_dir, serve, temp_paths
-from civex.server.models import ReleaseCaptureResponse, ReleaseScopeRequest
+from civex.domain import citation as citing
+from civex.server.models import (
+    CitationListsResponse,
+    CitationModel,
+    CitationUpdate,
+    ReleaseCaptureResponse,
+    ReleaseScopeRequest,
+)
 from civex.server.routers.file_access import (
     _from_this_machine,
     _unreachable,
@@ -48,34 +55,33 @@ from civex.services.transfer_jobs import jobs
 router = APIRouter(tags=["releases"], dependencies=[reads_whole_project()])
 
 
-class AuthorModel(BaseModel):
-    name: str = Field(description="As it is cited, e.g. 'Ada Lovelace'.")
-    orcid: str | None = Field(default=None, description="e.g. 0000-0002-1825-0097.")
-    affiliation: str | None = Field(default=None, description="Where they work.")
-
-
 class ReleaseMetadata(BaseModel):
     title: str | None = Field(default=None, description="What the data is.")
     description: str | None = Field(default=None, description="A longer account.")
-    authors: list[AuthorModel] | None = Field(
-        default=None, description="The authors, in citation order."
-    )
-    licence: str | None = Field(
-        default=None, description="An SPDX id (e.g. CC-BY-4.0) or the licence's name."
-    )
     doi: str | None = Field(default=None, description="A DOI, e.g. 10.1234/abcd.")
-    keywords: list[str] | None = Field(default=None, description="Words to find it by.")
+    citation: CitationUpdate | None = Field(
+        default=None,
+        description="Corrections to the release's frozen copy of the project's citation (the parts sent change; never its title or description). Not taken when a release is made: it freezes the project's.",
+    )
 
     def values(self) -> dict[str, Any]:
         out = self.model_dump(exclude_unset=True)
-        if "authors" in out and out["authors"] is not None:
-            out["authors"] = [{k: v for k, v in a.items() if v} for a in out["authors"]]
+        if self.citation is not None:
+            out["citation"] = self.citation.values()
         return out
 
 
-class ReleaseCreateRequest(ReleaseScopeRequest, ReleaseMetadata):
+class ReleaseCreateRequest(ReleaseScopeRequest):
     name: str = Field(description="The version people cite, e.g. v1 or 2026-thesis.")
-    title: str = Field(description="What the data is.")
+    title: str | None = Field(
+        default=None,
+        description="What the data is; the project's citation's title when not given.",
+    )
+    description: str | None = Field(
+        default=None,
+        description="A longer account; the project's citation's when not given.",
+    )
+    doi: str | None = Field(default=None, description="A DOI, e.g. 10.1234/abcd.")
     publish: bool = Field(
         default=True,
         description="False holds it back, frozen but not citable, downloadable or copyable, until published; it can be discarded meanwhile.",
@@ -98,8 +104,14 @@ class ReleaseCreateRequest(ReleaseScopeRequest, ReleaseMetadata):
         return None if self.capture is not None and not given else self.scope()
 
 
-class CitationPreviewRequest(ReleaseMetadata):
+class CitationPreviewRequest(BaseModel):
     name: str = Field(default="", description="The version it would have.")
+    title: str | None = Field(default=None, description="What the data is.")
+    description: str | None = Field(default=None, description="A longer account.")
+    doi: str | None = Field(default=None, description="A DOI, e.g. 10.1234/abcd.")
+
+    def values(self) -> dict[str, Any]:
+        return self.model_dump(exclude_unset=True, exclude={"name"})
 
 
 class ReasonRequest(BaseModel):
@@ -111,12 +123,10 @@ class ReleaseResponse(BaseModel):
     name: str = Field(description="The version, e.g. v1.")
     title: str
     description: str | None
-    authors: list[dict[str, str]] = Field(
-        description="{name, orcid?, affiliation?} each, in citation order."
+    citation: CitationModel = Field(
+        description="The project's citation as it was when the release was made (its title and description are the release's own, above)."
     )
-    licence: str | None
     doi: str | None
-    keywords: list[str]
     scope: dict[str, Any] = Field(
         description="{} the whole project, {collections: [...]}, {query: {...}} or {records: [...]}."
     )
@@ -446,6 +456,36 @@ def estimate_release(body: ReleaseEstimateRequest, ctx: AppContext = Depends(get
     return ReleaseEstimateResponse(**est.to_dict())
 
 
+@router.get("/citation", response_model=CitationModel)
+def get_citation(ctx: AppContext = Depends(get_ctx)):
+    """The project's citation: who made the data, its licence, funding and
+    related works. Each release made from now on freezes a copy of it; a host
+    keeps it, and it is never synced to a device."""
+    return CitationModel.from_citation(ctx.release_svc.project_citation())
+
+
+@router.patch("/citation", response_model=CitationModel)
+def update_citation(body: CitationUpdate, ctx: AppContext = Depends(get_ctx)):
+    """Change the parts of the project's citation sent; the rest stay.
+    Releases already made keep their own copy. Needs `release`."""
+    changed = ctx.release_svc.update_project_citation(body.values())
+    ctx.commit()
+    return CitationModel.from_citation(changed)
+
+
+@router.get("/citation/lists", response_model=CitationListsResponse)
+def citation_lists():
+    """The words a citation takes from DataCite (roles, relations, kinds of
+    identifier, resource types) and a few common licences for data."""
+    return CitationListsResponse(
+        roles=list(citing.CONTRIBUTOR_TYPES),
+        relations=list(citing.RELATION_TYPES),
+        schemes=list(citing.IDENTIFIER_TYPES),
+        resource_types=list(citing.RESOURCE_TYPES),
+        licences=dict(citing.COMMON_LICENCES),
+    )
+
+
 @router.post("/releases/citation-preview", response_model=CitationResponse)
 def preview_citation(body: CitationPreviewRequest, ctx: AppContext = Depends(get_ctx)):
     """How a release with these details would be cited, before it is made."""
@@ -465,22 +505,19 @@ def create_release(
     ctx: AppContext = Depends(get_ctx),
 ):
     """Freeze the scope as a release: write the bundle of its records, hash
-    it (the hash covers each cited file by its sha256), add a CITATION.cff,
+    it (the hash covers each cited file by its sha256), add a CITATION.cff
+    (and a datacite.json when the citation names a publisher),
     keep it in the project's storage and own the files the records cite
     (where they are: nothing is copied, and no drive is asked). Needs
     permission to change the project's structure. Refused on a synced copy
     with changes the server hasn't got yet (sync first)."""
-    values = body.values()
     with ctx.unlimited():
         made = ctx.release_svc.create(
             body.name,
             body.title,
             body.chosen_scope(),
-            description=values.get("description"),
-            authors=values.get("authors"),
-            licence=values.get("licence"),
-            doi=values.get("doi"),
-            keywords=values.get("keywords"),
+            description=body.description,
+            doi=body.doi,
             include_workflows=body.include_workflows,
             progress=progress,
             publish=body.publish,
@@ -529,9 +566,10 @@ def get_release(name: str, ctx: AppContext = Depends(get_ctx)):
 def correct_release(
     name: str, body: ReleaseMetadata, ctx: AppContext = Depends(get_ctx)
 ):
-    """Correct a release's citation details (title, description, authors,
-    licence, DOI, keywords). Its content never changes; the correction is in
-    history."""
+    """Correct a release's citation details: its title, description and DOI,
+    and its frozen copy of the project's citation (`citation`: the parts
+    sent). The project's citation is not changed. Its content never changes;
+    the correction is in history."""
     release = ctx.release_svc.correct(name, **body.values())
     ctx.commit()
     return ReleaseResponse.from_dto(release)

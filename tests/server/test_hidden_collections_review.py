@@ -88,7 +88,7 @@ def test_the_owner_may_cite_any_file(world: World):
 
 def test_a_release_is_not_in_a_restricted_audit(world: World):
     o = build_local_context(load_config_at(world.root))
-    rel = o.release_svc.create("v1", "Everything", authors=[{"name": "A"}])
+    rel = o.release_svc.create("v1", "Everything")
     o.commit()
     o.close()
     c = _client(world, outsider_perms(world, p.WRITE_RECORDS, p.ADD_FILES))

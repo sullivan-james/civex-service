@@ -90,6 +90,11 @@ MANAGED_FIELDS = frozenset(
         "version",
         "rights",
         "subjects",
+        "contributors",
+        "languages",
+        "funding",
+        "related_identifiers",
+        "additional_descriptions",
     }
 )
 

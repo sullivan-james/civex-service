@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from typing import Any, Literal, Protocol, runtime_checkable
 
+from civex.domain.crosswalk.datacite import DATACITE
+
 #: What an adapter can carry. `design` is the plain document of
 #: `domain/design.py` (schemas, fields, collections); `data` is records and
 #: files; `release` is a release's citation and package.
@@ -47,7 +49,7 @@ class Adapter(Protocol):
         ...
 
 
-ADAPTERS: tuple[Adapter, ...] = ()
+ADAPTERS: tuple[Adapter, ...] = (DATACITE,)
 
 
 def supported_standards(adapters: tuple[Adapter, ...] = ADAPTERS) -> frozenset[str]:

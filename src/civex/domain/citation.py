@@ -17,10 +17,16 @@ but its exceptions.
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from civex.domain.exceptions import ValidationError
+
+#: How a change to the project's citation is kept in history: a kind of its
+#: own, never synced (`domain.sync.NOT_SYNCED_KINDS`), always this id.
+CITATION_KIND = "citation"
+CITATION_ID = uuid.uuid5(uuid.NAMESPACE_URL, "civex:project-citation")
 
 # -- DataCite 4.6 controlled lists ---------------------------------------------
 # https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/contributor/
@@ -468,6 +474,16 @@ class Funding:
         )
 
 
+_FUNDING_KEYS = (
+    "funder_name",
+    "funder_id",
+    "funder_id_type",
+    "award_number",
+    "award_title",
+    "award_uri",
+)
+
+
 def check_funding(raw: Any) -> Funding | None:
     if not isinstance(raw, dict):
         raise ValidationError(
@@ -599,30 +615,44 @@ class Citation:
 
         def party(p: dict[str, Any]) -> Party:
             return Party(
-                type=p.get("type") or PERSON,
-                given=p.get("given") or "",
-                family=p.get("family") or "",
-                name=p.get("name") or "",
-                orcid=p.get("orcid"),
+                type=ORGANISATION if p.get("type") == ORGANISATION else PERSON,
+                given=str(p.get("given") or ""),
+                family=str(p.get("family") or ""),
+                name=str(p.get("name") or ""),
+                orcid=p.get("orcid") or None,
                 affiliations=[
-                    Affiliation(name=a["name"], ror=a.get("ror"))
+                    Affiliation(name=str(a["name"]), ror=a.get("ror") or None)
                     for a in p.get("affiliations") or []
+                    if isinstance(a, dict) and a.get("name")
                 ],
-                roles=list(p.get("roles") or []),
+                roles=[str(r) for r in p.get("roles") or []],
             )
 
-        lic = raw.get("licence")
+        def parties(key: str) -> list[Party]:
+            return [party(p) for p in raw.get(key) or [] if isinstance(p, dict)]
+
+        def only(raw: Any, keys: tuple[str, ...]) -> dict[str, Any]:
+            return {k: raw[k] for k in keys if isinstance(raw, dict) and k in raw}
+
+        lic = only(raw.get("licence"), ("spdx_id", "name", "url"))
         return cls(
             title=raw.get("title") or "",
             description=raw.get("description"),
-            creators=[party(p) for p in raw.get("creators") or []],
-            contributors=[party(p) for p in raw.get("contributors") or []],
+            creators=parties("creators"),
+            contributors=parties("contributors"),
             licence=Licence(**lic) if lic else None,
             keywords=list(raw.get("keywords") or []),
             language=raw.get("language"),
-            funding=[Funding(**f) for f in raw.get("funding") or []],
+            funding=[
+                Funding(**only(f, _FUNDING_KEYS))
+                for f in raw.get("funding") or []
+                if isinstance(f, dict) and f.get("funder_name")
+            ],
             related_identifiers=[
-                RelatedIdentifier(**r) for r in raw.get("related_identifiers") or []
+                RelatedIdentifier(**only(r, ("relation", "identifier", "scheme")))
+                for r in raw.get("related_identifiers") or []
+                if isinstance(r, dict)
+                and all(r.get(k) for k in ("relation", "identifier", "scheme"))
             ],
             publisher=raw.get("publisher"),
             resource_type=raw.get("resource_type") or "Dataset",

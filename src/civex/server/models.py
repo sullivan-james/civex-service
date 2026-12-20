@@ -5871,3 +5871,146 @@ class DesignApplyResponse(BaseModel):
     base: dict[str, Any] = Field(
         description="The design `base` is at now, the applied changes made to it."
     )
+
+
+# -- the project's citation (`domain/citation.py`) -----------------------------
+
+
+class AffiliationModel(BaseModel):
+    name: str = Field(description="The organisation's name.")
+    ror: str | None = Field(
+        default=None,
+        description="Its ROR id, kept as https://ror.org/0xxxxxxxx (the bare id is accepted).",
+    )
+
+
+class PartyModel(BaseModel):
+    type: Literal["person", "organisation"] = Field(
+        default="person", description="A person, or an organisation."
+    )
+    given: str = Field(default="", description="A person's given names.")
+    family: str = Field(
+        default="",
+        description="A person's family name (one known by a single name: that name).",
+    )
+    name: str = Field(default="", description="An organisation's name.")
+    orcid: str | None = Field(
+        default=None,
+        description="A person's ORCID, e.g. 0000-0002-1825-0097 (its check character is verified).",
+    )
+    affiliations: list[AffiliationModel] = Field(
+        default_factory=list, description="Where they work, in order."
+    )
+    roles: list[str] = Field(
+        default_factory=list,
+        description="DataCite contributor types (e.g. DataCollector): at least one for a contributor.",
+    )
+
+
+class LicenceModel(BaseModel):
+    spdx_id: str | None = Field(
+        default=None,
+        description="An SPDX licence id, e.g. CC-BY-4.0 (its shape is checked, not a list).",
+    )
+    name: str | None = Field(default=None, description="The licence's name.")
+    url: str | None = Field(default=None, description="Where its text is.")
+
+
+class FundingModel(BaseModel):
+    funder_name: str = Field(description="Who paid.")
+    funder_id: str | None = Field(
+        default=None,
+        description="The funder's ROR id or Crossref Funder ID (10.13039/...).",
+    )
+    funder_id_type: str | None = Field(
+        default=None,
+        description="ROR or Crossref Funder ID: worked out from funder_id (ignored when sent).",
+    )
+    award_number: str | None = Field(default=None, description="The grant's number.")
+    award_title: str | None = Field(default=None, description="The grant's title.")
+    award_uri: str | None = Field(default=None, description="The grant's web address.")
+
+
+class RelatedIdentifierModel(BaseModel):
+    relation: str = Field(description="A DataCite relationType, e.g. IsSupplementTo.")
+    identifier: str = Field(description="The other work's identifier.")
+    scheme: str = Field(
+        description="A DataCite relatedIdentifierType, e.g. DOI or URL."
+    )
+
+
+class CitationModel(BaseModel):
+    """A citation: what a release made now freezes a copy of."""
+
+    title: str = Field(default="", description="What the data is.")
+    description: str | None = Field(default=None, description="A longer account.")
+    creators: list[PartyModel] = Field(
+        default_factory=list, description="The authors, in citation order."
+    )
+    contributors: list[PartyModel] = Field(
+        default_factory=list, description="Others who helped, each with a role."
+    )
+    licence: LicenceModel | None = Field(
+        default=None, description="The data's licence."
+    )
+    keywords: list[str] = Field(
+        default_factory=list, description="Words to find it by."
+    )
+    language: str | None = Field(
+        default=None, description="The data's language, as a tag: en, fr, pt-BR."
+    )
+    funding: list[FundingModel] = Field(default_factory=list, description="Who paid.")
+    related_identifiers: list[RelatedIdentifierModel] = Field(
+        default_factory=list,
+        description="Other works and how this one relates to them.",
+    )
+    publisher: str | None = Field(
+        default=None,
+        description="Who publishes it; a deposit at Zenodo says Zenodo when this is blank.",
+    )
+    resource_type: str = Field(
+        default="Dataset", description="What it is: a DataCite resourceTypeGeneral."
+    )
+
+    @classmethod
+    def from_citation(cls, citation: Any) -> "CitationModel":
+        return cls(**citation.to_dict())
+
+
+class CitationUpdate(BaseModel):
+    """The parts of a citation to change; parts not sent stay as they are."""
+
+    title: str | None = Field(default=None, description="What the data is.")
+    description: str | None = Field(default=None, description="A longer account.")
+    creators: list[PartyModel] | None = Field(
+        default=None, description="The authors, in citation order."
+    )
+    contributors: list[PartyModel] | None = Field(
+        default=None, description="Others who helped, each with a role."
+    )
+    licence: LicenceModel | None = Field(
+        default=None, description="The data's licence."
+    )
+    keywords: list[str] | None = Field(default=None, description="Words to find it by.")
+    language: str | None = Field(default=None, description="A language tag: en, pt-BR.")
+    funding: list[FundingModel] | None = Field(default=None, description="Who paid.")
+    related_identifiers: list[RelatedIdentifierModel] | None = Field(
+        default=None, description="Other works and how this one relates to them."
+    )
+    publisher: str | None = Field(default=None, description="Who publishes it.")
+    resource_type: str | None = Field(
+        default=None, description="A DataCite resourceTypeGeneral (Dataset)."
+    )
+
+    def values(self) -> dict[str, Any]:
+        return self.model_dump(exclude_unset=True)
+
+
+class CitationListsResponse(BaseModel):
+    roles: list[str] = Field(description="DataCite contributor types.")
+    relations: list[str] = Field(description="DataCite relation types.")
+    schemes: list[str] = Field(description="DataCite related identifier types.")
+    resource_types: list[str] = Field(description="What a release may be.")
+    licences: dict[str, str] = Field(
+        description="Common licences for data: SPDX id -> name (any SPDX id is accepted)."
+    )

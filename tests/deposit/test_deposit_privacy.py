@@ -61,13 +61,15 @@ def study(named, ctx):
     ctx.record_svc.update(str(first.id), {"name": "S0-edited"})
     ctx.note_svc.add(str(first.id), NOTE)
     ctx.commit()
-    ctx.release_svc.create(
-        "v1",
-        "Lake cores",
-        authors=[{"name": "Ada Lovelace", "orcid": "0000-0002-1825-0097"}],
-        licence="CC BY 4.0",
-        description="Cores.",
+    ctx.release_svc.update_project_citation(
+        {
+            "creators": [
+                {"given": "Ada", "family": "Lovelace", "orcid": "0000-0002-1825-0097"}
+            ],
+            "licence": {"spdx_id": "CC-BY-4.0"},
+        }
     )
+    ctx.release_svc.create("v1", "Lake cores", description="Cores.")
     ctx.commit()
     return ctx
 
@@ -136,13 +138,14 @@ def test_the_copy_of_the_records_is_an_allowlist_of_a_bundle(study):
                 z.writestr("workflows/a.yaml", b"name: a")
                 z.writestr(
                     "release.json",
-                    b'{"name": "v1", "title": "t", "created_by": "mallory", "authors": [{"name": "A", "email": "a@x"}]}',
+                    b'{"name": "v1", "title": "t", "created_by": "mallory", "citation": {"creators": [{"type": "person", "family": "A", "email": "a@x"}], "secret": 1}}',
                 )
             left = rules.public_copy(zipfile.ZipFile(src2), dst)
     assert {"audit.jsonl", "workflows/a.yaml"} <= set(left)
     out = zipfile.ZipFile(io.BytesIO(buf.getvalue()))
     assert "mallory" not in out.read("release.json").decode()
     assert b"a@x" not in out.read("release.json")
+    assert b"secret" not in out.read("release.json")
     assert "records.jsonl" in out.namelist() and "audit.jsonl" not in out.namelist()
 
 

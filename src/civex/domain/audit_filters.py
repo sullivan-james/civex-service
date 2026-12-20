@@ -24,6 +24,7 @@ KINDS = [
     "dashboard",
     "note",
     "release",
+    "citation",
 ]
 CHANGES = ["create", "update", "delete", "restore", "purge"]
 # How a change came about: on its own, or as part of a batch of this kind.

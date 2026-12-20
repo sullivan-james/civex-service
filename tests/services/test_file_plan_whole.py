@@ -88,9 +88,7 @@ def tangled(ctx):
                     parent_record_id=str(sample.id),
                 )
     ctx.commit()
-    ctx.release_svc.create(
-        "v1", "Tangled", authors=[{"name": "Ada Lovelace"}], licence="CC BY 4.0"
-    )
+    ctx.release_svc.create("v1", "Tangled")
     ctx.commit()
     return ctx
 

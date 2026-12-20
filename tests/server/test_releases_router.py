@@ -43,19 +43,36 @@ def test_plan_make_read_cite_verify_and_download(client: TestClient):
     assert body["records"] == 1 and body["collections"] == {"north": 1}
     assert body["files"] == 1 and body["by_drive"][0]["files"] == 1
 
+    cited = client.patch(
+        "/api/citation",
+        json={
+            "creators": [
+                {"given": "Ada", "family": "Lovelace", "orcid": "0000-0002-1825-0097"}
+            ],
+            "keywords": ["seals"],
+        },
+    )
+    assert cited.status_code == 200, cited.text
+    assert cited.json()["creators"][0]["family"] == "Lovelace"
+    assert client.get("/api/citation").json()["keywords"] == ["seals"]
+    bad = client.patch(
+        "/api/citation", json={"creators": [{"family": "X", "orcid": "1234"}]}
+    )
+    assert bad.status_code == 422 or bad.status_code == 400, bad.text
+    lists = client.get("/api/citation/lists").json()
+    assert "DataCollector" in lists["roles"] and "CC-BY-4.0" in lists["licences"]
+
     preview = client.post(
-        "/api/releases/citation-preview",
-        json={"name": "v1", "title": "Survey", "authors": [{"name": "Ada Lovelace"}]},
+        "/api/releases/citation-preview", json={"name": "v1", "title": "Survey"}
     )
     assert preview.status_code == 200 and "(Version v1)" in preview.json()["text"]
+    assert preview.json()["text"].startswith("Lovelace, A. (")
 
     made = client.post(
         "/api/releases",
         json={
             "name": "v1",
             "title": "Survey",
-            "authors": [{"name": "Ada Lovelace", "orcid": "0000-0002-1825-0097"}],
-            "keywords": ["seals"],
             "doi": "10.1234/abc",
             "collections": ["north"],
         },
@@ -64,8 +81,8 @@ def test_plan_make_read_cite_verify_and_download(client: TestClient):
     body = made.json()
     assert body["content_hash"].startswith("sha256:")
     assert body["scope"] == {"collections": ["north"]}
-    assert body["authors"][0]["orcid"] == "0000-0002-1825-0097"
-    assert body["keywords"] == ["seals"] and body["counts"]["files"] == 1
+    assert body["citation"]["creators"][0]["orcid"] == "0000-0002-1825-0097"
+    assert body["citation"]["keywords"] == ["seals"] and body["counts"]["files"] == 1
     assert body["file_name"] == "release-v1.civex.zip"
 
     assert [r["name"] for r in client.get("/api/releases").json()] == ["v1"]
