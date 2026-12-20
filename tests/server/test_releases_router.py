@@ -389,3 +389,50 @@ def test_a_held_back_release_has_an_inventory_but_no_downloads(client: TestClien
     for path in ("files/zip", "files/export"):
         assert client.post(f"/api/releases/v1/{path}").status_code in (422, 501)
     assert client.get("/api/releases/v1/bundle").status_code == 422
+
+
+def test_the_editor_round_trips_and_blank_inputs_are_absent(client: TestClient):
+    """What the app's Citation page sends: the citation as read, and a freshly
+    added row whose inputs are still empty strings."""
+    full = {
+        "title": "Seal survey",
+        "creators": [{"type": "person", "given": "Ada", "family": "Lovelace"}],
+        "licence": {"spdx_id": "CC-BY-4.0"},
+        "publisher": "Example Data",
+    }
+    assert client.patch("/api/citation", json=full).status_code == 200
+    read = client.get("/api/citation").json()
+    again = client.patch("/api/citation", json=read)
+    assert again.status_code == 200, again.text
+    assert again.json() == read
+
+    blank = client.patch(
+        "/api/citation",
+        json={
+            **read,
+            "creators": [
+                *read["creators"],
+                {
+                    "type": "person",
+                    "given": "",
+                    "family": "Hopper",
+                    "orcid": "",
+                    "affiliations": [{"name": "Navy", "ror": ""}],
+                },
+            ],
+            "contributors": [],
+            "language": "",
+            "publisher": "",
+            "licence": {"spdx_id": "", "name": "", "url": ""},
+            "funding": [{"funder_name": "Fund", "funder_id": "", "award_number": ""}],
+            "related_identifiers": [],
+        },
+    )
+    assert blank.status_code == 200, blank.text
+    got = blank.json()
+    hopper = got["creators"][1]
+    assert not hopper.get("given") and not hopper.get("orcid")
+    assert not hopper["affiliations"][0].get("ror")
+    assert got["language"] is None and got["publisher"] is None
+    assert got["licence"] is None
+    assert not got["funding"][0].get("funder_id")
