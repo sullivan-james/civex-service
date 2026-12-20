@@ -63,7 +63,7 @@ import {
 } from '../hooks/useReleases'
 import { errorMessage } from '../lib/errors'
 import { pluralise } from '../lib/utils'
-import { licenceName } from '../utils/licences'
+import { partyName } from '../api/citation'
 import { formatBytes } from '../utils/restrictions'
 import { useVolumeLabel } from '../hooks/useStore'
 
@@ -348,17 +348,20 @@ function LeftOut({ release }: { release: Release }) {
 
 function Manifest({ release }: { release: Release }) {
   const c = release.counts
+  const cited = release.citation
   const n = (k: string) => Number(c[k] ?? 0)
   return (
     <Card title="What it holds">
       <dl className="text-sm">
         <Row label="Authors">
-          {release.authors.length
-            ? release.authors.map((a, i) => (
+          {cited.creators.length
+            ? cited.creators.map((a, i) => (
                 <span key={i}>
                   {i > 0 && '; '}
-                  {a.name}
-                  {a.affiliation ? ` (${a.affiliation})` : ''}
+                  {partyName(a)}
+                  {a.affiliations?.length
+                    ? ` (${a.affiliations.map((f) => f.name).join(', ')})`
+                    : ''}
                   {a.orcid && (
                     <>
                       {' '}
@@ -378,13 +381,16 @@ function Manifest({ release }: { release: Release }) {
           <Row label="Description">{release.description}</Row>
         )}
         <Row label="Licence">
-          {release.licence
-            ? `${release.licence}${licenceName(release.licence) ? ` (${licenceName(release.licence)})` : ''}`
+          {cited.licence
+            ? [cited.licence.spdx_id, cited.licence.name]
+                .filter(Boolean)
+                .join(': ')
             : 'None given'}
         </Row>
-        {release.keywords.length > 0 && (
-          <Row label="Keywords">{release.keywords.join(', ')}</Row>
+        {cited.keywords.length > 0 && (
+          <Row label="Keywords">{cited.keywords.join(', ')}</Row>
         )}
+        {cited.publisher && <Row label="Publisher">{cited.publisher}</Row>}
         <Row label="DOI">
           {release.doi ? (
             <a
