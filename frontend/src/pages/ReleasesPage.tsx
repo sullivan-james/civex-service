@@ -1,6 +1,7 @@
 import type { Release } from '../api/releases'
 import {
   Badge,
+  Button,
   DataTable,
   ListToolbar,
   Page,
@@ -68,6 +69,7 @@ export default function ReleasesPage() {
   return (
     <Page
       title="Releases"
+      action={<Button to="/citation">Citation</Button>}
       info="A release freezes the records with a version, a citation and a content hash, and keeps the files they cite where they are, so a paper can say exactly which data it used and the data can be had back later, however the project has moved on."
     >
       <div className="space-y-3">

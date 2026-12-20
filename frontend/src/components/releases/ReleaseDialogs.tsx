@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { Release, ReleaseAuthor } from '../../api/releases'
+import { Link } from 'react-router'
+import type { Release } from '../../api/releases'
 import {
   useCorrectRelease,
   useWithdrawRelease,
@@ -8,9 +9,7 @@ import {
 } from '../../hooks/useReleases'
 import { errorMessage } from '../../lib/errors'
 import { pluralise } from '../../lib/utils'
-import { SPDX_LICENCES } from '../../utils/licences'
 import { formatSize } from '../../utils/storage'
-import { AuthorsField } from './AuthorsField'
 import {
   Checkbox,
   Spinner,
@@ -26,8 +25,10 @@ import {
   useToast,
 } from '../ui'
 
-/** Correct a release's citation details. Its content never changes; what it
- * said before stays in its history. */
+/** Correct a release's own words: its title, description and DOI. Who made
+ * it, its licence and the rest were frozen from the project's citation when
+ * it was made. Its content never changes; what it said before stays in its
+ * history. */
 export function EditReleaseDialog({
   release,
   onClose,
@@ -38,32 +39,15 @@ export function EditReleaseDialog({
   const toast = useToast()
   const correct = useCorrectRelease(release.name)
   const [title, setTitle] = useState(release.title)
-  const [authors, setAuthors] = useState<ReleaseAuthor[]>(
-    release.authors.length ? release.authors : [{ name: '' }],
-  )
-  const [keywords, setKeywords] = useState(release.keywords.join(', '))
   const [description, setDescription] = useState(release.description ?? '')
-  const [licence, setLicence] = useState(release.licence ?? '')
   const [doi, setDoi] = useState(release.doi ?? '')
 
   function save() {
     correct.mutate(
       {
         title: title.trim(),
-        authors: authors
-          .map((a) => ({
-            name: a.name.trim(),
-            orcid: a.orcid?.trim() || undefined,
-            affiliation: a.affiliation?.trim() || undefined,
-          }))
-          .filter((a) => a.name),
         description: description.trim() || null,
-        licence: licence.trim() || null,
         doi: doi.trim() || null,
-        keywords: keywords
-          .split(',')
-          .map((k) => k.trim())
-          .filter(Boolean),
       },
       {
         onSuccess: () => {
@@ -84,7 +68,6 @@ export function EditReleaseDialog({
           <Field label="Title" required>
             <Input value={title} onChange={(e) => setTitle(e.target.value)} />
           </Field>
-          <AuthorsField authors={authors} onChange={setAuthors} />
           <Field label="Description">
             <Textarea
               rows={3}
@@ -92,31 +75,16 @@ export function EditReleaseDialog({
               onChange={(e) => setDescription(e.target.value)}
             />
           </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Licence" info="An SPDX id, or any other licence.">
-              <Input
-                list="release-licences-edit"
-                value={licence}
-                onChange={(e) => setLicence(e.target.value)}
-              />
-            </Field>
-            <Field label="DOI">
-              <Input value={doi} onChange={(e) => setDoi(e.target.value)} />
-            </Field>
-          </div>
-          <datalist id="release-licences-edit">
-            {SPDX_LICENCES.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </datalist>
-          <Field label="Keywords" info="Separated by commas.">
-            <Input
-              value={keywords}
-              onChange={(e) => setKeywords(e.target.value)}
-            />
+          <Field label="DOI">
+            <Input value={doi} onChange={(e) => setDoi(e.target.value)} />
           </Field>
+          <p className="text-fg-muted">
+            Authors, licence and funding were frozen from the{' '}
+            <Link className="text-accent underline" to="/citation">
+              project's citation
+            </Link>{' '}
+            when this release was made.
+          </p>
           {correct.error && <FormError message={errorMessage(correct.error)} />}
         </div>
       </ModalBody>

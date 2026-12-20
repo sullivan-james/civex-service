@@ -1,4 +1,5 @@
 import type { AuditChange } from './audit'
+import type { Citation } from './citation'
 import { ApiError, api } from './client'
 import {
   filenameOf,
@@ -17,23 +18,16 @@ export interface ReleaseScope {
   records?: string[]
 }
 
-/** One author, as cited. */
-export interface ReleaseAuthor {
-  name: string
-  orcid?: string
-  affiliation?: string
-}
-
 /** A frozen, citable copy of the data (`GET /releases`). */
 export interface Release {
   id: string
   name: string
   title: string
   description: string | null
-  authors: ReleaseAuthor[]
-  licence: string | null
+  /** The project's citation as it was when the release was made (its title
+   * and description are the release's own). */
+  citation: Citation
   doi: string | null
-  keywords: string[]
   scope: ReleaseScope
   content_hash: string
   bundle_sha256: string
@@ -111,10 +105,9 @@ export interface ReleasePlanResult {
 export interface ReleaseMetadata {
   title?: string
   description?: string | null
-  authors?: ReleaseAuthor[]
-  licence?: string | null
   doi?: string | null
-  keywords?: string[]
+  /** Corrections to the release's frozen copy of the citation. */
+  citation?: Partial<Citation>
 }
 
 /** What yanking would give up, counted by the clean-up's own rule. */
