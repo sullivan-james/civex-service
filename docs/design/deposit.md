@@ -44,17 +44,47 @@ longer has starts again.
 `README.md`, `data-<table>.csv` (loose, so they preview), `fields.csv` (the data
 dictionary), `files.zip` or `files-001.zip`... (the cited files, in record
 folders; split so the file count fits the repository), `manifest-sha256.txt`,
-`release.json`, `CITATION.cff` and `civex-release.zip` (the records in Civex's
+`release.json`, `CITATION.cff`, `datacite.json` (when the citation names a
+publisher) and `civex-release.zip` (the records in Civex's
 own format). Each zip is built in a scratch folder, sent and removed, so disk
 and memory stay bounded.
 
 ## Order of a deposit
 
-Check (authors, licence, fit, every file here) -> account -> draft -> reserve
-DOI -> put the DOI into the README, `CITATION.cff` and `release.json` -> send
+Check (authors and licence in the release's citation, fit, every file here)
+-> account -> draft -> reserve DOI -> put the DOI into the README,
+`CITATION.cff`, `datacite.json` and `release.json` -> send
 files -> metadata -> publish (or stop at the draft) -> write the DOI to the
 release's `doi`. The DOI is written back only once published: a DOI that does
 not resolve yet is not a citation.
+
+## Metadata
+
+Made from the release's frozen citation (`domain/citation.py`), never from
+free text: `deposit.metadata_from` gives the neutral `DepositMetadata`,
+`deposit_targets.zenodo_record` InvenioRDM's record. For Zenodo:
+
+- creators and contributors as `person_or_org` with `given_name` and
+  `family_name` as stored, the ORCID bare under scheme `orcid`, affiliations
+  as `{id: <bare ROR id>, name}` (InvenioRDM's documented form; Zenodo shows
+  its own name for a known id). A contributor is sent once, with its first
+  role, as the role id DataCite's contributor type lowercased (InvenioRDM's
+  default roles vocabulary; Zenodo's own list is not published, so this is
+  inferred);
+- funding: a funder with a ROR id by that id, any other by name; a grant by
+  its title and number when it has both (else the funder alone);
+- the person's related works with lowercased scheme and relation ids, beside
+  the relations between the parts of a split deposit;
+- `languages` as ISO 639-3 (`zenodo_language`: a short table from the
+  two-letter tags; one it does not know is left out);
+- `publisher` as chosen, else `Zenodo` (a DOI is not registered without one);
+- the licence through one function, `zenodo_rights`: its vocabulary id (the
+  SPDX id lowercased) when Zenodo's vocabulary carries it, else its title
+  alone, never both;
+- the data dictionary as an additional description of type `technical-info`.
+
+Every key civex sends is in `MANAGED_FIELDS`, so an update of a published
+record replaces exactly those and keeps what was set at Zenodo.
 
 ## Testing
 
@@ -64,4 +94,4 @@ failures on demand).
 
 ## What leaves the project
 
-A deposit is made from allowlists (`domain/deposit.py`): `public_copy` writes the copy of the records member by member from named fields only (the structure, the records, the release's details; unknown members, the audit and workflows are left out), `release.json` is the release's name, title, description, authors (name, ORCID, affiliation), licence, DOI, keywords, scope, content hash, counts and dates, and nothing about people or where it is kept. Files go loose (flat names plus `files-index.csv`) when the whole package fits the repository's file limit, else in zip parts. How the data was processed is opt in (`processing.md`: step commands and built-in step settings, not triggers, setup, image, secrets, permissions, resources or logs) and a secret scan refuses a deposit whose steps look like they hold one.
+A deposit is made from allowlists (`domain/deposit.py`): `public_copy` writes the copy of the records member by member from named fields only (the structure, the records, the release's details; unknown members, the audit and workflows are left out), `release.json` is the release's name, title, description, DOI, its frozen citation (written through the `Citation` model, `release.public_citation`, so only what a citation has leaves), scope, content hash, counts and dates, and nothing about people beyond the citation or where it is kept. Files go loose (flat names plus `files-index.csv`) when the whole package fits the repository's file limit, else in zip parts. How the data was processed is opt in (`processing.md`: step commands and built-in step settings, not triggers, setup, image, secrets, permissions, resources or logs) and a secret scan refuses a deposit whose steps look like they hold one.
