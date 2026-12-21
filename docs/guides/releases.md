@@ -203,13 +203,29 @@ two ways as any export:
 
 - **Save to a folder**: any folder of this computer (**Choose…**), with the
   files laid out as the records were (a folder per record). The folder also
-  holds the release's records as one file, which **Bring in from another
-  project…** (or `civex bundle import`) reads;
+  holds the release's records as one file (`data/bundle.civex.zip`), which
+  **Bring in from another project…** (or `civex bundle import`) reads;
 - **Download a zip**: offered only while the release is small enough
   (2000 files, 500 MB).
 
-Each folder and zip also holds `manifest-sha256.txt` (BagIt: each file's
-sha256 and its path), `release.json` and `CITATION.cff`, so it stands alone.
+Each folder and zip is a [BagIt](https://www.rfc-editor.org/rfc/rfc8493)
+bag, so it stands alone and any BagIt tool (`bagit.py --validate release-v1`)
+can check it:
+
+```
+release-v1/
+  bagit.txt, bag-info.txt      what the bag is; its date, size and identifier
+  manifest-sha256.txt          every file under data/ with its sha256
+  tagmanifest-sha256.txt       the three files above with theirs
+  data/
+    files/...                  the files, a folder per record
+    release.json, CITATION.cff (and datacite.json, bundle.civex.zip)
+```
+
+`bag-info.txt` gives the release's own date (so the same release always makes
+the same bag), its DOI (else the project's id), the citation's publisher, its
+first author as the contact and its description. A folder made with a part
+of the files missing names in its manifest only the files it holds.
 
 The page's menu has the two things that are not an export: **Copy to another
 project…** (the records alone, as one file) and **Change storage drive…**

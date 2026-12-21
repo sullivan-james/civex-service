@@ -124,8 +124,8 @@ def test_the_files_come_out_as_a_folder_or_a_small_zip(client: TestClient):
     zipped = client.post("/api/releases/v1/files/zip")
     assert zipped.status_code == 200, zipped.text
     names = zipfile.ZipFile(io.BytesIO(zipped.content)).namelist()
-    assert "manifest-sha256.txt" in names and "CITATION.cff" in names
-    assert any(n.endswith("p.jpg") for n in names)
+    assert {"bagit.txt", "manifest-sha256.txt", "data/CITATION.cff"} <= set(names)
+    assert any(n.startswith("data/files/") and n.endswith("p.jpg") for n in names)
 
     folder = client.post("/api/releases/v1/files/export", json={"mode": "copy"})
     assert folder.status_code == 200, folder.text
@@ -149,9 +149,11 @@ def test_a_release_is_exported_into_any_folder_in_a_form_read_back_in(
     dest = pathlib.Path(made.json()["dest"])
     assert dest.parent == tmp_path and dest.name == "release-v1"
     names = {p.name for p in dest.iterdir()}
-    assert {"manifest-sha256.txt", "CITATION.cff"} <= names
-    (copy,) = [n for n in names if n.endswith(".civex.zip")]
-    with zipfile.ZipFile(dest / copy) as zf:
+    assert {"bagit.txt", "manifest-sha256.txt", "data"} <= names
+    data = {p.name for p in (dest / "data").iterdir()}
+    assert "CITATION.cff" in data
+    (copy,) = [n for n in data if n.endswith(".civex.zip")]
+    with zipfile.ZipFile(dest / "data" / copy) as zf:
         assert "records.jsonl" in zf.namelist()
     # Made again into the same folder, it is refreshed, not refused.
     again = client.post(

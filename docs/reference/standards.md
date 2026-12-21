@@ -11,7 +11,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 | [JSON Schema](https://json-schema.org/draft/2020-12) | 2020-12 | not yet |
 | [RO-Crate](https://www.researchobject.org/ro-crate/) | 1.2 | not yet |
 | [DataCite Metadata Schema](https://datacite-metadata-schema.readthedocs.io/en/4.6/) | 4.6 | yes |
-| [BagIt (RFC 8493)](https://www.rfc-editor.org/rfc/rfc8493) | 1.0 | not yet |
+| [BagIt (RFC 8493)](https://www.rfc-editor.org/rfc/rfc8493) | 1.0 | yes |
 | [Darwin Core](https://dwc.tdwg.org/) |  | not yet |
 
 | Grade | Means |
@@ -423,32 +423,33 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `field.file_list` | exact | `payload files under data/` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `file` | exact | `a payload file under data/` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `file.sha256` | exact | `manifest-sha256.txt` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
-| `file.filename` | lossy | `the path under data/` | the name alone: it becomes part of the path | not yet |
+| `file.filename` | lossy | `the path under data/` | the name alone: it becomes part of the path | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `file.size` | lossy | `Payload-Oxum` | a size per file; the bag has a total | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `file.media_type` | none |  | a bag has no media types | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
-| `project` | exact | `a bag` |  | not yet |
+| `project` | exact | `a bag` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `project.id` | exact | `External-Identifier` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
-| `bundle` | lossy | `a bag` | nothing of the files; a bag knows nothing of records | not yet |
-| `history` | none |  | a bag is one state, with no history | not yet |
-| `workflow` | none |  | a bag holds files, not what made them | not yet |
-| `note` | none |  | notes on records are civex's own | not yet |
+| `bundle` | lossy | `a bag` | nothing of the files; a bag knows nothing of records | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `history` | none |  | a bag is one state, with no history | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `workflow` | none |  | a bag holds files, not what made them | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `note` | none |  | notes on records are civex's own | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `release` | exact | `a bag` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
-| `release.citation_file` | none |  | CITATION.cff travels as a tag file | not yet |
-| `release.name` | none |  | bag-info has no version | not yet |
-| `release.title` | none |  | bag-info has no title | not yet |
+| `release.citation_file` | exact | `a payload file under data/` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `release.name` | none |  | bag-info has no version | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `release.title` | none |  | bag-info has no title | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `release.description` | exact | `External-Description` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `release.doi` | exact | `External-Identifier` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `release.created_at` | lossy | `Bagging-Date` | the time of day | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
-| `release.published_at` | none |  | bag-info has no publication date | not yet |
-| `release.content_hash` | none |  | a bag checks files, not civex's records | not yet |
-| `release.bundle_sha256` | exact | `manifest-sha256.txt` |  | not yet |
-| `release.bundle_size` | lossy | `Payload-Oxum` | a size per file; the bag has a total | not yet |
-| `release.scope` | none |  | which collections went in is civex's own | not yet |
-| `release.counts` | none |  | a bag counts bytes and files, not records | not yet |
-| `release.civex_version` | extension | `Bag-Software-Agent` | a field bag-info allows by convention | not yet |
-| `release.withdrawn_at` | none |  | a bag does not say it was withdrawn | not yet |
-| `release.yanked_at` | none |  | a bag does not say it was yanked | not yet |
+| `release.published_at` | none |  | bag-info has no publication date | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `release.content_hash` | none |  | a bag checks files, not civex's records | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `release.bundle_sha256` | none |  | the bag holds the Civex copy (the bundle's allowlisted records), whose hash is its own | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `release.bundle_size` | none |  | the bag holds the Civex copy, not the bundle itself | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `release.scope` | none |  | which collections went in is civex's own | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `release.counts` | none |  | a bag counts bytes and files, not records | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `release.civex_version` | none |  | no reserved bag-info element names the software that made the data | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `release.withdrawn_at` | none |  | a bag does not say it was withdrawn | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `release.yanked_at` | none |  | a bag does not say it was yanked | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `citation.creators` | lossy | `Contact-Name` | ORCID, affiliation, and all but one author | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
+| `citation.publisher` | exact | `Source-Organization` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 
 ## Darwin Core
 

@@ -473,18 +473,17 @@ class SpilledItems(Sequence[FileItem]):
         with self._spill.lock:
             db.executemany("UPDATE items SET loc = ? WHERE rank = ?", changed)
 
-    def bag_lines(self) -> Iterator[str]:
-        """`<sha256>  <path>` for each reachable file, in that order (BagIt's
-        manifest, as `sorted` would give it)."""
+    def bag_rows(self) -> Iterator[tuple[str, str, int]]:
+        """(sha256, path, size) of each reachable file, by path (a bag's
+        manifest), read a page at a time."""
         with self._spill.lock:
             cur = self._spill.db.execute(
-                "SELECT sha || '  ' || path AS line FROM items "
-                "WHERE json_extract(loc, '$.available') = 1 ORDER BY line"
+                "SELECT sha, path, size FROM items "
+                "WHERE json_extract(loc, '$.available') = 1 ORDER BY path"
             )
             rows = cur.fetchmany(_ROWS)
         while rows:
-            for (line,) in rows:
-                yield line
+            yield from rows
             with self._spill.lock:
                 rows = cur.fetchmany(_ROWS)
 

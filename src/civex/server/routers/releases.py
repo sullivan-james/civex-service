@@ -46,6 +46,7 @@ from civex.server.routers.file_access import (
     _unreachable,
     report_progress,
 )
+from civex.services import release_package
 from civex.services.archive import build_download
 from civex.services.progress import Progress
 from civex.services.record_service import MAX_ZIP_FILE_COUNT, MAX_ZIP_TOTAL_SIZE
@@ -699,6 +700,7 @@ def export_release_files(
                     body.mode,
                     allow_partial=body.allow_partial,
                     progress=progress,
+                    prefix=release_package.FILES,
                 )
             else:
                 result = access.export_managed(
@@ -708,8 +710,13 @@ def export_release_files(
                     body.volume,
                     allow_partial=body.allow_partial,
                     progress=progress,
+                    prefix=release_package.FILES,
                 )
             plan = access.plan(selection)
+            bag = ctx.release_svc.write_bag(
+                name, Path(result.dest), plan, with_copy=body.with_copy
+            )
+            access.add_to_export(Path(result.dest), bag)
     except FilesUnavailableError as e:
         return _unreachable(e)
     except LinksNotPossibleError as e:
@@ -720,12 +727,6 @@ def export_release_files(
         raise HTTPException(404, detail=str(e))
     except CivexError as e:
         raise HTTPException(422, detail=str(e))
-    ctx.release_svc.write_bag(name, Path(result.dest), plan)
-    if body.with_copy:
-        # Beside the files: the same records in the form civex reads back.
-        ctx.release_svc.write_copy(
-            name, Path(result.dest) / ctx.release_svc.file_name_for(name)
-        )
     opened = (
         body.open
         and OPEN_FOLDER in ctx.features
@@ -771,6 +772,7 @@ def zip_release_files(
                     name=f"release-{name}",
                     beside=beside,
                     progress=progress,
+                    prefix=release_package.FILES,
                 )
             except FileNotFoundError as e:
                 raise HTTPException(404, detail=f"A file is no longer stored: {e}")

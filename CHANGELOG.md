@@ -10,6 +10,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **A release's folder or zip is a valid BagIt bag (RFC 8493).** `bagit.txt`,
+  `bag-info.txt` (the release's own date, so the same release makes the same
+  bag; Payload-Oxum; its DOI or the project's id; the citation's publisher;
+  the first author as contact; its description), `manifest-sha256.txt` over
+  everything under `data/` and `tagmanifest-sha256.txt`. The files are under
+  `data/files/`, with `release.json`, `CITATION.cff`, `datacite.json` and the
+  records (`bundle.civex.zip`) beside them in `data/`. Removing the export
+  removes the bag's files too. A deposit still sends flat files.
+
 - **A project's citation, typed, and frozen into each release; DataCite
   metadata.** A host keeps one citation per project (never synced; `GET`/
   `PATCH /citation`, the app's Citation page under Releases): authors and

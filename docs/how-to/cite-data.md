@@ -14,9 +14,8 @@ used, and a way to get that data back later.
     the data they have is the data you used.
 
 4. If you deposit the data (Zenodo, a university repository), make a folder
-   of it (**Export…** on the release's page): the files laid
-   out by record, with `manifest-sha256.txt`, `release.json` and
-   `CITATION.cff`. Upload that and the release's bundle (**Download**) and,
+   of it (**Export…** on the release's page): a BagIt bag of the files laid
+   out by record, with `release.json` and `CITATION.cff`. Upload that and the release's bundle (**Download**) and,
    once you have a DOI, add it from **Edit details…** on the release's page.
 
 Later, to work with the data as it was, clone the release into a new project

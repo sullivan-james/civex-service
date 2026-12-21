@@ -50,6 +50,7 @@ from civex.services.deposit_target import (
     SentFile,
     UploadFile,
 )
+from civex.services import release_package as package
 from civex.services.release_service import BAG_MANIFEST, ReleaseService
 
 # (what is being sent, bytes sent so far, bytes in all)
@@ -654,9 +655,12 @@ class _Package:
                 encoding="utf-8",
             )
             loose[rules.FILES_INDEX] = out / rules.FILES_INDEX
-        for member, path in self.svc._releases.write_bag(
-            self.name, out, self._plan, doi=doi
-        ):
+        # Flat, as a repository keeps files: the manifest names each file
+        # by its path in the files zips, and what the release says about
+        # itself goes beside it (a bag needs folders).
+        package.write_manifest(out / BAG_MANIFEST, self._plan)
+        loose[BAG_MANIFEST] = out / BAG_MANIFEST
+        for member, path in self.svc._releases.write_beside(self.name, out, doi):
             loose[member] = path
         copy = out / rules.COPY_NAME
         if not copy.exists():

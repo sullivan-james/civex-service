@@ -80,13 +80,15 @@ def build_download(
     dest: Path | None = None,
     beside: list[tuple[str, Path]] | None = None,
     progress: Progress | None = None,
+    prefix: str = "",
 ) -> Download:
     """The selection as one thing to hand over, with the same paths and the same
     tables as a folder export: a zip of the files, their tables and (if some
     couldn't be reached) a MISSING.txt, or -- when the selection is one table and
     nothing else -- just that table. Built in `scratch`, or at `dest` when given.
     `beside` are more files to put at the top of the zip (a release's
-    manifest and citation). `progress` is told how many files have gone into
+    bag). `prefix` is put before each file's path (a bag's `data/files/`).
+    `progress` is told how many files have gone into
     the zip, of how many. Raises FileNotFoundError for a blob that is not
     stored locally."""
     made = access.write_tables(selection, plan, scratch)
@@ -124,7 +126,10 @@ def build_download(
             progress.phase(
                 "Copying files", len(entries), sum(ref.size for _, ref in entries)
             )
-        write_zip(target, file_svc, entries, extra_members=extra, on_file=copied)
+        named: Iterable[tuple[str, FileRef]] = (
+            ((prefix + path, ref) for path, ref in entries) if prefix else entries
+        )
+        write_zip(target, file_svc, named, extra_members=extra, on_file=copied)
     except FileNotFoundError:
         target.unlink(missing_ok=True)
         raise

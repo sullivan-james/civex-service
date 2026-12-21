@@ -31,6 +31,7 @@ from civex.domain.query import RecordQuery
 from civex.domain.transfers import KIND_CONSOLIDATE, TransferSpec
 from civex.project import Project, scaffold_project
 from civex.repositories.local.file_ref_repo import LocalFileReferenceRepository
+from civex.services import release_package
 from civex.services.release_service import BAG_MANIFEST, ReleaseScope
 from civex.services.transfer_engine import run_transfer
 
@@ -545,20 +546,59 @@ def test_gathering_a_release_moves_only_its_own_pointers(ctx, tmp_path):
 # -- getting the data out -----------------------------------------------------
 
 
-def test_the_files_come_out_as_any_export_with_a_bagit_manifest(ctx, study):
+def test_the_files_come_out_as_a_valid_bagit_bag(ctx, study):
+    import bagit as bagit_lib
+
     _make(ctx)
     plan = ctx.release_svc.file_plan("v1")
     assert [i.path for i in plan.items] == ["A/p.jpg"]
     assert plan.complete
     with ctx.release_svc.file_access("v1") as (access, selection):
-        result = access.export_managed(selection, "release-v1", "copy")
-    dest = Path(result.dest)
-    ctx.release_svc.write_bag("v1", dest, plan)
-    assert (dest / "A" / "p.jpg").read_bytes() == b"a photo"
+        result = access.export_managed(
+            selection, "release-v1", "copy", prefix=release_package.FILES
+        )
+        dest = Path(result.dest)
+        written = ctx.release_svc.write_bag("v1", dest, plan, with_copy=True)
+        access.add_to_export(dest, written)
+    assert (dest / "data" / "files" / "A" / "p.jpg").read_bytes() == b"a photo"
     manifest = (dest / BAG_MANIFEST).read_text().splitlines()
-    assert manifest == [f"{study['photo'].sha256}  A/p.jpg"]
-    assert json.loads((dest / rules.RELEASE_JSON).read_text())["name"] == "v1"
-    assert (dest / rules.CITATION_CFF).exists()
+    assert f"{study['photo'].sha256}  data/files/A/p.jpg" in manifest
+    assert {line.split("  ")[1] for line in manifest} == {
+        "data/files/A/p.jpg",
+        "data/release.json",
+        "data/CITATION.cff",
+        "data/bundle.civex.zip",
+    }
+    data = dest / "data"
+    assert json.loads((data / rules.RELEASE_JSON).read_text())["name"] == "v1"
+    bag = bagit_lib.Bag(str(dest))
+    bag.validate()  # raises when it isn't a valid bag
+    assert bag.info["Payload-Oxum"].endswith(".4")
+    assert (
+        bag.info["Bagging-Date"]
+        == ctx.release_svc.get("v1").created_at.date().isoformat()
+    )
+    # The marker names the bag's files: removing the export removes them all.
+    ctx.file_access_svc.remove_export(dest)
+    assert not dest.exists()
+
+
+def test_a_bag_is_the_same_bag_whenever_it_is_made(ctx, study, tmp_path):
+    _make(ctx)
+    plan = ctx.release_svc.file_plan("v1")
+    made = []
+    for n in (1, 2):
+        dest = tmp_path / str(n)
+        dest.mkdir()
+        ctx.release_svc.write_bag("v1", dest, plan)
+        made.append(
+            {
+                p.relative_to(dest).as_posix(): p.read_bytes()
+                for p in dest.rglob("*")
+                if p.is_file()
+            }
+        )
+    assert made[0] == made[1]
 
 
 def test_the_files_are_laid_out_as_frozen_even_after_edits(ctx, study):

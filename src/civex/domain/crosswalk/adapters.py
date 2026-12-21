@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Literal, Protocol, runtime_checkable
 
+from civex.domain.crosswalk.bagit import BAGIT
 from civex.domain.crosswalk.datacite import DATACITE
 
 #: What an adapter can carry. `design` is the plain document of
@@ -49,7 +50,7 @@ class Adapter(Protocol):
         ...
 
 
-ADAPTERS: tuple[Adapter, ...] = (DATACITE,)
+ADAPTERS: tuple[Adapter, ...] = (DATACITE, BAGIT)
 
 
 def supported_standards(adapters: tuple[Adapter, ...] = ADAPTERS) -> frozenset[str]:

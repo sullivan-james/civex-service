@@ -33,7 +33,7 @@ discarding and yanking need `release`.
 release's frozen records (`release_records.FrozenRecords`): the same path
 rule, plan (what is out of reach, by drive), folder of links or copies on a
 drive, move onto one drive and (under the zip limit) zip as a live selection.
-A folder gets a BagIt-style `manifest-sha256.txt`.
+A folder or zip of them is a BagIt bag (`release_package`).
 
 **What changed since** is the data compared, never history (`compare`):
 the bundle's `records.hashes` (each record's hash by field id, written at
@@ -58,13 +58,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any, Callable, Iterator
 
 from civex import __version__
 from civex.domain import permissions
 from civex.domain import citation as citing
 from civex.domain.citation import CITATION_ID, CITATION_KIND
 from civex.domain import release as rules
+from civex.domain.crosswalk import bagit
 from civex.domain.crosswalk.datacite import DATACITE
 from civex.domain.release import ReleaseScope
 from civex.domain.release_rules import fit_advice
@@ -88,6 +89,7 @@ from civex.repositories.protocols import (
     ObjectStore,
     ReleaseRepository,
 )
+from civex.services import release_package as package
 from civex.services.bundle_service import BundleService
 from civex.services.progress import Progress
 from civex.services.release_capture import CapturedCollection, CapturedRecords
@@ -97,7 +99,9 @@ from civex.services.release_estimate import estimate as estimate_release
 
 # The RecordQuery fields a release's scope may hold (`sort` is not a scope).
 # What a folder of a release's files carries beside them.
-BAG_MANIFEST = "manifest-sha256.txt"
+BAG_MANIFEST = bagit.MANIFEST
+# The release's records in Civex's own format, in a bag's payload.
+COPY_NAME = "bundle" + EXTENSION
 # Refused while this copy has changes its authority hasn't got.
 _UNSENT = (
     "This computer has {n} change{s} the server hasn't got yet: sync first, so "
@@ -1236,38 +1240,71 @@ class ReleaseService:
             return access.plan(selection, progress=progress)
 
     def write_bag(
-        self, name: str, dest: Path, plan: FilePlan, doi: str | None = None
+        self,
+        name: str,
+        dest: Path,
+        plan: FilePlan,
+        doi: str | None = None,
+        with_copy: bool = False,
     ) -> list[tuple[str, Path]]:
-        """Add to a folder of a release's files what makes it stand alone:
-        `manifest-sha256.txt` (BagIt: each file's sha256 and its path), the
-        release's `release.json` and `CITATION.cff`. Returns (name, file) for
-        each, to put beside the files in a zip. `doi` is written into the last
-        two in place of the release's own (a deposit's reserved DOI, which is
-        not on the release until the deposit is published)."""
+        """Make `dest` a BagIt bag of the release (`release_package`): its
+        stored files are under `data/files/` as `plan` lays them out (put
+        there by the export, or into the zip by the caller); this writes the
+        rest of the payload into `data/` (`release.json`, `CITATION.cff`,
+        `datacite.json` and, with `with_copy`, the records in Civex's own
+        format), the manifest over all of it, `bag-info.txt`, `bagit.txt` and
+        the tag manifest. Returns (path in the bag, file) for each file it
+        wrote. `doi` is written in place of the release's own (a deposit's
+        reserved DOI, not on the release until the deposit is published)."""
         release = self.get(name)
         self.require_published(release)
-        # A whole plan reads its lines in order from its scratch file (never
-        # every path in memory at once).
-        lines: Iterable[str] = (
-            plan.items.bag_lines()  # type: ignore[attr-defined]
-            if hasattr(plan.items, "bag_lines")
-            else sorted(f"{i.sha256}  {i.path}" for i in plan.items if i.available)
+        data = dest / bagit.PAYLOAD
+        data.mkdir(parents=True, exist_ok=True)
+        payload = [
+            package.generated(bagit.PAYLOAD + member, path)
+            for member, path in self.write_beside(name, data, doi)
+        ]
+        if with_copy:
+            copy = data / COPY_NAME
+            self.write_copy(name, copy)
+            payload.append(package.generated(bagit.PAYLOAD + COPY_NAME, copy))
+        cited = release.cited
+        creators = cited.creators
+        doi = doi or release.doi
+        project = self._project_id()
+        info = bagit.BagInfo(
+            bagging_date=release.created_at.date().isoformat(),
+            payload_bytes=0,
+            payload_files=0,
+            external_identifier=(
+                f"https://doi.org/{doi}"
+                if doi
+                else (f"urn:uuid:{project}" if project else None)
+            ),
+            source_organization=cited.publisher,
+            external_description=cited.description,
+            contact_name=creators[0].display if creators else None,
         )
+        return package.write_bag(dest, plan, payload, info)
+
+    def write_beside(
+        self, name: str, dest: Path, doi: str | None = None
+    ) -> list[tuple[str, Path]]:
+        """Write what the release says about itself into `dest`:
+        `release.json`, `CITATION.cff` and, when the citation has what
+        DataCite needs, `datacite.json`. Returns (name, file) for each."""
+        release = self.get(name)
+        self.require_published(release)
         facts = self.facts(release, self.release_structure(release.name))
         manifest = _manifest(release, self._project_id())
         if doi:
             facts = dataclasses.replace(facts, doi=doi)
             manifest["doi"] = doi
-        out = [(BAG_MANIFEST, dest / BAG_MANIFEST)]
-        with open(dest / BAG_MANIFEST, "w", encoding="utf-8", newline="\n") as f:
-            for line in lines:
-                f.write(line + "\n")
-            if f.tell() == 0:
-                f.write("\n")  # as "\n".join([]) + "\n" gave
         written = {
             rules.RELEASE_JSON: json.dumps(manifest, indent=1),
             rules.CITATION_CFF: rules.citation_cff(facts),
         } | _metadata_records(facts)
+        out = []
         for member, text in written.items():
             (dest / member).write_text(text, encoding="utf-8")
             out.append((member, dest / member))
