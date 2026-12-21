@@ -238,32 +238,62 @@ def test_a_grant_half_given_or_an_identifier_zenodo_cannot_take_is_refused():
     assert d.readiness(meta, t.ZENODO_LIMITS)[-1].startswith("Give the number")
 
 
-def test_an_update_keeps_what_was_set_at_zenodo_that_civex_sends_nothing_for():
-    kept = {
-        "title": "Old",
+def test_an_update_takes_away_what_civex_sent_and_keeps_what_zenodo_has():
+    # What civex sent with the deposit: a grant, a contributor, a related
+    # work, a licence, a language and the data dictionary.
+    full = dict(
+        language="en",
+        contributors=[{"given": "Bo", "family": "Li", "role": "DataCollector"}],
+        funding=[{"funder_name": "G Fund", "award_number": "7", "award_title": "G"}],
+        related_identifiers=[
+            {"relation": "Cites", "identifier": "10.1234/civex", "scheme": "DOI"}
+        ],
+        structure={"schemas": [{"name": "core", "fields": [{"name": "d"}]}]},
+    )
+    first = t.zenodo_record(d.metadata_from(_facts(**full)))["metadata"]
+    last = t.sent_summary(first)
+    # At Zenodo since: an entry of its own in each list, a key of its own,
+    # and its own additions to an entry civex sent.
+    at_zenodo = {
         "funding": [{"funder": {"name": "Set at Zenodo"}}],
-        "contributors": [{"person_or_org": {"name": "Z"}}],
-        "related_identifiers": [{"identifier": "10.1/z", "scheme": "doi"}],
+        "contributors": [{"person_or_org": {"name": "Z"}, "role": {"id": "other"}}],
+        "related_identifiers": [{"identifier": "10.1234/z", "scheme": "doi"}],
         "additional_descriptions": [
-            {"description": "How it was made", "type": {"id": "methods"}},
-            {"description": "Old dictionary", "type": {"id": "technical-info"}},
+            {"description": "How it was made", "type": {"id": "methods"}}
         ],
         "locations": {"features": []},
     }
-    sent = t.zenodo_record(d.metadata_from(_facts()))["metadata"]
-    assert "funding" not in sent and "contributors" not in sent
-    merged = t.merge_published(kept, sent)
-    assert merged["title"] == sent["title"]
-    for key in ("funding", "contributors", "related_identifiers", "locations"):
-        assert merged[key] == kept[key]
-    sent["additional_descriptions"] = [
-        {"description": "New dictionary", "type": {"id": "technical-info"}}
-    ]
-    merged = t.merge_published(kept, sent)
-    assert [x["description"] for x in merged["additional_descriptions"]] == [
+    kept = {
+        k: (list(v) + at_zenodo.get(k, [])) if isinstance(v, list) else v
+        for k, v in first.items()
+    } | {k: v for k, v in at_zenodo.items() if k not in first}
+    kept["rights"] = [{**first["rights"][0], "title": {"en": "added by Zenodo"}}]
+    # The release's citation loses its grant, contributor, related work,
+    # licence and language, and its data dictionary changes.
+    now = t.zenodo_record(
+        d.metadata_from(
+            _facts(
+                licence=None,
+                language=None,
+                structure={"schemas": [{"name": "core", "fields": [{"name": "e"}]}]},
+            )
+        )
+    )["metadata"]
+    merged = t.merge_published(kept, now, last)
+    for key in ("funding", "contributors", "related_identifiers"):
+        assert merged[key] == at_zenodo[key], key
+    assert "rights" not in merged and "languages" not in merged
+    assert merged["locations"] == at_zenodo["locations"]
+    assert [
+        x["description"].split("\n")[0] for x in merged["additional_descriptions"]
+    ] == [
         "How it was made",
-        "New dictionary",
+        "Data dictionary",
     ]
+    assert "- e" in merged["additional_descriptions"][1]["description"]
+    # Sent again, nothing is doubled.
+    again = t.merge_published(merged, now, t.sent_summary(now))
+    assert again == merged
 
 
 def test_the_whole_citation_reaches_zenodo():
