@@ -67,24 +67,36 @@ free text: `deposit.metadata_from` gives the neutral `DepositMetadata`,
 - creators and contributors as `person_or_org` with `given_name` and
   `family_name` as stored, the ORCID bare under scheme `orcid`, affiliations
   as `{id: <bare ROR id>, name}` (InvenioRDM's documented form; Zenodo shows
-  its own name for a known id). A contributor is sent once, with its first
-  role, as the role id DataCite's contributor type lowercased (InvenioRDM's
-  default roles vocabulary; Zenodo's own list is not published, so this is
-  inferred);
+  its own name for a known id). A contributor has one role, sent as the
+  role id DataCite's contributor type lowercased (InvenioRDM's default roles
+  vocabulary; Zenodo's own list is not published, so this is inferred);
 - funding: a funder with a ROR id by that id, any other by name; a grant by
   its title and number when it has both (else the funder alone);
-- the person's related works with lowercased scheme and relation ids, beside
+- the person's related works, the kind of identifier mapped to InvenioRDM's
+  scheme id (`ZENODO_SCHEMES`: `bibcode` is `ads`) and the relation
+  lowercased, beside
   the relations between the parts of a split deposit;
 - `languages` as ISO 639-3 (`zenodo_language`: a short table from the
   two-letter tags; one it does not know is left out);
 - `publisher` as chosen, else `Zenodo` (a DOI is not registered without one);
 - the licence through one function, `zenodo_rights`: its vocabulary id (the
-  SPDX id lowercased) when Zenodo's vocabulary carries it, else its title
-  alone, never both;
-- the data dictionary as an additional description of type `technical-info`.
+  SPDX id lowercased; every licence civex knows by id is in Zenodo's
+  vocabulary, a test holds it) or else its name alone, never both;
+- the data dictionary as an additional description of type `technical-info`,
+  written from `release.public_structure` (what may leave the project: no
+  field descriptions).
 
-Every key civex sends is in `MANAGED_FIELDS`, so an update of a published
-record replaces exactly those and keeps what was set at Zenodo.
+Updating a published record replaces only the keys civex sends a value for
+(`deposit_targets.merge_published`; every key it may send is in
+`MANAGED_FIELDS`): funding, contributors or related works set at Zenodo stay
+when the release's citation has none. Of the additional descriptions civex
+owns only the `technical-info` one.
+
+Readiness (`deposit.readiness`) refuses, naming what to fix on the release's
+Citation page, rather than drop anything: no author, no licence, a grant with
+only a number or only a title, a related work whose kind of identifier the
+repository can't take (`TargetLimits.related_schemes`; Zenodo's from
+`ZENODO_SCHEMES`, InvenioRDM's identifier schemes).
 
 ## Testing
 
