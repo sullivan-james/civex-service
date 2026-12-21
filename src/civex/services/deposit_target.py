@@ -34,6 +34,13 @@ class DepositError(CivexError):
         self.code = code
 
 
+# The key under which `set_metadata` leaves in `Draft.extra` what it sent of
+# the metadata (the target's own form). The deposit keeps it with the record
+# and hands it back with the next edit, so an update can take away what was
+# sent before and is no more, and nothing else.
+SENT = "sent_metadata"
+
+
 @dataclass(frozen=True)
 class Draft:
     """A deposit in progress at the repository. `extra` is the target's own

@@ -86,11 +86,16 @@ free text: `deposit.metadata_from` gives the neutral `DepositMetadata`,
   written from `release.public_structure` (what may leave the project: no
   field descriptions).
 
-Updating a published record replaces only the keys civex sends a value for
+Updating a published record changes only what civex sent
 (`deposit_targets.merge_published`; every key it may send is in
-`MANAGED_FIELDS`): funding, contributors or related works set at Zenodo stay
-when the release's citation has none. Of the additional descriptions civex
-owns only the `technical-info` one.
+`MANAGED_FIELDS`). Each record keeps with the deposit what civex last sent
+(`sent_summary`, under `Draft.extra[SENT]`): a key, or for a list (creators,
+funding, related works, descriptions, ...) which entries. An update removes
+what civex sent then and sends no more (a grant taken off the release's
+citation goes), replaces what it sends now, and keeps everything set at
+Zenodo: a key civex never sent, an entry of a list civex didn't send (a
+related work beside a split deposit's part relations, a methods
+description). An update runs the same readiness as a deposit first.
 
 Readiness (`deposit.readiness`) refuses, naming what to fix on the release's
 Citation page, rather than drop anything: no author, no licence, a grant with

@@ -10,6 +10,7 @@ client.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from civex.domain.citation import ROR_URL, Licence, Party
@@ -277,22 +278,93 @@ def zenodo_record(
 
 TECHNICAL_INFO = "technical-info"
 
+# The metadata keys whose value is a list of entries: on an update each is
+# merged entry by entry, so an entry set at Zenodo stays beside civex's own.
+LIST_KEYS = frozenset(
+    {
+        "creators",
+        "contributors",
+        "rights",
+        "subjects",
+        "languages",
+        "funding",
+        "related_identifiers",
+        "additional_descriptions",
+    }
+)
 
-def merge_published(kept: dict[str, Any], sent: dict[str, Any]) -> dict[str, Any]:
-    """A published record's metadata after civex updates it: civex replaces a
-    key only when it sends a value for it (`zenodo_record` leaves out what
-    it has nothing for), so what was set at Zenodo stays. Of the additional
-    descriptions civex owns only the technical-info one (the data
-    dictionary); the others are kept."""
+
+def _who(entry: dict[str, Any]) -> Any:
+    p = entry.get("person_or_org") or {}
+    return [p.get("name"), p.get("family_name"), p.get("given_name")]
+
+
+def _title(entry: dict[str, Any]) -> Any:
+    t = entry.get("title")
+    return t.get("en") if isinstance(t, dict) else t
+
+
+# What makes two entries the same entry, per key: what civex sends that
+# Zenodo keeps as sent (Zenodo may add to an entry, e.g. a vocabulary's
+# title, so whole entries are not compared).
+_IDENTITY: dict[str, Any] = {
+    "creators": _who,
+    "contributors": _who,
+    "rights": lambda e: [e.get("id"), None if e.get("id") else _title(e)],
+    "subjects": lambda e: e.get("subject"),
+    "languages": lambda e: e.get("id"),
+    "funding": lambda e: [
+        (e.get("funder") or {}).get("id") or (e.get("funder") or {}).get("name"),
+        (e.get("award") or {}).get("number"),
+    ],
+    "related_identifiers": lambda e: [
+        str(e.get("identifier") or "").lower(),
+        e.get("scheme"),
+    ],
+    "additional_descriptions": lambda e: [_type_id(e), e.get("description")],
+}
+
+
+def _entry_id(key: str, entry: Any) -> str:
+    if not isinstance(entry, dict):
+        return json.dumps(entry, sort_keys=True, default=str)
+    return json.dumps(_IDENTITY[key](entry), sort_keys=True, default=str)
+
+
+def sent_summary(sent: dict[str, Any]) -> dict[str, Any]:
+    """What civex sent of a record's metadata, to keep with the deposit: for
+    a list, which entries (`_entry_id`); for any other key, that it sent
+    one. `merge_published` reads it back on the next update."""
+    return {
+        key: [_entry_id(key, e) for e in value] if key in LIST_KEYS else True
+        for key, value in sent.items()
+    }
+
+
+def merge_published(
+    kept: dict[str, Any], sent: dict[str, Any], last: dict[str, Any] | None
+) -> dict[str, Any]:
+    """A published record's metadata after civex updates it. `kept` is the
+    record as it is at Zenodo, `sent` what civex sends now, `last` what civex
+    sent the time before (`sent_summary`). What civex sent before and sends
+    no more is removed (a grant, a contributor, the licence taken off the
+    release's citation); what was set at Zenodo stays: an entry of a list
+    civex didn't send, and a key civex never sent."""
+    last = last or {}
     out = dict(kept)
-    for key, value in sent.items():
-        if key == "additional_descriptions":
-            value = [
-                d
-                for d in kept.get(key) or []
-                if not (isinstance(d, dict) and _type_id(d) == TECHNICAL_INFO)
-            ] + value
-        out[key] = value
+    for key in set(sent) | set(last):
+        if key in LIST_KEYS:
+            mine = set(last.get(key) or [])
+            theirs = [e for e in kept.get(key) or [] if _entry_id(key, e) not in mine]
+            value = theirs + list(sent.get(key) or [])
+            if value:
+                out[key] = value
+            else:
+                out.pop(key, None)
+        elif key in sent:
+            out[key] = sent[key]
+        else:
+            out.pop(key, None)
     return out
 
 

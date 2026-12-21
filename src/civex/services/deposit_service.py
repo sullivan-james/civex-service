@@ -41,10 +41,12 @@ from civex.domain.tables import TableSpec
 from civex.services.archive import write_zip
 from civex.services.deposit_target import (
     GONE,
+    SENT,
     DepositError,
     DepositState,
     DepositTarget,
     PartState,
+    Draft,
     SentFile,
     UploadFile,
 )
@@ -205,6 +207,7 @@ class DepositService:
                 if not holder.metadata_set:
                     meta = part_metadata(pkg.meta, i + 1, count, dois)
                     target.set_metadata(drafts[i], meta)
+                    _keep_sent(holder, drafts[i])
                     holder.metadata_set = True
                     if on_state:
                         on_state(state)
@@ -341,14 +344,21 @@ class DepositService:
         meta = rules.metadata_from(
             self._releases.facts(release, self._releases.release_structure(name))
         )
+        # As a first deposit is: refused, saying what to fix, never sent half.
+        problems = rules.readiness(meta, target.limits)
+        if problems:
+            raise ValidationError(" ".join(problems))
         count = state.records
         dois = state.dois[:count]
         for i, holder in enumerate(state.holders()[:count]):
             if holder.draft_id is None:
                 continue
             draft = target.edit(holder.draft_id)
+            if SENT in holder.extra:
+                draft.extra[SENT] = holder.extra[SENT]
             target.set_metadata(draft, part_metadata(meta, i + 1, count, dois))
             target.publish(draft)
+            _keep_sent(holder, draft)
         if on_state:
             on_state(state)
         return DepositResult(state, True, state.doi, state.published_url)
@@ -928,3 +938,9 @@ __all__ = [
     "fingerprint",
     "part_metadata",
 ]
+
+
+def _keep_sent(holder: DepositState | PartState, draft: Draft) -> None:
+    """Keep with the record what the target says it sent (`SENT`)."""
+    if SENT in draft.extra:
+        holder.extra[SENT] = draft.extra[SENT]

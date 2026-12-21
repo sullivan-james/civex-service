@@ -338,12 +338,62 @@ def test_a_split_deposit_update_keeps_part_titles_and_relations(study, fake):
     t, result = _split(study, fake)
     study.release_svc.correct("v1", title="Lake cores II")
     study.commit()
+    # A related work set at Zenodo on part 1 stays beside the part relations.
+    first = result.state.holders()[0].draft_id
+    own = {"identifier": "10.1234/zenodo-side", "scheme": "doi"}
+    m = fake.records[first]["public"]["metadata"]  # (the draft too, once published)
+    m["related_identifiers"] = [*m["related_identifiers"], own]
     study.deposit_svc.update_published("v1", t, result.state)
     n = result.state.records
     for i, h in enumerate(result.state.holders(), start=1):
         meta = fake.records[h.draft_id]["public"]["metadata"]
         assert meta["title"] == f"Lake cores II (part {i} of {n})"
         assert meta["related_identifiers"]
+    related = fake.records[first]["public"]["metadata"]["related_identifiers"]
+    assert own in related and len(related) == n  # n - 1 part relations + own
+
+
+def test_what_is_taken_off_the_citation_goes_from_zenodo_too(study, fake):
+    _release(study)
+    study.release_svc.correct(
+        "v1",
+        citation={
+            "contributors": [{"family": "Li", "given": "Bo", "role": "Editor"}],
+            "funding": [
+                {"funder_name": "G Fund", "award_number": "7", "award_title": "G"}
+            ],
+            "keywords": ["mud"],
+        },
+    )
+    study.commit()
+    t = _target(fake)
+    result = study.deposit_svc.deposit("v1", t)
+    (rid,) = fake.records
+    m = fake.records[rid]["public"]["metadata"]  # (the draft too, once published)
+    m["subjects"] = [*m["subjects"], {"subject": "own"}]
+    study.release_svc.correct(
+        "v1", citation={"contributors": [], "funding": [], "keywords": []}
+    )
+    study.commit()
+    study.deposit_svc.update_published("v1", t, result.state)
+    meta = fake.records[rid]["public"]["metadata"]
+    assert "contributors" not in meta and "funding" not in meta
+    assert meta["subjects"] == [{"subject": "own"}]
+
+
+def test_an_update_is_refused_as_a_deposit_would_be(study, fake):
+    _release(study)
+    t = _target(fake)
+    result = study.deposit_svc.deposit("v1", t)
+    (rid,) = fake.records
+    edits = fake.records[rid].get("edits", 0)
+    study.release_svc.correct(
+        "v1", citation={"funding": [{"funder_name": "G Fund", "award_number": "7"}]}
+    )
+    study.commit()
+    with pytest.raises(ValidationError, match="title of grant 7"):
+        study.deposit_svc.update_published("v1", t, result.state)
+    assert fake.records[rid].get("edits", 0) == edits
 
 
 def test_an_unpublished_deposit_cannot_be_updated(study, fake):

@@ -28,7 +28,12 @@ from typing import Any, BinaryIO
 from urllib.parse import quote, urlsplit
 
 from civex.domain.deposit import DepositMetadata
-from civex.domain.deposit_targets import ZENODO_LIMITS, merge_published, zenodo_record
+from civex.domain.deposit_targets import (
+    ZENODO_LIMITS,
+    merge_published,
+    sent_summary,
+    zenodo_record,
+)
 from civex.domain.exceptions import ValidationError
 from civex.services.deposit_target import (
     CHECKSUM,
@@ -40,6 +45,7 @@ from civex.services.deposit_target import (
     DepositError,
     Draft,
     OnBytes,
+    SENT,
     Published,
     UploadFile,
 )
@@ -78,8 +84,8 @@ _COMMUNITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 
 # The metadata keys civex may send from a release. Updating a published
-# record replaces only the ones it sends a value for (`merge_published`);
-# the rest of the record's metadata, set at Zenodo, is kept.
+# record changes only what civex sent, then or now (`merge_published`); the
+# rest of the record's metadata, set at Zenodo, is kept.
 MANAGED_FIELDS = frozenset(
     {
         "resource_type",
@@ -226,15 +232,17 @@ class ZenodoTarget:
 
     def set_metadata(self, draft: Draft, meta: DepositMetadata) -> None:
         body = zenodo_record(meta, draft.extra.get("pids"))
+        sent = body["metadata"]
         if "access" in draft.extra:
             # Editing a published record: its access (and embargo) stay as
-            # they are, and so does what was set at Zenodo that civex sends
-            # nothing for.
+            # they are, and so does what was set at Zenodo; what civex sent
+            # last time and sends no more goes.
             body["access"] = draft.extra["access"]
             body["metadata"] = merge_published(
-                draft.extra.get("metadata") or {}, body["metadata"]
+                draft.extra.get("metadata") or {}, sent, draft.extra.get(SENT)
             )
         self._call("PUT", f"/api/records/{draft.id}/draft", body)
+        draft.extra[SENT] = sent_summary(sent)
 
     def edit(self, record_id: str) -> Draft:
         """Open a published record for editing (Zenodo's edit draft: the same
