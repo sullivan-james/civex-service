@@ -7,7 +7,7 @@ export interface Affiliation {
 }
 
 /** A creator (author) or contributor: a person with given and family names,
- * or an organisation with a name. `roles` are DataCite contributor types. */
+ * or an organisation with a name. A contributor's `role` is a DataCite contributor type. */
 export interface Party {
   type: 'person' | 'organisation'
   given?: string
@@ -15,7 +15,7 @@ export interface Party {
   name?: string
   orcid?: string | null
   affiliations?: Affiliation[]
-  roles?: string[]
+  role?: string | null
 }
 
 export interface Licence {

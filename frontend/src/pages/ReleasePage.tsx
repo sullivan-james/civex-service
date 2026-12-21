@@ -351,7 +351,17 @@ function Manifest({ release }: { release: Release }) {
   const cited = release.citation
   const n = (k: string) => Number(c[k] ?? 0)
   return (
-    <Card title="What it holds">
+    <Card
+      title="What it holds"
+      action={
+        <Button
+          size="sm"
+          to={`/releases/${encodeURIComponent(release.name)}/citation`}
+        >
+          Citation
+        </Button>
+      }
+    >
       <dl className="text-sm">
         <Row label="Authors">
           {cited.creators.length

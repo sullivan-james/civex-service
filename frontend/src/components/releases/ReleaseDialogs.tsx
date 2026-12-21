@@ -79,11 +79,15 @@ export function EditReleaseDialog({
             <Input value={doi} onChange={(e) => setDoi(e.target.value)} />
           </Field>
           <p className="text-fg-muted">
-            Authors, licence and funding were frozen from the{' '}
-            <Link className="text-accent underline" to="/citation">
-              project's citation
-            </Link>{' '}
-            when this release was made.
+            Authors, licence and funding were frozen from the project's citation
+            when this release was made: correct them on{' '}
+            <Link
+              className="text-accent underline"
+              to={`/releases/${encodeURIComponent(release.name)}/citation`}
+            >
+              its Citation page
+            </Link>
+            .
           </p>
           {correct.error && <FormError message={errorMessage(correct.error)} />}
         </div>

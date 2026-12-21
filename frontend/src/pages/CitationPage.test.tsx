@@ -28,7 +28,10 @@ const LISTS = {
   relations: ['IsSupplementTo', 'Cites'],
   schemes: ['DOI', 'URL'],
   resource_types: ['Dataset'],
-  licences: { 'CC-BY-4.0': 'Creative Commons Attribution 4.0 International' },
+  licences: {
+    'CC-BY-4.0': 'Creative Commons Attribution 4.0 International',
+    'ODbL-1.0': 'Open Data Commons Open Database License v1.0',
+  },
 }
 
 function renderPage() {
@@ -74,7 +77,23 @@ describe('the citation page', () => {
       family: 'Lovelace',
     })
     // A contributor is added with a DataCite role.
-    expect(sent.contributors[0].roles).toEqual(['DataCollector'])
+    expect(sent.contributors[0].role).toBe('DataCollector')
     expect(sent.keywords).toEqual(['seals'])
+  })
+
+  it('sends a new licence by its id alone, never the last name', async () => {
+    const calls = renderPage()
+    await screen.findByDisplayValue('Lovelace')
+    await screen.findByRole('option', { name: /ODbL-1.0/ })
+    fireEvent.change(screen.getByLabelText('Licence'), {
+      target: { value: 'ODbL-1.0' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'PATCH')).toBe(true),
+    )
+    const sent = calls.find((c) => c.method === 'PATCH')!
+      .body as unknown as Citation
+    expect(sent.licence).toEqual({ spdx_id: 'ODbL-1.0' })
   })
 })
