@@ -566,6 +566,7 @@ def test_preview_rows_returns_none_for_dangling_reference(
     invoice = ctx.record_svc.add("study", "invoice", {"amount": 50})
     # Writes reject a reference to a missing record, so dangle it underneath
     # the service, the way a since-purged target would leave it.
+    ctx.record_svc._records.lock_for_edit([invoice.id])
     ctx.record_svc._records.update(
         id=invoice.id,
         data=ctx.record_svc._names_to_ids(

@@ -40,6 +40,7 @@ from civex.db.models import (
     RecordNote,
     RecordReference,
     Schema,
+    SyncMeta,
     WorkflowJob,
 )
 from civex.domain import notes as note_rules
@@ -1144,7 +1145,53 @@ class LocalRecordRepository:
         self._s.flush()
         return _to_dto(row)
 
+    def lock_for_edit(self, ids: Collection[uuid.UUID]) -> list[RecordDTO]:
+        """Hold these records until this transaction ends and read them as
+        they are now (deleted or not; a missing one is left out). The one way
+        a local edit reads what it writes back (`update`, `update_many`), so
+        a push that lands meanwhile either is in what it reads or waits for
+        it, never overwritten in between.
+
+        The locks are taken in a push's order (`SyncRepository.lock_feed`,
+        then the records in id order), so the two never wait on each other in
+        a cycle: the feed's row first (on PostgreSQL a row lock that every
+        history entry takes anyway, as it notes its clock stamp there; on
+        SQLite the database's write lock, which a write that changes nothing
+        still takes), then each record `FOR UPDATE`."""
+        wanted = sorted(set(ids))
+        if not wanted:
+            return []
+        self._s.execute(
+            update(SyncMeta)
+            .where(SyncMeta.id == 1)
+            .values(head_seq=SyncMeta.head_seq)
+            .execution_options(synchronize_session=False)
+        )
+        held = _held_for_edit(self._s)
+        out: list[RecordDTO] = []
+        for chunk in _chunks(wanted):
+            for row in self._s.scalars(
+                select(Record)
+                .where(Record.id.in_(chunk))
+                .order_by(Record.id)
+                .with_for_update(of=Record)
+                # What the session held of them is older than the lock.
+                .execution_options(populate_existing=True)
+            ):
+                held.add(row.id)
+                out.append(_to_dto(row))
+        return out
+
+    def _require_held(self, ids: Collection[uuid.UUID]) -> None:
+        loose = set(ids) - _held_for_edit(self._s)
+        if loose:
+            raise RuntimeError(
+                "A record's data is written only after `lock_for_edit` read "
+                f"it in this transaction ({len(loose)} not locked)"
+            )
+
     def update(self, id: uuid.UUID, data: dict[str, Any]) -> RecordDTO:
+        self._require_held([id])
         row = self._s.query(Record).filter_by(id=id).first()
         if row is None:
             raise NotFoundError(f"Record '{id}' not found")
@@ -1163,6 +1210,7 @@ class LocalRecordRepository:
         `record_references`) are not touched here."""
         if not rows:
             return
+        self._require_held([rid for rid, _ in rows])
         self._s.execute(
             update(Record),
             [{"id": rid, "data": data, "updated_at": stamp} for rid, data in rows],
@@ -2055,6 +2103,20 @@ def _typed_comparison(entity: Any, field_id: str, op: str, value: Any):
     if op == "lte":
         return typed_col <= typed_value
     raise ValidationError(f"Unsupported filter operator '{op}'")
+
+
+_HELD_FOR_EDIT = "civex.records_held_for_edit"
+
+
+def _held_for_edit(session: Session) -> set[uuid.UUID]:
+    """The records `lock_for_edit` holds in the session's current
+    transaction (a set of its own, so nothing outlives the transaction)."""
+    root = session.get_transaction()
+    kept = session.info.get(_HELD_FOR_EDIT)
+    if kept is None or kept[0] is not root:
+        kept = (root, set())
+        session.info[_HELD_FOR_EDIT] = kept
+    return kept[1]
 
 
 def _to_dto(row: Record) -> RecordDTO:

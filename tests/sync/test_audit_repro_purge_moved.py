@@ -1,18 +1,18 @@
-"""Audit reproduction (BUG 1, civex-model-audit §6.1): purging a collection
-forgets history by matching the collection's id as text in each entry
-(`forget_records_matching`). A record that was made in that collection and
-has since moved to another, live one matches too, so its numbered `create`
-leaves the authority's feed, and `feed_floor` is not raised. A device whose
-cursor is before that `create` reads the rest of the feed as complete: the
-move arrives for a record it never had ("It is not here to change", an open
-`not_applied` conflict) and the record stays missing there.
+"""Purging a collection or a kind against the feed (civex-model-audit §6.1,
+"BUG 1").
 
-Marked xfail(strict) while it reproduces: it flips to a failure once fixed.
+It used to forget history by matching the collection's id as text in each
+entry, so a record made in that collection that had since moved to a live
+one lost its numbered `create`, and the feed's floor stayed where it was: a
+device behind that `create` got the move for a record it never had (an open
+`not_applied` conflict) and never had the record. Now the history of the
+records in it at the time, by id, goes (`forget_records_in`), and the floor
+moves up past any numbered entry removed, so a device behind it copies the
+project again.
 """
 
 from __future__ import annotations
 
-import pytest
 from sqlalchemy import select
 
 from civex.db.models import AuditLog
@@ -71,12 +71,6 @@ def test_the_moved_record_lives_on_at_the_authority(pair, authority):
     assert str(moved.id) in alive and alive[str(moved.id)]["deleted_at"] is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG 1: collection purge deletes the numbered create of a record "
-    "that moved to a live collection, and does not raise feed_floor",
-)
 def test_purge_keeps_the_feed_whole_for_a_record_that_moved_away(pair, authority):
     _, _, moved, _, before = _scenario(pair, authority)
     after = _record_rows(authority, moved.id)
@@ -86,12 +80,6 @@ def test_purge_keeps_the_feed_whole_for_a_record_that_moved_away(pair, authority
     assert ("create", create_seq) in after or floor >= create_seq
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG 1: a device behind the purge never receives a record that "
-    "moved out of the purged collection (not_applied conflict, record missing)",
-)
 def test_a_lagging_device_converges_after_purge_of_a_moved_records_origin(
     pair, authority
 ):
@@ -106,7 +94,7 @@ def test_a_lagging_device_converges_after_purge_of_a_moved_records_origin(
 def test_a_device_that_had_the_moved_record_keeps_it_across_the_purge(pair, authority):
     """The commoner ordering (passes): the phone synced after the move, then
     was away across the purge. It converges and keeps the record; only its
-    own history of the record loses the create, as the authority's does."""
+    history of the record keeps its create."""
     laptop, phone, _ = pair
     laptop.dataset_svc.create("elsewhere")
     laptop.dataset_svc.create("scratch")
@@ -129,14 +117,101 @@ def test_a_device_that_had_the_moved_record_keeps_it_across_the_purge(pair, auth
 
     assert differences(snapshots(authority), snapshots(phone)) == []
     assert phone.sync_repo.list_conflicts() == []
+    assert [a for a, _ in _record_rows(phone, moved.id)] == ["create", "update"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG 1: the history of a record that is still alive loses its "
-    "create when the collection it started in is purged",
-)
 def test_a_live_record_keeps_its_create_in_history_after_the_purge(pair, authority):
     _, _, moved, _, _ = _scenario(pair, authority)
     assert "create" in [a for a, _ in _record_rows(authority, moved.id)]
+
+
+def test_a_device_behind_a_record_moved_into_the_purged_collection_loses_it(
+    pair, authority
+):
+    """The phone has a record in a live collection; while it is away the
+    record is moved into a collection that is then purged, before the move
+    is even sent. The move still goes to the authority (unsent entries
+    stay), the history that said so is gone after the purge, so the floor
+    rises past it and the phone copies the project again: the record goes
+    everywhere."""
+    laptop, phone, _ = pair
+    laptop.dataset_svc.create("elsewhere")
+    laptop.dataset_svc.create("scratch")
+    doomed = laptop.record_svc.add(
+        "elsewhere", "encounter", {"site": "doomed", "depth": 3.0}
+    )
+    laptop.commit()
+    laptop.sync_svc.sync()
+    phone.sync_svc.sync()
+    behind = phone.sync_repo.meta().cursor
+
+    laptop.record_svc.move("scratch", ids=[str(doomed.id)])
+    laptop.commit()
+    laptop.dataset_svc.delete("scratch")
+    laptop.commit()
+    laptop.dataset_svc.purge("scratch")
+    laptop.commit()
+    laptop.sync_svc.sync()
+    assert (authority.sync_repo.meta().feed_floor or 0) > behind
+
+    phone.sync_svc.sync()
+    laptop.sync_svc.sync()
+    expected = snapshots(authority)
+    # The move was still to be sent when the laptop purged: it was sent, so
+    # the authority purged the record too.
+    assert str(doomed.id) not in {r["id"] for r in expected["record"]}
+    assert differences(expected, snapshots(laptop)) == []
+    assert differences(expected, snapshots(phone)) == []
+    assert phone.sync_repo.list_conflicts() == []
+
+
+def test_a_purge_that_removes_no_numbered_history_leaves_the_floor(pair, authority):
+    """An empty collection's purge removes no history: nobody copies again."""
+    laptop, phone, _ = pair
+    laptop.dataset_svc.create("empty")
+    laptop.commit()
+    laptop.dataset_svc.delete("empty")
+    laptop.commit()
+    laptop.dataset_svc.purge("empty")
+    laptop.commit()
+    laptop.sync_svc.sync()
+    assert (authority.sync_repo.meta().feed_floor or 0) == 0
+
+
+def test_a_lagging_device_converges_after_a_kinds_purge(pair, authority):
+    """The same for a kind (schema): the history of its records goes by id
+    and the floor rises, and a device away across it ends as the authority."""
+    laptop, phone, record = pair
+    laptop.schema_svc.create("sample")
+    laptop.schema_svc.add_field("sample", "label", "string")
+    kept = laptop.record_svc.add("study", "encounter", {"site": "kept", "depth": 1.0})
+    gone = laptop.record_svc.add("study", "sample", {"label": "temporary"})
+    laptop.commit()
+    laptop.sync_svc.sync()
+    phone.sync_svc.sync()
+    behind = phone.sync_repo.meta().cursor
+
+    laptop.record_svc.update(str(gone.id), {"label": "changed while away"})
+    laptop.commit()
+    laptop.record_svc.delete(str(gone.id))
+    laptop.commit()
+    laptop.schema_svc.delete("sample")
+    laptop.commit()
+    laptop.schema_svc.purge("sample")
+    laptop.commit()
+    laptop.sync_svc.sync()
+
+    assert _record_rows(authority, gone.id) in ([], [("purge", None)]) or all(
+        a == "purge" for a, _ in _record_rows(authority, gone.id)
+    )
+    assert [a for a, _ in _record_rows(authority, kept.id)] == ["create"]
+    assert (authority.sync_repo.meta().feed_floor or 0) > behind
+
+    phone.sync_svc.sync()
+    laptop.sync_svc.sync()
+    expected = snapshots(authority)
+    assert differences(expected, snapshots(phone)) == []
+    assert differences(expected, snapshots(laptop)) == []
+    ids = {r["id"] for r in snapshots(phone)["record"]}
+    assert str(gone.id) not in ids and str(record.id) in ids
+    assert phone.sync_repo.list_conflicts() == []

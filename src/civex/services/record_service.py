@@ -2225,7 +2225,9 @@ class RecordService:
         With `base` (what the fields it names held when the edit began), a
         field changed since to another value is refused: `ConflictMovedError`,
         its `current` those fields' values now."""
-        current = self.get(record_id)
+        # Held first, so `fields` go onto the record as it is now and nothing
+        # lands between this read and the save that follows it.
+        current = self.get(str(self._held(record_id).id))
         existing = without_file_locations(current.data)
         if base is not None:
             _refuse_overwrites(existing, fields, base)
@@ -2790,6 +2792,16 @@ class RecordService:
             return False
         return self._records.get_by_id(rid, include_deleted=True) is not None
 
+    def _held(self, record_id: str) -> RecordDTO:
+        """The live record `record_id` (an id or a prefix) as it is now, held
+        for this transaction (`lock_for_edit`): what an edit of it reads, so a
+        push can't land between that read and its save."""
+        found = self._records.get_by_prefix(record_id)
+        held = self._records.lock_for_edit([found.id]) if found else []
+        if not held or held[0].deleted_at is not None:
+            raise NotFoundError(f"Record '{record_id}' not found")
+        return held[0]
+
     def get(self, record_id: str) -> RecordDTO:
         record = self._records.get_by_prefix(record_id)
         if not record:
@@ -2881,9 +2893,7 @@ class RecordService:
         _job_depth: int = 0,
         _cause: dict[str, Any] | None = None,
     ) -> RecordDTO:
-        raw = self._records.get_by_prefix(record_id)
-        if not raw:
-            raise NotFoundError(f"Record '{record_id}' not found")
+        raw = self._held(record_id)
         self._permissions.require(permissions.WRITE_RECORDS, raw.dataset_id)
         shapes = self._schema_svc.resolver()
         dataset = (
@@ -5669,7 +5679,7 @@ class RecordService:
         together: list[tuple[RecordDTO, dict[str, Any], dict[str, Any]]] = []
         out.found = {
             r.id: r
-            for r in self._records.list_by_ids(list(patches))
+            for r in self._records.lock_for_edit(patches)
             if r.deleted_at is None
         }
         out.gone = set(patches) - set(out.found)
@@ -6937,7 +6947,11 @@ class RecordService:
             return
 
         target_strs = {str(t) for t in target_ids}
-        for rec, matched_fields in referrers:
+        held = {
+            r.id: r for r in self._records.lock_for_edit([r.id for r, _ in referrers])
+        }
+        for found, matched_fields in referrers:
+            rec = held.get(found.id, found)
             new_data = dict(rec.data)
             for fid_str in matched_fields:
                 val = new_data.get(fid_str)
