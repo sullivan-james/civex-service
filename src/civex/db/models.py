@@ -523,6 +523,10 @@ class Release(Base):
         default=lambda: list(DEFAULT_VIEWS),
         server_default=text('\'["civex", "bagit", "datapackage", "datacite"]\''),
     )
+    # Whether kinds' and fields' descriptions and terms go with every view.
+    descriptions: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
     content_hash: Mapped[str] = mapped_column(String(80), nullable=False)
     bundle_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     bundle_size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)

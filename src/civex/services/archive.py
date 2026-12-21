@@ -81,6 +81,7 @@ def build_download(
     beside: list[tuple[str, Path]] | None = None,
     progress: Progress | None = None,
     prefix: str = "",
+    missing_note: bool = True,
 ) -> Download:
     """The selection as one thing to hand over, with the same paths and the same
     tables as a folder export: a zip of the files, their tables and (if some
@@ -88,12 +89,13 @@ def build_download(
     nothing else -- just that table. Built in `scratch`, or at `dest` when given.
     `beside` are more files to put at the top of the zip (a release's
     bag). `prefix` is put before each file's path (a bag's `data/files/`).
+    `missing_note=False`: the caller puts MISSING.txt in `beside` itself.
     `progress` is told how many files have gone into
     the zip, of how many. Raises FileNotFoundError for a blob that is not
     stored locally."""
     made = access.write_tables(selection, plan, scratch)
     entries = access.zip_entries(plan)
-    note = access.missing_note(plan)
+    note = access.missing_note(plan) if missing_note else None
     if not entries and not note and not made and not beside:
         raise ValidationError("There is nothing to export.")
     if not entries and not note and not beside and len(made) == 1:

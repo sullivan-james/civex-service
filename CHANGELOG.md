@@ -17,7 +17,7 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   everything under `data/` and `tagmanifest-sha256.txt`. The files are under
   `data/files/`, with `release.json`, `CITATION.cff`, `datacite.json` and the
   records (`bundle.civex.zip`) beside them in `data/`. Removing the export
-  removes the bag's files too. A deposit still sends flat files.
+  removes the bag's files too.
 - **A release says which formats it comes in.** A release offers views (the
   Civex copy, BagIt, Data Package, DataCite; all of them by default, and for
   every release made before): `views` on `POST /releases`, `PATCH
@@ -29,17 +29,27 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   `release.json` names each view with its version and hash. The Civex copy is
   the allowlisted copy a deposit sends (`bundle.civex.zip`, also in a
   deposit, which no longer calls it `civex-release.zip`); a folder export no
-  longer takes `with_copy`. A deposit sends DataCite and the Civex copy when
-  ticked; a bag and a Data Package need folders and are not sent.
+  longer takes `with_copy`. A deposit is the release in the same formats,
+  each file once: unzip its zips where the rest were downloaded and it is
+  the release's folder (with BagIt, a valid bag). Its README lists the
+  formats as the release's page does. `descriptions` (default on, also on
+  `POST`/`PATCH /releases`) is one switch for whether kinds' and fields'
+  descriptions and terms go with every format, the Civex copy and a deposit
+  (its data dictionary and DataCite technical information). The Civex copy
+  carries the release's workflows and their scripts, leaving out any file
+  that looks like it holds a secret (`view_problems` names it). A reference
+  to a record outside the release gets no foreign key in the Data Package
+  (`civex:outsideRelease`). A bag's tag manifest lists the export's marker
+  and `MISSING.txt`. Two exports at once never remove a cached copy the
+  other is reading.
 - **A Frictionless Data Package (v2) in every release folder and zip.**
   `data/datapackage.json` with a table per kind (`data/tables/<kind>.csv`:
   id, parent and fields) and its Table Schema (types,
   choices, limits, required, foreign keys for parents and references, unique
   keys, `civex:` properties for units, precision and the rest), each file with
   its sha256, size and media type, and the citation's title, version,
-  licence, contributors and keywords. Made from what a deposit may carry only
-  (no field descriptions). A deposit's `data-<kind>.csv` tables are the same
-  tables. Frictionless is a supported standard of the crosswalk: an adapter
+  licence, contributors and keywords, and the fields' descriptions.
+  Frictionless is a supported standard of the crosswalk: an adapter
   that round-trips a design, every registry cell checked against the spec.
 
 - **A project's citation, typed, and frozen into each release; DataCite

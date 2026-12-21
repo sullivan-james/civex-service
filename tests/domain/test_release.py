@@ -235,29 +235,51 @@ def _valid_cff(text: str) -> None:
 
 
 def test_the_data_dictionary_in_words():
-    text = rules.data_dictionary(
-        {
-            "schemas": [
-                {
-                    "name": "fish",
-                    "label": "Fish",
-                    "fields": [
-                        {
-                            "name": "length",
-                            "label": "Length",
-                            "description": "Fork length.",
-                            "type": "float",
-                            "restrictions": {"unit": "cm"},
-                        }
-                    ],
-                }
-            ]
-        }
-    )
-    # A field's description is not among what may leave the project
-    # (`public_structure`), so the dictionary doesn't say it.
-    assert text == "Fish:\n- length (float, cm): Length"
+    structure = {
+        "schemas": [
+            {
+                "name": "fish",
+                "label": "Fish",
+                "fields": [
+                    {
+                        "name": "length",
+                        "label": "Length",
+                        "description": "Fork length.",
+                        "type": "float",
+                        "restrictions": {"unit": "cm"},
+                    }
+                ],
+            }
+        ]
+    }
+    # A field's description is part of what documents the data ...
+    text = rules.data_dictionary(structure)
+    assert text == "Fish:\n- length (float, cm): Length. Fork length."
+    # ... unless the release leaves descriptions out: then nothing says it.
+    bare = rules.public_structure(structure, descriptions=False)
+    assert rules.data_dictionary(bare) == "Fish:\n- length (float, cm): Length"
     assert rules.data_dictionary(None) == ""
+
+
+def test_leaving_descriptions_out_takes_every_description_and_term():
+    raw = {
+        "schemas": [
+            {
+                "name": "fish",
+                "description": "A fish.",
+                "term": "http://example.org/Fish",
+                "fields": [{"name": "length", "description": "Fork.", "term": "t:len"}],
+            }
+        ],
+        "collections": [{"name": "lake"}],
+    }
+    kept = rules.public_structure(raw)
+    assert kept["schemas"][0]["description"] == "A fish."
+    assert kept["schemas"][0]["fields"][0]["term"] == "t:len"
+    bare = rules.public_structure(raw, descriptions=False)
+    text = str(bare)
+    assert "A fish." not in text and "Fork." not in text and "t:len" not in text
+    assert "Fish" not in text  # the term
 
 
 def test_a_scope_query_key_civex_does_not_know_is_refused_not_dropped():

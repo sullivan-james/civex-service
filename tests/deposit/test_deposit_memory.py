@@ -11,7 +11,12 @@ from __future__ import annotations
 import time
 import tracemalloc
 
-from civex.services import file_access_service, file_plan_spill, release_records
+from civex.services import (
+    file_access_service,
+    file_plan_spill,
+    release_package,
+    release_records,
+)
 from civex.services.deposit_zenodo import ZenodoTarget
 
 SMALL, LARGE = 300, 1500
@@ -40,6 +45,8 @@ def _release(ctx, n: int, name: str) -> None:
 
 
 def _peak(ctx, name: str) -> int:
+    # Its views made afresh each time, not taken from the cache.
+    release_package.forget(ctx.release_svc.scratch, str(ctx.release_svc.get(name).id))
     tracemalloc.start()
     try:
         tracemalloc.reset_peak()

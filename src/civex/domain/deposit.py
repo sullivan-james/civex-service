@@ -80,10 +80,14 @@ _RESERVED = {
         "fields.csv",
         "files-index.csv",
         "processing.md",
-        "manifest-sha256.txt",
         "release.json",
         "CITATION.cff",
         "datacite.json",
+        "datapackage.json",
+        "bagit.txt",
+        "bag-info.txt",
+        "manifest-sha256.txt",
+        "tagmanifest-sha256.txt",
         release_views.COPY_NAME,
     )
 }
@@ -414,7 +418,19 @@ def render_fields_csv(structure: dict[str, Any]) -> str:
     required, its unit and the values it allows."""
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\n")
-    w.writerow(["kind", "field", "label", "type", "required", "unit", "choices"])
+    w.writerow(
+        [
+            "kind",
+            "field",
+            "label",
+            "type",
+            "required",
+            "unit",
+            "choices",
+            "description",
+            "term",
+        ]
+    )
     for schema in structure.get("schemas") or []:
         for f in schema.get("fields") or []:
             r = f.get("restrictions") or {}
@@ -430,6 +446,8 @@ def render_fields_csv(structure: dict[str, Any]) -> str:
                     "yes" if f.get("required") else "",
                     r.get("unit") or "",
                     "; ".join(str(c) for c in choices),
+                    f.get("description") or "",
+                    f.get("term") or "",
                 ]
             )
     return out.getvalue()
@@ -438,17 +456,18 @@ def render_fields_csv(structure: dict[str, Any]) -> str:
 def render_readme(
     facts: rules.CitationFacts,
     counts: dict[str, Any],
-    tables: list[str],
     parts: list[str],
     has_dictionary: bool,
     *,
     loose_files: bool = False,
     processing: bool = False,
     split: bool = False,
-    views: Iterable[str] = (release_views.CIVEX, release_views.DATACITE),
+    views: Iterable[str] = (),
 ) -> str:
     """README.md for the deposit: what this is, who made it, how to cite it
-    (with its DOI when `facts.doi` is set) and what each file holds."""
+    (with its DOI when `facts.doi` is set), the formats it comes in (the
+    release's `views`, as its page lists them) and how its files go
+    together."""
     lines = [f"# {facts.title}", ""]
     if facts.description:
         lines += [facts.description.strip(), ""]
@@ -479,17 +498,37 @@ def render_readme(
         bits.append(f"{counts['files']:,} files")
     if bits:
         lines += [", ".join(bits) + ".", ""]
-    for t in tables:
-        lines.append(f"- `{t}`: a table of one kind of record.")
-    if has_dictionary:
-        lines.append(
-            f"- `{FIELDS_CSV}`: what each column means (type, unit, allowed values)."
-        )
+    offered = set(views)
+    shown = [v for v in release_views.VIEWS if v.key in offered]
+    if shown:
+        lines += ["It comes in these formats:", ""]
+        for v in shown:
+            where = release_views.FILES_OF.get(v.key)
+            lines.append(
+                f"- **{v.label}**" + (f" ({where})" if where else "") + f": {v.line}."
+            )
+        lines.append("")
+    lines += [
+        "`release.json` (the release's details, each format's version and "
+        "checksum) and `CITATION.cff` (its citation) come with every format.",
+        "",
+    ]
     if parts:
         where = ", ".join(f"`{p}`" for p in parts)
+        whole = (
+            "a BagIt bag: `bagit.py --validate` checks every file"
+            if release_views.BAGIT in offered
+            else "its folder"
+        )
+        lines += [
+            f"Download every file into one folder and unzip {where} there: "
+            f"you then have the release as its own download gives it ({whole}).",
+            "",
+        ]
+    if has_dictionary:
         lines.append(
-            f"- {where}: the files the records refer to, in folders that follow "
-            "the records. Paths in the tables are paths inside the zip."
+            f"- `{FIELDS_CSV}`: what each column means (type, unit, allowed "
+            "values, description)."
         )
     if split:
         lines.append(
@@ -509,18 +548,6 @@ def render_readme(
             "passwords, keys, machine details or logs)."
         )
     lines += _left_out(counts.get("omitted"))
-    views = set(views)
-    lines.append(
-        "- `manifest-sha256.txt`, `release.json`, `CITATION.cff`: a checksum "
-        "for every file, the release's details and its citation."
-    )
-    if release_views.DATACITE in views:
-        lines.append("- `datacite.json`: its DataCite metadata record.")
-    if release_views.CIVEX in views:
-        lines.append(
-            f"- `{COPY_NAME}`: the records in Civex's own format. Import it in "
-            "Civex to get the project back, with its structure."
-        )
     lines += [
         "",
         f"Content hash: `{facts.content_hash}`",
@@ -566,9 +593,13 @@ def _left_out(omitted: Any) -> list[str]:
 
 # -- what leaves the project: an allowlist -------------------------------------
 #
-# A deposit carries schemas and data only: no audit or history, no people but
-# the authors the person typed in, nothing secret. Each file of the package is
-# made from the fields named here; whatever is not named is not carried.
+# Every view of a release (its Civex copy, a deposit) carries what describes
+# the data: schemas, collections, records, workflows and their step scripts,
+# with descriptions unless the release leaves them out. What stays behind is
+# what is private to the project or its people: who did what and when beyond
+# the records' own dates (history, accounts, `created_by`), where it syncs
+# (positions, server), how it was withdrawn or yanked, any member or key not
+# named here, and any workflow file that looks like it holds a secret.
 
 _BUNDLE_MANIFEST = (
     "format",
@@ -591,6 +622,7 @@ _RECORD_LINE = (
 )
 _RELEASE_JSON = (
     "views",
+    "descriptions",
     "name",
     "title",
     "description",
@@ -611,6 +643,8 @@ _VERBATIM = (
     "omitted-files.jsonl",
     "release-rules.json",
 )
+#: The bundle's workflow members: the workflows and their steps' scripts.
+_CODE = ("workflows/", "steps/")
 
 
 def _only(raw: Any, keys: tuple[str, ...]) -> dict[str, Any]:
@@ -625,14 +659,39 @@ def public_release_json(raw: Any) -> dict[str, Any]:
     return out
 
 
-def public_copy(src: zipfile.ZipFile, dst: zipfile.ZipFile) -> list[str]:
+def secret_members(src: zipfile.ZipFile) -> dict[str, str]:
+    """The workflow members of a bundle (`workflows/`, `steps/`) that look
+    like they hold a secret, each with what was found: they never leave the
+    project (`public_copy` leaves them out, and the release says so)."""
+    found: dict[str, str] = {}
+    for name in src.namelist():
+        if name.endswith("/") or not name.startswith(_CODE):
+            continue
+        try:
+            text = src.read(name).decode("utf-8")
+        except UnicodeDecodeError:
+            found[name] = "something that is not text"
+            continue
+        what = secret_finding(text)
+        if what:
+            found[name] = what
+    return found
+
+
+def public_copy(
+    src: zipfile.ZipFile, dst: zipfile.ZipFile, descriptions: bool = True
+) -> list[str]:
     """Copy a release's bundle of records to `dst`, member by member, carrying
-    only what is on the allowlist (fields of the structure, the records, the
-    release's own details) and nothing else: no workflows, no unknown member,
-    no unlisted key in a JSON member. Returns the names left out. Streams the
-    records, so memory does not grow with their number."""
+    only what is on the allowlist (the structure, the records, the workflows
+    and their scripts, the release's own details) and nothing else: no
+    unknown member, no unlisted key in a JSON member, no workflow file that
+    looks like it holds a secret. Without `descriptions`, kinds', fields' and
+    collections' descriptions and terms are left out too (and the bundle's
+    own datacite.json, whose technical information names them). Returns the
+    names left out. Streams the records, so memory does not grow with their
+    number."""
     left_out: list[str] = []
-    names = set(src.namelist())
+    secret = secret_members(src)
 
     def entry(member: str) -> zipfile.ZipInfo:
         # A fixed date, so the same release gives the same bytes every time
@@ -641,20 +700,18 @@ def public_copy(src: zipfile.ZipFile, dst: zipfile.ZipFile) -> list[str]:
         info.compress_type = dst.compression
         return info
 
+    workflows = 0
     for name in src.namelist():
         if name.endswith("/"):
             continue
         if name == "bundle.json":
-            raw = json.loads(src.read(name))
-            kept = _only(raw, _BUNDLE_MANIFEST)
-            if "workflows" in kept:
-                kept["workflows"] = 0
-            dst.writestr(entry(name), json.dumps(kept, indent=1))
-        elif name == rules.STRUCTURE_JSON:
+            continue  # last: it counts the workflows carried
+        if name == rules.STRUCTURE_JSON:
             dst.writestr(
                 entry(name),
                 json.dumps(
-                    rules.public_structure(json.loads(src.read(name))), indent=1
+                    rules.public_structure(json.loads(src.read(name)), descriptions),
+                    indent=1,
                 ),
             )
         elif name == rules.RELEASE_JSON:
@@ -677,7 +734,10 @@ def public_copy(src: zipfile.ZipFile, dst: zipfile.ZipFile) -> list[str]:
                             + "\n"
                         ).encode("utf-8")
                     )
-        elif name in _VERBATIM:
+        elif name.startswith(_CODE) and name not in secret:
+            dst.writestr(entry(name), src.read(name))
+            workflows += name.startswith("workflows/")
+        elif name in _VERBATIM and (descriptions or name != rules.DATACITE_JSON):
             # Streamed: the record hashes grow with the records.
             with (
                 src.open(name) as f,
@@ -686,7 +746,15 @@ def public_copy(src: zipfile.ZipFile, dst: zipfile.ZipFile) -> list[str]:
                 shutil.copyfileobj(f, out, 1 << 16)
         else:
             left_out.append(name)
-    del names
+    if "bundle.json" in src.namelist():
+        kept = _only(json.loads(src.read("bundle.json")), _BUNDLE_MANIFEST)
+        if not descriptions:
+            for key in ("schemas", "collections"):
+                if isinstance(kept.get(key), list):
+                    kept[key] = [rules.undescribed(x) for x in kept[key]]
+        if "workflows" in kept:
+            kept["workflows"] = workflows
+        dst.writestr(entry("bundle.json"), json.dumps(kept, indent=1))
     return left_out
 
 

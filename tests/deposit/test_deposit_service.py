@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import io
+import zipfile
 
 import pytest
 
@@ -68,28 +70,88 @@ def test_a_release_is_deposited_published_and_its_doi_written_back(study, fake):
     )
     assert result.published and result.doi.startswith("10.5072/")
     keys = _keys(fake)
-    assert {
+    # The release with every format ticked: a bag, its payload zipped.
+    assert keys == {
         "README.md",
         "fields.csv",
-        "files-index.csv",
-        "bundle.civex.zip",
+        "bagit.txt",
+        "bag-info.txt",
         "manifest-sha256.txt",
-        "release.json",
-        "CITATION.cff",
-    } <= keys
-    assert any(k.startswith("data-") for k in keys)
+        "tagmanifest-sha256.txt",
+        "files.zip",
+    }
     rec = next(iter(fake.records.values()))
     assert rec["published"]
     readme = rec["files"]["README.md"]["data"].decode()
     assert (
         f"https://doi.org/{result.doi}" in readme
     )  # the reserved DOI is in the package
-    assert result.doi in rec["files"]["CITATION.cff"]["data"].decode()
+    with zipfile.ZipFile(io.BytesIO(rec["files"]["files.zip"]["data"])) as zf:
+        assert result.doi in zf.read("data/CITATION.cff").decode()
+    assert result.doi in rec["files"]["bag-info.txt"]["data"].decode()
     assert study.release_svc.get("v1").doi == result.doi
-    # The package fits the repository's limit on files, so the files go as they are.
-    assert "files.zip" not in keys
-    assert len([k for k in keys if k.endswith(".jpg")]) == 3
     assert states and states[-1]["published"]
+
+
+def test_a_deposit_unzipped_where_it_was_downloaded_is_the_release_bag(
+    study, fake, tmp_path
+):
+    """Each file goes once; download them all into one folder and unzip the
+    zips there, and it is the release's bag, as its download gives it."""
+    import bagit as bagit_lib
+
+    _release(study)
+    study.deposit_svc.part_bytes = 12  # zips in parts: the rule holds for each
+    study.deposit_svc.loose = False
+    t = _target(fake)
+    study.deposit_svc.deposit("v1", t)
+    (rec,) = fake.records.values()
+    folder = tmp_path / "downloaded"
+    folder.mkdir()
+    for key, f in rec["files"].items():
+        (folder / key).write_bytes(f["data"])
+    for z in [p for p in folder.iterdir() if p.suffix == ".zip"]:
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(folder)
+        z.unlink()
+    bag = bagit_lib.Bag(str(folder))
+    bag.validate()
+    data = folder / "data"
+    assert (data / "bundle.civex.zip").is_file() and (
+        data / "datapackage.json"
+    ).is_file()
+    assert len(list((data / "files").rglob("*.jpg"))) == 3
+    # The same layout as the release's own download.
+    names = {p.relative_to(folder).as_posix() for p in data.rglob("*") if p.is_file()}
+    assert {"data/release.json", "data/CITATION.cff"} <= names
+
+
+def test_without_a_bag_the_deposit_unzips_into_the_release_folder(
+    study, fake, tmp_path
+):
+    _release(study, views=["civex", "datapackage", "datacite"])
+    study.deposit_svc.loose = False
+    study.deposit_svc.deposit("v1", _target(fake))
+    (rec,) = fake.records.values()
+    keys = set(rec["files"])
+    # The release's own files go as they are (they preview); its folders
+    # (tables/, files/) go in the zip.
+    assert {
+        "release.json",
+        "CITATION.cff",
+        "datapackage.json",
+        "bundle.civex.zip",
+    } <= keys
+    assert not {"bagit.txt", "manifest-sha256.txt"} & keys
+    with zipfile.ZipFile(io.BytesIO(rec["files"]["files.zip"]["data"])) as zf:
+        names = set(zf.namelist())
+    assert any(n.startswith("tables/") for n in names)
+    assert any(n.startswith("files/") for n in names)
+    # Every path datapackage.json names is there once unzipped beside it.
+    import json as _json
+
+    doc = _json.loads(rec["files"]["datapackage.json"]["data"])
+    assert {r["path"] for r in doc["resources"]} <= names
 
 
 def test_a_stopped_deposit_sends_only_what_is_left(study, fake):
@@ -187,7 +249,7 @@ def _split(study, fake, **kw):
     _release(study)
     study.deposit_svc.part_bytes = 12  # one photo per zip part
     study.deposit_svc.loose = False
-    t = _target(fake, max_files=7, max_bytes=10**9, record_files=7, record_bytes=10**9)
+    t = _target(fake, max_files=6, max_bytes=10**9, record_files=6, record_bytes=10**9)
     return t, study.deposit_svc.deposit("v1", t, **kw)
 
 
@@ -196,7 +258,7 @@ def test_a_release_too_big_for_one_record_is_split_across_several(study, fake):
     state = result.state
     assert state.records == len(fake.records) >= 2
     first, *rest = [fake.records[h.draft_id] for h in state.holders()]
-    assert "README.md" in first["files"] and "bundle.civex.zip" in first["files"]
+    assert "README.md" in first["files"] and "bagit.txt" in first["files"]
     assert all(
         set(r["files"]) <= {f"files-{i:03d}.zip" for i in range(1, 9)} for r in rest
     )
@@ -229,7 +291,7 @@ def test_a_split_plan_lists_each_record(study, fake):
     _release(study)
     study.deposit_svc.part_bytes = 12
     study.deposit_svc.loose = False
-    t = _target(fake, max_files=7, max_bytes=10**9, record_files=7, record_bytes=10**9)
+    t = _target(fake, max_files=6, max_bytes=10**9, record_files=6, record_bytes=10**9)
     plan = study.deposit_svc.plan("v1", t)
     assert plan.ready and len(plan.records) >= 2
     assert "README.md" in plan.records[0]
@@ -240,7 +302,7 @@ def test_a_stopped_split_deposit_carries_on_record_by_record(study, fake):
     _release(study)
     study.deposit_svc.part_bytes = 12
     study.deposit_svc.loose = False
-    t = _target(fake, max_files=7, max_bytes=10**9, record_files=7, record_bytes=10**9)
+    t = _target(fake, max_files=6, max_bytes=10**9, record_files=6, record_bytes=10**9)
     kept = {}
     fake.fail.append(("PUT", "files-003.zip/content", 400))
     with pytest.raises(DepositError):
@@ -262,7 +324,7 @@ def test_a_resume_with_files_grouped_differently_is_refused(study, fake):
     _release(study)
     study.deposit_svc.part_bytes = 12
     study.deposit_svc.loose = False
-    t = _target(fake, max_files=7, max_bytes=10**9, record_files=7, record_bytes=10**9)
+    t = _target(fake, max_files=6, max_bytes=10**9, record_files=6, record_bytes=10**9)
     state = study.deposit_svc.deposit("v1", t, publish=False).state
     study.deposit_svc.part_bytes = 10**6
     with pytest.raises(ValidationError, match="grouped differently"):
@@ -282,7 +344,7 @@ def test_a_split_draft_is_published_and_discarded_whole(study, fake):
 def _split_again(study, fake):
     study.deposit_svc.part_bytes = 12
     study.deposit_svc.loose = False
-    t = _target(fake, max_files=7, max_bytes=10**9, record_files=7, record_bytes=10**9)
+    t = _target(fake, max_files=6, max_bytes=10**9, record_files=6, record_bytes=10**9)
     return t, study.deposit_svc.deposit("v1", t, publish=False)
 
 
@@ -466,6 +528,9 @@ def test_without_room_for_two_parts_they_are_built_in_turn(
     from civex.services import deposit_service
 
     _zips(study, tmp_path)
+    # Only the photos in the zips (no bag, no tables beside them).
+    study.release_svc.correct("v1", views=["civex", "datacite"])
+    study.commit()
     usage = real.disk_usage(tmp_path)
     one = deposit_service._SCRATCH_MARGIN + 15  # noqa: SLF001 - one part, not two
     monkeypatch.setattr(

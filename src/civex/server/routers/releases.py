@@ -49,6 +49,7 @@ from civex.server.routers.file_access import (
 )
 from civex.services import release_package
 from civex.services.archive import build_download
+from civex.services.file_access_service import MISSING_NOTE
 from civex.services.progress import Progress
 from civex.services.record_service import MAX_ZIP_FILE_COUNT, MAX_ZIP_TOTAL_SIZE
 from civex.services.release_service import COMPARE_INLINE_MAX
@@ -68,6 +69,10 @@ class ReleaseMetadata(BaseModel):
     views: list[str] | None = Field(
         default=None,
         description="The views it offers (see `view_options`): what every download and deposit of it gives. Not part of its content.",
+    )
+    descriptions: bool | None = Field(
+        default=None,
+        description="Whether kinds' and fields' descriptions and terms go with every view of it, its Civex copy and a deposit.",
     )
 
     def values(self) -> dict[str, Any]:
@@ -99,6 +104,10 @@ class ReleaseCreateRequest(ReleaseScopeRequest):
     views: list[str] | None = Field(
         default=None,
         description="The views it offers (civex, bagit, datapackage, datacite); all of them when not given.",
+    )
+    descriptions: bool = Field(
+        default=True,
+        description="Whether kinds' and fields' descriptions and terms go with every view of it.",
     )
 
     def chosen_scope(self) -> Any:
@@ -181,6 +190,10 @@ class ReleaseResponse(BaseModel):
     yanked_reason: str | None
     views: list[str] = Field(
         description="The views it offers: what every download and deposit of it gives, besides release.json and CITATION.cff."
+    )
+    descriptions: bool = Field(
+        default=True,
+        description="Whether kinds' and fields' descriptions and terms go with every view.",
     )
     view_options: list[ViewOption] = Field(
         description="Every view a release can offer, in order."
@@ -559,6 +572,7 @@ def create_release(
             publish=body.publish,
             capture=body.capture,
             views=body.views,
+            descriptions=body.descriptions,
         )
     ctx.commit()
     return ReleaseResponse.from_dto(made)
@@ -757,14 +771,16 @@ def export_release_files(
                     progress=progress,
                     prefix=release_package.FILES,
                 )
-            bag = ctx.release_svc.write_bag(
+            dest = Path(result.dest)
+            ctx.release_svc.write_bag(
                 name,
-                Path(result.dest),
+                dest,
                 plan,
                 access=access,
                 selection=selection,
+                # Into the marker before the tag manifest lists it.
+                record=lambda made: access.add_to_export(dest, made),
             )
-            access.add_to_export(Path(result.dest), bag)
     except FilesUnavailableError as e:
         return _unreachable(e)
     except LinksNotPossibleError as e:
@@ -810,6 +826,11 @@ def zip_release_files(
             tmp.append(scratch)
             bag = scratch / "bag"
             bag.mkdir()
+            # The note of files that couldn't be reached is the bag's, so its
+            # tag manifest lists it.
+            note = access.missing_note(plan)
+            if note:
+                (bag / MISSING_NOTE).write_text(note, "utf-8")
             beside = ctx.release_svc.write_bag(
                 name, bag, plan, access=access, selection=selection
             )
@@ -821,9 +842,11 @@ def zip_release_files(
                     dataclasses.replace(plan, tables=[]),
                     scratch,
                     name=f"release-{name}",
-                    beside=beside,
+                    beside=beside
+                    + ([(MISSING_NOTE, bag / MISSING_NOTE)] if note else []),
                     progress=progress,
                     prefix=release_package.FILES,
+                    missing_note=False,
                 )
             except FileNotFoundError as e:
                 raise HTTPException(404, detail=f"A file is no longer stored: {e}")

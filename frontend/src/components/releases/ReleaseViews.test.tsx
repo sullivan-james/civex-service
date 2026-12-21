@@ -37,6 +37,7 @@ function release(over: Partial<Release> = {}): Release {
     name: 'v1',
     yanked_at: null,
     views: ['civex', 'datacite'],
+    descriptions: true,
     view_options: OPTIONS,
     view_problems: { datacite: ['DataCite needs a publisher'] },
     ...over,
@@ -70,6 +71,18 @@ describe('ReleaseViews', () => {
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
         views: ['civex', 'bagit', 'datacite'],
+      }),
+    )
+  })
+
+  it('leaves descriptions out of every format with one switch', async () => {
+    const calls = show(release(), { '/api/releases/v1': release() })
+    const box = screen.getByLabelText('Include field descriptions')
+    expect(box).toBeChecked()
+    fireEvent.click(box)
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
+        descriptions: false,
       }),
     )
   })

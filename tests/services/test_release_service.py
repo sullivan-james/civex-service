@@ -559,10 +559,14 @@ def _export(ctx, name="release-v1"):
             prefix=release_package.FILES,
         )
         dest = Path(result.dest)
-        written = ctx.release_svc.write_bag(
-            "v1", dest, plan, access=access, selection=selection
+        ctx.release_svc.write_bag(
+            "v1",
+            dest,
+            plan,
+            access=access,
+            selection=selection,
+            record=lambda made: access.add_to_export(dest, made),
         )
-        access.add_to_export(dest, written)
     return dest
 
 

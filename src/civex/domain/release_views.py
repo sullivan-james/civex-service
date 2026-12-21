@@ -70,6 +70,14 @@ VIEWS: tuple[View, ...] = (
     ),
     View(DATACITE, "DataCite", "The citation as DOI registries read it", "datacite"),
 )
+#: Where each view's files are in a release's `data/` folder, for a reader
+#: (a deposit's README).
+FILES_OF = {
+    CIVEX: f"`{COPY_NAME}`",
+    BAGIT: "`bagit.txt`, `bag-info.txt` and the manifests",
+    DATAPACKAGE: "`datapackage.json` and `tables/`",
+    DATACITE: "`datacite.json`",
+}
 BY_KEY = {v.key: v for v in VIEWS}
 
 #: What a new release offers.

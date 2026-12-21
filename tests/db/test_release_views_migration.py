@@ -1,4 +1,5 @@
-"""a6e3c9d1f4b7: every release made before offers the default views."""
+"""a6e3c9d1f4b7: every release made before offers the default views, with
+descriptions."""
 
 from __future__ import annotations
 
@@ -30,7 +31,12 @@ _releases = sa.table(
     sa.column("civex_version", sa.String()),
     sa.column("created_at", sa.DateTime()),
 )
-_after = sa.table("releases", sa.column("name", sa.String()), sa.column("views", _JSON))
+_after = sa.table(
+    "releases",
+    sa.column("name", sa.String()),
+    sa.column("views", _JSON),
+    sa.column("descriptions", sa.Boolean()),
+)
 
 
 def test_releases_made_before_offer_the_default_views(
@@ -60,5 +66,7 @@ def test_releases_made_before_offer_the_default_views(
         conn.commit()
         got = dict(conn.execute(sa.select(_after.c.name, _after.c.views)).all())
         assert got == {"v1": list(release_views.DEFAULT)}
+        # ... with descriptions, as every view gave them before.
+        assert conn.execute(sa.select(_after.c.descriptions)).scalar() is True
         command.downgrade(cfg, _PRE)
         conn.commit()

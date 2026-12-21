@@ -1,8 +1,11 @@
 """A release says which views it offers (open standards it can be had in)
+and whether descriptions go with it
 
 `releases.views`: the keys of the views every download and deposit of the
 release gives (`domain.release_views`). Every release made before offers the
 default set: the Civex copy, BagIt, Data Package and DataCite.
+`releases.descriptions`: whether kinds' and fields' descriptions and terms go
+with every view of it; yes for every release made before.
 
 Revision ID: a6e3c9d1f4b7
 Revises: b2c7e4a9d3f1
@@ -36,8 +39,14 @@ def upgrade() -> None:
                 "views", _JSON, nullable=False, server_default=sa.text(f"'{_DEFAULT}'")
             )
         )
+        batch.add_column(
+            sa.Column(
+                "descriptions", sa.Boolean(), nullable=False, server_default=sa.true()
+            )
+        )
 
 
 def downgrade() -> None:
     with op.batch_alter_table("releases") as batch:
+        batch.drop_column("descriptions")
         batch.drop_column("views")

@@ -28,8 +28,12 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
+import time
+import uuid
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -106,8 +110,17 @@ def write_manifest(
     return size, count
 
 
+#: Files an export puts at the top of its folder or zip (its marker, the note
+#: of files that couldn't be reached): listed in the tag manifest when there.
+EXPORT_TAGS = (".civex-export.json", "MISSING.txt")
+
+
 def write_bag(
-    dest: Path, plan: FilePlan, payload: list[Generated], info: bagit.BagInfo
+    dest: Path,
+    plan: FilePlan,
+    payload: list[Generated],
+    info: bagit.BagInfo,
+    record: Callable[[list[tuple[str, Path]]], None] | None = None,
 ) -> list[tuple[str, Path]]:
     """Make `dest` a bag: the stored files are (or will be, for a zip) under
     `data/files/` as the plan lays them out; `payload` are the files already
@@ -115,7 +128,9 @@ def write_bag(
     with the payload counted (`info`'s own counts are replaced), `bagit.txt`
     and the tag manifest. Returns (path in the bag, file) for every file
     written, the payload's included, to put beside the stored files in a
-    zip."""
+    zip. `record(written)` is told them all before the tag manifest is
+    written (an export's marker records them), so the tag manifest lists the
+    files an export put beside them as they end up (`EXPORT_TAGS`)."""
     manifest = dest / bagit.MANIFEST
     size, count = write_manifest(manifest, plan, FILES, payload)
     info = dataclasses.replace(info, payload_bytes=size, payload_files=count)
@@ -125,10 +140,15 @@ def write_bag(
         (dest / member).write_bytes(data)
         tags.append((member, dest / member))
     tagmanifest = dest / bagit.TAG_MANIFEST
+    tagmanifest.touch()
+    written = out + sorted(tags) + [(bagit.TAG_MANIFEST, tagmanifest)]
+    if record is not None:
+        record(written)
+    listed = tags + [(m, dest / m) for m in EXPORT_TAGS if (dest / m).is_file()]
     with open(tagmanifest, "w", encoding="utf-8", newline="\n") as f:
-        for member, file in sorted(tags):
+        for member, file in sorted(listed):
             f.write(bagit.manifest_line(sha256_of(file), member) + "\n")
-    return out + sorted(tags) + [(bagit.TAG_MANIFEST, tagmanifest)]
+    return written
 
 
 # -- the Data Package ------------------------------------------------------------
@@ -196,16 +216,120 @@ def write_datapackage(
         fl.FileResource(fl.FILES + rel, sha, size, media_type_of(rel))
         for sha, rel, size in file_rows(plan)
     )
+    design = fl.design_of(public_structure(structure))
+    outside = _outside(tables, design, data)
     doc = fl.ReleasePackage(
         facts=facts,
-        design=fl.design_of(public_structure(structure)),
-        tables=tables,
+        design=design,
+        tables=[
+            dataclasses.replace(t, outside=outside[t.schema])
+            if t.schema in outside
+            else t
+            for t in tables
+        ],
         files=files,
     )
     path = data / fl.DATAPACKAGE_JSON
     with open(path, "w", encoding="utf-8", newline="\n") as out:
         fl.write_package(doc, out)
     return generated(bagit.PAYLOAD + fl.DATAPACKAGE_JSON, path)
+
+
+def _links(tables: list[fl.Table], design: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """The columns of each table that name a record of another table in the
+    package (its parent's id, a single reference), with that table's kind:
+    what a foreign key would be written for."""
+    by_name = {s["name"]: s for s in design.get("schemas") or []}
+    present = {t.schema for t in tables}
+    out: dict[str, dict[str, str]] = {}
+    for t in tables:
+        schema = by_name.get(t.schema) or {}
+        cols: dict[str, str] = {}
+        parent = schema.get("parent")
+        if parent in present and fl.PARENT in t.columns:
+            cols[fl.PARENT] = parent
+        for f in schema.get("fields") or []:
+            target = (f.get("restrictions") or {}).get("schema")
+            if f.get("type") == "reference" and target in present:
+                if f["name"] in t.columns:
+                    cols[f["name"]] = target
+        if cols:
+            out[t.schema] = cols
+    return out
+
+
+def _rows(path: Path) -> Iterator[dict[str, str]]:
+    with open(path, encoding="utf-8", newline="") as f:
+        yield from csv.DictReader(f)
+
+
+def _outside(
+    tables: list[fl.Table], design: dict[str, Any], data: Path
+) -> dict[str, frozenset[str]]:
+    """The linking columns (`_links`) some of whose values name a record the
+    release doesn't hold (a reference to a record outside its scope): a
+    foreign key there would make the package invalid, so none is written.
+    The ids are kept in a scratch SQLite file, not in memory."""
+    links = _links(tables, design)
+    if not links:
+        return {}
+    by_kind = {t.schema: t for t in tables}
+    db_path = data / ".links.db"
+    db = sqlite3.connect(db_path)
+    try:
+        db.execute("CREATE TABLE ids (kind TEXT, id TEXT, PRIMARY KEY (kind, id))")
+        for kind in sorted({k for cols in links.values() for k in cols.values()}):
+            db.executemany(
+                "INSERT OR IGNORE INTO ids VALUES (?, ?)",
+                (
+                    (kind, row[fl.ID])
+                    for row in _rows(data / by_kind[kind].path)
+                    if row.get(fl.ID)
+                ),
+            )
+        out: dict[str, frozenset[str]] = {}
+        for schema, cols in links.items():
+            bad: set[str] = set()
+            for row in _rows(data / by_kind[schema].path):
+                for col, kind in cols.items():
+                    value = row.get(col)
+                    if col in bad or not value:
+                        continue
+                    hit = db.execute(
+                        "SELECT 1 FROM ids WHERE kind = ? AND id = ?", (kind, value)
+                    ).fetchone()
+                    if hit is None:
+                        bad.add(col)
+                if len(bad) == len(cols):
+                    break
+            if bad:
+                out[schema] = frozenset(bad)
+        return out
+    finally:
+        db.close()
+        db_path.unlink(missing_ok=True)
+
+
+# -- a release where no folders are kept (a deposit) -------------------------------
+
+
+def flatten(
+    written: list[tuple[str, Path]], bag: bool
+) -> tuple[list[tuple[str, Path]], list[tuple[str, Path]], str]:
+    """How a release folder (`write_bag`'s files, its stored files apart)
+    travels to a repository that keeps no folders, so that each file goes
+    once and unzipping every zip into the folder the rest were downloaded to
+    gives the release as its download does: (files sent as they are, by
+    name; members of the zips, by path; the path the stored files go under
+    in the zips). A bag keeps its tag files outside and its whole payload
+    (`data/`) in the zips; without one, the files at the top of `data/` go
+    as they are and its folders (`tables/`) in the zips, beside `files/`."""
+    loose: list[tuple[str, Path]] = []
+    zipped: list[tuple[str, Path]] = []
+    for rel, path in written:
+        inner = rel if bag else rel.removeprefix(bagit.PAYLOAD)
+        (zipped if "/" in inner else loose).append((inner, path))
+    return loose, zipped, (FILES if bag else fl.FILES)
 
 
 # -- the views, generated and cached ----------------------------------------------
@@ -230,6 +354,11 @@ class Views:
         return [g for g in self.files if g.rel.startswith(rel_prefix)]
 
 
+#: How long a reader's lease keeps a cached copy from being removed (one
+#: left by a process that died stops counting then).
+LEASE_SECONDS = 3600
+
+
 def _cache_root(scratch: Path | None, release_id: str) -> Path:
     base = Path(scratch) if scratch else Path(tempfile.gettempdir())
     return base / "civex-release-views" / release_id
@@ -240,19 +369,53 @@ def forget(scratch: Path | None, release_id: str) -> None:
     shutil.rmtree(_cache_root(scratch, release_id), ignore_errors=True)
 
 
-def _load(root: Path, key: str) -> Views | None:
+def _load(folder: Path, key: str) -> Views | None:
     try:
-        index = json.loads((root / _INDEX).read_text("utf-8"))
+        index = json.loads((folder / _INDEX).read_text("utf-8"))
     except (OSError, ValueError):
         return None
     if index.get("key") != key:
         return None
-    files = [Generated(rel, root / rel, sha, size) for rel, sha, size in index["files"]]
+    files = [
+        Generated(rel, folder / rel, sha, size) for rel, sha, size in index["files"]
+    ]
     if not all(g.path.is_file() for g in files):
         return None
     return Views(files, index["entries"], index["skipped"])
 
 
+def _leased(root: Path, name: str) -> bool:
+    """Whether an export is reading the copy `name` (a lease younger than
+    `LEASE_SECONDS`)."""
+    now = time.time()
+    for lease in root.glob(f"{name}.lease-*"):
+        try:
+            if now - lease.stat().st_mtime < LEASE_SECONDS:
+                return True
+            lease.unlink(missing_ok=True)
+        except OSError:
+            continue
+    return False
+
+
+def _tidy(root: Path, keep: str) -> None:
+    """Remove the release's other copies (made from an older citation, DOI
+    or set of views) that no export is reading: at most one copy per release
+    once they are done."""
+    for other in root.iterdir():
+        if other.name == keep or not other.is_dir() or other.name.startswith("."):
+            continue
+        if _leased(root, other.name):
+            continue
+        trash = root / f".gone-{uuid.uuid4().hex}"
+        try:
+            other.rename(trash)  # gone at once; then removed at leisure
+        except OSError:
+            continue
+        shutil.rmtree(trash, ignore_errors=True)
+
+
+@contextmanager
 def generate(
     *,
     key: str,
@@ -262,18 +425,40 @@ def generate(
     make: Callable[
         [Path, list[str]], tuple[dict[str, list[Generated]], dict[str, list[str]]]
     ],
-) -> Views:
+) -> Iterator[Views]:
     """The release's `views`, from the cache when it holds them under `key`,
     else made by `make(folder, views)` (which writes each view's files under
     `folder/data/` and returns them by view, and what stopped any) into a
-    fresh folder that then replaces the cached one: at most one copy per
-    release, and never a half-made one handed out."""
+    fresh folder that is then renamed into place: never a half-made copy
+    handed out. The copy is leased while the caller reads it (inside the
+    `with`), so tidying away the release's other copies never removes one an
+    export is reading; a copy under the same key made by another export at
+    the same time is used, not replaced."""
     root = _cache_root(scratch, release_id)
-    found = _load(root, key)
-    if found is not None:
-        return found
-    root.parent.mkdir(parents=True, exist_ok=True)
-    fresh = Path(tempfile.mkdtemp(prefix=f"{release_id}.", dir=root.parent))
+    root.mkdir(parents=True, exist_ok=True)
+    name = key[:32]
+    lease = root / f"{name}.lease-{uuid.uuid4().hex}"
+    lease.touch()
+    try:
+        found = _load(root / name, key)
+        if found is None:
+            found = _make(root, name, key, views, make)
+        _tidy(root, name)
+        yield found
+    finally:
+        lease.unlink(missing_ok=True)
+
+
+def _make(
+    root: Path,
+    name: str,
+    key: str,
+    views: list[str],
+    make: Callable[
+        [Path, list[str]], tuple[dict[str, list[Generated]], dict[str, list[str]]]
+    ],
+) -> Views:
+    fresh = Path(tempfile.mkdtemp(prefix=".making-", dir=root))
     try:
         made, skipped = make(fresh, views)
         entries = []
@@ -300,13 +485,23 @@ def generate(
             "skipped": skipped,
         }
         (fresh / _INDEX).write_text(json.dumps(index), "utf-8")
-        shutil.rmtree(root, ignore_errors=True)
-        try:
-            os.replace(fresh, root)
-        except OSError:
-            # Another worker put its copy there first: the same bytes.
-            shutil.rmtree(fresh, ignore_errors=True)
-        got = _load(root, key)
+        target = root / name
+        if not target.exists():
+            try:
+                os.rename(fresh, target)
+            except OSError:
+                pass  # another export put the same copy there first
+        got = _load(target, key)
+        if got is None and fresh.exists():
+            # A broken copy (cut short, or a file taken away): replaced.
+            trash = root / f".gone-{uuid.uuid4().hex}"
+            try:
+                target.rename(trash)
+                os.rename(fresh, target)
+            except OSError:
+                pass
+            shutil.rmtree(trash, ignore_errors=True)
+            got = _load(target, key)
         if got is not None:
             return got
         raise OSError("The release's views could not be kept in the scratch folder")

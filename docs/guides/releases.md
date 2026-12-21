@@ -226,6 +226,14 @@ set:
 - **DataCite**: the citation as DOI registries read it (`data/datacite.json`;
   left out, and the page says why, until the citation names a publisher).
 
+**Include field descriptions** (on by default) is one switch for the whole
+release: with it off, no kind's or field's description or term goes with any
+format, its Civex copy or a deposit. The Civex copy carries everything that
+describes the data, the release's workflows and their scripts included;
+what stays behind is history, accounts, where the project syncs, and any
+workflow file that looks like it holds a password or key (the page says
+which).
+
 `release.json` and `CITATION.cff` always come. `release.json` names each
 format given (`views`: its version and a `sha256` over its files, as
 `<sha256>  <path>` lines sorted by path), so a download can be checked
@@ -253,8 +261,10 @@ limits, required, a kind's parent and references as foreign keys, its unique
 keys), each file with its sha256, size and media type, and the release's
 title, version, licence, authors and keywords. What Table Schema has no word
 for (a unit, a date's precision, a field's id) is a `civex:` property beside
-it; [Open standards](../reference/standards.md) lists every one. A field's
-description stays in the project, as it does from a deposit. Each table has a
+it; [Open standards](../reference/standards.md) lists every one. A
+reference to a record the release doesn't hold gets no foreign key (that
+would make the package invalid); its column says so
+(`civex:outsideRelease`). Each table has a
 row per record: its `id`, its parent's (`parent_record_id`), its fields (a
 location also as `<field>_lat` and `<field>_lon`).
 

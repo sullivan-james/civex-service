@@ -48,6 +48,7 @@ Restoring a release is reading its bundle into a new project with
 from __future__ import annotations
 
 import dataclasses
+import gc
 import hashlib
 import json
 import shutil
@@ -68,7 +69,7 @@ from civex.domain import release as rules
 from civex.domain import release_views
 from civex.domain.crosswalk import bagit
 from civex.domain.crosswalk.datacite import DATACITE
-from civex.domain.deposit import public_copy
+from civex.domain.deposit import public_copy, secret_members
 from civex.domain.release import ReleaseScope
 from civex.domain.release_rules import fit_advice
 from civex.domain import bundle as spec
@@ -435,7 +436,8 @@ class ReleaseService:
         self, r: ReleaseDTO, structure: dict[str, Any] | None = None
     ) -> rules.CitationFacts:
         """What the release says about itself is made from (`structure`, the
-        release's kinds and fields, for the data dictionary)."""
+        release's kinds and fields, for the data dictionary: kept as the
+        release publishes it, so with descriptions only when it gives them)."""
 
         def day(v: datetime | None) -> str | None:
             return v.date().isoformat() if v else None
@@ -452,7 +454,11 @@ class ReleaseService:
             project_id=self._project_id(),
             counts=dict(r.counts),
             bundle_size=r.bundle_size,
-            structure=structure,
+            structure=(
+                None
+                if structure is None
+                else rules.public_structure(structure, r.descriptions)
+            ),
         )
 
     def preview(self, values: dict[str, Any], name: str, form: str = "text") -> str:
@@ -653,6 +659,7 @@ class ReleaseService:
         publish: bool = True,
         capture: str | uuid.UUID | None = None,
         views: list[str] | None = None,
+        descriptions: bool = True,
     ) -> ReleaseDTO:
         """Freeze `scope` as a release named `name`: write the bundle of its
         records, hash it, keep it in the object store, record the manifest and
@@ -670,7 +677,8 @@ class ReleaseService:
         Who made the data, its licence and the rest are the project's
         citation (`project_citation`), frozen into the release now; its
         title and description are the citation's unless given here. It
-        offers `views` (`domain.release_views`; the default set when None)."""
+        offers `views` (`domain.release_views`; the default set when None),
+        with kinds' and fields' descriptions unless `descriptions` is off."""
         self._permissions.require(permissions.RELEASE)
         name = rules.check_name(name)
         cited = citing.Citation.from_dict(self._repo.project_citation())
@@ -682,6 +690,7 @@ class ReleaseService:
                 else description,
                 "doi": doi,
                 "views": list(release_views.DEFAULT) if views is None else views,
+                "descriptions": descriptions,
             }
         )
         if self._repo.get_by_name(name) is not None:
@@ -778,6 +787,7 @@ class ReleaseService:
                 citation=citing.Citation.from_dict(cited.frozen()),
                 doi=meta.get("doi"),
                 views=meta["views"],
+                descriptions=meta["descriptions"],
                 scope=scope.to_dict(),
                 content_hash=hashed.content_hash,
                 bundle_sha256="",
@@ -1245,6 +1255,7 @@ class ReleaseService:
         with self.file_access(name, inventory=True) as (access, selection):
             return access.plan(selection, progress=progress)
 
+    @contextmanager
     def views(
         self,
         name: str,
@@ -1252,20 +1263,18 @@ class ReleaseService:
         access: Any = None,
         selection: FileSelection | None = None,
         doi: str | None = None,
-        only: frozenset[str] | None = None,
-    ) -> package.Views:
+    ) -> Iterator[package.Views]:
         """The views the release offers (`release.views`), generated from it
         (`release_package.generate`: cached under a hash of what they are
         made from, one copy per release, made again when missing). `plan` is
         its files' plan; with the Data Package ticked it must hold the tables
         of `with_tables`, and `access`/`selection` write them. `doi` is
         written in place of the release's own (a deposit's reserved DOI).
-        `only`: of the views it offers, just these (what a deposit sends)."""
+        Read them inside the `with`: the cached copy is kept for it."""
         release = self.get(name)
         self.require_published(release)
-        offered = [v for v in release.views if only is None or v in only]
-        structure = self.release_structure(name)
-        facts = self.facts(release, structure)
+        offered = list(release.views)
+        facts = self.facts(release, self.release_structure(name))
         if doi:
             facts = dataclasses.replace(facts, doi=doi)
         key = release_views.cache_key(
@@ -1277,6 +1286,7 @@ class ReleaseService:
             doi=facts.doi,
             project=facts.project_id,
             views=offered,
+            descriptions=release.descriptions,
             files=[plan.total, plan.available],
             civex=__version__,
         )
@@ -1297,10 +1307,13 @@ class ReleaseService:
                         zipfile.ZipFile(source) as src,
                         zipfile.ZipFile(copy, "w", zipfile.ZIP_DEFLATED) as dst,
                     ):
-                        public_copy(src, dst)
+                        public_copy(src, dst, release.descriptions)
                 made[release_views.CIVEX] = [
                     package.generated(bagit.PAYLOAD + package.COPY_NAME, copy)
                 ]
+                # A zip's objects refer to each other: freed now, not when
+                # the collector next runs, so the tables start from nothing.
+                gc.collect()
             if release_views.DATACITE in views:
                 problems = DATACITE.problems(facts)
                 if problems:
@@ -1318,28 +1331,45 @@ class ReleaseService:
                 tables = package.write_tables(access, selection, plan, data)
                 made[release_views.DATAPACKAGE] = [g for _, g in tables] + [
                     package.write_datapackage(
-                        facts, structure, [t for t, _ in tables], plan, data
+                        facts, facts.structure or {}, [t for t, _ in tables], plan, data
                     )
                 ]
             if release_views.BAGIT in views:
                 made[release_views.BAGIT] = []  # the bag is made around them
             return made, skipped
 
-        return package.generate(
+        with package.generate(
             key=key,
             release_id=str(release.id),
             scratch=self.scratch,
             views=offered,
             make=make,
-        )
+        ) as views:
+            yield views
 
     def view_problems(self, release: ReleaseDTO) -> dict[str, list[str]]:
-        """Why a view the release offers can't be made now, by view (a
-        DataCite record needs a publisher): it is left out until then."""
-        if release_views.DATACITE not in release.views:
-            return {}
-        problems = DATACITE.problems(self.facts(release))
-        return {release_views.DATACITE: problems} if problems else {}
+        """What stops or narrows a view the release offers, by view: a
+        DataCite record needs a publisher (left out until then); a workflow
+        file that looks like it holds a secret is left out of the Civex copy
+        (read only when the release holds workflows)."""
+        out: dict[str, list[str]] = {}
+        if release_views.DATACITE in release.views:
+            problems = DATACITE.problems(self.facts(release))
+            if problems:
+                out[release_views.DATACITE] = problems
+        if (
+            release_views.CIVEX in release.views
+            and not release.yanked_at
+            and int(release.counts.get("workflows") or 0) > 0
+        ):
+            with self._bundle(release) as source, zipfile.ZipFile(source) as src:
+                found = secret_members(src)
+            if found:
+                out[release_views.CIVEX] = [
+                    f"'{name}' is left out: it holds {what}"
+                    for name, what in sorted(found.items())
+                ]
+        return out
 
     def write_bag(
         self,
@@ -1349,6 +1379,7 @@ class ReleaseService:
         access: Any = None,
         selection: FileSelection | None = None,
         doi: str | None = None,
+        record: Callable[[list[tuple[str, Path]]], None] | None = None,
     ) -> list[tuple[str, Path]]:
         """Lay the release out at `dest` with the views it offers
         (`release_package`): its stored files are under `data/files/` as
@@ -1356,18 +1387,23 @@ class ReleaseService:
         caller); this writes the generated views into `data/`, then
         `release.json` (naming each view, its version and hash) and
         `CITATION.cff`, and with BagIt ticked makes the folder a bag. Returns
-        (path in the folder, file) for each file it wrote."""
+        (path in the folder, file) for each file it wrote; `record` is told
+        them before the bag's tag manifest is written (an export's marker)."""
         release = self.get(name)
-        views = self.views(name, plan, access, selection, doi)
         data = dest / bagit.PAYLOAD
         data.mkdir(parents=True, exist_ok=True)
-        payload = package.place(views, dest)
+        with self.views(name, plan, access, selection, doi) as views:
+            payload = package.place(views, dest)
+            entries = views.entries
         payload += [
             package.generated(bagit.PAYLOAD + member, path)
-            for member, path in self.write_beside(name, data, doi, views.entries)
+            for member, path in self.write_beside(name, data, doi, entries)
         ]
         if release_views.BAGIT not in release.views:
-            return [(g.rel, g.path) for g in payload]
+            written = [(g.rel, g.path) for g in payload]
+            if record is not None:
+                record(written)
+            return written
         cited = release.cited
         creators = cited.creators
         doi = doi or release.doi
@@ -1385,7 +1421,7 @@ class ReleaseService:
             external_description=cited.description,
             contact_name=creators[0].display if creators else None,
         )
-        return package.write_bag(dest, plan, payload, info)
+        return package.write_bag(dest, plan, payload, info, record)
 
     def with_tables(
         self, name: str, selection: FileSelection, always: bool = False

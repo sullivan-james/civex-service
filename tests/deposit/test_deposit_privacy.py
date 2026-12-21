@@ -87,14 +87,17 @@ def _target(fake):
 def _everything(fake) -> dict[str, bytes]:
     """Every file of the package, and every member of every zip in it."""
     out: dict[str, bytes] = {}
-    (rec,) = fake.records.values()
-    for key, f in rec["files"].items():
-        data = f["data"]
+
+    def put(key: str, data: bytes) -> None:
         out[key] = data
         if key.endswith(".zip"):
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 for n in z.namelist():
-                    out[f"{key}!{n}"] = z.read(n)
+                    put(f"{key}!{n}", z.read(n))
+
+    (rec,) = fake.records.values()
+    for key, f in rec["files"].items():
+        put(key, f["data"])
     return out
 
 
@@ -114,12 +117,15 @@ def test_nothing_of_the_history_people_or_secrets_is_in_the_package(study, fake)
     assert ACTOR in {
         e.actor for e in study.history_svc.page(limit=100)
     }  # it was recorded
-    assert "processing.md" in parts and "bundle.civex.zip!records.jsonl" in parts
+    assert "processing.md" in parts
+    assert any(k.endswith("bundle.civex.zip!records.jsonl") for k in parts)
     for needle in _forbidden(study):
         for name, data in parts.items():
             assert needle.encode() not in data, (needle, name)
     # ... and not the keys that carry them.
-    for name in ("release.json", "bundle.civex.zip!release.json"):
+    named = [k for k in parts if k.endswith("release.json")]
+    assert len(named) == 2  # the release's, and its Civex copy's
+    for name in named:
         for key in ("created_by", "withdrawn_by", "yanked_by", "feed_seq", "bundle_"):
             assert key.encode() not in parts[name], (key, name)
 
@@ -136,13 +142,18 @@ def test_the_copy_of_the_records_is_an_allowlist_of_a_bundle(study):
                     z.writestr(n, src.read(n))
                 z.writestr("audit.jsonl", b'{"actor": "x"}')
                 z.writestr("workflows/a.yaml", b"name: a")
+                z.writestr("steps/a/run.sh", b"curl https://lab:hunter2@db.example/x")
                 z.writestr(
                     "release.json",
                     b'{"name": "v1", "title": "t", "created_by": "mallory", "citation": {"creators": [{"type": "person", "family": "A", "email": "a@x"}], "secret": 1}}',
                 )
             left = rules.public_copy(zipfile.ZipFile(src2), dst)
-    assert {"audit.jsonl", "workflows/a.yaml"} <= set(left)
+    # What describes the data travels, its workflows too; history and a
+    # script that holds a password do not.
+    assert {"audit.jsonl", "steps/a/run.sh"} <= set(left)
+    assert "workflows/a.yaml" not in left
     out = zipfile.ZipFile(io.BytesIO(buf.getvalue()))
+    assert out.read("workflows/a.yaml") == b"name: a"
     assert "mallory" not in out.read("release.json").decode()
     assert b"a@x" not in out.read("release.json")
     assert b"secret" not in out.read("release.json")
@@ -156,6 +167,10 @@ def test_a_release_json_names_no_one(study):
 
 
 def test_files_go_loose_when_the_package_fits_and_zipped_when_it_does_not(study, fake):
+    # Loose only when no format needs the files' folders (a bag, a Data
+    # Package): the Civex copy and DataCite alone.
+    study.release_svc.correct("v1", views=["civex", "datacite"])
+    study.commit()
     plan = study.deposit_svc.plan("v1", _target(fake))
     assert plan.loose_files and not any(
         f.key.startswith("files") and f.key.endswith(".zip") for f in plan.files
@@ -164,7 +179,7 @@ def test_files_go_loose_when_the_package_fits_and_zipped_when_it_does_not(study,
     t = _target(fake)
     import dataclasses
 
-    t.limits = dataclasses.replace(t.limits, max_files=8)
+    t.limits = dataclasses.replace(t.limits, max_files=7)
     plan = study.deposit_svc.plan("v1", t)
     assert not plan.loose_files and "files.zip" in {f.key for f in plan.files}
 

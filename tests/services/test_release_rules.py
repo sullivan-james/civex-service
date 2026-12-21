@@ -169,7 +169,7 @@ def test_the_readme_lists_what_was_left_out(study):
     from civex.domain.release import CitationFacts  # noqa: F401
 
     facts = study.release_svc.facts(release)
-    text = deposit_rules.render_readme(facts, release.counts, [], [], False)
+    text = deposit_rules.render_readme(facts, release.counts, [], False)
     assert "3 .wav" in text and "their kind" in text
     assert "`contact`" in text and "omitted-files.jsonl" in text
 

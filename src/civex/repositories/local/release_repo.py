@@ -525,4 +525,5 @@ def _to_dto(row: Release) -> ReleaseDTO:
         yanked_reason=row.yanked_reason,
         published_at=row.published_at,
         views=list(row.views if row.views is not None else DEFAULT_VIEWS),
+        descriptions=bool(row.descriptions) if row.descriptions is not None else True,
     )

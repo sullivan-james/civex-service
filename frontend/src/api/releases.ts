@@ -52,6 +52,8 @@ export interface Release {
   /** The views it offers (open standards): what every download and deposit
    * of it gives, besides release.json and CITATION.cff. */
   views: string[]
+  /** Whether kinds' and fields' descriptions go with every view. */
+  descriptions: boolean
   /** Every view a release can offer, in order. */
   view_options: ReleaseViewOption[]
   /** Why a view it offers can't be made now, by view. */
@@ -126,6 +128,8 @@ export interface ReleaseMetadata {
   citation?: Partial<Citation>
   /** The views it offers. */
   views?: string[]
+  /** Whether kinds' and fields' descriptions go with every view. */
+  descriptions?: boolean
 }
 
 /** What yanking would give up, counted by the clean-up's own rule. */

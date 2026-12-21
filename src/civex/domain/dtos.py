@@ -1037,6 +1037,8 @@ class ReleaseDTO:
     # The views it offers (`domain.release_views`): what every download and
     # deposit of it gives. Not part of its content.
     views: list[str] = field(default_factory=lambda: list(DEFAULT_VIEWS))
+    # Whether kinds' and fields' descriptions and terms go with every view.
+    descriptions: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         def iso(v: datetime | None) -> str | None:
@@ -1067,6 +1069,7 @@ class ReleaseDTO:
             "yanked_by": self.yanked_by,
             "yanked_reason": self.yanked_reason,
             "views": list(self.views),
+            "descriptions": self.descriptions,
         }
         if self.local_seq is not None:
             out["local_seq"] = self.local_seq

@@ -243,11 +243,14 @@ def table_schema(
     by_name: dict[str, dict[str, Any]],
     columns: list[str] | None = None,
     in_package: frozenset[str] | None = None,
+    outside: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """A kind's Table Schema. `columns` is the table's header as written
     (fields in that order, with the record's own columns and a point's
     latitude and longitude); None: its fields alone (a design). A foreign key
-    is written only to a kind in the package (`in_package`, default all)."""
+    is written only to a kind in the package (`in_package`, default all),
+    and never for a column in `outside` (some of its values name records the
+    release doesn't hold: the column says so with `civex:outsideRelease`)."""
     fields = [f for f in schema.get("fields") or [] if isinstance(f, dict)]
     by_field = {f["name"]: f for f in fields}
     # A column inherited from a kind above (a table's rows carry them) is
@@ -309,9 +312,17 @@ def table_schema(
     names = [d["name"] for d in out_fields]
     if columns is not None and ID in names:
         out["primaryKey"] = [ID]
+    for d in out_fields:
+        if d["name"] in outside:
+            d["civex:outsideRelease"] = True
     keys: list[dict[str, Any]] = []
     parent = schema.get("parent")
-    if parent and parent in in_package and (columns is None or PARENT in names):
+    if (
+        parent
+        and parent in in_package
+        and PARENT not in outside
+        and (columns is None or PARENT in names)
+    ):
         keys.append(
             {
                 "fields": [PARENT],
@@ -320,7 +331,12 @@ def table_schema(
         )
     for f in fields:
         target = (f.get("restrictions") or {}).get("schema")
-        if f.get("type") == "reference" and target and target in in_package:
+        if (
+            f.get("type") == "reference"
+            and target
+            and target in in_package
+            and f["name"] not in outside
+        ):
             if columns is None or f["name"] in names:
                 keys.append(
                     {
@@ -373,7 +389,11 @@ def _resource(
     if schema.get("description"):
         out["description"] = schema["description"]
     out["schema"] = table_schema(
-        schema, by_name, table.get("columns"), table.get("in_package")
+        schema,
+        by_name,
+        table.get("columns"),
+        table.get("in_package"),
+        table.get("outside") or frozenset(),
     )
     for key, prop in (
         ("id", "civex:id"),
@@ -499,6 +519,9 @@ class Table:
     columns: list[str]
     bytes: int
     sha256: str
+    #: Columns some of whose values name records the release doesn't hold
+    #: (no foreign key is written for them).
+    outside: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -548,6 +571,7 @@ def write_package(doc: ReleasePackage, out: TextIO) -> None:
                     bytes=t.bytes,
                     sha256=t.sha256,
                     in_package=in_package,
+                    outside=t.outside,
                 )
             )
     for n, f in enumerate(doc.files, start=1):
