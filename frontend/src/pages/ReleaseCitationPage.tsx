@@ -29,6 +29,8 @@ export default function ReleaseCitationPage() {
   }
   return (
     <CitationEditor
+      // A draft belongs to one release: another release starts afresh.
+      key={release.name}
       initial={{
         ...release.citation,
         title: release.title,
