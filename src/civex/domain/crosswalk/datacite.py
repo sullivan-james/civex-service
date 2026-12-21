@@ -90,9 +90,7 @@ def record(facts: CitationFacts) -> dict[str, Any]:
     if cited.keywords:
         out["subjects"] = [{"subject": k} for k in cited.keywords]
     contributors = [
-        _name(p) | {"contributorType": role}
-        for p in cited.contributors
-        for role in p.roles
+        _name(p) | {"contributorType": p.role} for p in cited.contributors if p.role
     ]
     if contributors:
         out["contributors"] = contributors

@@ -651,8 +651,8 @@ def _cff_person(p: Party) -> list[str]:
             lines.append(f"    given-names: {_yaml(p.given)}")
         if p.orcid:
             lines.append(f"    orcid: {_yaml('https://orcid.org/' + p.orcid)}")
-    if p.affiliations:
-        # CFF has one affiliation per person.
+    if p.is_person and p.affiliations:
+        # CFF has one affiliation per person, and none for an organisation.
         affiliation = "; ".join(a.name for a in p.affiliations)
         lines.append(f"    affiliation: {_yaml(affiliation)}")
     return lines
@@ -702,12 +702,67 @@ def public_citation(raw: Any) -> dict[str, Any]:
     return Citation.from_dict(raw if isinstance(raw, dict) else {}).frozen()
 
 
+# What of `structure.json` may leave the project (a deposit's copy, the data
+# dictionary of datacite.json and a deposit): the fields a release's hash is
+# made of. A field's description is not among them.
+_STRUCTURE_SCHEMA = (
+    "id",
+    "name",
+    "label",
+    "description",
+    "parent_id",
+    "display_template",
+    "unique_keys",
+    "charts",
+    "fields",
+)
+_STRUCTURE_FIELD = (
+    "id",
+    "name",
+    "label",
+    "type",
+    "required",
+    "restrictions",
+    "default_value",
+)
+_STRUCTURE_COLLECTION = ("id", "name", "scope", "timezone")
+
+
+def _only(raw: Any, keys: tuple[str, ...]) -> dict[str, Any]:
+    return {k: raw[k] for k in keys if isinstance(raw, dict) and k in raw}
+
+
+def public_structure(raw: Any) -> dict[str, Any]:
+    """`structure.json` reduced to the fields a release's hash is made of."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "schemas": [
+            _only(s, _STRUCTURE_SCHEMA)
+            | {
+                "fields": [
+                    _only(f, _STRUCTURE_FIELD)
+                    for f in (s.get("fields") or [])
+                    if isinstance(f, dict)
+                ]
+            }
+            for s in raw.get("schemas") or []
+            if isinstance(s, dict)
+        ],
+        "collections": [
+            _only(c, _STRUCTURE_COLLECTION)
+            for c in raw.get("collections") or []
+            if isinstance(c, dict)
+        ],
+    }
+
+
 def data_dictionary(structure: dict[str, Any] | None) -> str:
     """The fields of every kind of record, in plain text: the description a
     metadata record carries as technical information. Empty when there are
-    none."""
+    none. Read through `public_structure`, so it says nothing a deposit's
+    copy of the structure leaves out."""
     lines: list[str] = []
-    for schema in (structure or {}).get("schemas") or []:
+    for schema in public_structure(structure)["schemas"]:
         fields = schema.get("fields") or []
         if not fields:
             continue
@@ -723,9 +778,8 @@ def data_dictionary(structure: dict[str, Any] | None) -> str:
                 )
                 if x
             )
-            words = " ".join(x for x in (f.get("label"), f.get("description")) if x)
             line = f"- {f.get('name')} ({what})"
-            lines.append(line + (f": {words}" if words else ""))
+            lines.append(line + (f": {f['label']}" if f.get("label") else ""))
     return "\n".join(lines)
 
 

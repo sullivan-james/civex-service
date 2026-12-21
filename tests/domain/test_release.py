@@ -5,10 +5,12 @@ hashes (`records.hashes`, checked against the lines) and the files they cite
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -168,7 +170,11 @@ def test_citation_forms():
                         "family": "van der Hopper",
                         "affiliations": [{"name": "Navy"}],
                     },
-                    {"type": "organisation", "name": "Seal & Co"},
+                    {
+                        "type": "organisation",
+                        "name": "Seal & Co",
+                        "affiliations": [{"name": "Holding"}],
+                    },
                 ],
                 "keywords": ["seals"],
                 "licence": {"name": "Our own terms"},
@@ -197,6 +203,35 @@ def test_citation_forms():
     # Only an SPDX id is a CFF `license`.
     assert "license:" not in cff
     assert rules.check_metadata({"doi": "doi:10.1234/x"})["doi"] == "10.1234/x"
+    _valid_cff(cff)
+    known = dataclasses.replace(
+        facts,
+        citation=check_citation(
+            {
+                "title": "Seals",
+                "creators": [{"family": "Lovelace"}],
+                "licence": {"spdx_id": "cc0-1.0"},
+            }
+        ),
+    )
+    cff = rules.citation_cff(known)
+    assert 'license: "CC0-1.0"' in cff
+    _valid_cff(cff)
+
+
+def _valid_cff(text: str) -> None:
+    """Valid by the Citation File Format 1.2.0 JSON Schema
+    (tests/fixtures/cff-1.2.0-schema.json, from
+    https://github.com/citation-file-format/citation-file-format tag 1.2.0,
+    CC-BY-4.0 by The Citation File Format project)."""
+    import jsonschema
+    import yaml
+
+    schema = json.loads(
+        (Path(__file__).parents[1] / "fixtures" / "cff-1.2.0-schema.json").read_text()
+    )
+    errors = list(jsonschema.Draft7Validator(schema).iter_errors(yaml.safe_load(text)))
+    assert not errors, [e.message for e in errors]
 
 
 def test_the_data_dictionary_in_words():
@@ -219,7 +254,9 @@ def test_the_data_dictionary_in_words():
             ]
         }
     )
-    assert text == "Fish:\n- length (float, cm): Length Fork length."
+    # A field's description is not among what may leave the project
+    # (`public_structure`), so the dictionary doesn't say it.
+    assert text == "Fish:\n- length (float, cm): Length"
     assert rules.data_dictionary(None) == ""
 
 

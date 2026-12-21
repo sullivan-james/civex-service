@@ -235,9 +235,11 @@ def check_doi(raw: Any) -> str | None:
 
 # -- licences ------------------------------------------------------------------
 
-# A few licences people choose for data, for the picker and to fill in a
-# licence's name and address from its id. Not the SPDX list: any id with an
-# SPDX id's shape is accepted.
+# The licences civex knows by SPDX id: the ones people choose for data. Not
+# the SPDX list (not bundled): a licence civex doesn't know is given by its
+# name and address. Each is in Zenodo's licence vocabulary as its id
+# lowercased (zenodo-rdm app_data/vocabularies/licenses.csv, checked
+# 2026-12-20; `deposit_targets.ZENODO_LICENCES`).
 COMMON_LICENCES: dict[str, str] = {
     "CC-BY-4.0": "Creative Commons Attribution 4.0 International",
     "CC-BY-SA-4.0": "Creative Commons Attribution Share Alike 4.0 International",
@@ -245,6 +247,8 @@ COMMON_LICENCES: dict[str, str] = {
     "CC-BY-NC-SA-4.0": "Creative Commons Attribution Non Commercial Share Alike 4.0 International",
     "CC-BY-ND-4.0": "Creative Commons Attribution No Derivatives 4.0 International",
     "CC-BY-NC-ND-4.0": "Creative Commons Attribution Non Commercial No Derivatives 4.0 International",
+    "CC-BY-3.0": "Creative Commons Attribution 3.0 Unported",
+    "CC-BY-SA-3.0": "Creative Commons Attribution Share Alike 3.0 Unported",
     "CC0-1.0": "Creative Commons Zero v1.0 Universal",
     "ODbL-1.0": "Open Data Commons Open Database License v1.0",
     "ODC-By-1.0": "Open Data Commons Attribution License v1.0",
@@ -271,10 +275,31 @@ class Licence:
         return _compact({"spdx_id": self.spdx_id, "name": self.name, "url": self.url})
 
 
+def known_licence(spdx_id: str) -> str | None:
+    """The id as civex knows it (its usual casing), or None."""
+    return next((k for k in COMMON_LICENCES if k.lower() == spdx_id.lower()), None)
+
+
+def licence_of(spdx_id: str | None, name: str | None, url: str | None) -> Licence:
+    """The one rule for what a licence says: a licence civex knows by id has
+    that id's name and address, whatever was sent with it (a name or address
+    left from another id is never kept); any other has the name and address
+    it was given, and no SPDX id."""
+    known = known_licence(spdx_id or "")
+    if known:
+        return Licence(
+            spdx_id=known,
+            name=COMMON_LICENCES[known],
+            url=SPDX_LICENCE_URL + known + ".html",
+        )
+    return Licence(name=name or spdx_id or None, url=url or None)
+
+
 def check_licence(raw: Any) -> Licence | None:
-    """A licence from `{spdx_id, name, url}`: an id is checked for its shape
-    (and given its usual casing and, for a common one, its name and address);
-    one of id and name is needed. None when all are blank."""
+    """A licence from `{spdx_id, name, url}` (`licence_of`): an id civex
+    knows brings its own name and address; an id it doesn't know is taken as
+    the licence's name. One of id and name is needed. None when all are
+    blank."""
     if raw is None or raw == "":
         return None
     if not isinstance(raw, dict):
@@ -290,18 +315,15 @@ def check_licence(raw: Any) -> Licence | None:
                 f"'{spdx}' is not an SPDX licence id (like CC-BY-4.0): give the "
                 "licence's name instead"
             )
-        known = next((k for k in COMMON_LICENCES if k.lower() == spdx.lower()), None)
-        if known:
-            spdx = known
-            name = name or COMMON_LICENCES[known]
-        url = url or SPDX_LICENCE_URL + spdx + ".html"
+        if known_licence(spdx):
+            return licence_of(spdx, None, None)
     elif not name:
         raise ValidationError("A licence needs an SPDX id or a name")
     if url and not _URL.match(url):
         raise ValidationError(f"A licence's address is a web address, not '{url}'")
     if len(name) > 300 or len(url) > 500:
         raise ValidationError("A licence's name or address is too long")
-    return Licence(spdx_id=spdx or None, name=name or None, url=url or None)
+    return licence_of(None, name or spdx, url)
 
 
 # -- people and organisations --------------------------------------------------
@@ -322,9 +344,9 @@ class Affiliation:
 @dataclass
 class Party:
     """A creator (an author) or a contributor: a person, with given and
-    family names, or an organisation, with a name. `roles` are DataCite
-    contributor types: a contributor has at least one; for a creator they
-    are optional."""
+    family names, or an organisation, with a name. A contributor has one
+    `role`, a DataCite contributor type (DataCite gives a contributor one
+    type; Zenodo one role); a creator has none."""
 
     type: str = PERSON  # PERSON or ORGANISATION
     given: str = ""
@@ -332,7 +354,7 @@ class Party:
     name: str = ""  # an organisation's
     orcid: str | None = None  # a person's, bare: 0000-0002-1825-0097
     affiliations: list[Affiliation] = field(default_factory=list)
-    roles: list[str] = field(default_factory=list)
+    role: str | None = None
 
     @property
     def is_person(self) -> bool:
@@ -364,8 +386,8 @@ class Party:
             out["name"] = self.name
         if self.affiliations:
             out["affiliations"] = [a.to_dict() for a in self.affiliations]
-        if self.roles:
-            out["roles"] = list(self.roles)
+        if self.role:
+            out["role"] = self.role
         return out
 
 
@@ -387,8 +409,8 @@ def check_party(raw: Any, *, contributor: bool = False) -> Party | None:
     """One creator or contributor, or None when it names nobody."""
     if not isinstance(raw, dict):
         raise ValidationError(
-            "A person is {type, given, family, orcid, affiliations, roles}; an "
-            "organisation is {type: organisation, name, affiliations, roles}"
+            "A person is {type, given, family, orcid, affiliations, role}; an "
+            "organisation is {type: organisation, name, affiliations, role}"
         )
     kind = str(raw.get("type") or PERSON).strip().lower()
     if kind in ("organization", "org"):
@@ -409,21 +431,15 @@ def check_party(raw: Any, *, contributor: bool = False) -> Party | None:
             affiliations.append(Affiliation(name=name, ror=ror))
     if len(affiliations) > MAX_AFFILIATIONS:
         raise ValidationError(f"At most {MAX_AFFILIATIONS} affiliations each")
-    roles = list(dict.fromkeys(str(r).strip() for r in raw.get("roles") or [] if r))
-    by_lower = {t.lower(): t for t in CONTRIBUTOR_TYPES}
-    unknown = [r for r in roles if r.lower() not in by_lower]
-    if unknown:
-        raise ValidationError(
-            f"'{unknown[0]}' is not a role DataCite knows (one of "
-            f"{', '.join(CONTRIBUTOR_TYPES)})"
-        )
-    roles = [by_lower[r.lower()] for r in roles]
+    role: str | None = None
+    if contributor and str(raw.get("role") or "").strip():
+        role = _pick(str(raw["role"]).strip(), CONTRIBUTOR_TYPES, "role")
     if kind == ORGANISATION:
         name = _text(raw, "name", 300)
         if not name:
             return None
         party = Party(
-            type=ORGANISATION, name=name, affiliations=affiliations, roles=roles
+            type=ORGANISATION, name=name, affiliations=affiliations, role=role
         )
     else:
         given, family = _text(raw, "given"), _text(raw, "family")
@@ -442,9 +458,9 @@ def check_party(raw: Any, *, contributor: bool = False) -> Party | None:
                 raw.get("orcid"), " ".join(p for p in (given, family) if p)
             ),
             affiliations=affiliations,
-            roles=roles,
+            role=role,
         )
-    if contributor and not party.roles:
+    if contributor and not party.role:
         raise ValidationError(f"Say what {party.full_name} did (a role)")
     return party
 
@@ -625,7 +641,7 @@ class Citation:
                     for a in p.get("affiliations") or []
                     if isinstance(a, dict) and a.get("name")
                 ],
-                roles=[str(r) for r in p.get("roles") or []],
+                role=str(p["role"]) if p.get("role") else None,
             )
 
         def parties(key: str) -> list[Party]:
@@ -640,7 +656,9 @@ class Citation:
             description=raw.get("description"),
             creators=parties("creators"),
             contributors=parties("contributors"),
-            licence=Licence(**lic) if lic else None,
+            licence=licence_of(lic.get("spdx_id"), lic.get("name"), lic.get("url"))
+            if lic
+            else None,
             keywords=list(raw.get("keywords") or []),
             language=raw.get("language"),
             funding=[

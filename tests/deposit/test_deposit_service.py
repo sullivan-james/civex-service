@@ -306,6 +306,34 @@ def test_a_published_deposit_takes_the_corrected_details_and_keeps_its_doi(study
     assert rec["public"]["access"]["files"] == "restricted"  # kept as it was
 
 
+def test_an_update_keeps_what_was_set_at_zenodo_that_civex_sends_nothing_for(
+    study, fake
+):
+    _release(study)
+    t = _target(fake)
+    result = study.deposit_svc.deposit("v1", t)
+    (rid,) = fake.records
+    at_zenodo = {
+        "funding": [{"funder": {"name": "Set at Zenodo"}}],
+        "contributors": [{"person_or_org": {"name": "Z"}, "role": {"id": "other"}}],
+        "related_identifiers": [{"identifier": "10.1/z", "scheme": "doi"}],
+        "additional_descriptions": [
+            {"description": "How it was made", "type": {"id": "methods"}}
+        ],
+    }
+    for state in ("draft", "public"):
+        fake.records[rid][state]["metadata"] |= at_zenodo
+    study.release_svc.correct("v1", title="Lake cores, again")
+    study.commit()
+    study.deposit_svc.update_published("v1", t, result.state)
+    meta = fake.records[rid]["public"]["metadata"]
+    assert meta["title"] == "Lake cores, again"
+    for key in ("funding", "contributors", "related_identifiers"):
+        assert meta[key] == at_zenodo[key]
+    kinds = [d["type"]["id"] for d in meta["additional_descriptions"]]
+    assert kinds[0] == "methods" and kinds.count("methods") == 1
+
+
 def test_a_split_deposit_update_keeps_part_titles_and_relations(study, fake):
     t, result = _split(study, fake)
     study.release_svc.correct("v1", title="Lake cores II")

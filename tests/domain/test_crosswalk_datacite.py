@@ -44,7 +44,7 @@ def full_facts(**over: Any) -> CitationFacts:
                 {
                     "given": "Charles",
                     "family": "Babbage",
-                    "roles": ["DataCollector", "DataCurator"],
+                    "role": "DataCollector",
                 }
             ],
             "licence": {"spdx_id": "CC-BY-4.0"},
@@ -129,11 +129,8 @@ def test_the_shapes_datacite_wants() -> None:
     ]
     assert ada["affiliation"][0]["affiliationIdentifier"] == "https://ror.org/02mhbdp94"
     assert rec["creators"][1] == {"name": "Reef Lab", "nameType": "Organizational"}
-    # One contributor entry per role.
-    assert [p["contributorType"] for p in rec["contributors"]] == [
-        "DataCollector",
-        "DataCurator",
-    ]
+    # A contributor has one type.
+    assert [p["contributorType"] for p in rec["contributors"]] == ["DataCollector"]
     assert rec["publisher"] == {"name": "Reef Lab"}
     assert rec["publicationYear"] == "2026"
     assert rec["rightsList"][0]["rightsIdentifier"] == "CC-BY-4.0"
@@ -218,7 +215,7 @@ _WHERE: dict[str, tuple[str, ...]] = {
     "creator.name": ("creators.name",),
     "creator.orcid": ("creators.nameIdentifiers",),
     "creator.affiliations": ("creators.affiliation",),
-    "creator.roles": ("contributors.contributorType",),
+    "creator.role": ("contributors.contributorType",),
 }
 
 

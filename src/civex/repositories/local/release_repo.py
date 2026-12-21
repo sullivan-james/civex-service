@@ -374,6 +374,13 @@ class LocalReleaseRepository:
         row = self._s.get(ProjectCitation, 1)
         return dict(row.citation or {}) if row is not None else {}
 
+    def project_citation_saved(self) -> bool:
+        """Whether the citation was ever saved through civex (one the
+        upgrade to typed citations started from was not, so it has no
+        history yet)."""
+        row = self._s.get(ProjectCitation, 1)
+        return row is not None and row.updated_at is not None
+
     def save_project_citation(
         self, citation: dict[str, Any], by: str | None, at: datetime
     ) -> None:

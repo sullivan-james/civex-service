@@ -366,7 +366,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `citation.related_identifiers` | lossy | `citation, isBasedOn, isPartOf` | relation types schema.org has no property for | not yet |
 | `citation.publisher` | exact | `publisher` |  | not yet |
 | `citation.resource_type` | exact | `@type Dataset` |  | not yet |
-| `creator.roles` | lossy | `Role` | DataCite's role names | not yet |
+| `creator.role` | lossy | `Role` | DataCite's role names | not yet |
 
 ## DataCite Metadata Schema
 
@@ -410,7 +410,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `creator.name` | exact | `creatorName (nameType Organizational)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/creator/) |
 | `creator.orcid` | exact | `nameIdentifier (nameIdentifierScheme ORCID, schemeURI https://orcid.org/)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/creator/) |
 | `creator.affiliations` | exact | `affiliation (affiliationIdentifier, affiliationIdentifierScheme ROR)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/creator/) |
-| `creator.roles` | lossy | `contributorType` | a creator's roles: DataCite gives a type to contributors only | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/contributor/) |
+| `creator.role` | exact | `contributorType (a contributor's one type)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/contributor/) |
 
 ## BagIt (RFC 8493)
 
