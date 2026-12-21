@@ -1246,13 +1246,17 @@ class ReleaseService:
         plan: FilePlan,
         doi: str | None = None,
         with_copy: bool = False,
+        access: Any = None,
+        selection: FileSelection | None = None,
     ) -> list[tuple[str, Path]]:
         """Make `dest` a BagIt bag of the release (`release_package`): its
         stored files are under `data/files/` as `plan` lays them out (put
         there by the export, or into the zip by the caller); this writes the
         rest of the payload into `data/` (`release.json`, `CITATION.cff`,
         `datacite.json` and, with `with_copy`, the records in Civex's own
-        format), the manifest over all of it, `bag-info.txt`, `bagit.txt` and
+        format; with `access` and `selection`, whose plan has the tables of
+        `release_package.table_spec`, the tables and `datapackage.json`), the
+        manifest over all of it, `bag-info.txt`, `bagit.txt` and
         the tag manifest. Returns (path in the bag, file) for each file it
         wrote. `doi` is written in place of the release's own (a deposit's
         reserved DOI, not on the release until the deposit is published)."""
@@ -1264,6 +1268,24 @@ class ReleaseService:
             package.generated(bagit.PAYLOAD + member, path)
             for member, path in self.write_beside(name, data, doi)
         ]
+        if access is not None and selection is not None and plan.tables:
+            # The Data Package: the tables (`package.table_spec`) and
+            # `datapackage.json` describing them and the files.
+            structure = self.release_structure(name)
+            facts = self.facts(release, structure)
+            if doi:
+                facts = dataclasses.replace(facts, doi=doi)
+            tables = package.write_tables(access, selection, plan, data)
+            payload += [g for _, g in tables]
+            payload.append(
+                package.write_datapackage(
+                    facts,
+                    structure,
+                    [t for t, _ in tables],
+                    plan,
+                    data,
+                )
+            )
         if with_copy:
             copy = data / COPY_NAME
             self.write_copy(name, copy)
@@ -1286,6 +1308,12 @@ class ReleaseService:
             contact_name=creators[0].display if creators else None,
         )
         return package.write_bag(dest, plan, payload, info)
+
+    def with_tables(self, name: str, selection: FileSelection) -> FileSelection:
+        """`selection` with the release's tables (`release_package.table_spec`),
+        for a plan that `write_bag` writes them from."""
+        spec = package.table_spec(self.release_structure(name))
+        return dataclasses.replace(selection, tables=[spec])
 
     def write_beside(
         self, name: str, dest: Path, doi: str | None = None

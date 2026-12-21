@@ -18,6 +18,16 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   `data/files/`, with `release.json`, `CITATION.cff`, `datacite.json` and the
   records (`bundle.civex.zip`) beside them in `data/`. Removing the export
   removes the bag's files too. A deposit still sends flat files.
+- **A Frictionless Data Package (v2) in every release folder and zip.**
+  `data/datapackage.json` with a table per kind (`data/tables/<kind>.csv`:
+  id, parent, fields, created and updated) and its Table Schema (types,
+  choices, limits, required, foreign keys for parents and references, unique
+  keys, `civex:` properties for units, precision and the rest), each file with
+  its sha256, size and media type, and the citation's title, version,
+  licence, contributors and keywords. Made from what a deposit may carry only
+  (no field descriptions). A deposit's `data-<kind>.csv` tables are the same
+  tables. Frictionless is a supported standard of the crosswalk: an adapter
+  that round-trips a design, every registry cell checked against the spec.
 
 - **A project's citation, typed, and frozen into each release; DataCite
   metadata.** A host keeps one citation per project (never synced; `GET`/

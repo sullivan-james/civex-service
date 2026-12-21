@@ -16,6 +16,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 from civex.domain.crosswalk.bagit import BAGIT
 from civex.domain.crosswalk.datacite import DATACITE
+from civex.domain.crosswalk.frictionless import FRICTIONLESS
 
 #: What an adapter can carry. `design` is the plain document of
 #: `domain/design.py` (schemas, fields, collections); `data` is records and
@@ -50,7 +51,7 @@ class Adapter(Protocol):
         ...
 
 
-ADAPTERS: tuple[Adapter, ...] = (DATACITE, BAGIT)
+ADAPTERS: tuple[Adapter, ...] = (DATACITE, BAGIT, FRICTIONLESS)
 
 
 def supported_standards(adapters: tuple[Adapter, ...] = ADAPTERS) -> frozenset[str]:

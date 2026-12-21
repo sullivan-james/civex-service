@@ -22,14 +22,20 @@ it is made (`Bagging-Date` is the release's own date).
 
 from __future__ import annotations
 
+import csv
 import dataclasses
 import hashlib
+import shutil
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from civex.domain.crosswalk import bagit
+from civex.domain.crosswalk import frictionless as fl
+from civex.domain.file_refs import media_type_of
+from civex.domain.release import CitationFacts, public_structure
+from civex.domain.tables import TableSpec
 from civex.domain.file_access import FilePlan
 
 #: Where the stored files go in a bag, and what `FileAccessService.export`
@@ -119,3 +125,81 @@ def write_bag(
         for member, file in sorted(tags):
             f.write(bagit.manifest_line(sha256_of(file), member) + "\n")
     return out + sorted(tags) + [(bagit.TAG_MANIFEST, tagmanifest)]
+
+
+# -- the Data Package ------------------------------------------------------------
+
+#: Where a release's tables go in a bag.
+TABLES = bagit.PAYLOAD + fl.TABLES
+
+
+def table_spec(structure: dict[str, Any]) -> TableSpec:
+    """The one table spec a release's tables are written with (a Data
+    Package's and a deposit's `data-<kind>.csv`): a table per kind, each row a
+    record's id, its parent's, its fields (inherited ones too) and when it was
+    made and last changed."""
+    names = [
+        f["name"]
+        for s in structure.get("schemas") or []
+        for f in s.get("fields") or []
+        if isinstance(f, dict) and f.get("name")
+    ]
+    return TableSpec(
+        columns=list(dict.fromkeys([*fl.META_COLUMNS, *names, *fl.TIME_COLUMNS]))
+    )
+
+
+def write_tables(
+    access: Any, selection: Any, plan: FilePlan, data: Path
+) -> list[tuple[fl.Table, Generated]]:
+    """Write the plan's tables (`table_spec`) into `data/tables/<kind>.csv`:
+    each with its header as written, size and sha256."""
+    folder = data / fl.TABLES
+    folder.mkdir(parents=True, exist_ok=True)
+    scratch = folder / ".writing"
+    scratch.mkdir(exist_ok=True)
+    try:
+        made = access.write_tables(selection, plan, scratch)
+        out = []
+        for table, (_, written) in zip(plan.tables, made):
+            name = f"{fl.resource_name(table.kind)}.csv"
+            path = folder / name
+            Path(written).replace(path)
+            with open(path, encoding="utf-8", newline="") as f:
+                header = next(csv.reader(f), [])
+            g = generated(TABLES + name, path)
+            out.append(
+                (
+                    fl.Table(table.kind, fl.TABLES + name, header, g.size, g.sha256),
+                    g,
+                )
+            )
+        return out
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def write_datapackage(
+    facts: CitationFacts,
+    structure: dict[str, Any],
+    tables: list[fl.Table],
+    plan: FilePlan,
+    data: Path,
+) -> Generated:
+    """Write `data/datapackage.json`: the tables, and every stored file at its
+    path under `data/files/` with its hash, size and media type, from the
+    release's public structure (never what is kept back from a deposit)."""
+    files = (
+        fl.FileResource(fl.FILES + rel, sha, size, media_type_of(rel))
+        for sha, rel, size in file_rows(plan)
+    )
+    doc = fl.ReleasePackage(
+        facts=facts,
+        design=fl.design_of(public_structure(structure)),
+        tables=tables,
+        files=files,
+    )
+    path = data / fl.DATAPACKAGE_JSON
+    with open(path, "w", encoding="utf-8", newline="\n") as out:
+        fl.write_package(doc, out)
+    return generated(bagit.PAYLOAD + fl.DATAPACKAGE_JSON, path)

@@ -685,20 +685,25 @@ def export_release_files(
 ):
     """Make a folder of the release's files, as any export makes one (`link`:
     on the drive holding most of them, hard links where it can; `copy`: copies
-    on `volume`; or in any `folder` of this computer), with
-    `manifest-sha256.txt` (BagIt: each file's hash and path), `release.json`,
-    `CITATION.cff` and, unless `with_copy` is false, the release's bundle of
-    records, which `POST /bundle/import` reads back. 409 as an export when files are
+    on `volume`; or in any `folder` of this computer), made a BagIt bag: the
+    files under `data/files/`, beside them in `data/` the tables and
+    `datapackage.json`, `release.json`, `CITATION.cff` and, unless `with_copy`
+    is false, the release's records, which `POST /bundle/import` reads back. 409 as an export when files are
     out of reach or the drive can't be written to."""
     try:
         with ctx.release_svc.file_access(name) as (access, selection):
             folder_name = body.name or f"release-{name}"
+            selection = ctx.release_svc.with_tables(name, selection)
+            plan = access.plan(selection, progress=progress, fetch=True)
+            # The files go under data/files/; the tables are the bag's own.
+            files_only = dataclasses.replace(plan, tables=[])
             if body.folder:
                 result = access.export(
                     selection,
                     Path(body.folder) / safe_segment(folder_name, "release"),
                     body.mode,
                     allow_partial=body.allow_partial,
+                    plan=files_only,
                     progress=progress,
                     prefix=release_package.FILES,
                 )
@@ -709,12 +714,17 @@ def export_release_files(
                     body.mode,
                     body.volume,
                     allow_partial=body.allow_partial,
+                    plan=files_only,
                     progress=progress,
                     prefix=release_package.FILES,
                 )
-            plan = access.plan(selection)
             bag = ctx.release_svc.write_bag(
-                name, Path(result.dest), plan, with_copy=body.with_copy
+                name,
+                Path(result.dest),
+                plan,
+                with_copy=body.with_copy,
+                access=access,
+                selection=selection,
             )
             access.add_to_export(Path(result.dest), bag)
     except FilesUnavailableError as e:
@@ -747,6 +757,7 @@ def zip_release_files(
     release small enough to download (at most the zip limit); a larger one is
     made into a folder on a drive instead (422)."""
     with ctx.release_svc.file_access(name) as (access, selection):
+        selection = ctx.release_svc.with_tables(name, selection)
         plan = access.plan(selection, progress=progress, fetch=True)
         if not _zip_allowed(plan):
             raise HTTPException(
@@ -761,13 +772,15 @@ def zip_release_files(
             tmp.append(scratch)
             bag = scratch / "bag"
             bag.mkdir()
-            beside = ctx.release_svc.write_bag(name, bag, plan)
+            beside = ctx.release_svc.write_bag(
+                name, bag, plan, access=access, selection=selection
+            )
             try:
                 download = build_download(
                     access,
                     ctx.file_svc,
                     selection,
-                    plan,
+                    dataclasses.replace(plan, tables=[]),
                     scratch,
                     name=f"release-{name}",
                     beside=beside,

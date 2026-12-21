@@ -37,7 +37,6 @@ from civex.domain import permissions
 from civex.domain import release as release_rules
 from civex.domain.exceptions import NotAllowedError, ValidationError
 from civex.domain.permissions import Permissions
-from civex.domain.tables import TableSpec
 from civex.services.archive import write_zip
 from civex.services.deposit_target import (
     GONE,
@@ -451,8 +450,9 @@ class DepositService:
                 files,
                 selection,
             ):
-                # One table for each kind of record, beside the files.
-                selection = dataclasses.replace(selection, tables=[TableSpec()])
+                # One table for each kind of record, beside the files: the
+                # same tables as a release's Data Package.
+                selection = self._releases.with_tables(name, selection)
                 plan = files.plan_whole(selection, fetch=True, scratch=Path(tmp))
                 try:
                     yield _Package(

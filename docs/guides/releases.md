@@ -219,8 +219,22 @@ release-v1/
   tagmanifest-sha256.txt       the three files above with theirs
   data/
     files/...                  the files, a folder per record
+    tables/<kind>.csv          a table per kind of record
+    datapackage.json           the tables and files as a Frictionless Data Package
     release.json, CITATION.cff (and datacite.json, bundle.civex.zip)
 ```
+
+`datapackage.json` is a [Frictionless Data Package](https://datapackage.org/)
+(version 2): each table's columns with their types and rules (choices,
+limits, required, a kind's parent and references as foreign keys, its unique
+keys), each file with its sha256, size and media type, and the release's
+title, version, licence, authors and keywords. What Table Schema has no word
+for (a unit, a date's precision, a field's id) is a `civex:` property beside
+it; [Open standards](../reference/standards.md) lists every one. A field's
+description stays in the project, as it does from a deposit. Each table has a
+row per record: its `id`, its parent's (`parent_record_id`), its fields (a
+location also as `<field>_lat` and `<field>_lon`), then `created_at` and
+`updated_at`.
 
 `bag-info.txt` gives the release's own date (so the same release always makes
 the same bag), its DOI (else the project's id), the citation's publisher, its
