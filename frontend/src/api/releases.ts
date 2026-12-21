@@ -49,6 +49,22 @@ export interface Release {
   file_name: string
   /** Comparing it with the data now is long: run it as a job. */
   compare_in_background: boolean
+  /** The views it offers (open standards): what every download and deposit
+   * of it gives, besides release.json and CITATION.cff. */
+  views: string[]
+  /** Every view a release can offer, in order. */
+  view_options: ReleaseViewOption[]
+  /** Why a view it offers can't be made now, by view. */
+  view_problems: Record<string, string[]>
+}
+
+export interface ReleaseViewOption {
+  key: string
+  label: string
+  /** What it is for, in one line. */
+  line: string
+  version: string
+  default: boolean
 }
 
 /** What of the chosen records a release publishes (`ReleaseRulesRequest`). */
@@ -108,6 +124,8 @@ export interface ReleaseMetadata {
   doi?: string | null
   /** Corrections to the release's frozen copy of the citation. */
   citation?: Partial<Citation>
+  /** The views it offers. */
+  views?: string[]
 }
 
 /** What yanking would give up, counted by the clean-up's own rule. */
@@ -224,7 +242,6 @@ export const releasesApi = {
       /** Any folder of this computer to make it in. */
       folder?: string
       /** Also put the records in, in the form civex reads back. */
-      with_copy?: boolean
       allow_partial?: boolean
       open?: boolean
     },

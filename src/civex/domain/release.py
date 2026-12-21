@@ -96,6 +96,8 @@ METADATA_FIELDS = (
     "doi",
     # The frozen copy of the project's citation (`domain/citation.py`).
     "citation",
+    # Which views it offers (`domain/release_views.py`).
+    "views",
 )
 
 
@@ -121,6 +123,10 @@ def check_metadata(values: dict[str, Any]) -> dict[str, Any]:
     checked: a title is needed, a DOI looks like one. The citation is the
     caller's to check (`citation.check_citation`)."""
     out: dict[str, Any] = {}
+    if "views" in values:
+        from civex.domain import release_views
+
+        out["views"] = release_views.check(values["views"])
     if "title" in values:
         title = str(values["title"] or "").strip()
         if not title:

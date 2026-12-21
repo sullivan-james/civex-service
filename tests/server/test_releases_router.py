@@ -158,7 +158,7 @@ def test_a_release_is_exported_into_any_folder_in_a_form_read_back_in(
     # Made again into the same folder, it is refreshed, not refused.
     again = client.post(
         "/api/releases/v1/files/export",
-        json={"mode": "copy", "folder": str(tmp_path), "with_copy": False},
+        json={"mode": "copy", "folder": str(tmp_path)},
     )
     assert again.status_code == 200, again.text
 

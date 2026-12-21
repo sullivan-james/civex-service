@@ -18,9 +18,22 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   `data/files/`, with `release.json`, `CITATION.cff`, `datacite.json` and the
   records (`bundle.civex.zip`) beside them in `data/`. Removing the export
   removes the bag's files too. A deposit still sends flat files.
+- **A release says which formats it comes in.** A release offers views (the
+  Civex copy, BagIt, Data Package, DataCite; all of them by default, and for
+  every release made before): `views` on `POST /releases`, `PATCH
+  /releases/{name}` and the release (with `view_options` and
+  `view_problems`), and **Formats** on the release's page. Every folder, zip
+  and deposit of it gives exactly that set, made from the frozen release the
+  same way every time, kept only as one cached copy per release (under the
+  host's scratch folder, made again when its citation, DOI or views change).
+  `release.json` names each view with its version and hash. The Civex copy is
+  the allowlisted copy a deposit sends (`bundle.civex.zip`, also in a
+  deposit, which no longer calls it `civex-release.zip`); a folder export no
+  longer takes `with_copy`. A deposit sends DataCite and the Civex copy when
+  ticked; a bag and a Data Package need folders and are not sent.
 - **A Frictionless Data Package (v2) in every release folder and zip.**
   `data/datapackage.json` with a table per kind (`data/tables/<kind>.csv`:
-  id, parent, fields, created and updated) and its Table Schema (types,
+  id, parent and fields) and its Table Schema (types,
   choices, limits, required, foreign keys for parents and references, unique
   keys, `civex:` properties for units, precision and the rest), each file with
   its sha256, size and media type, and the citation's title, version,

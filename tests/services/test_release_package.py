@@ -99,7 +99,6 @@ def _bag(ctx: AppContext, dest: Path) -> list[tuple[str, Path]]:
             "v1",
             Path(result.dest),
             plan,
-            with_copy=True,
             access=access,
             selection=selection,
         )
@@ -144,7 +143,7 @@ def test_the_tables_are_the_deposits_tables(ctx, survey, tmp_path):
     with open(dest / "data" / "tables" / "site.csv", encoding="utf-8") as f:
         header = next(csv.reader(f))
     assert header[:2] == ["id", "parent_record_id"]
-    assert header[-2:] == ["created_at", "updated_at"]
+    assert "created_at" not in header
 
 
 def test_the_package_reads_back_as_the_release_design(ctx, survey, tmp_path):
@@ -161,3 +160,92 @@ def test_the_package_reads_back_as_the_release_design(ctx, survey, tmp_path):
     for concept, how in design_differences(before, back).items():
         grade = cells[concept].grade if concept in cells else None
         assert grade in (("none",) if how == "missing" else ("lossy", "none")), concept
+
+
+# -- the views a release offers ---------------------------------------------------
+
+
+def _files(dest: Path) -> set[str]:
+    return {p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()}
+
+
+def test_release_json_names_each_view_with_its_hash(ctx, survey, tmp_path):
+    from civex.domain import release_views
+
+    dest = tmp_path / "release-v1"
+    _bag(ctx, dest)
+    entries = json.loads((dest / "data" / "release.json").read_text())["views"]
+    assert [e["view"] for e in entries] == list(release_views.DEFAULT)
+    by_view = {e["view"]: e for e in entries}
+    assert by_view["datapackage"]["version"] == "2.0"
+    assert "sha256" not in by_view["bagit"]  # a bag checks itself
+    # Anyone can check a view from the manifest's lines alone.
+    lines = (dest / "manifest-sha256.txt").read_text().splitlines()
+    own = [
+        (path, sha)
+        for sha, path in (line.split("  ", 1) for line in lines)
+        if path.startswith("data/tables/") or path == "data/datapackage.json"
+    ]
+    assert by_view["datapackage"]["sha256"] == release_views.view_hash(own)
+
+
+def test_a_release_gives_only_the_views_it_offers(ctx, survey, tmp_path):
+    ctx.release_svc.correct("v1", views=["civex"])
+    ctx.commit()
+    dest = tmp_path / "release-v1"
+    _bag(ctx, dest)
+    got = _files(dest)
+    assert "data/bundle.civex.zip" in got and "data/release.json" in got
+    assert not {"bagit.txt", "data/datapackage.json", "data/datacite.json"} & got
+    assert not any(p.startswith("data/tables/") for p in got)
+    entries = json.loads((dest / "data" / "release.json").read_text())["views"]
+    assert [e["view"] for e in entries] == ["civex"]
+
+
+def test_an_unknown_view_is_refused(ctx, survey):
+    from civex.domain.exceptions import ValidationError
+
+    with pytest.raises(ValidationError, match="Unknown view"):
+        ctx.release_svc.correct("v1", views=["ro-crate"])
+
+
+def test_datacite_without_a_publisher_is_left_out_and_says_why(ctx, survey, tmp_path):
+    ctx.release_svc.correct("v1", citation={"publisher": None})
+    ctx.commit()
+    release = ctx.release_svc.get("v1")
+    assert ctx.release_svc.view_problems(release) == {
+        "datacite": ["DataCite needs a publisher"]
+    }
+    dest = tmp_path / "release-v1"
+    _bag(ctx, dest)
+    assert "data/datacite.json" not in _files(dest)
+    bagit_lib.Bag(str(dest)).validate()
+
+
+def test_views_are_made_once_and_again_when_the_citation_changes(
+    ctx, survey, tmp_path, monkeypatch
+):
+    made = []
+    real = release_package.write_datapackage
+
+    def counting(*args, **kwargs):
+        made.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(release_package, "write_datapackage", counting)
+    _bag(ctx, tmp_path / "a")
+    _bag(ctx, tmp_path / "b")
+    assert len(made) == 1  # the second came from the cache
+    assert (tmp_path / "a" / "data" / "datapackage.json").read_bytes() == (
+        tmp_path / "b" / "data" / "datapackage.json"
+    ).read_bytes()
+    ctx.release_svc.correct("v1", citation={"publisher": "Other lab"})
+    ctx.commit()
+    _bag(ctx, tmp_path / "c")
+    assert len(made) == 2
+    record = json.loads((tmp_path / "c" / "data" / "datacite.json").read_text())
+    assert record["publisher"]["name"] == "Other lab"
+    # One cached copy per release.
+    release_id = str(ctx.release_svc.get("v1").id)
+    root = release_package._cache_root(ctx.release_svc.scratch, release_id)
+    assert [p.name for p in root.parent.iterdir()] == [root.name]

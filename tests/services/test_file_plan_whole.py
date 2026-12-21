@@ -131,7 +131,10 @@ def _tables(files, selection, plan, folder):
 
 
 def _bag(rs, plan, folder):
-    rs.write_bag("v1", folder, plan)
+    from civex.services import release_package
+
+    folder.mkdir(parents=True, exist_ok=True)
+    release_package.write_manifest(folder / "manifest-sha256.txt", plan)
     return (folder / "manifest-sha256.txt").read_text()
 
 

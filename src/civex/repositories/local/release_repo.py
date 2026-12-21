@@ -23,6 +23,7 @@ from civex.db.models import (
     StoredObject,
 )
 from civex.domain.citation import Citation
+from civex.domain.release_views import DEFAULT as DEFAULT_VIEWS
 from civex.domain.dtos import ReleaseDTO
 from civex.repositories.local._ids import prefix_span
 
@@ -523,4 +524,5 @@ def _to_dto(row: Release) -> ReleaseDTO:
         yanked_by=row.yanked_by,
         yanked_reason=row.yanked_reason,
         published_at=row.published_at,
+        views=list(row.views if row.views is not None else DEFAULT_VIEWS),
     )

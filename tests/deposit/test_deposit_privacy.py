@@ -114,12 +114,12 @@ def test_nothing_of_the_history_people_or_secrets_is_in_the_package(study, fake)
     assert ACTOR in {
         e.actor for e in study.history_svc.page(limit=100)
     }  # it was recorded
-    assert "processing.md" in parts and "civex-release.zip!records.jsonl" in parts
+    assert "processing.md" in parts and "bundle.civex.zip!records.jsonl" in parts
     for needle in _forbidden(study):
         for name, data in parts.items():
             assert needle.encode() not in data, (needle, name)
     # ... and not the keys that carry them.
-    for name in ("release.json", "civex-release.zip!release.json"):
+    for name in ("release.json", "bundle.civex.zip!release.json"):
         for key in ("created_by", "withdrawn_by", "yanked_by", "feed_seq", "bundle_"):
             assert key.encode() not in parts[name], (key, name)
 

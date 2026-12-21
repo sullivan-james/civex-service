@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from civex.domain import release as rules
+from civex.domain import release_views
 from civex.domain.citation import Funding, Licence, Party, RelatedIdentifier
 from civex.domain.exceptions import ValidationError
 
@@ -31,7 +32,7 @@ README = "README.md"
 FIELDS_CSV = "fields.csv"
 # Repositories keep files by name, with no folders: a table is `data-<name>.csv`.
 DATA_PREFIX = "data-"
-COPY_NAME = "civex-release.zip"
+COPY_NAME = release_views.COPY_NAME
 # The files a release cites, zipped, because a repository takes a limited
 # number of files and a zip keeps the record folders. One zip when it is
 # small, `files-001.zip`, `files-002.zip`... when it is split.
@@ -83,7 +84,7 @@ _RESERVED = {
         "release.json",
         "CITATION.cff",
         "datacite.json",
-        "civex-release.zip",
+        release_views.COPY_NAME,
     )
 }
 
@@ -444,6 +445,7 @@ def render_readme(
     loose_files: bool = False,
     processing: bool = False,
     split: bool = False,
+    views: Iterable[str] = (release_views.CIVEX, release_views.DATACITE),
 ) -> str:
     """README.md for the deposit: what this is, who made it, how to cite it
     (with its DOI when `facts.doi` is set) and what each file holds."""
@@ -507,12 +509,19 @@ def render_readme(
             "passwords, keys, machine details or logs)."
         )
     lines += _left_out(counts.get("omitted"))
+    views = set(views)
+    lines.append(
+        "- `manifest-sha256.txt`, `release.json`, `CITATION.cff`: a checksum "
+        "for every file, the release's details and its citation."
+    )
+    if release_views.DATACITE in views:
+        lines.append("- `datacite.json`: its DataCite metadata record.")
+    if release_views.CIVEX in views:
+        lines.append(
+            f"- `{COPY_NAME}`: the records in Civex's own format. Import it in "
+            "Civex to get the project back, with its structure."
+        )
     lines += [
-        "- `manifest-sha256.txt`, `release.json`, `CITATION.cff` (and `datacite.json` "
-        "when the citation names a publisher): a checksum for every file, the "
-        "release's details, its citation and its DataCite metadata record.",
-        f"- `{COPY_NAME}`: the records in Civex's own format. Import it in Civex "
-        "to get the project back, with its structure.",
         "",
         f"Content hash: `{facts.content_hash}`",
         "",
@@ -581,6 +590,7 @@ _RECORD_LINE = (
     "updated_at",
 )
 _RELEASE_JSON = (
+    "views",
     "name",
     "title",
     "description",
@@ -623,6 +633,14 @@ def public_copy(src: zipfile.ZipFile, dst: zipfile.ZipFile) -> list[str]:
     records, so memory does not grow with their number."""
     left_out: list[str] = []
     names = set(src.namelist())
+
+    def entry(member: str) -> zipfile.ZipInfo:
+        # A fixed date, so the same release gives the same bytes every time
+        # (a release view is generated, never kept: `release_views`).
+        info = zipfile.ZipInfo(member, date_time=(1980, 1, 1, 0, 0, 0))
+        info.compress_type = dst.compression
+        return info
+
     for name in src.namelist():
         if name.endswith("/"):
             continue
@@ -631,21 +649,24 @@ def public_copy(src: zipfile.ZipFile, dst: zipfile.ZipFile) -> list[str]:
             kept = _only(raw, _BUNDLE_MANIFEST)
             if "workflows" in kept:
                 kept["workflows"] = 0
-            dst.writestr(name, json.dumps(kept, indent=1))
+            dst.writestr(entry(name), json.dumps(kept, indent=1))
         elif name == rules.STRUCTURE_JSON:
             dst.writestr(
-                name,
+                entry(name),
                 json.dumps(
                     rules.public_structure(json.loads(src.read(name))), indent=1
                 ),
             )
         elif name == rules.RELEASE_JSON:
             dst.writestr(
-                name,
+                entry(name),
                 json.dumps(public_release_json(json.loads(src.read(name))), indent=1),
             )
         elif name == "records.jsonl":
-            with src.open(name) as f, dst.open(name, "w", force_zip64=True) as out:
+            with (
+                src.open(name) as f,
+                dst.open(entry(name), "w", force_zip64=True) as out,
+            ):
                 for raw_line in f:
                     if not raw_line.strip():
                         continue
@@ -658,7 +679,10 @@ def public_copy(src: zipfile.ZipFile, dst: zipfile.ZipFile) -> list[str]:
                     )
         elif name in _VERBATIM:
             # Streamed: the record hashes grow with the records.
-            with src.open(name) as f, dst.open(name, "w", force_zip64=True) as out:
+            with (
+                src.open(name) as f,
+                dst.open(entry(name), "w", force_zip64=True) as out,
+            ):
                 shutil.copyfileobj(f, out, 1 << 16)
         else:
             left_out.append(name)

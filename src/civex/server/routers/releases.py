@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from civex import fs_open
 from civex.context import AppContext
 from civex.domain import release as rules
+from civex.domain import release_views
 from civex.domain.dtos import ReleaseDTO
 from civex.domain.exceptions import CivexError, NotFoundError, ValidationError
 from civex.domain.file_access import (
@@ -64,6 +65,10 @@ class ReleaseMetadata(BaseModel):
         default=None,
         description="Corrections to the release's frozen copy of the project's citation (the parts sent change; never its title or description). Not taken when a release is made: it freezes the project's.",
     )
+    views: list[str] | None = Field(
+        default=None,
+        description="The views it offers (see `view_options`): what every download and deposit of it gives. Not part of its content.",
+    )
 
     def values(self) -> dict[str, Any]:
         out = self.model_dump(exclude_unset=True)
@@ -91,6 +96,10 @@ class ReleaseCreateRequest(ReleaseScopeRequest):
         default=None,
         description="Make it from this capture (POST /releases/captures): the data as it was when taken, which is also its date. Give no scope with it.",
     )
+    views: list[str] | None = Field(
+        default=None,
+        description="The views it offers (civex, bagit, datapackage, datacite); all of them when not given.",
+    )
 
     def chosen_scope(self) -> Any:
         """The scope asked for; None beside a capture when none was given (a
@@ -117,6 +126,14 @@ class CitationPreviewRequest(BaseModel):
 
 class ReasonRequest(BaseModel):
     reason: str = Field(description="Why, in plain words.")
+
+
+class ViewOption(BaseModel):
+    key: str = Field(description="What it is called in `views`.")
+    label: str
+    line: str = Field(description="What it is for, in one line.")
+    version: str = Field(description="The version of the standard it is written in.")
+    default: bool = Field(description="Whether a new release offers it.")
 
 
 class ReleaseResponse(BaseModel):
@@ -162,6 +179,16 @@ class ReleaseResponse(BaseModel):
     )
     yanked_by: str | None
     yanked_reason: str | None
+    views: list[str] = Field(
+        description="The views it offers: what every download and deposit of it gives, besides release.json and CITATION.cff."
+    )
+    view_options: list[ViewOption] = Field(
+        description="Every view a release can offer, in order."
+    )
+    view_problems: dict[str, list[str]] = Field(
+        default_factory=dict,
+        description="Why a view it offers can't be made now (DataCite without a publisher), by view.",
+    )
     file_name: str = Field(description="The name the bundle is saved under.")
     compare_in_background: bool = Field(
         default=False,
@@ -169,11 +196,24 @@ class ReleaseResponse(BaseModel):
     )
 
     @classmethod
-    def from_dto(cls, r: ReleaseDTO) -> "ReleaseResponse":
+    def from_dto(
+        cls, r: ReleaseDTO, view_problems: dict[str, list[str]] | None = None
+    ) -> "ReleaseResponse":
         d = r.to_dict()
         d.setdefault("local_seq", None)
         return cls(
             **d,
+            view_options=[
+                ViewOption(
+                    key=v.key,
+                    label=v.label,
+                    line=v.line,
+                    version=v.version,
+                    default=v.key in release_views.DEFAULT,
+                )
+                for v in release_views.VIEWS
+            ],
+            view_problems=view_problems or {},
             file_name=f"release-{r.name}.civex.zip",
             compare_in_background=int(r.counts.get("records") or 0)
             > COMPARE_INLINE_MAX,
@@ -330,11 +370,6 @@ class ReleaseExportRequest(BaseModel):
         "`<folder>/<name>`), instead of a drive's exports folder. With `link` "
         "the files are linked where that is possible there and copied where "
         "it is not.",
-    )
-    with_copy: bool = Field(
-        default=True,
-        description="Also put the release's bundle of records in the folder, "
-        "so what was exported can be read back into a civex project.",
     )
     allow_partial: bool = Field(
         default=False, description="Make it with what can be reached."
@@ -523,6 +558,7 @@ def create_release(
             progress=progress,
             publish=body.publish,
             capture=body.capture,
+            views=body.views,
         )
     ctx.commit()
     return ReleaseResponse.from_dto(made)
@@ -560,7 +596,8 @@ def discard_capture(capture_id: str, ctx: AppContext = Depends(get_ctx)):
 @router.get("/releases/{name}", response_model=ReleaseResponse)
 def get_release(name: str, ctx: AppContext = Depends(get_ctx)):
     """One release's citation details and manifest, by name or id."""
-    return ReleaseResponse.from_dto(ctx.release_svc.get(name))
+    release = ctx.release_svc.get(name)
+    return ReleaseResponse.from_dto(release, ctx.release_svc.view_problems(release))
 
 
 @router.patch("/releases/{name}", response_model=ReleaseResponse)
@@ -572,8 +609,9 @@ def correct_release(
     sent). The project's citation is not changed. Its content never changes;
     the correction is in history."""
     release = ctx.release_svc.correct(name, **body.values())
+    problems = ctx.release_svc.view_problems(release)
     ctx.commit()
-    return ReleaseResponse.from_dto(release)
+    return ReleaseResponse.from_dto(release, problems)
 
 
 @router.post("/releases/{name}/withdraw", response_model=ReleaseResponse)
@@ -685,10 +723,11 @@ def export_release_files(
 ):
     """Make a folder of the release's files, as any export makes one (`link`:
     on the drive holding most of them, hard links where it can; `copy`: copies
-    on `volume`; or in any `folder` of this computer), made a BagIt bag: the
-    files under `data/files/`, beside them in `data/` the tables and
-    `datapackage.json`, `release.json`, `CITATION.cff` and, unless `with_copy`
-    is false, the release's records, which `POST /bundle/import` reads back. 409 as an export when files are
+    on `volume`; or in any `folder` of this computer): the files under
+    `data/files/`, beside them in `data/` the views the release offers (its
+    records as `POST /bundle/import` reads them back, the tables and
+    `datapackage.json`, `datacite.json`), `release.json` and `CITATION.cff`,
+    and with BagIt ticked the folder made a bag. 409 as an export when files are
     out of reach or the drive can't be written to."""
     try:
         with ctx.release_svc.file_access(name) as (access, selection):
@@ -722,7 +761,6 @@ def export_release_files(
                 name,
                 Path(result.dest),
                 plan,
-                with_copy=body.with_copy,
                 access=access,
                 selection=selection,
             )

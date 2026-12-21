@@ -154,7 +154,7 @@ def test_the_readme_cites_with_the_doi_and_names_what_is_inside():
     assert "https://doi.org/10.5072/zenodo.1" in text
     assert "1,200 records, 3 files" in text
     assert "`data-Cores.csv`" in text and "`files.zip`" in text and "fields.csv" in text
-    assert "civex-release.zip" in text and "sha256:abc" in text
+    assert "bundle.civex.zip" in text and "sha256:abc" in text
     assert "hub" not in text.lower()
 
 

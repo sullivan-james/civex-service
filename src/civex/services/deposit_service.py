@@ -35,6 +35,7 @@ from typing import Any, BinaryIO, cast
 from civex.domain import deposit as rules
 from civex.domain import permissions
 from civex.domain import release as release_rules
+from civex.domain import release_views
 from civex.domain.exceptions import NotAllowedError, ValidationError
 from civex.domain.permissions import Permissions
 from civex.services.archive import write_zip
@@ -51,6 +52,11 @@ from civex.services.deposit_target import (
 )
 from civex.services import release_package as package
 from civex.services.release_service import BAG_MANIFEST, ReleaseService
+
+# The views a deposit sends, when the release offers them: those that are
+# flat files. A bag and a Data Package need their folders, which a
+# repository does not keep.
+DEPOSIT_VIEWS = frozenset({release_views.CIVEX, release_views.DATACITE})
 
 # (what is being sent, bytes sent so far, bytes in all)
 OnProgress = Callable[[str, int, int], None]
@@ -452,7 +458,7 @@ class DepositService:
             ):
                 # One table for each kind of record, beside the files: the
                 # same tables as a release's Data Package.
-                selection = self._releases.with_tables(name, selection)
+                selection = self._releases.with_tables(name, selection, always=True)
                 plan = files.plan_whole(selection, fetch=True, scratch=Path(tmp))
                 try:
                     yield _Package(
@@ -502,11 +508,12 @@ class _Package:
                 "be deposited."
             )
         self._entries = files.zip_entries(plan)
-        (self.tmp / "tables").mkdir()
         taken: set[str] = set()
+        # The tables of a release's Data Package (one writer), sent loose as
+        # `data-<kind>.csv` so a repository previews them.
         self._tables = [
-            (rules.table_name(rel, taken), path)
-            for rel, path in files.write_tables(selection, plan, self.tmp / "tables")
+            (rules.table_name(Path(t.path).name, taken), g.path)
+            for t, g in package.write_tables(files, selection, plan, self.tmp)
         ]
         self._structure = self._read_structure()
         self._dictionary = rules.render_fields_csv(self._structure)
@@ -517,7 +524,8 @@ class _Package:
         # repository's limit on files; else zipped in parts.
         others = (
             4  # README, manifest, release.json, CITATION.cff
-            + 1  # the copy of the records
+            # the copy of the records, datacite.json
+            + sum(1 for v in release.views if v in DEPOSIT_VIEWS)
             + len(self._tables)
             + (1 if self._dictionary.count("\n") > 1 else 0)
             + (1 if self.processing_text else 0)
@@ -634,6 +642,7 @@ class _Package:
                 loose_files=self.loose_files,
                 processing=bool(self.processing_text),
                 split=bool(self.records),
+                views=[v for v in self.release.views if v in DEPOSIT_VIEWS],
             ),
             encoding="utf-8",
         )
@@ -656,23 +665,22 @@ class _Package:
             )
             loose[rules.FILES_INDEX] = out / rules.FILES_INDEX
         # Flat, as a repository keeps files: the manifest names each file
-        # by its path in the files zips, and what the release says about
-        # itself goes beside it (a bag needs folders).
+        # by its path in the files zips. Of the views the release offers,
+        # those that stand alone as flat files (`DEPOSIT_VIEWS`), from the
+        # same generator as a download's; then release.json and the citation.
         package.write_manifest(out / BAG_MANIFEST, self._plan)
         loose[BAG_MANIFEST] = out / BAG_MANIFEST
-        for member, path in self.svc._releases.write_beside(self.name, out, doi):
+        views = self.svc._releases.views(
+            self.name, self._plan, doi=doi, only=DEPOSIT_VIEWS
+        )
+        for g in views.files:
+            member = Path(g.rel).name
+            shutil.copyfile(g.path, out / member)
+            loose[member] = out / member
+        for member, path in self.svc._releases.write_beside(
+            self.name, out, doi, views.entries
+        ):
             loose[member] = path
-        copy = out / rules.COPY_NAME
-        if not copy.exists():
-            # The records in Civex's own format, from the allowlist: the
-            # release's bundle itself is not sent as it is.
-            with self.svc._releases.open_bundle(self.name) as (_, source):
-                with (
-                    zipfile.ZipFile(source) as src,
-                    zipfile.ZipFile(copy, "w", zipfile.ZIP_DEFLATED) as dst,
-                ):
-                    rules.public_copy(src, dst)
-        loose[rules.COPY_NAME] = copy
         self._loose = loose
 
     def _bytes(self, r: range) -> int:

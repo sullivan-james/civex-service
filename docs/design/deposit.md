@@ -45,9 +45,14 @@ longer has starts again.
 release's Data Package, `release_package.table_spec`), `fields.csv` (the data
 dictionary), `files.zip` or `files-001.zip`... (the cited files, in record
 folders; split so the file count fits the repository), `manifest-sha256.txt`,
-`release.json`, `CITATION.cff`, `datacite.json` (when the citation names a
-publisher) and `civex-release.zip` (the records in Civex's
-own format). Each zip is built in a scratch folder, sent and removed, so disk
+`release.json`, `CITATION.cff` and, of the formats the release offers
+(`domain/release_views.py`), those that are flat files
+(`deposit_service.DEPOSIT_VIEWS`): `datacite.json` (when the citation names
+a publisher) and `bundle.civex.zip` (the records in Civex's own format). They
+come from the same generator as a download's (`release_package.generate`),
+so their hashes are the ones `release.json` names. A bag and a Data Package
+need folders, which a repository does not keep: a deposit does not send them
+(the tables go as `data-<kind>.csv`). Each zip is built in a scratch folder, sent and removed, so disk
 and memory stay bounded.
 
 ## Order of a deposit

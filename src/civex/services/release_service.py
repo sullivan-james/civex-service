@@ -65,8 +65,10 @@ from civex.domain import permissions
 from civex.domain import citation as citing
 from civex.domain.citation import CITATION_ID, CITATION_KIND
 from civex.domain import release as rules
+from civex.domain import release_views
 from civex.domain.crosswalk import bagit
 from civex.domain.crosswalk.datacite import DATACITE
+from civex.domain.deposit import public_copy
 from civex.domain.release import ReleaseScope
 from civex.domain.release_rules import fit_advice
 from civex.domain import bundle as spec
@@ -100,8 +102,6 @@ from civex.services.release_estimate import estimate as estimate_release
 # The RecordQuery fields a release's scope may hold (`sort` is not a scope).
 # What a folder of a release's files carries beside them.
 BAG_MANIFEST = bagit.MANIFEST
-# The release's records in Civex's own format, in a bag's payload.
-COPY_NAME = "bundle" + EXTENSION
 # Refused while this copy has changes its authority hasn't got.
 _UNSENT = (
     "This computer has {n} change{s} the server hasn't got yet: sync first, so "
@@ -652,6 +652,7 @@ class ReleaseService:
         progress: Progress | None = None,
         publish: bool = True,
         capture: str | uuid.UUID | None = None,
+        views: list[str] | None = None,
     ) -> ReleaseDTO:
         """Freeze `scope` as a release named `name`: write the bundle of its
         records, hash it, keep it in the object store, record the manifest and
@@ -668,7 +669,8 @@ class ReleaseService:
 
         Who made the data, its licence and the rest are the project's
         citation (`project_citation`), frozen into the release now; its
-        title and description are the citation's unless given here."""
+        title and description are the citation's unless given here. It
+        offers `views` (`domain.release_views`; the default set when None)."""
         self._permissions.require(permissions.RELEASE)
         name = rules.check_name(name)
         cited = citing.Citation.from_dict(self._repo.project_citation())
@@ -679,6 +681,7 @@ class ReleaseService:
                 if description is None
                 else description,
                 "doi": doi,
+                "views": list(release_views.DEFAULT) if views is None else views,
             }
         )
         if self._repo.get_by_name(name) is not None:
@@ -774,6 +777,7 @@ class ReleaseService:
                 description=meta.get("description"),
                 citation=citing.Citation.from_dict(cited.frozen()),
                 doi=meta.get("doi"),
+                views=meta["views"],
                 scope=scope.to_dict(),
                 content_hash=hashed.content_hash,
                 bundle_sha256="",
@@ -937,6 +941,7 @@ class ReleaseService:
             self._audit.log_change(
                 "delete", "release", release.id, release.to_dict(), None
             )
+        package.forget(self.scratch, str(release.id))
 
     def plan_yank(self, name: str) -> YankPlan:
         """What yanking would give up, counted by the clean-up's own rule
@@ -1012,6 +1017,7 @@ class ReleaseService:
             updated_at=now,
         )
         self._log("update", release, after)
+        package.forget(self.scratch, str(release.id))
         return after
 
     def verify(
@@ -1239,57 +1245,129 @@ class ReleaseService:
         with self.file_access(name, inventory=True) as (access, selection):
             return access.plan(selection, progress=progress)
 
+    def views(
+        self,
+        name: str,
+        plan: FilePlan,
+        access: Any = None,
+        selection: FileSelection | None = None,
+        doi: str | None = None,
+        only: frozenset[str] | None = None,
+    ) -> package.Views:
+        """The views the release offers (`release.views`), generated from it
+        (`release_package.generate`: cached under a hash of what they are
+        made from, one copy per release, made again when missing). `plan` is
+        its files' plan; with the Data Package ticked it must hold the tables
+        of `with_tables`, and `access`/`selection` write them. `doi` is
+        written in place of the release's own (a deposit's reserved DOI).
+        `only`: of the views it offers, just these (what a deposit sends)."""
+        release = self.get(name)
+        self.require_published(release)
+        offered = [v for v in release.views if only is None or v in only]
+        structure = self.release_structure(name)
+        facts = self.facts(release, structure)
+        if doi:
+            facts = dataclasses.replace(facts, doi=doi)
+        key = release_views.cache_key(
+            content=release.content_hash,
+            name=release.name,
+            title=release.title,
+            description=release.description,
+            citation=release.citation.frozen(),
+            doi=facts.doi,
+            project=facts.project_id,
+            views=offered,
+            files=[plan.total, plan.available],
+            civex=__version__,
+        )
+
+        def make(
+            folder: Path, views: list[str]
+        ) -> tuple[dict[str, list[package.Generated]], dict[str, list[str]]]:
+            data = folder / bagit.PAYLOAD
+            data.mkdir(parents=True, exist_ok=True)
+            made: dict[str, list[package.Generated]] = {}
+            skipped: dict[str, list[str]] = {}
+            if release_views.CIVEX in views:
+                # The records in Civex's own format, from the allowlist: the
+                # bundle itself never leaves as it is.
+                copy = data / package.COPY_NAME
+                with self._bundle(release) as source:
+                    with (
+                        zipfile.ZipFile(source) as src,
+                        zipfile.ZipFile(copy, "w", zipfile.ZIP_DEFLATED) as dst,
+                    ):
+                        public_copy(src, dst)
+                made[release_views.CIVEX] = [
+                    package.generated(bagit.PAYLOAD + package.COPY_NAME, copy)
+                ]
+            if release_views.DATACITE in views:
+                problems = DATACITE.problems(facts)
+                if problems:
+                    skipped[release_views.DATACITE] = problems
+                else:
+                    made[release_views.DATACITE] = []
+                    for member, body in DATACITE.export("release", facts).items():
+                        (data / member).write_bytes(body)
+                        made[release_views.DATACITE].append(
+                            package.generated(bagit.PAYLOAD + member, data / member)
+                        )
+            if release_views.DATAPACKAGE in views:
+                if access is None or selection is None or not plan.tables:
+                    raise ValueError("A Data Package needs the plan's tables")
+                tables = package.write_tables(access, selection, plan, data)
+                made[release_views.DATAPACKAGE] = [g for _, g in tables] + [
+                    package.write_datapackage(
+                        facts, structure, [t for t, _ in tables], plan, data
+                    )
+                ]
+            if release_views.BAGIT in views:
+                made[release_views.BAGIT] = []  # the bag is made around them
+            return made, skipped
+
+        return package.generate(
+            key=key,
+            release_id=str(release.id),
+            scratch=self.scratch,
+            views=offered,
+            make=make,
+        )
+
+    def view_problems(self, release: ReleaseDTO) -> dict[str, list[str]]:
+        """Why a view the release offers can't be made now, by view (a
+        DataCite record needs a publisher): it is left out until then."""
+        if release_views.DATACITE not in release.views:
+            return {}
+        problems = DATACITE.problems(self.facts(release))
+        return {release_views.DATACITE: problems} if problems else {}
+
     def write_bag(
         self,
         name: str,
         dest: Path,
         plan: FilePlan,
-        doi: str | None = None,
-        with_copy: bool = False,
         access: Any = None,
         selection: FileSelection | None = None,
+        doi: str | None = None,
     ) -> list[tuple[str, Path]]:
-        """Make `dest` a BagIt bag of the release (`release_package`): its
-        stored files are under `data/files/` as `plan` lays them out (put
-        there by the export, or into the zip by the caller); this writes the
-        rest of the payload into `data/` (`release.json`, `CITATION.cff`,
-        `datacite.json` and, with `with_copy`, the records in Civex's own
-        format; with `access` and `selection`, whose plan has the tables of
-        `release_package.table_spec`, the tables and `datapackage.json`), the
-        manifest over all of it, `bag-info.txt`, `bagit.txt` and
-        the tag manifest. Returns (path in the bag, file) for each file it
-        wrote. `doi` is written in place of the release's own (a deposit's
-        reserved DOI, not on the release until the deposit is published)."""
+        """Lay the release out at `dest` with the views it offers
+        (`release_package`): its stored files are under `data/files/` as
+        `plan` lays them out (put there by the export, or into the zip by the
+        caller); this writes the generated views into `data/`, then
+        `release.json` (naming each view, its version and hash) and
+        `CITATION.cff`, and with BagIt ticked makes the folder a bag. Returns
+        (path in the folder, file) for each file it wrote."""
         release = self.get(name)
-        self.require_published(release)
+        views = self.views(name, plan, access, selection, doi)
         data = dest / bagit.PAYLOAD
         data.mkdir(parents=True, exist_ok=True)
-        payload = [
+        payload = package.place(views, dest)
+        payload += [
             package.generated(bagit.PAYLOAD + member, path)
-            for member, path in self.write_beside(name, data, doi)
+            for member, path in self.write_beside(name, data, doi, views.entries)
         ]
-        if access is not None and selection is not None and plan.tables:
-            # The Data Package: the tables (`package.table_spec`) and
-            # `datapackage.json` describing them and the files.
-            structure = self.release_structure(name)
-            facts = self.facts(release, structure)
-            if doi:
-                facts = dataclasses.replace(facts, doi=doi)
-            tables = package.write_tables(access, selection, plan, data)
-            payload += [g for _, g in tables]
-            payload.append(
-                package.write_datapackage(
-                    facts,
-                    structure,
-                    [t for t, _ in tables],
-                    plan,
-                    data,
-                )
-            )
-        if with_copy:
-            copy = data / COPY_NAME
-            self.write_copy(name, copy)
-            payload.append(package.generated(bagit.PAYLOAD + COPY_NAME, copy))
+        if release_views.BAGIT not in release.views:
+            return [(g.rel, g.path) for g in payload]
         cited = release.cited
         creators = cited.creators
         doi = doi or release.doi
@@ -1309,18 +1387,27 @@ class ReleaseService:
         )
         return package.write_bag(dest, plan, payload, info)
 
-    def with_tables(self, name: str, selection: FileSelection) -> FileSelection:
-        """`selection` with the release's tables (`release_package.table_spec`),
-        for a plan that `write_bag` writes them from."""
+    def with_tables(
+        self, name: str, selection: FileSelection, always: bool = False
+    ) -> FileSelection:
+        """`selection` with the release's tables (`release_package.table_spec`)
+        when it offers a Data Package (or `always`: a deposit sends them
+        anyway), for a plan that `views` writes them from."""
+        if not always and release_views.DATAPACKAGE not in self.get(name).views:
+            return selection
         spec = package.table_spec(self.release_structure(name))
         return dataclasses.replace(selection, tables=[spec])
 
     def write_beside(
-        self, name: str, dest: Path, doi: str | None = None
+        self,
+        name: str,
+        dest: Path,
+        doi: str | None = None,
+        views: list[dict[str, Any]] | None = None,
     ) -> list[tuple[str, Path]]:
-        """Write what the release says about itself into `dest`:
-        `release.json`, `CITATION.cff` and, when the citation has what
-        DataCite needs, `datacite.json`. Returns (name, file) for each."""
+        """Write what comes with every view of the release into `dest`:
+        `release.json` (with `views`, each view's name, version and hash)
+        and `CITATION.cff`. Returns (name, file) for each."""
         release = self.get(name)
         self.require_published(release)
         facts = self.facts(release, self.release_structure(release.name))
@@ -1328,10 +1415,12 @@ class ReleaseService:
         if doi:
             facts = dataclasses.replace(facts, doi=doi)
             manifest["doi"] = doi
+        if views is not None:
+            manifest["views"] = views
         written = {
             rules.RELEASE_JSON: json.dumps(manifest, indent=1),
             rules.CITATION_CFF: rules.citation_cff(facts),
-        } | _metadata_records(facts)
+        }
         out = []
         for member, text in written.items():
             (dest / member).write_text(text, encoding="utf-8")

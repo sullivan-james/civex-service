@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any, NamedTuple
 
 from civex.domain.citation import Citation
+from civex.domain.release_views import DEFAULT as DEFAULT_VIEWS
 from civex.domain.file_refs import media_type_of
 from civex.domain.naming import display_label
 from civex.domain.templating import from_field_list
@@ -1033,6 +1034,9 @@ class ReleaseDTO:
     yanked_reason: str | None = None
     # None while held back unpublished (it can still be discarded).
     published_at: datetime | None = None
+    # The views it offers (`domain.release_views`): what every download and
+    # deposit of it gives. Not part of its content.
+    views: list[str] = field(default_factory=lambda: list(DEFAULT_VIEWS))
 
     def to_dict(self) -> dict[str, Any]:
         def iso(v: datetime | None) -> str | None:
@@ -1062,6 +1066,7 @@ class ReleaseDTO:
             "yanked_at": iso(self.yanked_at),
             "yanked_by": self.yanked_by,
             "yanked_reason": self.yanked_reason,
+            "views": list(self.views),
         }
         if self.local_seq is not None:
             out["local_seq"] = self.local_seq

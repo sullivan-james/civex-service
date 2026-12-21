@@ -7,6 +7,7 @@ changed since; who may; and what it costs."""
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import zipfile
@@ -546,6 +547,25 @@ def test_gathering_a_release_moves_only_its_own_pointers(ctx, tmp_path):
 # -- getting the data out -----------------------------------------------------
 
 
+def _export(ctx, name="release-v1"):
+    with ctx.release_svc.file_access("v1") as (access, selection):
+        selection = ctx.release_svc.with_tables("v1", selection)
+        plan = access.plan(selection, fetch=True)
+        result = access.export_managed(
+            selection,
+            name,
+            "copy",
+            plan=dataclasses.replace(plan, tables=[]),
+            prefix=release_package.FILES,
+        )
+        dest = Path(result.dest)
+        written = ctx.release_svc.write_bag(
+            "v1", dest, plan, access=access, selection=selection
+        )
+        access.add_to_export(dest, written)
+    return dest
+
+
 def test_the_files_come_out_as_a_valid_bagit_bag(ctx, study):
     import bagit as bagit_lib
 
@@ -553,13 +573,7 @@ def test_the_files_come_out_as_a_valid_bagit_bag(ctx, study):
     plan = ctx.release_svc.file_plan("v1")
     assert [i.path for i in plan.items] == ["A/p.jpg"]
     assert plan.complete
-    with ctx.release_svc.file_access("v1") as (access, selection):
-        result = access.export_managed(
-            selection, "release-v1", "copy", prefix=release_package.FILES
-        )
-        dest = Path(result.dest)
-        written = ctx.release_svc.write_bag("v1", dest, plan, with_copy=True)
-        access.add_to_export(dest, written)
+    dest = _export(ctx)
     assert (dest / "data" / "files" / "A" / "p.jpg").read_bytes() == b"a photo"
     manifest = (dest / BAG_MANIFEST).read_text().splitlines()
     assert f"{study['photo'].sha256}  data/files/A/p.jpg" in manifest
@@ -568,36 +582,38 @@ def test_the_files_come_out_as_a_valid_bagit_bag(ctx, study):
         "data/release.json",
         "data/CITATION.cff",
         "data/bundle.civex.zip",
+        "data/datapackage.json",
+        "data/tables/site.csv",
+        "data/tables/sample.csv",
     }
     data = dest / "data"
     assert json.loads((data / rules.RELEASE_JSON).read_text())["name"] == "v1"
     bag = bagit_lib.Bag(str(dest))
     bag.validate()  # raises when it isn't a valid bag
-    assert bag.info["Payload-Oxum"].endswith(".4")
-    assert (
-        bag.info["Bagging-Date"]
-        == ctx.release_svc.get("v1").created_at.date().isoformat()
-    )
+    assert bag.info["Payload-Oxum"].endswith(".7")
+    made = ctx.release_svc.get("v1").created_at.date().isoformat()
+    assert bag.info["Bagging-Date"] == made
     # The marker names the bag's files: removing the export removes them all.
     ctx.file_access_svc.remove_export(dest)
     assert not dest.exists()
 
 
-def test_a_bag_is_the_same_bag_whenever_it_is_made(ctx, study, tmp_path):
+def test_a_bag_is_the_same_bag_whenever_it_is_made(ctx, study, monkeypatch):
     _make(ctx)
-    plan = ctx.release_svc.file_plan("v1")
     made = []
     for n in (1, 2):
-        dest = tmp_path / str(n)
-        dest.mkdir()
-        ctx.release_svc.write_bag("v1", dest, plan)
+        dest = _export(ctx, f"release-{n}")
         made.append(
             {
                 p.relative_to(dest).as_posix(): p.read_bytes()
                 for p in dest.rglob("*")
-                if p.is_file()
+                if p.is_file() and p.name != ".civex-export.json"
             }
         )
+        # Made again from nothing, not from the cached copy.
+        fresh = Path(str(dest) + "-scratch")
+        fresh.mkdir()
+        monkeypatch.setattr(ctx.release_svc, "scratch", fresh)
     assert made[0] == made[1]
 
 

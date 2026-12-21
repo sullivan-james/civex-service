@@ -109,8 +109,8 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `record.dataset_id` | none |  | a kind's table holds its records of every collection, with no collection column | [yes](https://datapackage.org/standard/data-resource/) |
 | `record.schema_id` | exact | `which resource (table) the row is in` |  | [yes](https://datapackage.org/standard/data-resource/) |
 | `record.parent_record_id` | exact | `a parent_record_id column with foreignKeys` |  | [yes](https://datapackage.org/standard/table-schema/) |
-| `record.created_at` | exact | `a created_at column, type: datetime` |  | [yes](https://datapackage.org/standard/table-schema/) |
-| `record.updated_at` | exact | `an updated_at column, type: datetime` |  | [yes](https://datapackage.org/standard/table-schema/) |
+| `record.created_at` | none |  | a release's tables leave out when each record was made and changed: history, which the Civex copy keeps | [yes](https://datapackage.org/standard/table-schema/) |
+| `record.updated_at` | none |  | a release's tables leave out when each record was made and changed: history, which the Civex copy keeps | [yes](https://datapackage.org/standard/table-schema/) |
 | `record.missing_value` | exact | `missingValues` | civex writes a blank | [yes](https://datapackage.org/standard/table-schema/) |
 | `file` | exact | `a Data Resource with path` |  | [yes](https://datapackage.org/standard/data-resource/) |
 | `file.sha256` | exact | `hash (sha256:...)` |  | [yes](https://datapackage.org/standard/data-resource/) |

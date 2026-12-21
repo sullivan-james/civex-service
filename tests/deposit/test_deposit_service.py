@@ -72,7 +72,7 @@ def test_a_release_is_deposited_published_and_its_doi_written_back(study, fake):
         "README.md",
         "fields.csv",
         "files-index.csv",
-        "civex-release.zip",
+        "bundle.civex.zip",
         "manifest-sha256.txt",
         "release.json",
         "CITATION.cff",
@@ -196,7 +196,7 @@ def test_a_release_too_big_for_one_record_is_split_across_several(study, fake):
     state = result.state
     assert state.records == len(fake.records) >= 2
     first, *rest = [fake.records[h.draft_id] for h in state.holders()]
-    assert "README.md" in first["files"] and "civex-release.zip" in first["files"]
+    assert "README.md" in first["files"] and "bundle.civex.zip" in first["files"]
     assert all(
         set(r["files"]) <= {f"files-{i:03d}.zip" for i in range(1, 9)} for r in rest
     )

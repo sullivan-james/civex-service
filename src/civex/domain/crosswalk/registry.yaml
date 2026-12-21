@@ -145,6 +145,7 @@ unmapped:
   release.withdrawn_reason: "the host's own tombstone detail"
   release.yanked_by: "the host's own tombstone detail"
   release.yanked_reason: "the host's own tombstone detail"
+  release.views: "which open standards the release is offered in: written into release.json as each view's name, version and hash"
 
 concepts:
 
@@ -498,11 +499,11 @@ concepts:
     json_schema: {grade: lossy, term: "type: string, format: uuid", loses: "that the id must be the parent's", source: json_schema_validation, verified: true}
     ro_crate: {grade: exact, term: "isPartOf"}
   record.created_at:
-    frictionless: {grade: exact, term: "a created_at column, type: datetime", source: fl_table_schema, verified: true}
+    frictionless: {grade: none, note: "a release's tables leave out when each record was made and changed: history, which the Civex copy keeps", source: fl_table_schema, verified: true}
     json_schema: {grade: exact, term: "format: date-time", source: json_schema_validation, verified: true}
     ro_crate: {grade: exact, term: "dateCreated"}
   record.updated_at:
-    frictionless: {grade: exact, term: "an updated_at column, type: datetime", source: fl_table_schema, verified: true}
+    frictionless: {grade: none, note: "a release's tables leave out when each record was made and changed: history, which the Civex copy keeps", source: fl_table_schema, verified: true}
     json_schema: {grade: exact, term: "format: date-time", source: json_schema_validation, verified: true}
     ro_crate: {grade: exact, term: "dateModified"}
   record.missing_value:

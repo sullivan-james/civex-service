@@ -260,6 +260,10 @@ def project_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def ctx(project_dir: Path):
     """An AppContext wired against the temp project, for service-level tests."""
     context = build_local_context(load_config())
+    # Scratch work (a release's views are cached there) on the test's disk,
+    # never the shared temporary folder.
+    context.release_svc.scratch = project_dir / "_scratch"
+    context.release_svc.scratch.mkdir(exist_ok=True)
     yield context
     context.close()
 

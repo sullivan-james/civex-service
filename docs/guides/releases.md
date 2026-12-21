@@ -208,9 +208,32 @@ two ways as any export:
 - **Download a zip**: offered only while the release is small enough
   (2000 files, 500 MB).
 
-Each folder and zip is a [BagIt](https://www.rfc-editor.org/rfc/rfc8493)
-bag, so it stands alone and any BagIt tool (`bagit.py --validate release-v1`)
-can check it:
+### Formats
+
+A release is kept once: its records, its frozen citation and its files by
+hash. Each format it comes in is made from that when it is asked for, the
+same bytes every time, and never kept beside it. **Formats** on the release's
+page says which ones it offers (all four for a new release); the choice is
+saved on the release, so every folder, zip and deposit of it gives the same
+set:
+
+- **Civex copy**: the records, for another Civex project to open
+  (`data/bundle.civex.zip`);
+- **BagIt**: checksums so an archive can check every file (the folder is a
+  bag);
+- **Data Package**: tables with their columns described, for any data tool
+  (`data/tables/`, `data/datapackage.json`);
+- **DataCite**: the citation as DOI registries read it (`data/datacite.json`;
+  left out, and the page says why, until the citation names a publisher).
+
+`release.json` and `CITATION.cff` always come. `release.json` names each
+format given (`views`: its version and a `sha256` over its files, as
+`<sha256>  <path>` lines sorted by path), so a download can be checked
+against it.
+
+With BagIt ticked, each folder and zip is a
+[BagIt](https://www.rfc-editor.org/rfc/rfc8493) bag, so it stands alone and
+any BagIt tool (`bagit.py --validate release-v1`) can check it:
 
 ```
 release-v1/
@@ -233,8 +256,7 @@ for (a unit, a date's precision, a field's id) is a `civex:` property beside
 it; [Open standards](../reference/standards.md) lists every one. A field's
 description stays in the project, as it does from a deposit. Each table has a
 row per record: its `id`, its parent's (`parent_record_id`), its fields (a
-location also as `<field>_lat` and `<field>_lon`), then `created_at` and
-`updated_at`.
+location also as `<field>_lat` and `<field>_lon`).
 
 `bag-info.txt` gives the release's own date (so the same release always makes
 the same bag), its DOI (else the project's id), the citation's publisher, its
