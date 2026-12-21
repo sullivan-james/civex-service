@@ -32,6 +32,8 @@ _before = sa.table(
     sa.column("counts", _JSON),
     sa.column("civex_version", sa.String()),
     sa.column("created_at", sa.DateTime()),
+    sa.column("published_at", sa.DateTime()),
+    sa.column("yanked_at", sa.DateTime()),
 )
 _after = sa.table(
     "releases", sa.column("name", sa.String()), sa.column("citation", _JSON)
@@ -58,11 +60,26 @@ def test_authors_are_split_once_and_the_newest_release_seeds_the_project(
                 {"name": "van der Berg, Jan"},
                 {"name": "Cher"},
             ],
-            "CC-BY-4.0",
+            "CC BY 4.0",
             ["seals"],
         ),
         ("v2", datetime(2026, 2, 1), [], "Our own terms", []),
+        ("v3", datetime(2026, 3, 1), [], "CC0", []),
+        (
+            "v4",
+            datetime(2026, 4, 1),
+            [],
+            "https://creativecommons.org/licenses/by-sa/4.0/",
+            [],
+        ),
     ]
+    # v2 is the newest published release that was not yanked: v3 was never
+    # published, v4 was yanked.
+    published = {
+        "v1": datetime(2026, 1, 2),
+        "v2": datetime(2026, 2, 2),
+        "v4": datetime(2026, 4, 2),
+    }
     with migration_engine.connect() as conn:
         cfg.attributes["connection"] = conn
         command.upgrade(cfg, _PRE)
@@ -83,6 +100,8 @@ def test_authors_are_split_once_and_the_newest_release_seeds_the_project(
                     counts={},
                     civex_version="2",
                     created_at=when,
+                    published_at=published.get(name),
+                    yanked_at=datetime(2026, 5, 1) if name == "v4" else None,
                 )
             )
         conn.commit()
@@ -111,6 +130,10 @@ def test_authors_are_split_once_and_the_newest_release_seeds_the_project(
             "licence": {"name": "Our own terms"},
             "resource_type": "Dataset",
         }
+        # A licence is read as the deposit code read it, so a deposit made
+        # before keeps its Zenodo licence id.
+        assert got["v3"]["licence"] == {"spdx_id": "CC0-1.0"}
+        assert got["v4"]["licence"] == {"spdx_id": "CC-BY-SA-4.0"}
         (project,) = conn.execute(sa.select(_project.c.id, _project.c.citation)).all()
         assert project.id == 1
         assert project.citation == {

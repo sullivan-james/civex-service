@@ -703,6 +703,6 @@ concepts:
     datacite: {grade: exact, term: "nameIdentifier (nameIdentifierScheme ORCID, schemeURI https://orcid.org/)", source: datacite_creator, verified: true}
   creator.affiliations:
     datacite: {grade: exact, term: "affiliation (affiliationIdentifier, affiliationIdentifierScheme ROR)", source: datacite_creator, verified: true}
-  creator.roles:
-    datacite: {grade: lossy, term: "contributorType", loses: "a creator's roles: DataCite gives a type to contributors only", source: datacite_contributor, verified: true}
+  creator.role:
+    datacite: {grade: exact, term: "contributorType (a contributor's one type)", source: datacite_contributor, verified: true}
     ro_crate: {grade: lossy, term: "Role", loses: "DataCite's role names"}

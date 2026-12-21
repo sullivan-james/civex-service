@@ -305,3 +305,25 @@ def test_renaming_a_field_is_recorded_for_the_templates_it_rewrites(
     old, new = entry_snapshots(last.old_data, last.new_data, last.delta)
     assert old["display_template"] == "{site} {rate}"
     assert new["display_template"] == "{place} {rate}"
+
+
+def test_a_citation_the_upgrade_started_has_a_create_before_its_first_update(
+    ctx: AppContext,
+) -> None:
+    from civex.db.models import ProjectCitation
+
+    # What the upgrade to typed citations leaves: a citation, never saved
+    # through civex, with no history.
+    ctx._session.add(ProjectCitation(id=1, citation={"title": "From v1"}))
+    ctx._session.flush()
+    ctx.release_svc.update_project_citation({"publisher": "Seal Lab"})
+    ctx.commit()
+    rows = [r for (k, _), rs in _entries(ctx).items() if k == "citation" for r in rs]
+    assert [r.action for r in rows] == ["create", "update"]
+    assert rows[0].new_data["title"] == "From v1"
+    assert _wrong(ctx) == []
+    # Saved through civex now: the next change is an update alone.
+    ctx.release_svc.update_project_citation({"publisher": "Seal Lab 2"})
+    ctx.commit()
+    rows = [r for (k, _), rs in _entries(ctx).items() if k == "citation" for r in rs]
+    assert [r.action for r in rows] == ["create", "update", "update"]

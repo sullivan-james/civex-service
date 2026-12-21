@@ -483,7 +483,7 @@ class _Package:
         self.facts, self.meta = facts, meta
         self._access, self._selection, self._plan = files, selection, plan
         self.tmp = tmp
-        self.problems = rules.readiness(meta)
+        self.problems = rules.readiness(meta, limits)
         if not plan.complete:
             missing = plan.total - plan.available
             self.problems.append(

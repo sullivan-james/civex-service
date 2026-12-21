@@ -15,6 +15,34 @@ from typing import Any
 from civex.domain.citation import ROR_URL, Licence, Party
 from civex.domain.deposit import RESTRICTED, DepositMetadata, TargetLimits
 
+# DataCite relatedIdentifierType -> InvenioRDM's related identifier scheme id
+# (invenio-rdm-records config.py RDM_RECORDS_IDENTIFIERS_SCHEMES, each entry's
+# `datacite`; read at commit e51da1ba5a, 2026-12-18). A kind not here is
+# refused before a deposit (`readiness`, through ZENODO_LIMITS), never sent.
+ZENODO_SCHEMES: dict[str, str] = {
+    "ARK": "ark",
+    "arXiv": "arxiv",
+    "bibcode": "ads",
+    "CSTR": "cstr",
+    "DOI": "doi",
+    "EAN13": "ean13",
+    "EISSN": "eissn",
+    "Handle": "handle",
+    "IGSN": "igsn",
+    "ISBN": "isbn",
+    "ISSN": "issn",
+    "ISTC": "istc",
+    "LISSN": "lissn",
+    "LSID": "lsid",
+    "PMID": "pmid",
+    "PURL": "purl",
+    "RRID": "rrid",
+    "UPC": "upc",
+    "URL": "url",
+    "URN": "urn",
+    "w3id": "w3id",
+}
+
 # Zenodo's published limits (developers.zenodo.org): 50 GB a record, 100 files.
 # A release larger than one record is split across several, each kept a
 # margin under those limits (45 GB, 95 files).
@@ -25,10 +53,13 @@ ZENODO_LIMITS = TargetLimits(
     multi_record=True,
     record_bytes=45 * 1000**3,
     record_files=95,
+    related_schemes=frozenset(ZENODO_SCHEMES),
 )
 
-# Licence ids InvenioRDM's vocabulary carries (lowercase SPDX). Others are sent
-# as a licence with only a title, which a record accepts.
+# Licence ids in Zenodo's vocabulary (the SPDX id lowercased; zenodo-rdm
+# app_data/vocabularies/licenses.csv, each checked 2026-12-20): every licence
+# civex knows by id (`citation.COMMON_LICENCES`). Others are sent as a
+# licence with only a title, which a record accepts.
 ZENODO_LICENCES = frozenset(
     {
         "cc-by-4.0",
@@ -40,6 +71,9 @@ ZENODO_LICENCES = frozenset(
         "cc-by-3.0",
         "cc-by-sa-3.0",
         "cc0-1.0",
+        "odbl-1.0",
+        "odc-by-1.0",
+        "pddl-1.0",
         "mit",
         "apache-2.0",
     }
@@ -180,9 +214,7 @@ def zenodo_record(
         "description": meta.description,
         "version": meta.version,
     }
-    contributors = [
-        zenodo_creator(p, role) for p in meta.contributors for role in p.roles[:1]
-    ]
+    contributors = [zenodo_creator(p, p.role) for p in meta.contributors if p.role]
     if contributors:
         metadata["contributors"] = contributors
     rights = zenodo_rights(meta.licence)
@@ -200,7 +232,7 @@ def zenodo_record(
         metadata["additional_descriptions"] = [
             {
                 "description": "Data dictionary\n\n" + meta.technical_info,
-                "type": {"id": "technical-info"},
+                "type": {"id": TECHNICAL_INFO},
             }
         ]
     related = [
@@ -214,10 +246,11 @@ def zenodo_record(
     ] + [
         {
             "identifier": r.identifier,
-            "scheme": r.scheme.lower(),
+            "scheme": ZENODO_SCHEMES[r.scheme],
             "relation_type": {"id": r.relation.lower()},
         }
         for r in meta.related_identifiers
+        if r.scheme in ZENODO_SCHEMES
     ]
     if related:
         metadata["related_identifiers"] = related
@@ -240,3 +273,29 @@ def zenodo_record(
     elif meta.doi:
         body["pids"] = {"doi": {"identifier": meta.doi, "provider": "external"}}
     return body
+
+
+TECHNICAL_INFO = "technical-info"
+
+
+def merge_published(kept: dict[str, Any], sent: dict[str, Any]) -> dict[str, Any]:
+    """A published record's metadata after civex updates it: civex replaces a
+    key only when it sends a value for it (`zenodo_record` leaves out what
+    it has nothing for), so what was set at Zenodo stays. Of the additional
+    descriptions civex owns only the technical-info one (the data
+    dictionary); the others are kept."""
+    out = dict(kept)
+    for key, value in sent.items():
+        if key == "additional_descriptions":
+            value = [
+                d
+                for d in kept.get(key) or []
+                if not (isinstance(d, dict) and _type_id(d) == TECHNICAL_INFO)
+            ] + value
+        out[key] = value
+    return out
+
+
+def _type_id(description: dict[str, Any]) -> str | None:
+    kind = description.get("type")
+    return kind.get("id") if isinstance(kind, dict) else None

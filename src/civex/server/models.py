@@ -5901,19 +5901,23 @@ class PartyModel(BaseModel):
     affiliations: list[AffiliationModel] = Field(
         default_factory=list, description="Where they work, in order."
     )
-    roles: list[str] = Field(
-        default_factory=list,
-        description="DataCite contributor types (e.g. DataCollector): at least one for a contributor.",
+    role: str | None = Field(
+        default=None,
+        description="A contributor's DataCite contributor type (e.g. DataCollector); a creator has none.",
     )
 
 
 class LicenceModel(BaseModel):
     spdx_id: str | None = Field(
         default=None,
-        description="An SPDX licence id, e.g. CC-BY-4.0 (its shape is checked, not a list).",
+        description="An SPDX id civex knows (GET /citation/lists), e.g. CC-BY-4.0: it brings its own name and address. Any other id is taken as the licence's name.",
     )
-    name: str | None = Field(default=None, description="The licence's name.")
-    url: str | None = Field(default=None, description="Where its text is.")
+    name: str | None = Field(
+        default=None, description="The licence's name (ignored with an id civex knows)."
+    )
+    url: str | None = Field(
+        default=None, description="Where its text is (ignored with an id civex knows)."
+    )
 
 
 class FundingModel(BaseModel):

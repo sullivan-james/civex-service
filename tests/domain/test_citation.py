@@ -50,15 +50,31 @@ def test_funder_ids() -> None:
         c.check_funder_id("10.1234/abc")
 
 
-def test_licence_syntax_only_with_common_names() -> None:
+def test_a_known_licence_brings_its_own_name_and_address() -> None:
     lic = c.check_licence({"spdx_id": "cc-by-4.0"})
     assert lic is not None
     assert lic.spdx_id == "CC-BY-4.0"
     assert lic.name == "Creative Commons Attribution 4.0 International"
     assert lic.url == "https://spdx.org/licenses/CC-BY-4.0.html"
-    # Not in the short list: accepted by its shape, as given.
+    # The name and address sent back from another id are never kept: the
+    # editor sends what it showed for CC-BY-4.0 with the new id.
+    changed = c.check_licence({"spdx_id": "ODbL-1.0", "name": lic.name, "url": lic.url})
+    assert changed == c.Licence(
+        spdx_id="ODbL-1.0",
+        name="Open Data Commons Open Database License v1.0",
+        url="https://spdx.org/licenses/ODbL-1.0.html",
+    )
+    # So is a stored copy read back.
+    stored = c.Citation.from_dict(
+        {"licence": {"spdx_id": "MIT", "name": "stale", "url": "https://x.org"}}
+    )
+    assert stored.licence is not None and stored.licence.name == "MIT License"
+    # An id civex doesn't know is the licence's name: no SPDX id, no
+    # made-up address.
     other = c.check_licence({"spdx_id": "EUPL-1.2"})
-    assert other is not None and other.spdx_id == "EUPL-1.2" and other.name is None
+    assert other == c.Licence(name="EUPL-1.2")
+    own = c.check_licence({"spdx_id": "LicenseRef-x", "url": "https://example.org/x"})
+    assert own == c.Licence(name="LicenseRef-x", url="https://example.org/x")
     named = c.check_licence({"name": "Our own terms", "url": "https://example.org/t"})
     assert named is not None and named.spdx_id is None
     with pytest.raises(ValidationError, match="not an SPDX"):
@@ -75,14 +91,18 @@ def test_people_and_organisations() -> None:
             "family": "van der Berg",
             "orcid": "0000-0002-1825-0097",
             "affiliations": [{"name": "Somewhere", "ror": "02mhbdp94"}, "Elsewhere"],
-            "roles": ["datacollector"],
-        }
+            "role": "datacollector",
+        },
+        contributor=True,
     )
     assert p is not None
     assert p.display == "van der Berg, Ada"
     assert p.affiliations[0].ror == "https://ror.org/02mhbdp94"
     assert p.affiliations[1].name == "Elsewhere"
-    assert p.roles == ["DataCollector"]
+    assert p.role == "DataCollector"
+    # A creator has no role.
+    creator = c.check_party({"family": "Lovelace", "role": "Editor"})
+    assert creator is not None and creator.role is None
     org = c.check_party({"type": "organization", "name": "A Lab"})
     assert org is not None and org.type == "organisation" and org.display == "A Lab"
     assert c.check_party({"given": "", "family": ""}) is None
@@ -91,7 +111,7 @@ def test_people_and_organisations() -> None:
     with pytest.raises(ValidationError, match="role"):
         c.check_party({"family": "Lovelace"}, contributor=True)
     with pytest.raises(ValidationError, match="not a role"):
-        c.check_party({"family": "Lovelace", "roles": ["Author"]})
+        c.check_party({"family": "Lovelace", "role": "Author"}, contributor=True)
 
 
 def test_related_identifiers_use_datacite_lists() -> None:

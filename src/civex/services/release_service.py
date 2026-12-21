@@ -491,6 +491,7 @@ class ReleaseService:
         history as `citation`, which is never synced."""
         self._permissions.require(permissions.RELEASE)
         stored = self._repo.project_citation()
+        saved = self._repo.project_citation_saved()
         before = citing.Citation.from_dict(stored)
         after = citing.check_citation(values, base=before)
         if after == before and stored:
@@ -499,6 +500,12 @@ class ReleaseService:
             after.to_dict(), self._actor, datetime.now(timezone.utc)
         )
         if self._audit is not None:
+            if stored and not saved:
+                # Started by the upgrade, with no history yet: history begins
+                # with what it held, so every update has a create before it.
+                self._audit.log_change(
+                    "create", CITATION_KIND, CITATION_ID, None, before.to_dict()
+                )
             self._audit.log_change(
                 "update" if stored else "create",
                 CITATION_KIND,

@@ -173,6 +173,9 @@ class TargetLimits:
     multi_record: bool = False
     record_bytes: int | None = None
     record_files: int | None = None
+    # The kinds of identifier (DataCite relatedIdentifierType) a related work
+    # may have there; None = any.
+    related_schemes: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -362,19 +365,42 @@ def metadata_from(
     )
 
 
-def readiness(meta: DepositMetadata) -> list[str]:
+# Where a release's frozen citation is corrected (the release's page).
+_FIX = "on the release's Citation page"
+
+
+def readiness(meta: DepositMetadata, limits: TargetLimits | None = None) -> list[str]:
     """What must be set before this can be deposited (a DOI is permanent, so a
-    deposit without authors or a licence is refused, not guessed). Authors
-    and licence are the project's citation, frozen into the release: a
-    release made without them is corrected on the release."""
+    deposit without authors or a licence is refused, not guessed; nothing of
+    the citation is dropped without a word). Authors, licence, grants and
+    related works are the project's citation, frozen into the release: they
+    are corrected on the release."""
     out = []
     if len((meta.title or "").strip()) < 3:
         # Zenodo drops a shorter title without a word when the draft is saved.
         out.append("Give the release a title of at least 3 characters.")
     if not meta.creators:
-        out.append("Add at least one author to the release's citation.")
+        out.append(f"Add at least one author {_FIX}.")
     if meta.licence is None:
-        out.append("Choose a licence in the release's citation.")
+        out.append(f"Choose a licence {_FIX}.")
+    for f in meta.funding:
+        # A grant is deposited by its title and number together.
+        if f.award_number and not f.award_title:
+            out.append(
+                f"Give the title of grant {f.award_number} ({f.funder_name}) {_FIX}."
+            )
+        elif f.award_title and not f.award_number:
+            out.append(
+                f"Give the number of grant '{f.award_title}' ({f.funder_name}) {_FIX}."
+            )
+    if limits is not None and limits.related_schemes is not None:
+        for r in meta.related_identifiers:
+            if r.scheme not in limits.related_schemes:
+                out.append(
+                    f"The repository can't take a related work identified by "
+                    f"{r.scheme} ({r.identifier}): give it by another kind of "
+                    f"identifier, or remove it, {_FIX}."
+                )
     return out
 
 
@@ -554,27 +580,6 @@ _RECORD_LINE = (
     "created_at",
     "updated_at",
 )
-_STRUCTURE_SCHEMA = (
-    "id",
-    "name",
-    "label",
-    "description",
-    "parent_id",
-    "display_template",
-    "unique_keys",
-    "charts",
-    "fields",
-)
-_STRUCTURE_FIELD = (
-    "id",
-    "name",
-    "label",
-    "type",
-    "required",
-    "restrictions",
-    "default_value",
-)
-_STRUCTURE_COLLECTION = ("id", "name", "scope", "timezone")
 _RELEASE_JSON = (
     "name",
     "title",
@@ -600,30 +605,6 @@ _VERBATIM = (
 
 def _only(raw: Any, keys: tuple[str, ...]) -> dict[str, Any]:
     return {k: raw[k] for k in keys if isinstance(raw, dict) and k in raw}
-
-
-def public_structure(raw: Any) -> dict[str, Any]:
-    """`structure.json` reduced to the fields a release's hash is made of."""
-    raw = raw if isinstance(raw, dict) else {}
-    return {
-        "schemas": [
-            _only(s, _STRUCTURE_SCHEMA)
-            | {
-                "fields": [
-                    _only(f, _STRUCTURE_FIELD)
-                    for f in (s.get("fields") or [])
-                    if isinstance(f, dict)
-                ]
-            }
-            for s in raw.get("schemas") or []
-            if isinstance(s, dict)
-        ],
-        "collections": [
-            _only(c, _STRUCTURE_COLLECTION)
-            for c in raw.get("collections") or []
-            if isinstance(c, dict)
-        ],
-    }
 
 
 def public_release_json(raw: Any) -> dict[str, Any]:
@@ -653,7 +634,10 @@ def public_copy(src: zipfile.ZipFile, dst: zipfile.ZipFile) -> list[str]:
             dst.writestr(name, json.dumps(kept, indent=1))
         elif name == rules.STRUCTURE_JSON:
             dst.writestr(
-                name, json.dumps(public_structure(json.loads(src.read(name))), indent=1)
+                name,
+                json.dumps(
+                    rules.public_structure(json.loads(src.read(name))), indent=1
+                ),
             )
         elif name == rules.RELEASE_JSON:
             dst.writestr(

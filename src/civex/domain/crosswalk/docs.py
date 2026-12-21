@@ -71,7 +71,8 @@ def render(registry: Registry, supported: Iterable[str]) -> str:
         for d in registry.defaults.get(std.key, ()):
             patterns = ", ".join(f"`{p}`" for p in d.patterns)
             lines.append(
-                f"- Unless listed below, {patterns}: **{d.cell.grade}**. {_md(d.cell.note or d.cell.loses)}"
+                f"- Unless listed below, {patterns}: **{d.cell.grade}**. "
+                f"{_md(d.cell.note or d.cell.loses)}".rstrip()
             )
         if registry.defaults.get(std.key):
             lines.append("")

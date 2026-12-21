@@ -4,9 +4,12 @@ A new one-row table `project_citation` holds the project's citation
 (`domain.citation.Citation`). A release's `authors`, `licence` and `keywords`
 become its `citation`: authors `{name, orcid, affiliation}` are split into
 given and family names once, here (`Family, Given` or `Given Family`; one
-word is an organisation), a licence that has an SPDX id's shape becomes its
-id and any other its name. The project's citation starts as the newest
-release's, title and description included.
+word is an organisation; an organisation's name of several words can't be
+told from a person's and is split as one), a licence is read as the deposit
+code read it ("CC BY 4.0", "CC0", a creativecommons.org address, ...) and
+becomes the SPDX id civex knows, else its name. The project's citation starts
+as the newest published release's that was not yanked (else the newest
+release's), title and description included.
 
 Revision ID: b2c7e4a9d3f1
 Revises: e7d3b9c5a2f8
@@ -31,7 +34,89 @@ depends_on: Union[str, Sequence[str], None] = None
 _JSON = civex.db.models._JSON
 _UTC = civex.db.models._UTCDateTime
 
-_SPDX = re.compile(r"^(?:LicenseRef-)?[A-Za-z0-9][A-Za-z0-9.-]*\+?$")
+# The licences civex knows by id at this revision (domain.citation
+# COMMON_LICENCES), and the deposit code's reading of a licence written as
+# people write it (domain.deposit.licence_id before this revision), copied so
+# this migration never changes.
+_KNOWN = (
+    "CC-BY-4.0",
+    "CC-BY-SA-4.0",
+    "CC-BY-NC-4.0",
+    "CC-BY-NC-SA-4.0",
+    "CC-BY-ND-4.0",
+    "CC-BY-NC-ND-4.0",
+    "CC-BY-3.0",
+    "CC-BY-SA-3.0",
+    "CC0-1.0",
+    "ODbL-1.0",
+    "ODC-By-1.0",
+    "PDDL-1.0",
+    "MIT",
+    "Apache-2.0",
+)
+_CC = re.compile(
+    r"(?:cc|creative[ -]?commons)[ _-]*"
+    r"(?P<kind>by(?:[ _-]*nc)?(?:[ _-]*(?:sa|nd))?|zero|0)"
+    r"(?:[ _-]*v?(?P<ver>\d\.\d))?",
+    re.IGNORECASE,
+)
+_CC_URL = re.compile(
+    r"creativecommons\.org/(?:licenses|publicdomain)/(?P<kind>[a-z-]+)/(?P<ver>\d\.\d)",
+    re.IGNORECASE,
+)
+_LONG = {
+    "attribution": "by",
+    "attribution noncommercial": "by-nc",
+    "attribution sharealike": "by-sa",
+    "attribution noderivatives": "by-nd",
+    "attribution noncommercial sharealike": "by-nc-sa",
+    "attribution noncommercial noderivatives": "by-nc-nd",
+}
+_PLAIN = {
+    "mit": "MIT",
+    "mit license": "MIT",
+    "apache-2.0": "Apache-2.0",
+    "apache 2.0": "Apache-2.0",
+    "apache license 2.0": "Apache-2.0",
+    "odbl": "ODbL-1.0",
+    "odbl-1.0": "ODbL-1.0",
+    "odc-by": "ODC-By-1.0",
+    "odc-by-1.0": "ODC-By-1.0",
+    "pddl": "PDDL-1.0",
+    "pddl-1.0": "PDDL-1.0",
+    "public domain": "CC0-1.0",
+}
+
+
+def _licence_id(raw: str) -> str | None:
+    m = _CC_URL.search(raw)
+    if m:
+        return _cc(m.group("kind"), m.group("ver"))
+    plain = " ".join(raw.lower().split())
+    if plain in _PLAIN:
+        return _PLAIN[plain]
+    m = _CC.fullmatch(
+        plain.removesuffix(" international").removesuffix(" license").strip()
+    ) or _CC.fullmatch(plain)
+    if m:
+        return _cc(m.group("kind"), m.group("ver"))
+    spelled = re.fullmatch(
+        r"(?:creative commons )?(?P<what>attribution(?: noncommercial)?(?: sharealike| noderivatives)?(?: noderivatives)?)"
+        r"(?: (?P<ver>\d\.\d))?(?: international)?(?: license)?",
+        plain.replace("-", " ")
+        .replace("non commercial", "noncommercial")
+        .replace("share alike", "sharealike"),
+    )
+    if spelled and spelled.group("what") in _LONG:
+        return _cc(_LONG[spelled.group("what")], spelled.group("ver"))
+    return None
+
+
+def _cc(kind: str, version: str | None) -> str:
+    kind = re.sub(r"[ _]+", "-", kind.lower())
+    if kind in ("zero", "0", "cc0"):
+        return "CC0-1.0"
+    return f"CC-{kind.upper()}-{version or '4.0'}"
 
 
 def _creator(author: Any) -> dict[str, Any] | None:
@@ -64,7 +149,9 @@ def _licence(text: Any) -> dict[str, str] | None:
     text = str(text or "").strip()
     if not text:
         return None
-    return {"spdx_id": text} if _SPDX.match(text) else {"name": text}
+    found = _licence_id(text) or text
+    known = next((k for k in _KNOWN if k.lower() == found.lower()), None)
+    return {"spdx_id": known} if known else {"name": text}
 
 
 def _citation(authors: Any, licence: Any, keywords: Any) -> dict[str, Any]:
@@ -103,9 +190,12 @@ def upgrade() -> None:
         sa.column("keywords", _JSON),
         sa.column("citation", _JSON),
         sa.column("created_at", _UTC()),
+        sa.column("published_at", _UTC()),
+        sa.column("yanked_at", _UTC()),
     )
     conn = op.get_bind()
     newest: dict[str, Any] | None = None
+    newest_published: dict[str, Any] | None = None
     rows = conn.execute(
         sa.select(
             releases.c.id,
@@ -114,6 +204,8 @@ def upgrade() -> None:
             releases.c.authors,
             releases.c.licence,
             releases.c.keywords,
+            releases.c.published_at,
+            releases.c.yanked_at,
         ).order_by(releases.c.created_at)
     ).all()
     for row in rows:
@@ -124,6 +216,9 @@ def upgrade() -> None:
         newest = {"title": row.title, **frozen}
         if row.description:
             newest["description"] = row.description
+        if row.published_at is not None and row.yanked_at is None:
+            newest_published = newest
+    newest = newest_published or newest
     if newest is not None:
         conn.execute(
             sa.table(

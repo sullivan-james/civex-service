@@ -1,6 +1,7 @@
 """The neutral parts of a deposit: package layout, metadata, licences, mapping."""
 
 import csv
+import dataclasses
 import io
 
 import pytest
@@ -195,14 +196,82 @@ def test_a_licence_zenodo_has_no_id_for_is_sent_by_title_never_with_an_id():
     assert t.zenodo_rights(eupl) == [{"title": {"en": "EUPL-1.2"}}]
 
 
+def test_every_licence_civex_knows_has_a_zenodo_id():
+    from civex.domain.citation import COMMON_LICENCES, check_licence
+
+    assert {k.lower() for k in COMMON_LICENCES} <= t.ZENODO_LICENCES
+    for k in COMMON_LICENCES:
+        assert t.zenodo_rights(check_licence({"spdx_id": k})) == [{"id": k.lower()}]
+
+
+def test_every_kind_of_related_identifier_has_a_zenodo_scheme():
+    from civex.domain.citation import IDENTIFIER_TYPES
+
+    assert set(t.ZENODO_SCHEMES) == set(IDENTIFIER_TYPES)
+    assert t.ZENODO_SCHEMES["bibcode"] == "ads"
+
+
+def test_a_grant_half_given_or_an_identifier_zenodo_cannot_take_is_refused():
+    meta = d.metadata_from(
+        _facts(
+            funding=[
+                {"funder_name": "A Fund", "award_number": "42"},
+                {"funder_name": "B Fund", "award_title": "Lakes"},
+                {"funder_name": "C Fund"},
+            ],
+            related_identifiers=[
+                {"relation": "Cites", "identifier": "RRID:AB_1", "scheme": "RRID"}
+            ],
+        )
+    )
+    limits = dataclasses.replace(
+        t.ZENODO_LIMITS, related_schemes=frozenset(t.ZENODO_SCHEMES) - {"RRID"}
+    )
+    problems = d.readiness(meta, limits)
+    assert (
+        "Give the title of grant 42 (A Fund) on the release's Citation page."
+        in problems
+    )
+    assert any("number of grant 'Lakes' (B Fund)" in p for p in problems)
+    assert any("identified by RRID (RRID:AB_1)" in p for p in problems)
+    assert len(problems) == 3
+    assert d.readiness(meta, t.ZENODO_LIMITS)[-1].startswith("Give the number")
+
+
+def test_an_update_keeps_what_was_set_at_zenodo_that_civex_sends_nothing_for():
+    kept = {
+        "title": "Old",
+        "funding": [{"funder": {"name": "Set at Zenodo"}}],
+        "contributors": [{"person_or_org": {"name": "Z"}}],
+        "related_identifiers": [{"identifier": "10.1/z", "scheme": "doi"}],
+        "additional_descriptions": [
+            {"description": "How it was made", "type": {"id": "methods"}},
+            {"description": "Old dictionary", "type": {"id": "technical-info"}},
+        ],
+        "locations": {"features": []},
+    }
+    sent = t.zenodo_record(d.metadata_from(_facts()))["metadata"]
+    assert "funding" not in sent and "contributors" not in sent
+    merged = t.merge_published(kept, sent)
+    assert merged["title"] == sent["title"]
+    for key in ("funding", "contributors", "related_identifiers", "locations"):
+        assert merged[key] == kept[key]
+    sent["additional_descriptions"] = [
+        {"description": "New dictionary", "type": {"id": "technical-info"}}
+    ]
+    merged = t.merge_published(kept, sent)
+    assert [x["description"] for x in merged["additional_descriptions"]] == [
+        "How it was made",
+        "New dictionary",
+    ]
+
+
 def test_the_whole_citation_reaches_zenodo():
     from civex.services.deposit_zenodo import MANAGED_FIELDS
 
     meta = d.metadata_from(
         _facts(
-            contributors=[
-                {"given": "Bo", "family": "Li", "roles": ["DataCollector", "Editor"]}
-            ],
+            contributors=[{"given": "Bo", "family": "Li", "role": "DataCollector"}],
             language="pt-BR",
             funding=[
                 {
