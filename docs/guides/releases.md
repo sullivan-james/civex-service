@@ -50,13 +50,14 @@ host (it is never synced to a computer): **Releases → Citation**, or
 - a **title** and **description**, which a release takes unless it is given
   its own;
 - the **authors**, in citation order, and **contributors** (others who helped,
-  each with a role from DataCite's list: Data collector, Editor, ...). A
+  each with one role from DataCite's list: Data collector, Editor, ...). A
   person has given names and a family name, kept apart and never split from
   one name, and an ORCID (its check character is verified); an organisation
   has a name. Each may list where they work, with the organisation's ROR id
   (`https://ror.org/...`);
-- a **licence**: an SPDX id such as `CC-BY-4.0` (its form is checked: any SPDX
-  id is accepted), or a licence's name and address;
+- a **licence**: one civex knows by its SPDX id (`CC-BY-4.0`, `CC0-1.0`,
+  `ODbL-1.0`, ...; `GET /citation/lists`), which brings its own name and
+  address, or another licence by its name and address;
 - **keywords**, the data's **language** (a tag: `en`, `pt-BR`), **funding**
   (the funder, with a ROR id or a Crossref Funder ID, and the grant's number,
   title and address), **related works** (a paper this data supplements, data
@@ -66,8 +67,8 @@ host (it is never synced to a computer): **Releases → Citation**, or
 A release copies the citation when it is made and keeps that copy: changing
 the project's citation later changes no release. Its `release.json`,
 `CITATION.cff`, BibTeX, citation text and `datacite.json` are written from
-the copy. A release's copy can be corrected on its own
-(`PATCH /releases/{name}` with `citation`).
+the copy. A release's copy can be corrected on its own, on the release's
+**Citation** page (`PATCH /releases/{name}` with `citation`).
 
 ## Making one
 
@@ -267,7 +268,7 @@ compared in the background, with its progress in the status bar.
 
 A release's content never changes. Its title, description and DOI can be
 corrected (a typo, a DOI issued later: **Edit details…**); so can its frozen
-copy of the citation, through the API.
+copy of the citation, on its **Citation** page.
 
 It can be **withdrawn** with a reason (**Withdraw…**): it says so wherever it
 is shown, and keeps its data, so work that cited it can still be checked.
