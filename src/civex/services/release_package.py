@@ -29,6 +29,7 @@ import json
 import os
 import shutil
 import sqlite3
+import sys
 import tempfile
 import time
 import uuid
@@ -86,6 +87,16 @@ def file_rows(plan: FilePlan) -> Iterator[tuple[str, str, int]]:
         ((i.sha256, i.path, i.size) for i in items if i.available),
         key=lambda r: r[1],
     )
+
+
+def files_digest(plan: FilePlan) -> str:
+    """A hash of the files a plan reaches, each its sha256 and path (read a
+    page at a time): what a release's views are made from beside its
+    records, so a cached copy is never used for a different set of files."""
+    h = hashlib.sha256()
+    for sha, path, _ in file_rows(plan):
+        h.update(f"{sha} {path}\n".encode("utf-8"))
+    return h.hexdigest()
 
 
 def write_manifest(
@@ -169,7 +180,9 @@ def table_spec(structure: dict[str, Any]) -> TableSpec:
         for f in s.get("fields") or []
         if isinstance(f, dict) and f.get("name")
     ]
-    return TableSpec(columns=list(dict.fromkeys([*fl.META_COLUMNS, *names])))
+    return TableSpec(
+        columns=list(dict.fromkeys([*fl.META_COLUMNS, *names])), every_kind=True
+    )
 
 
 def write_tables(
@@ -365,15 +378,49 @@ class Views:
 #: How long a reader's lease keeps a cached copy from being removed (one
 #: left by a process that died stops counting then).
 LEASE_SECONDS = 3600
+#: How many bytes of views a host keeps cached, all releases together, when
+#: it says nothing (`generate`'s `budget`): the least recently used go first.
+DEFAULT_BUDGET = 5 * 1024**3
+_CACHE = "civex-release-views"
+
+
+def _cache_base(scratch: Path | None) -> Path:
+    return (Path(scratch) if scratch else Path(tempfile.gettempdir())) / _CACHE
 
 
 def _cache_root(scratch: Path | None, release_id: str) -> Path:
-    base = Path(scratch) if scratch else Path(tempfile.gettempdir())
-    return base / "civex-release-views" / release_id
+    return _cache_base(scratch) / release_id
+
+
+@contextmanager
+def _locked(root: Path) -> Iterator[None]:
+    """Hold the release's cache lock (a file lock, so other processes wait
+    too) while copies are looked up, leased, put in place or removed."""
+    root.mkdir(parents=True, exist_ok=True)
+    with open(root / ".lock", "a+b") as f:
+        if sys.platform == "win32":
+            import msvcrt
+
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def forget(scratch: Path | None, release_id: str) -> None:
-    """Remove a release's cached views (it was yanked or discarded)."""
+    """Remove a release's cached views (it was yanked or discarded, or its
+    project is going: `ReleaseService.purge_views`)."""
     shutil.rmtree(_cache_root(scratch, release_id), ignore_errors=True)
 
 
@@ -406,21 +453,67 @@ def _leased(root: Path, name: str) -> bool:
     return False
 
 
+def _remove(root: Path, name: str) -> None:
+    """Take a copy away (the caller holds the lock and checked no lease)."""
+    trash = root / f".gone-{uuid.uuid4().hex}"
+    try:
+        (root / name).rename(trash)  # gone at once; then removed
+    except OSError:
+        return
+    shutil.rmtree(trash, ignore_errors=True)
+
+
 def _tidy(root: Path, keep: str) -> None:
-    """Remove the release's other copies (made from an older citation, DOI
-    or set of views) that no export is reading: at most one copy per release
-    once they are done."""
+    """Remove the release's other copies (made from an older citation, DOI,
+    set of files or views) that no export is reading: at most one copy per
+    release once they are done. Under the lock."""
     for other in root.iterdir():
         if other.name == keep or not other.is_dir() or other.name.startswith("."):
             continue
-        if _leased(root, other.name):
+        if not _leased(root, other.name):
+            _remove(root, other.name)
+
+
+def _copies(base: Path) -> list[tuple[float, int, Path, str]]:
+    """Every cached copy of every release: (last used, bytes, release root,
+    copy name)."""
+    out = []
+    for root in base.iterdir() if base.is_dir() else []:
+        if not root.is_dir():
             continue
-        trash = root / f".gone-{uuid.uuid4().hex}"
-        try:
-            other.rename(trash)  # gone at once; then removed at leisure
-        except OSError:
-            continue
-        shutil.rmtree(trash, ignore_errors=True)
+        for copy in root.iterdir():
+            if not copy.is_dir() or copy.name.startswith("."):
+                continue
+            try:
+                index = copy / _INDEX
+                used = index.stat().st_mtime
+                size = int(json.loads(index.read_text("utf-8")).get("bytes") or 0)
+            except (OSError, ValueError):
+                continue
+            out.append((used, size, root, copy.name))
+    return out
+
+
+def _evict(base: Path, budget: int) -> None:
+    """Remove the least recently used copies, of any release, that no export
+    is reading, until what is cached fits `budget` bytes."""
+    copies = sorted(_copies(base))
+    total = sum(size for _, size, _, _ in copies)
+    for _, size, root, name in copies:
+        if total <= budget:
+            return
+        with _locked(root):
+            if _leased(root, name):
+                continue
+            _remove(root, name)
+        total -= size
+
+
+def purge(scratch: Path | None, release_ids: Iterable[str]) -> None:
+    """Remove every cached view of these releases (a host calls it, through
+    `ReleaseService.purge_views`, before a project is deleted)."""
+    for release_id in release_ids:
+        forget(scratch, release_id)
 
 
 @contextmanager
@@ -433,25 +526,34 @@ def generate(
     make: Callable[
         [Path, list[str]], tuple[dict[str, list[Generated]], dict[str, list[str]]]
     ],
+    budget: int = DEFAULT_BUDGET,
 ) -> Iterator[Views]:
     """The release's `views`, from the cache when it holds them under `key`,
     else made by `make(folder, views)` (which writes each view's files under
     `folder/data/` and returns them by view, and what stopped any) into a
     fresh folder that is then renamed into place: never a half-made copy
     handed out. The copy is leased while the caller reads it (inside the
-    `with`), so tidying away the release's other copies never removes one an
-    export is reading; a copy under the same key made by another export at
-    the same time is used, not replaced."""
+    `with`); the lease is taken under the release's lock, as copies are
+    removed, so tidying away the release's other copies (and evicting the
+    least recently used of every release past `budget` bytes) never removes
+    one an export is reading. A copy under the same key made by another
+    export at the same time is used, not replaced."""
     root = _cache_root(scratch, release_id)
-    root.mkdir(parents=True, exist_ok=True)
     name = key[:32]
     lease = root / f"{name}.lease-{uuid.uuid4().hex}"
-    lease.touch()
-    try:
+    with _locked(root):
+        lease.touch()
         found = _load(root / name, key)
+    try:
         if found is None:
             found = _make(root, name, key, views, make)
-        _tidy(root, name)
+        with _locked(root):
+            _tidy(root, name)
+        try:
+            os.utime(root / name / _INDEX)  # used now: last to be evicted
+        except OSError:
+            pass
+        _evict(root.parent, budget)
         yield found
     finally:
         lease.unlink(missing_ok=True)
@@ -489,27 +591,21 @@ def _make(
         index = {
             "key": key,
             "files": [(g.rel, g.sha256, g.size) for g in files],
+            "bytes": sum(g.size for g in files),
             "entries": entries,
             "skipped": skipped,
         }
         (fresh / _INDEX).write_text(json.dumps(index), "utf-8")
         target = root / name
-        if not target.exists():
-            try:
+        with _locked(root):
+            if not target.exists():
                 os.rename(fresh, target)
-            except OSError:
-                pass  # another export put the same copy there first
-        got = _load(target, key)
-        if got is None and fresh.exists():
-            # A broken copy (cut short, or a file taken away): replaced.
-            trash = root / f".gone-{uuid.uuid4().hex}"
-            try:
-                target.rename(trash)
-                os.rename(fresh, target)
-            except OSError:
-                pass
-            shutil.rmtree(trash, ignore_errors=True)
             got = _load(target, key)
+            if got is None and fresh.exists():
+                # A broken copy (cut short, or a file taken away): replaced.
+                _remove(root, name)
+                os.rename(fresh, target)
+                got = _load(target, key)
         if got is not None:
             return got
         raise OSError("The release's views could not be kept in the scratch folder")

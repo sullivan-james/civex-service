@@ -1,11 +1,14 @@
 """A release says which views it offers (open standards it can be had in)
-and whether descriptions go with it
+and whether descriptions go with it, and the code it holds for review
 
 `releases.views`: the keys of the views every download and deposit of the
 release gives (`domain.release_views`). Every release made before offers the
 default set: the Civex copy, BagIt, Data Package and DataCite.
 `releases.descriptions`: whether kinds' and fields' descriptions and terms go
-with every view of it; yes for every release made before.
+with every view of it; yes for every release made before. `releases.code`:
+the workflow files it holds (each with its hash and what the secret check
+found), and `releases.code_confirmed`: who looked at them, when, and the hash
+of what they saw.
 
 Revision ID: a6e3c9d1f4b7
 Revises: b2c7e4a9d3f1
@@ -44,9 +47,13 @@ def upgrade() -> None:
                 "descriptions", sa.Boolean(), nullable=False, server_default=sa.true()
             )
         )
+        batch.add_column(sa.Column("code", _JSON, nullable=True))
+        batch.add_column(sa.Column("code_confirmed", _JSON, nullable=True))
 
 
 def downgrade() -> None:
     with op.batch_alter_table("releases") as batch:
+        batch.drop_column("code_confirmed")
+        batch.drop_column("code")
         batch.drop_column("descriptions")
         batch.drop_column("views")

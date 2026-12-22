@@ -417,7 +417,7 @@ def test_a_copy_an_export_is_reading_is_never_removed(tmp_path):
         pass
     root = release_package._cache_root(tmp_path, "r")
     # Once no export reads it, the old copy goes: one copy per release.
-    assert [p.name for p in root.iterdir()] == ["b" * 32]
+    assert [p.name for p in root.iterdir() if p.is_dir()] == ["b" * 32]
 
 
 def test_a_broken_copy_is_made_again(tmp_path):
@@ -428,3 +428,43 @@ def test_a_broken_copy_is_made_again(tmp_path):
     with release_package.generate(key="a" * 64, **kw) as again:
         assert again.files[0].path.is_file()
     assert calls == ["made", "made"]
+
+
+def test_the_least_recently_used_copies_go_past_the_budget(tmp_path):
+    import os
+
+    calls: list[str] = []
+    kw = dict(scratch=tmp_path, views=["civex"], make=_maker(calls))
+    with release_package.generate(key="a" * 64, release_id="r1", **kw):
+        pass
+    old = release_package._cache_root(tmp_path, "r1") / ("a" * 32)
+    os.utime(old / "index.json", (1, 1))  # used long ago
+    with release_package.generate(key="b" * 64, release_id="r2", **kw) as reading:
+        # Under a budget for one copy, the older goes; the one being read stays.
+        with release_package.generate(key="c" * 64, release_id="r3", budget=1, **kw):
+            assert reading.files[0].path.is_file()
+    assert not old.exists()
+    assert (release_package._cache_root(tmp_path, "r2") / ("b" * 32)).exists()
+
+
+def test_a_projects_cached_views_can_be_purged(ctx, survey, tmp_path):
+    _bag(ctx, tmp_path / "a")
+    root = release_package._cache_root(
+        ctx.release_svc.scratch, str(ctx.release_svc.get("v1").id)
+    )
+    assert root.exists()
+    ctx.release_svc.purge_views()
+    assert not root.exists()
+
+
+def test_the_cache_key_names_the_files_not_how_many(ctx, survey):
+    with ctx.release_svc.file_access("v1") as (access, selection):
+        plan = access.plan(selection, fetch=True)
+        before = release_package.files_digest(plan)
+        moved = dataclasses.replace(
+            plan,
+            items=[
+                dataclasses.replace(i, path="elsewhere/" + i.path) for i in plan.items
+            ],
+        )
+        assert release_package.files_digest(moved) != before

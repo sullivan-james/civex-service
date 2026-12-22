@@ -105,6 +105,14 @@ export function useCorrectRelease(name: string) {
   })
 }
 
+export function useConfirmReleaseCode(name: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (hash: string) => releasesApi.confirmCode(name, hash),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['releases'] }),
+  })
+}
+
 export function useWithdrawRelease(name: string) {
   const qc = useQueryClient()
   return useMutation({

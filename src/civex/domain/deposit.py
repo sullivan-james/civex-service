@@ -12,14 +12,14 @@ repository's own wire format is `domain/deposit_targets.py`; talking to one is
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import math
 import re
-import shutil
 import zipfile
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 from civex.domain import release as rules
 from civex.domain import release_views
@@ -610,6 +610,7 @@ def _left_out(omitted: Any) -> list[str]:
 
 _BUNDLE_MANIFEST = (
     "format",
+    "project_id",
     "civex_version",
     "exported_at",
     "schemas",
@@ -628,6 +629,7 @@ _RECORD_LINE = (
     "updated_at",
 )
 _RELEASE_JSON = (
+    "left_out",
     "views",
     "descriptions",
     "name",
@@ -685,75 +687,84 @@ def secret_members(src: zipfile.ZipFile) -> dict[str, str]:
     return found
 
 
-def public_copy(
-    src: zipfile.ZipFile, dst: zipfile.ZipFile, descriptions: bool = True
-) -> list[str]:
-    """Copy a release's bundle of records to `dst`, member by member, carrying
-    only what is on the allowlist (the structure, the records, the workflows
-    and their scripts, the release's own details) and nothing else: no
-    unknown member, no unlisted key in a JSON member, no workflow file that
-    looks like it holds a secret. Without `descriptions`, kinds', fields' and
-    collections' descriptions and terms are left out too (and the bundle's
-    own datacite.json, whose technical information names them). Returns the
-    names left out. Streams the records, so memory does not grow with their
-    number."""
-    left_out: list[str] = []
-    secret = secret_members(src)
+#: A fixed date for every member written, so the same release gives the same
+#: bytes every time (a release view is generated, never kept).
+FIXED_DATE = (1980, 1, 1, 0, 0, 0)
+_LINES_PER_CHUNK = 500
 
-    def entry(member: str) -> zipfile.ZipInfo:
-        # A fixed date, so the same release gives the same bytes every time
-        # (a release view is generated, never kept: `release_views`).
-        info = zipfile.ZipInfo(member, date_time=(1980, 1, 1, 0, 0, 0))
-        info.compress_type = dst.compression
-        return info
+
+def public_members(
+    src: zipfile.ZipFile,
+    descriptions: bool = True,
+    left_out: list[str] | None = None,
+) -> Iterator[tuple[str, Iterator[bytes]]]:
+    """The members of a release's bundle as they may leave the project, each
+    (name, its bytes in chunks): only what is on the allowlist (the
+    structure, the records, the workflows and their scripts, the release's
+    own details), no unknown member, no unlisted key in a JSON member, no
+    workflow file that looks like it holds a secret. Without
+    `descriptions`, kinds', fields' and collections' descriptions and terms
+    are left out too (and the bundle's own datacite.json, whose technical
+    information names them). `bundle.json` and `release.json` come last;
+    `release.json` names what was left out that the release holds
+    (`left_out`), so its content hash is not mistaken for this copy's. The
+    names left out are added to `left_out`. Every way a release leaves the
+    project goes through this: its Civex copy, its bundle download, a saved
+    copy, a deposit."""
+    dropped: list[str] = [] if left_out is None else left_out
+    secret = secret_members(src)
+    changed: list[str] = []
+    if not descriptions:
+        changed.append("descriptions")
+    changed += sorted(secret)
+
+    def one(data: bytes) -> Iterator[bytes]:
+        yield data
+
+    def lines(name: str) -> Iterator[bytes]:
+        with src.open(name) as f:
+            batch: list[str] = []
+            for raw_line in f:
+                if not raw_line.strip():
+                    continue
+                line = _only(json.loads(raw_line), _RECORD_LINE)
+                batch.append(
+                    json.dumps(line, ensure_ascii=False, separators=(",", ":"))
+                )
+                if len(batch) >= _LINES_PER_CHUNK:
+                    yield ("\n".join(batch) + "\n").encode("utf-8")
+                    batch = []
+            if batch:
+                yield ("\n".join(batch) + "\n").encode("utf-8")
+
+    def stream(name: str) -> Iterator[bytes]:
+        with src.open(name) as f:
+            while chunk := f.read(1 << 16):
+                yield chunk
 
     workflows = 0
-    for name in src.namelist():
-        if name.endswith("/"):
+    names = src.namelist()
+    for name in names:
+        if name.endswith("/") or name in ("bundle.json", rules.RELEASE_JSON):
             continue
-        if name == "bundle.json":
-            continue  # last: it counts the workflows carried
         if name == rules.STRUCTURE_JSON:
-            dst.writestr(
-                entry(name),
-                json.dumps(
-                    rules.public_structure(json.loads(src.read(name)), descriptions),
-                    indent=1,
-                ),
-            )
-        elif name == rules.RELEASE_JSON:
-            dst.writestr(
-                entry(name),
-                json.dumps(public_release_json(json.loads(src.read(name))), indent=1),
-            )
+            structure = rules.public_structure(json.loads(src.read(name)), descriptions)
+            yield name, one(json.dumps(structure, indent=1).encode("utf-8"))
         elif name == "records.jsonl":
-            with (
-                src.open(name) as f,
-                dst.open(entry(name), "w", force_zip64=True) as out,
-            ):
-                for raw_line in f:
-                    if not raw_line.strip():
-                        continue
-                    line = _only(json.loads(raw_line), _RECORD_LINE)
-                    out.write(
-                        (
-                            json.dumps(line, ensure_ascii=False, separators=(",", ":"))
-                            + "\n"
-                        ).encode("utf-8")
-                    )
+            yield name, lines(name)
         elif name.startswith(_CODE) and name not in secret:
-            dst.writestr(entry(name), src.read(name))
+            yield name, one(src.read(name))
             workflows += name.startswith("workflows/")
         elif name in _VERBATIM and (descriptions or name != rules.DATACITE_JSON):
-            # Streamed: the record hashes grow with the records.
-            with (
-                src.open(name) as f,
-                dst.open(entry(name), "w", force_zip64=True) as out,
-            ):
-                shutil.copyfileobj(f, out, 1 << 16)
+            yield name, stream(name)  # the record hashes grow with the records
         else:
-            left_out.append(name)
-    if "bundle.json" in src.namelist():
+            dropped.append(name)
+    if rules.RELEASE_JSON in names:
+        release = public_release_json(json.loads(src.read(rules.RELEASE_JSON)))
+        if changed:
+            release["left_out"] = changed
+        yield rules.RELEASE_JSON, one(json.dumps(release, indent=1).encode("utf-8"))
+    if "bundle.json" in names:
         kept = _only(json.loads(src.read("bundle.json")), _BUNDLE_MANIFEST)
         if not descriptions:
             for key in ("schemas", "collections"):
@@ -761,7 +772,52 @@ def public_copy(
                     kept[key] = [rules.undescribed(x) for x in kept[key]]
         if "workflows" in kept:
             kept["workflows"] = workflows
-        dst.writestr(entry("bundle.json"), json.dumps(kept, indent=1))
+        yield "bundle.json", one(json.dumps(kept, indent=1).encode("utf-8"))
+
+
+def code_listing(src: zipfile.ZipFile) -> dict[str, Any] | None:
+    """The workflow files a release's bundle holds (`workflows/`, `steps/`),
+    for the person making it to look at before it is published: each with
+    its sha256 and what the secret check found (None when nothing; such a
+    file is left out of every copy), those found first; and a hash of the
+    whole list, which a confirmation names. None when it holds no code."""
+    found = secret_members(src)
+    files = []
+    for name in src.namelist():
+        if name.endswith("/") or not name.startswith(_CODE):
+            continue
+        files.append(
+            {
+                "name": name,
+                "sha256": hashlib.sha256(src.read(name)).hexdigest(),
+                "flag": found.get(name),
+            }
+        )
+    if not files:
+        return None
+    files.sort(key=lambda f: (f["flag"] is None, f["name"]))
+    text = json.dumps(files, sort_keys=True, separators=(",", ":"))
+    return {"hash": hashlib.sha256(text.encode("utf-8")).hexdigest(), "files": files}
+
+
+def member_entry(name: str, compression: int) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo(name, date_time=FIXED_DATE)
+    info.compress_type = compression
+    return info
+
+
+def public_copy(
+    src: zipfile.ZipFile, dst: zipfile.ZipFile, descriptions: bool = True
+) -> list[str]:
+    """Write `public_members` of a release's bundle to `dst`, streamed, so
+    memory does not grow with the records. Returns the names left out."""
+    left_out: list[str] = []
+    for name, chunks in public_members(src, descriptions, left_out):
+        with dst.open(
+            member_entry(name, dst.compression), "w", force_zip64=True
+        ) as out:
+            for chunk in chunks:
+                out.write(chunk)
     return left_out
 
 
@@ -776,7 +832,7 @@ _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "a password, key or token written out",
         re.compile(
-            rf"(?:^|[\s\"'_.-]){_SECRET_WORD}[\"']?\s*[:=]\s*[\"']?(?![\"'$<{{(])(?!\d+\b)[^\s\"']{{4,}}",
+            rf"(?:^|[\s\"'_.-]){_SECRET_WORD}[\"']?\s*[:=]\s*[\"']?(?![\"'$<{{(\[])(?!\d+\b)[^\s\"']{{4,}}",
             re.I,
         ),
     ),
@@ -789,6 +845,18 @@ _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "a user name and password given as an option",
         re.compile(r"(?:^|\s)(?:-u|--user)[= ]+[^\s:$]+:(?![$<{(])[^\s]{3,}"),
+    ),
+    (
+        # Any name with one of the words in it, given a value: PGPASSWORD=,
+        # DB_PW=, MAPBOX_KEY:, token_value= (not a reference, a placeholder,
+        # yes/no or a number).
+        "a password, key or token written out",
+        re.compile(
+            r"\b\w*(?:pass|pw|pwd|key|token|secret|credential)\w*[\"']?\s*[:=]\s*"
+            r"[\"']?(?![\"'$<{(%\[])(?!(?:true|false|null|none|yes|no)\b)(?!\d+\b)"
+            r"[^\s\"',;)}\]]{4,}",
+            re.I,
+        ),
     ),
     ("an Authorization header", re.compile(r"authorization:\s*\S+\s+\S{6,}", re.I)),
     (
@@ -804,6 +872,10 @@ _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ),
 ]
 _TOKENISH = re.compile(r"[A-Za-z0-9+_=-]{24,}")
+# 32 or more hex digits: a key or token as often as a hash. A hash written
+# as one (sha256:..., @sha256:...) or of a hash's length (a git commit's 40,
+# a sha256's 64) is not counted.
+_HEX = re.compile(r"(?<![\w:@/])[0-9a-fA-F]{32,}(?![\w])")
 
 
 def _entropy(text: str) -> float:
@@ -816,6 +888,9 @@ def secret_finding(text: str) -> str | None:
     for what, pattern in _SECRET_PATTERNS:
         if pattern.search(text):
             return what
+    for m in _HEX.finditer(text):
+        if len(m.group(0)) not in (40, 64) and _entropy(m.group(0).lower()) >= 3.0:
+            return "a long hexadecimal key"
     for m in _TOKENISH.finditer(text):
         t = m.group(0)
         if (

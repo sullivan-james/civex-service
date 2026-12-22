@@ -313,7 +313,11 @@ class FileAccessService:
                     lambda sha: why.get(sha, not_on_server_yet(None))
                 )
         found.unavailable = _unavailable_groups(found.items, self.volume_label)
-        kinds = [k for k in src.kinds() if not selection.files or self._file_columns(k)]
+        kinds = [
+            k
+            for k in src.kinds()
+            if not _only_file_kinds(selection) or self._file_columns(k)
+        ]
         drafts = [
             _Draft(spec, kind, None, src.rows_of_kind(kind))
             for spec in selection.tables
@@ -679,7 +683,7 @@ class FileAccessService:
                 selection.query.schema
             )  # a kind asked for has a table, even empty
         kinds = sorted(found)
-        if not selection.files:
+        if not _only_file_kinds(selection):
             return kinds
         return [k for k in kinds if self._file_columns(k)]
 
@@ -2912,6 +2916,13 @@ def _one_each(items: list[FileItem]) -> list[FileItem]:
 def _key_parts(key: str) -> tuple[str, str | None]:
     sha, _, volume = key.partition("@")
     return sha, volume or None
+
+
+def _only_file_kinds(selection: FileSelection) -> bool:
+    """Whether the general tables are only for the kinds that hold files:
+    beside files, unless a table asks for every kind (`every_kind`). The one
+    rule for both plans (`plan`, `plan_whole`)."""
+    return bool(selection.files) and not any(t.every_kind for t in selection.tables)
 
 
 def _kinds(items: list[FileItem]) -> list[dict[str, Any]]:

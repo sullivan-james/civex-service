@@ -1039,6 +1039,10 @@ class ReleaseDTO:
     views: list[str] = field(default_factory=lambda: list(DEFAULT_VIEWS))
     # Whether kinds' and fields' descriptions and terms go with every view.
     descriptions: bool = True
+    # The workflow files it holds (`deposit.code_listing`: `hash`, `files`),
+    # None when it holds none; and who looked at them (`by`, `at`, `hash`).
+    code: dict[str, Any] | None = None
+    code_confirmed: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         def iso(v: datetime | None) -> str | None:
@@ -1070,6 +1074,8 @@ class ReleaseDTO:
             "yanked_reason": self.yanked_reason,
             "views": list(self.views),
             "descriptions": self.descriptions,
+            "code": self.code,
+            "code_confirmed": self.code_confirmed,
         }
         if self.local_seq is not None:
             out["local_seq"] = self.local_seq

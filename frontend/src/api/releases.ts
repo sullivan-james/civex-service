@@ -58,6 +58,17 @@ export interface Release {
   view_options: ReleaseViewOption[]
   /** Why a view it offers can't be made now, by view. */
   view_problems: Record<string, string[]>
+  /** The workflow code it holds, to be looked at before it is published. */
+  code?: ReleaseCode | null
+}
+
+export interface ReleaseCode {
+  hash: string
+  /** Those the check flagged first; `flag` says what it found. */
+  files: { name: string; flag: string | null }[]
+  needed: boolean
+  confirmed_by: string | null
+  confirmed_at: string | null
 }
 
 export interface ReleaseViewOption {
@@ -224,6 +235,8 @@ export const releasesApi = {
   get: (name: string) => api.get<Release>(at(name)),
   correct: (name: string, body: ReleaseMetadata) =>
     api.patch<Release>(at(name), body),
+  confirmCode: (name: string, hash: string) =>
+    api.post<Release>(`${at(name)}/code-review`, { hash }),
   withdraw: (name: string, reason: string) =>
     api.post<Release>(`${at(name)}/withdraw`, { reason }),
   planYank: (name: string) => api.get<YankPlan>(`${at(name)}/yank`),

@@ -49,9 +49,9 @@ from __future__ import annotations
 
 import dataclasses
 import gc
+import shutil
 import hashlib
 import json
-import shutil
 import tempfile
 import uuid
 import zipfile
@@ -69,11 +69,16 @@ from civex.domain import release as rules
 from civex.domain import release_views
 from civex.domain.crosswalk import bagit
 from civex.domain.crosswalk.datacite import DATACITE
-from civex.domain.deposit import public_copy, secret_members
+from civex.domain.deposit import (
+    code_listing,
+    member_entry,
+    public_copy,
+    public_members,
+)
 from civex.domain.release import ReleaseScope
 from civex.domain.release_rules import fit_advice
 from civex.domain import bundle as spec
-from civex.domain.bundle import EXTENSION, BundleFiles, ExportOptions, Manifest
+from civex.domain.bundle import EXTENSION, ExportOptions
 from civex.domain.dtos import ReleaseCaptureDTO, ReleaseDTO
 from civex.domain.exceptions import (
     AlreadyExistsError,
@@ -301,6 +306,9 @@ class ReleaseService:
         # Where its records are copied while laid out (`file_access`,
         # `frozen`): a folder on real disk. None: the temporary folder.
         self.scratch: Path | None = None
+        # How many bytes of release views may be cached under `scratch`, all
+        # releases together (a host sets it): the least recently used go.
+        self.views_budget: int = package.DEFAULT_BUDGET
         # A SAVEPOINT (`AppContext.all_or_nothing`), to count a yank's effect
         # by doing it and taking it back.
         self.savepoint: Callable[[], Any] | None = None
@@ -335,6 +343,11 @@ class ReleaseService:
         if self._permissions.can_somewhere(permissions.RELEASE):
             return found
         return [r for r in found if r.published_at is not None]
+
+    def purge_views(self) -> None:
+        """Remove every cached view of this project's releases: a host calls
+        it before deleting a project (its cache is not in the project)."""
+        package.purge(self.scratch, (str(r.id) for r in self._repo.list_all()))
 
     def _project_id(self) -> str | None:
         """This project's id, as its bundles carry it."""
@@ -760,6 +773,7 @@ class ReleaseService:
                 zf.writestr(rules.RECORD_HASHES, rules.hashes_text(lines))
             with zipfile.ZipFile(path) as zf:
                 hashed = rules.hash_bundle(zf)
+                code = code_listing(zf)
             counts = {
                 "schemas": plan.schemas,
                 "collections": list(plan.collections),
@@ -799,12 +813,14 @@ class ReleaseService:
                 created_at=now,
                 created_by=self._actor,
                 # When it became citable: now, even for a release dated
-                # when its capture was taken.
+                # when its capture was taken. Held back while its code
+                # waits to be looked at (`confirm_code`).
                 published_at=(
                     datetime.now(timezone.utc).replace(microsecond=0)
-                    if publish
+                    if publish and code is None
                     else None
                 ),
+                code=code,
             )
             with zipfile.ZipFile(path, "a") as zf:
                 zf.writestr(
@@ -909,6 +925,7 @@ class ReleaseService:
         twice is refused."""
         self._permissions.require(permissions.RELEASE)
         release = self.get(name)
+        self.require_code_looked_at(release)
         now = datetime.now(timezone.utc)
         if not self._repo.mark_published(release.id, now):
             # Not held back any more (published, or discarded meanwhile).
@@ -1140,18 +1157,27 @@ class ReleaseService:
         on_progress: Callable[[int, int], None] | None = None,
     ) -> ReleaseDTO:
         """Write the release's bundle of records to `path` (fetched from the
-        server first on a copy that hasn't got it). `on_progress(bytes_done,
-        bytes_total)` is called after each chunk written."""
+        server first on a copy that hasn't got it), as it may leave the
+        project (`deposit.public_members`: the one filter every way out goes
+        through). `on_progress(bytes_done, bytes_total)` is told how much of
+        the bundle has been read, after each member."""
         with self.open_bundle(name) as (release, source):
-            with open(path, "wb") as out:
-                if on_progress is None:
-                    shutil.copyfileobj(source, out)
-                else:
-                    done = 0
-                    while chunk := source.read(1024 * 1024):
-                        out.write(chunk)
-                        done += len(chunk)
-                        on_progress(done, release.bundle_size)
+            with (
+                zipfile.ZipFile(source) as src,
+                zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as dst,
+            ):
+                sizes = {i.filename: i.compress_size for i in src.infolist()}
+                total, done = release.bundle_size, 0
+                for member, chunks in public_members(src, release.descriptions):
+                    entry = member_entry(member, zipfile.ZIP_DEFLATED)
+                    with dst.open(entry, "w", force_zip64=True) as out:
+                        for chunk in chunks:
+                            out.write(chunk)
+                    done += sizes.get(member, 0)
+                    if on_progress is not None:
+                        on_progress(min(done, total), total)
+                if on_progress is not None:
+                    on_progress(total, total)
         return release
 
     def full_bundle(self, name: str) -> FullBundle:
@@ -1189,6 +1215,32 @@ class ReleaseService:
         return release, self._store.exists(release.bundle_sha256)
 
     # -- getting the data out --------------------------------------------------
+
+    @contextmanager
+    def whole_plan(
+        self, name: str, progress: Progress | None = None
+    ) -> Iterator[tuple[Any, FileSelection, FilePlan]]:
+        """The release's files laid out as an export takes them, with its
+        tables when it offers a Data Package (`with_tables`), planned whole
+        (`FileAccessService.plan_whole`: in a scratch SQLite file, so memory
+        does not grow with its records or files): (access, selection, plan),
+        fetching what isn't here. Removed after the `with`."""
+        scratch = Path(tempfile.mkdtemp(prefix="civex-release-plan-", dir=self.scratch))
+        try:
+            with self.file_access(name, scratch=scratch, whole=True) as (
+                access,
+                selection,
+            ):
+                selection = self.with_tables(name, selection)
+                plan = access.plan_whole(
+                    selection, progress=progress, fetch=True, scratch=scratch
+                )
+                try:
+                    yield access, selection, plan
+                finally:
+                    access.close_plan(plan)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
 
     @contextmanager
     def file_access(
@@ -1287,7 +1339,7 @@ class ReleaseService:
             project=facts.project_id,
             views=offered,
             descriptions=release.descriptions,
-            files=[plan.total, plan.available],
+            files=package.files_digest(plan),
             civex=__version__,
         )
 
@@ -1344,32 +1396,64 @@ class ReleaseService:
             scratch=self.scratch,
             views=offered,
             make=make,
+            budget=self.views_budget,
         ) as views:
             yield views
 
     def view_problems(self, release: ReleaseDTO) -> dict[str, list[str]]:
         """What stops or narrows a view the release offers, by view: a
         DataCite record needs a publisher (left out until then); a workflow
-        file that looks like it holds a secret is left out of the Civex copy
-        (read only when the release holds workflows)."""
+        file that looks like it holds a secret is left out of the Civex copy.
+        From what the release records (`code`): no bundle is read."""
         out: dict[str, list[str]] = {}
         if release_views.DATACITE in release.views:
             problems = DATACITE.problems(self.facts(release))
             if problems:
                 out[release_views.DATACITE] = problems
-        if (
-            release_views.CIVEX in release.views
-            and not release.yanked_at
-            and int(release.counts.get("workflows") or 0) > 0
-        ):
-            with self._bundle(release) as source, zipfile.ZipFile(source) as src:
-                found = secret_members(src)
-            if found:
-                out[release_views.CIVEX] = [
-                    f"'{name}' is left out: it holds {what}"
-                    for name, what in sorted(found.items())
-                ]
+        flagged = [f for f in (release.code or {}).get("files") or [] if f["flag"]]
+        if release_views.CIVEX in release.views and flagged:
+            out[release_views.CIVEX] = [
+                f"'{f['name']}' is left out: it holds {f['flag']}" for f in flagged
+            ]
         return out
+
+    @staticmethod
+    def code_needs_a_look(release: ReleaseDTO) -> bool:
+        """Whether the release holds code no one has confirmed looking at
+        (or what they looked at is not what it holds)."""
+        if not release.code:
+            return False
+        seen = release.code_confirmed or {}
+        return seen.get("hash") != release.code.get("hash")
+
+    def require_code_looked_at(self, release: ReleaseDTO) -> None:
+        if self.code_needs_a_look(release):
+            raise ValidationError(
+                f"Release '{release.name}' holds workflow code: look at its "
+                "files and confirm there is no password, key or token in them "
+                "before it is published"
+            )
+
+    def confirm_code(self, name: str, seen: str) -> ReleaseDTO:
+        """Record that the person making the release has looked at the code
+        it holds (`seen`: the hash of the list they were shown, so a list that
+        changed since needs a new look): who, when and what."""
+        self._permissions.require(permissions.RELEASE)
+        release = self.get(name)
+        if not release.code:
+            raise ValidationError(f"Release '{release.name}' holds no code")
+        if seen != release.code.get("hash"):
+            raise ValidationError(
+                "The code in this release is not what you looked at: look again"
+            )
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        after = self._repo.update(
+            release.id,
+            code_confirmed={"by": self._actor, "at": now.isoformat(), "hash": seen},
+            updated_at=now,
+        )
+        self._log("update", release, after)
+        return after
 
     def write_bag(
         self,
@@ -1865,38 +1949,43 @@ class FullBundle:
             with zipfile.ZipFile(source) as src:
                 cited = sorted(self._cited) or sorted(rules.hash_bundle(src).cited)
                 with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED) as out:  # type: ignore[call-overload]
-                    for info in src.infolist():
-                        if info.filename == spec.MANIFEST:
+                    # As it may leave the project: the one filter every way
+                    # out goes through (`deposit.public_members`).
+                    manifest_text = b"{}"
+                    for name, chunks in public_members(src, self.release.descriptions):
+                        if name == spec.MANIFEST:
+                            manifest_text = b"".join(chunks)
                             continue
-                        entry = zipfile.ZipInfo(info.filename, info.date_time)
-                        entry.compress_type = zipfile.ZIP_DEFLATED
-                        with (
-                            src.open(info) as member,
-                            out.open(entry, "w", force_zip64=True) as target,
-                        ):
-                            while chunk := member.read(_STREAM_CHUNK):
+                        entry = member_entry(name, zipfile.ZIP_DEFLATED)
+                        with out.open(entry, "w", force_zip64=True) as target:
+                            for chunk in chunks:
                                 target.write(chunk)
                                 if data := sink.drain():
                                     yield data
                     for sha in cited:
-                        chunks = svc._bundles.stream_file(sha)
-                        if chunks is None:
+                        blob = svc._bundles.stream_file(sha)
+                        if blob is None:
                             self.missing.append(sha)
                             continue
-                        entry = zipfile.ZipInfo(spec.FILES_DIR + sha)
-                        entry.compress_type = zipfile.ZIP_STORED
+                        entry = member_entry(spec.FILES_DIR + sha, zipfile.ZIP_STORED)
                         with out.open(entry, "w", force_zip64=True) as target:
-                            for chunk in chunks:
+                            for chunk in blob:
                                 target.write(chunk)
                                 size += len(chunk)
                                 if data := sink.drain():
                                     yield data
                         count += 1
-                    manifest = Manifest.from_dict(json.loads(src.read(spec.MANIFEST)))
-                    manifest.files = BundleFiles(
-                        included=True, count=count, bytes=size, missing=self.missing
+                    manifest = json.loads(manifest_text)
+                    manifest["files"] = {
+                        "included": True,
+                        "count": count,
+                        "bytes": size,
+                        "missing": self.missing,
+                    }
+                    out.writestr(
+                        member_entry(spec.MANIFEST, zipfile.ZIP_DEFLATED),
+                        json.dumps(manifest),
                     )
-                    out.writestr(spec.MANIFEST, json.dumps(manifest.to_dict()))
         if data := sink.drain():
             yield data
 

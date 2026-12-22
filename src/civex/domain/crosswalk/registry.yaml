@@ -147,6 +147,8 @@ unmapped:
   release.yanked_reason: "the host's own tombstone detail"
   release.views: "which open standards the release is offered in: written into release.json as each view's name, version and hash"
   release.descriptions: "whether kinds' and fields' descriptions and terms go with every view: a switch on what is written, not data of its own"
+  release.code: "the workflow files the release holds, for its maker to look at before it is published: a check on what leaves, not data of its own"
+  release.code_confirmed: "who looked at the release's code, when, and what they saw: kept on the release, never written into a view"
 
 concepts:
 

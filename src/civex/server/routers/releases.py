@@ -137,6 +137,28 @@ class ReasonRequest(BaseModel):
     reason: str = Field(description="Why, in plain words.")
 
 
+class CodeFile(BaseModel):
+    name: str = Field(description="Its path in the release (workflows/..., steps/...).")
+    flag: str | None = Field(
+        description="What the check found that looks like a secret (the file is left out of every copy); None when nothing."
+    )
+
+
+class CodeReview(BaseModel):
+    """The workflow code a release holds, for the person making it to look at
+    before it is published."""
+
+    hash: str = Field(description="Name it when confirming (POST .../code-review).")
+    files: list[CodeFile] = Field(description="Those the check flagged first.")
+    needed: bool = Field(description="Whether it still waits to be looked at.")
+    confirmed_by: str | None = None
+    confirmed_at: str | None = None
+
+
+class CodeReviewRequest(BaseModel):
+    hash: str = Field(description="The `code.hash` of the list that was looked at.")
+
+
 class ViewOption(BaseModel):
     key: str = Field(description="What it is called in `views`.")
     label: str
@@ -202,6 +224,10 @@ class ReleaseResponse(BaseModel):
         default_factory=dict,
         description="Why a view it offers can't be made now (DataCite without a publisher), by view.",
     )
+    code: CodeReview | None = Field(
+        default=None,
+        description="The workflow code it holds (None: none). Held back until someone confirms looking at it.",
+    )
     file_name: str = Field(description="The name the bundle is saved under.")
     compare_in_background: bool = Field(
         default=False,
@@ -214,8 +240,23 @@ class ReleaseResponse(BaseModel):
     ) -> "ReleaseResponse":
         d = r.to_dict()
         d.setdefault("local_seq", None)
+        code, seen = d.pop("code", None), d.pop("code_confirmed", None) or {}
+        review = (
+            CodeReview(
+                hash=code["hash"],
+                files=[
+                    CodeFile(name=f["name"], flag=f.get("flag")) for f in code["files"]
+                ],
+                needed=seen.get("hash") != code["hash"],
+                confirmed_by=seen.get("by"),
+                confirmed_at=seen.get("at"),
+            )
+            if code
+            else None
+        )
         return cls(
             **d,
+            code=review,
             view_options=[
                 ViewOption(
                     key=v.key,
@@ -646,6 +687,18 @@ def publish_release(name: str, ctx: AppContext = Depends(get_ctx)):
     return ReleaseResponse.from_dto(release)
 
 
+@router.post("/releases/{name}/code-review", response_model=ReleaseResponse)
+def confirm_release_code(
+    name: str, body: CodeReviewRequest, ctx: AppContext = Depends(get_ctx)
+):
+    """Confirm the workflow code the release holds has been looked at (the
+    list named by `hash`) and holds no password, key or token: until then it
+    can't be published or deposited. 422 when the list is not what it holds."""
+    release = ctx.release_svc.confirm_code(name, body.hash)
+    ctx.commit()
+    return ReleaseResponse.from_dto(release, ctx.release_svc.view_problems(release))
+
+
 @router.post("/releases/{name}/discard", status_code=204)
 def discard_release(name: str, ctx: AppContext = Depends(get_ctx)):
     """Remove a release that was never published, so its name can be used
@@ -744,10 +797,8 @@ def export_release_files(
     and with BagIt ticked the folder made a bag. 409 as an export when files are
     out of reach or the drive can't be written to."""
     try:
-        with ctx.release_svc.file_access(name) as (access, selection):
+        with ctx.release_svc.whole_plan(name, progress) as (access, selection, plan):
             folder_name = body.name or f"release-{name}"
-            selection = ctx.release_svc.with_tables(name, selection)
-            plan = access.plan(selection, progress=progress, fetch=True)
             # The files go under data/files/; the tables are the bag's own.
             files_only = dataclasses.replace(plan, tables=[])
             if body.folder:
@@ -810,9 +861,7 @@ def zip_release_files(
     """The release's files (with its manifest and citation) as one zip, for a
     release small enough to download (at most the zip limit); a larger one is
     made into a folder on a drive instead (422)."""
-    with ctx.release_svc.file_access(name) as (access, selection):
-        selection = ctx.release_svc.with_tables(name, selection)
-        plan = access.plan(selection, progress=progress, fetch=True)
+    with ctx.release_svc.whole_plan(name, progress) as (access, selection, plan):
         if not _zip_allowed(plan):
             raise HTTPException(
                 422,
@@ -847,6 +896,7 @@ def zip_release_files(
                     progress=progress,
                     prefix=release_package.FILES,
                     missing_note=False,
+                    fixed_date=True,
                 )
             except FileNotFoundError as e:
                 raise HTTPException(404, detail=f"A file is no longer stored: {e}")

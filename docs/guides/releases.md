@@ -232,7 +232,17 @@ format, its Civex copy or a deposit. The Civex copy carries everything that
 describes the data, the release's workflows and their scripts included;
 what stays behind is history, accounts, where the project syncs, and any
 workflow file that looks like it holds a password or key (the page says
-which).
+which). The same goes for every way a release leaves the project: its
+bundle download, a saved copy, a deposit. Where something was left out,
+the copy's `release.json` says so (`left_out`), as its content then
+differs from the release's hash.
+
+**Code in this release.** A release that holds workflow code is held back
+until whoever makes it has looked at the files (those the check flagged
+come first, with what it found) and confirmed no password, key or token is
+written in them: the check can't catch everything. It can't be published
+or deposited until then. The confirmation names who, when, and the files
+seen; if they change, it is asked for again.
 
 `release.json` and `CITATION.cff` always come. `release.json` names each
 format given (`views`: its version and a `sha256` over its files, as

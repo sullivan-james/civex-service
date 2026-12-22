@@ -501,6 +501,11 @@ class _Package:
         self._access, self._selection, self._plan = files, selection, plan
         self.tmp = tmp
         self.problems = rules.readiness(meta, limits)
+        if svc._releases.code_needs_a_look(release):
+            self.problems.append(
+                "The release holds workflow code no one has confirmed looking "
+                "at: look at its files on the release's page first."
+            )
         if not plan.complete:
             missing = plan.total - plan.available
             self.problems.append(
@@ -778,6 +783,7 @@ class _Package:
                     extra_members=self._zipped if index == 0 else (),
                     on_file=built,
                     compression=zipfile.ZIP_STORED,
+                    fixed_date=True,
                 )
             yield UploadFile(
                 part, path, out.size, out.md5.hexdigest(), out.sha.hexdigest()

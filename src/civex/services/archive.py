@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +13,7 @@ from civex.domain import tables
 from civex.domain.dtos import FileRef
 from civex.domain.exceptions import ValidationError
 from civex.domain.file_access import FilePlan, FileSelection
+from civex.domain.deposit import FIXED_DATE
 from civex.services.file_access_service import MISSING_NOTE, FileAccessService
 from civex.services.file_service import FileService
 from civex.services.progress import Progress
@@ -24,6 +27,7 @@ def write_zip(
     extra_members: Iterable[tuple[str, Path]] = (),
     on_file: Callable[[int], None] | None = None,
     compression: int = zipfile.ZIP_DEFLATED,
+    fixed_date: bool = False,
 ) -> None:
     """Write `entries` (archive name, blob) to `dest`, preceded by an optional
     local file (e.g. the CSV an export was written to) and any `extra_members`
@@ -35,22 +39,40 @@ def write_zip(
     caller owns cleanup of `dest`. `dest` may be a file object that cannot
     seek (each member then carries a data descriptor, so the zip is written
     front to back in one pass); `compression` is zipfile's (a deposit stores
-    already compressed files as they are, `ZIP_STORED`)."""
+    already compressed files as they are, `ZIP_STORED`). `fixed_date`:
+    every member dated 1980-01-01, not by its file, so the same content makes
+    the same zip (a release's)."""
+
+    def put(path: str | Path, name: str) -> None:
+        if not fixed_date:
+            zf.write(path, arcname=name)
+            return
+        info = zipfile.ZipInfo(name, date_time=FIXED_DATE)
+        info.compress_type = compression
+        size = os.path.getsize(path)
+        with (
+            open(path, "rb") as src,
+            zf.open(info, "w", force_zip64=size >= 2**31 - 1) as member,
+        ):
+            shutil.copyfileobj(src, member, 1024 * 1024)
+
     with zipfile.ZipFile(dest, "w", compression) as zf:
         if data_member is not None:
             name, path = data_member
-            zf.write(path, arcname=name)
+            put(path, name)
         for name, path in extra_members:
-            zf.write(path, arcname=name)
+            put(path, name)
         for name, ref in entries:
             on_disk = file_svc.local_path(ref.sha256)
             if on_disk is not None:
-                zf.write(on_disk, arcname=name)
+                put(on_disk, name)
             else:
                 # Not on a disk here (a bucket): copied through in chunks.
                 # The size is told up front so a file past 2 GiB is written
                 # as zip64 (a stream of unknown size would stop at 2 GiB).
-                info = zipfile.ZipInfo(name)
+                info = zipfile.ZipInfo(
+                    name, **({"date_time": FIXED_DATE} if fixed_date else {})
+                )
                 info.compress_type = compression
                 info.file_size = ref.size
                 with zf.open(info, "w", force_zip64=ref.size >= 2**31 - 1) as member:
@@ -82,6 +104,7 @@ def build_download(
     progress: Progress | None = None,
     prefix: str = "",
     missing_note: bool = True,
+    fixed_date: bool = False,
 ) -> Download:
     """The selection as one thing to hand over, with the same paths and the same
     tables as a folder export: a zip of the files, their tables and (if some
@@ -131,7 +154,14 @@ def build_download(
         named: Iterable[tuple[str, FileRef]] = (
             ((prefix + path, ref) for path, ref in entries) if prefix else entries
         )
-        write_zip(target, file_svc, named, extra_members=extra, on_file=copied)
+        write_zip(
+            target,
+            file_svc,
+            named,
+            extra_members=extra,
+            on_file=copied,
+            fixed_date=fixed_date,
+        )
     except FileNotFoundError:
         target.unlink(missing_ok=True)
         raise

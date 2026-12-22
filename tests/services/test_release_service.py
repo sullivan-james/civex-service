@@ -193,6 +193,10 @@ def test_code_is_left_out_of_a_release_unless_asked_for(ctx, study, project_dir)
 
     code = _make(ctx, "code", include_workflows=True)
     assert code.counts["workflows"] == 1
+    # Held back until its maker has looked at the code.
+    assert code.published_at is None
+    ctx.release_svc.confirm_code("code", code.code["hash"])
+    code = ctx.release_svc.publish("code")
     assert [n for n in _members(ctx, code) if n.endswith(".yaml")]
 
 
@@ -611,7 +615,10 @@ def test_a_bag_is_the_same_bag_whenever_it_is_made(ctx, study, monkeypatch):
             {
                 p.relative_to(dest).as_posix(): p.read_bytes()
                 for p in dest.rglob("*")
-                if p.is_file() and p.name != ".civex-export.json"
+                # The export's marker says when it was made (and so its line
+                # in the tag manifest): the export's, not the release's.
+                if p.is_file()
+                and p.name not in (".civex-export.json", "tagmanifest-sha256.txt")
             }
         )
         # Made again from nothing, not from the cached copy.
@@ -898,7 +905,8 @@ def test_write_copy_reports_bytes_written(ctx: AppContext, study, tmp_path: Path
     ctx.release_svc.write_copy(
         release.name, out, on_progress=lambda d, t: seen.append((d, t))
     )
-    assert seen and seen[-1] == (out.stat().st_size, release.bundle_size)
+    # Told how much of the bundle has been read, to the end.
+    assert seen and seen[-1] == (release.bundle_size, release.bundle_size)
     assert [d for d, _ in seen] == sorted(d for d, _ in seen)
 
 
@@ -1099,3 +1107,43 @@ def test_a_non_releaser_cannot_read_a_held_back_inventory(tmp_path: Path):
     finally:
         reader.close()
         owner.close()
+
+
+def _with_code(ctx: AppContext, script: str) -> None:
+    folder = ctx.config.civex_dir / "workflows"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "tidy.yaml").write_text("name: tidy\nenabled: true\nsteps: []\n")
+    ctx.workflow_svc.write_script("steps/tidy/load.sh", script)
+
+
+def test_code_in_a_release_waits_until_its_maker_has_looked(ctx, study, tmp_path):
+    _with_code(ctx, "PGPASSWORD=hunter2 psql -h db\n")
+    release = _make(ctx, publish=True, include_workflows=True)
+    code = release.code
+    assert code is not None and release.published_at is None  # held back
+    # The file that looks like it holds a password first, with why.
+    assert code["files"][0]["name"] == "steps/tidy/load.sh"
+    assert code["files"][0]["flag"]
+    assert ctx.release_svc.view_problems(release)["civex"]
+    with pytest.raises(ValidationError):
+        ctx.release_svc.publish("v1")
+    with pytest.raises(ValidationError):
+        ctx.release_svc.confirm_code("v1", "not what was shown")
+    seen = ctx.release_svc.confirm_code("v1", code["hash"])
+    assert seen.code_confirmed["hash"] == code["hash"] and seen.code_confirmed["by"]
+    assert ctx.release_svc.publish("v1").published_at is not None
+    # Every way out leaves the flagged file out.
+    copy = tmp_path / "copy.zip"
+    ctx.release_svc.write_copy("v1", copy)
+    whole = b"".join(ctx.release_svc.full_bundle("v1"))
+    for z in (zipfile.ZipFile(copy), zipfile.ZipFile(io.BytesIO(whole))):
+        assert "workflows/tidy.yaml" in z.namelist()
+        assert "steps/tidy/load.sh" not in z.namelist()
+        assert json.loads(z.read("release.json"))["left_out"] == ["steps/tidy/load.sh"]
+
+
+def test_a_release_without_code_needs_no_look(ctx, study):
+    release = _make(ctx, publish=True)
+    assert release.code is None and release.published_at is not None
+    with pytest.raises(ValidationError):
+        ctx.release_svc.confirm_code("v1", "x")

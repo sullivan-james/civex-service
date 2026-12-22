@@ -438,3 +438,62 @@ def test_the_editor_round_trips_and_blank_inputs_are_absent(client: TestClient):
     assert got["language"] is None and got["publisher"] is None
     assert got["licence"] is None
     assert not got["funding"][0].get("funder_id")
+
+
+def _kind_without_files(client: TestClient) -> None:
+    _study(client)
+    client.post("/api/schemas", json={"name": "visit"})
+    client.post(
+        "/api/schemas/visit/fields",
+        json={"name": "notes", "type": "string", "description": "kept back"},
+    )
+    made = client.post(
+        "/api/collections/north/records",
+        json={"schema_name": "visit", "data": {"notes": "calm"}},
+    )
+    assert made.status_code == 201, made.text
+    client.patch("/api/citation", json={"creators": [{"family": "Lovelace"}]})
+    made = client.post(
+        "/api/releases",
+        json={
+            "name": "v1",
+            "title": "Survey",
+            "views": ["civex", "bagit", "datapackage"],
+        },
+    )
+    assert made.status_code in (200, 201), made.text
+
+
+def test_a_zip_of_a_release_is_the_same_bytes_every_time(client: TestClient):
+    _kind_without_files(client)
+    first = client.post("/api/releases/v1/files/zip")
+    second = client.post("/api/releases/v1/files/zip")
+    assert first.status_code == 200, first.text
+    assert first.content == second.content
+
+
+def test_a_kind_without_files_has_its_table_beside_the_files(client: TestClient):
+    _kind_without_files(client)
+    zipped = zipfile.ZipFile(
+        io.BytesIO(client.post("/api/releases/v1/files/zip").content)
+    )
+    names = set(zipped.namelist())
+    assert {"data/tables/visit.csv", "data/tables/sample.csv"} <= names
+    package = json.loads(zipped.read("data/datapackage.json"))
+    assert {"visit", "sample"} <= {r["name"] for r in package["resources"]}
+    assert any(n.startswith("data/files/") for n in names)
+
+
+def test_the_bundle_download_leaves_descriptions_out_when_told(client: TestClient):
+    _kind_without_files(client)
+    whole = client.get("/api/releases/v1/bundle").content
+    assert b"kept back" in zipfile.ZipFile(io.BytesIO(whole)).read("structure.json")
+    assert (
+        client.patch("/api/releases/v1", json={"descriptions": False}).status_code
+        == 200
+    )
+    without = zipfile.ZipFile(io.BytesIO(client.get("/api/releases/v1/bundle").content))
+    for name in without.namelist():
+        assert b"kept back" not in without.read(name), name
+    assert json.loads(without.read("release.json"))["left_out"] == ["descriptions"]
+    assert json.loads(without.read("bundle.json"))["files"]["count"] == 1

@@ -223,3 +223,32 @@ def test_an_ordinary_command_passes_the_scan():
         "echo password=$PASSWORD",
     ):
         assert rules.secret_finding(ok) is None, ok
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "PGPASSWORD=hunter2 psql -h db",
+        "export DB_PW=s3cretpw",
+        "MAPBOX_KEY: " + "pk.eyJ1IjoiYWJjIn0" + ".xyz",
+        'api = "' + "9f86d081884c7d65" + "9a2feaa0c55ad015" + '"',
+        "token_value=" + '"123e4567-e89b-12d3-' + 'a456-426614174000"',
+    ],
+)
+def test_a_value_beside_a_secret_name_is_found(text):
+    assert rules.secret_finding(text), text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "image: python@sha256:" + "ab12" * 16,
+        'PGPASSWORD="${PGPASSWORD}"',
+        "secrets: [LAB_PASSWORD_NAME]",
+        "cache_key: true",
+        "passes: 3",
+        "git checkout 9fceb02d0ae598e95dc970b74767f19372d61af8",
+    ],
+)
+def test_names_references_and_hashes_are_not_secrets(text):
+    assert rules.secret_finding(text) is None, text

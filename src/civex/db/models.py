@@ -527,6 +527,10 @@ class Release(Base):
     descriptions: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
+    # The workflow files it holds, for the person making it to look at
+    # (`deposit.code_listing`), and who did, when, and what they saw.
+    code: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
+    code_confirmed: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
     content_hash: Mapped[str] = mapped_column(String(80), nullable=False)
     bundle_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     bundle_size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
