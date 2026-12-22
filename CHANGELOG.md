@@ -198,6 +198,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **A device could keep a record that was permanently deleted elsewhere.** One
+  that purged a collection was not told of a record another device had moved
+  into it; one that copied the project again kept whatever had an open review
+  item, and applied changes that had waited since before the copy. Now each such
+  record leaves a tombstone, and a copy keeps only this device's own unsent or
+  refused work.
+- **A device limited to some collections kept a record moved out of its sight if
+  the record was permanently deleted before the device synced again.** A
+  forgotten move now makes such a device copy what it may read again.
 - **A record the server refused could stop a device syncing for good.** Kept on
   the device for its person to settle, it stayed where the device had put it
   when the server moved, put back or purged the record above it, and the
@@ -210,7 +219,7 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 - **Free text with a character beyond the Basic Multilingual Plane (an emoji, say) in config.toml made the file unreadable**: it was written as a JSON surrogate pair, which TOML refuses. It is now written as UTF-8.
 - **An edit made on the authority could undo a change pushed at the same moment.** An edit (the web app's, a bulk edit, clearing references to a deleted record) read the record without holding it and saved its whole data, so a push that landed between the read and the save was overwritten there while every device kept it, and nothing said so. Every edit now reads the record held for its transaction (`RecordRepository.lock_for_edit`, in a push's own lock order), and the record repository refuses to save a record's data otherwise: a push lands before the read, and the edit goes onto it, or waits for the save. An edit that names its `base` and finds the field changed meanwhile is still refused with the value now there.
-- **Permanently deleting a collection took the history of records that had moved out of it.** It forgot every entry that mentioned the collection, including the creation of a record since moved to a live collection, and a device that was away then never got that record. Now only the history of the records in the collection (or kind) at the time goes, by id (`AuditRepository.forget_records_in`, replacing `forget_records_matching`), and the feed's floor moves up past any numbered entry removed, so a device behind it copies the project again instead of missing a change. An entry not yet sent stays, so a record moved into a collection that is then purged before the move was sent is purged everywhere, not kept where it was.
+- **Permanently deleting a collection took the history of records that had moved out of it.** It forgot every entry that mentioned the collection, including the creation of a record since moved to a live collection, and a device that was away then never got that record. Now only the history of the records in the collection (or kind) at the time goes, by id (`AuditRepository.forget_records_in`, replacing `forget_records_matching`). A record that had been moved into it gets a tombstone of its own, so it goes from every device, wherever that device has it. On a project that never synced nothing of the purged records stays in history.
 
 ## v2.6.3 — releases taken when asked for; deposit errors name their HTTP status (2026-12-18)
 

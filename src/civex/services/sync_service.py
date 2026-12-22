@@ -2491,6 +2491,8 @@ class SyncService:
                 self._applier.apply_entry(entry)
             self._recheck_cited_lacks(entry)
         except ValidationError as e:
+            if self._repo.purged_here(entry):
+                return  # of a thing purged since: there is nothing to do
             self._repo.add_conflict(
                 kind="not_applied",
                 entity_type=entry.entity_type,
@@ -3892,12 +3894,13 @@ class SyncService:
         )
         report.pushed += self._push(transport, report)
         head, held = self._copy_state(transport, hello)
-        # (A flag alone keeps nothing: a record the authority no longer holds
-        # goes, and its flag with it, `_settle_flags`.)
+        # What waited to be applied is in the copy, or gone with its thing.
+        self._repo.drop_waiting()
+        # Only this device's own work stays: any other item (a clash, a flag)
+        # is about a thing the authority held, and goes when it goes there.
         keep = {(kind, str(i)) for kind, i in self._repo.dirty_entities()} | {
             (c.entity_type, str(c.entity_id))
-            for c in self._repo.find_open_conflicts()
-            if c.kind != UNFIT
+            for c in self._repo.find_open_conflicts(kind="rejected")
         }
         for kind in reversed(ENTITY_ORDER):
             gone = self._repo.all_ids(kind) - held.get(kind, set())

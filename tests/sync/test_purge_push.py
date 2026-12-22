@@ -6,8 +6,8 @@ from __future__ import annotations
 import pytest
 
 from civex.db.models import Record
-from civex.testing.convergence import differences, open_items, thin
-from civex.testing.peers import snapshots
+from civex.testing.convergence import differences, limited_to, open_items, thin
+from civex.testing.peers import connect, device, snapshots
 
 
 def test_a_purge_and_a_run_of_deletes_go_in_one_push(pair, authority):
@@ -98,3 +98,99 @@ def test_a_refused_record_outlives_the_one_above_it(pair, authority, copies_agai
     assert kept["parent_record_id"] is None and kept["data"]
     assert str(child.id) in open_items(phone)
     assert differences(snapshots(authority), snapshots(phone), open_items(phone)) == []
+
+
+def _same(authority, *devices) -> None:
+    for ctx in devices:
+        ctx.sync_svc.sync()
+        assert differences(snapshots(authority), snapshots(ctx)) == []
+
+
+@pytest.mark.parametrize("when", ["before the pull", "between pull and push"])
+def test_a_device_loses_what_was_moved_into_the_collection_it_purged(
+    pair, authority, monkeypatch, when
+):
+    """The laptop purges a collection not knowing that the phone moved a record
+    into it: the record goes with it, and the laptop is told so."""
+    laptop, phone, record = pair
+    laptop.collection_svc.create("scratch")
+    laptop.commit()
+    laptop.sync_svc.sync()
+    phone.sync_svc.sync()
+    phone.record_svc.move("scratch", ids=[str(record.id)])
+    phone.commit()
+    laptop.collection_svc.delete("scratch")
+    laptop.commit()
+    laptop.collection_svc.purge("scratch")
+    laptop.commit()
+    if when == "before the pull":
+        phone.sync_svc.sync()
+    else:
+        wire = laptop._holder["inner"]
+        send = wire.push
+
+        def after_the_phone(entries):
+            monkeypatch.setattr(wire, "push", send)
+            phone.sync_svc.sync()
+            return send(entries)
+
+        monkeypatch.setattr(wire, "push", after_the_phone)
+    _same(authority, laptop, phone)
+    assert authority.sync_repo.snapshot("record", record.id) is None
+    assert laptop.sync_svc.conflicts() == []
+
+
+def test_a_copy_drops_what_a_clash_was_about(pair, authority):
+    """The laptop's delete of a record met an edit, and the item saying so is
+    open. The record is then purged elsewhere and the laptop, behind the feed's
+    floor, copies the project again: only its own unsent or refused work stays."""
+    laptop, phone, record = pair
+    phone.record_svc.update(str(record.id), {"site": "edited"})
+    phone.commit()
+    phone.sync_svc.sync()
+    laptop.record_svc.delete(str(record.id))
+    laptop.commit()
+    laptop.sync_svc.sync()
+    assert [c.kind for c in laptop.sync_svc.conflicts()] == ["edit_vs_delete"]
+    phone.sync_svc.sync()
+    phone.record_svc.delete(str(record.id))
+    phone.record_svc.purge(str(record.id))
+    other = phone.record_svc.add("study", "encounter", {"site": "o"})
+    phone.record_svc.update(str(other.id), {"site": "p"})
+    phone.commit()
+    phone.sync_svc.sync()
+    thin(authority)
+    assert authority.sync_repo.meta().feed_floor > laptop.sync_repo.meta().cursor
+    _same(authority, laptop, phone)
+
+
+@pytest.mark.parametrize("purged", ["the record", "the collection"])
+@pytest.mark.parametrize("by", ["a device", "the authority"])
+def test_a_limited_device_loses_a_record_that_left_its_sight(
+    project, pair, authority, purged, by
+):
+    """A device that reads `study` only was away while a record moved out of it
+    and was then purged where the device may not look: it must not keep it."""
+    laptop, _, record = pair
+    laptop.collection_svc.create("hidden")
+    laptop.commit()
+    laptop.sync_svc.sync()
+    view = limited_to(authority, authority.collection_svc.get("study").id)
+    limited = device(project, view, "limited")
+    connect(limited)
+    assert limited.sync_repo.snapshot("record", record.id)
+    other = laptop if by == "a device" else authority
+    other.record_svc.move("hidden", ids=[str(record.id)])
+    if purged == "the record":
+        other.record_svc.delete(str(record.id))
+        other.record_svc.purge(str(record.id))
+    else:
+        other.collection_svc.delete("hidden")
+        other.commit()
+        other.collection_svc.purge("hidden")
+    other.commit()
+    laptop.sync_svc.sync()
+    limited.sync_svc.sync()
+    assert limited.sync_repo.snapshot("record", record.id) is None
+    _same(authority, laptop)
+    view.close()

@@ -6,9 +6,8 @@ entry, so a record made in that collection that had since moved to a live
 one lost its numbered `create`, and the feed's floor stayed where it was: a
 device behind that `create` got the move for a record it never had (an open
 `not_applied` conflict) and never had the record. Now the history of the
-records in it at the time, by id, goes (`forget_records_in`), and the floor
-moves up past any numbered entry removed, so a device behind it copies the
-project again.
+records in it at the time, by id, goes (`forget_records_in`), each leaves a
+tombstone the feed carries, and the floor moves up only past a forgotten move.
 """
 
 from __future__ import annotations
@@ -189,7 +188,6 @@ def test_a_lagging_device_converges_after_a_kinds_purge(pair, authority):
     laptop.commit()
     laptop.sync_svc.sync()
     phone.sync_svc.sync()
-    behind = phone.sync_repo.meta().cursor
 
     laptop.record_svc.update(str(gone.id), {"label": "changed while away"})
     laptop.commit()
@@ -205,7 +203,7 @@ def test_a_lagging_device_converges_after_a_kinds_purge(pair, authority):
         a == "purge" for a, _ in _record_rows(authority, gone.id)
     )
     assert [a for a, _ in _record_rows(authority, kept.id)] == ["create"]
-    assert (authority.sync_repo.meta().feed_floor or 0) > behind
+    assert not authority.sync_repo.meta().feed_floor  # (its tombstone says it)
 
     phone.sync_svc.sync()
     laptop.sync_svc.sync()

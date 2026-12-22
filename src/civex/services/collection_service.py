@@ -316,11 +316,11 @@ class CollectionService:
                 f"Dataset '{name}' must be deleted before it can be purged"
             )
         if self._audit:
+            # Its records go with it, and so does their history.
+            self._audit.forget_records_in(dataset_id=dataset.id)
             self._audit.log_change(
                 "purge", "dataset", dataset.id, dataset.to_dict(), None
             )
-            # Its records go with it, and so does their history.
-            self._audit.forget_records_in(dataset_id=dataset.id)
         self._datasets.purge(dataset.id)
         if self._on_purge:
             self._on_purge(dataset.id)

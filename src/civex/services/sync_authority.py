@@ -1739,7 +1739,7 @@ class SyncAuthorityService:
                     self._applier.apply_delete(kind, eid, stamp_of(entry))
         elif entry.action == "purge":
             if head is not None:
-                self._applier.apply_purge(kind, eid)
+                self._applier.apply_purge(kind, eid, elsewhere=False)
         else:
             raise ValidationError(f"Unknown action '{entry.action}'")
 

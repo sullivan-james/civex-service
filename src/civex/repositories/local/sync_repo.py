@@ -3255,6 +3255,48 @@ class LocalSyncRepository:
             query = query.filter(AuditLog.hub_seq <= upto)
         return self._entries(query.order_by(AuditLog.hub_seq).limit(limit).all())
 
+    def drop_waiting(self) -> None:
+        """Nothing held or still arriving is applied any more: the copy of the
+        authority just written is past all of it."""
+        self._s.execute(
+            update(AuditLog)
+            .where(
+                _UNSETTLED, AuditLog.apply_state.in_(("held", "arriving", "arrhold"))
+            )
+            .values(apply_state="superseded")
+            .execution_options(synchronize_session=False)
+        )
+        self._s.expire_all()
+
+    def purged_here(self, entry: SyncEntry) -> bool:
+        """Whether the thing an entry is about, or what it puts it in, was
+        permanently deleted on this copy."""
+        state = entry.new_data or {}
+        moved = (entry.delta or {}).get("dataset_id") or {}
+        ids = {
+            entry.entity_id,
+            *map(
+                _uuid_or_none,
+                (
+                    moved.get("after"),
+                    *(
+                        state.get(k)
+                        for k in (
+                            "dataset_id",
+                            "schema_id",
+                            "parent_record_id",
+                            "record_id",
+                        )
+                    ),
+                ),
+            ),
+        } - {None}
+        return bool(
+            self._s.query(
+                exists().where(AuditLog.entity_id.in_(ids), AuditLog.action == "purge")
+            ).scalar()
+        )
+
     def set_arriving(self, op: str, was: tuple[str, ...], now: str) -> None:
         """Move every entry of an arriving action from state `was` to `now`."""
         self._s.execute(

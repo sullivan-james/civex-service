@@ -23,17 +23,7 @@ def seeds(known: dict[int, str], count: str = "CIVEX_SYNC_SEEDS", default: int =
     ]
 
 
-MOVE_INTO_PURGED = (
-    "critical: a device fails to apply the authority's move of a record into a "
-    "collection it lacks (FK error, left as an open not_applied item; "
-    "suspected: it was behind the collection's create, which the purge "
-    "forgot) and keeps the record after the authority purged it with that "
-    "collection"
-)
-CONVERGENCE: dict[int, str] = {
-    12: MOVE_INTO_PURGED,
-    62: MOVE_INTO_PURGED,
-}
+CONVERGENCE: dict[int, str] = {}
 INVARIANTS: dict[int, str] = {}
 # With a PostgreSQL authority.
-INVARIANTS_POSTGRES: dict[int, str] = dict(INVARIANTS)
+INVARIANTS_POSTGRES: dict[int, str] = {}

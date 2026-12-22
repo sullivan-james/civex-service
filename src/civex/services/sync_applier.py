@@ -72,13 +72,17 @@ class SyncApplier:
         else:
             self._repo.soft_delete(kind, entity_id, stamp)
 
-    def apply_purge(self, kind: str, entity_id: uuid.UUID) -> None:
+    def apply_purge(
+        self, kind: str, entity_id: uuid.UUID, elsewhere: bool = True
+    ) -> None:
+        """`elsewhere`: False on the authority, whose own purge it becomes
+        (`AuditRepository.forget_records_in`)."""
         if kind == "record":
             self._audit.forget_records([entity_id])
         elif kind == "schema":
-            self._audit.forget_records_in(schema_id=entity_id)
+            self._audit.forget_records_in(schema_id=entity_id, elsewhere=elsewhere)
         elif kind == "dataset":
-            self._audit.forget_records_in(dataset_id=entity_id)
+            self._audit.forget_records_in(dataset_id=entity_id, elsewhere=elsewhere)
         self._repo.purge(kind, entity_id)
 
     def apply_entry(self, entry: SyncEntry) -> None:

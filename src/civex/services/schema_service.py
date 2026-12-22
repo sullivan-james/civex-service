@@ -1636,9 +1636,9 @@ class SchemaService:
                 "Delete or repoint them first."
             )
         if self._audit:
-            self._audit.log_change("purge", "schema", schema.id, schema.to_dict(), None)
             # Its records go with it, and so does their history.
             self._audit.forget_records_in(schema_id=schema.id)
+            self._audit.log_change("purge", "schema", schema.id, schema.to_dict(), None)
         self._repo.purge(schema.id)
 
     def resolve(self, schema: SchemaDTO) -> ResolvedSchema:
