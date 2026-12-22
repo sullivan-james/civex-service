@@ -167,6 +167,50 @@ def test_approving_leaves_out_what_can_no_longer_be_saved(ctx, library) -> None:
     assert left.record_id == str(library.id) and "deleted" in left.reason
 
 
+def test_a_refused_update_is_not_counted_and_not_held(ctx, library) -> None:
+    ctx.schema_svc.set_unique_keys("book", [["title"]])
+    other = ctx.record_svc.add("library", "book", {"title": "Emma", "status": "new"})
+    ctx.commit()
+    wf = parse_workflow(
+        """
+format: 2
+name: retitle
+steps:
+  - id: make
+    run: |
+      printf 'id,title,status\\n%s,Dune,x\\n%s,Dune,y\\n' OTHER BOOK > out/rows.csv
+    gives: {rows: {kind: table}}
+  - {id: keep, uses: civex/save, gets: {rows: rows}, config: {schema: book}}
+""".replace("OTHER", str(other.id)).replace("BOOK", str(library.id))
+    )
+    for held in (True, False):
+        wf_ctx = about(ctx, library)
+        rows = executor.run(wf, wf_ctx, review=held)
+        assert rows[-1]["outputs"]["skipped"] == 1
+        stage = wf_ctx.changes.save_stage()
+        assert (stage["saved"], stage["unchanged"]) == (1, 1)  # the second row's
+        if held:
+            assert [o["record"] for o in wf_ctx.changes.ops] == [str(library.id)]
+
+
+def test_what_was_inside_a_refused_record_is_not_counted_as_approved(
+    ctx, library
+) -> None:
+    held = [
+        {"op": "create", "collection": "library", "kind": "book", "parent": None,
+         "fields": {"nope": 5}, "ref": "@1"},
+        {"op": "set", "record": "@1", "fields": {"shelf": "Z"}},
+        {"op": "set", "record": str(library.id), "fields": {"shelf": "Z"}},
+    ]  # fmt: skip
+    _write(ctx, REVIEWED)
+    job = _run(ctx, "shelve", library)
+    ctx.job_svc.set_saving(job.id, {**job.saving, "held": held})
+    ctx.commit()
+    done = review.approve(ctx, job.id, ctx.job_svc.find_workflow)
+    assert done.saving["not_allowed_count"] == 1
+    assert done.saving["approved_count"] == 1
+
+
 def test_rejecting_saves_nothing(ctx, library) -> None:
     _write(ctx, REVIEWED)
     job = _run(ctx, "shelve", library)

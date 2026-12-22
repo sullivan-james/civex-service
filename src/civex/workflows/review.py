@@ -63,11 +63,15 @@ def _without_held(saving: dict[str, Any] | None) -> dict[str, Any]:
     return {k: v for k, v in (saving or {}).items() if k not in ("held", "held_until")}
 
 
-def _replay(wctx: WorkflowContext, ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Save `ops` (`Changes.ops`), and what was left out and why: a change
-    refused, or about a record now gone. A record to be made is named "@n"."""
+def _replay(
+    wctx: WorkflowContext, ops: list[dict[str, Any]]
+) -> tuple[int, list[dict[str, Any]]]:
+    """Save `ops` (`Changes.ops`): how many were, and what was left out and
+    why: a change refused, or about a record now gone. A record to be made is
+    named "@n"; what is about one that wasn't is neither."""
     made: dict[str, str | None] = {}
     left: list[dict[str, Any]] = []
+    saved = 0
 
     def resolve(ref: str | None) -> str | None:
         return made.get(ref) if ref is not None and ref.startswith("@") else ref
@@ -85,6 +89,7 @@ def _replay(wctx: WorkflowContext, ops: list[dict[str, Any]]) -> list[dict[str, 
                 made[op["ref"]] = str(rec.id)
             else:
                 wctx.patch_record(str(resolve(about)), op["fields"])
+            saved += 1
         except CivexError as e:
             gone = isinstance(e, NotFoundError)
             left.append(
@@ -96,7 +101,7 @@ def _replay(wctx: WorkflowContext, ops: list[dict[str, Any]]) -> list[dict[str, 
                     "reason": "was deleted since the run" if gone else str(e),
                 }
             )
-    return left
+    return saved, left
 
 
 def approve(
@@ -128,9 +133,9 @@ def approve(
         ctx.all_or_nothing(),
         ctx.history_svc.batch("workflow", job.workflow_name, str(job.id)),
     ):
-        left = _replay(wctx, held)
+        saved, left = _replay(wctx, held)
     saving = _without_held(job.saving)
-    saving["approved_count"] = len(held) - len(left)
+    saving["approved_count"] = saved
     saving["save"] = wctx.changes.save_stage()
     if left:
         saving["not_allowed"] = left[:MAX_LEFT]

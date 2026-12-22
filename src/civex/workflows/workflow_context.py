@@ -138,19 +138,19 @@ class WorkflowContext:
         given = without_file_locations(fields)
         current, data = svc.patched_data(record_id, given)
         held = without_file_locations(current.data or {})
-        self.changes.set(
+        dto = current
+        if data is not None:
+            dto = svc.update(
+                record_id, data, _job_depth=self.job_depth + 1, _cause=self._cause
+            )
+            self._note_affected(dto, "updated")
+        self.changes.set(  # once accepted: a refused change is none
             record_id,
             current.dataset_name,
             current.schema_name,
             {k: v for k, v in given.items() if held.get(k) != v},
             [k for k, v in given.items() if held.get(k) == v],
         )
-        if data is None:
-            return current
-        dto = svc.update(
-            record_id, data, _job_depth=self.job_depth + 1, _cause=self._cause
-        )
-        self._note_affected(dto, "updated")
         return dto
 
     def create_record(
