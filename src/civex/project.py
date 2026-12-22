@@ -115,6 +115,9 @@ class Project:
     # whose temporary folder is held in memory (a tmpfs `/tmp`) points it
     # elsewhere. None: the system's temporary folder.
     scratch_dir: Path | None = None
+    # How many bytes of release views (`release_package`) are kept cached in
+    # the scratch folder, every release together. None: civex's default.
+    views_budget: int | None = None
 
     @classmethod
     def local(cls, config: Config) -> Project:
