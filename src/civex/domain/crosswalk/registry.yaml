@@ -1,0 +1,638 @@
+# The crosswalk between civex and open standards: one entry per civex concept.
+#
+# A cell: {grade, term, ext, loses, note, source, verified}
+#   grade     exact | extension | lossy | none
+#   term      the standard's own term (needed for exact and lossy)
+#   ext       for extension: the property outside the standard's vocabulary
+#             that carries it (a `civex:` name, or a borrowed term)
+#   loses     for lossy: what does not survive
+#   note      for none: why; otherwise anything worth saying
+#   source    a key of `sources` (needed when verified)
+#   verified  checked against that source, not recalled (default false)
+#
+# Concept keys come from civex's model (crosswalk/concepts.py): `field.<type>`,
+# `field.<type>.restriction.<key>`, `<entity>.<attribute>`, and the
+# structural concepts. `pending: <work>` marks a concept being added on
+# another branch; drop the mark when it lands.
+#
+# Seeded from the first standards audit (2026-12). verified: true only where
+# that audit opened the standard's own page; everything else is a first
+# reading to be checked before the standard gets an adapter.
+
+sources:
+  fl_table_schema: https://datapackage.org/standard/table-schema/
+  fl_data_package: https://datapackage.org/standard/data-package/
+  fl_data_resource: https://datapackage.org/standard/data-resource/
+  json_schema_validation: https://json-schema.org/draft/2020-12/json-schema-validation
+  json_schema_core: https://json-schema.org/draft/2020-12/json-schema-core
+  ro_crate_root: https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html
+  ro_crate_data: https://www.researchobject.org/ro-crate/specification/1.2/data-entities.html
+  datacite: https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/
+  bagit: https://www.rfc-editor.org/rfc/rfc8493
+  darwin_core: https://dwc.tdwg.org/terms/
+
+standards:
+  frictionless:
+    title: Frictionless Data Package and Table Schema
+    version: "2.0"
+    url: https://datapackage.org/
+  json_schema:
+    title: JSON Schema
+    version: "2020-12"
+    url: https://json-schema.org/draft/2020-12
+  ro_crate:
+    title: RO-Crate
+    version: "1.2"
+    url: https://www.researchobject.org/ro-crate/
+  datacite:
+    title: DataCite Metadata Schema
+    version: "4.6"
+    url: https://datacite-metadata-schema.readthedocs.io/en/4.6/
+  bagit:
+    title: BagIt (RFC 8493)
+    version: "1.0"
+    url: https://www.rfc-editor.org/rfc/rfc8493
+  darwin_core:
+    title: Darwin Core
+    version: ""
+    url: https://dwc.tdwg.org/
+
+# Cells for whole groups of concepts, per standard, used where a concept has
+# no cell of its own for that standard. First matching pattern wins.
+defaults:
+  json_schema:
+    - match: [collection, "collection.*", release, "release.*", project, bundle, history, workflow, note]
+      cell: {grade: none, note: "JSON Schema describes the shape of values, not a set of records or a published work"}
+    - match: [file, "file.*"]
+      cell: {grade: none, note: "A schema holds no inventory of files; a file field's value is under field.file"}
+  datacite:
+    - match: ["field.*", schema, "schema.*", record, "record.*", collection, "collection.*", note, history, workflow]
+      cell: {grade: none, note: "DataCite describes a whole work; it has no model of tables, fields or records"}
+    - match: [file, "file.*"]
+      cell: {grade: none, note: "DataCite has sizes and formats for the whole work only"}
+  bagit:
+    - match: ["field.*", schema, "schema.*", record, "record.*", collection, "collection.*", note, history, workflow]
+      cell: {grade: none, note: "BagIt carries files and their checksums, not what is inside them"}
+  darwin_core:
+    - match: ["*"]
+      cell: {grade: none, note: "Darwin Core names what a value means, not how it is stored or packaged; a field reaches it only through its term URI"}
+
+# Model attributes that need no row of their own.
+unmapped:
+  field.schema_id: "a field is written inside its schema's table"
+  field.dtype: "mapped by the field type rows (field.<type>)"
+  field.restrictions: "mapped by the restriction rows (field.<type>.restriction.<key>)"
+  field.created_at: "when a field was added is history, never exported"
+  field.deleted_at: "deleted fields are never exported"
+  schema.created_at: "when a schema was added is history, never exported"
+  schema.fields: "mapped by the field rows"
+  schema.deleted_at: "deleted schemas are never exported"
+  schema.deleted_fields: "deleted fields are never exported"
+  collection.record_count: "worked out when read"
+  collection.created_at: "when a collection was made is history, never exported"
+  collection.deleted_at: "deleted collections are never exported"
+  record.schema_name: "a copy of the schema's name for display"
+  record.data: "the values, mapped by the field type rows"
+  record.natural_name: "worked out from the schema's name template (schema.display_template)"
+  record.deleted_at: "deleted records are never exported"
+  record.reference_labels: "worked out when read, for display"
+  record.dataset_name: "a copy of the collection's name for display"
+  record.reference_collections: "worked out when read, for display"
+  record.child_counts: "worked out when read, for display"
+  record.derived: "formula values, worked out when read (field.formula)"
+  record.formula_errors: "worked out when read, for display"
+  record.deleted_fields: "values of deleted fields are never exported"
+  record.open_notes: "worked out when read, for display"
+  record.latest_note: "worked out when read, for display"
+  file.volume: "where the bytes are kept on one computer: placement, never identity"
+  release.id: "the host's own key; the name or DOI identifies a release"
+  release.local_seq: "where in the project's history the release was made: host bookkeeping"
+  release.feed_seq: "where in the project's history the release was made: host bookkeeping"
+  release.created_by: "the host account that made it; authors are the citation"
+  release.updated_at: "host bookkeeping"
+  release.withdrawn_by: "the host's own tombstone detail"
+  release.withdrawn_reason: "the host's own tombstone detail"
+  release.yanked_by: "the host's own tombstone detail"
+  release.yanked_reason: "the host's own tombstone detail"
+
+concepts:
+
+  # ---------------------------------------------------------------- field types
+
+  field.string:
+    frictionless: {grade: exact, term: "type: string", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "type: string", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "PropertyValue", note: "RO-Crate has no model of columns; schema.org PropertyValue describes one"}
+  field.longtext:
+    frictionless: {grade: lossy, term: "type: string", loses: "that the text runs over several lines", source: fl_table_schema, verified: true}
+    json_schema: {grade: lossy, term: "type: string", loses: "that the text runs over several lines", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "PropertyValue", note: "as field.string"}
+  field.integer:
+    frictionless: {grade: exact, term: "type: integer", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "type: integer", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "valueType Integer"}
+  field.float:
+    frictionless: {grade: exact, term: "type: number", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "type: number", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "valueType Number"}
+  field.boolean:
+    frictionless: {grade: exact, term: "type: boolean", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "type: boolean", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "valueType Boolean"}
+  field.date:
+    frictionless:
+      grade: lossy
+      term: "type: date / yearmonth / year, else string with a pattern"
+      loses: "no one type holds 2019, 2019-06 and 2019-06-14 in one column; a field taking more than one precision is a string with a pattern"
+      source: fl_table_schema
+      verified: true
+    json_schema:
+      grade: lossy
+      term: "format: date, else string with a pattern"
+      loses: "no format for a partial date; a field taking year or month is a string with a pattern"
+      source: json_schema_validation
+      verified: true
+    ro_crate: {grade: extension, ext: "valueType Date", note: "schema.org Date takes year and year-month forms"}
+  field.datetime:
+    frictionless: {grade: exact, term: "type: datetime", note: "written in UTC with Z", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "format: date-time", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "valueType DateTime"}
+  field.geo:
+    frictionless: {grade: exact, term: "type: geojson", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:geojson", note: "type: object; no GeoJSON primitive"}
+    ro_crate: {grade: extension, ext: "GeoShape"}
+    datacite: {grade: lossy, term: "GeoLocation", loses: "a geometry per record; only a box, point or polygon for the whole work"}
+  field.file:
+    frictionless:
+      grade: lossy
+      term: "type: string (the file's path); the file itself a Data Resource"
+      loses: "the column holds a path, not the file; the file's own entry carries its hash and size"
+      ext: "civex:file"
+      source: fl_table_schema
+      verified: true
+    json_schema: {grade: lossy, term: "type: string (path)", loses: "the file itself", source: json_schema_validation, verified: true}
+    ro_crate: {grade: exact, term: "File data entity", source: ro_crate_data}
+    bagit: {grade: exact, term: "payload file under data/", source: bagit, verified: true}
+  field.file_list:
+    frictionless: {grade: lossy, term: "type: list of paths", loses: "the column holds paths, not files", ext: "civex:file", source: fl_table_schema, verified: true}
+    json_schema: {grade: lossy, term: "type: array of strings (paths)", loses: "the files themselves", source: json_schema_validation}
+    ro_crate: {grade: exact, term: "hasPart, one File each", source: ro_crate_data}
+    bagit: {grade: exact, term: "payload files under data/", source: bagit, verified: true}
+  field.reference:
+    frictionless:
+      grade: exact
+      term: "foreignKeys to the target table's id"
+      note: "needs the target kind exported as a table with an id column"
+      source: fl_table_schema
+      verified: true
+    json_schema: {grade: lossy, term: "type: string, format: uuid", loses: "that the id must be a record of the target kind", source: json_schema_validation, verified: true}
+    ro_crate: {grade: exact, term: "@id link between entities", note: "needs an IRI for records (record.iri)"}
+  field.reference_list:
+    frictionless: {grade: lossy, term: "type: list", loses: "foreign keys hold one value, so no key check", source: fl_table_schema, verified: true}
+    json_schema: {grade: lossy, term: "type: array, format: uuid items", loses: "that each id must be a record of the target kind", source: json_schema_validation, verified: true}
+    ro_crate: {grade: exact, term: "repeated @id links"}
+  field.url:
+    frictionless: {grade: exact, term: "type: string, format: uri", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "format: uri", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "valueType URL"}
+  field.tags:
+    frictionless: {grade: exact, term: "type: list, itemType: string", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "type: array of strings", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "additionalProperty", note: "keywords belong to a whole dataset, not a record"}
+  field.formula:
+    frictionless: {grade: lossy, term: "a column of the result's type", loses: "that the value is worked out", ext: "civex:computed", source: fl_table_schema, verified: true}
+    json_schema: {grade: lossy, term: "readOnly: true", loses: "how the value is worked out", source: json_schema_validation, verified: true}
+    ro_crate: {grade: none, note: "no place for a worked-out value's expression"}
+
+  # ---------------------------------------------------------------- restrictions
+  # Shared cells use YAML anchors; the dtype-specific ones say why they differ.
+
+  field.string.restriction.choices: &choices
+    frictionless: {grade: exact, term: "constraints.enum", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "enum", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "civex:choices"}
+  field.string.restriction.max_length: &max_length
+    frictionless: {grade: exact, term: "constraints.maxLength", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "maxLength", source: json_schema_validation, verified: true}
+    ro_crate: {grade: none, note: "RO-Crate describes no rules on values"}
+  field.longtext.restriction.max_length: *max_length
+  field.string.restriction.from_filename: &from_filename
+    frictionless: {grade: extension, ext: "civex:fromFilename", note: "how a value is filled from a file's name", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:fromFilename", note: "an annotation keyword"}
+    ro_crate: {grade: none, note: "how values are filled is civex's own"}
+  field.integer.restriction.from_filename: *from_filename
+  field.float.restriction.from_filename: *from_filename
+  field.date.restriction.from_filename: *from_filename
+  field.datetime.restriction.from_filename: *from_filename
+  field.integer.restriction.min: &num_min
+    frictionless: {grade: exact, term: "constraints.minimum", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "minimum", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "minValue"}
+  field.integer.restriction.max: &num_max
+    frictionless: {grade: exact, term: "constraints.maximum", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "maximum", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "maxValue"}
+  field.float.restriction.min: *num_min
+  field.float.restriction.max: *num_max
+  field.float.restriction.unit: &unit
+    frictionless: {grade: extension, ext: "civex:unit", note: "Table Schema has no unit property", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:unit", note: "no unit keyword", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "unitText", note: "schema.org PropertyValue"}
+  field.formula.restriction.unit: *unit
+  field.date.restriction.min: &date_min
+    frictionless:
+      grade: lossy
+      term: "constraints.minimum"
+      loses: "civex compares whole periods (2020 against 2020-03); the standard compares values"
+      source: fl_table_schema
+      verified: true
+    json_schema: {grade: extension, ext: "civex:min", note: "no keyword bounds a date", source: json_schema_validation}
+    ro_crate: {grade: none, note: "RO-Crate describes no rules on values"}
+  field.date.restriction.max: &date_max
+    frictionless:
+      grade: lossy
+      term: "constraints.maximum"
+      loses: "civex compares whole periods (2020 against 2020-03); the standard compares values"
+      source: fl_table_schema
+      verified: true
+    json_schema: {grade: extension, ext: "civex:max", note: "no keyword bounds a date", source: json_schema_validation}
+    ro_crate: {grade: none, note: "RO-Crate describes no rules on values"}
+  field.datetime.restriction.min:
+    frictionless: {grade: exact, term: "constraints.minimum", note: "an instant compares exactly, unlike a partial date", source: fl_table_schema}
+    json_schema: {grade: extension, ext: "civex:min", note: "no keyword bounds a date-time", source: json_schema_validation}
+    ro_crate: {grade: none, note: "RO-Crate describes no rules on values"}
+  field.datetime.restriction.max:
+    frictionless: {grade: exact, term: "constraints.maximum", note: "an instant compares exactly, unlike a partial date", source: fl_table_schema}
+    json_schema: {grade: extension, ext: "civex:max", note: "no keyword bounds a date-time", source: json_schema_validation}
+    ro_crate: {grade: none, note: "RO-Crate describes no rules on values"}
+  field.date.restriction.precision:
+    frictionless: {grade: extension, ext: "civex:precision", note: "a field fixed to one precision is type year, yearmonth or date exactly", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:precision", note: "the pattern says what is accepted; the precision names it"}
+    ro_crate: {grade: none, note: "RO-Crate describes no rules on values"}
+  field.datetime.restriction.timezone:
+    frictionless: {grade: extension, ext: "civex:timezone", note: "the zone naive input is read in; values are UTC", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:timezone"}
+    ro_crate: {grade: none, note: "how input is read is civex's own"}
+  field.geo.restriction.geometry_types:
+    frictionless: {grade: extension, ext: "civex:geometryTypes", note: "constraints.jsonSchema is for array and object columns only", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "enum on the geometry's type", source: json_schema_validation, verified: true}
+    ro_crate: {grade: none, note: "RO-Crate describes no rules on values"}
+  field.geo.restriction.bbox:
+    frictionless: {grade: extension, ext: "civex:bbox", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:bbox", note: "no keyword tests a box, least of all one across the antimeridian"}
+    ro_crate: {grade: none, note: "RO-Crate describes no rules on values"}
+  field.file.restriction.accept: &file_accept
+    frictionless: {grade: extension, ext: "civex:accept", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:accept"}
+    ro_crate: {grade: none, note: "RO-Crate describes no rules on values"}
+  field.file.restriction.max_size: &file_max_size
+    frictionless: {grade: extension, ext: "civex:maxSize", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:maxSize"}
+    ro_crate: {grade: none, note: "RO-Crate describes no rules on values"}
+  field.file.restriction.filename_template: &file_template
+    frictionless: {grade: extension, ext: "civex:filenameTemplate", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:filenameTemplate"}
+    ro_crate: {grade: none, note: "how files are named is civex's own"}
+  field.file.restriction.upload_to_host: &file_upload
+    frictionless: {grade: extension, ext: "civex:uploadToHost", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:uploadToHost"}
+    ro_crate: {grade: none, note: "where files are kept is civex's own"}
+  field.file_list.restriction.accept: *file_accept
+  field.file_list.restriction.max_size: *file_max_size
+  field.file_list.restriction.filename_template: *file_template
+  field.file_list.restriction.upload_to_host: *file_upload
+  field.reference.restriction.schema: &ref_schema
+    frictionless: {grade: exact, term: "foreignKeys reference.resource", source: fl_table_schema, verified: true}
+    json_schema: {grade: none, note: "no keyword links one document's values to another's", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "civex:targetSchema"}
+  field.reference_list.restriction.schema:
+    frictionless: {grade: extension, ext: "civex:targetSchema", note: "a list column can't carry a foreign key", source: fl_table_schema}
+    json_schema: {grade: none, note: "no keyword links one document's values to another's", source: json_schema_validation}
+    ro_crate: {grade: extension, ext: "civex:targetSchema"}
+  field.formula.restriction.expression:
+    frictionless: {grade: extension, ext: "civex:expression", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:expression"}
+    ro_crate: {grade: none, note: "no place for a worked-out value's expression"}
+  field.formula.restriction.result:
+    frictionless: {grade: exact, term: "the column's type", source: fl_table_schema}
+    json_schema: {grade: exact, term: "type", source: json_schema_validation}
+    ro_crate: {grade: none, note: "no place for a worked-out value's expression"}
+  field.formula.restriction.decimals:
+    frictionless: {grade: extension, ext: "civex:decimals", note: "how the value is rounded when shown", source: fl_table_schema}
+    json_schema: {grade: extension, ext: "civex:decimals"}
+    ro_crate: {grade: none, note: "how a value is shown is civex's own"}
+
+  # ---------------------------------------------------------------- field attributes
+
+  field.id:
+    note: "kept in bundles from phase 2a"
+    frictionless: {grade: extension, ext: "civex:id", note: "a field descriptor may carry extra properties", source: fl_table_schema}
+    json_schema: {grade: extension, ext: "civex:id"}
+    ro_crate: {grade: extension, ext: "identifier"}
+  field.name:
+    frictionless: {grade: exact, term: "name", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "the property's key", source: json_schema_core}
+    ro_crate: {grade: extension, ext: "propertyID"}
+  field.label:
+    frictionless: {grade: exact, term: "title", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "title", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "name"}
+  field.required:
+    frictionless: {grade: exact, term: "constraints.required", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "required", source: json_schema_validation, verified: true}
+    ro_crate: {grade: none, note: "RO-Crate describes no rules on values"}
+  field.default_value:
+    frictionless: {grade: extension, ext: "civex:default", note: "Table Schema has no default", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "default", source: json_schema_validation, verified: true}
+    ro_crate: {grade: none, note: "how new records are filled is civex's own"}
+  field.position:
+    frictionless: {grade: exact, term: "the order of fields", source: fl_table_schema, verified: true}
+    json_schema: {grade: lossy, term: "properties", loses: "the order: an object's keys have none", source: json_schema_core}
+    ro_crate: {grade: none, note: "RO-Crate has no model of columns"}
+  field.description:
+    frictionless: {grade: exact, term: "description", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "description", source: json_schema_validation, verified: true}
+    ro_crate: {grade: extension, ext: "description", note: "on the column's PropertyValue"}
+  field.term:
+    frictionless: {grade: extension, ext: "civex:term", note: "rdfType names a class, not a property", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:term"}
+    ro_crate: {grade: exact, term: "propertyID"}
+    darwin_core: {grade: exact, term: "the term's IRI, e.g. http://rs.tdwg.org/dwc/terms/eventDate", source: darwin_core}
+
+  # ---------------------------------------------------------------- units
+
+  field.float.restriction.unit_code: &unit_code
+    note: "set only for a unit civex doesn't know; a known unit's code comes from units.code_of"
+    frictionless: {grade: extension, ext: "civex:unitCode", note: "Table Schema has no unit property", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:unitCode"}
+    ro_crate: {grade: extension, ext: "unitCode", note: "schema.org PropertyValue"}
+  field.formula.restriction.unit_code: *unit_code
+
+  # ---------------------------------------------------------------- schemas
+
+  schema:
+    frictionless: {grade: exact, term: "a Data Resource with type: table and a schema", source: fl_data_resource, verified: true}
+    json_schema: {grade: exact, term: "a $defs entry", source: json_schema_core}
+    ro_crate: {grade: extension, ext: "civex:kind", note: "RO-Crate has no model of tables", source: ro_crate_data, verified: true}
+  schema.id:
+    note: "kept in bundles from phase 2a"
+    frictionless: {grade: extension, ext: "civex:id", source: fl_data_resource}
+    json_schema: {grade: extension, ext: "civex:id"}
+    ro_crate: {grade: extension, ext: "identifier"}
+  schema.name:
+    frictionless: {grade: exact, term: "name (of the resource)", source: fl_data_resource}
+    json_schema: {grade: exact, term: "the $defs key", source: json_schema_core}
+    ro_crate: {grade: extension, ext: "civex:kind"}
+  schema.label:
+    frictionless: {grade: exact, term: "title", source: fl_data_resource, verified: true}
+    json_schema: {grade: exact, term: "title", source: json_schema_validation, verified: true}
+    ro_crate: {grade: exact, term: "name"}
+  schema.description:
+    frictionless: {grade: exact, term: "description", source: fl_data_resource, verified: true}
+    json_schema: {grade: exact, term: "description", source: json_schema_validation, verified: true}
+    ro_crate: {grade: exact, term: "description"}
+  schema.term:
+    frictionless: {grade: extension, ext: "civex:term", note: "rdfType is on fields, not resources"}
+    json_schema: {grade: extension, ext: "civex:term"}
+    ro_crate: {grade: extension, ext: "additionalType"}
+    darwin_core: {grade: exact, term: "the class's IRI, e.g. http://rs.tdwg.org/dwc/terms/Occurrence", source: darwin_core}
+  schema.parent_id:
+    frictionless: {grade: exact, term: "foreignKeys on parent_record_id to the parent kind's table", source: fl_table_schema, verified: true}
+    json_schema: {grade: lossy, term: "$defs", loses: "which kind goes inside which", source: json_schema_core}
+    ro_crate: {grade: exact, term: "hasPart / isPartOf"}
+  schema.display_template:
+    frictionless: {grade: extension, ext: "civex:displayTemplate", source: fl_table_schema, verified: true}
+    json_schema: {grade: extension, ext: "civex:displayTemplate"}
+    ro_crate: {grade: none, note: "how records are named on screen is civex's own"}
+  schema.unique_keys:
+    frictionless:
+      grade: exact
+      term: "uniqueKeys"
+      note: "the key must include parent_record_id (or the collection for top-level records), as civex scopes it; without it the key is stricter than civex"
+      source: fl_table_schema
+      verified: true
+    json_schema: {grade: lossy, term: "uniqueItems", loses: "uniqueness over chosen fields", source: json_schema_validation, verified: true}
+    ro_crate: {grade: none, note: "RO-Crate describes no rules on values"}
+  schema.charts:
+    frictionless: {grade: none, note: "charts are civex's own"}
+    json_schema: {grade: none, note: "charts are civex's own"}
+    ro_crate: {grade: none, note: "charts are civex's own"}
+
+  # ---------------------------------------------------------------- collections
+
+  collection:
+    frictionless: {grade: lossy, term: "a Data Package per collection, or a collection column", loses: "collections as a level above tables in one package", source: fl_data_package, verified: true}
+    ro_crate: {grade: exact, term: "Dataset with hasPart", source: ro_crate_data, verified: true}
+  collection.id:
+    frictionless: {grade: extension, ext: "civex:id"}
+    ro_crate: {grade: exact, term: "identifier"}
+  collection.name:
+    frictionless: {grade: exact, term: "name (of the package)", source: fl_data_package}
+    ro_crate: {grade: exact, term: "name", source: ro_crate_data, verified: true}
+  collection.description:
+    frictionless: {grade: exact, term: "description (of the package)", source: fl_data_package}
+    ro_crate: {grade: exact, term: "description", source: ro_crate_data, verified: true}
+  collection.timezone:
+    frictionless: {grade: extension, ext: "civex:timezone", source: fl_data_package, verified: true}
+    ro_crate: {grade: extension, ext: "civex:timezone"}
+  collection.scope:
+    frictionless: {grade: extension, ext: "civex:scope", source: fl_data_package, verified: true}
+    ro_crate: {grade: extension, ext: "civex:scope"}
+
+  # ---------------------------------------------------------------- records
+
+  record:
+    frictionless: {grade: exact, term: "a row", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "an instance", source: json_schema_core}
+    ro_crate: {grade: extension, ext: "Thing", note: "a contextual entity per record"}
+  record.id:
+    frictionless: {grade: exact, term: "an id column, type: string, format: uuid", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "format: uuid", source: json_schema_validation, verified: true}
+    ro_crate: {grade: exact, term: "@id (urn:uuid:...)"}
+  record.iri:
+    note: "urn:uuid:<id> in a file, <host>/<owner>/<repo>/records/<id> on a host (iris.record_iri)"
+    frictionless: {grade: extension, ext: "civex:iri"}
+    json_schema: {grade: exact, term: "format: iri"}
+    ro_crate: {grade: exact, term: "@id"}
+  record.dataset_id:
+    frictionless: {grade: lossy, term: "the package, or a collection column", loses: "collections as a level above tables in one package", source: fl_data_package}
+    json_schema: {grade: none, note: "a schema says nothing of which set a value belongs to"}
+    ro_crate: {grade: exact, term: "hasPart (from the collection's Dataset)", source: ro_crate_data}
+  record.schema_id:
+    frictionless: {grade: exact, term: "which resource (table) the row is in", source: fl_data_resource}
+    json_schema: {grade: exact, term: "which $defs entry it fits", source: json_schema_core}
+    ro_crate: {grade: extension, ext: "civex:kind"}
+  record.parent_record_id:
+    frictionless: {grade: exact, term: "a parent_record_id column with foreignKeys", source: fl_table_schema, verified: true}
+    json_schema: {grade: lossy, term: "type: string, format: uuid", loses: "that the id must be the parent's", source: json_schema_validation, verified: true}
+    ro_crate: {grade: exact, term: "isPartOf"}
+  record.created_at:
+    frictionless: {grade: exact, term: "a created_at column, type: datetime", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "format: date-time", source: json_schema_validation, verified: true}
+    ro_crate: {grade: exact, term: "dateCreated"}
+  record.updated_at:
+    frictionless: {grade: exact, term: "an updated_at column, type: datetime", source: fl_table_schema, verified: true}
+    json_schema: {grade: exact, term: "format: date-time", source: json_schema_validation, verified: true}
+    ro_crate: {grade: exact, term: "dateModified"}
+  record.missing_value:
+    frictionless: {grade: exact, term: "missingValues", note: "civex writes a blank", source: fl_table_schema, verified: true}
+    json_schema: {grade: lossy, term: "null, or the key left out", loses: "the two are one in civex", source: json_schema_validation, verified: true}
+    ro_crate: {grade: none, note: "a missing value is just absent"}
+
+  # ---------------------------------------------------------------- files
+
+  file:
+    frictionless: {grade: exact, term: "a Data Resource with path", source: fl_data_resource, verified: true}
+    ro_crate: {grade: exact, term: "File data entity", source: ro_crate_data, verified: true}
+    bagit: {grade: exact, term: "a payload file under data/", source: bagit, verified: true}
+  file.sha256:
+    frictionless: {grade: exact, term: "hash (sha256:...)", source: fl_data_resource, verified: true}
+    ro_crate: {grade: extension, ext: "sha256"}
+    bagit: {grade: exact, term: "manifest-sha256.txt", source: bagit, verified: true}
+  file.filename:
+    frictionless: {grade: lossy, term: "path", loses: "the name alone: it becomes part of the path", source: fl_data_resource}
+    ro_crate: {grade: exact, term: "name"}
+    bagit: {grade: lossy, term: "the path under data/", loses: "the name alone: it becomes part of the path", source: bagit}
+  file.size:
+    frictionless: {grade: exact, term: "bytes", source: fl_data_resource, verified: true}
+    ro_crate: {grade: exact, term: "contentSize", source: ro_crate_data, verified: true}
+    bagit: {grade: lossy, term: "Payload-Oxum", loses: "a size per file; the bag has a total", source: bagit, verified: true}
+  file.media_type:
+    frictionless: {grade: exact, term: "mediatype", source: fl_data_resource, verified: true}
+    ro_crate: {grade: exact, term: "encodingFormat", source: ro_crate_data, verified: true}
+    bagit: {grade: none, note: "a bag has no media types", source: bagit, verified: true}
+
+  # ---------------------------------------------------------------- whole project
+
+  project:
+    frictionless: {grade: exact, term: "a Data Package", source: fl_data_package}
+    ro_crate: {grade: exact, term: "the Root Data Entity", source: ro_crate_root}
+    datacite: {grade: exact, term: "the resource (ResourceType Dataset)"}
+    bagit: {grade: exact, term: "a bag", source: bagit}
+  project.id:
+    note: "project_id in bundle.json and release.json"
+    frictionless: {grade: exact, term: "id", note: "a globally unique identifier such as a UUID", source: fl_data_package, verified: true}
+    json_schema: {grade: exact, term: "$id"}
+    ro_crate: {grade: exact, term: "identifier", source: ro_crate_root, verified: true}
+    datacite: {grade: exact, term: "AlternateIdentifier"}
+    bagit: {grade: exact, term: "External-Identifier", source: bagit, verified: true}
+  bundle:
+    frictionless: {grade: lossy, term: "a zipped Data Package", loses: "notes, views, charts, workflows and history: a bundle is civex's lossless form"}
+    ro_crate: {grade: lossy, term: "a zipped crate", loses: "notes, views, charts and history: a bundle is civex's lossless form"}
+    datacite: {grade: none, note: "a bundle is a file of the work, not metadata"}
+    bagit: {grade: lossy, term: "a bag", loses: "nothing of the files; a bag knows nothing of records"}
+  history:
+    frictionless: {grade: none, note: "a package is one state, with no history"}
+    ro_crate: {grade: lossy, term: "CreateAction / UpdateAction", loses: "history is pruned after a time, so it is not exported as provenance"}
+    bagit: {grade: none, note: "a bag is one state, with no history"}
+  workflow:
+    frictionless: {grade: none, note: "workflows are civex's own"}
+    ro_crate: {grade: extension, ext: "Workflow RO-Crate profile", note: "a later sub-phase writes the workflow manifest"}
+    bagit: {grade: none, note: "a bag holds files, not what made them"}
+  note:
+    frictionless: {grade: none, note: "notes on records are civex's own"}
+    ro_crate: {grade: extension, ext: "comment"}
+    bagit: {grade: none, note: "notes on records are civex's own"}
+
+  # ---------------------------------------------------------------- releases
+
+  release:
+    frictionless: {grade: exact, term: "a Data Package", source: fl_data_package, verified: true}
+    ro_crate: {grade: exact, term: "the Root Data Entity", source: ro_crate_root, verified: true}
+    datacite: {grade: exact, term: "the resource (ResourceType Dataset)"}
+    bagit: {grade: exact, term: "a bag", source: bagit, verified: true}
+  release.citation:
+    frictionless: {grade: none, note: "CITATION.cff and the citation text are worked out from the release; they travel beside the package"}
+    ro_crate: {grade: none, note: "CITATION.cff travels beside the crate as a file"}
+    datacite: {grade: none, note: "a citation is worked out from DataCite's own fields"}
+    bagit: {grade: none, note: "CITATION.cff travels as a tag file"}
+  release.name:
+    frictionless: {grade: exact, term: "version", source: fl_data_package, verified: true}
+    ro_crate: {grade: exact, term: "version"}
+    datacite: {grade: exact, term: "Version"}
+    bagit: {grade: none, note: "bag-info has no version"}
+  release.title:
+    frictionless: {grade: exact, term: "title", source: fl_data_package, verified: true}
+    ro_crate: {grade: exact, term: "name", source: ro_crate_root, verified: true}
+    datacite: {grade: exact, term: "Title"}
+    bagit: {grade: none, note: "bag-info has no title"}
+  release.description:
+    frictionless: {grade: exact, term: "description", source: fl_data_package, verified: true}
+    ro_crate: {grade: exact, term: "description", source: ro_crate_root, verified: true}
+    datacite: {grade: exact, term: "Description (Abstract)"}
+    bagit: {grade: exact, term: "External-Description", source: bagit, verified: true}
+  release.authors:
+    frictionless:
+      grade: lossy
+      term: "contributors (roles: creator)"
+      loses: "given and family names are guessed from one name; an ORCID becomes path"
+      source: fl_data_package
+      verified: true
+    ro_crate: {grade: exact, term: "author: Person with ORCID @id, affiliation"}
+    datacite: {grade: lossy, term: "Creator (nameIdentifier, affiliation)", loses: "given and family names are guessed from one name"}
+    bagit: {grade: lossy, term: "Contact-Name", loses: "ORCID, affiliation, and all but one author", source: bagit, verified: true}
+  release.licence:
+    frictionless: {grade: lossy, term: "licenses", loses: "free text: only a recognised licence gets a name and path", source: fl_data_package, verified: true}
+    ro_crate: {grade: lossy, term: "license", loses: "free text: only a recognised licence gets a URL", source: ro_crate_root}
+    datacite: {grade: lossy, term: "Rights (rightsIdentifier SPDX)", loses: "free text: only a recognised licence gets an SPDX id"}
+    bagit: {grade: none, note: "bag-info has no licence"}
+  release.doi:
+    frictionless: {grade: exact, term: "id", source: fl_data_package, verified: true}
+    ro_crate: {grade: exact, term: "identifier", source: ro_crate_root, verified: true}
+    datacite: {grade: exact, term: "Identifier (DOI)"}
+    bagit: {grade: exact, term: "External-Identifier", source: bagit, verified: true}
+  release.keywords:
+    frictionless: {grade: exact, term: "keywords", source: fl_data_package, verified: true}
+    ro_crate: {grade: exact, term: "keywords"}
+    datacite: {grade: exact, term: "Subject"}
+    bagit: {grade: none, note: "bag-info has no keywords"}
+  release.created_at:
+    frictionless: {grade: exact, term: "created", source: fl_data_package, verified: true}
+    ro_crate: {grade: exact, term: "datePublished", source: ro_crate_root, verified: true}
+    datacite: {grade: exact, term: "Date (dateType Created)"}
+    bagit: {grade: lossy, term: "Bagging-Date", loses: "the time of day", source: bagit, verified: true}
+  release.published_at:
+    frictionless: {grade: none, note: "a package says when it was made (release.created_at), not when it was published"}
+    ro_crate: {grade: lossy, term: "datePublished", loses: "kept apart from when it was made"}
+    datacite: {grade: exact, term: "PublicationYear and Date (dateType Issued)"}
+    bagit: {grade: none, note: "bag-info has no publication date"}
+  release.content_hash:
+    frictionless: {grade: extension, ext: "civex:contentHash", source: fl_data_package, verified: true}
+    ro_crate: {grade: extension, ext: "civex:contentHash", note: "no standard term for a hash of the content as a whole"}
+    datacite: {grade: lossy, term: "AlternateIdentifier (type other)", loses: "how the hash is worked out"}
+    bagit: {grade: none, note: "a bag checks files, not civex's records"}
+  release.bundle_sha256:
+    frictionless: {grade: exact, term: "hash of the bundle's resource", source: fl_data_resource}
+    ro_crate: {grade: extension, ext: "sha256"}
+    datacite: {grade: none, note: "DataCite lists no checksums"}
+    bagit: {grade: exact, term: "manifest-sha256.txt", source: bagit}
+  release.bundle_size:
+    frictionless: {grade: exact, term: "bytes of the bundle's resource", source: fl_data_resource}
+    ro_crate: {grade: exact, term: "contentSize", source: ro_crate_data}
+    datacite: {grade: lossy, term: "Size", loses: "it is free text"}
+    bagit: {grade: lossy, term: "Payload-Oxum", loses: "a size per file; the bag has a total", source: bagit}
+  release.scope:
+    frictionless: {grade: extension, ext: "civex:scope", source: fl_data_package, verified: true}
+    ro_crate: {grade: extension, ext: "civex:scope"}
+    datacite: {grade: none, note: "which collections went in is civex's own"}
+    bagit: {grade: none, note: "which collections went in is civex's own"}
+  release.counts:
+    frictionless: {grade: extension, ext: "civex:counts", source: fl_data_package, verified: true}
+    ro_crate: {grade: extension, ext: "civex:counts"}
+    datacite: {grade: lossy, term: "Size", loses: "it is free text"}
+    bagit: {grade: none, note: "a bag counts bytes and files, not records"}
+  release.civex_version:
+    frictionless: {grade: extension, ext: "civex:version", source: fl_data_package}
+    ro_crate: {grade: extension, ext: "civex:version"}
+    datacite: {grade: none, note: "the software that made a release is not part of its metadata"}
+    bagit: {grade: extension, ext: "Bag-Software-Agent", note: "a field bag-info allows by convention"}
+  release.withdrawn_at:
+    frictionless: {grade: none, note: "a package does not say it was withdrawn"}
+    ro_crate: {grade: none, note: "a crate does not say it was withdrawn"}
+    datacite: {grade: lossy, term: "the DOI's state", loses: "when, and why"}
+    bagit: {grade: none, note: "a bag does not say it was withdrawn"}
+  release.yanked_at:
+    frictionless: {grade: none, note: "a package does not say it was yanked"}
+    ro_crate: {grade: none, note: "a crate does not say it was yanked"}
+    datacite: {grade: lossy, term: "the DOI's state", loses: "when, and why"}
+    bagit: {grade: none, note: "a bag does not say it was yanked"}
