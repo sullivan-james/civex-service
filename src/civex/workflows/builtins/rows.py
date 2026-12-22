@@ -147,7 +147,8 @@ class RowSaver:
     the field of the same name). `values` go in every record. `file_ref` turns
     a file cell into the stored file it names (None: file columns are passed
     over). `add_files`: a file is added to a list of files, not put in place of
-    it. `first_row` numbers the rows in what is said of them. `ignored` says
+    it. A row names a record by its id only in `collections` (their ids; none:
+    `collection`). `first_row` numbers the rows in what is said of them. `ignored` says
     which columns go nowhere."""
 
     def __init__(
@@ -163,6 +164,7 @@ class RowSaver:
         value_maps: Mapping[str, Mapping[str, Any]] | None = None,
         values: Mapping[str, Any] | None = None,
         parent_id: str = "",
+        collections: Iterable[Any] = (),
         if_exists: str = UPDATE,
         first_row: int = 1,
         file_ref: Callable[[str], dict[str, Any]] | None = None,
@@ -211,7 +213,7 @@ class RowSaver:
             if v is not None
         }
         self._maps = {c: _ValueMap(c, m) for c, m in (value_maps or {}).items()}
-        self._by_id = False
+        self._by_id, self._collections = False, set(collections)
         self._key = self._key_of(schema, list(match_on), columns)
         column_of = {n: c for c, n in self._goes.items()}
         expected = [*self._goes, *(column_of.get(k, k) for k in self._key if mapping)]
@@ -347,10 +349,12 @@ class RowSaver:
             return {}
         if self._by_id:
             ids = [str(k[0]) for k in ask.values() if _ID.match(str(k[0]))]
+            if not self._collections:
+                self._collections = {self.ctx.get_collection(self.collection).id}
             return {
                 (_same(str(r.id)),): [r]
                 for r in self.ctx.get_records(ids)
-                if r.schema_name == self.kind
+                if r.schema_name == self.kind and r.dataset_id in self._collections
             }
         inside = self._nested and not self._anywhere
         parent = None if self._parent_column or self._anywhere else self.parent_id
@@ -395,8 +399,10 @@ class RowSaver:
             if not found and self._by_id:
                 return out.skip(
                     row.name,
-                    f"no {self.kind} record has {said}",
-                    f"no {self.kind} record has its id",
+                    f"no {self.kind} record in '{self.collection}' has {said}",
+                    f"no {self.kind} record in '{self.collection}' has the id in its "
+                    "'id' column; if that column isn't Civex's own, choose what to "
+                    "match records by",
                 )
             if not found:
                 return self._create(row, out)

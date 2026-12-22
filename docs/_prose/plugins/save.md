@@ -18,7 +18,9 @@ saved together when the run ends, or not at all when a step fails.
 
 A row changes the record that agrees with it on `match_on`; with no such record it
 makes one. Left out, the table's `id` column decides, else the kind's first unique
-key. A row changes only the fields it brings: an empty cell clears nothing, and a
+key. That column holds Civex's own record ids, as a Records step gives them: a row
+whose id is no record of the collection saved in is left out. For a table with ids of
+its own, give `match_on`. A row changes only the fields it brings: an empty cell clears nothing, and a
 row that changes nothing leaves no history.
 
 A row that can't be placed (no key, a key an earlier row had, several records with

@@ -33,8 +33,8 @@ config:
       title: Match records by
       description: >-
         The fields a row and a record must agree on to be the same record. Left out,
-        the table's id column, else the kind's first unique key; with neither, every
-        row makes a new record.
+        the table's id column (Civex's own record ids, in this collection), else the
+        kind's first unique key; with neither, every row makes a new record.
       x-civex: {kind: field, of: schema, many: true}
     columns:
       type: object

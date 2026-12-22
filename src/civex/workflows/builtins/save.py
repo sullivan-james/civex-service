@@ -113,6 +113,8 @@ class Save:
             value_maps=c["value_maps"] if whole else None,
             values=self._values,
             parent_id=c["inside"] or self._parent(records),
+            # None chosen: a run may be about records of several.
+            collections=() if c["collection"] else [r.dataset_id for r in records],
             if_exists=c["if_exists"],
             file_ref=self._ref if self._gets_files else None,
             add_files=not whole,

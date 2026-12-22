@@ -202,6 +202,9 @@ class WorkflowContext:
             offset=offset,
         )
 
+    def get_collection(self, name: str) -> DatasetDTO:
+        return self._app_ctx.collection_svc.get(name)
+
     def get_schema(self, name: str) -> SchemaDTO:
         return self._app_ctx.schema_svc.get(name)
 

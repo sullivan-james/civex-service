@@ -127,6 +127,12 @@ def test_with_no_key_at_all_every_row_is_new(place) -> None:
     assert len(_selections(place)) == 6
 
 
+NOT_ONE = (
+    "no selection record in '%s' has the id in its 'id' column; if that column "
+    "isn't Civex's own, choose what to match records by"
+)
+
+
 def test_an_id_column_names_the_record(place) -> None:
     _save(place, TABLE)
     one, two, _ = _selections(place)
@@ -139,9 +145,39 @@ def test_an_id_column_names_the_record(place) -> None:
     out = _save(place, rows)
 
     assert _counts(out) == (1, 1, 0, 2)
-    assert reasons(out) == {"no selection record has its id": 2}
+    assert reasons(out) == {NOT_ONE % "study": 2}
     after = {r.data["number"]: r.data.get("note") for r in _selections(place)}
     assert after == {1: "x", 2: "b", 3: "c", 9: None}
+
+
+def test_an_id_only_names_a_record_of_the_collection_saved_in(
+    ctx, make_collection, make_schema, make_record
+) -> None:
+    make_schema("dive", fields=[("note", "string")])
+    a, b = (make_collection(n) and make_record(n, "dive", {}) for n in "ab")
+    rows = [{"id": str(r.id), "note": "x"} for r in (a, b)]
+
+    def notes() -> list:
+        return [ctx.record_svc.get(str(r.id)).data.get("note") for r in (a, b)]
+
+    settings = {"schema": "dive", "collection": "a"}
+    out = run_step(about(ctx), SAVE, settings, rows=rows).outputs
+    assert _counts(out) == (0, 1, 0, 1) and notes() == ["x", None]
+    assert list(reasons(out)) == [NOT_ONE.replace("selection", "dive") % "a"]
+    assert "in 'a' has the id" in out["warnings"][0]["message"]
+    # The records a run is about, in several collections, with none chosen.
+    both = about(ctx, records=[a, b])
+    out = run_step(both, SAVE, {"fields": {"note": "y"}}).outputs
+    assert _counts(out) == (0, 2, 0, 0) and notes() == ["y", "y"]
+
+
+def test_match_on_wins_over_a_tables_own_id_column(place) -> None:
+    _save(place, TABLE)
+    foreign = [{"id": "17", "number": 1, "note": "new"}]
+    out = _save(place, foreign)  # nothing is guessed: left out, and said
+    assert _counts(out) == (0, 0, 0, 1) and list(reasons(out)) == [NOT_ONE % "study"]
+    out = _save(place, foreign, match_on=["number"])
+    assert _counts(out) == (0, 1, 0, 0) and _selections(place)[0].data["note"] == "new"
 
 
 def test_a_key_of_several_fields_needs_all_of_them_to_agree(place) -> None:
