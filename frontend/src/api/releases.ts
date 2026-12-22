@@ -62,10 +62,22 @@ export interface Release {
   code?: ReleaseCode | null
 }
 
+export interface ReleaseCodeFile {
+  name: string
+  size: number
+  /** Whether the secret check read it (not when not text or over 1 MiB). */
+  checked: boolean
+  /** What the check found, and on which line; null when nothing. */
+  flag: string | null
+  line: number | null
+  /** Flagged, but its maker said it holds no secret: it goes with every copy. */
+  included: boolean
+}
+
 export interface ReleaseCode {
   hash: string
-  /** Those the check flagged first; `flag` says what it found. */
-  files: { name: string; flag: string | null }[]
+  /** Those the check flagged first. */
+  files: ReleaseCodeFile[]
   needed: boolean
   confirmed_by: string | null
   confirmed_at: string | null
@@ -235,13 +247,18 @@ export const releasesApi = {
   get: (name: string) => api.get<Release>(at(name)),
   correct: (name: string, body: ReleaseMetadata) =>
     api.patch<Release>(releaseWriteUrl(name), body),
-  confirmCode: (name: string, hash: string) =>
-    api.post<Release>(releaseWriteUrl(name, '/code-review'), { hash }),
+  confirmCode: (name: string, hash: string, include: string[]) =>
+    api.post<Release>(releaseWriteUrl(name, '/code-review'), { hash, include }),
+  /** One workflow file of the release, to read before confirming. */
+  codeFile: (name: string, path: string) =>
+    api.get<{ file: ReleaseCodeFile; text: string | null }>(
+      `${at(name)}/code/${path.split('/').map(encodeURIComponent).join('/')}`,
+    ),
   withdraw: (name: string, reason: string) =>
-    api.post<Release>(`${at(name)}/withdraw`, { reason }),
+    api.post<Release>(releaseWriteUrl(name, '/withdraw'), { reason }),
   planYank: (name: string) => api.get<YankPlan>(`${at(name)}/yank`),
   yank: (name: string, reason: string) =>
-    api.post<Release>(`${at(name)}/yank`, { reason }),
+    api.post<Release>(releaseWriteUrl(name, '/yank'), { reason }),
   citation: (name: string) => api.get<ReleaseCitation>(`${at(name)}/citation`),
   verify: (name: string, deep = false, progressId?: string) =>
     api.post<ReleaseVerify>(

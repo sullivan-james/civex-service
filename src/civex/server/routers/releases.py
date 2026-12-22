@@ -52,7 +52,7 @@ from civex.services.archive import build_download
 from civex.services.file_access_service import MISSING_NOTE
 from civex.services.progress import Progress
 from civex.services.record_service import MAX_ZIP_FILE_COUNT, MAX_ZIP_TOTAL_SIZE
-from civex.services.release_service import COMPARE_INLINE_MAX
+from civex.services.release_service import COMPARE_INLINE_MAX, ReleaseService
 from civex.services.transfer_jobs import jobs
 
 router = APIRouter(tags=["releases"], dependencies=[reads_whole_project()])
@@ -139,8 +139,27 @@ class ReasonRequest(BaseModel):
 
 class CodeFile(BaseModel):
     name: str = Field(description="Its path in the release (workflows/..., steps/...).")
+    size: int = Field(default=0, description="Its size in bytes.")
+    checked: bool = Field(
+        default=True,
+        description="Whether the secret check read it (not when it is not text or over 1 MiB).",
+    )
     flag: str | None = Field(
-        description="What the check found that looks like a secret (the file is left out of every copy); None when nothing."
+        description="What the check found that looks like a secret; None when nothing."
+    )
+    line: int | None = Field(default=None, description="The line it was found on.")
+    included: bool = Field(
+        default=False,
+        description="A flagged file its maker said holds no secret: it goes with every copy (any other flagged file is left out).",
+    )
+
+
+class CodeFileText(BaseModel):
+    """One workflow file of a release, for its maker to read."""
+
+    file: CodeFile
+    text: str | None = Field(
+        description="Its text; None when it is not text or over 1 MiB."
     )
 
 
@@ -148,7 +167,9 @@ class CodeReview(BaseModel):
     """The workflow code a release holds, for the person making it to look at
     before it is published."""
 
-    hash: str = Field(description="Name it when confirming (POST .../code-review).")
+    hash: str = Field(
+        description="Name it when confirming (POST .../code-review); empty until the files of a release made before they were listed are read (GET the release)."
+    )
     files: list[CodeFile] = Field(description="Those the check flagged first.")
     needed: bool = Field(description="Whether it still waits to be looked at.")
     confirmed_by: str | None = None
@@ -157,6 +178,10 @@ class CodeReview(BaseModel):
 
 class CodeReviewRequest(BaseModel):
     hash: str = Field(description="The `code.hash` of the list that was looked at.")
+    include: list[str] = Field(
+        default_factory=list,
+        description="Flagged files that hold no secret: they go with every copy. Every other flagged file is left out.",
+    )
 
 
 class ViewOption(BaseModel):
@@ -241,13 +266,15 @@ class ReleaseResponse(BaseModel):
         d = r.to_dict()
         d.setdefault("local_seq", None)
         code, seen = d.pop("code", None), d.pop("code_confirmed", None) or {}
+        kept = set(seen.get("include") or [])
         review = (
             CodeReview(
-                hash=code["hash"],
+                hash=code.get("hash") or "",
                 files=[
-                    CodeFile(name=f["name"], flag=f.get("flag")) for f in code["files"]
+                    CodeFile(**_file_fields(f), included=f["name"] in kept)
+                    for f in code.get("files") or []
                 ],
-                needed=seen.get("hash") != code["hash"],
+                needed=ReleaseService.code_needs_a_look(r),
                 confirmed_by=seen.get("by"),
                 confirmed_at=seen.get("at"),
             )
@@ -648,11 +675,25 @@ def discard_capture(capture_id: str, ctx: AppContext = Depends(get_ctx)):
     ctx.commit()
 
 
+def _file_fields(f: dict[str, Any]) -> dict[str, Any]:
+    return {k: f[k] for k in ("name", "size", "checked", "flag", "line") if k in f}
+
+
 @router.get("/releases/{name}", response_model=ReleaseResponse)
 def get_release(name: str, ctx: AppContext = Depends(get_ctx)):
     """One release's citation details and manifest, by name or id."""
     release = ctx.release_svc.get(name)
+    release = dataclasses.replace(release, code=ctx.release_svc.code_of(release))
     return ReleaseResponse.from_dto(release, ctx.release_svc.view_problems(release))
+
+
+@router.get("/releases/{name}/code/{path:path}", response_model=CodeFileText)
+def release_code_file(name: str, path: str, ctx: AppContext = Depends(get_ctx)):
+    """One workflow file the release holds, for whoever makes releases to
+    read before confirming its code: only the files its code listing names;
+    the text of one over 1 MiB or not text is not given."""
+    entry, text = ctx.release_svc.code_file(name, path)
+    return CodeFileText(file=CodeFile(**_file_fields(entry)), text=text)
 
 
 @router.patch("/releases/{name}", response_model=ReleaseResponse)
@@ -693,8 +734,9 @@ def confirm_release_code(
 ):
     """Confirm the workflow code the release holds has been looked at (the
     list named by `hash`) and holds no password, key or token: until then it
-    can't be published or deposited. 422 when the list is not what it holds."""
-    release = ctx.release_svc.confirm_code(name, body.hash)
+    can't be published or deposited. Flagged files are left out of every
+    copy unless named in `include`. 422 when the list is not what it holds."""
+    release = ctx.release_svc.confirm_code(name, body.hash, body.include)
     ctx.commit()
     return ReleaseResponse.from_dto(release, ctx.release_svc.view_problems(release))
 

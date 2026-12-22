@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ToastProvider } from '../ui/ToastProvider'
 import { fakeServer } from '../files/testSupport'
 import type { Release } from '../../api/releases'
+import { MemoryRouter } from 'react-router'
 import { ReleaseCode } from './ReleaseCode'
 
 function release(over: Partial<Release> = {}): Release {
@@ -13,8 +14,22 @@ function release(over: Partial<Release> = {}): Release {
     code: {
       hash: 'h1',
       files: [
-        { name: 'steps/load.sh', flag: 'a password' },
-        { name: 'workflows/clean.yaml', flag: null },
+        {
+          name: 'steps/load.sh',
+          size: 20,
+          checked: true,
+          flag: 'a password',
+          line: 3,
+          included: false,
+        },
+        {
+          name: 'workflows/clean.yaml',
+          size: 9,
+          checked: true,
+          flag: null,
+          line: null,
+          included: false,
+        },
       ],
       needed: true,
       confirmed_by: null,
@@ -29,9 +44,11 @@ function show(r: Release, routes: Record<string, unknown> = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <ReleaseCode release={r} />
-      </ToastProvider>
+      <MemoryRouter>
+        <ToastProvider>
+          <ReleaseCode release={r} />
+        </ToastProvider>
+      </MemoryRouter>
     </QueryClientProvider>,
   )
   return calls
@@ -46,8 +63,13 @@ describe('ReleaseCode', () => {
     show(release())
     expect(screen.getByText('steps/load.sh')).toBeInTheDocument()
     expect(
-      screen.getByText(/left out: it holds a password/),
+      screen.getByText('Line 3: looks like a password'),
     ).toBeInTheDocument()
+    // Each file links to its text.
+    expect(screen.getByText('steps/load.sh').closest('a')).toHaveAttribute(
+      'href',
+      '/releases/v1/code/steps/load.sh',
+    )
     expect(screen.getByText('workflows/clean.yaml')).toBeInTheDocument()
   })
 
@@ -61,6 +83,22 @@ describe('ReleaseCode', () => {
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
         hash: 'h1',
+        include: [],
+      }),
+    )
+  })
+
+  it('sends a flagged file its maker lets go', async () => {
+    const calls = show(release(), { '/api/releases/v1/code-review': release() })
+    fireEvent.change(screen.getByLabelText('What to do with steps/load.sh'), {
+      target: { value: 'include' },
+    })
+    fireEvent.click(screen.getByLabelText('I have looked at these files'))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+        hash: 'h1',
+        include: ['steps/load.sh'],
       }),
     )
   })
@@ -89,7 +127,7 @@ describe('ReleaseCode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
     await waitFor(() => {
       const post = calls.find((c) => c.method === 'POST')
-      expect(post?.body).toEqual({ hash: 'h1' })
+      expect(post?.body).toEqual({ hash: 'h1', include: [] })
       expect(post?.path).toBe('/api/v1/repos/a/b/hub-releases/v1/code-review')
     })
   })

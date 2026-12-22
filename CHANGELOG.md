@@ -12,14 +12,22 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 - A release that holds workflow code is held back until its maker confirms
   they have looked at the files (`POST /api/releases/{name}/code-review`
-  with the list's `hash`; the release's `code` lists the files, flagged
-  ones first). It can't be published or deposited before then.
+  with the list's `hash`, and in `include` any flagged file that holds no
+  secret; the release's `code` lists the files, flagged ones first with the
+  line, and `GET /api/releases/{name}/code/{path}` gives one's text). It
+  can't be published or deposited before then: `CodeReviewNeeded`, a
+  `ConflictError` (409), the new base of every 409 error. A release made
+  before that holds workflows asks for the same look.
 - Every way a release leaves (bundle download, saved copy, Civex copy,
   deposit) goes through one filter: descriptions off and secret-looking
   workflow files are left out everywhere, and `release.json` names what was
   (`left_out`). A release zip is the same bytes each time it is made.
-- The secret check finds more: any name with PASS, PW, KEY, TOKEN, SECRET
-  or CREDENTIAL in it given a value, and long hexadecimal keys.
+- The secret check finds more and flags less code: a value given to a
+  secret's name (PGPASSWORD, DB_PW, api_key, MAPBOX_KEY; not keyword,
+  bypass, primary_key), never a call, an index or a reference; a hash on
+  its own is no key. Files over 1 MiB or not text are not read.
+- `Project.views_budget`: how many bytes of release views a host keeps
+  cached.
 - Cached release views are kept under a byte budget a host may set
   (least recently used go first), and a host can remove a project's cached
   views (`ReleaseService.purge_views`) before deleting it.

@@ -22,9 +22,12 @@ from civex.context import AppContext, build_context, build_local_context
 from civex.db.models import AuditLog, FileReference
 from civex.domain import permissions as p
 from civex.domain import release as rules
+from civex.domain.deposit import CODE_UNREAD
 from civex.domain.exceptions import (
     AlreadyExistsError,
+    CodeReviewNeeded,
     NotAllowedError,
+    NotFoundError,
     ValidationError,
 )
 from civex.domain.permissions import Permissions
@@ -955,7 +958,6 @@ def test_publishing_after_a_discard_or_twice_fails_cleanly(ctx, study):
     ctx.commit()
     with pytest.raises(ValidationError):
         ctx.release_svc.publish("v1")
-    from civex.domain.exceptions import NotFoundError
 
     _make(ctx, "v2", publish=False)
     ctx.release_svc.discard("v2")
@@ -1029,7 +1031,6 @@ def test_a_held_back_release_is_seen_only_by_who_may_make_releases(tmp_path: Pat
         assert {r.name for r in owner.release_svc.list_all()} == {"held", "live"}
         assert [r.name for r in reader.release_svc.list_all()] == ["live"]
         assert reader.release_svc.get("live")
-        from civex.domain.exceptions import NotFoundError
 
         with pytest.raises(NotFoundError):
             reader.release_svc.get("held")
@@ -1085,7 +1086,6 @@ def test_the_inventory_of_a_held_back_release_is_what_was_frozen(ctx, study):
 
 
 def test_a_non_releaser_cannot_read_a_held_back_inventory(tmp_path: Path):
-    from civex.domain.exceptions import NotFoundError
 
     root = tmp_path / "study"
     scaffold_project(root)
@@ -1125,7 +1125,7 @@ def test_code_in_a_release_waits_until_its_maker_has_looked(ctx, study, tmp_path
     assert code["files"][0]["name"] == "steps/tidy/load.sh"
     assert code["files"][0]["flag"]
     assert ctx.release_svc.view_problems(release)["civex"]
-    with pytest.raises(ValidationError):
+    with pytest.raises(CodeReviewNeeded):
         ctx.release_svc.publish("v1")
     with pytest.raises(ValidationError):
         ctx.release_svc.confirm_code("v1", "not what was shown")
@@ -1142,6 +1142,41 @@ def test_code_in_a_release_waits_until_its_maker_has_looked(ctx, study, tmp_path
         assert json.loads(z.read("release.json"))["left_out"] == ["steps/tidy/load.sh"]
 
 
+def test_a_flagged_file_its_maker_lets_go_goes_with_every_copy(ctx, study, tmp_path):
+    _with_code(ctx, "PGPASSWORD=example psql\n")
+    code = _make(ctx, publish=True, include_workflows=True).code
+    assert code["files"][0]["flag"]
+    with pytest.raises(ValidationError):  # only a flagged file can be named
+        ctx.release_svc.confirm_code("v1", code["hash"], ["workflows/tidy.yaml"])
+    seen = ctx.release_svc.confirm_code("v1", code["hash"], ["steps/tidy/load.sh"])
+    assert seen.code_confirmed["include"] == ["steps/tidy/load.sh"]
+    assert "civex" not in ctx.release_svc.view_problems(seen)
+    ctx.release_svc.publish("v1")
+    copy = tmp_path / "copy.zip"
+    ctx.release_svc.write_copy("v1", copy)
+    assert "steps/tidy/load.sh" in zipfile.ZipFile(copy).namelist()
+
+
+def test_a_release_made_before_code_was_listed_waits_for_a_look(ctx, study):
+    _with_code(ctx, "echo hi\n")
+    release = _make(ctx, publish=True, include_workflows=True)
+    # As the upgrade leaves one that holds workflows.
+    release = ctx.release_svc._repo.update(release.id, code=CODE_UNREAD)
+    assert ctx.release_svc.code_needs_a_look(release)
+    with pytest.raises(CodeReviewNeeded):
+        ctx.release_svc.publish("v1")
+    listing = ctx.release_svc.code_of(release)
+    assert {f["name"] for f in listing["files"]} >= {"steps/tidy/load.sh"}
+    seen = ctx.release_svc.confirm_code("v1", listing["hash"])
+    assert seen.code == listing and not ctx.release_svc.code_needs_a_look(seen)
+    entry, text = ctx.release_svc.code_file("v1", "steps/tidy/load.sh")
+    assert text == "echo hi\n" and entry["checked"]
+    # Its bundle gone from here: not found, not a failure.
+    ctx.release_svc._store.delete(seen.bundle_sha256)
+    with pytest.raises(NotFoundError):
+        ctx.release_svc.code_file("v1", "steps/tidy/load.sh")
+
+
 def test_a_release_without_code_needs_no_look(ctx, study):
     release = _make(ctx, publish=True)
     assert release.code is None and release.published_at is not None
@@ -1156,8 +1191,9 @@ def test_a_large_release_bundle_streams_in_bounded_chunks(ctx: AppContext):
     ctx.schema_svc.create("sample")
     ctx.schema_svc.add_field("sample", "label", "string")
     ctx.collection_svc.create("trial")
-    for _ in range(200):
-        ctx.record_svc.add("trial", "sample", {"label": os.urandom(40_000).hex()})
+    # Lines shorter than a chunk (a longer line is a chunk of its own).
+    for _ in range(1200):
+        ctx.record_svc.add("trial", "sample", {"label": os.urandom(4_000).hex()})
     ctx.commit()
     _make(ctx)
     sizes: list[int] = []
@@ -1170,6 +1206,15 @@ def test_a_large_release_bundle_streams_in_bounded_chunks(ctx: AppContext):
     finally:
         tracemalloc.stop()
     total = sum(sizes)
-    assert total > 8_000_000
-    assert len(sizes) > 10 and max(sizes) <= 1_048_576
+    assert total > 4_000_000
+    assert len(sizes) > 10 and max(sizes) <= 64 * 1024
     assert peak < total / 4, f"peak {peak} for a {total} byte bundle"
+
+
+def test_a_hosts_views_budget_reaches_its_releases(project_dir):
+    project = Project.local(load_config_at(project_dir))
+    hosted = build_context(dataclasses.replace(project, views_budget=1234))
+    try:
+        assert hosted.release_svc.views_budget == 1234
+    finally:
+        hosted.close()

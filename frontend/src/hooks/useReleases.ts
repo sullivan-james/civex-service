@@ -14,6 +14,14 @@ export function useReleases() {
   return useQuery({ queryKey: ['releases'], queryFn: releasesApi.list })
 }
 
+export function useReleaseCodeFile(name: string, path: string) {
+  return useQuery({
+    queryKey: ['releases', name, 'code', path],
+    queryFn: () => releasesApi.codeFile(name, path),
+    enabled: !!name && !!path,
+  })
+}
+
 export function useRelease(name: string) {
   return useQuery({
     queryKey: ['releases', name],
@@ -108,7 +116,8 @@ export function useCorrectRelease(name: string) {
 export function useConfirmReleaseCode(name: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (hash: string) => releasesApi.confirmCode(name, hash),
+    mutationFn: ({ hash, include }: { hash: string; include: string[] }) =>
+      releasesApi.confirmCode(name, hash, include),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['releases'] }),
   })
 }

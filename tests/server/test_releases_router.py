@@ -497,3 +497,59 @@ def test_the_bundle_download_leaves_descriptions_out_when_told(client: TestClien
         assert b"kept back" not in without.read(name), name
     assert json.loads(without.read("release.json"))["left_out"] == ["descriptions"]
     assert json.loads(without.read("bundle.json"))["files"]["count"] == 1
+
+
+def _client_as(project_dir, perms=None) -> TestClient:  # noqa: ANN001
+    import dataclasses
+
+    from civex.config import load_config_at
+    from civex.domain.features import LOCAL_FEATURES, RELEASES
+    from civex.domain.permissions import EVERYTHING
+    from civex.project import Project
+    from civex.server.app import create_app
+
+    features = LOCAL_FEATURES | {RELEASES}
+    app = create_app(features=features)
+    app.state.project_resolver = lambda request: dataclasses.replace(
+        Project.local(load_config_at(project_dir)),
+        features=features,
+        permissions=perms or EVERYTHING,
+    )
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_code_review_over_http(ctx, project_dir):  # noqa: ANN001
+    from civex.domain import permissions as p
+    from civex.domain.permissions import Permissions
+
+    folder = ctx.config.civex_dir / "workflows"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "tidy.yaml").write_text("name: tidy\nenabled: true\nsteps: []\n")
+    ctx.workflow_svc.write_script("steps/tidy/load.sh", "PGPASSWORD=hunter2 psql\n")
+    ctx.release_svc.create("v1", "Survey", include_workflows=True, publish=False)
+    ctx.commit()
+    client = _client_as(project_dir)
+    release = client.get("/api/releases/v1").json()
+    code = release["code"]
+    flagged = code["files"][0]
+    assert code["needed"] and flagged["name"] == "steps/tidy/load.sh"
+    assert flagged["line"] == 1 and flagged["flag"] and not flagged["included"]
+    # Its maker reads each file; nothing but the listed files is shown.
+    shown = client.get("/api/releases/v1/code/steps/tidy/load.sh")
+    assert shown.status_code == 200 and "psql" in shown.json()["text"]
+    assert client.get("/api/releases/v1/code/release.json").status_code == 404
+    # Publishing waits for the look: 409, its own error.
+    held = client.post("/api/releases/v1/publish")
+    assert held.status_code == 409, held.text
+    # Someone who may not make releases can neither read nor confirm.
+    reader = _client_as(project_dir, Permissions.of(p.READ))
+    body = {"hash": code["hash"], "include": [flagged["name"]]}
+    assert reader.post("/api/releases/v1/code-review", json=body).status_code == 403
+    assert reader.get("/api/releases/v1/code/steps/tidy/load.sh").status_code == 403
+    stale = client.post("/api/releases/v1/code-review", json={**body, "hash": "x"})
+    assert stale.status_code == 422, stale.text
+    seen = client.post("/api/releases/v1/code-review", json=body)
+    assert seen.status_code == 200, seen.text
+    got = seen.json()["code"]
+    assert not got["needed"] and got["files"][0]["included"]
+    assert client.post("/api/releases/v1/publish").status_code == 200

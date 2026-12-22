@@ -59,7 +59,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from civex import __version__
 from civex.domain import permissions
@@ -70,10 +70,14 @@ from civex.domain import release_views
 from civex.domain.crosswalk import bagit
 from civex.domain.crosswalk.datacite import DATACITE
 from civex.domain.deposit import (
+    CODE_UNREAD,
+    SCAN_BYTES,
     code_listing,
+    left_out_code,
     member_entry,
     public_copy,
     public_members,
+    write_members,
 )
 from civex.domain.release import ReleaseScope
 from civex.domain.release_rules import fit_advice
@@ -82,6 +86,7 @@ from civex.domain.bundle import EXTENSION, ExportOptions
 from civex.domain.dtos import ReleaseCaptureDTO, ReleaseDTO
 from civex.domain.exceptions import (
     AlreadyExistsError,
+    CodeReviewNeeded,
     NotAllowedError,
     NotFoundError,
     ReleaseHeldBackError,
@@ -1168,11 +1173,12 @@ class ReleaseService:
             ):
                 sizes = {i.filename: i.compress_size for i in src.infolist()}
                 total, done = release.bundle_size, 0
-                for member, chunks in public_members(src, release.descriptions):
-                    entry = member_entry(member, zipfile.ZIP_DEFLATED)
-                    with dst.open(entry, "w", force_zip64=True) as out:
-                        for chunk in chunks:
-                            out.write(chunk)
+                members = public_members(
+                    src, release.descriptions, None, *self._code(release)
+                )
+                for member in write_members(dst, members, zipfile.ZIP_DEFLATED):
+                    if member is None:
+                        continue
                     done += sizes.get(member, 0)
                     if on_progress is not None:
                         on_progress(min(done, total), total)
@@ -1339,6 +1345,7 @@ class ReleaseService:
             project=facts.project_id,
             views=offered,
             descriptions=release.descriptions,
+            code=release.code_confirmed,  # what its maker let go
             files=package.files_digest(plan),
             civex=__version__,
         )
@@ -1359,7 +1366,9 @@ class ReleaseService:
                         zipfile.ZipFile(source) as src,
                         zipfile.ZipFile(copy, "w", zipfile.ZIP_DEFLATED) as dst,
                     ):
-                        public_copy(src, dst, release.descriptions)
+                        public_copy(
+                            src, dst, release.descriptions, *self._code(release)
+                        )
                 made[release_views.CIVEX] = [
                     package.generated(bagit.PAYLOAD + package.COPY_NAME, copy)
                 ]
@@ -1403,53 +1412,116 @@ class ReleaseService:
     def view_problems(self, release: ReleaseDTO) -> dict[str, list[str]]:
         """What stops or narrows a view the release offers, by view: a
         DataCite record needs a publisher (left out until then); a workflow
-        file that looks like it holds a secret is left out of the Civex copy.
-        From what the release records (`code`): no bundle is read."""
+        file that looks like it holds a secret is left out of the Civex copy
+        (`deposit.left_out_code`). From what the release records (`code`):
+        no bundle is read."""
         out: dict[str, list[str]] = {}
         if release_views.DATACITE in release.views:
             problems = DATACITE.problems(self.facts(release))
             if problems:
                 out[release_views.DATACITE] = problems
-        flagged = [f for f in (release.code or {}).get("files") or [] if f["flag"]]
-        if release_views.CIVEX in release.views and flagged:
-            out[release_views.CIVEX] = [
-                f"'{f['name']}' is left out: it holds {f['flag']}" for f in flagged
-            ]
+        left = left_out_code(*self._code(release))
+        if release_views.CIVEX in release.views and left:
+            out[release_views.CIVEX] = [f"'{n}' is left out" for n in left]
         return out
 
     @staticmethod
+    def _code(
+        release: ReleaseDTO,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """The release's code listing and its maker's confirmation, as
+        `deposit.public_members` takes them."""
+        return release.code, release.code_confirmed
+
+    @staticmethod
     def code_needs_a_look(release: ReleaseDTO) -> bool:
-        """Whether the release holds code no one has confirmed looking at
-        (or what they looked at is not what it holds)."""
+        """Whether the release holds code its maker has not confirmed
+        looking at (or one made before code was listed, not yet read)."""
         if not release.code:
             return False
         seen = release.code_confirmed or {}
-        return seen.get("hash") != release.code.get("hash")
+        return "hash" not in release.code or seen.get("hash") != release.code["hash"]
 
     def require_code_looked_at(self, release: ReleaseDTO) -> None:
         if self.code_needs_a_look(release):
-            raise ValidationError(
+            raise CodeReviewNeeded(
                 f"Release '{release.name}' holds workflow code: look at its "
                 "files and confirm there is no password, key or token in them "
                 "before it is published"
             )
 
-    def confirm_code(self, name: str, seen: str) -> ReleaseDTO:
-        """Record that the person making the release has looked at the code
-        it holds (`seen`: the hash of the list they were shown, so a list that
-        changed since needs a new look): who, when and what."""
+    def code_of(self, release: ReleaseDTO) -> dict[str, Any] | None:
+        """The release's code listing; for one made before code was listed
+        (`deposit.CODE_UNREAD`, set by the upgrade), read from its bundle
+        now (streamed) and kept once its maker confirms it; still unread
+        while the bundle can't be had."""
+        if release.code != CODE_UNREAD:
+            return release.code
+        try:
+            with self._bundle(release) as source, zipfile.ZipFile(source) as src:
+                return code_listing(src)
+        except (OSError, zipfile.BadZipFile):
+            return release.code
+
+    def code_file(self, name: str, path: str) -> tuple[dict[str, Any], str | None]:
+        """One workflow file the release holds, for its maker to read before
+        confirming: its listing entry and its text (None when it is not text
+        or bigger than `deposit.SCAN_BYTES`). Only the files the listing
+        names: nothing else of the bundle is shown."""
         self._permissions.require(permissions.RELEASE)
         release = self.get(name)
-        if not release.code:
+        code = self.code_of(release) or {}
+        entry = next((f for f in code.get("files") or [] if f["name"] == path), None)
+        if entry is None:
+            raise NotFoundError(f"Release '{release.name}' holds no file '{path}'")
+        if not entry.get("checked", True) or entry.get("size", 0) > SCAN_BYTES:
+            return entry, None
+        try:
+            with self._bundle(release) as source, zipfile.ZipFile(source) as src:
+                with src.open(path) as f:
+                    data = f.read(SCAN_BYTES + 1)
+        except (OSError, KeyError, zipfile.BadZipFile):
+            raise NotFoundError(
+                f"The bundle of release '{release.name}' is not on this computer"
+            )
+        try:
+            return entry, data[:SCAN_BYTES].decode("utf-8")
+        except UnicodeDecodeError:
+            return entry, None
+
+    def confirm_code(
+        self, name: str, seen: str, include: Iterable[str] = ()
+    ) -> ReleaseDTO:
+        """Record that the person making the release has looked at the code
+        it holds (`seen`: the hash of the list they were shown): who, when,
+        what, and which flagged files they said hold no secret (`include`:
+        those go with every copy; every other flagged file stays behind)."""
+        self._permissions.require(permissions.RELEASE)
+        release = self.get(name)
+        code = self.code_of(release)
+        if not code:
             raise ValidationError(f"Release '{release.name}' holds no code")
-        if seen != release.code.get("hash"):
+        if seen != code.get("hash"):
             raise ValidationError(
                 "The code in this release is not what you looked at: look again"
+            )
+        flagged = {f["name"] for f in code["files"] if f["flag"]}
+        chosen = sorted(set(include))
+        if not set(chosen) <= flagged:
+            raise ValidationError(
+                "Only a file the check flagged can be let go: "
+                + ", ".join(sorted(set(chosen) - flagged))
             )
         now = datetime.now(timezone.utc).replace(microsecond=0)
         after = self._repo.update(
             release.id,
-            code_confirmed={"by": self._actor, "at": now.isoformat(), "hash": seen},
+            code=code,
+            code_confirmed={
+                "by": self._actor,
+                "at": now.isoformat(),
+                "hash": seen,
+                "include": chosen,
+            },
             updated_at=now,
         )
         self._log("update", release, after)
@@ -1952,16 +2024,23 @@ class FullBundle:
                     # As it may leave the project: the one filter every way
                     # out goes through (`deposit.public_members`).
                     manifest_text = b"{}"
-                    for name, chunks in public_members(src, self.release.descriptions):
-                        if name == spec.MANIFEST:
-                            manifest_text = b"".join(chunks)
-                            continue
-                        entry = member_entry(name, zipfile.ZIP_DEFLATED)
-                        with out.open(entry, "w", force_zip64=True) as target:
-                            for chunk in chunks:
-                                target.write(chunk)
-                                if data := sink.drain():
-                                    yield data
+
+                    def members() -> Iterator[tuple[str, Iterator[bytes]]]:
+                        nonlocal manifest_text
+                        for name, chunks in public_members(
+                            src,
+                            self.release.descriptions,
+                            None,
+                            *svc._code(self.release),
+                        ):
+                            if name == spec.MANIFEST:
+                                manifest_text = b"".join(chunks)
+                            else:
+                                yield name, chunks
+
+                    for _ in write_members(out, members(), zipfile.ZIP_DEFLATED):
+                        if data := sink.drain():
+                            yield data
                     for sha in cited:
                         blob = svc._bundles.stream_file(sha)
                         if blob is None:
@@ -1988,6 +2067,3 @@ class FullBundle:
                     )
         if data := sink.drain():
             yield data
-
-
-_STREAM_CHUNK = 1024 * 1024
