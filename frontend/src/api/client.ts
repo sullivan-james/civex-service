@@ -83,7 +83,9 @@ const JSON_HEADERS = { 'Content-Type': 'application/json' }
  * `undefined`, it is the default: a body the server can't tell is JSON is
  * refused as a validation error, so this must never be lost. */
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await hostFetch(`${base()}${path}`, {
+  // A full address (a host's, `releaseWriteUrl`) as it is; a path is the API's.
+  const url = /^https?:\/\//.test(path) ? path : `${base()}${path}`
+  const res = await hostFetch(url, {
     ...init,
     headers: init?.headers ?? JSON_HEADERS,
   })

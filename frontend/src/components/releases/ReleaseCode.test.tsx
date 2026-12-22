@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ToastProvider } from '../ui/ToastProvider'
@@ -37,6 +37,10 @@ function show(r: Release, routes: Record<string, unknown> = {}) {
   return calls
 }
 
+afterEach(() => {
+  delete window.__CIVEX__
+})
+
 describe('ReleaseCode', () => {
   it('lists the files, flagged ones with what was found', () => {
     show(release())
@@ -74,5 +78,19 @@ describe('ReleaseCode', () => {
   it('shows nothing for a release without code', () => {
     show(release({ code: null }))
     expect(screen.queryByText('Code in this release')).toBeNull()
+  })
+
+  it('sends the confirmation where the host said, with the same body', async () => {
+    window.__CIVEX__ = { release_writes: '/api/v1/repos/a/b/hub-releases' }
+    const calls = show(release(), {
+      '/api/v1/repos/a/b/hub-releases/v1/code-review': release(),
+    })
+    fireEvent.click(screen.getByLabelText('I have looked at these files'))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => {
+      const post = calls.find((c) => c.method === 'POST')
+      expect(post?.body).toEqual({ hash: 'h1' })
+      expect(post?.path).toBe('/api/v1/repos/a/b/hub-releases/v1/code-review')
+    })
   })
 })

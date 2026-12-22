@@ -6,7 +6,10 @@ import { fakeServer } from '../files/testSupport'
 import type { Release } from '../../api/releases'
 import { ReleaseViews } from './ReleaseViews'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  delete window.__CIVEX__
+})
 
 const OPTIONS = [
   {
@@ -95,5 +98,18 @@ describe('ReleaseViews', () => {
       },
     })
     return waitFor(() => expect(screen.getByLabelText('BagIt')).toBeDisabled())
+  })
+
+  it('sends changes where the host said, with the same body', async () => {
+    window.__CIVEX__ = { release_writes: '/api/v1/repos/a/b/hub-releases' }
+    const calls = show(release(), {
+      '/api/v1/repos/a/b/hub-releases/v1': release(),
+    })
+    fireEvent.click(screen.getByLabelText('Include field descriptions'))
+    await waitFor(() => {
+      const patch = calls.find((c) => c.method === 'PATCH')
+      expect(patch?.path).toBe('/api/v1/repos/a/b/hub-releases/v1')
+      expect(patch?.body).toEqual({ descriptions: false })
+    })
   })
 })

@@ -8,7 +8,7 @@ import {
   type FilePlanSummary,
   type GatherResult,
 } from './fileAccess'
-import { apiUrl, hostFetch } from '../utils/host'
+import { apiUrl, hostFetch, releaseWriteUrl } from '../utils/host'
 
 /** What a release covers: the whole project (`{}`), some collections, the
  * records a query lists, or chosen records (each with the records above it). */
@@ -234,9 +234,9 @@ export const releasesApi = {
   ) => api.post<ReleasePlanResult>('/releases/plan', body),
   get: (name: string) => api.get<Release>(at(name)),
   correct: (name: string, body: ReleaseMetadata) =>
-    api.patch<Release>(at(name), body),
+    api.patch<Release>(releaseWriteUrl(name), body),
   confirmCode: (name: string, hash: string) =>
-    api.post<Release>(`${at(name)}/code-review`, { hash }),
+    api.post<Release>(releaseWriteUrl(name, '/code-review'), { hash }),
   withdraw: (name: string, reason: string) =>
     api.post<Release>(`${at(name)}/withdraw`, { reason }),
   planYank: (name: string) => api.get<YankPlan>(`${at(name)}/yank`),
