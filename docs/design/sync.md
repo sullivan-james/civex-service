@@ -4,6 +4,36 @@ The sync protocol: authority, conflicts, wire shapes, security and hosting surfa
 
 Moved verbatim from CLAUDE.md; the rules an agent needs before touching any file stay there.
 
+### The total-apply rule
+
+What the authority says always has somewhere to go. `SyncService._bring_in` is the one function that decides: it takes a thing through the authority's numbered changes in order, inside one savepoint, and each incoming change is then exactly one of:
+
+- **APPLIED**: the thing is as the authority has it (`audit_log.apply_state = 'applied'`).
+- **WAITING**, with a reason: nothing of it was written, the change is kept on disk (`'held'`) and tried again whenever anything else comes in or goes out, so it goes in by itself once its cause clears (a parent not here yet, an unsent change of this device's own to the same thing, an action not all here). The cursor may pass it because it is kept.
+- **DISPLACES local work**: the authority's state goes in and this device's own is kept for the person as an item to review: a value that clashed, a name that steps aside (`name_2`), an edit to something purged, a refused schema or field change.
+
+```
+arrives -> thing or its action has unsent work here? -> WAITING (own change; shown as unsent)
+        -> apply in a savepoint -> ok            -> APPLIED (any waiting item is closed)
+                                -> can't, why    -> WAITING (why; item `waiting`)
+WAITING -> every page, and after every push -> try again from the first kept change
+```
+
+There is no "could not apply, moved on". A `waiting` item is never stored knowledge: after each pull the items are made to match the changes still kept, so one can't outlive its cause, nor a kept change lack one. Nobody settles it; it says what it waits for. A purge step makes the ones before it moot.
+
+**A refused schema or field change is parked.** The authority's answer carries what it holds of the thing; the device takes that (a thing the authority never had goes to the trash) and the refused version stays in the open item. *Retry* (the person, or the device itself with growing gaps) sends it again without putting it in the live tables; it goes in when it is accepted.
+
+| Path that writes what the authority says | Through `_bring_in`? |
+|---|---|
+| one change of the feed (`_take`), a kept one tried again (`_replay_held`), an action cut across pages (`_settle_arriving`) | yes |
+| a run of plain changes to different records (`_run`) | a shortcut for what is certain to be APPLIED; any doubt goes one at a time through `_bring_in` |
+| what a refused structure change is put back to (`_park`), one thing of a copy (`_join_one`) | write a state, not a change; one that can't go in is kept as a change and is then WAITING like any other |
+| the copy itself: join, copy again, a newly readable collection (`_copy_state`, `_copy_again`, `_copy_collection`) | C5: needs one read of "what changed after N, as it is now", each item handed to `_bring_in` as a change numbered by its thing; then their in-memory `waiting` lists, the purge of what was not listed and `_write_page` go |
+
+**A purge is guarded.** It carries how far its device had read (`base_seq`, as a record's delete does). If anyone else changed the thing, or anything that would go with it, after that, the authority refuses it like a delete that met an edit: the thing stays, the device gets it back, and an item says so. A purge the authority takes is published member by member: each record that went leaves its own tombstone.
+
+**Every feed page says whether the reader can go on from where it is.** The device sends its cursor and the mark of the change it stopped at (`FeedPage.mark`). In the transaction that reads the page, the authority compares: a cursor below `feed_floor` (`reset = "floor"`), or past the head or at a number that is now another change, i.e. the authority was restored from a backup (`reset = "log"`), means nothing is sent and the device copies again. After `"log"` what the authority no longer has is sent to it again, never removed.
+
 ### Sync
 
 Star topology: a project follows one **authority** (`civex serve` with `[sync] serve = true`). Devices push their `audit_log` entries; the authority merges, numbers and serves a feed. A project serves or follows, never both (`SyncService._one_role`).
