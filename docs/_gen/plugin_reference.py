@@ -1,9 +1,9 @@
 """Generates docs/reference/plugins/<slug>.md for every built-in
-step by splicing an IOSpec/config table into the hand-written prose at
+step by splicing the tables of its `step.yaml` into the hand-written prose at
 docs/_prose/plugins/<slug>.md. The per-plugin YAML examples and gotchas in
-that prose can't be derived from the plugin declarations, so they're kept
+that prose can't be derived from it, so they're kept
 hand-written rather than generated (tests/docs/test_plugin_prose_complete.py
-is the drift check that a prose file exists for every registered plugin)."""
+is the drift check that a prose file exists for every built-in step)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,7 @@ from typing import Any
 
 import mkdocs_gen_files
 
-from civex.workflows.builtins import BUILTINS
-from civex.workflows.builtins.base import BuiltinStep, IOSpec
+from civex.workflows.interface import described
 
 PROSE_DIR = Path("docs/_prose/plugins")
 MARKER = "<!-- civex:tables -->"
@@ -25,27 +24,18 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|")
 
 
-def header(reg: BuiltinStep) -> str:
-    capabilities = ", ".join(f"`{c}`" for c in reg.capabilities) or "none"
-    return (
-        f"**Step ID:** `{reg.id}`  \n"
-        f"**Category:** `{reg.category}`  \n"
-        f"**Capabilities:** {capabilities}\n\n"
-    )
-
-
-def io_table(specs: list[IOSpec] | None, title: str) -> str:
-    if not specs:
+def ports_table(slots: list[dict[str, Any]], title: str) -> str:
+    if not slots:
         return ""
     lines = [
         f"**{title}**\n",
-        "| Name | Type | Required | Description |",
+        "| Name | Kind | Required | Description |",
         "|---|---|---|---|",
     ]
-    for spec in specs:
+    for slot in slots:
         lines.append(
-            f"| `{spec.name}` | {_cell(spec.type)} | {'yes' if spec.required else 'no'} "
-            f"| {_cell(spec.description)} |"
+            f"| `{slot['name']}` | {slot['kind']} | "
+            f"{'yes' if slot['required'] else 'no'} | {_cell(slot['description'])} |"
         )
     return "\n".join(lines) + "\n\n"
 
@@ -53,8 +43,8 @@ def io_table(specs: list[IOSpec] | None, title: str) -> str:
 def _prop_type(prop: dict[str, Any]) -> str:
     if "type" in prop:
         return prop["type"]
-    if "anyOf" in prop:
-        return " | ".join(sub.get("type", "any") for sub in prop["anyOf"])
+    if "enum" in prop:
+        return " | ".join(prop["enum"])
     return "any"
 
 
@@ -70,7 +60,7 @@ def _prop_default(prop: dict[str, Any]) -> str:
 
 
 def config_table(schema: dict) -> str:
-    """The step's own Config schema."""
+    """The step's settings."""
     properties = schema.get("properties", {})
     if not properties:
         return ""
@@ -88,14 +78,13 @@ def config_table(schema: dict) -> str:
     return "\n".join(lines) + "\n\n"
 
 
-for pid, reg in sorted(BUILTINS.items()):
-    slug = pid.removeprefix("civex.").partition("@")[0]  # one page per step
+for step in described():
+    slug = step["id"].removeprefix("civex/")  # one page per step
     prose = (PROSE_DIR / f"{slug}.md").read_text()
     tables = (
-        header(reg)
-        + config_table(reg.Config.model_json_schema())
-        + io_table(reg.inputs, "Inputs")
-        + io_table(reg.outputs, "Outputs")
+        ports_table(step["gets"], "Gets")
+        + ports_table(step["gives"], "Gives")
+        + config_table(step["config_schema"])
     )
     with mkdocs_gen_files.open(f"reference/plugins/{slug}.md", "w") as f:
         f.write(prose.replace(MARKER, tables))

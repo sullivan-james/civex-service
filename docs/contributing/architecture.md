@@ -57,6 +57,6 @@ Schema inheritance is resolved recursively by `SchemaService.collect_fields()` â
 
 ## Workflow execution and steps
 
-**Workflow execution** is git-hook-like: definitions are YAML files in `_civex/workflows/`, checked into version control alongside your data config. The executor runs a topological sort of steps (Kahn's algorithm), resolves `step_id.output_name` input references, calls each plugin's `run()` in order, and commits once at the end.
+**Workflow execution** is git-hook-like: definitions are YAML files in `_civex/workflows/`, checked into version control alongside your data config. The executor runs the steps in order, hands each the ports it gets, and saves what the run's Save steps ask for when the last one has finished.
 
-A step is either one of civex's own (**built-in**: `workflows/builtins/`, plain in-process code called as `invoke(inputs, config, ctx)` with the run's `WorkflowContext`, listed in `BUILTINS`) or a **`run:` step**: shell commands run by a `StepRunner` in the workflow's workspace (`workflows/step_runner.py`), which says what it changes with the `civex` step command or files in `$CIVEX_OUT`. Custom plugins were removed; see [Steps](../guides/steps.md).
+A step is either one of civex's own (`uses: civex/<name>`, `workflows/builtins/`, run in this process) or shell commands (`run:`, or a shared step's), run by a `StepRunner` (`workflows/step_runner.py`). Both are told the same way, as a task document (`workflows/contract.py`), and get and give files in `in/` and `out/`. Custom plugins were removed; see [Steps](../guides/steps.md).

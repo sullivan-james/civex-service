@@ -200,8 +200,26 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   per input and the rest are gone. Lines of `out/warnings.txt` are the step's
   warnings. Records are looked up live only by a step that says
   `lookups: true`, and never changed by one.
+- civex's own steps are `civex/records` (records of the project as a table,
+  with their files), `civex/table`, `civex/value_from_filename` and
+  `civex/save`. They get and give ports like any step, and `GET /api/steps`
+  gives each one's `step.yaml`. Files, Save as records and Set fields are gone:
+  Records reads, Save saves.
+- `civex/save` is the only step that changes records. All of a run's Saves are
+  saved together when the last step has finished, or none of them. A step never
+  sees what its own run will save. `permissions.data` is gone with the changes
+  it allowed.
+- `split: {rows: N}` or `split: row` runs a step once per part of its table and
+  puts what the parts gave back together. A shared step's `config` reaches it
+  as `in/config.json`.
+- A run keeps, for each step, the hash of the task it ran, how long each part
+  of it took, and every read it made of the project with the hash of the answer.
 - Steps no longer keep artifacts: a file a run should keep is one its step
-  gives. What older runs kept can still be downloaded.
+  gives. The artifact pages and routes are gone, with `POST
+  /api/workflows/sources` and `/input-columns`.
+- **Runs and library workflows of the old format are removed when the database
+  is upgraded.** They can't be shown or run any more. What they changed stays in
+  the history, and a workflow file in a project's folder is never touched.
 - **The Python API says collection.** `ctx.dataset_svc` is `ctx.collection_svc` (`civex.services.collection_service.CollectionService`), `RecordQuery(dataset=...)` is `RecordQuery(collection=...)`, and `RecordService.add`, `find`, `count`, `iter_find`, `delete_all` and `list_deleted` take `collection_name`; there is no old name. A release's scope keeps its query by the new name too (`{"query": {"collection": ...}}`, in `release.json` as well), and a migration renames the key in the releases and captures already kept; a scope whose query holds a key civex doesn't know (such as `dataset`) is refused rather than read as wider than it was. The database, the sync wire and the HTTP API keep their own names.
 - **A stored file carries its media type.** A file value (`FileRef`, and so a record's file values, bundles and the `/files` answers) has `media_type`, such as `image/png`, judged from the name's extension when the file is stored, from Python's own table so every computer agrees (`application/octet-stream` when the name says nothing). A value stored before has none and is judged from its name when asked (`civex.domain.file_refs.media_type`). It is left out of a release's record hash: it adds nothing the name doesn't, and a release made before hashes the same.
 - **A location in a table is never a `lat, lon` pair.** Text and spreadsheet exports (`csv`, `tsv`, `xlsx`, and the collection CSV) wrote a point as `lat, lon`, the opposite of GeoJSON and of most tools' longitude-first default. A location's column now holds compact GeoJSON (longitude first) and is followed by `<field>_lat` and `<field>_lon` columns, as a Python table already has them (blank for a line or an area); `json` and `jsonl` keep the GeoJSON alone. Reading the table back in still reads the location column.

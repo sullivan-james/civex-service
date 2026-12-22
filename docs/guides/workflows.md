@@ -263,7 +263,6 @@ civex records create SCHEMA field=value ... [--collection C] [--parent ID]
 civex file get ID FIELD [--to PATH]         civex file put ID FIELD PATH [--name N]
 civex log MESSAGE...
 civex warn MESSAGE... [--record ID]         civex fail MESSAGE... [--record ID]
-civex artifact upload NAME PATH...          civex artifact get NAME [DEST]
 ```
 
 The command never talks to a server: it reads the files above and appends to
@@ -377,27 +376,6 @@ records get` and `civex file get` lay the earlier steps' changes over the record
 file (`$CIVEX_RECORDS` itself stays as the run began, and records an earlier step
 created have no id yet, so they are not shown).
 
-### Artifacts
-
-Files a run should keep for people (a report, a build, a log bundle) are
-*artifacts*, not changes to records. `civex artifact upload NAME PATH...` copies
-files and folders (a folder keeps its own name) into `$CIVEX_ARTIFACTS/NAME/`;
-writing there yourself does the same. Names are letters, digits, `.`, `_` and
-`-`, at most 100. Each artifact gets a manifest: its name, size, and each file's
-path, size and sha256 (`civex.workflows.step_cli.artifact_manifest`).
-
-`civex artifact get NAME [DEST]` copies an artifact back (default `./NAME`), from
-the same run: a step is given what the steps before it kept. A file
-that no longer matches its manifest is refused. `civex artifact list` names what
-can be had. A job that fails keeps what it uploaded.
-
-On a device the run keeps its artifacts beside its record
-(`_civex/run-artifacts/<run id>/`), listed on the run's page with a download (a
-zip), `GET /jobs/{id}/artifacts` and `GET /jobs/{id}/artifacts/{name}`; deleting
-the run deletes them. A host that makes the runs itself keeps them its own way
-and shows them in the run it reports (`HostRunDetail.artifacts`: name, size and
-a download address each), which civex lists on the same page.
-
 ```yaml
 name: read-invoices
 setup:
@@ -421,7 +399,6 @@ for id in $(civex records list --schema delivery --ids); do
   python3 tools/read_invoice.py "$invoice" --currency EUR > "$CIVEX_OUT/$id.txt"
   civex records set "$id" lines@="$CIVEX_OUT/$id.txt" status=checked
 done
-civex artifact upload invoices "$CIVEX_OUT"/*.txt   # kept with the run
 ```
 
 The same command and variables are there when a computer runs the workflow
