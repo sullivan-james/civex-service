@@ -206,14 +206,20 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   gives each one's `step.yaml`. Files, Save as records and Set fields are gone:
   Records reads, Save saves.
 - `civex/save` is the only step that changes records. All of a run's Saves are
-  saved together when the last step has finished, or none of them. A step never
-  sees what its own run will save. `permissions.data` is gone with the changes
-  it allowed.
+  saved together when the last step has finished, or none of them, and none
+  when the run is stopped. A step never sees what its own run will save.
+  `permissions.data` is gone with the changes it allowed. A table's `id`
+  column names records of the collection saved in, only where `match_on` is
+  left out. `save_capabilities` asks a host for `delete_files` too when files
+  are saved: a file may take another's place.
+- A step is skipped when any port it gets comes from a skipped step.
+- A cell of a table may hold 10,000,000 characters.
 - `split: {rows: N}` or `split: row` runs a step once per part of its table and
   puts what the parts gave back together. A shared step's `config` reaches it
   as `in/config.json`.
 - A run keeps, for each step, the hash of the task it ran, how long each part
   of it took, and every read it made of the project with the hash of the answer.
+  `step_flow` gives it to a host as `provenance`, masked as the rest is.
 - Steps no longer keep artifacts: a file a run should keep is one its step
   gives. The artifact pages and routes are gone, with `POST
   /api/workflows/sources` and `/input-columns`.

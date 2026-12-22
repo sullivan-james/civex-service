@@ -8,6 +8,8 @@ content. Values are kept whole while the step fits its budget
 only the names of what it got and gave (`clipped` "names"). `mask` (the host's
 own, say its secrets' masking) is applied to every text, key and number (as its
 JSON text) before it is cut, so a cut never splits what it would have hidden.
+Its `provenance` (what it looked up, and with what) is masked the same way and
+has a budget of its own.
 """
 
 from __future__ import annotations
@@ -115,12 +117,28 @@ def _names(value: Any) -> Any:
     )
 
 
+def _looked_up(
+    kept: dict[str, Any], mask: Callable[[str], str] | None
+) -> dict[str, Any] | None:
+    """A step's provenance, with as many of its lookups as fit its budget and
+    the rest counted."""
+    for cut in _CUTS:
+        shown, _ = _clip(kept, mask, cut)
+        left = len(kept.get("lookups") or []) - len(shown.get("lookups") or [])
+        if left:
+            shown["more_lookups"] = left + (kept.get("more_lookups") or 0)
+        if len(json.dumps(shown, default=str)) <= FLOW_STEP_BYTES:
+            return shown
+    return None
+
+
 def step_flow(
     step_executions: list[dict[str, Any]] | None,
     mask: Callable[[str], str] | None = None,
 ) -> list[dict[str, Any]]:
     """A finished civex run's `step_executions`, each as `{step_id, plugin,
-    status, duration_seconds, error, inputs, outputs, clipped}`: values whole
+    status, duration_seconds, error, inputs, outputs, clipped, provenance}`:
+    values whole
     while the step fits its budget, else cut shorter (`clipped` "values"), and
     past the tightest cut only the names (`clipped` "names", "more not
     kept")."""
@@ -151,5 +169,6 @@ def step_flow(
             one["clipped"] = "names"
             if len(json.dumps(one, default=str)) > FLOW_STEP_BYTES:
                 one["inputs"], one["outputs"], one["error"] = {}, None, None
+        one["provenance"] = _looked_up(x.get("provenance") or {}, mask) or None
         out.append(one)
     return out

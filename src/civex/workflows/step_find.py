@@ -123,18 +123,22 @@ def _serve_one(ctx: Any, conn: socket.socket) -> None:
 #: Lookups one step's record names; the rest are counted.
 MAX_NOTED = 1000
 _QUERY_CHARS = 2000
+_LONG = 200
 
 
 def note_lookup(ctx: Any, verb: str, query: Any, rows: int, sha256: str) -> None:
     """Keep on the run what a step asked the project and what it was told, as
-    the answer's hash: the one way a run says what it read beside its ports."""
+    the answer's hash: the one way a run says what it read beside its ports. The
+    query is kept as it was asked, never a text cut short, so a host's mask
+    finds what it hides in it (`step_flow`); one too long loses its long parts
+    whole."""
     if len(ctx.lookups) >= MAX_NOTED:
         ctx.more_lookups += 1
         return
-    asked = json.dumps(query, sort_keys=True, default=str, ensure_ascii=False)
-    ctx.lookups.append(
-        {"verb": verb, "query": asked[:_QUERY_CHARS], "rows": rows, "sha256": sha256}
-    )
+    query = json.loads(json.dumps(query, default=str))
+    if len(json.dumps(query)) > _QUERY_CHARS:
+        query = {k: v if len(json.dumps(v)) <= _LONG else "…" for k, v in query.items()}
+    ctx.lookups.append({"verb": verb, "query": query, "rows": rows, "sha256": sha256})
 
 
 class _Refused(Exception):

@@ -78,10 +78,15 @@ def test_every_lookup_is_noted_with_what_it_was_answered(world, monkeypatch) -> 
     go(f"{find}; {find}; {get}; civex file get {recs[0].id} att --to out/x")
     one, again, two, file = go.row["provenance"]["lookups"]
     assert [x["verb"] for x in (one, two, file)] == ["find", "get", "file"]
-    assert one["rows"] == 1 and "title=t1" in str(one["query"])
+    assert one["rows"] == 1 and "title=t1" in one["query"]["where"]
     assert file["sha256"] == hashlib.sha256(BODY).hexdigest()
     # The same answer has the same hash, so a later run can say what changed.
     assert one["sha256"] == again["sha256"] != two["sha256"]
+    wf_ctx = WorkflowContext(None, None, None)
+    step_find.note_lookup(
+        wf_ctx, "find", {"schema": "doc", "where": ["x" * 3000]}, 0, ""
+    )
+    assert wf_ctx.lookups[0]["query"] == {"schema": "doc", "where": "…"}  # none is cut
     monkeypatch.setattr(step_find, "MAX_NOTED", 1)
     go(f"{find}; {find}")
     kept = go.row["provenance"]

@@ -101,4 +101,4 @@ def test_what_was_read_is_noted_on_the_step(ctx, study) -> None:
     ran = run_step(about(ctx), RECORDS, {"schema": "recording"})
     (read,) = ran.row["provenance"]["lookups"]
     assert (read["verb"], read["rows"]) == ("records", 2)
-    assert read["query"] == '{"schema": "recording"}' and len(read["sha256"]) == 64
+    assert read["query"] == {"schema": "recording"} and len(read["sha256"]) == 64

@@ -109,3 +109,24 @@ def test_a_secret_that_is_a_number_is_masked_as_its_text_is() -> None:
     # Numbers the mask leaves alone stay numbers; so do true, false and null.
     (plain,) = step_flow([_one({"a": 1, "b": 2.5, "c": False, "d": None})], mask=mask)
     assert plain["inputs"] == {"a": 1, "b": 2.5, "c": False, "d": None}
+
+
+def test_what_a_step_looked_up_is_masked_and_never_crowds_out_its_values() -> None:
+    asked = {"schema": "doc", "where": ['key="sesame"', "n=1"], "limit": 12345678}
+    looked = {"verb": "find", "query": asked, "rows": 1, "sha256": "a" * 64}
+    kept = {"task": "b" * 64, "lookups": [looked], "phases": {"run": 1.5}}
+
+    def mask(text: str) -> str:
+        return text.replace('"sesame"', "***").replace("12345678", "***")
+
+    (s,) = step_flow([_one({"a": 1}, provenance=kept)], mask)
+    shown = s["provenance"]["lookups"][0]["query"]
+    assert shown == {"schema": "doc", "where": ["key=***", "n=1"], "limit": "***"}
+    assert s["provenance"]["task"] == "b" * 64 and s["clipped"] is None
+    many = {**kept, "lookups": [looked] * 1000}
+    (s,) = step_flow([_one({"t": "x" * 3_900}, provenance=many)], mask)
+    assert len(s["inputs"]["t"]) == 3_900 and s["clipped"] is None
+    assert len(json.dumps(s["provenance"])) <= FLOW_STEP_BYTES
+    assert "sesame" not in json.dumps(s) and s["provenance"]["lookups"]
+    (s,) = step_flow([_one({"a": 1})])
+    assert s["provenance"] is None
