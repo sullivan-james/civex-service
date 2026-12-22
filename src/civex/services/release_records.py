@@ -424,20 +424,12 @@ class FrozenRecords:
     ) -> RecordDTO:
         data = spec.plain_data(line.get("data") or {})
         schema = str(line.get("schema") or "")
-
-        def stamp(value: Any) -> Any:
-            if isinstance(value, dict) and value.get("sha256"):
-                return {**value, "location": where(value["sha256"])}
-            if isinstance(value, list):
-                return [stamp(v) for v in value]
-            return value
-
         files = {
             f["name"]
             for f in self._fields.get(schema, [])
             if f.get("type") in _FILE_DTYPES
         }
-        data = {k: stamp(v) if k in files else v for k, v in data.items()}
+        data = {k: _stamp(v, where) if k in files else v for k, v in data.items()}
         collection = str(line.get("collection") or "")
         made = _when(line.get("created_at"))
         return RecordDTO(
@@ -477,6 +469,19 @@ class FrozenRecords:
             if value not in (None, "", []):
                 return str(value)
         return None
+
+
+def _stamp(value: Any, where: Callable[[str], dict[str, Any]]) -> Any:
+    """A file value with where its file is (`location`), a list's each.
+    Module level, not nested in `_record`: a nested function that calls
+    itself is a reference cycle, so every record's would wait for the
+    garbage collector, holding its page's file lookup, and memory would
+    grow with the records read."""
+    if isinstance(value, dict) and value.get("sha256"):
+        return {**value, "location": where(value["sha256"])}
+    if isinstance(value, list):
+        return [_stamp(v, where) for v in value]
+    return value
 
 
 def _when(raw: Any) -> datetime:

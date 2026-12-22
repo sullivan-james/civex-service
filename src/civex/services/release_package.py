@@ -50,7 +50,7 @@ from civex.domain.file_access import FilePlan
 #: Where the stored files go in a bag, and what `FileAccessService.export`
 #: is given as its prefix.
 FILES = bagit.PAYLOAD + "files/"
-_CHUNK = 1 << 20
+_CHUNK = 1 << 16  # read when hashing or copying: memory held, whatever the file
 
 
 @dataclass(frozen=True)

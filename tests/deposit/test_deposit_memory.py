@@ -21,9 +21,10 @@ from civex.services.deposit_zenodo import ZenodoTarget
 
 SMALL, LARGE = 300, 1500
 # What packaging may take beyond the small release's peak for each record
-# added. It took about 4.3 KB per record when everything was held; what is
-# left (pages of records, SQLite's fixed cache) does not grow with them.
-MAX_BYTES_PER_RECORD = 400
+# added. It took about 4.3 KB per record when everything was held, and about
+# 330 B while each record read left a reference cycle for the garbage
+# collector and files were hashed in 1 MiB reads; it takes about 15 B now.
+MAX_BYTES_PER_RECORD = 100
 
 
 def _release(ctx, n: int, name: str) -> None:

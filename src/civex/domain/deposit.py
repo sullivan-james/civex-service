@@ -692,7 +692,7 @@ def secret_members(src: zipfile.ZipFile) -> dict[str, str]:
 FIXED_DATE = (1980, 1, 1, 0, 0, 0)
 #: The most bytes one chunk of `public_members` holds (a line longer than
 #: this is a chunk of its own): what a caller streaming it holds at once.
-CHUNK_BYTES = 1 << 18
+CHUNK_BYTES = 1 << 16
 
 
 def public_members(
