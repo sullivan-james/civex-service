@@ -120,6 +120,28 @@ def test_a_condition_on_a_step_above(go) -> None:
     assert [r["status"] for r in rows] == ["success", "success", "skipped"]
 
 
+def test_a_step_is_skipped_when_any_port_it_gets_was(go) -> None:
+    # Optional slots too: a Save short of its rows would write to the run's own
+    # record, and a step of one's own would work on half of what it was given.
+    folder = go.folder.parent / "tally"
+    folder.mkdir()
+    step = "name: tally\nrun: 'true'\ngets: [{name: n, kind: value, required: false}]\n"
+    (folder / "step.yaml").write_text(step)
+    pin = "sha256:" + sha256_of(step)
+    rows = go(f"""
+        inputs: {{go: {{type: value, default: false}}}}
+        steps:
+          - {{id: a, run: "exit 1", if: go,
+              gives: {{t: {{kind: table}}, n: {{kind: value}}}}}}
+          - {{id: b, uses: ./steps/tally@{pin}, gets: {{n: n}}}}
+          - {{id: c, uses: civex/save, gets: {{rows: t}}, config: {{fields: {{title: x}}}}}}
+          - {{id: d, uses: ./steps/tally@{pin}}}
+        """)
+    assert [r["status"] for r in rows] == ["skipped"] * 3 + ["success"]
+    (record,) = go.ctx.record_svc.recently_changed("doc", 1)
+    assert record.data == {"title": "t"}
+
+
 def test_inputs_are_ports_values_and_stored_files(go) -> None:
     ctx = go.ctx
     refs = []

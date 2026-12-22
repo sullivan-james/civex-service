@@ -513,8 +513,7 @@ def _run(
 
         t = time.monotonic()
         try:
-            needed = {step.gets.get(s, s) for s in _needed_slots(step, civex_dir)}
-            why = _why_skipped(wf, step, have, skipped, needed, store)
+            why = _why_skipped(wf, step, have, skipped, store)
             if why is not None:
                 log.info("  [%s] skipped: %s", step.id, why)
                 skipped |= set(gives_of(step, civex_dir))
@@ -564,16 +563,16 @@ def _why_skipped(
     step: StepDef,
     have: Mapping[str, Port],
     skipped: set[str],
-    needed: set[str],
     store: ports.PortStore,
 ) -> str | None:
-    """Why `step` doesn't run: its `if:` isn't true, or a port it needs is a
-    skipped step's. None: it runs."""
+    """Why `step` doesn't run: its `if:` isn't true, or any port it gets is a
+    skipped step's, whether or not its slot can go without: a step wired to a
+    port never works without it. None: it runs."""
     if step.if_ is not None:
         values = _condition_values(wf, have, skipped, store, condition_names(step.if_))
         if not evaluate_condition(step.if_, values):
             return "its condition was not met"
-    absent = sorted(skipped & needed)
+    absent = sorted(skipped & set(step.gets.values()))
     return f"'{absent[0]}' comes from a skipped step" if absent else None
 
 
