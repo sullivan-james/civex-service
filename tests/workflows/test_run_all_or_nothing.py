@@ -1,6 +1,6 @@
 """A run's writes are kept when it gets to the end and all undone when a step
-fails (`AppContext.all_or_nothing`, used by both drains); a run stopped on
-purpose keeps what it got through. Plugins don't commit."""
+fails or the run is stopped (`AppContext.all_or_nothing`, used by both
+drains)."""
 
 from __future__ import annotations
 

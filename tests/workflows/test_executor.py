@@ -3,6 +3,7 @@ row keeps, and what a run that stops or fails leaves."""
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import textwrap
 from typing import Any
@@ -188,6 +189,44 @@ def test_a_run_told_to_stop_ends_before_its_next_step(go) -> None:
             should_stop=lambda: next(asked),
         )
     assert [r["step_id"] for r in e.value.step_executions] == ["a"]  # type: ignore[attr-defined]
+
+
+SAVE_TITLE = "steps: [{id: keep, uses: civex/save, config: {fields: {title: %s}}}]"
+
+
+@pytest.mark.parametrize("asked", [1, 2])
+def test_a_run_told_to_stop_saves_nothing(go, asked) -> None:
+    # Before its save, and while it was saving.
+    answers = iter([False] * asked + [True])
+    with pytest.raises(JobCancelled) as e:
+        go(SAVE_TITLE % "x", should_stop=lambda: next(answers))
+    assert [r["step_id"] for r in e.value.step_executions] == ["keep"]  # type: ignore[attr-defined]
+    (record,) = go.ctx.record_svc.recently_changed("doc", 1)
+    assert record.data == {"title": "t"}
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_a_job_stopped_in_its_last_step_saves_nothing(go, deleted) -> None:
+    ctx = go.ctx
+
+    def stop(doc, work) -> None:
+        from sqlalchemy import text
+
+        with ctx._session.get_bind().begin() as other:  # another process
+            if deleted:
+                other.execute(text("DELETE FROM workflow_jobs"))
+            else:
+                other.execute(text("UPDATE workflow_jobs SET status='cancelled'"))
+
+    ctx.project = dataclasses.replace(ctx.project, step_runner=FakeRunner(stop))
+    _drain(
+        ctx,
+        "format: 2\nname: q\nsteps:\n"
+        "  - {id: keep, uses: civex/save, config: {fields: {title: x}}}\n"
+        "  - {id: last, run: 'true'}\n",
+    )
+    (record,) = ctx.record_svc.recently_changed("doc", 1)
+    assert record.data == {"title": "t"}
 
 
 def test_a_run_says_which_step_it_is_on_and_forgets_it_when_done(go) -> None:

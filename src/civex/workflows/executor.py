@@ -385,8 +385,9 @@ def run(
     `input_data`: what the run was started with (`{"__input__": {name:
     value}}`, as the job keeps it).
 
-    `should_stop` is asked before each step; if it says yes the run ends with
-    `JobCancelled`. A step already running finishes, or hits its own timeout.
+    `should_stop` is asked before each step, and before and after saving; if it
+    says yes the run ends with `JobCancelled` and nothing is saved. A step
+    already running finishes, or hits its own timeout.
 
     `only_step` (a trial of one step): runs that step and those it needs, the
     ones in `gave` (step id -> the ports it gave, in `store`) being taken as
@@ -410,7 +411,7 @@ def run(
             gave,
             store,
         )
-        _save(ctx, review, done)
+        _save(ctx, review, done, lambda: _stop_if_told(should_stop, done, "saving"))
         return done
     finally:
         if ctx.job_id is not None:
@@ -420,7 +421,22 @@ def run(
             ctx.run_dir = None
 
 
-def _save(ctx: WorkflowContext, review: bool, done: list[dict[str, Any]]) -> None:
+def _stop_if_told(
+    should_stop: Callable[[], bool] | None, done: list[dict[str, Any]], before: str
+) -> None:
+    """End the run with `JobCancelled` when it has been stopped or deleted."""
+    if should_stop is not None and should_stop():
+        stopped = JobCancelled(f"Stopped before {before}.")
+        stopped.step_executions = done  # type: ignore[attr-defined]
+        raise stopped
+
+
+def _save(
+    ctx: WorkflowContext,
+    review: bool,
+    done: list[dict[str, Any]],
+    check: Callable[[], None],
+) -> None:
     """Save what the Save steps queued, each one's row in `done` saying what
     became of it. What goes wrong is that step's failure."""
     rows = {row["step_id"]: row for row in done}
@@ -440,7 +456,7 @@ def _save(ctx: WorkflowContext, review: bool, done: list[dict[str, Any]]) -> Non
         old = (row["outputs"] or {}).get("warnings") or []
         row["outputs"] = {**kept, **({"warnings": [*old, *new]} if old or new else {})}
 
-    ctx.pending.save(ctx, review, said)
+    ctx.pending.save(ctx, review, said, check)
     if ctx.held:  # nothing was made: its records are only what they would be
         for queued in ctx.pending.saves:
             rows[queued.step]["outputs"].pop("records_saved", None)
@@ -480,11 +496,7 @@ def _run(
     started = time.monotonic()
 
     for step in order:
-        if should_stop is not None and should_stop():
-            stopped = JobCancelled(f"Stopped before step '{step.id}'.")
-            stopped.step_executions = done  # type: ignore[attr-defined]
-            raise stopped
-
+        _stop_if_told(should_stop, done, f"step '{step.id}'")
         ran = _Ran()
 
         def record(

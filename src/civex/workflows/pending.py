@@ -118,14 +118,24 @@ class Pending:
     def add(self, save: QueuedSave) -> None:
         self.saves.append(save)
 
-    def save(self, ctx: WorkflowContext, review: bool, done: Callable) -> None:
+    def save(
+        self,
+        ctx: WorkflowContext,
+        review: bool,
+        done: Callable,
+        check: Callable[[], None],
+    ) -> None:
         """Save everything queued. `done(step, outputs, error)` is told what
         each Save came to. With `review`, what was saved is undone and kept on
-        `ctx.changes`, and the run is `ctx.held`."""
+        `ctx.changes`, and the run is `ctx.held`. `check` raises when the run
+        has been stopped: asked first, and once more with everything saved but
+        not yet kept, so a run stopped while it saves keeps nothing."""
         from civex.workflows.progress import RUNS, SaveProgress
 
         if not self.saves:
             return
+        ctx.let_go()  # so a stop from another process is seen
+        check()
         app, started = ctx._app_ctx, time.monotonic()
         ctx.changes.hold = review
         job = ctx.job_id
@@ -153,6 +163,7 @@ class Pending:
                 app.history_svc.batch("workflow", ctx.workflow_name or "", job),
             ):
                 each(lambda s: s.save(going.tick))
+                check()
                 if review and ctx.changes.ops:
                     raise _Undo()
         except _Undo:
