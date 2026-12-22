@@ -22,17 +22,15 @@ from civex.project import Project, scaffold_project
 HOST = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.ACCOUNTS})
 
 _WF = """\
+format: 2
 name: copy-subject
 enabled: true
-record_schema: doc
 triggers:
   record_updated: {schema: doc}
   schedule: {cron: "0 7 * * 1"}
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    run: echo
 """
 
 
@@ -105,7 +103,7 @@ def test_a_workflow_that_fails_its_check_is_skipped_not_the_import(
     path = tmp_path / "b.zip"
     src.bundle_svc.export(path, ExportOptions(include_records=False))
     with zipfile.ZipFile(path, "a") as zf:
-        zf.writestr(spec.WORKFLOWS_DIR + "broken.yaml", "name: [unclosed\n")
+        zf.writestr(spec.WORKFLOWS_DIR + "broken.yaml", "format: 2\nname: [unclosed\n")
     result = dst.bundle_svc.import_bundle(path, workflows_off=True)
     dst.commit()
     assert result.schemas_new == 1 and result.workflows == 0
@@ -135,7 +133,7 @@ def test_without_install_code_nothing_is_written(
 @pytest.mark.parametrize(
     "text",
     [
-        'name: sneaky\n"enabled": true\nrecord_schema: doc\nsteps: []\n',
+        'format: 2\nname: sneaky\n"enabled": true\nrecord_schema: doc\nsteps: []\n',
         "{name: sneaky, enabled: true, record_schema: doc, steps: []}\n",
     ],
 )

@@ -191,9 +191,9 @@ def test_query_records_unknown_schema_returns_error(ctx: AppContext) -> None:
 
 
 def test_list_workflows_tool_reads_via_workflow_service(ctx: AppContext) -> None:
-    ctx.workflow_svc.save("my-wf", "name: my-wf\nsteps: []\n")
+    ctx.workflow_svc.save("my-wf", "format: 2\nname: my-wf\nsteps: []\n")
     result = json.loads(dispatch("list_workflows", {}, _tool_ctx(ctx)))
-    assert result == [{"filename": "my-wf.yaml", "content": "name: my-wf\nsteps: []\n"}]
+    assert result == [{"filename": "my-wf.yaml", "content": "format: 2\nname: my-wf\nsteps: []\n"}]
 
 
 def test_list_steps_tool_lists_the_builtins(ctx: AppContext) -> None:
@@ -212,7 +212,7 @@ def test_save_workflow_tool_validates_without_writing(ctx: AppContext) -> None:
     result = json.loads(
         dispatch(
             "save_workflow",
-            {"stem": "my-wf", "content": "name: my-wf\nsteps: []\n"},
+            {"stem": "my-wf", "content": "format: 2\nname: my-wf\nsteps: []\n"},
             _tool_ctx(ctx),
         )
     )

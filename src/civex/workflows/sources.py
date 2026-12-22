@@ -97,7 +97,7 @@ def sources_for(
     steps = wf.steps
     used: dict[str, int] = {}
     for s in steps:
-        for ref in s.inputs.values():
+        for ref in s.gets.values():
             used[ref] = used.get(ref, 0) + 1
 
     def entry(
@@ -165,7 +165,7 @@ def sources_for(
             continue
         outs: list[tuple[str, str | None]] = []
         if s.run is None:
-            reg = plugins.get(s.plugin)
+            reg = plugins.get(s.uses or "")
             outs = [
                 (o.name, _IO_KIND.get(o.type, "value"))
                 for o in (getattr(reg, "outputs", None) or [])
@@ -179,10 +179,7 @@ def sources_for(
             entries.append(
                 entry(f"{s.id}.{name}", name, kind, preview_of(value), j > step_index)
             )
-        given = (
-            s.plugin.partition("@")[0] == "civex.files"
-            and (s.config or {}).get("source") == "run"
-        )
+        given = s.uses == "civex/files" and (s.config or {}).get("source") == "run"
         groups.append(
             {
                 "origin": "step",

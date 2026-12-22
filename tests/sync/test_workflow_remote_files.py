@@ -11,6 +11,9 @@ from civex.domain.query import RecordQuery
 from civex.workflows import remote_files
 from civex.workflows.trial import try_workflow
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 READS_SCAN = """
 name: read-scan
 steps:

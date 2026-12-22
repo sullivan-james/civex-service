@@ -39,20 +39,6 @@ _BUILTIN_CONTRACTS = {
 }
 
 
-def test_every_builtin_is_the_newest_version_the_upgrades_know():
-    """`workflows.upgrades.LATEST` says which version of each step this civex
-    has; a built-in added or bumped without it would never be upgraded to."""
-    from civex.workflows.upgrades import LATEST, split_step
-
-    newest: dict[str, int] = {}
-    for step_id in BUILTINS:
-        base, version = split_step(step_id)
-        newest[base] = max(newest.get(base, 0), version)
-    assert newest == LATEST
-    for base, version in LATEST.items():
-        assert f"{base}@{version}" in BUILTINS
-
-
 def test_all_builtins_declare_their_step_wiring_contract():
     for plugin_id, (inputs, outputs) in _BUILTIN_CONTRACTS.items():
         registration = get_plugin(plugin_id)

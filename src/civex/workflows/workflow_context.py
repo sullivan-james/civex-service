@@ -103,9 +103,8 @@ class WorkflowContext:
     # Who runs the steps that are programs (`workflows.step_contract`); None:
     # the project's `step_runner`, else a `LocalStepRunner`.
     step_runner: Any = None
-    # The workflow's `needs.capabilities` (None: not declared), which `run:`
-    # steps need for what is live or destructive (`step_find.find_allowed`,
-    # deleting records): nothing is granted when it isn't declared.
+    # What the running step may ask for live: `find_records` when it says
+    # `lookups: true` (`step_find.find_allowed`); None: nothing.
     capabilities: list[str] | None = None
     # The workflow's `may_change`, which every write asks first
     # (`workflows.may_change.ChangeGate`); None outside a run: not held to one.

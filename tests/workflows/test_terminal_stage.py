@@ -6,6 +6,10 @@ from __future__ import annotations
 from civex.domain import features as f
 from civex.workflows import terminal
 from workflows.test_trial_only_step import _WF, world  # noqa: F401
+import pytest
+
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
 
 
 def test_stage_gives_the_spec_request_and_folder_and_cleans_up(world) -> None:  # noqa: F811

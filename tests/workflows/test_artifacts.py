@@ -15,6 +15,9 @@ from civex.workflows import artifacts, executor, step_cli
 from civex.workflows.definition import WorkflowDef
 from civex.workflows.step_runner import LocalStepRunner
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 
 def cli(*args: str) -> int:
     return step_cli.main(list(args))

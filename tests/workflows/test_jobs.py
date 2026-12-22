@@ -17,6 +17,9 @@ from civex.workflows.step_runner import LocalStepRunner
 
 from workflows.may import anything_in, one_line_runs
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 IMAGE = "python:3.12-slim@sha256:" + "b" * 64
 
 

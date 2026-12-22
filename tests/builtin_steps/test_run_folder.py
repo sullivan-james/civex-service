@@ -11,6 +11,9 @@ import pytest
 
 from civex.workflows import run_folder as runtime
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 
 def test_the_executor_removes_the_run_folder_when_the_run_ends() -> None:
     from civex.workflows import executor

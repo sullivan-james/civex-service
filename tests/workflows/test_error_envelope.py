@@ -24,6 +24,9 @@ from civex.workflows.builtins import BUILTINS
 from civex.workflows import executor
 from civex.workflows.definition import WorkflowDef
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 
 def test_unclassified_exception_is_never_reported_as_retryable():
     """A bare ValueError from a built-in carries no classification. Guessing

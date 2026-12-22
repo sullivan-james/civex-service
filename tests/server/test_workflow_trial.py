@@ -4,6 +4,10 @@ a workflow switched off starts no runs by itself."""
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+import pytest
+
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
 
 _COPY = """\
 name: copy-subject

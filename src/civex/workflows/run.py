@@ -195,7 +195,7 @@ def process_job(
                 wf_ctx.keep_artifacts = _local_keeper(ctx, str(job.id))
             # Whatever the run writes is one event in history, and is kept
             # only if the run gets to the end.
-            wf_ctx.gate = ChangeGate(wf_def.permissions.data)
+            wf_ctx.gate = ChangeGate(None)
             try:
                 with (
                     ctx.all_or_nothing(),

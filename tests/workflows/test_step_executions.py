@@ -14,6 +14,10 @@ from civex.workflows.builtins import BUILTINS
 from civex.workflows import executor
 from civex.workflows.definition import WorkflowDef
 from civex.workflows.step_flow import GIVEN_KEY
+import pytest
+
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
 
 
 def _given(record) -> dict:

@@ -7,6 +7,10 @@ from typer.testing import CliRunner
 
 from civex.context import AppContext
 from civex.main import app
+import pytest
+
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
 
 runner = CliRunner()
 

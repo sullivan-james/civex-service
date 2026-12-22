@@ -1,433 +1,228 @@
-"""Validate a workflow's steps against the contracts of civex's built-in steps.
+"""Whether a workflow's steps fit together: checked when it is saved, tried or
+installed from the library, so a wrong port name never reaches a run.
 
-Runs at save time (WorkflowService.validate), when a workflow is installed
-from the library, and again at run time (executor.run), so a workflow saved
-against an older civex is caught on its next save or run.
+Steps run top to bottom and data flows only down, so one pass in order holds
+every rule. A `uses:` step is held to its interface (`workflows.interface`),
+the same way whether it is a built-in or a shared step; a `run:` step
+declares its own ports. What is checked:
 
-Everything here works off `BuiltinStep`: its `Config`, `inputs` and `outputs`.
-What's checked:
+  * step ids and port names are unique (the workflow's `inputs` are ports
+    given before the first step);
+  * every port a step gets, or its `if:` reads, is given by a step above it:
+    one given below is a forward reference, one given nowhere is undeclared;
+  * a `uses:` step's slots: each one it is given exists, each required one is
+    given, and the kinds match; `config` against the interface's schema;
+  * `split:` cuts the one table the step gets;
+  * the workflow's `outputs` name ports some step gives.
 
-  * the plugin exists at all
-  * `config` against the plugin's declared JSON Schema, plus a rejection of
-    keys the schema doesn't name (see _check_config)
-  * `inputs` keys against declared input names -- unknown rejected, required
-    ones must be present
-  * every `<step>.<output>` reference resolves to a real upstream step (or a
-    declared workflow input) *and* to an output that step's plugin actually
-    declares -- including references inside `if:` (CIVEX-129)
-  * step ids are unique
-
-What isn't, and can't be: the *values* flowing between steps. A step's
-inputs at run time are live Python objects (a DataFrame, raw bytes, FileRef
-dicts); IOSpec.type describes the shape a workflow author wires together,
-and nothing is ever validated against it.
-
-A step that declares `inputs`/`outputs` as None (the BuiltinStep default,
-meaning "no contract declared") opts out of the name checks in that
-direction -- but never out of config validation, which every plugin has by
-virtue of having a Config model. See BuiltinStep.inputs.
+A step that reads the project live (a Records step, or `lookups: true`) below
+a Save step is warned about: Saves are applied together when the run ends, so
+it won't see this run's Saves.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any, Literal
 
 from jsonschema import Draft202012Validator
 
-from civex.workflows.definition import REFUSED_PLUGIN_MESSAGE
-from civex.workflows.conditions import ConditionError, condition_refs
-from civex.workflows.pending import APPLY_STEP
+from civex.workflows.conditions import ConditionError, condition_names
+from civex.workflows.definition import Kind, StepDef, WorkflowDef
+from civex.workflows.interface import InterfaceError, StepInterface, interface_for
 
-if TYPE_CHECKING:
-    from civex.workflows.builtins.base import BuiltinStep
-    from civex.workflows.definition import StepDef, WorkflowDef
+RECORDS_STEP = "civex/records"
+SAVE_STEP = "civex/save"
 
-# The step-like id that manual-run inputs are exposed under; see
-# executor.run()'s `initial_outputs`.
-INPUT_STEP_ID = "__input__"
-#: `__record__.<field>`: a field (or file) of the record the workflow runs on.
-RECORD_STEP_ID = "__record__"
+SAVES_NOT_SEEN = "it reads the project live, so this won't see this run's Saves"
 
 
 @dataclass
 class ContractError:
-    """One contract violation, with the step it belongs to broken out so a
-    caller (e.g. the workflows API, CIVEX-109) can report per-step rather
-    than parsing a step id back out of `message`.
-
-    `step` is None only for violations that aren't about a single step --
-    there are none of those today, but callers shouldn't assume it's always
-    set.
-    """
+    """One problem, with the step it belongs to (None: the workflow's). A
+    `warning` never stops a save."""
 
     step: str | None
     message: str
+    level: Literal["error", "warning"] = "error"
 
 
-def _check_needs(
-    wf: "WorkflowDef", step: "StepDef", registration: "BuiltinStep"
-) -> list[ContractError]:
-    """A step's plugin may not ask for more than the workflow's declared
-    `needs.capabilities` (nothing is checked when none are declared)."""
-    allowed = wf.needs.capabilities
-    if allowed is None:
-        return []
-    extra = sorted(set(registration.capabilities) - set(allowed))
-    if not extra:
-        return []
-    return [
-        ContractError(
-            step=step.id,
-            message=f"Step '{step.id}' ({step.plugin}) needs {', '.join(extra)}, "
-            "which the workflow's `needs.capabilities` doesn't list",
-        )
-    ]
+@dataclass(frozen=True)
+class GivenPort:
+    """A port as the steps below see it: who gives it (None: the workflow's
+    `inputs`), and its kind (None: from a step whose interface is wrong)."""
+
+    step: str | None
+    kind: Kind | None
 
 
-def custom_code_refusal(step: "StepDef") -> str | None:
-    """Why `step` is refused, or None: custom code is `run:` command steps
-    only, so a plugin that isn't one of civex's own is not accepted (a
-    `script:`/`cmd:` step or an image alone never parses: `StepRun`)."""
-    if step.run is None:
-        if not step.plugin.startswith("civex."):
-            return f"Step '{step.id}' uses plugin '{step.plugin}': {REFUSED_PLUGIN_MESSAGE}"
-
-    return None
+def validate_workflow(wf: WorkflowDef, civex_dir: Path | None) -> list[ContractError]:
+    """Every problem in `wf`, in step order. `civex_dir` is the project's
+    `_civex/` folder, where shared steps are (None: none can be used)."""
+    return _walk(wf, civex_dir)[1]
 
 
-def validate_workflow_contracts(
-    wf: "WorkflowDef", plugins: Mapping[str, "BuiltinStep"]
-) -> list[ContractError]:
-    """Every contract violation in `wf`, each tagged with its step.
-
-    Returns all of them rather than raising on the first: a workflow is
-    typically saved by someone (or something -- the AI's save_workflow tool)
-    that would otherwise have to fix one error, re-submit, and discover the
-    next.
-    """
-    errors: list[ContractError] = []
-    errors.extend(_check_unique_step_ids(wf))
-
-    steps_by_id = {step.id: step for step in wf.steps}
-    workflow_input_names = set(wf.inputs or {})
-
-    for step in wf.steps:
-        refusal = custom_code_refusal(step)
-        if refusal:
-            errors.append(ContractError(step=step.id, message=refusal))
-            continue
-        if step.run is not None:
-            # A program step has no plugin contract to check against; its
-            # inputs and `if` still have to name real steps.
-            errors.extend(
-                _check_input_references(
-                    step, plugins, steps_by_id, workflow_input_names
-                )
-            )
-            errors.extend(
-                _check_condition(step, plugins, steps_by_id, workflow_input_names)
-            )
-            continue
-        if step.plugin == APPLY_STEP:
-            continue  # not a step: where the run saves what was proposed so far
-        registration = plugins.get(step.plugin)
-        if registration is None:
-            errors.append(
-                ContractError(
-                    step=step.id,
-                    message=f"Step '{step.id}' references unknown plugin '{step.plugin}'"
-                    + _version_hint(step.plugin, plugins),
-                )
-            )
-        else:
-            errors.extend(_check_needs(wf, step, registration))
-            errors.extend(_check_config(step, registration))
-            errors.extend(_check_inputs(step, registration))
-            errors.extend(
-                _check_input_references(
-                    step, plugins, steps_by_id, workflow_input_names
-                )
-            )
-        errors.extend(
-            _check_condition(step, plugins, steps_by_id, workflow_input_names)
-        )
-
-    return errors
+def given_ports(wf: WorkflowDef, civex_dir: Path | None) -> dict[str, GivenPort]:
+    """Every port of `wf` by name, in the order they are given."""
+    return _walk(wf, civex_dir)[0]
 
 
-def _version_hint(plugin: str, plugins: Mapping[str, "BuiltinStep"]) -> str:
-    """What to say beside an unknown plugin id that is a built-in step written
-    without its version (`civex.save_records`): the versions there are."""
-    versions = sorted(p for p in plugins if p.startswith(plugin + "@"))
-    if not versions:
-        return ""
-    return f" (built-in steps are named with their version: {', '.join(versions)})"
+def errors_only(problems: list[ContractError]) -> list[ContractError]:
+    return [p for p in problems if p.level == "error"]
 
 
-def _check_unique_step_ids(wf: "WorkflowDef") -> list[ContractError]:
-    """Duplicate ids don't currently fail anywhere -- the executor's
-    topological sort keys steps by id, so a duplicate silently drops a step
-    rather than running it."""
-    seen: set[str] = set()
-    duplicates: list[str] = []
-    for step in wf.steps:
-        if step.id in seen and step.id not in duplicates:
-            duplicates.append(step.id)
-        seen.add(step.id)
-    return [
-        ContractError(step=sid, message=f"Step id '{sid}' is used more than once")
-        for sid in duplicates
-    ]
-
-
-def _check_config(step: "StepDef", registration: "BuiltinStep") -> list[ContractError]:
-    """Validate step.config against the plugin's declared config schema.
-
-    Unknown keys are rejected on top of standard JSON Schema validation,
-    which would otherwise accept them (Pydantic emits no
-    `additionalProperties: false`, and JSON Schema's default is to allow
-    extras). Catching a typo'd config key is most of the value of validating
-    at all -- an ignored `fileds:` is exactly the failure that currently
-    surfaces as a plugin doing nothing at run time. A plugin whose Config
-    genuinely accepts arbitrary keys says so with `extra="allow"`, which
-    emits `additionalProperties: true` and is honored here.
-    """
-    schema = registration.config_model.model_json_schema()
-
-    # A setting given as `{from_field: x}` takes its value from the record at
-    # run time: whatever its type, its form is what is checked, not its value.
-    from_record = {
-        key
-        for key, value in step.config.items()
-        if isinstance(value, dict) and "from_field" in value
+def _walk(
+    wf: WorkflowDef, civex_dir: Path | None
+) -> tuple[dict[str, GivenPort], list[ContractError]]:
+    problems: list[ContractError] = []
+    ports: dict[str, GivenPort] = {
+        name: GivenPort(None, i.type) for name, i in (wf.inputs or {}).items()
     }
-    errors_extra: list[ContractError] = []
-    if step.plugin.partition("@")[0] == "civex.files":
-        for key in ("source", "folder"):
-            if key in from_record:
-                errors_extra.append(
-                    ContractError(
-                        step=step.id,
-                        message=f"Step '{step.id}' can't take '{key}' from a "
-                        "field: what a Files step reads is chosen by whoever "
-                        "writes or runs the workflow, not by a record's data",
-                    )
-                )
-    if "provided" in step.inputs and any(
-        s.name == "provided" for s in registration.inputs or []
-    ):
-        errors_extra.append(
-            ContractError(
-                step=step.id,
-                message=f"Step '{step.id}' input 'provided' is filled in by "
-                "civex from what is chosen when the workflow is run; "
-                "don't connect it",
-            )
-        )
-    errors = [
-        ContractError(
-            step=step.id, message=f"Step '{step.id}' config: {_format_schema_error(e)}"
-        )
-        for e in sorted(
-            Draft202012Validator(schema).iter_errors(step.config),
-            key=lambda e: list(e.path),
-        )
-        if not (e.path and e.path[0] in from_record)
-    ]
-    errors.extend(errors_extra)
+    below = {port: s.id for s in wf.steps for port in s.gives}
+    seen_ids: set[str] = set()
+    saved_above = False
 
+    for step in wf.steps:
+
+        def problem(message: str, level: Literal["error", "warning"] = "error") -> None:
+            problems.append(  # noqa: B023 - used within this iteration only
+                ContractError(step.id, f"Step '{step.id}': {message}", level)
+            )
+
+        if step.id in seen_ids:
+            problem("this id is used by an earlier step too")
+        seen_ids.add(step.id)
+
+        iface: StepInterface | None = None
+        if step.uses is not None:
+            try:
+                iface = interface_for(step.uses, civex_dir)
+            except InterfaceError as e:
+                problem(str(e))
+
+        def reach(port: str, what: str) -> GivenPort | None:
+            if port in ports:
+                return ports[port]
+            if port in below:
+                problem(
+                    f"{what} '{port}' is given by step '{below[port]}' below "
+                    "this one: data flows only down"
+                )
+            else:
+                problem(f"{what} '{port}' isn't given by any step above, nor an input")
+            return None
+
+        got: dict[str, GivenPort | None] = {
+            slot: reach(port, "the port") for slot, port in step.gets.items()
+        }
+        if iface is not None:
+            _check_slots(step, iface, got, problem)
+            _check_config(step, iface, problem)
+
+        if step.if_ is not None:
+            try:
+                names = condition_names(step.if_)
+            except ConditionError as e:
+                problem(f"`if`: {e}")
+                names = []
+            for name in names:
+                found = reach(name, "`if` reads")
+                if found is not None and found.kind not in ("value", None):
+                    problem(
+                        f"`if` reads '{name}', a {found.kind}: it reads values only"
+                    )
+
+        if step.split is not None:
+            tables = [g for g in got.values() if g is not None and g.kind == "table"]
+            if len(tables) != 1:
+                problem("`split` cuts the step's table, and it gets " + _count(tables))
+
+        reads_live = step.uses == RECORDS_STEP or step.lookups
+        if reads_live and saved_above:
+            problem(SAVES_NOT_SEEN, "warning")
+        saved_above = saved_above or step.uses == SAVE_STEP
+
+        for port, kind in _gives(step, iface, problem).items():
+            if port in ports:
+                problem(
+                    f"the port '{port}' is given above already: name it differently"
+                )
+                continue
+            ports[port] = GivenPort(step.id, kind)
+
+    for name in wf.outputs:
+        if name not in ports:
+            problems.append(
+                ContractError(None, f"`outputs` names '{name}', which no step gives")
+            )
+    return ports, problems
+
+
+def _count(tables: list[Any]) -> str:
+    return "none" if not tables else f"{len(tables)} tables"
+
+
+def _check_slots(
+    step: StepDef,
+    iface: StepInterface,
+    got: dict[str, GivenPort | None],
+    problem: Any,
+) -> None:
+    for slot_name, port in step.gets.items():
+        slot = iface.slot("gets", slot_name)
+        if slot is None:
+            known = ", ".join(s.name for s in iface.gets) or "nothing"
+            problem(f"{iface.name} gets no '{slot_name}' (it gets: {known})")
+            continue
+        given = got.get(slot_name)
+        if given is not None and given.kind not in (None, slot.kind):
+            problem(f"'{slot_name}' is a {slot.kind}, and '{port}' is a {given.kind}")
+    for slot in iface.gets:
+        if slot.required and slot.name not in step.gets:
+            problem(f"{iface.name} needs '{slot.name}' ({slot.kind}): add it to `gets`")
+
+
+def _gives(
+    step: StepDef, iface: StepInterface | None, problem: Any
+) -> dict[str, Kind | None]:
+    """The ports `step` gives, with their kinds."""
+    if step.run is not None:
+        return {port: p.kind for port, p in step.gives.items()}
+    if iface is None:
+        return {port: None for port in step.gives}
+    if not step.gives:
+        return {s.name: s.kind for s in iface.gives}
+    out: dict[str, Kind | None] = {}
+    for port, p in step.gives.items():
+        slot = iface.slot("gives", p.slot or port)
+        if slot is None:
+            known = ", ".join(s.name for s in iface.gives) or "nothing"
+            problem(f"{iface.name} gives no '{p.slot or port}' (it gives: {known})")
+        elif p.kind is not None and p.kind != slot.kind:
+            problem(f"'{port}' is a {slot.kind}, not a {p.kind}")
+        out[port] = slot.kind if slot is not None else None
+    return out
+
+
+def _check_config(step: StepDef, iface: StepInterface, problem: Any) -> None:
+    """`config` against the interface's JSON Schema. A key the schema doesn't
+    name is refused too (JSON Schema allows extras by default), unless the
+    schema says `additionalProperties: true`: an ignored, misspelt key is
+    exactly the step that silently does nothing."""
+    schema = iface.config
+    if schema is None:
+        if step.config:
+            problem(f"{iface.name} takes no `config`")
+        return
+    for e in sorted(
+        Draft202012Validator(schema).iter_errors(step.config),
+        key=lambda e: list(e.path),
+    ):
+        where = ".".join(str(part) for part in e.path)
+        problem(f"config: {where}: {e.message}" if where else f"config: {e.message}")
     properties = schema.get("properties")
     if properties is not None and schema.get("additionalProperties") is not True:
-        unknown = sorted(set(step.config) - set(properties))
         known = ", ".join(sorted(properties)) or "none"
-        errors.extend(
-            ContractError(
-                step=step.id,
-                message=(
-                    f"Step '{step.id}' config has unknown key '{key}' for plugin "
-                    f"'{step.plugin}' (accepts: {known}). Remove '{key}' from "
-                    "this step's settings, or rename it to one of those."
-                ),
-            )
-            for key in unknown
-        )
-    return errors
-
-
-def _format_schema_error(error: Any) -> str:
-    location = ".".join(str(part) for part in error.path)
-    return f"{location}: {error.message}" if location else error.message
-
-
-def _check_inputs(step: "StepDef", registration: "BuiltinStep") -> list[ContractError]:
-    if registration.inputs is None:
-        return []  # plugin declares no input contract
-    declared = {spec.name for spec in registration.inputs}
-    required = {spec.name for spec in registration.inputs if spec.required}
-    known = ", ".join(sorted(declared)) or "none"
-    errors = [
-        ContractError(
-            step=step.id,
-            message=(
-                f"Step '{step.id}' supplies unknown input '{name}' to plugin "
-                f"'{step.plugin}' (accepts: {known})"
-            ),
-        )
-        for name in sorted(set(step.inputs) - declared)
-    ]
-    errors.extend(
-        ContractError(
-            step=step.id,
-            message=(
-                f"Step '{step.id}' is missing required input '{name}' for plugin "
-                f"'{step.plugin}'"
-            ),
-        )
-        for name in sorted(required - set(step.inputs))
-    )
-    return errors
-
-
-def _check_input_references(
-    step: "StepDef",
-    plugins: Mapping[str, "BuiltinStep"],
-    steps_by_id: Mapping[str, "StepDef"],
-    workflow_input_names: set[str],
-) -> list[ContractError]:
-    errors: list[ContractError] = []
-    for input_name, ref in step.inputs.items():
-        source, _, output_name = ref.partition(".")
-        if not output_name:
-            errors.append(
-                ContractError(
-                    step=step.id,
-                    message=(
-                        f"Step '{step.id}' input '{input_name}' must reference "
-                        f"'step_id.output_name', got '{ref}'"
-                    ),
-                )
-            )
-            continue
-
-        if source == RECORD_STEP_ID:
-            continue
-        if source == RECORD_STEP_ID:
-            continue
-        if source == INPUT_STEP_ID:
-            if output_name not in workflow_input_names:
-                known = ", ".join(sorted(workflow_input_names)) or "none declared"
-                errors.append(
-                    ContractError(
-                        step=step.id,
-                        message=(
-                            f"Step '{step.id}' input '{input_name}' references "
-                            f"'{ref}', but the workflow declares no input "
-                            f"'{output_name}' (has: {known})"
-                        ),
-                    )
-                )
-            continue
-
-        source_step = steps_by_id.get(source)
-        if source_step is None:
-            errors.append(
-                ContractError(
-                    step=step.id,
-                    message=(
-                        f"Step '{step.id}' input '{input_name}' references unknown "
-                        f"step '{source}'"
-                    ),
-                )
-            )
-            continue
-
-        # Whether the upstream step actually produces that output. Skipped
-        # when its plugin is unknown (already reported against the step that
-        # names it) or declares no output contract -- there's nothing to
-        # check against.
-        source_registration = plugins.get(source_step.plugin)
-        if source_registration is None or source_registration.outputs is None:
-            continue
-        declared = {spec.name for spec in source_registration.outputs}
-        if output_name not in declared:
-            known = ", ".join(sorted(declared)) or "none"
-            errors.append(
-                ContractError(
-                    step=step.id,
-                    message=(
-                        f"Step '{step.id}' input '{input_name}' references "
-                        f"'{ref}', but step '{source}' ({source_step.plugin}) "
-                        f"produces no output '{output_name}' (produces: {known})"
-                    ),
-                )
-            )
-    return errors
-
-
-def _check_condition(
-    step: "StepDef",
-    plugins: Mapping[str, "BuiltinStep"],
-    steps_by_id: Mapping[str, "StepDef"],
-    workflow_input_names: set[str],
-) -> list[ContractError]:
-    """Same reference checks as `_check_input_references`, applied to
-    `if:` -- an `if:` typo should fail at save time rather than surface as
-    a run-time "step has not run yet" the first time that branch is hit."""
-    if step.if_ is None:
-        return []
-
-    try:
-        refs = condition_refs(step.if_)
-    except ConditionError as e:
-        return [ContractError(step=step.id, message=f"Step '{step.id}' 'if': {e}")]
-
-    errors: list[ContractError] = []
-    for source, output_name in refs:
-        if source == RECORD_STEP_ID:
-            continue
-        if source == INPUT_STEP_ID:
-            if output_name not in workflow_input_names:
-                known = ", ".join(sorted(workflow_input_names)) or "none declared"
-                errors.append(
-                    ContractError(
-                        step=step.id,
-                        message=(
-                            f"Step '{step.id}' 'if' references '{source}.{output_name}', "
-                            f"but the workflow declares no input '{output_name}' "
-                            f"(has: {known})"
-                        ),
-                    )
-                )
-            continue
-
-        source_step = steps_by_id.get(source)
-        if source_step is None:
-            errors.append(
-                ContractError(
-                    step=step.id,
-                    message=(
-                        f"Step '{step.id}' 'if' references unknown step '{source}'"
-                    ),
-                )
-            )
-            continue
-
-        source_registration = plugins.get(source_step.plugin)
-        if source_registration is None or source_registration.outputs is None:
-            continue
-        declared = {spec.name for spec in source_registration.outputs}
-        if output_name not in declared:
-            known = ", ".join(sorted(declared)) or "none"
-            errors.append(
-                ContractError(
-                    step=step.id,
-                    message=(
-                        f"Step '{step.id}' 'if' references '{source}.{output_name}', "
-                        f"but step '{source}' ({source_step.plugin}) produces no "
-                        f"output '{output_name}' (produces: {known})"
-                    ),
-                )
-            )
-    return errors
+        for key in sorted(set(step.config) - set(properties)):
+            problem(f"config has no '{key}' (it takes: {known})")

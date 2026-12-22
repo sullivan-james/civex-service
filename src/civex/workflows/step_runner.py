@@ -320,7 +320,7 @@ class LocalStepRunner:
         files one step writes there are the next step's. Answers each step it
         ran: `{id, status, error, seconds, log}`; the first failing step ends
         the job."""
-        from civex.workflows.definition import StepRun
+        from civex.workflows.jobs import StepRun
 
         scratch = Path(tempfile.mkdtemp(prefix="civex-job-"))
         results: list[dict[str, Any]] = []

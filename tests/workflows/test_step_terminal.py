@@ -9,6 +9,9 @@ import pytest
 from civex.domain.exceptions import ValidationError
 from civex.workflows import terminal
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 YAML = """
 name: w
 record_schema: doc

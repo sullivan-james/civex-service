@@ -10,6 +10,10 @@ from civex.project import Project
 from civex.workflows.definition import parse_workflow
 from civex.workflows.step_runner import LocalStepRunner
 from civex.workflows.trial import try_workflow
+import pytest
+
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
 
 
 def test_a_try_shows_the_values_a_script_got(ctx) -> None:

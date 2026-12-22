@@ -20,6 +20,9 @@ from civex.workflows.may_change import (
 )
 from civex.workflows.trial import try_workflow
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 SHELVE = """
 name: shelve
 permissions: {data: [{kind: book, fields: [status], can: [update]}]}

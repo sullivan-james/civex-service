@@ -20,9 +20,9 @@ from civex.domain.exceptions import (
     WorkflowValidationError,
 )
 from civex.workflows.contract_validation import (
-    INPUT_STEP_ID,
     ContractError,
-    validate_workflow_contracts,
+    errors_only,
+    validate_workflow,
 )
 from civex.workflows.definition import (
     WorkflowDef,
@@ -31,9 +31,7 @@ from civex.workflows.definition import (
     parse_workflow,
     set_enabled_text,
 )
-from civex.workflows.upgrades import NeedsNewerCivex, WorkflowUpgradeError, upgrade_text
-from civex.workflows.builtins import BUILTINS
-from civex.workflows.executor import topological_sort
+from civex.workflows.upgrades import NeedsNewerCivex, OldWorkflowFormat
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +52,7 @@ class WorkflowService:
         held as a snapshot -- it backs the pre-delete "used by" check, which
         needs the job queue's state at delete time, not at service
         construction time."""
+        self._civex_dir = civex_dir
         self._dir = civex_dir / "workflows"
         #: `[workflows]` limits for files that are not text; the context sets the project's.
         from civex.config import WorkflowsConfig
@@ -75,7 +74,7 @@ class WorkflowService:
         for path in sorted(self._dir.glob("*.yaml")) + sorted(self._dir.glob("*.yml")):
             try:
                 results.append((path, load_workflow(path)))
-            except (NeedsNewerCivex, WorkflowUpgradeError) as e:
+            except (NeedsNewerCivex, OldWorkflowFormat) as e:
                 # Not hidden: it works on another computer, and this one must
                 # say why it doesn't (its triggers don't run here).
                 log.warning("Workflow %s was not loaded: %s", path.name, e)
@@ -94,7 +93,7 @@ class WorkflowService:
         if by_stem is not None:
             try:
                 load_workflow(by_stem)  # says why it can't be used
-            except (NeedsNewerCivex, WorkflowUpgradeError) as e:
+            except (NeedsNewerCivex, OldWorkflowFormat) as e:
                 raise ValidationError(str(e))
             except Exception:
                 return None
@@ -127,11 +126,10 @@ class WorkflowService:
             raise NotFoundError(f"Workflow '{stem}' not found")
         try:
             wf = load_workflow(path)
-        except NeedsNewerCivex as e:
+        except (NeedsNewerCivex, OldWorkflowFormat) as e:
             raise ValidationError(str(e))
         except Exception as e:
             raise ValidationError(f"Invalid workflow YAML: {e}")
-        # What is on disk now: load_workflow may have upgraded the file.
         return path, wf, path.read_text(encoding="utf-8")
 
     def unreadable(self) -> list[tuple[Path, str]]:
@@ -173,15 +171,8 @@ class WorkflowService:
         return results
 
     def validate(self, stem: str, content: str) -> WorkflowDef:
-        """Check stem format, YAML validity, every step against the contract
-        its plugin declared, and the step graph itself (unresolvable
-        references, dependency cycles), without writing anything.
-
-        The graph check is a dry-run of the same
-        `civex.workflows.executor.topological_sort` the executor runs
-        against a live trigger -- so a cycle or a dangling reference fails
-        here, at save time, with a per-step message, instead of only
-        surfacing when a trigger fires (CIVEX-108).
+        """Check stem format, YAML validity and whether the steps' ports fit
+        together (`contract_validation`), without writing anything.
 
         Errors are reported together rather than one at a time -- whoever is
         fixing them (often the AI's save_workflow tool) would otherwise have
@@ -338,17 +329,17 @@ class WorkflowService:
         target.unlink()
 
     def image_errors(self, wf: WorkflowDef) -> list[ContractError]:
-        """Where the host runs commands in images only, the hub setup's image
-        must be pinned by digest. (A version with no hub setup is saved: it can
-        run on computers.)"""
-        hub = wf.hub_setup
-        if not self._require_step_image or hub is None:
+        """Where the host runs commands in images only, the environment's image
+        must be pinned by digest. (A version with no environment is saved: it
+        can run on computers.)"""
+        env = wf.environment
+        if not self._require_step_image or env is None:
             return []
-        if "@sha256:" not in hub.image:
+        if "@sha256:" not in env.image:
             return [
                 ContractError(
                     step=None,
-                    message=f"Image '{hub.image}' isn't pinned by digest: use `name@sha256:<digest>`.",
+                    message=f"Image '{env.image}' isn't pinned by digest: use `name@sha256:<digest>`.",
                 )
             ]
         return []
@@ -358,23 +349,13 @@ class WorkflowService:
         isn't saved yet must pass before it is tried."""
         try:
             wf = parse_workflow(content)
-        except (NeedsNewerCivex, WorkflowUpgradeError) as e:
+        except (NeedsNewerCivex, OldWorkflowFormat) as e:
             raise ValidationError(str(e))
         except Exception as e:
             raise ValidationError(f"Invalid workflow YAML: {e}")
 
-        errors = validate_workflow_contracts(wf, BUILTINS)
+        errors = errors_only(validate_workflow(wf, self._civex_dir))
         errors += self.image_errors(wf)
-
-        try:
-            topological_sort(wf.steps, virtual_ids={INPUT_STEP_ID})
-        except ValueError as e:
-            # Unresolvable-reference messages are already reported, per
-            # input/step, by validate_workflow_contracts above -- only a
-            # cycle is genuinely new information here.
-            if "dependency cycle" in str(e):
-                errors.append(ContractError(step=None, message=str(e)))
-
         if errors:
             raise WorkflowValidationError(
                 [{"step": e.step, "message": e.message} for e in errors]
@@ -401,7 +382,7 @@ class WorkflowService:
             return content
         if self._image_resolver is None:
             return content
-        images = {wf.hub_setup.image} if wf.hub_setup else set()
+        images = {wf.environment.image} if wf.environment else set()
         for image in sorted(i for i in images if i and "@sha256:" not in i):
             try:
                 pinned = self._image_resolver(image)
@@ -424,8 +405,7 @@ class WorkflowService:
         content = self.pin_images(content)
         wf = self.validate(stem, content)
         path = self._dir / f"{stem}.yaml"
-        # Written for older steps: saved as the steps it now uses.
-        path.write_text(upgrade_text(content)[0], encoding="utf-8")
+        path.write_text(content, encoding="utf-8")
         return path, wf
 
     def set_enabled(

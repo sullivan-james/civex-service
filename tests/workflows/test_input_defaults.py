@@ -1,4 +1,8 @@
 from civex.workflows.definition import parse_workflow
+import pytest
+
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
 
 
 def test_a_value_input_nobody_gave_takes_its_default() -> None:

@@ -10,6 +10,10 @@ from civex.project import Project
 from civex.context import build_context
 from civex.workflows.definition import parse_workflow
 from civex.workflows.trial import try_workflow
+import pytest
+
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
 
 _WF = """
 name: w

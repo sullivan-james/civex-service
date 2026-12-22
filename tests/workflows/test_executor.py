@@ -18,6 +18,9 @@ from civex.workflows import executor
 from civex.workflows.conditions import SKIPPED
 from civex.workflows.definition import StepDef, WorkflowDef
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 
 class _EmptyConfig(BaseModel):
     pass

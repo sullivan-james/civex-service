@@ -1,0 +1,11 @@
+name: Save
+description: Saves a table's rows as records, all together when the run ends. The only step that changes records.
+config: {type: object}
+gets:
+  - name: rows
+    kind: table
+    description: The rows to save.
+  - name: files
+    kind: files
+    required: false
+    description: The files a file column points into.

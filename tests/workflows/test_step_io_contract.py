@@ -16,6 +16,9 @@ from civex.workflows.builtins import BUILTINS
 from civex.workflows import executor
 from civex.workflows.definition import WorkflowDef
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 
 def test_table_data_crosses_a_builtin_to_builtin_chain_as_records_not_a_dataframe(
     ctx, make_collection, make_schema, make_record

@@ -136,7 +136,7 @@ def approve(
             "can't be checked; reject them instead."
         )
     held = (job.saving or {}).get("held") or []
-    gate = ChangeGate(wf.permissions.data)
+    gate = ChangeGate(None)
     wctx = WorkflowContext(
         record=None,
         dataset=None,

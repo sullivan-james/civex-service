@@ -364,7 +364,7 @@ def test_workflows_travel_as_files(
 ) -> None:
     civex_dir = project_dir / "_civex"
     (civex_dir / "workflows").mkdir(exist_ok=True)
-    (civex_dir / "workflows" / "tidy.yaml").write_text("name: tidy\nsteps: []\n")
+    (civex_dir / "workflows" / "tidy.yaml").write_text("format: 2\nname: tidy\nsteps: []\n")
     path = tmp_path / "b.zip"
     plan = ctx.bundle_svc.export(path)
     assert plan.workflows == 1
@@ -382,7 +382,7 @@ def test_workflows_travel_as_files(
     other_dir = other.config.civex_dir
     assert (
         other_dir / "workflows" / "tidy.yaml"
-    ).read_text() == "name: tidy\nsteps: []\n"
+    ).read_text() == "format: 2\nname: tidy\nsteps: []\n"
     assert not (other_dir / "escape.py").exists()
 
 
@@ -392,7 +392,7 @@ def test_workflows_can_arrive_switched_off_with_their_scripts(
     civex_dir = project_dir / "_civex"
     (civex_dir / "workflows").mkdir(exist_ok=True)
     (civex_dir / "workflows" / "tidy.yaml").write_text(
-        "name: tidy\nenabled: true\nsteps: []\n"
+        "format: 2\nname: tidy\nenabled: true\nsteps: []\n"
     )
     ctx.workflow_svc.write_script("steps/tidy/clean.py", "x = 1\n")
     path = tmp_path / "b.zip"
@@ -421,7 +421,7 @@ def test_on_a_machine_a_workflow_that_cannot_be_switched_off_is_not_written(
     ctx.bundle_svc.export(path, ExportOptions(include_records=False))
     with zipfile.ZipFile(path, "a") as zf:
         zf.writestr(
-            spec.WORKFLOWS_DIR + "sneaky.yaml", 'name: s\n"enabled": true\nsteps: []\n'
+            spec.WORKFLOWS_DIR + "sneaky.yaml", 'format: 2\nname: s\n"enabled": true\nsteps: []\n'
         )
     result = other.bundle_svc.import_bundle(path, workflows_off=True)
     assert result.workflows == 0 and len(result.members_skipped) == 1

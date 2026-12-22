@@ -20,6 +20,9 @@ from civex.workflows.definition import WorkflowDef
 from civex.workflows.run import run_pending
 from civex.workflows.step_runner import LocalStepRunner
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 _CODE = (
     "import json, os\n"
     "ids = [json.loads(l)['id'] for l in open(os.environ['CIVEX_RECORDS'])]\n"

@@ -1,0 +1,10 @@
+name: Records
+description: Records of one kind as a table, one row per record, and the files of the file fields chosen.
+config: {type: object}
+gives:
+  - name: records
+    kind: table
+    description: One row per record, with an id column and a column per chosen field.
+  - name: files
+    kind: files
+    description: The files of the chosen file fields.

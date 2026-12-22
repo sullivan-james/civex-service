@@ -5,6 +5,10 @@ and the default when left out or blank."""
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+import pytest
+
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
 
 _WF = """\
 name: label

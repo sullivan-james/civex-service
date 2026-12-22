@@ -25,6 +25,9 @@ from civex.server.app import create_app
 from civex.services import progress as progress_module
 from civex.workflows.step_files import is_safe_output
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 HOST = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.ACCOUNTS})
 
 

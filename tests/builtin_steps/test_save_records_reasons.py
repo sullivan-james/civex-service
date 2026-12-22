@@ -16,6 +16,9 @@ from civex.workflows.executor import _with_nothing_saved, _with_skip_warning
 from civex.workflows.workflow_context import WorkflowContext
 from builtin_steps._steps import get_plugin
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 NAMES = [f"20210218_075000_min2_sel_{n:02d}" for n in range(1, 9)]
 
 

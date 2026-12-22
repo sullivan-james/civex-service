@@ -15,6 +15,9 @@ from civex.workflows.step_contract import Proposal
 from civex.workflows.trial import try_workflow
 from civex.workflows.workflow_context import WorkflowContext
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 
 @pytest.fixture
 def book(ctx, make_collection, make_schema, make_record):

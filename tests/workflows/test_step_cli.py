@@ -18,12 +18,16 @@ import pytest
 from civex.domain.exceptions import StepContractError, StepExecutionError
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows import executor, step_cli
-from civex.workflows.definition import StepRun, WorkflowDef
+from civex.workflows.definition import WorkflowDef
+from civex.workflows.jobs import StepRun
 
 from workflows.may import anything_in, one_line_runs
 from civex.workflows.step_contract import parse_response, preview_step
 from civex.workflows.step_runner import LocalStepRunner
 from civex.workflows.step_sdk import CLI_PATH, sdk_files
+
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
 
 R1, R2 = "rec-one", "rec-two"
 

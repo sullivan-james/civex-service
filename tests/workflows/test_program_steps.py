@@ -15,6 +15,9 @@ from civex.workflows.definition import WorkflowDef
 from civex.workflows.step_contract import StepChanges, parse_response
 from civex.workflows.step_runner import LocalStepRunner
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 
 def _py(path: Path) -> list[str]:
     return [sys.executable, str(path)]

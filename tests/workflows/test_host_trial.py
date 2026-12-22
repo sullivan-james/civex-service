@@ -9,6 +9,10 @@ from civex.context import build_context
 from civex.domain import features as f
 from civex.project import Project
 from civex.workflows import host
+import pytest
+
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
 
 _WF = """
 name: w

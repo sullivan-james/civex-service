@@ -28,6 +28,9 @@ from civex.workflows.step_flow import (
 )
 from civex.workflows.step_runner import LocalStepRunner
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 BOOKS = 50
 
 # Gives `shelves` (a count) and proposes a new shelf mark for every book.

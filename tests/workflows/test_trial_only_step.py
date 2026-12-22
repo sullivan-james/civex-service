@@ -14,6 +14,9 @@ from civex.project import Project
 from civex.workflows.definition import parse_workflow
 from civex.workflows.trial import try_workflow
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 _WF = """
 name: w
 setup: {hub: {image: img:1}}

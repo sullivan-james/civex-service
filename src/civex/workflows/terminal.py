@@ -63,7 +63,7 @@ def stage(
     the project's `trial_cache_dir` when it has one, so any process that
     answered the Try will do). Nothing is run."""
     from civex.workflows import executor, trial_cache
-    from civex.workflows.definition import given_values
+    from civex.workflows.definition import given_values, record_kind
     from civex.workflows.run_folder import new_run_dir
     from civex.workflows.step_contract import _propose_step_gen
     from civex.workflows.workflow_context import WorkflowContext
@@ -72,9 +72,10 @@ def stage(
     if record_id:
         record = ctx.record_svc.get(record_id)
     else:
-        if not wf.record_schema:
+        kind = record_kind(wf)
+        if not kind:
             raise ValidationError("Choose the kind of record it runs on first.")
-        found = ctx.record_svc.recently_changed(wf.record_schema, 1)
+        found = ctx.record_svc.recently_changed(kind, 1)
         if not found:
             raise NotFoundError("There is no record to open the step on.")
         record = found[0]
@@ -112,7 +113,7 @@ def stage(
     )
     if started:
         outputs["__input__"] = started["__input__"]
-    for ref in step.inputs.values():
+    for ref in step.gets.values():
         source, _, name = ref.partition(".")
         if source == "__input__":
             if name not in outputs.get(source, {}):
@@ -127,7 +128,7 @@ def stage(
             raise ValidationError(
                 f"Try it first: this step gets '{ref}', which no Try has kept."
             )
-    inputs = executor._resolve_inputs(step.inputs, outputs)
+    inputs = executor._resolve_inputs(step.gets, outputs)
 
     run_dir = new_run_dir()
     root = new_run_dir()

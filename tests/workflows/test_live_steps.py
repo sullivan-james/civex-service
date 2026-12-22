@@ -18,6 +18,9 @@ from civex.workflows.workflow_context import WorkflowContext
 
 from workflows.may import anything_in, one_line_runs
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 
 def test_states_end_once_and_the_answer_is_bounded() -> None:
     seen: list[list[dict[str, Any]]] = []

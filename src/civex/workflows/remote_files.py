@@ -31,24 +31,15 @@ def needed(
     wf: WorkflowDef, records: list[Any], only_step: str | None = None
 ) -> list[dict[str, Any]]:
     """The files of `records` the workflow's steps are given, one entry per
-    file: `{record_id, sha256, filename, size}`. A program step is given the
-    file fields it names in `files` (all of them when it names none); any step
-    is given a field it takes as an input (`__record__.<field>`). `only_step`:
-    just that step's."""
+    file: `{record_id, sha256, filename, size}`. A program step is given
+    every file field. `only_step`: just that step's."""
     every = False
     fields: set[str] = set()
     for step in wf.steps:
         if only_step is not None and step.id != only_step:
             continue
         if step.run is not None:
-            if step.run.files is None:
-                every = True
-            else:
-                fields.update(step.run.files)
-        for source in step.inputs.values():
-            head, _, field = str(source).partition(".")
-            if head == "__record__" and field:
-                fields.add(field)
+            every = True
     out: dict[str, dict[str, Any]] = {}
     for rec in records:
         for name, value in (rec.data or {}).items():

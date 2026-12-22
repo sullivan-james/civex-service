@@ -187,11 +187,6 @@ def try_workflow(
     record = ctx.record_svc.get(record_id)
     if record.deleted_at is not None:
         raise ValidationError("That record is deleted, so a workflow can't run on it.")
-    if wf.record_schema and record.schema_name != wf.record_schema:
-        raise ValidationError(
-            f"This workflow runs on {wf.record_schema} records; that one is a "
-            f"{record.schema_name}."
-        )
     if only_step is not None and only_step not in {s.id for s in wf.steps}:
         raise ValidationError(f"There is no step '{only_step}' to run.")
     dataset = ctx.collection_svc._datasets.get_by_id(record.dataset_id)

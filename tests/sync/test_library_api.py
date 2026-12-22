@@ -9,7 +9,7 @@ import pytest
 from civex.config import load_config, save_config
 from civex.domain.sync import protocol_header
 
-_WORKFLOW = "name: tidy\nsteps:\n  - id: a\n    plugin: civex.value_from_filename@1\n    config:\n      field: site\n"
+_WORKFLOW = "format: 2\nname: tidy\nsteps:\n  - id: a\n    run: echo\n"
 
 
 def _item(kind="workflow", name="tidy", content=_WORKFLOW, **extra):

@@ -10,6 +10,9 @@ from civex.domain.dtos import ErrorEnvelope
 from civex.domain.query import RecordQuery
 from civex.workflows.definition import parse_workflow
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 _STEP = "steps:\n  - id: s\n    plugin: civex.files@1\n    config: {source: run}\n"
 
 

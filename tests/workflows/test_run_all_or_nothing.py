@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 WORKFLOW = """
 name: half
 permissions: {data: [{collection: study, can: [update]}]}

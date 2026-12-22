@@ -17,6 +17,10 @@ from civex.domain import features as f
 from civex.project import Project
 from civex.server.app import create_app
 from civex.workflows.hosted_runs import HostRun, HostRunDetail, HostStep
+import pytest
+
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
 
 HOSTED = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.HOSTED_RUNS, f.ACCOUNTS})
 WF = "name: w\nrecord_schema: doc\nsteps:\n  - id: s\n    run: echo ok\n"

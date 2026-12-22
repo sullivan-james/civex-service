@@ -1,0 +1,11 @@
+name: Value from the file name
+description: Takes a piece of a file's name, such as a date or a number written in it.
+config: {type: object}
+gets:
+  - name: files
+    kind: files
+    description: The file whose name is read.
+gives:
+  - name: value
+    kind: value
+    description: "The value it took: text, a number or a date."

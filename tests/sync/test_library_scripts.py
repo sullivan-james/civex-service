@@ -9,10 +9,11 @@ import pytest
 from civex.domain.library import SCRIPT, WORKFLOW, name_problem
 from civex.workflows.workflow_context import WorkflowContext
 from civex.testing.peers import connect, device
-from civex.workflows.definition import StepRun
+from civex.workflows.jobs import StepRun
 from civex.workflows.step_contract import build_request
 
 _WF = """\
+format: 2
 name: clean
 steps:
   - id: s
@@ -54,6 +55,7 @@ def test_the_project_scope_reaches_the_request(tmp_path, ctx) -> None:
 
 
 _SHELL_WF = """\
+format: 2
 name: build
 steps:
   - id: s

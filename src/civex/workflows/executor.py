@@ -4,7 +4,6 @@ import json
 import logging
 import shutil
 import time
-from collections import deque
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
@@ -23,21 +22,14 @@ from civex.workflows.run_folder import new_run_dir
 from civex.workflows import not_saved
 from civex.workflows.conditions import (
     SKIPPED_OUTPUTS,
-    condition_refs,
+    condition_names,
     evaluate_condition,
 )
-from civex.workflows.contract_validation import validate_workflow_contracts
-from civex.workflows.definition import (
-    StepDef,
-    StepRun,
-    WorkflowDef,
-    effective_run,
-    size_bytes,
-)
+from civex.workflows.definition import StepDef, WorkflowDef, size_bytes
 from civex.workflows import jobs as jobs_mod
+from civex.workflows.jobs import StepRun, effective_run
 from civex.workflows.artifacts import ARTIFACTS_FOLDER
 from civex.workflows.may_change import ChangeGate
-from civex.workflows.pending import APPLY_STEP, with_implicit_apply
 from civex.workflows.progress import RUNS
 from civex.workflows.step_flow import GIVEN_KEY, given_of
 from civex.workflows import live
@@ -45,88 +37,36 @@ from civex.workflows import live
 log = logging.getLogger(__name__)
 
 
-def run_as_given(wf: WorkflowDef, spec: StepRun, ctx: Any) -> StepRun:
+def _label(step: StepDef) -> str:
+    """What runs the step, as progress and history name it."""
+    return step.uses or "run"
+
+
+def run_as_given(wf: WorkflowDef, step: StepDef, ctx: Any) -> StepRun:
     """The step's `run:` as it is run (`effective_run`)."""
-    return effective_run(wf, spec)
+    return effective_run(wf, step)
 
 
 def _build_dependency_graph(
     steps: list[StepDef], virtual_ids: set[str] | None = None
 ) -> dict[str, set[str]]:
-    """step_id → set of real step_ids it depends on, derived from `inputs`
-    and `if` references. Virtual ids (e.g. "__input__") may be referenced
-    but carry no deps of their own and are excluded from the result.
-
-    Raises ValueError on an unresolvable step reference. Shared by
-    `topological_sort()` (execution order) and `run()` (CIVEX-132's
-    `StepExecution.depends_on`) so both derive the same edges one way.
-    """
-    ids = {s.id for s in steps}
-    known_ids = ids | (virtual_ids or set())
-
-    deps: dict[str, set[str]] = {s.id: set() for s in steps}
+    """step_id → the steps above it giving the ports it gets or its `if`
+    reads (`StepExecution.depends_on`). Rewritten with the executor in C4."""
+    giver: dict[str, str] = {}
+    deps: dict[str, set[str]] = {}
     for step in steps:
-        for ref in step.inputs.values():
-            source_id = ref.split(".")[0]
-            if source_id not in known_ids:
-                raise ValueError(
-                    f"Step '{step.id}' references unknown step '{source_id}'"
-                )
-            if source_id in ids:  # virtual ids carry no real deps
-                deps[step.id].add(source_id)
-        if step.if_ is not None:
-            for source_id, _ in condition_refs(step.if_):
-                if source_id not in known_ids:
-                    raise ValueError(
-                        f"Step '{step.id}' 'if' references unknown step '{source_id}'"
-                    )
-                if source_id in ids:
-                    deps[step.id].add(source_id)
-    # An Apply step stays where it is written: after every step above it, and
-    # before every step below.
-    for i, step in enumerate(steps):
-        if step.plugin == APPLY_STEP:
-            deps[step.id] |= {s.id for s in steps[:i]}
-            for later in steps[i + 1 :]:
-                deps[later.id].add(step.id)
+        names = list(step.gets.values())
+        names += condition_names(step.if_) if step.if_ is not None else []
+        deps[step.id] = {giver[n] for n in names if n in giver}
+        giver.update({port: step.id for port in step.gives})
     return deps
 
 
 def topological_sort(
     steps: list[StepDef], virtual_ids: set[str] | None = None
 ) -> list[StepDef]:
-    """Kahn's algorithm — returns steps in execution order.
-
-    virtual_ids: step-like ids (e.g. "__input__") that may be referenced in inputs
-                 but are not actual steps; they carry no deps and are never enqueued.
-
-    Raises ValueError on an unresolvable step reference or a dependency cycle.
-    Public (no leading underscore) so WorkflowService.validate() can reuse the
-    same cycle check as a dry-run at save time (CIVEX-108), rather than only
-    discovering a cycle when a trigger fires at run time.
-    """
-    by_id = {s.id: s for s in steps}
-    deps = _build_dependency_graph(steps, virtual_ids)
-
-    # Kahn's — mutates its own copy of the dependency sets
-    deps = {sid: set(d) for sid, d in deps.items()}
-    in_degree = {sid: len(d) for sid, d in deps.items()}
-    queue = deque(sid for sid, d in in_degree.items() if d == 0)
-    order: list[StepDef] = []
-
-    while queue:
-        sid = queue.popleft()
-        order.append(by_id[sid])
-        for other_id, other_deps in deps.items():
-            if sid in other_deps:
-                other_deps.discard(sid)
-                in_degree[other_id] -= 1
-                if in_degree[other_id] == 0:
-                    queue.append(other_id)
-
-    if len(order) != len(steps):
-        raise ValueError("Workflow has a dependency cycle")
-    return order
+    """Steps run in the order written: data flows only down."""
+    return list(steps)
 
 
 def _resolve_inputs(
@@ -234,25 +174,6 @@ def _assert_json_safe_outputs(
         ) from e
 
 
-def _validate_contracts(wf: WorkflowDef, plugins: Mapping[str, BuiltinStep]) -> None:
-    """Re-check the workflow against its plugins' declared contracts before
-    running a single step (CIVEX-142).
-
-    A workflow validated at save time can still be wrong by the time it runs:
-    a plugin it uses may have been edited since, and an edited plugin is
-    re-described on discovery. Failing here means failing before any step has
-    written anything, with the same message the author would have seen at
-    save time -- rather than part-way through, with whatever half-finished
-    record writes that leaves behind.
-    """
-    errors = validate_workflow_contracts(wf, plugins)
-    if errors:
-        raise ValueError(
-            "Workflow no longer matches its plugins' declared contracts:\n"
-            + "\n".join(e.message for e in errors)
-        )
-
-
 def _take_duplicates(ctx: Any) -> list[dict[str, Any]]:
     """The writes a uniqueness policy refused during the step just run (a
     context that doesn't track them, like a test double, has none)."""
@@ -285,13 +206,10 @@ def run(
     needed steps named in `initial_outputs` (a step id's earlier outputs) being
     taken as already run; nothing after it runs.
     """
-    wf = with_implicit_apply(wf)
     job_id = getattr(ctx, "job_id", None)
-    ctx.capabilities = wf.needs.capabilities
     if getattr(ctx, "gate", False) is None:
-        # Every change the run saves is held to its `permissions.data`; a
-        # trial too, so what it shows is what a run would save.
-        ctx.gate = ChangeGate(wf.permissions.data)
+        # Code saves nothing; what Save steps may change comes in C4.
+        ctx.gate = ChangeGate(None)
     # One folder for the whole run: files plugins ask for and values too
     # large to send inline are kept here, so a later step can read what an
     # earlier one wrote; removed when the run ends, however it ends.
@@ -323,16 +241,14 @@ def _given(step: StepDef, ctx: WorkflowContext) -> dict[str, Any]:
     record the changes earlier steps proposed (taken before it saves them), any
     other step its records as it sees them; never a reason for a run to fail."""
     try:
-        if step.plugin == APPLY_STEP:
-            return given_of(proposals=list(ctx.pending.proposals), refs=step.inputs)
         records = ctx.pending.overlay(
             ctx.batch or ([ctx.record] if ctx.record is not None else [])
         )
         return given_of(
             records,
-            files=step.run.files if step.run is not None else None,
+            files=None,
             staged=step.run is not None,
-            refs=step.inputs,
+            refs=step.gets,
         )
     except Exception:
         log.debug("  [%s] what it was given is not kept", step.id, exc_info=True)
@@ -357,7 +273,7 @@ def _kept(step_executions: list[dict[str, Any]], execution: StepExecution) -> No
 
 def _started(job_id: str | None, wf: WorkflowDef, step: StepDef) -> None:
     if job_id is not None:
-        RUNS.step_started(job_id, wf.name, step.id, step.plugin)
+        RUNS.step_started(job_id, wf.name, step.id, _label(step))
     live.say(step.id, "running")
 
 
@@ -370,7 +286,7 @@ def _saving_sink(
     if job_id is None and host is None:
         return None
     if job_id is not None:
-        RUNS.step_started(job_id, wf.name, step.id, step.plugin)
+        RUNS.step_started(job_id, wf.name, step.id, _label(step))
 
     def sink(report: dict[str, Any]) -> None:
         if job_id is not None:
@@ -423,14 +339,14 @@ def _program_call(
     timeout: float,
 ) -> tuple[Any, list[Any], dict[str, Any]]:
     """What `execute_step` takes for the program `step`: its spec as it is run
-    (in the workflow's hub setup), the run's records (the whole batch of a batch run), and
-    the rest of its arguments."""
+    (in the workflow's environment), the run's records, and the rest of its
+    arguments. A step with `lookups: true` may find records live."""
+    ctx.capabilities = ["find_records"] if step.lookups else None
     records = ctx.pending.overlay(
         ctx.batch or ([ctx.record] if ctx.record is not None else [])
     )
-    spec = step.run
-    assert spec is not None
-    spec = run_as_given(wf, spec, ctx)
+    assert step.run is not None
+    spec = run_as_given(wf, step, ctx)
     return (
         spec,
         records,
@@ -659,7 +575,7 @@ def _run_segment(
                 step_executions,
                 StepExecution(
                     step_id=step.id,
-                    plugin=step.plugin,
+                    plugin=_label(step),
                     status="skipped",
                     inputs={},
                     outputs=None,
@@ -689,13 +605,13 @@ def _run_segment(
         job_steps: list[jobs_mod.JobStep] = []
         for n, step in enumerate(live):
             assert step.run is not None
-            spec = run_as_given(wf, step.run, ctx)
+            spec = run_as_given(wf, step, ctx)
             timeout = (
                 step.timeout if step.timeout is not None else default_timeout_seconds
             )
             if left is not None:
                 timeout = min(timeout, left)
-            step_inputs = _resolve_inputs(step.inputs, step_outputs)
+            step_inputs = _resolve_inputs(step.gets, step_outputs)
             taken[step.id] = _with_given(step_inputs, _given(step, ctx))
             job_steps.append(
                 jobs_mod.JobStep(
@@ -709,7 +625,7 @@ def _run_segment(
         total = sum(js.timeout for js in job_steps)
         if left is not None:
             total = min(total, left)
-        lead_spec = run_as_given(wf, lead.run, ctx)  # type: ignore[arg-type]
+        lead_spec = run_as_given(wf, lead, ctx)
         adapter = jobs_mod.JobRunner(
             runner_for(ctx), job_steps, lead_spec.image, lead_spec.setup, ctx, records
         )
@@ -737,7 +653,7 @@ def _run_segment(
             step_executions,
             StepExecution(
                 step_id=lead.id,
-                plugin=lead.plugin,
+                plugin=_label(lead),
                 status="failed",
                 inputs=taken.get(lead.id) or _json_safe(inputs),
                 outputs=None,
@@ -783,7 +699,7 @@ def _run_segment(
                 step_executions,
                 StepExecution(
                     step_id=step.id,
-                    plugin=step.plugin,
+                    plugin=_label(step),
                     status="failed",
                     inputs=taken.get(step.id, {}),
                     outputs=(
@@ -839,7 +755,7 @@ def _run_segment(
             step_executions,
             StepExecution(
                 step_id=step.id,
-                plugin=step.plugin,
+                plugin=_label(step),
                 status="success",
                 inputs=taken.get(step.id, {}),
                 outputs=_json_safe(outputs),
@@ -859,7 +775,6 @@ def _run(
     job_id: str | None,
     only_step: str | None = None,
 ) -> list[dict[str, Any]]:
-    _validate_contracts(wf, plugins)
     initial_outputs = _with_input_defaults(wf, initial_outputs)
     virtual_ids = {*(initial_outputs or {}), "__record__"}
     order = topological_sort(wf.steps, virtual_ids=virtual_ids)
@@ -869,7 +784,7 @@ def _run(
     log.debug("Execution order: %s", [s.id for s in order])
     watched = live.current()
     if watched is not None:
-        watched.plan([s.id for s in order if s.plugin != APPLY_STEP])
+        watched.plan([s.id for s in order])
     step_outputs: dict[str, dict[str, Any]] = dict(initial_outputs or {})
     # `__record__.<field>`: the record's own fields (and files) as step inputs.
     step_outputs["__record__"] = dict(getattr(ctx.record, "data", None) or {})
@@ -917,24 +832,9 @@ def _run(
                 )
                 done_ids.update(st.id for st in job_segments[step.id])
                 continue
-        if step.plugin == APPLY_STEP:
-            # Not a step: where the changes proposed so far are saved (before a
-            # step that reads them back, and at the end).
-            t = time.perf_counter()
-            try:
-                ctx.pending.apply(ctx, _saving_sink(job_id, wf, step, ctx))
-            except Exception as e:
-                e.step_executions = step_executions  # type: ignore[attr-defined]
-                raise
-            for line in ctx.pending.said:
-                log.info("  [saving] %s", line)
-            ctx.pending.said = []
-            ctx.saving_seconds += time.perf_counter() - t
-            step_outputs[step.id] = {}
-            continue
-        registration = plugins.get(step.plugin) if step.run is None else None
+        registration = plugins.get(_label(step)) if step.run is None else None
         if registration is None and step.run is None:
-            raise ValueError(f"Unknown plugin '{step.plugin}'")
+            raise ValueError(f"Unknown plugin '{_label(step)}'")
 
         if step.if_ is not None and not evaluate_condition(step.if_, step_outputs):
             log.info("  [%s] skipped: its condition was not met", step.id)
@@ -943,7 +843,7 @@ def _run(
                 step_executions,
                 StepExecution(
                     step_id=step.id,
-                    plugin=step.plugin,
+                    plugin=_label(step),
                     status="skipped",
                     inputs={},
                     outputs=None,
@@ -953,7 +853,7 @@ def _run(
             )
             continue
 
-        log.debug("  [%s] → %s", step.id, step.plugin)
+        log.debug("  [%s] → %s", step.id, _label(step))
         _started(job_id, wf, step)
         t = time.perf_counter()
         timeout = step.timeout if step.timeout is not None else default_timeout_seconds
@@ -968,19 +868,19 @@ def _run(
         inputs: dict[str, Any] = {}
         given: dict[str, Any] = {}
         try:
-            inputs = _resolve_inputs(step.inputs, step_outputs)
+            inputs = _resolve_inputs(step.gets, step_outputs)
             given = _given(step, ctx)
             if step.run is not None:
                 run_it = _run_program_step
                 result = run_it(wf, step, ctx, inputs, timeout, step_outputs)
-                _assert_json_safe_outputs(step.id, step.plugin, result.outputs)
+                _assert_json_safe_outputs(step.id, _label(step), result.outputs)
                 step_outputs[step.id] = result.outputs
                 log.info("  [%s] ✓ %.3fs", step.id, time.perf_counter() - t)
                 _kept(
                     step_executions,
                     StepExecution(
                         step_id=step.id,
-                        plugin=step.plugin,
+                        plugin=_label(step),
                         status="success",
                         inputs=_with_given(inputs, given),
                         outputs=_json_safe(result.outputs),
@@ -1005,7 +905,7 @@ def _run(
                 # A step that skips a row a uniqueness policy refused and
                 # carries on must still say which records it collided with.
                 result.outputs = {**result.outputs, "duplicates": refused}
-            _assert_json_safe_outputs(step.id, step.plugin, result.outputs)
+            _assert_json_safe_outputs(step.id, _label(step), result.outputs)
             result.outputs = _with_skip_warning(result.outputs)
         except Exception as e:
             _take_duplicates(ctx)
@@ -1026,7 +926,7 @@ def _run(
                 step_executions,
                 StepExecution(
                     step_id=step.id,
-                    plugin=step.plugin,
+                    plugin=_label(step),
                     status="failed",
                     inputs=_with_given(inputs, given),
                     outputs=(
@@ -1049,7 +949,7 @@ def _run(
             step_executions,
             StepExecution(
                 step_id=step.id,
-                plugin=step.plugin,
+                plugin=_label(step),
                 status="success",
                 inputs=_with_given(inputs, given),
                 outputs=_json_safe(result.outputs),

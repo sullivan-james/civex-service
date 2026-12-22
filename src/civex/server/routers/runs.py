@@ -46,8 +46,6 @@ from civex.workflows.hosted_runs import (
     STAGE_RUNNING,
 )
 from civex.workflows import run_steps
-from civex.workflows.definition import RUN_STEP_PLUGIN
-from civex.workflows.pending import APPLY_STEP, with_implicit_apply
 from civex.workflows.progress import RUNS
 from civex.domain.exceptions import CivexError
 from civex.domain.permissions import WRITE_RECORDS
@@ -257,12 +255,8 @@ def _local_run(ctx: AppContext, run_id: str) -> WorkflowRunResponse:
     job = _local_job(ctx, run_id)
     out = WorkflowRunResponse.from_dto(job, detail=True)
     wf = ctx.job_svc.find_workflow(job.workflow_name)
-    # With the saves the run makes between its steps, so that while it saves
-    # the steps before are done and those after wait.
-    defined = (
-        [(s.id, s.plugin, s.name) for s in with_implicit_apply(wf).steps] if wf else []
-    )
-    out.has_setup = any(d[1] == RUN_STEP_PLUGIN for d in defined)
+    defined = [(s.id, s.uses or "run", s.name) for s in wf.steps] if wf else []
+    out.has_setup = any(s.run is not None for s in wf.steps) if wf else False
     current = next(iter(RUNS.of([str(job.id)])), None)
     since = (
         datetime.fromtimestamp(current.started, UTC) if current is not None else None
@@ -274,8 +268,6 @@ def _local_run(ctx: AppContext, run_id: str) -> WorkflowRunResponse:
         current=current.step if current is not None else None,
         current_since=since,
     )
-    ran = {str(x.get("step_id")) for x in job.step_executions or []}
-    listed = [x for x in listed if x.plugin != APPLY_STEP or x.id in ran]
     have = {st.step_id: st for st in out.steps or []}
     out.steps = [
         have.get(x.id)

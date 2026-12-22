@@ -2,8 +2,7 @@
 
 A code step (`run:`, `uses: ./folder`) never writes to the project: what it
 leaves in `changes.json` (and its other answers) is checked when it ends and
-kept here as a `Proposal`. The run saves them (an internal Apply step the
-executor adds, `implicit_apply_steps`; never one the workflow lists) in order through the run's context, so validation, history and triggers
+kept here as a `Proposal`. The run saves them in order through the run's context, so validation, history and triggers
 apply as for any change. A later code step is handed its records with what is
 pending laid over them (`overlay`); records an earlier step would create, and
 `civex records find`, see only what has been applied.
@@ -17,10 +16,7 @@ import dataclasses
 from collections.abc import Callable
 from typing import Any
 
-from civex.workflows.definition import StepDef, WorkflowDef
 from civex.workflows.step_contract import Proposal, apply_proposal
-
-APPLY_STEP = "civex.apply@1"
 
 
 class Pending:
@@ -138,42 +134,3 @@ def said_of(proposal: Proposal) -> str | None:
     if proposal.delete:
         parts.append(f"{_records(len(proposal.delete))} to delete")
     return "Proposed: " + "; ".join(parts) if parts else None
-
-
-def implicit_apply_steps(steps: list[StepDef]) -> list[StepDef]:
-    """`steps` of a workflow written before Apply steps, with Apply where its
-    code steps' changes used to be written: before a built-in that follows
-    code, and at the end when code is last. A workflow that has an Apply step
-    is left as written."""
-    if any(s.plugin == APPLY_STEP for s in steps):
-        return steps
-    ids = {s.id for s in steps}
-    out: list[StepDef] = []
-    dirty = False
-    n = 0
-
-    def apply() -> StepDef:
-        nonlocal n
-        n += 1
-        name = "apply" if n == 1 else f"apply_{n}"
-        while name in ids:  # as the builder names it
-            n += 1
-            name = f"apply_{n}"
-        ids.add(name)
-        return StepDef(id=name, plugin=APPLY_STEP)
-
-    for step in steps:
-        code = step.run is not None
-        if dirty and not code:
-            out.append(apply())
-            dirty = False
-        out.append(step)
-        dirty = dirty or code
-    if dirty:
-        out.append(apply())
-    return out
-
-
-def with_implicit_apply(wf: WorkflowDef) -> WorkflowDef:
-    steps = implicit_apply_steps(list(wf.steps))
-    return wf if len(steps) == len(wf.steps) else wf.model_copy(update={"steps": steps})

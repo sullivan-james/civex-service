@@ -1102,9 +1102,10 @@ class ProcessingWorkflow:
     steps: list[ProcessingStep]
 
 
-def processing_of(wf: Any) -> ProcessingWorkflow:
+def processing_of(wf: Any, kind: str | None) -> ProcessingWorkflow:
     """The steps of a parsed workflow (`workflows.definition.WorkflowDef`) as
-    the deposit tells them: what each step does and takes in. Not the
+    the deposit tells them (`kind`: the records it is for): what each step
+    does and takes in. Not the
     triggers, the computer or image it runs on, the setup commands, the
     declared secrets, the permissions, the sandbox or any log."""
     steps = []
@@ -1113,15 +1114,15 @@ def processing_of(wf: Any) -> ProcessingWorkflow:
             ProcessingStep(
                 id=st.id,
                 name=st.name,
-                command=st.run.command if st.run else None,
-                built_in=None if st.run else st.plugin,
-                settings={} if st.run else dict(st.config or {}),
-                inputs=dict(st.inputs or {}),
+                command=st.run,
+                built_in=st.uses,
+                settings=dict(st.config or {}),
+                inputs=dict(st.gets or {}),
                 when=st.if_,
-                files=list(st.run.files) if st.run and st.run.files else None,
+                files=None,
             )
         )
-    return ProcessingWorkflow(wf.name, wf.description, wf.record_schema, steps)
+    return ProcessingWorkflow(wf.name, wf.description, kind, steps)
 
 
 def render_processing(

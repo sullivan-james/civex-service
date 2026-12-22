@@ -2286,7 +2286,6 @@ class WorkflowDetailResponse(BaseModel):
         default_factory=list,
         description="Where this version can run: `hub` and/or `computers`.",
     )
-    batch: bool = False
     needs: dict | None = None
     enabled: bool = Field(
         True,

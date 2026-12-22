@@ -123,9 +123,10 @@ def test_no_keeper_or_no_host_runs_answers_501(project_dir: Path) -> None:
 
 def test_a_workflows_secret_names_are_variable_names() -> None:
     base = {
+        "format": 2,
         "name": "w",
         "steps": [{"id": "s", "run": "true"}],
-        "setup": {"hub": {"image": "python:3.12"}},
+        "environment": {"image": "python:3.12"},
     }
     wf = WorkflowDef.model_validate(
         {**base, "permissions": {"secrets": ["API_KEY", "API_KEY"]}}

@@ -605,13 +605,14 @@ class _Package:
     def _processing(self) -> str | None:
         """How the data was processed, as text; what stops it goes to
         `problems`."""
-        from civex.workflows.definition import parse_workflow
+        from civex.workflows.definition import parse_workflow, record_kind
 
         texts = self.svc.workflow_texts() if self.svc.workflow_texts else {}
         found = []
         for file, text in sorted(texts.items()):
             try:
-                found.append(rules.processing_of(parse_workflow(text)))
+                wf = parse_workflow(text)
+                found.append(rules.processing_of(wf, record_kind(wf)))
             except Exception:  # noqa: BLE001 - a workflow that can't be read
                 self.problems.append(
                     f"The workflow in '{file}' can't be read, so it can't be "

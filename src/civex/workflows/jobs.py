@@ -40,11 +40,43 @@ from typing import Any
 
 from civex.workflows import artifacts
 
-from civex.workflows.definition import StepDef, WorkflowDef, effective_run
+from pydantic import BaseModel
+
+from civex.workflows.definition import StepDef, WorkflowDef
+
+
+class StepRun(BaseModel):
+    """What a runner is told to run for a `run:` step: its command, in the
+    workflow's environment (`image`, `setup` lines). Rewritten as the task
+    document in C3."""
+
+    command: str
+    files: list[str] | None = None
+    image: str | None = None
+    setup: list[str] = []
+
+    def setup_hash(self) -> str | None:
+        """What names the image built by `setup`; None when there is none."""
+        if not self.setup:
+            return None
+        import hashlib
+
+        data = json.dumps([self.image, self.setup], separators=(",", ":"))
+        return hashlib.sha256(data.encode()).hexdigest()
+
+
+def effective_run(wf: WorkflowDef, step: StepDef) -> StepRun:
+    """The `run:` step as it is run: its command in the workflow's environment."""
+    env = wf.environment
+    return StepRun(
+        command=step.run or "",
+        image=env.image if env else None,
+        setup=list(env.layers) if env else [],
+    )
 
 
 def _signature(wf: WorkflowDef, step: StepDef) -> str:
-    run = effective_run(wf, step.run)  # type: ignore[arg-type]
+    run = effective_run(wf, step)
     return json.dumps(
         [run.image, run.setup, run.files],
         sort_keys=True,

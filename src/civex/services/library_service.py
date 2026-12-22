@@ -63,9 +63,6 @@ from civex.domain.sync import Principal, SyncError, SyncTransport
 from civex.repositories.protocols import LibraryRepository, SyncRepository
 from civex.services.workflow_files import Limits, open_upload, whole
 from civex.services.workflow_service import WorkflowService
-from civex.workflows.contract_validation import (
-    custom_code_refusal,
-)
 from civex.workflows.definition import (
     WorkflowDef,
     set_enabled_text,
@@ -781,18 +778,11 @@ class LibraryService:
         force: bool = False,
     ) -> InstallPlan:
         """Write a library item into this project: a workflow, installed off,
-        with the files of its own folder. A workflow with custom code (a plugin,
-        a `script:` or `cmd:` step) is refused, whatever `force` says."""
+        with the files of its own folder."""
         plan, texts = self._plan(kind, name, version, replace, force)
         if plan.blocked:
             raise ValidationError(" ".join(plan.blocked))
         changing = [s for s in plan.steps if s.here != SAME]
-        for step in changing:
-            if step.item.kind == WORKFLOW:
-                wf = parse_workflow(step.item.name, texts[(WORKFLOW, step.item.name)])
-                for refused in map(custom_code_refusal, wf.steps):
-                    if refused:
-                        raise ValidationError(refused)
         for step in changing:
             item, content = step.item, texts[(step.item.kind, step.item.name)]
             if item.kind == WORKFLOW:

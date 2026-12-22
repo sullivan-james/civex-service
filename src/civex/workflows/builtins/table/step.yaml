@@ -1,0 +1,11 @@
+name: Table
+description: Reads a table from a spreadsheet or text file (CSV, TSV or Excel).
+config: {type: object}
+gets:
+  - name: files
+    kind: files
+    description: The file to read (several are read one after another).
+gives:
+  - name: table
+    kind: table
+    description: The table it read.

@@ -178,6 +178,7 @@ def test_the_plan_counts_the_workflow_runs_it_would_start(ctx: AppContext, surve
     workflows.mkdir(parents=True, exist_ok=True)
     (workflows / "on_status.yaml").write_text(
         """
+format: 2
 name: on_status
 triggers:
   record_updated:
@@ -185,9 +186,7 @@ triggers:
     fields: [status]
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: status
+    run: echo
 """
     )
     plan = ctx.record_svc.plan_bulk_edit({"status": "done"}, ids=_ids(samples))

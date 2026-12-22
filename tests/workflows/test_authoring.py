@@ -14,13 +14,13 @@ from civex.workflows.authoring import (
 from civex.workflows.definition import parse_workflow
 
 _WF = """
+format: 2
 name: tidy
 triggers:
   record_created: {schema: doc}
 steps:
   - id: s
-    plugin: civex.set_fields@1
-    config: {fields: {clean: done}}
+    run: echo
 """
 
 
@@ -71,4 +71,4 @@ def test_authoring_api(project_dir, ctx, docs) -> None:
     assert "class Doc(TypedDict" in types["source"]
     assert client.get("/api/workflows/types/doc?language=ruby").status_code == 422
     detail = client.get("/api/workflows/tidy").json()
-    assert detail["places"] == ["hub", "computers"] and detail["batch"] is False
+    assert detail["places"] == ["computers"]

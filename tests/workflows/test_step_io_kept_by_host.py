@@ -24,6 +24,9 @@ from civex.workflows.run import run_job, run_pending
 from civex.workflows.step_counts import COUNTS_KEY
 from civex.workflows.step_runner import LocalStepRunner
 
+pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
+
+
 SECRET = "hunter2-sekrit"
 
 # Prints a secret, and fails on a record

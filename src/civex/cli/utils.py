@@ -208,7 +208,7 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, Any,
             # each other; without it every hop here would start again at 0.
             wf_ctx = prepare_context(ctx, job)
             bring_files_here(ctx, wf_def, wf_ctx)
-            wf_ctx.gate = ChangeGate(wf_def.permissions.data)
+            wf_ctx.gate = ChangeGate(None)
             held = False
             try:
                 # Whatever the run writes is one event in history, and is

@@ -52,7 +52,7 @@ One module, so a host never reaches into civex's internals:
   What a run keeps, where and for how long is the host's.
 - Live lookups for a step (`civex records find`, and `records get` and
   `file get` of a record that isn't one of the step's own; `workflows.step_find`): when
-  the workflow's `needs.capabilities` lists `find_records` (or `read`), the
+  the step says `lookups: true`, the
   request carries `context["find"]`. A runner of a host's own then calls
   `find_wanted(request)` and, around the process it starts,
   `serve_find(request, socket_path, run)`: civex serves the unix socket at
@@ -71,8 +71,7 @@ One module, so a host never reaches into civex's internals:
 - The step command also reads `CIVEX_SCHEMAS` and `CIVEX_COLLECTIONS` (staged
   by civex in `in/_schemas.json` and `in/_collections.json`: set them when the
   files exist, as for `CIVEX_RECORDS`), and a step may delete the records it was
-  given (`{"delete": [id]}`, applied by civex after the step when the
-  workflow's `needs.capabilities` lists `delete`).
+  given (`{"delete": [id]}`, applied by civex after the step). Both go in C3/C4.
 - `Project.step_runner` (`civex.project.Project`): who runs program steps; the
   `StepRunner` protocol is re-exported here. A host runs program steps only
   through a runner it supplies.
@@ -96,8 +95,8 @@ from civex.workflows.definition import (
     MAX_RUN_RECORDS,
     WorkflowDef,
     can_run_in,
-    effective_run,
     first_problem,
+    record_kind,
     parse_workflow,
 )
 from civex.workflows.hosted_runs import (
@@ -150,7 +149,8 @@ from civex.workflows.artifacts import (
     keep as keep_artifacts,
     list_artifacts,
 )
-from civex.workflows.may_change import REVIEW_DAYS, parse_rules, save_actions
+from civex.workflows.jobs import effective_run
+from civex.workflows.may_change import REVIEW_DAYS
 from civex.workflows.review import (
     approve_for_host as approve_held,
     expire_for_host as expire_held,
@@ -267,17 +267,15 @@ class Definition:
     workflow: WorkflowDef
     version: int | None = None
     schedule: str | None = None  # the cron expression
-    batch: bool = False
     needs: dict[str, Any] = field(default_factory=dict)
     steps: list[dict[str, Any]] = field(default_factory=list)
-    image: str | None = None  # the hub setup's image
-    #: What a host prepares before the steps run:
-    #: `{"hub": {"image", "commands"}}` (empty when it has none).
-    setup: dict[str, Any] = field(default_factory=dict)
+    image: str | None = None  # the environment's image
+    #: Where its `run:` steps run: `{"image", "layers"}` (empty when it has none).
+    environment: dict[str, Any] = field(default_factory=dict)
     #: Where this version can run: "hub" and/or "computers".
     places: list[str] = field(default_factory=list)
     #: What its runs are allowed (`definition.Permissions`), as a dict:
-    #: `data`, `review`, `network` ({setup: [sites], steps: none | any | [sites]}),
+    #: `review`, `network` ({setup: [sites], steps: none | any | [sites]}),
     #: `secrets`, `computer`.
     permissions: dict[str, Any] = field(default_factory=dict)
 
@@ -287,11 +285,10 @@ class Definition:
             "sha256": self.sha256,
             "version": self.version,
             "schedule": self.schedule,
-            "batch": self.batch,
             "needs": self.needs,
             "steps": self.steps,
             "image": self.image,
-            "setup": self.setup,
+            "environment": self.environment,
             "places": self.places,
             "permissions": self.permissions,
         }
@@ -307,9 +304,9 @@ def _summary(
     steps: list[dict[str, Any]] = []
     for s in wf.steps:
         if s.run is None:
-            steps.append({"id": s.id, "kind": "plugin", "plugin": s.plugin})
+            steps.append({"id": s.id, "kind": "uses", "uses": s.uses})
             continue
-        r = effective_run(wf, s.run)
+        r = effective_run(wf, s)
         steps.append(
             {
                 "id": s.id,
@@ -317,7 +314,6 @@ def _summary(
                 "image": r.image,
                 "setup": r.setup,
                 "setup_hash": r.setup_hash(),
-                "files": r.files,
             }
         )
     return Definition(
@@ -326,26 +322,19 @@ def _summary(
         workflow=wf,
         version=version,
         schedule=schedule.cron if schedule else None,
-        batch=wf.batch,
         needs=wf.needs.model_dump(),
         steps=steps,
-        image=wf.hub_setup.image if wf.hub_setup else None,
-        setup=(wf.setup.model_dump(exclude_none=True) if wf.setup else {}),
+        image=wf.environment.image if wf.environment else None,
+        environment=wf.environment.model_dump() if wf.environment else {},
         places=wf.places,
         permissions=wf.permissions.model_dump(),
     )
 
 
 def save_capabilities(d: Definition) -> list[str] | None:
-    """What whoever saves `d`'s runs needs: its `needs.capabilities` (what its
-    steps may ask while running) plus the actions saving what its
-    `permissions.data` allows takes (`update` needs `write_records`). None
-    when it declares no capabilities (nothing is narrowed)."""
-    caps = (d.needs or {}).get("capabilities")
-    if caps is None:
-        return None
-    rules = parse_rules((d.permissions or {}).get("data") or [])
-    return sorted(set(caps) | save_actions(rules))
+    """What whoever saves `d`'s runs needs: the actions its Save steps take
+    (C4 derives them from their configs). None: nothing is narrowed."""
+    return None
 
 
 def list_definitions(
@@ -558,7 +547,7 @@ def passing(
     Raises `ValidationError` when the filter can't be run (a field renamed)."""
     wf = definition.workflow if isinstance(definition, Definition) else definition
     where = wf.triggers.where if wf.triggers else None
-    if not record_ids or (where is None and wf.record_schema is None):
+    if not record_ids or (where is None and record_kind(wf) is None):
         return list(record_ids)
     from civex.context import build_context
 
