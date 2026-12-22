@@ -690,7 +690,9 @@ def secret_members(src: zipfile.ZipFile) -> dict[str, str]:
 #: A fixed date for every member written, so the same release gives the same
 #: bytes every time (a release view is generated, never kept).
 FIXED_DATE = (1980, 1, 1, 0, 0, 0)
-_LINES_PER_CHUNK = 500
+#: The most bytes one chunk of `public_members` holds (a line longer than
+#: this is a chunk of its own): what a caller streaming it holds at once.
+CHUNK_BYTES = 1 << 18
 
 
 def public_members(
@@ -723,23 +725,24 @@ def public_members(
 
     def lines(name: str) -> Iterator[bytes]:
         with src.open(name) as f:
-            batch: list[str] = []
+            batch = bytearray()
             for raw_line in f:
                 if not raw_line.strip():
                     continue
                 line = _only(json.loads(raw_line), _RECORD_LINE)
-                batch.append(
-                    json.dumps(line, ensure_ascii=False, separators=(",", ":"))
-                )
-                if len(batch) >= _LINES_PER_CHUNK:
-                    yield ("\n".join(batch) + "\n").encode("utf-8")
-                    batch = []
+                data = (
+                    json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n"
+                ).encode("utf-8")
+                if batch and len(batch) + len(data) > CHUNK_BYTES:
+                    yield bytes(batch)
+                    batch = bytearray()
+                batch += data
             if batch:
-                yield ("\n".join(batch) + "\n").encode("utf-8")
+                yield bytes(batch)
 
     def stream(name: str) -> Iterator[bytes]:
         with src.open(name) as f:
-            while chunk := f.read(1 << 16):
+            while chunk := f.read(CHUNK_BYTES):
                 yield chunk
 
     workflows = 0

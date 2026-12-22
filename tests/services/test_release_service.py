@@ -1147,3 +1147,29 @@ def test_a_release_without_code_needs_no_look(ctx, study):
     assert release.code is None and release.published_at is not None
     with pytest.raises(ValidationError):
         ctx.release_svc.confirm_code("v1", "x")
+
+
+def test_a_large_release_bundle_streams_in_bounded_chunks(ctx: AppContext):
+    import os
+    import tracemalloc
+
+    ctx.schema_svc.create("sample")
+    ctx.schema_svc.add_field("sample", "label", "string")
+    ctx.collection_svc.create("trial")
+    for _ in range(200):
+        ctx.record_svc.add("trial", "sample", {"label": os.urandom(40_000).hex()})
+    ctx.commit()
+    _make(ctx)
+    sizes: list[int] = []
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        for chunk in ctx.release_svc.full_bundle("v1"):
+            sizes.append(len(chunk))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    total = sum(sizes)
+    assert total > 8_000_000
+    assert len(sizes) > 10 and max(sizes) <= 1_048_576
+    assert peak < total / 4, f"peak {peak} for a {total} byte bundle"
