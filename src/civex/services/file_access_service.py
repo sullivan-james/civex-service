@@ -108,6 +108,8 @@ HOLDERS_PAGE = 500
 FILES_PATH = "path"
 FILES_NAME = "name"
 FILE_FORMS = (FILES_PATH, FILES_NAME)
+#: What a file cell of a typed table holds: (record, column, file) -> text.
+FileCell = Callable[[RecordDTO, str, dict[str, Any]], str]
 # How a link to another record reaches a typed table: its name, or its id.
 REFERENCES_NAME = "name"
 REFERENCES_ID = "id"
@@ -1033,7 +1035,7 @@ class FileAccessService:
         is `path` (where the file is on this computer, else its name) or
         `name`; `references` is `name` (the record's name) or `id`. Nothing is
         changed and nothing downloaded."""
-        return self._typed(query, columns, geo, files, references, page_size)[2]
+        return self.typed_table(query, columns, geo, files, references, page_size)[2]
 
     def frame(
         self,
@@ -1052,7 +1054,7 @@ class FileAccessService:
         column's civex type in `df.attrs["types"]`. Read a page at a time, so
         the memory used is the DataFrame's own."""
         pd = _pandas()
-        names, types, pages = self._typed(
+        names, types, pages = self.typed_table(
             query, columns, geo, files, references, TABLE_PAGE
         )
         values: dict[str, list[Any]] = {n: [] for n in names}
@@ -1072,27 +1074,29 @@ class FileAccessService:
         df.attrs["types"] = {n: dtype for n, (dtype, _) in types.items()}
         return df
 
-    def _typed(
+    def typed_table(
         self,
         query: RecordQuery,
         wanted: list[str] | None,
         geo_form: str,
-        files: str,
+        files: str | FileCell,
         references: str,
-        page_size: int,
+        page_size: int = TABLE_PAGE,
     ) -> tuple[
         list[str],
         dict[str, tuple[str, dict[str, Any]]],
         Iterator[list[dict[str, Any]]],
     ]:
         """The column names of a typed table, each one's civex type and
-        restrictions (what it is converted by), and its rows: checked before
-        anything is read, so a wrong argument says so at once."""
+        restrictions (what it is converted by), and its rows (`typed_rows`):
+        checked before anything is read, so a wrong argument says so at once.
+        `files` may be a function of (record, column, file) that says what the
+        cell holds for a file."""
         if not query.schema:
             raise ValidationError("A table is of one kind of record: name its schema.")
         if geo_form not in table_rules.GEO_FORMS:
             raise ValidationError(f"geo is one of: {', '.join(table_rules.GEO_FORMS)}.")
-        if files not in FILE_FORMS:
+        if not callable(files) and files not in FILE_FORMS:
             raise ValidationError(f"files is one of: {', '.join(FILE_FORMS)}.")
         if references not in REFERENCE_FORMS:
             raise ValidationError(
@@ -1200,11 +1204,11 @@ class FileAccessService:
         columns: list[str],
         types: dict[str, tuple[str, dict[str, Any]]],
         geo_form: str,
-        files: str,
+        files: str | FileCell,
         references: str,
         page_size: int,
     ) -> Iterator[list[dict[str, Any]]]:
-        selection = FileSelection(query=query, files=files == FILES_PATH)
+        selection = FileSelection(query=query, files=files != FILES_NAME)
         fields = [c for c in columns if c not in table_rules.META_COLUMNS]
         file_columns = [c for c in fields if types[c][0] in ("file", "file_list")]
         ref_columns = [
@@ -1219,12 +1223,16 @@ class FileAccessService:
                 known = derived[(kind, str(record.id))]
                 return known[c] if c in known else record.data.get(c)
 
-            plan = FilePlan(
-                items=[],
-                paths=self._local_paths(page, file_columns, raw)
-                if files == FILES_PATH
-                else {},
-            )
+            paths: dict[tuple[str, str], list[str]] = {}
+            if callable(files):
+                for r in page:
+                    for c in file_columns:
+                        refs = [v for v in _as_list(raw(r, c)) if isinstance(v, dict)]
+                        if refs:
+                            paths[(str(r.id), c)] = [files(r, c, v) for v in refs]
+            elif files == FILES_PATH:
+                paths = self._local_paths(page, file_columns, raw)
+            plan = FilePlan(items=[], paths=paths)
             names = (
                 self._reference_names(page, ref_columns, raw)
                 if references == REFERENCES_NAME

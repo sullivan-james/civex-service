@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import csv
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from civex.domain.coerce import coerce_cell
+from civex.workflows import ports
 from civex.workflows.contract import Desk, TaskResult, stage
 
 
@@ -30,3 +33,13 @@ class FakeRunner:
             said = self.play(doc, work) if self.play else None
             out.append(said or TaskResult(id=doc["id"], status="success"))
         return out
+
+
+def read_rows(path: Path, dtypes: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """A table port's rows, each cell as its column's dtype holds it."""
+    dtypes = dtypes or ports.read_types(path)
+    with path.open(encoding="utf-8", newline="") as f:
+        return [
+            {c: coerce_cell(row[c], d) if row[c] else None for c, d in dtypes.items()}
+            for row in csv.DictReader(f)
+        ]

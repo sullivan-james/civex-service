@@ -13,7 +13,6 @@ from __future__ import annotations
 from typing import Any
 
 from civex.workflows import not_saved
-from civex.workflows.step_flow import GIVEN_KEY
 
 __all__ = [
     "COUNTS_KEY",
@@ -43,7 +42,6 @@ NOT_GIVEN = frozenset(
         "warnings",
         "notes",
         "undeclared",
-        "updates",
         "resolved",
         "environment",
         "exit_code",
@@ -65,15 +63,6 @@ def count_of(value: Any) -> int | None:
         return len(value)
     if isinstance(value, dict) and value.get("kind") in ("table", "files"):
         return int(value.get("count") or 0)  # a port (`ports.summary`)
-    if isinstance(value, dict) and value.get("encoding") in ("inline", "ndjson_path"):
-        n = value.get("rows")
-        if isinstance(n, int):
-            return n
-        data = value.get("data")
-        if isinstance(data, dict) and data:
-            return max(
-                (len(c) for c in data.values() if isinstance(c, list)), default=0
-            )
     return None
 
 
@@ -91,21 +80,10 @@ def items(value: Any) -> int:
 
 
 def got_of(inputs: Any) -> dict[str, int | None]:
-    """What a step got, as counts: `records` and `files` the run handed it
-    (`GIVEN_KEY`), then each of its `inputs:` (None when not countable)."""
+    """What a step got, each port as a count (None when not countable)."""
     if not isinstance(inputs, dict):
         return {}
-    got: dict[str, int | None] = {}
-    given = inputs.get(GIVEN_KEY)
-    if isinstance(given, dict):
-        if isinstance(given.get("count"), int):
-            got["records"] = given["count"]
-        if isinstance(given.get("staged"), int):
-            got["files"] = given["staged"]
-    for k, v in inputs.items():
-        if k != GIVEN_KEY:
-            got[str(k)] = count_of(v)
-    return got
+    return {str(k): count_of(v) for k, v in inputs.items()}
 
 
 def step_counts(
@@ -143,7 +121,7 @@ def step_counts(
                         else {}
                     ),
                 }
-                for g in not_saved.groups_of(outputs)
+                for g in outputs.get("not_saved") or []
             ]
         return out
     if any(items(outputs.get(k)) for k in WROTE):
@@ -167,6 +145,7 @@ def stored(step: dict[str, Any]) -> dict[str, Any]:
     return {
         **step,
         "inputs": None,
+        "provenance": None,
         "outputs": {
             COUNTS_KEY: step_counts(
                 str(step.get("status") or ""),

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from civex.domain.dtos import ErrorEnvelope, WorkflowJobDTO
 from civex.domain.exceptions import JobCancelled, NotFoundError
-from civex.workflows.may_change import REVIEW_FOR, ChangeGate
+from civex.workflows.review import REVIEW_FOR
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows.definition import WorkflowDef, can_run_in
 from civex.workflows.hosted_runs import host_keeps_step_flow
@@ -69,73 +69,46 @@ def prepare_context(ctx: AppContext, job: WorkflowJobDTO) -> WorkflowContext:
     )
 
 
-def bring_files_here(
-    ctx: AppContext, wf_def: WorkflowDef, wf_ctx: WorkflowContext
-) -> None:
-    """Download the files of the run's records its steps need that are only on
-    the server this project follows (`remote_files`), before the run writes
-    anything: the download commits, and the run's writes are kept or undone as
-    one."""
-    from civex.workflows import remote_files
-
-    records = wf_ctx.batch or ([wf_ctx.record] if wf_ctx.record else [])
-    remote_files.bring_here(ctx, remote_files.needed(wf_def, records))
-
-
-def _with_nothing_kept(log_text: str, wf_ctx: WorkflowContext | None) -> str | None:
-    """A failed run's log, saying that what it changed was undone."""
-    if wf_ctx is not None and wf_ctx.affected_records:
-        log_text += (
-            f"Nothing this run changed was kept: its {len(wf_ctx.affected_records)} "
-            "record change(s) were undone when it failed.\n"
-        )
-    return log_text or None
-
-
-class Held(Exception):
-    """Ends a run held for review inside its savepoint, so nothing is kept."""
-
-
-def saving_of(wf_ctx: WorkflowContext, held: bool = False) -> dict:
-    """What `WorkflowJob.saving` keeps of a run: how long saving took, what
-    `may_change` refused and, for a run held for review, what it holds."""
-    gate = wf_ctx.gate
-    out: dict = {"seconds": round(wf_ctx.saving_seconds, 3), **gate.summary()}
-    if held:
-        out.pop("save", None)  # nothing saved yet: what it holds is `held`
-        out["held"] = gate.ops
-        out["held_count"] = len(gate.ops)
+def saving_of(wf_ctx: WorkflowContext) -> dict:
+    """What `WorkflowJob.saving` keeps of a run: how long saving took and what
+    was saved per kind and field or, for a run held for review, what it holds."""
+    changes = wf_ctx.changes
+    out: dict = {"seconds": round(changes.seconds, 3)}
+    if wf_ctx.held:
+        out["held"] = changes.ops
+        out["held_count"] = len(changes.ops)
         out["held_until"] = (datetime.now(timezone.utc) + REVIEW_FOR).isoformat()
+    else:
+        out["save"] = changes.save_stage()
     return out
 
 
 def finish_job(
     ctx: AppContext,
     job_id: uuid.UUID,
-    wf_ctx: WorkflowContext | None,
-    held: bool,
+    wf_ctx: WorkflowContext,
     *,
     log: str | None,
     step_executions: list[dict] | None,
     place: str = "device",
 ) -> None:
-    """Record a run that got to the end: held for review (`held`), or
+    """Record a run that got to the end: held for review, or
     completed with how its saving went."""
-    if held and wf_ctx is not None:
+    if wf_ctx.held:
         ctx.job_svc.mark_held(
             job_id,
-            saving_of(wf_ctx, held=True),
+            saving_of(wf_ctx),
             log=log,
             step_executions=step_executions,
         )
         return
-    if wf_ctx is not None and wf_ctx.gate is not None:
+    if wf_ctx.pending.saves:
         ctx.job_svc.set_saving(job_id, saving_of(wf_ctx))
     ctx.job_svc.mark_completed(
         job_id,
         log=log,
         step_executions=step_executions,
-        affected_records=wf_ctx.affected_records if wf_ctx else [],
+        affected_records=wf_ctx.affected_records,
         place=place,
     )
 
@@ -160,7 +133,6 @@ def process_job(
     wf_ctx: WorkflowContext | None = None
     step_executions = None
     failure: Exception | None = None
-    held = False
     with capture_output() as buf:
         try:
             wf_def = find_workflow(job.workflow_name)
@@ -173,27 +145,14 @@ def process_job(
             wf_ctx = prepare_context(ctx, job)
             wf_ctx.place = place
             wf_ctx.on_saving = on_saving
-            bring_files_here(ctx, wf_def, wf_ctx)
-            # Whatever the run writes is one event in history, and is kept
-            # only if the run gets to the end.
-            wf_ctx.gate = ChangeGate(None)
-            try:
-                with (
-                    ctx.all_or_nothing(),
-                    ctx.history_svc.batch("workflow", job.workflow_name, str(job.id)),
-                ):
-                    step_executions = executor.run(
-                        wf_def,
-                        wf_ctx,
-                        job.input_data,
-                        default_timeout_seconds=ctx.config.workflows.step_timeout,
-                        should_stop=lambda: ctx.job_svc.should_stop(job.id),
-                    )
-                    if wf_def.permissions.review and wf_ctx.gate.ops:
-                        # Held for review: undone here, saved when approved.
-                        raise Held()
-            except Held:
-                held = True
+            step_executions = executor.run(
+                wf_def,
+                wf_ctx,
+                job.input_data,
+                default_timeout_seconds=ctx.config.workflows.step_timeout,
+                should_stop=lambda: ctx.job_svc.should_stop(job.id),
+                review=wf_def.permissions.review,
+            )
         except Exception as e:  # recorded on the job below
             failure = e
 
@@ -212,28 +171,27 @@ def process_job(
                 job.id,
                 log=text or None,
                 step_executions=getattr(failure, "step_executions", None),
-                affected_records=wf_ctx.affected_records if wf_ctx else None,
+                affected_records=[],  # stopped before its end: it saved nothing
             )
-        elif failure is None:
+        elif failure is None and wf_ctx is not None:
             finish_job(
                 ctx,
                 job.id,
                 wf_ctx,
-                held,
                 log=text or None,
                 step_executions=step_executions,
                 place=place,
             )
-        else:
+        elif failure is not None:
             envelope = getattr(
                 failure, "envelope", None
             ) or ErrorEnvelope.from_exception(failure)
             ctx.job_svc.mark_failed(
                 job.id,
                 envelope,
-                log=_with_nothing_kept(text, wf_ctx),
+                log=text or None,
                 step_executions=getattr(failure, "step_executions", None),
-                affected_records=[] if wf_ctx else None,  # rolled back with the run
+                affected_records=[],  # a run that fails has saved nothing
                 place=place,
             )
         ctx.commit()
@@ -270,7 +228,7 @@ def run_pending(
     keeps each step's flow itself (`Project.keeps_step_flow`), the runs keep
     none and each returned run carries its steps as they ran. `on_saving` is
     told how far each run's save has got while it saves
-    (`progress.SaveProgress.report`: `done` of `total` record changes and the
+    (`progress.SaveProgress.report`: `done` of `total` rows and the
     save stage so far), about once a second: progress only, the save still
     commits all or nothing.
     """

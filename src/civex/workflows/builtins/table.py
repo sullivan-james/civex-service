@@ -1,3 +1,5 @@
+"""`civex/table`: a table from a CSV, TSV or Excel file (`read_table`)."""
+
 from __future__ import annotations
 
 import logging
@@ -5,16 +7,16 @@ import os
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from civex.workflows.builtins._host import file_path
-from civex.workflows.builtins.base import BuiltinStep, IOSpec
-from civex.workflows.workflow_context import WorkflowContext
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-
-from civex.domain.dtos import FileRef
+from civex.domain.coerce import MAX_INT
+from civex.domain.crosswalk.frictionless import Port
 from civex.domain.exceptions import ValidationError
-from civex.workflows.builtins.hints import advanced, choices, says
+from civex.domain.table_import import infer_dtype
+from civex.workflows import ports
+from civex.workflows.builtins import Call
 
 log = logging.getLogger(__name__)
 
@@ -89,177 +91,83 @@ def detect_delimiter(text: str, candidates: list[str]) -> str:
     return best[1] if score(best)[1] > 0 else candidates[0]
 
 
-class Step(BuiltinStep):
-    id = "civex.table@1"
-    name = "Table"
-    description = (
-        "Read a table from a spreadsheet or text file: CSV, TSV or Excel. Use "
-        "the files from a Files step, or the file in a field of this record. "
-        "Its rows can then be saved as records."
-    )
-    category = "bring-in"
-    capabilities: list[str] = ["read"]
-    inputs = [
-        IOSpec(
-            name="files",
-            type="files",
-            required=False,
-            description="The file (or files, whose rows are put one after "
-            "another) to read. Leave out to read the file in the Field setting.",
-        )
-    ]
-    outputs = [IOSpec(name="table", type="table", description="The table it read.")]
+@dataclass(frozen=True)
+class Reading:
+    """How a table file is read: `civex/table`'s settings (its `step.yaml`
+    says what each does)."""
 
-    class Config(BaseModel):
-        model_config = ConfigDict(json_schema_extra=says("Reads the table in {files}."))
-        delimiter: str = Field(
-            title="Columns separated by",
-            json_schema_extra=choices(
-                ("auto", "Work it out from the file"),
-                (",", "Commas"),
-                ("tab", "Tabs"),
-                (";", "Semicolons"),
-                ("|", "Pipes |"),
-                ("space", "Spaces"),
-            ),
-            default="auto",
-            description=(
-                "Column separator of a text file: auto (commas, tabs or "
-                "semicolons, whichever the file uses), one character, or a name "
-                "(comma, tab, semicolon, pipe, space). Used when `delimiters` "
-                "isn't set. Excel files need none."
-            ),
-        )
-        delimiters: list[str] | None = Field(
-            title="Split on any of",
-            json_schema_extra=advanced(),
-            default=None,
-            description=(
-                "Several separators that all split a line, such as [',', ';'] "
-                "or [comma, space]: a separator inside a double-quoted field "
-                "does not split it. Each is a string or a name (comma, tab, "
-                "semicolon, pipe, space). Overrides `delimiter`."
-            ),
-        )
-        merge_delimiters: bool | None = Field(
-            title="Repeated separators count as one",
-            json_schema_extra=advanced(),
-            default=None,
-            description=(
-                "A run of separators in a row is one separator (and a line's "
-                "leading and trailing ones are dropped), as columns lined up "
-                "with spaces need. Default: on when a space is a separator, "
-                "else off."
-            ),
-        )
-        encoding: str = Field(
-            title="Text encoding",
-            json_schema_extra=advanced(),
-            default="utf-8",
-            description="Text encoding to decode a text file with.",
-        )
-        sheet: str | None = Field(
-            title="Sheet",
-            json_schema_extra=advanced(),
-            default=None,
-            description="Which sheet of an Excel file to read, by name. The "
-            "first sheet when empty.",
-        )
-        as_text: bool = Field(
-            title="Keep every value as written",
-            json_schema_extra=advanced(),
-            default=False,
-            description="Read every cell as the text it shows, with nothing "
-            "guessed: 007 stays 007, a blank cell is empty text. Off: numbers, "
-            "dates and yes/no are worked out from the file.",
-        )
-        skip_rows: int = Field(
-            title="Skip this many rows after the headings",
-            json_schema_extra=advanced(),
-            default=0,
-            ge=0,
-            description="Leave out this many rows after the heading row, to "
-            "read a large file a part at a time.",
-        )
-        max_rows: int | None = Field(
-            title="Read at most this many rows",
-            json_schema_extra=advanced(),
-            default=None,
-            ge=0,
-            description="Stop after this many rows (after any skipped). All "
-            "of them when empty.",
-        )
-        only_columns: list[str] | None = Field(
-            title="Read only these columns",
-            json_schema_extra=advanced(),
-            default=None,
-            description="Read just the columns with these headings. All of "
-            "them when empty.",
-        )
-
-        @field_validator("delimiters")
-        @classmethod
-        def _all_separators(cls, value: list[str] | None) -> list[str] | None:
-            if value is None:
-                return None
-            if not value:
-                raise ValueError("Give at least one separator, or leave this out.")
-            for token in value:
-                if not resolve_delimiter(token, single_char=False):
-                    raise ValueError("A separator can't be empty.")
-            return value
-
-    def invoke(
-        self, inputs: dict[str, Any], config: Config, ctx: WorkflowContext
-    ) -> dict[str, Any]:
-        try:
-            import pandas as pd
-        except ImportError:
-            raise ImportError(
-                "civex.table requires pandas: pip install 'civex[workflows]'"
-            )
-
-        refs = _files_to_read(inputs, config, ctx)
-        frames = []
-        for ref in refs:
-            frames.append(_read_one(pd, ctx, ref, config))
-        df = frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True)
-        log.info(
-            "Read %d row%s and %d column%s from %s",
-            len(df),
-            "" if len(df) == 1 else "s",
-            len(df.columns),
-            "" if len(df.columns) == 1 else "s",
-            _named(refs),
-        )
-        return {"table": df}
+    delimiter: str = "auto"
+    delimiters: list[str] | None = None
+    merge_delimiters: bool | None = None
+    encoding: str = "utf-8"
+    sheet: str | None = None
+    as_text: bool = False
+    skip_rows: int = 0
+    max_rows: int | None = None
+    only_columns: list[str] | None = None
 
 
-def _named(refs: list[FileRef]) -> str:
-    """The files a table was read from, by name: one name, or "3 files"."""
-    names = [r.filename for r in refs if getattr(r, "filename", None)]
-    if len(names) == 1:
-        return names[0]
-    return f"{len(refs)} files"
-
-
-def _files_to_read(
-    inputs: dict[str, Any], config: Any, ctx: WorkflowContext
-) -> list[FileRef]:
-    given = inputs.get("files")
-    if given is None:
-        raise ValidationError(
-            "Say where the table is: choose the file (a file of the record, or "
-            "of an earlier step) as this step's files."
-        )
-    if isinstance(given, dict):
-        given = [given]
-    refs = [
-        FileRef.from_dict(f) for f in given if isinstance(f, dict) and "sha256" in f
-    ]
-    if not refs:
+def step(call: Call) -> dict[str, Port]:
+    files = call.files("files")
+    if not files:
         raise ValidationError("There is no file to read a table from.")
-    return refs
+    reading = Reading(**call.config)
+    frames = [
+        read_table(call.path(sha), PurePosixPath(rel).name, reading)
+        for rel, sha in sorted(files.items())
+    ]
+    if len(frames) > 1:
+        import pandas as pd
+
+        frames = [pd.concat(frames, ignore_index=True)]
+    df = frames[0]
+    df.columns = [str(c) for c in df.columns]
+    if not df.columns.is_unique:
+        raise ValidationError("Two columns have the same heading: rename one.")
+    dtypes = {c: _dtype_of(df[c], reading.as_text) for c in df.columns}
+    rows = (
+        {c: _value(v) for c, v in zip(df.columns, row)}
+        for row in df.itertuples(index=False, name=None)
+    )
+    ports.write_table(ports.port_path(call.out, "table", "table"), dtypes, rows)
+    n = len(files)
+    call.said.append(
+        f"Read {len(df):,} row{'' if len(df) == 1 else 's'} and {len(dtypes)} "
+        f"column{'' if len(dtypes) == 1 else 's'} from "
+        + (PurePosixPath(*files).name if n == 1 else f"{n} files")
+    )
+    return {}
+
+
+def _value(v: Any) -> Any:
+    import pandas as pd
+
+    if pd.isna(v):
+        return None
+    v = v.item() if hasattr(v, "item") else v
+    if isinstance(v, float) and v.is_integer() and abs(v) < MAX_INT:
+        return int(v)  # 12.0, in a column with blanks
+    return v
+
+
+def _dtype_of(column: Any, as_text: bool) -> str:
+    """The port type of a column pandas read: its own when it has one, else
+    what its text looks like (dates and times)."""
+    kind = column.dtype.kind
+    if as_text:
+        return "string"
+    held = column.dropna()
+    if kind == "b":
+        return "boolean"
+    if kind in "iu":
+        return "integer"
+    if kind == "f":
+        whole = len(held) > 0 and ((held % 1 == 0) & (held.abs() < MAX_INT)).all()
+        return "integer" if whole else "float"
+    if kind == "M":
+        return "datetime"
+    dtype = infer_dtype([str(v) for v in held])
+    return dtype if dtype in ("date", "datetime", "boolean") else "string"
 
 
 _EXCEL = (".xlsx", ".xlsm", ".xls")
@@ -392,12 +300,16 @@ def _sample_text(path: Any, encoding: str) -> str:
         return f.read(65536)
 
 
-def _read_one(pd: Any, ctx: WorkflowContext, ref: FileRef, config: Any) -> Any:
-    filename = ref.filename
+def read_table(path: Path, filename: str, config: Reading) -> Any:
+    """The table in the file at `path`, named `filename`, as a DataFrame. The
+    one reader: the Table step's and the import wizard's."""
     try:
-        # Read from the file where it is kept, not from a copy in memory: a
-        # large table is read in pieces by pandas.
-        path = file_path(ctx, ref.sha256)
+        import pandas as pd
+    except ImportError:
+        raise ImportError(
+            "Reading a table needs pandas: pip install 'civex[workflows]'"
+        ) from None
+    try:
         opts = _options(pd, config)
         if filename.lower().endswith(_EXCEL):
             try:

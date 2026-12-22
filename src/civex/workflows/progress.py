@@ -89,9 +89,8 @@ SAVE_ROWS = 50
 
 
 class SaveProgress:
-    """How far a run's save has got: `done` of `total` record changes (a field
-    set on a record, a record made, a record deleted), and the save stage so
-    far (`ChangeGate.save_stage`, at most `SAVE_ROWS` rows). Told to `sink` at
+    """How far a run's save has got: `done` of `total` rows, and the save stage so
+    far (`Changes.save_stage`, at most `SAVE_ROWS` rows). Told to `sink` at
     the start, about once every `SAVE_EVERY` seconds, and at the end. Only
     says: nothing here touches what is being saved, and a sink that fails is
     ignored."""
@@ -99,14 +98,14 @@ class SaveProgress:
     def __init__(
         self,
         total: int,
-        sink: Callable[[dict[str, Any]], None],
-        gate: Any = None,
+        sink: Callable[[dict[str, Any]], None] | None,
+        changes: Any = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.total = total
         self.done = 0
         self._sink = sink
-        self._gate = gate
+        self._changes = changes
         self._clock = clock
         self._last = clock()
         self._say()
@@ -121,16 +120,15 @@ class SaveProgress:
         self._say()
 
     def report(self) -> dict[str, Any]:
-        save = None
-        if self._gate is not None:
-            save = self._gate.save_stage()
-            rows = save["rows"]
-            save["more_rows"] += max(0, len(rows) - SAVE_ROWS)
-            save["rows"] = rows[:SAVE_ROWS]
+        save = (
+            self._changes.save_stage(SAVE_ROWS) if self._changes is not None else None
+        )
         return {"done": min(self.done, self.total), "total": self.total, "save": save}
 
     def _say(self) -> None:
         self._last = self._clock()
+        if self._sink is None:
+            return
         try:
             self._sink(self.report())
         except Exception:  # noqa: BLE001 - saying how far it got never fails the save

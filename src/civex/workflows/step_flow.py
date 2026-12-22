@@ -1,16 +1,13 @@
-"""What each step of a run took in and gave on one record, small enough for a
-host to keep a while and show on the run's page (`KeepsStepFlow`).
+"""What each step of a run took in and gave, small enough for a host to keep a
+while and show on the run's page (`KeepsStepFlow`).
 
-A step's `inputs` hold what it took from earlier steps (`inputs:`) and, under
-`GIVEN_KEY`, what the run handed it : its records with their
-fields, the file fields staged for it, the steps it took from and, for Save to
-record, the changes it saved. Files become their name, size and type (never
-bytes). Values are kept whole while the step fits its budget
-(`FLOW_STEP_BYTES` a record it had, at most `FLOW_STEP_MAX_BYTES`), else cut
-ever shorter (`clipped` "values") and at last only the names of what it got
-and gave (`clipped` "names"). `mask` (the host's own, say its secrets'
-masking) is applied to every text, key and number (as its JSON text) before it
-is cut, so a cut never splits what it would have hidden.
+A step's `inputs` are the ports it got and its `outputs` what it said and the
+ports it gave: a port is its kind, hash and size (`ports.summary`), never its
+content. Values are kept whole while the step fits its budget
+(`FLOW_STEP_BYTES`), else cut ever shorter (`clipped` "values") and at last
+only the names of what it got and gave (`clipped` "names"). `mask` (the host's
+own, say its secrets' masking) is applied to every text, key and number (as its
+JSON text) before it is cut, so a cut never splits what it would have hidden.
 """
 
 from __future__ import annotations
@@ -23,11 +20,8 @@ from civex.domain.file_refs import UNKNOWN_MEDIA_TYPE, media_type
 
 __all__ = [
     "FLOW_STEP_BYTES",
-    "FLOW_STEP_MAX_BYTES",
     "FLOW_VALUE_CHARS",
     "FLOW_VALUE_ITEMS",
-    "GIVEN_KEY",
-    "narrow_to_record",
     "step_flow",
 ]
 
@@ -35,8 +29,7 @@ __all__ = [
 # of one list or the keys of one object.
 FLOW_VALUE_CHARS = 500
 FLOW_VALUE_ITEMS = 20
-FLOW_STEP_BYTES = 16_000  # of one step's preview, as JSON, per record it had
-FLOW_STEP_MAX_BYTES = 400_000  # of one step's preview, however many records
+FLOW_STEP_BYTES = 64_000  # of one step's preview, as JSON
 # (text chars, items, depth) tried in turn, the loosest first, until the step
 # fits its budget.
 _CUTS = (
@@ -44,45 +37,6 @@ _CUTS = (
     (FLOW_VALUE_CHARS, 100, 10),
     (FLOW_VALUE_CHARS, FLOW_VALUE_ITEMS, 8),
 )
-
-# Where a step's `inputs` keep what the run handed it (not a name an input can
-# have: letters, digits and '_').
-GIVEN_KEY = "civex:given"
-GIVEN_RECORDS = 200  # records named in what a step was given
-
-
-def readable_given(step: dict[str, Any], can_read: Any) -> dict[str, Any]:
-    """`step` without the records it was given or would change that the caller
-    may not read (`can_read(collection_id)`; `can_read(None)`: anywhere, then
-    nothing is left out). The counts still say how many there were."""
-    if can_read(None):
-        return step
-
-    def ok(r: Any) -> bool:
-        c = r.get("collection") if isinstance(r, dict) else None
-        return bool(c) and bool(can_read(c))
-
-    out = dict(step)
-    inputs = step.get("inputs")
-    given = inputs.get(GIVEN_KEY) if isinstance(inputs, dict) else None
-    if isinstance(given, dict) and isinstance(given.get("records"), list):
-        assert isinstance(inputs, dict)
-        kept = [r for r in given["records"] if ok(r)]
-        out["inputs"] = {**inputs, GIVEN_KEY: {**given, "records": kept}}
-    outputs = step.get("outputs")
-    updates = outputs.get("updates") if isinstance(outputs, dict) else None
-    if isinstance(updates, dict) and isinstance(updates.get("kinds"), list):
-        assert isinstance(outputs, dict)
-        kinds = [
-            {**k, "rows": [r for r in k.get("rows") or [] if ok(r)]}
-            if isinstance(k, dict)
-            else k
-            for k in updates["kinds"]
-        ]
-        shown = {**updates, "kinds": kinds}
-        shown.pop("preview", None)
-        out["outputs"] = {**outputs, "updates": shown}
-    return out
 
 
 def _is_file(value: Any) -> bool:
@@ -161,26 +115,17 @@ def _names(value: Any) -> Any:
     )
 
 
-def _budget(inputs: Any) -> int:
-    given = inputs.get(GIVEN_KEY) if isinstance(inputs, dict) else None
-    n = given.get("count") if isinstance(given, dict) else None
-    records = n if isinstance(n, int) and n > 0 else 1
-    return min(FLOW_STEP_BYTES * records, FLOW_STEP_MAX_BYTES)
-
-
 def step_flow(
     step_executions: list[dict[str, Any]] | None,
     mask: Callable[[str], str] | None = None,
 ) -> list[dict[str, Any]]:
-    """One record's steps (a finished civex run's `step_executions`; a run of
-    many records keeps them all in one), each as `{step_id, plugin, status,
-    duration_seconds, error, inputs, outputs, clipped}`: values whole while the
-    step fits its budget (`FLOW_STEP_BYTES` a record it had, at most
-    `FLOW_STEP_MAX_BYTES`), else cut shorter (`clipped` "values"), and past
-    the tightest cut only the names (`clipped` "names", "more not kept")."""
+    """A finished civex run's `step_executions`, each as `{step_id, plugin,
+    status, duration_seconds, error, inputs, outputs, clipped}`: values whole
+    while the step fits its budget, else cut shorter (`clipped` "values"), and
+    past the tightest cut only the names (`clipped` "names", "more not
+    kept")."""
     out: list[dict[str, Any]] = []
     for x in step_executions or []:
-        budget = _budget(x.get("inputs"))
         one: dict[str, Any] = {}
         for cut in _CUTS:
             inputs, cut_in = _clip(x.get("inputs") or {}, mask, cut)
@@ -198,74 +143,13 @@ def step_flow(
                 "outputs": outputs,
                 "clipped": "values" if cut_in or cut_out else None,
             }
-            if len(json.dumps(one, default=str)) <= budget:
+            if len(json.dumps(one, default=str)) <= FLOW_STEP_BYTES:
                 break
         else:
             one["inputs"] = _names(one["inputs"]) or {}
             one["outputs"] = _names(one["outputs"])
             one["clipped"] = "names"
-            if len(json.dumps(one, default=str)) > budget:
+            if len(json.dumps(one, default=str)) > FLOW_STEP_BYTES:
                 one["inputs"], one["outputs"], one["error"] = {}, None, None
         out.append(one)
     return out
-
-
-def narrow_to_record(step: dict[str, Any], record: str) -> dict[str, Any]:
-    """A step kept for a run of many records (`step_flow`) as it was on one of
-    them: what it was given and the changes it proposed on that record only.
-    A record it created, or a value that names no record, stays."""
-    one = dict(step)
-    inputs: dict[str, Any] = one.get("inputs") or {}
-    given = inputs.get(GIVEN_KEY) if isinstance(inputs, dict) else None
-    if isinstance(given, dict) and isinstance(given.get("records"), list):
-        mine = [r for r in given["records"] if (r or {}).get("id") == record]
-        if mine:
-            narrowed = {**given, "records": mine, "count": 1}
-            if "staged" in narrowed:
-                narrowed["staged"] = sum(
-                    1
-                    for k, v in (mine[0].get("fields") or {}).items()
-                    if isinstance(v, dict) and "file" in v and k in given["files"]
-                )
-            one["inputs"] = {**inputs, GIVEN_KEY: narrowed}
-    outputs: dict[str, Any] = one.get("outputs") or {}
-    updates = outputs.get("updates") if isinstance(outputs, dict) else None
-    if isinstance(updates, dict) and isinstance(updates.get("kinds"), list):
-        kinds = []
-        for k in updates["kinds"]:
-            if not isinstance(k, dict) or not isinstance(k.get("rows"), list):
-                continue
-            rows = [r for r in k["rows"] if r.get("record") in (None, record)]
-            if not rows:
-                continue
-            ops = [r.get("op") for r in rows]
-            kinds.append(
-                {
-                    **k,
-                    "rows": rows,
-                    "created": ops.count("create"),
-                    "updated": ops.count("update"),
-                    "deleted": ops.count("delete"),
-                    "files": sum(
-                        1
-                        for r in rows
-                        for c in (r.get("values") or {}).values()
-                        if isinstance(c, dict)
-                        and isinstance(c.get("new"), dict)
-                        and "file" in c["new"]
-                    ),
-                }
-            )
-        preview = [p for p in updates.get("preview") or [] if p.get("record") == record]
-        one["outputs"] = {
-            **outputs,
-            "updates": {
-                **updates,
-                "kinds": kinds,
-                "records": sum(k["updated"] for k in kinds),
-                "created": sum(k["created"] for k in kinds),
-                "deleted": sum(k["deleted"] for k in kinds),
-                "preview": preview,
-            },
-        }
-    return one

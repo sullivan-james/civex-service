@@ -98,13 +98,13 @@ def _load(folder: Path) -> Held:
         raw = json.loads((folder / "kept.json").read_text("utf-8"))
         held = {
             sid: (str(fp), float(at), {n: _port(p) for n, p in gave.items()})
-            for sid, (fp, at, gave) in raw.items()
+            for sid, (fp, at, gave) in raw["steps"].items()
         }
         os.utime(folder / "kept.json")
     except (OSError, ValueError, TypeError, KeyError):
         return {}
-    files = PortStore(folder / "files")
-    return held if all(files.has(sha) for sha in _sizes(held)) else {}
+    files, project = PortStore(folder / "files"), set(raw["project"])
+    return held if all(files.has(s) for s in _sizes(held).keys() - project) else {}
 
 
 def _sizes(held: Held) -> dict[str, int]:
@@ -151,7 +151,8 @@ def seed(
     }
     try:
         for sha in _sizes(good):
-            store.put_file(folder / "files" / sha, sha)
+            if (folder / "files" / sha).is_file():  # else the project's own
+                store.put_file(folder / "files" / sha, sha)
     except OSError:  # freed meanwhile by another process
         return {}
     return {sid: gave for sid, (_, _, gave) in good.items()}
@@ -169,27 +170,34 @@ def remember(
 ) -> None:
     """Keep what the steps that ran `gave` (step id -> ports, in `store`).
     `keep`: add to what is held (one step run), else replace it (a whole Try).
-    A step whose files don't fit any more is not kept."""
+    A step whose files don't fit any more is not kept. A project's file no step
+    read (one Records only named) is not copied: it is read again when asked."""
     by_id = dict(zip((s.id for s in wf.steps), fps))
     folder = _entry(root, key)
     held: Held = {}
     if keep:
         held = {s: v for s, v in _load(folder).items() if by_id.get(s) == v[0]}
-    now = time.time()
+    now, files = time.time(), PortStore(folder / "files")
+
+    def ours(h: Held) -> dict[str, int]:
+        return {s: n for s, n in _sizes(h).items() if store.has(s) or files.has(s)}
+
     for sid, ports in gave.items():
         entry = (by_id[sid], now, ports)
-        if sum(_sizes({**held, sid: entry}).values()) <= MAX_ENTRY_BYTES:
+        if sum(ours({**held, sid: entry}).values()) <= MAX_ENTRY_BYTES:
             held[sid] = entry
-    files, wanted = PortStore(folder / "files"), _sizes(held)
+    wanted = ours(held)
     folder.mkdir(parents=True, exist_ok=True)
     for sha in wanted:
-        files.put_file(store.path(sha), sha)
+        if store.has(sha):
+            files.put_file(store.path(sha), sha)
     tmp = folder / f"kept.{uuid.uuid4().hex[:8]}.tmp"
-    raw = {
+    steps = {
         sid: [fp, at, {n: dataclasses.asdict(p) for n, p in ports.items()}]
         for sid, (fp, at, ports) in held.items()
     }
-    tmp.write_text(json.dumps(raw), "utf-8")
+    project = sorted(_sizes(held).keys() - wanted.keys())
+    tmp.write_text(json.dumps({"steps": steps, "project": project}), "utf-8")
     os.replace(tmp, folder / "kept.json")
     if files.root.is_dir():
         for f in files.root.iterdir():

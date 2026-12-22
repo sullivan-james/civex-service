@@ -79,11 +79,12 @@ def local_steps(
     run_status: str,
     current: str | None = None,
     current_since: datetime | None = None,
+    saving: bool = False,
 ) -> list[LocalStep]:
     """Every step of a run made here, in the workflow's order: `defined`
     (`(id, plugin, name)`), `executed` the job's step executions (written when
     it ends), `current` the step the process running it is on. Before it,
-    done; after it, waiting. Steps it ran that the workflow no longer has keep
+    done; after it, waiting; all done once the run is `saving`. Steps it ran that the workflow no longer has keep
     their place among the executed ones."""
     ran = {str(x.get("step_id")): x for x in executed}
     active = run_status in ("pending", "running")
@@ -108,12 +109,12 @@ def local_steps(
                 status = COMPLETED
             out.append(LocalStep(step_id, plugin, status, name))
             continue
-        if active and step_id == current:
+        if active and step_id == current and not saving:
             seen_current = True
             out.append(LocalStep(step_id, plugin, RUNNING, name, current_since))
             continue
         if active:
-            status = COMPLETED if passed and not seen_current else PENDING
+            status = COMPLETED if saving or passed and not seen_current else PENDING
         else:
             status = ended_status(PENDING, run_status) if not executed else SKIPPED
         out.append(LocalStep(step_id, plugin, status, name))

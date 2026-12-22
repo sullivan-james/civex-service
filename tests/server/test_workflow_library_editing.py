@@ -22,9 +22,13 @@ format: 2
 name: copy-subject
 steps:
   - id: read
-    run: echo
+    uses: civex/records
+    config: {fields: [subject]}
+    gives: {rows: {slot: records}}
   - id: save
-    run: echo
+    uses: civex/save
+    gets: [rows]
+    config: {schema: doc, columns: {subject: title}}
 """
 _PROGRAM = """\
 format: 2
@@ -140,7 +144,6 @@ def test_what_runs_on_a_machine_is_off_on_a_host(host: TestClient) -> None:
     assert host.post("/api/workflows/cs/run", json={}).status_code == 501
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_try_runs_builtin_steps_in_process_and_program_steps_need_a_runner(
     host: TestClient,
 ) -> None:

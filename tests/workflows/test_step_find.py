@@ -3,6 +3,7 @@ the run's own context through the step's socket, read only."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -50,7 +51,8 @@ def world(ctx, make_schema, make_collection):
             }
         )
         (row,) = executor.run(wf, WorkflowContext(None, None, reader))
-        return row["outputs"]["log"]
+        go.row = row  # type: ignore[attr-defined]
+        return row["outputs"].get("log") or []
 
     yield go, recs, hidden
     reader.close()
@@ -66,6 +68,24 @@ def test_a_step_finds_pages_and_reads_records(world, monkeypatch) -> None:
     assert json.loads(one)["id"] == str(recs[1].id)
     (got,) = go(f"civex records get {recs[2].id}")
     assert json.loads(got)["fields"]["title"] == "t2"
+
+
+def test_every_lookup_is_noted_with_what_it_was_answered(world, monkeypatch) -> None:
+    go, recs, _ = world
+    assert go("true") == [] and not go.row["provenance"].get("lookups")
+    find = 'civex records find doc --where "title=t1"'
+    get = f"civex records get {recs[2].id}"
+    go(f"{find}; {find}; {get}; civex file get {recs[0].id} att --to out/x")
+    one, again, two, file = go.row["provenance"]["lookups"]
+    assert [x["verb"] for x in (one, two, file)] == ["find", "get", "file"]
+    assert one["rows"] == 1 and "title=t1" in str(one["query"])
+    assert file["sha256"] == hashlib.sha256(BODY).hexdigest()
+    # The same answer has the same hash, so a later run can say what changed.
+    assert one["sha256"] == again["sha256"] != two["sha256"]
+    monkeypatch.setattr(step_find, "MAX_NOTED", 1)
+    go(f"{find}; {find}")
+    kept = go.row["provenance"]
+    assert len(kept["lookups"]) == 1 and kept["more_lookups"] == 1
 
 
 def test_a_step_reads_a_records_file(world, tmp_path) -> None:

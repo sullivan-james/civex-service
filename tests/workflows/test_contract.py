@@ -17,6 +17,7 @@ from civex.workflows.definition import WorkflowDef
 from civex.workflows.interface import Slot
 from civex.workflows.step_runner import LocalStepRunner, dockerfile
 from civex.workflows.workspace import checked_out
+from workflows.tasks import read_rows
 
 GOLDEN = Path(contract.__file__).with_name("golden_task.json")
 
@@ -138,7 +139,7 @@ def test_this_machine_runs_the_golden_task(tmp_path) -> None:
     got = ports.read_outputs(slots, out)
     assert sorted(got.ports) == ["kept", "lines", "totals"] and not got.warnings
     assert ports.read_value(out / "lines.txt") == "5"
-    assert list(ports.read_rows(out / "totals.csv")) == [{"n": 3}]
+    assert read_rows(out / "totals.csv") == [{"n": 3}]
 
 
 def _doc(command: str, **over) -> dict:

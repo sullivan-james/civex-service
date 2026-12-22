@@ -1,7 +1,7 @@
 """A shell inside a commands step: the same task and sandbox a real run uses.
 
-`stage` makes the step's task document as a run would (`executor.step_task`),
-its inputs being what the last Try kept for the steps before it, and stops
+`stage` makes the step's task document as a run would (`executor.step_tasks`;
+a split step's first chunk), its inputs being what the last Try kept for the steps before it, and stops
 there: a host that gives the person a shell in a sandbox of its own
 (`features.HOSTED_TERMINAL`) takes the document and its files from it.
 `prepare` goes on to a shell on this machine (`LocalStepRunner.terminal_plan`).
@@ -119,7 +119,7 @@ def stage(
                 else f"This step gets '{port}', given at start, which a "
                 "terminal can't give it yet."
             )
-        doc, _ = executor.step_task(wf, step, wf_ctx, have, store, 60.0)
+        (doc, *_), _ = executor.step_tasks(wf, step, wf_ctx, have, store, 60.0)
         runner = executor.runner_for(wf_ctx)
     except BaseException:
         cleanup()

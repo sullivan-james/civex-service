@@ -9,7 +9,7 @@ import inspect
 import pytest
 
 from civex.domain import filename_extract, path_fields as pf
-from civex.workflows.builtins import _file_rows, value_from_filename
+from civex.workflows.builtins import save, value_from_filename
 
 PATHS = [
     "site_A/2024-03-14/cam2_0412.tif",
@@ -110,10 +110,10 @@ def test_the_step_reads_names_with_the_engine(name, pattern, kind, fmt, want):
 
 
 def test_the_step_and_key_reader_hold_no_parsing_of_their_own():
-    """One engine: the step and the files half of Save as records read names
+    """One engine: the step and the files half of Save read names
     only through `filename_extract`, never with their own regex search or
     number conversion."""
-    for module in (value_from_filename, _file_rows):
+    for module in (value_from_filename, save):
         tree = ast.parse(inspect.getsource(module))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
@@ -126,5 +126,5 @@ def test_the_step_and_key_reader_hold_no_parsing_of_their_own():
                 assert node.func.id not in ("float",), (
                     f"{module.__name__} converts a value itself"
                 )
-    src = inspect.getsource(value_from_filename.Step.invoke)
+    src = inspect.getsource(value_from_filename.step)
     assert "filename_extract.read(" in src

@@ -399,3 +399,26 @@ steps:
     }
     (row,) = [w for w in client.get("/api/workflows").json() if w["name"] == "after"]
     assert row["runs_on"] == ["after first finishes"]
+
+
+def test_a_workflows_steps_are_listed_without_reading_its_yaml(
+    client: TestClient,
+) -> None:
+    content = """\
+format: 2
+name: two-step
+steps:
+  - id: read
+    uses: civex/records
+    config: {fields: [subject]}
+    gives: {rows: {slot: records}}
+  - id: save
+    uses: civex/save
+    gets: [rows]
+    config: {columns: {subject: title}}
+"""
+    client.put("/api/workflows/two-step", json={"content": content})
+    read, save = client.get("/api/workflows/two-step").json()["step_list"]
+    assert (read["id"], read["plugin"]) == ("read", "civex/records")
+    assert read["config"] == {"fields": ["subject"]} and read["inputs"] == {}
+    assert (save["id"], save["inputs"]) == ("save", {"rows": "rows"})

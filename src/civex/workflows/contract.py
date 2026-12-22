@@ -1,13 +1,14 @@
 """The task document: the one description of a step to run, and who runs it.
 
-A task is one `run:` step (or one chunk of a split one), told as plain data:
+A task is one step (or one chunk of a split one), told as plain data:
 the shape of a GA4GH TES task, flat, with a hash for each input. Whoever runs
 it, this machine (`step_runner.LocalStepRunner`) or a host's runner elsewhere,
 does the same four things and decides nothing:
 
 1. put each of `inputs` (`{path, sha256, size}`, `executable` when it is) at
    its path in an empty work folder. They are the workflow's own files,
-   `in/` (the ports the step gets) and `in/datapackage.json`;
+   `in/` (the ports the step gets), `in/datapackage.json` and, for a shared
+   step given a `config:`, `in/config.json`;
 2. run `command` with `bash -e`, the work folder as the working directory, in
    `environment` (`{image, layers, sha256}`; None: the machine's own tools),
    with `env` and nothing else of civex's in its environment;
@@ -19,6 +20,9 @@ does the same four things and decides nothing:
 number, from 1) and, for a step that says `lookups: true`, `CIVEX_SOCKET`,
 where its live lookups are answered (`workflows.step_find`). The path there is
 the one inside a container; a runner without containers names its own.
+
+A document with `uses` in place of a command is one of civex's own steps
+(`workflows.builtins`): it runs in civex's process and is never handed to a host.
 
 A document holds no path of a machine, no secret and no time, so the same step
 on the same inputs is the same document. `golden_task()` is one, kept with
@@ -45,6 +49,8 @@ from civex.workflows.workspace import safe_relative
 
 TASK_VERSION = 2
 IN, OUT = "in", "out"
+#: Where a `uses:` step finds its `config:`, as JSON (a run: step has none).
+CONFIG = f"{IN}/config.json"
 #: Where a step's lookups are answered, inside a container.
 SOCKET = "/civex/sock/s"
 #: Every variable of civex's a step sees.
@@ -67,6 +73,13 @@ class TaskResult:
     seconds: float = 0.0
     log: list[str] = field(default_factory=list)
     environment: dict[str, Any] = field(default_factory=dict)
+    #: Seconds by phase, those the runner can tell: `prepare` (its environment),
+    #: `stage` (its inputs), `run`.
+    phases: dict[str, float] = field(default_factory=dict)
+    #: Only civex's own steps (`workflows.builtins`): ports it gave by their
+    #: files' hashes, not in `out/`, and what it warned of.
+    ports: dict[str, Port] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -112,7 +125,7 @@ def environment_doc(env: Environment | None) -> dict[str, Any] | None:
 def task_doc(
     wf: WorkflowDef,
     step: str,
-    command: str,
+    command: str | None,
     *,
     gets: Mapping[str, Port],
     gives: Iterable[Slot],
@@ -122,10 +135,13 @@ def task_doc(
     run_id: str | None = None,
     lookups: bool = False,
     chunk: int | None = None,
+    uses: str | None = None,
+    config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The document of one task. `gets`: the ports by slot; `files`: the
-    step's own files (`workspace.checked_out`). Every input's bytes are in
-    `store`, or can be fetched by it, once this returns."""
+    """The document of one task. `config` is put at `CONFIG`; `uses` names one
+    of civex's own steps, which has no command. `gets`: the ports by slot;
+    `files`: the step's own files (`workspace.checked_out`). Every input's bytes
+    are in `store`, or can be fetched by it, once this returns."""
     got = [ports.renamed(port, slot) for slot, port in gets.items()]
     listing = ports.manifest(got)
     inputs = [
@@ -133,6 +149,11 @@ def task_doc(
         *(_input(f) for port in got for f in port.all_files),
         _input(FileResource(DATAPACKAGE_JSON, store.put_bytes(listing), len(listing))),
     ]
+    if config:
+        text = json.dumps(config, sort_keys=True, default=str).encode("utf-8")
+        inputs.append(
+            {"path": CONFIG, "sha256": store.put_bytes(text), "size": len(text)}
+        )
     env = {
         "CIVEX_RUN_ID": run_id,
         "CIVEX_CHUNK": None if chunk is None else str(chunk),
@@ -143,6 +164,7 @@ def task_doc(
         "id": step if chunk is None else f"{step}-{chunk}",
         "step": step,
         "command": command,
+        **({"uses": uses, "gets": sorted(gets)} if uses else {}),
         "environment": environment_doc(wf.environment),
         "env": {k: v for k, v in env.items() if v is not None},
         "inputs": sorted(inputs, key=lambda i: str(i["path"])),

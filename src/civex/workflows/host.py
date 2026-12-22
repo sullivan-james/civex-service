@@ -20,9 +20,9 @@ One module, so a host never reaches into civex's internals:
 - `ReviewsRuns` (`Project.hosted_runs` too): runs of a workflow with `review:
   true` end `review`, holding their changes in civex's own runs of them;
   `approve_held(project, job_ids, workflows)` saves them (checked again
-  against `may_change` and `project.permissions`), `reject_held(project,
+  against `project.permissions`), `reject_held(project,
   job_ids)` drops them, `expire_held(project)` lets those older than
-  `REVIEW_DAYS` lapse. What a run's `may_change` refused is on each civex run
+  `REVIEW_DAYS` lapse. What an approval left out is on each civex run
   (`WorkflowJobDTO.saving`: `not_allowed`, `not_allowed_count`, and while held
   `held_count`, `held_until`).
 - `KeepsSecrets` (`Project.hosted_runs` too): where the editor sets the
@@ -66,8 +66,6 @@ One module, so a host never reaches into civex's internals:
   own request: a JSON line, then raw bytes), so a relay that carries each answer
   whole in one buffer is enough; it must carry bytes unchanged. A file is
   fetched into the step's temporary folder: point `TMPDIR` at disk, not memory.
-- `keep_artifacts`, `list_artifacts`: the files older runs kept
-  (`workflows.artifacts`); no step leaves any now.
 
 Where a host's definitions live: workflows published to the project's library
 (`library_svc`, kept as text in the project's own database and so carried with
@@ -84,6 +82,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from civex.domain.permissions import ADD_FILES, WRITE_RECORDS
 from civex.workflows.contract import (
     Desk,
     StepRunner,
@@ -91,6 +90,7 @@ from civex.workflows.contract import (
     golden_task,
     stage,
 )
+from civex.workflows.contract_validation import SAVE_STEP
 from civex.workflows.definition import (
     MAX_RUN_RECORDS,
     WorkflowDef,
@@ -115,7 +115,6 @@ from civex.workflows.hosted_runs import (
     STATUS_NOT_STARTED,
     CancelsRuns,
     HostApproval,
-    HostArtifact,
     HostChainLink,
     HostRule,
     HostRuleChoice,
@@ -145,12 +144,8 @@ from civex.workflows.hosted_runs import (
     TRIAL_FINISHED,
 )
 from civex.workflows.step_flow import step_flow
-from civex.workflows.artifacts import (
-    keep as keep_artifacts,
-    list_artifacts,
-)
-from civex.workflows.may_change import REVIEW_DAYS
 from civex.workflows.review import (
+    REVIEW_DAYS,
     approve_for_host as approve_held,
     expire_for_host as expire_held,
     reject_for_host as reject_held,
@@ -163,11 +158,6 @@ from civex.workflows.selection import (
     matching_record_ids,
     regroup,
 )
-from civex.workflows.step_cli import (
-    ARTIFACT_FILES,
-    ARTIFACT_MANIFEST,
-    valid_artifact_name,
-)
 from civex.workflows.step_find import serve_find
 from civex.workflows.step_sdk import sdk_files
 
@@ -176,8 +166,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "save_capabilities",
-    "ARTIFACT_FILES",
-    "ARTIFACT_MANIFEST",
     "MAX_FAILED_RECORDS",
     "MAX_STEP_LOG_LINES",
     "MAX_WARNINGS",
@@ -205,7 +193,6 @@ __all__ = [
     "HostRuleChoice",
     "HostWorkflowRules",
     "SetsWorkflowRules",
-    "HostArtifact",
     "HostChainLink",
     "HostEnvironment",
     "HostFailedRecord",
@@ -243,15 +230,12 @@ __all__ = [
     "match_triggers",
     "passing",
     "feed_head",
-    "keep_artifacts",
-    "list_artifacts",
     "next_fire",
     "run_job",
     "run_pending",
     "serve_find",
     "sdk_files",
     "step_flow",
-    "valid_artifact_name",
 ]
 
 #: Most record ids kept for one workflow in one scan; `TriggerMatch.truncated`
@@ -321,10 +305,12 @@ def _summary(
     )
 
 
-def save_capabilities(d: Definition) -> list[str] | None:
-    """What whoever saves `d`'s runs needs: the actions its Save steps take
-    (C4 derives them from their configs). None: nothing is narrowed."""
-    return None
+def save_capabilities(d: Definition) -> list[str]:
+    """What whoever saves `d`'s runs needs beside reading: the actions its
+    Save steps take (none for a workflow that saves nothing)."""
+    saves = [s for s in d.workflow.steps if s.uses == SAVE_STEP]
+    files = any("files" in s.gets for s in saves)
+    return [*([WRITE_RECORDS] if saves else []), *([ADD_FILES] if files else [])]
 
 
 def list_definitions(
@@ -682,13 +668,10 @@ def try_for_host(
                     steps=got["steps"],
                     changes=got["changes"],
                     more_changes=got["more_changes"],
-                    unapplied=got["unapplied"],
                     would_start=got["would_start"],
                     error=got["error"],
                     log=got["log"],
                     made_up=made_up is not None,
-                    not_allowed=got["not_allowed"],
-                    wanted=got["wanted"],
                     save=got["save"],
                 )
             )

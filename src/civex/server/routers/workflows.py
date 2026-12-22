@@ -48,7 +48,6 @@ from civex.server.models import (
     WorkflowRuleChoice,
     WorkflowRulesRequest,
     WorkflowRulesResponse,
-    SourcesRequest,
     FileRefResponse,
     FilePreviewRequest,
     FilePreviewRow,
@@ -85,7 +84,6 @@ from civex.server.models import (
     WorkflowTrialManyRequest,
     WorkflowTrialManyResponse,
     WorkflowTrialRequest,
-    RunNotAllowedResponse,
     WorkflowTrialResponse,
     SaveStageResponse,
     WorkflowStepResponse,
@@ -497,101 +495,6 @@ def delete_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
         raise HTTPException(422, detail=str(e))
 
 
-def _sample(ctx: AppContext, body: SourcesRequest):
-    """The workflow, its sample record and how the last Try stands for it."""
-    from civex.workflows import trial_cache
-
-    try:
-        wf = ctx.workflow_svc.check(body.content)
-    except WorkflowValidationError as e:
-        raise HTTPException(422, detail=e.errors)
-    scripts = _scripts(body.scripts)
-    record: Any = None
-    if body.record_id:
-        try:
-            record = ctx.record_svc.get(body.record_id)
-        except (NotFoundError, ValueError):
-            raise HTTPException(404, detail="No such record.")
-    else:
-        kind = record_kind(wf)
-        found = ctx.record_svc.recently_changed(kind, 1) if kind else []
-        record = found[0] if found else None
-    kept: dict[str, Any] = {}
-    info: dict[str, Any] = {}
-    if record is not None:
-        try:
-            values = given_values(wf, body.values)
-        except ValueError:
-            values = {}
-        fps = trial_cache.fingerprints(wf, record, scripts, values)
-        root = getattr(ctx.project, "trial_cache_dir", None)
-        key = (wf.name, str(record.id))
-        info = {"status": trial_cache.status(key, wf, fps, root)}
-    return wf, record, kept, info
-
-
-@router.post("/sources", dependencies=[reads_whole_project(), edits_workflows()])
-def step_sources(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
-    """Everything step `step` could refer to, by where it comes from, with the
-    last Try's previews (`workflows.sources`): the editor's one chooser."""
-    from civex.workflows.builtins import BUILTINS
-    from civex.workflows.sources import sources_for
-
-    wf, record, kept, info = _sample(ctx, body)
-    kind = record_kind(wf)
-    schema = ctx.schema_svc.get(kind) if kind else None
-    children = []
-    if schema is not None and record is not None:
-        for child in ctx.schema_svc.list_all():
-            if getattr(child, "parent_id", None) != schema.id or child.deleted_at:
-                continue
-            found = ctx.record_svc.find(
-                record.dataset_name,
-                schema_name=child.name,
-                parent_record_id=str(record.id),
-                limit=1000,
-            )
-            children.append(
-                {
-                    "schema": child.name,
-                    "name": child.name.lower() + "s",
-                    "count": len(found),
-                    "columns": [f.name for f in child.fields][:8],
-                }
-            )
-    return sources_for(
-        wf,
-        body.step,
-        record=record,
-        schema=schema,
-        plugins=BUILTINS,
-        kept=kept,
-        want=body.want,
-        children=children,
-        status=info.get("status"),
-    )
-
-
-@router.post("/input-columns", dependencies=[reads_whole_project(), edits_workflows()])
-def input_columns(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
-    """The columns of the table a step gets (`input`, default `rows`) from the
-    last Try, with three values of each; `columns` is null when no Try has kept
-    that table (the editor then asks for a sample file)."""
-    from civex.workflows.sources import sample_columns
-
-    wf, _, kept, _ = _sample(ctx, body)
-    if not 0 <= body.step < len(wf.steps):
-        raise HTTPException(422, detail="There is no such step.")
-    ref = wf.steps[body.step].inputs.get(body.input or "rows", "")
-    src, _, name = ref.partition(".")
-    got = sample_columns(kept.get(src, {}).get(name)) if ref else None
-    return {
-        "source": ref or None,
-        "rows": got["rows"] if got else None,
-        "columns": got["columns"] if got else None,
-    }
-
-
 @router.post(
     "/preview-files",
     response_model=list[FilePreviewRow],
@@ -600,7 +503,7 @@ def input_columns(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
 def preview_files(body: FilePreviewRequest, ctx: AppContext = Depends(get_ctx)):
     """Which record each example file name would be attached to by Save as
     records (files), with the save step's own matching: nothing is changed."""
-    from civex.workflows.builtins._file_rows import preview_files as preview
+    from civex.workflows.builtins.save import preview_files as preview
     from civex.workflows.workflow_context import WorkflowContext
 
     found = (
@@ -611,15 +514,16 @@ def preview_files(body: FilePreviewRequest, ctx: AppContext = Depends(get_ctx)):
     if not found:
         raise HTTPException(422, detail="There is no record to match within yet.")
     record = found[0]
-    dataset = ctx.collection_svc._datasets.get_by_id(record.dataset_id)
-    wf_ctx = WorkflowContext(record=record, dataset=dataset, _app_ctx=ctx)
+    wf_ctx = WorkflowContext(record=record, dataset=None, _app_ctx=ctx)
     try:
         rows = preview(
             wf_ctx,
             body.names,
-            schema_name=body.schema_name,
+            kind=body.schema_name,
+            collection=record.dataset_name or "",
             match_on=body.match_on,
             pattern=body.pattern,
+            parent_id=str(record.id),
         )
     except ValueError as e:
         raise HTTPException(422, detail=str(e))
@@ -1338,14 +1242,9 @@ def _host_row(r: HostTrialRecord) -> TrialOnRecord:
             steps=clamp_steps(r.steps),
             changes=[TrialRecordChange.model_validate(c) for c in changes],
             more_changes=more,
-            unapplied=r.unapplied,
             would_start=r.would_start,
             error=r.error,
             log=r.log[-MAX_LOG_CHARS:] if r.log else r.log,
-            not_allowed=[
-                RunNotAllowedResponse.model_validate(n) for n in r.not_allowed[:200]
-            ],
-            wanted=r.wanted,
             save=SaveStageResponse.from_saved(r.save),
         ),
     )

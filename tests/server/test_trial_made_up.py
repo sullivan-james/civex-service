@@ -7,7 +7,6 @@ import json
 import uuid
 
 from fastapi.testclient import TestClient
-import pytest
 
 
 _COPY = """\
@@ -16,9 +15,13 @@ name: copy-subject
 triggers: {record_created: {schema: doc}}
 steps:
   - id: read
-    run: 'true'
+    uses: civex/records
+    config: {fields: [subject]}
+    gives: {rows: {slot: records}}
   - id: save
-    run: 'true'
+    uses: civex/save
+    gets: [rows]
+    config: {schema: doc, columns: {subject: title}}
 """
 
 _ON_CREATE = """\
@@ -57,7 +60,6 @@ def _made_up(**data) -> dict:
     }
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_made_up_record_is_tried_on_and_not_kept(client: TestClient) -> None:
     _setup(client)
     client.put("/api/workflows/on-create", json={"content": _ON_CREATE})

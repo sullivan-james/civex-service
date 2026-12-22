@@ -11,6 +11,7 @@ Not here yet (C7): the unit text, partial-date and geo parsing in
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from typing import Any
@@ -26,6 +27,9 @@ CELL_DTYPES = (
     "datetime",
     "url",
 )
+
+#: The types a cell holds as JSON text (`domain.tables.cell` writes them so).
+JSON_DTYPES = ("tags", "reference_list", "file_list", "geo")
 
 #: A whole number is only taken for an integer when it is safe in JSON/JS.
 MAX_INT = 2**53
@@ -65,6 +69,11 @@ def coerce_cell(value: Any, dtype: str) -> Any:
     that is already a number, boolean or other value (a table read without
     "as written") is accepted where it fits; types this doesn't know are
     passed on unchanged, for the record's own checks."""
+    if dtype in JSON_DTYPES and isinstance(value, str) and value.strip()[:1] in "[{":
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
     if dtype not in CELL_DTYPES:
         return value
     if isinstance(value, bool):

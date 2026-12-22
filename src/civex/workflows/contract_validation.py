@@ -30,7 +30,12 @@ from jsonschema import Draft202012Validator
 
 from civex.workflows.conditions import ConditionError, condition_names
 from civex.workflows.definition import Kind, StepDef, WorkflowDef
-from civex.workflows.interface import InterfaceError, StepInterface, interface_for
+from civex.workflows.interface import (
+    BUILTIN_PREFIX,
+    InterfaceError,
+    StepInterface,
+    interface_for,
+)
 
 RECORDS_STEP = "civex/records"
 SAVE_STEP = "civex/save"
@@ -60,21 +65,6 @@ class GivenPort:
 def validate_workflow(wf: WorkflowDef, civex_dir: Path | None) -> list[ContractError]:
     """Every problem in `wf`, in step order. `civex_dir` is the project's
     `_civex/` folder, where shared steps are (None: none can be used)."""
-    return _walk(wf, civex_dir)[1]
-
-
-def given_ports(wf: WorkflowDef, civex_dir: Path | None) -> dict[str, GivenPort]:
-    """Every port of `wf` by name, in the order they are given."""
-    return _walk(wf, civex_dir)[0]
-
-
-def errors_only(problems: list[ContractError]) -> list[ContractError]:
-    return [p for p in problems if p.level == "error"]
-
-
-def _walk(
-    wf: WorkflowDef, civex_dir: Path | None
-) -> tuple[dict[str, GivenPort], list[ContractError]]:
     problems: list[ContractError] = []
     ports: dict[str, GivenPort] = {
         name: GivenPort(None, i.type) for name, i in (wf.inputs or {}).items()
@@ -137,6 +127,10 @@ def _walk(
             tables = [g for g in got.values() if g is not None and g.kind == "table"]
             if len(tables) != 1:
                 problem("`split` cuts the step's table, and it gets " + _count(tables))
+            if (step.uses or "").startswith(BUILTIN_PREFIX):
+                problem(f"{step.uses} is never split: it reads or saves the whole")
+            if "value" in _gives(step, iface, lambda *_: None).values():
+                problem("a step with `split` gives tables or files, not a value")
 
         reads_live = step.uses == RECORDS_STEP or step.lookups
         if reads_live and saved_above:
@@ -156,7 +150,11 @@ def _walk(
             problems.append(
                 ContractError(None, f"`outputs` names '{name}', which no step gives")
             )
-    return ports, problems
+    return problems
+
+
+def errors_only(problems: list[ContractError]) -> list[ContractError]:
+    return [p for p in problems if p.level == "error"]
 
 
 def _count(tables: list[Any]) -> str:

@@ -231,14 +231,16 @@ class LocalStepRunner:
     def _run(self, doc: dict[str, Any], desk: Desk) -> TaskResult:
         work, step = desk.folder(doc), doc["step"]
         scratch = Path(tempfile.mkdtemp(prefix="civex-step-"))
-        started = time.monotonic()
+        started, phases = time.monotonic(), {}
         # Read here: the step may run in a thread of its own (`serve_find`),
         # which doesn't see this one's test.
         watched = live.current()
         tail = (lambda lines: watched.tail(step, lines)) if watched else None
         try:
             stage(doc, desk.file, work)
+            phases["stage"] = time.monotonic() - started
             start = self._start(doc, work, scratch, desk.lookups is not None)
+            phases["prepare"] = time.monotonic() - started - phases["stage"]
             live.say(step, "running")
 
             def go() -> tuple[int | None, str]:
@@ -257,15 +259,19 @@ class LocalStepRunner:
                 code, said = step_find.serve_find(desk.lookups, start.socket, go)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
+        seconds = time.monotonic() - started
+        phases["run"] = seconds - sum(phases.values())
         result = TaskResult(
             id=doc["id"],
             status=SUCCESS,
             exit_code=code,
-            seconds=time.monotonic() - started,
+            seconds=seconds,
+            phases=phases,
             log=[ln for ln in said.splitlines() if ln.strip()][-_MAX_LOG_LINES:],
             environment=self._environment(doc),
         )
         used, most = folder_size(work), doc["resources"].get("scratch")
+        shutil.rmtree(work / IN, ignore_errors=True)  # a split step has many
         if code is None:
             result.kind = StepTimeoutError.kind
             result.error = f"step '{step}' exceeded {doc['timeout']:.0f}s timeout"

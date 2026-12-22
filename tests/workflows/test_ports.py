@@ -13,6 +13,7 @@ import pytest
 from civex.domain import crosswalk
 from civex.workflows import ports
 from civex.workflows.interface import Slot
+from workflows.tasks import read_rows
 
 DTYPES = {
     "n": "integer",
@@ -42,7 +43,7 @@ def test_a_table_round_trips_every_dtype(tmp_path: Path) -> None:
     assert ports.write_table(path, DTYPES, iter(ROWS)) == 2
     assert path.name == "t.csv" and (tmp_path / "t.types.csv").exists()
     assert ports.read_types(path) == DTYPES
-    back = list(ports.read_rows(path))
+    back = read_rows(path)
     assert back[0] == ROWS[0]
     assert back[1] == {**ROWS[1], "clip": None}  # blank cells are None
 
@@ -52,18 +53,10 @@ def test_python_dates_are_written_as_iso(tmp_path: Path) -> None:
     rows = [{"day": date(2024, 1, 5), "at": datetime(2024, 1, 5, 10, 30)}]
     ports.write_table(path, {"day": "date", "at": "datetime"}, rows)
     assert path.read_bytes() == b"day,at\n2024-01-05,2024-01-05T10:30:00\n"
-    assert next(ports.read_rows(path)) == {
+    assert read_rows(path)[0] == {
         "day": "2024-01-05",
         "at": "2024-01-05T10:30:00",
     }
-
-
-def test_a_bad_cell_names_its_line(tmp_path: Path) -> None:
-    path = tmp_path / "t.csv"
-    path.write_text("n\n1\nabc\n")
-    (tmp_path / "t.types.csv").write_text("name,dtype\nn,integer\n")
-    with pytest.raises(ports.PortError, match="line 3: 'abc' is not a whole"):
-        list(ports.read_rows(path))
 
 
 def test_types_must_name_the_csv_columns(tmp_path: Path) -> None:

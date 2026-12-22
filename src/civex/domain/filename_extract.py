@@ -172,9 +172,7 @@ def read(
     text = captured(m)
     if kind in DATE_KINDS:
         if not date_format:
-            raise ValueError(
-                "date_format is required when output_type is 'date' or 'datetime'"
-            )
+            raise ValueError("Say how the date is written in the name (date_format).")
         return parse_by_format(text, date_format, kind), text
     return as_kind(text, kind), text
 

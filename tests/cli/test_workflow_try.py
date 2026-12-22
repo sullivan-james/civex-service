@@ -7,7 +7,6 @@ from typer.testing import CliRunner
 
 from civex.context import AppContext
 from civex.main import app
-import pytest
 
 
 runner = CliRunner()
@@ -20,13 +19,16 @@ triggers:
     schema: doc
 steps:
   - id: read
-    run: 'true'
+    uses: civex/records
+    config: {fields: [subject]}
+    gives: {rows: {slot: records}}
   - id: save
-    run: 'true'
+    uses: civex/save
+    gets: [rows]
+    config: {schema: doc, columns: {subject: title}}
 """
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_try_prints_the_change_and_keeps_nothing(
     ctx: AppContext, make_collection, make_schema, make_record
 ) -> None:

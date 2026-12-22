@@ -7,12 +7,10 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from civex.cli.utils import drain_jobs, get_ctx, run_job
+from civex.cli.utils import drain_jobs, get_ctx, work_job
 from civex.console import console
-from civex.domain.dtos import ErrorEnvelope
-from civex.domain.exceptions import JobCancelled, NotFoundError, ValidationError
+from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.workflows.review import expire_held
-from civex.workflows.run import finish_job
 
 app = typer.Typer(help="Manage automated workflow processing")
 
@@ -53,14 +51,9 @@ def worker_run(
 
     console.print("[dim]Watching for jobs… (Ctrl-C to stop)[/dim]")
     while True:
-        # This loop is meant to run unattended for a long time, so a single
-        # transient failure anywhere in an iteration -- claiming a job,
-        # running it, or persisting its outcome -- must be logged and
-        # waited out rather than allowed to kill the whole daemon with a
-        # raw traceback (CIVEX-296 stability review). Contrast with the
-        # one-poll-per-call server equivalent, where a fresh call already
-        # gets a clean retry; here the retry has to be built into the loop
-        # itself.
+        # This loop runs unattended for a long time, so a failure to claim a
+        # job, or to record how one went (`work_job`), is said and waited
+        # out, never the end of it (CIVEX-296).
         try:
             expire_held(ctx)
             job = ctx.job_svc.claim_pending()
@@ -71,73 +64,7 @@ def worker_run(
         if job is None:
             time.sleep(interval)
             continue
-        console.print(
-            f"  [dim]→ workflow '{job.workflow_name}' (trigger: {job.trigger})[/dim]"
-        )
-        failure: Exception | None = None
-        step_executions: list[dict] = []
-        wf_ctx = None
-        held = False
-        try:
-            step_executions, _, wf_ctx, held = run_job(job, ctx)
-        except Exception as e:
-            failure = e
-
-        # Persisting the outcome is deliberately outside the try/except
-        # above: a DB error here must not be mistaken for this job's own
-        # failure, and must not crash the daemon.
-        try:
-            if isinstance(failure, JobCancelled):
-                ctx.job_svc.mark_cancelled(
-                    job.id,
-                    step_executions=getattr(failure, "step_executions", None),
-                    affected_records=getattr(failure, "affected_records", None),
-                )
-                ctx.commit()
-                console.print(f"    [warning]■ stopped: {failure}[/warning]")
-            elif failure is None:
-                finish_job(
-                    ctx,
-                    job.id,
-                    wf_ctx,
-                    held,
-                    log=None,
-                    step_executions=step_executions,
-                )
-                ctx.commit()
-                if held:
-                    console.print("    [warning]⏸ waiting for review[/warning]")
-                    continue
-                warned = sum(
-                    len((x.get("outputs") or {}).get("warnings") or [])
-                    for x in step_executions or []
-                )
-                if warned:
-                    console.print(
-                        f"    [warning]⚠ done with {warned} warning(s)[/warning]"
-                    )
-                else:
-                    console.print("    [success]✓ done[/success]")
-            else:
-                envelope = getattr(
-                    failure, "envelope", None
-                ) or ErrorEnvelope.from_exception(failure)
-                ctx.job_svc.mark_failed(
-                    job.id,
-                    envelope,
-                    step_executions=getattr(failure, "step_executions", None),
-                    affected_records=getattr(failure, "affected_records", None),
-                )
-                ctx.commit()
-                where = f" [{envelope.step}]" if envelope.step else ""
-                retry_hint = " [dim](retryable)[/dim]" if envelope.retryable else ""
-                console.print(
-                    f"    [error]✗{where} {envelope.kind}: {failure}[/error]{retry_hint}"
-                )
-        except Exception as e:
-            console.print(
-                f"    [error]✗ failed to record this job's outcome: {e}[/error]"
-            )
+        if not work_job(ctx, job):
             time.sleep(interval)
 
 

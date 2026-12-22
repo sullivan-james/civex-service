@@ -28,14 +28,15 @@ import json
 import mimetypes
 import re
 import shutil
+import tempfile
 import uuid
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from itertools import batched
 from pathlib import Path
 from typing import Any, Protocol
 
-from civex.domain.coerce import coerce_cell
 from civex.domain.exceptions import CivexError
 from civex.domain.crosswalk.frictionless import (
     DATAPACKAGE_JSON,
@@ -106,12 +107,12 @@ def write_table(
     for column, dtype in dtypes.items():
         if dtype not in DTYPES:
             raise PortError(f"Column {column!r}: {dtype!r} is not a port dtype.")
-    _write_types(path, dtypes)
+    write_types(path, dtypes)
     batches = (list(b) for b in batched(rows, 500))
     return _write_csv(path, "csv", list(dtypes), batches, newline="\n")
 
 
-def _write_types(path: Path, dtypes: dict[str, str]) -> None:
+def write_types(path: Path, dtypes: dict[str, str]) -> None:
     types = [{"name": c, "dtype": d} for c, d in dtypes.items()]
     _write_csv(types_path(path), "csv", TYPES_COLUMNS, [types], newline="\n")
 
@@ -132,22 +133,6 @@ def read_types(path: Path) -> dict[str, str]:
     return dtypes
 
 
-def read_rows(path: Path, dtypes: dict[str, str] | None = None) -> Iterator[dict]:
-    """A table's rows, a row at a time, each cell as its column's dtype holds
-    it (`coerce_cell`); an empty cell is None."""
-    dtypes = dtypes if dtypes is not None else read_types(path)
-    with path.open(encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
-        for n, row in enumerate(reader, start=2):
-            try:
-                yield {
-                    c: None if row.get(c) in ("", None) else coerce_cell(row[c], d)
-                    for c, d in dtypes.items()
-                }
-            except ValueError as e:
-                raise PortError(f"{path.name}, line {n}: {e}") from None
-
-
 def _header(path: Path) -> list[str]:
     with path.open(encoding="utf-8", newline="") as f:
         return next(csv.reader(f), [])
@@ -162,7 +147,7 @@ def _guess_types(path: Path) -> dict[str, str]:
     for c in columns:
         dtype = infer_dtype([row.get(c) for row in head])
         out[c] = dtype if dtype in DTYPES else "string"
-    _write_types(path, out)
+    write_types(path, out)
     return out
 
 
@@ -229,8 +214,7 @@ def read_port(side: Path, name: str, kind: str) -> Port:
         for p in sorted(path.rglob("*"))
         if p.is_symlink() or p.is_file()
     )
-    sha = _listing_hash((f.path[len(rel) + 1 :], f.sha256) for f in files)
-    return Port(name, kind, sha, files)
+    return files_port(name, files)
 
 
 def manifest(ports: Iterable[Port]) -> bytes:
@@ -323,17 +307,31 @@ def _files_port(name: str, refs: list[dict[str, Any]]) -> Port:
     """Stored files as one folder; two of the same name are both kept."""
     files: dict[str, FileResource] = {}
     for ref in refs:
-        base = re.split(r"[\\/]", str(ref["filename"]))[-1]
-        base = base if base not in ("", ".", "..") else "file"
+        base = Path(plain_name(str(ref["filename"])))
         rel, n = f"{name}/{base}", 1
         while rel in files:
             n += 1
-            rel = f"{name}/{Path(base).stem}-{n}{Path(base).suffix}"
-        media = mimetypes.guess_type(base)[0] or ""
-        files[rel] = FileResource(
-            rel, str(ref["sha256"]), int(ref.get("size") or 0), media
-        )
-    kept = tuple(files[rel] for rel in sorted(files))
+            rel = f"{name}/{base.stem}-{n}{base.suffix}"
+        files[rel] = stored_file(rel, ref)
+    return files_port(name, files.values())
+
+
+def plain_name(filename: str) -> str:
+    """A stored file's name as a file here: its last part, and never a folder."""
+    base = re.split(r"[\\/]", filename)[-1].replace("\0", "")
+    return base if base not in ("", ".", "..") else "file"
+
+
+def stored_file(rel: str, ref: Mapping[str, Any]) -> FileResource:
+    """A stored file (`{sha256, filename, size}`) at `rel`: named by its hash,
+    its bytes read when a step gets it."""
+    media = mimetypes.guess_type(rel)[0] or ""
+    return FileResource(rel, str(ref["sha256"]), int(ref.get("size") or 0), media)
+
+
+def files_port(name: str, files: Iterable[FileResource]) -> Port:
+    """A Files port of these files, each at `<name>/...`."""
+    kept = tuple(sorted(files, key=lambda f: f.path))
     sha = _listing_hash((f.path[len(name) + 1 :], f.sha256) for f in kept)
     return Port(name, "files", sha, kept)
 
@@ -380,6 +378,13 @@ class PortStore:
     ) -> None:
         self.root = root
         self._fetch = fetch
+
+    @contextmanager
+    def workspace(self) -> Iterator[Path]:
+        """An empty folder beside what is kept, gone when the block ends."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=self.root, prefix=".work-") as side:
+            yield Path(side)
 
     def has(self, sha256: str) -> bool:
         return (self.root / sha256).is_file()

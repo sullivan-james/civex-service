@@ -6,10 +6,9 @@ approves)."""
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from typing import Any
 
-from civex.workflows.builtins import BUILTINS
+from civex.workflows.interface import described
 from civex.domain.exceptions import ValidationError
 from civex.services.ai.tools.base import AiTool, AiToolContext
 
@@ -31,14 +30,14 @@ class ListWorkflowsTool(AiTool):
 class ListStepsTool(AiTool):
     name = "list_steps"
     description = (
-        "List civex's built-in steps with structured metadata -- id, category, and config_schema "
+        "List civex's built-in steps with structured metadata -- id, gets, gives, and config_schema "
         "(the step's settings as JSON schema) -- useful for picking the right step and its config "
         "keys without guessing."
     )
     input_schema = {"type": "object", "properties": {}}
 
     def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
-        return {"registered": _registered()}
+        return {"registered": described()}
 
 
 class GetWorkflowAuthoringGuideTool(AiTool):
@@ -59,7 +58,7 @@ class GetWorkflowAuthoringGuideTool(AiTool):
         # the AI can never be handed a stale signature for a plugin that
         # changed -- it's the same describe-derived contract list_plugins
         # and every other surface reads.
-        reference = _format_builtin_reference(_registered())
+        reference = _format_builtin_reference(described())
         return WORKFLOW_AUTHORING_GUIDE.replace("{{BUILTIN_STEP_REFERENCE}}", reference)
 
 
@@ -95,50 +94,22 @@ class SaveWorkflowTool(AiTool):
         return {"status": "proposed", "stem": stem, "content": content}
 
 
-def _registered() -> list[dict]:
-    """The built-in steps as `{id, name, category, config_schema, inputs,
-    outputs}`, read from `BUILTINS`."""
-    return [
-        {
-            "id": step.id,
-            "name": step.name,
-            "category": step.category,
-            "config_schema": step.Config.model_json_schema(),
-            "inputs": None if step.inputs is None else [asdict(i) for i in step.inputs],
-            "outputs": (
-                None if step.outputs is None else [asdict(o) for o in step.outputs]
-            ),
-        }
-        for _, step in sorted(BUILTINS.items())
-    ]
-
-
-def _format_builtin_reference(registered: list[dict]) -> str:
-    """One line per built-in plugin: id, config keys (with a trailing `?` on
-    any key that has a default, i.e. isn't in the schema's `required` list),
-    and declared input/output names -- generated from
-    `BUILTINS` rather than hand-maintained, so this
-    table can't silently drift from what a plugin's Config/inputs/outputs
-    actually are the way the old hardcoded version could (CIVEX-144). Prose
-    detail that isn't part of any plugin's declared contract (date_format
-    token syntax, the loop-prevention rules, ...) stays hand-written below in
-    ## Critical gotchas -- there's no other source of truth for those."""
-    builtins = registered
-    id_width = max((len(p["id"]) for p in builtins), default=0)
+def _format_builtin_reference(steps: list[dict]) -> str:
+    """One line per built-in step: its id, config keys and ports, a `?` on each
+    that may be left out. Read from the steps' own `step.yaml`, so it can't
+    drift from what they take (CIVEX-144)."""
+    width = max(len(s["id"]) for s in steps)
     lines = []
-    for p in builtins:
-        schema = p["config_schema"]
-        required = set(schema.get("required") or [])
-        config_keys = list((schema.get("properties") or {}).keys())
-        segments = [p["id"].ljust(id_width)]
-        if config_keys:
-            rendered = [k if k in required else f"{k}?" for k in config_keys]
-            segments.append("config: {" + ", ".join(rendered) + "}")
-        if p["inputs"]:
-            segments.append("inputs: " + ", ".join(s["name"] for s in p["inputs"]))
-        if p["outputs"]:
-            segments.append("outputs: " + ", ".join(s["name"] for s in p["outputs"]))
-        lines.append("  ".join(segments))
+    for s in steps:
+        schema = s["config_schema"]
+        needed = set(schema.get("required") or [])
+        parts = [s["id"].ljust(width)]
+        if keys := [k if k in needed else f"{k}?" for k in schema["properties"]]:
+            parts.append("config: {" + ", ".join(keys) + "}")
+        for side in ("gets", "gives"):
+            if ports := [p["name"] + "?" * (not p["required"]) for p in s[side]]:
+                parts.append(f"{side}: " + ", ".join(ports))
+        lines.append("  ".join(parts))
     return "\n".join(lines)
 
 

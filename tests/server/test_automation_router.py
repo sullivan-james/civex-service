@@ -23,8 +23,14 @@ triggers:
     schema: selection
     fields: [contour_file]
 steps:
+  - id: read
+    uses: civex/records
+    config: {fields: [seed]}
+    gives: {rows: {slot: records}}
   - id: save
-    run: 'true'
+    uses: civex/save
+    gets: [rows]
+    config: {schema: selection, columns: {seed: duration}}
 """
 
 WATCH_DURATION = """\
@@ -71,7 +77,6 @@ def _add_record(client: TestClient, **extra) -> dict:
     return r.json()
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_workflow_saving_another_field_does_not_trigger_itself(
     client: TestClient,
 ) -> None:
@@ -104,7 +109,6 @@ def test_a_run_says_which_field_started_it(client: TestClient) -> None:
     assert job["depth"] == 0
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_run_started_by_another_runs_save_says_which_run(
     client: TestClient,
 ) -> None:
@@ -237,9 +241,7 @@ def _two_workflows(client: TestClient) -> dict:
 
 
 def test_runs_can_be_filtered_to_one_workflow(client: TestClient) -> None:
-    record = _two_workflows(client)  # starts compute
-    r = client.post("/api/workflows/follow-up/run", json={"record_id": record["id"]})
-    assert r.status_code == 202, r.text
+    _two_workflows(client)  # one run of each: compute, then follow-up
 
     only = client.get("/api/jobs?workflow=compute").json()
     assert [j["workflow_name"] for j in only] == ["compute"]

@@ -26,7 +26,10 @@ _WF = {
     "name": "tag",
     "environment": {"image": "img:1"},
     "triggers": {"record_created": {"schema": "sample"}},
-    "steps": [{"id": "s", "run": "echo ran"}],
+    "steps": [
+        {"id": "s", "run": "echo ran"},
+        {"id": "keep", "uses": "civex/save", "config": {"fields": {"label": "seen"}}},
+    ],
 }
 
 
@@ -55,7 +58,6 @@ def host(tmp_path: Path):
     owner.close()
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_host_runs_a_batch_with_its_actor_and_gets_run_records(host) -> None:
     owner, recs, project, _ = host
     wf = WorkflowDef.model_validate(_WF)
@@ -79,7 +81,6 @@ def test_a_host_runs_a_batch_with_its_actor_and_gets_run_records(host) -> None:
     check.close()
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_host_without_write_permission_gets_a_failed_run_and_no_change(host) -> None:
     owner, recs, project, root = host
     wf = WorkflowDef.model_validate(_WF)
@@ -173,7 +174,6 @@ def test_feed_head_is_the_newest_feed_entry_number(host) -> None:
     assert feed_head(project(perms)) > before
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_hosted_run_that_changes_records_is_found_from_each_record(host) -> None:
     """What a record's "Runs that changed this record" lists: the run's affected
     records, filled by the host's run like a local one."""
@@ -217,7 +217,6 @@ def test_a_run_log_starts_with_the_run_not_its_definition_or_the_schema_check(
     assert "civex.workflows" not in run.log and "INFO" not in run.log
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_host_hears_how_far_a_runs_save_has_got(host) -> None:
     from civex.workflows.host import run_job
 

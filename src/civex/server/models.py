@@ -29,7 +29,6 @@ from civex.workflows.hosted_runs import (
     MAX_FACT_CHARS,
     MAX_PACKAGES,
     MAX_SETUP_COMMANDS,
-    HostArtifact,
     HostChainLink,
     HostEnvironment,
     HostRun,
@@ -2251,7 +2250,7 @@ class WorkflowStepResponse(BaseModel):
     id: str
     plugin: str
     config: dict
-    inputs: dict[str, str]  # input_name -> "step_id.output_name"
+    inputs: dict[str, str]  # what the step calls it -> the port it is
     condition: str | None = None
     run: dict | None = Field(
         default=None,
@@ -2418,25 +2417,6 @@ class WorkflowFilesResponse(BaseModel):
         default_factory=list,
         description="Files in it that are not editable text (a JAR, a model: decided "
         "by what a file holds): `/files/{path}` downloads, replaces and deletes them.",
-    )
-
-
-class SourcesRequest(BaseModel):
-    content: str = Field(description="The workflow's YAML: what is on screen.")
-    step: int = Field(ge=0, description="The step (from 0) that is choosing.")
-    record_id: str | None = Field(default=None, description="The sample record.")
-    scripts: dict[str, str] = Field(default_factory=dict, max_length=20)
-    want: str | None = Field(
-        default=None, description="The kind the control needs: table, files or value."
-    )
-    values: dict[str, Any] = Field(
-        default_factory=dict,
-        max_length=20,
-        description="The values the last Try was started with: what it kept "
-        "is looked up for them.",
-    )
-    input: str | None = Field(
-        default=None, description="For columns: the input of the step to read."
     )
 
 
@@ -2673,55 +2653,43 @@ class TrialRecordChange(BaseModel):
 
 
 class TrialFileNotHere(BaseModel):
-    record_id: str
     sha256: str
     filename: str
     size: int | None = None
 
 
 class RunNotAllowedResponse(BaseModel):
-    """A change a run's workflow may not make (`may_change`), not saved."""
+    """A change a held run's approval left out: whoever approved may not make
+    it, or its record is gone."""
 
     record_id: str | None = None
-    name: str | None = None
     kind: str | None = None
     collection: str | None = None
-    op: str = Field(description="add, update, delete, add_files or remove_files.")
-    field: str | None = None
+    op: str = Field(description="add or update.")
     reason: str
-    step: str | None = None
 
 
 class SaveRowResponse(BaseModel):
-    """One row of a run's save stage: changes of one kind of record, one field
-    (or adding/deleting records), by what became of them."""
+    """One row of what a run saved: one field of one kind of record, or the
+    records of it that were added."""
 
     kind: str | None = None
     collection: str | None = None
-    op: str = Field(description="add, update, delete, add_files or remove_files.")
-    field: str | None = Field(default=None, description="None for add and delete.")
+    op: str = Field(description="add or update.")
+    field: str | None = Field(default=None, description="None for add.")
     saved: int = Field(default=0, description="Saved (a trial: would be saved).")
-    not_allowed: int = Field(
-        default=0, description="Left out: `permissions.data` does not allow them."
-    )
     unchanged: int = Field(default=0, description="Already held that value.")
-    reason: str | None = Field(
-        default=None, description='Why not allowed, short: "Selection: can\'t edit".'
-    )
 
 
 class SaveStageResponse(BaseModel):
-    """A run's save, its own stage after the steps: the steps propose, this
-    saves what `permissions.data` allows, all at once."""
+    """What a run's Save steps saved, together, when its last step finished."""
 
     rows: list[SaveRowResponse] = Field(
         default_factory=list,
-        description="Per kind and field, those with changes not allowed first "
-        "(at most 200).",
+        description="Per kind and field (at most 200).",
     )
     more_rows: int = Field(default=0, description="Rows beyond those in `rows`.")
     saved: int = 0
-    not_allowed: int = 0
     unchanged: int = 0
 
     @classmethod
@@ -2739,21 +2707,14 @@ class SaveStageResponse(BaseModel):
             more += int(save.get("more_rows") or 0)
             for r in save.get("rows") or []:
                 key = (r.get("kind"), r.get("collection"), r.get("op"), r.get("field"))
-                row = rows.setdefault(
-                    key, {**r, "saved": 0, "not_allowed": 0, "unchanged": 0}
-                )
-                for n in ("saved", "not_allowed", "unchanged"):
+                row = rows.setdefault(key, {**r, "saved": 0, "unchanged": 0})
+                for n in ("saved", "unchanged"):
                     row[n] += int(r.get(n) or 0)
-                row["reason"] = row.get("reason") or r.get("reason")
-        ordered = sorted(
-            rows.values(),
-            key=lambda r: (not r["not_allowed"], str(r["kind"]), str(r["field"])),
-        )
+        ordered = sorted(rows.values(), key=lambda r: (str(r["kind"]), str(r["field"])))
         return cls(
             rows=[SaveRowResponse.model_validate(r) for r in ordered[:200]],
             more_rows=more + max(0, len(ordered) - 200),
             saved=sum(int(s.get("saved") or 0) for s in saves),
-            not_allowed=sum(int(s.get("not_allowed") or 0) for s in saves),
             unchanged=sum(int(s.get("unchanged") or 0) for s in saves),
         )
 
@@ -2761,10 +2722,8 @@ class SaveStageResponse(BaseModel):
 class SavingProgressResponse(BaseModel):
     """How far a run's save has got while it saves."""
 
-    done: int = Field(
-        description="Record changes gone through so far (saved or left out)."
-    )
-    total: int = Field(description="Record changes the save holds.")
+    done: int = Field(description="Rows gone through so far (saved or left out).")
+    total: int = Field(description="Rows the save holds.")
     save: SaveStageResponse | None = Field(
         default=None, description="The save stage so far, per kind and field."
     )
@@ -2799,24 +2758,9 @@ class WorkflowTrialResponse(BaseModel):
     more_changes: int = Field(
         0, description="Records it touched beyond those in `changes`."
     )
-    unapplied: bool = Field(
-        False,
-        description="`changes` are what the steps tried would leave, before a "
-        "run saves them (a trial of one step).",
-    )
     would_start: dict[str, int] = Field(
         default_factory=dict,
         description="Runs its saves would start, by workflow.",
-    )
-    not_allowed: list[RunNotAllowedResponse] = Field(
-        default_factory=list,
-        description="Changes the workflow's `permissions.data` leaves out of a "
-        "run (left out of `changes` too).",
-    )
-    wanted: list[dict[str, Any]] = Field(
-        default_factory=list,
-        description="`may_change` entries that would allow everything the "
-        "trial changed ({collection, kind, fields, can}).",
     )
     save: SaveStageResponse | None = Field(
         default=None,
@@ -2976,7 +2920,7 @@ def _step_story(step: dict[str, Any]) -> dict[str, Any]:
                     count=int(g.get("count") or 0),
                     examples=[str(e) for e in g.get("examples") or [] if e],
                 )
-                for g in not_saved.groups_of(outputs)
+                for g in outputs.get("not_saved") or []
             ]
     return story
 
@@ -3279,23 +3223,6 @@ class StepProblemResponse(BaseModel):
     examples: list[str] = Field(default_factory=list)
 
 
-class ArtifactResponse(BaseModel):
-    """A set of files a run kept (`civex artifact upload`): downloaded as a zip."""
-
-    name: str
-    size: int = Field(description="Bytes in all its files.")
-    files: int | None = Field(default=None, description="How many files, when known.")
-    url: str | None = Field(
-        default=None,
-        description="Where to download it, when the host serves it elsewhere than "
-        "`GET /jobs/{id}/artifacts/{name}`.",
-    )
-
-    @classmethod
-    def from_host(cls, a: HostArtifact) -> ArtifactResponse:
-        return cls(name=a.name, size=a.size, url=a.url)
-
-
 class RerunRunRequest(BaseModel):
     only_failed: bool = Field(
         default=False, description="Run again only on the records it did not get done."
@@ -3371,9 +3298,6 @@ class WorkflowRunResponse(BaseModel):
     )
     steps_done: int | None = None
     steps_total: int | None = None
-    artifacts: list[ArtifactResponse] | None = Field(
-        default=None, description="What the run kept, when the host shows it."
-    )
     counts: dict[str, int] = Field(
         default_factory=dict,
         description="What a host's run came to (`records`, `changed`), when it says.",
@@ -3520,7 +3444,6 @@ class WorkflowRunResponse(BaseModel):
         cls,
         run: HostRun,
         log: list[str] | None = None,
-        artifacts: list[HostArtifact] | None = None,
         detail: HostRunDetail | None = None,
     ) -> WorkflowRunResponse:
         now = datetime.now(UTC)
@@ -3615,9 +3538,6 @@ class WorkflowRunResponse(BaseModel):
             total=run.total,
             steps_done=run.steps_done,
             steps_total=run.steps_total,
-            artifacts=[ArtifactResponse.from_host(a) for a in artifacts]
-            if artifacts is not None
-            else None,
             started_by=run.started_by,
             minutes=run.minutes or None,
             runner_class=run.runner_class,

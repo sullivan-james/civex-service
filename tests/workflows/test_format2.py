@@ -83,7 +83,10 @@ def _step(**fields: object) -> str:
         ("format: 2\nname: w\nneeds: {capabilities: [read]}\nsteps: []\n", "Extra"),
         ("format: 2\nname: w\npermissions: {data: []}\nsteps: []\n", "Extra"),
         ("format: 2\nname: w\nsecrets: [KEY]\nsteps: []\n", "isn't supported yet"),
-        ("format: 2\nname: w\nenvironment: {image: py, layers: x}\nsteps: []\n", "list"),
+        (
+            "format: 2\nname: w\nenvironment: {image: py, layers: x}\nsteps: []\n",
+            "list",
+        ),
         (
             "format: 2\nname: w\ntriggers: {where: {field: a, op: eq, value: 1}}\nsteps: []\n",
             "no trigger names one",
@@ -189,9 +192,21 @@ outputs: [missing]
         "Step 'read': 'files' is a files, and 'threshold' is a value",
         "Step 'read': Table gets no 'sheet' (it gets: files)",
         "Step 'read': Table gives no 'wrong' (it gives: table)",
-        "Step 'save': Save needs 'rows' (table): add it to `gets`",
         "`outputs` names 'missing', which no step gives",
     ]
+
+
+@pytest.mark.parametrize("wrong", ["[]", '[",", ""]'])
+def test_a_built_ins_settings_are_held_to_its_schema(wrong):
+    text = f"""
+format: 2
+name: w
+inputs: {{drop: {{type: files}}}}
+steps:
+  - {{id: t, uses: civex/table, gets: {{files: drop}}, config: {{delimiters: {wrong}}}}}
+"""
+    (problem,) = _problems(text)
+    assert "config: delimiters" in problem
 
 
 def test_ports_are_unique_and_if_reads_values_above():

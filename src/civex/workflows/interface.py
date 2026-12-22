@@ -141,6 +141,18 @@ def builtin_names() -> list[str]:
     )
 
 
+def described() -> list[dict[str, Any]]:
+    """Every built-in step's contract as plain data (`id`, `name`, `description`,
+    `config_schema`, `gets`, `gives`), for whoever offers them to a person."""
+    out = []
+    for uses in builtin_names():
+        face = builtin(uses[len(BUILTIN_PREFIX) :]).model_dump()
+        config = face.pop("config") or {"type": "object", "properties": {}}
+        del face["run"]
+        out.append({"id": uses, **face, "config_schema": config})
+    return out
+
+
 def shared_step_text(civex_dir: Path, name: str) -> str | None:
     """The text of the shared step `name`'s `step.yaml`; None when absent."""
     path = civex_dir / SCRIPT_FOLDER / name / STEP_FILE

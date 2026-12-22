@@ -1,21 +1,26 @@
 """Running a workflow: its steps top to bottom, their ports handed down.
 
-What a step gets is put in its task document (`workflows.contract`), the task is
-run by the run's `StepRunner` (`run_tasks`, the one way a step is run), and what
-it gave is read back from its `out/` (`workflows.ports`) and kept, by hash, for
-the steps below. Nothing is committed here: whoever ran the workflow keeps its
-writes with the run's outcome, or drops them all if it failed
-(`AppContext.all_or_nothing`).
+What a step gets is put in its task document (`workflows.contract`), or one per
+chunk of a split step (`workflows.split`); the tasks are run by `run_tasks`, the
+one way a step is run: civex's own steps in this process (`builtins.InProcess`),
+every other by the run's `StepRunner`. What it gave is read back from its `out/`
+(`workflows.ports`) and kept, by hash, for the steps below.
+
+No step changes the project. Save steps queue what they save, and when the last
+step has finished it is all saved in one transaction (`Pending.save`): a run
+that fails or is stopped before then has changed nothing. No transaction is open
+while a step runs. The caller commits what was saved with the run's outcome.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import shutil
 import time
 from collections.abc import Callable, Mapping
-from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -28,13 +33,18 @@ from civex.domain.exceptions import (
     StepTimeoutError,
 )
 from civex.domain.table_import import infer_dtype
-from civex.workflows import live, ports
+from civex.workflows import live, not_saved, ports, remote_files, split
+from civex.workflows.builtins import InProcess
 from civex.workflows.conditions import SKIPPED, condition_names, evaluate_condition
-from civex.workflows.contract import SUCCESS, Desk, TaskResult, task_doc
+from civex.workflows.contract import FAILED, SUCCESS, Desk, TaskResult, task_doc
 from civex.workflows.definition import StepDef, WorkflowDef
 from civex.workflows.failure_place import places_in
-from civex.workflows.interface import SHARED_PREFIX, Slot, interface_for, parse_uses
-from civex.workflows.may_change import ChangeGate
+from civex.workflows.interface import (
+    BUILTIN_PREFIX,
+    Slot,
+    interface_for,
+    parse_uses,
+)
 from civex.workflows.progress import RUNS
 from civex.workflows.run_folder import new_run_dir
 from civex.workflows.step_environment import missing_image_warning
@@ -56,6 +66,7 @@ class _Ran:
 
     gave: dict[str, Port] = field(default_factory=dict)
     result: TaskResult | None = None
+    provenance: dict[str, Any] = field(default_factory=dict)
     warnings: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -122,30 +133,25 @@ def port_store(ctx: WorkflowContext, root: Path) -> ports.PortStore:
     return ports.PortStore(root, fetch)
 
 
-def step_task(
+def step_tasks(
     wf: WorkflowDef,
     step: StepDef,
     ctx: WorkflowContext,
     have: Mapping[str, Port],
     store: ports.PortStore,
     timeout: float,
-) -> tuple[dict[str, Any], list[str]]:
-    """The task document of `step`, given the ports so far (`have`), and what
-    to say about it. A shared step's command and files are its folder's."""
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The task documents of `step`, given the ports so far (`have`): one, or
+    one per chunk of a split step. And what to say about it. A shared step's
+    command and files are its folder's."""
     civex_dir = ctx._app_ctx.config.civex_dir
-    folder, command = ctx.workflow_folder, step.run
-    if step.split is not None:
-        raise StepExecutionError("A step can't be split yet.")
+    folder, command, own = ctx.workflow_folder, step.run, None
     if step.uses is not None:
-        if not step.uses.startswith(SHARED_PREFIX):
-            raise StepExecutionError(f"{step.uses} can't run yet.")
-        face = interface_for(step.uses, civex_dir)
-        _, folder, _ = parse_uses(step.uses)
-        command = face.run
-        if step.config:
-            raise StepExecutionError("A shared step can't be given a `config` yet.")
-    if command is None:
-        raise StepExecutionError(f"{step.uses} has no command to run.")
+        command = interface_for(step.uses, civex_dir).run
+        if step.uses.startswith(BUILTIN_PREFIX):
+            folder, own = None, step.uses
+        else:
+            _, folder, _ = parse_uses(step.uses)
     gets = {slot: have[port] for slot, port in step.gets.items() if port in have}
     for slot in sorted(_needed_slots(step, civex_dir) - set(gets)):
         port = step.gets.get(slot, slot)
@@ -156,20 +162,31 @@ def step_task(
             else f"This step gets '{port}', which no step above gave."
         )
     files, left_out = checked_out(folder, *ctx.folder_files(folder), store)
-    doc = task_doc(
-        wf,
-        step.id,
-        command,
-        gets=gets,
-        gives=gives_of(step, civex_dir).values(),
-        files=files,
-        store=store,
-        timeout=timeout,
-        run_id=ctx.job_id,
-        lookups=step.lookups,
-    )
+    chunks: list[tuple[int | None, dict[str, Port]]] = [(None, gets)]
+    if step.split is not None:
+        (table,) = (s for s, p in gets.items() if p.kind == "table")
+        parts = split.cut(gets[table], step.split, store)
+        chunks = [(n, {**gets, table: p}) for n, p in enumerate(parts, start=1)]
+    docs = [
+        task_doc(
+            wf,
+            step.id,
+            command,
+            gets=got,
+            gives=gives_of(step, civex_dir).values(),
+            files=files,
+            store=store,
+            timeout=timeout,
+            run_id=ctx.job_id,
+            lookups=step.lookups,
+            chunk=chunk,
+            uses=own,
+            config=step.config,
+        )
+        for chunk, got in chunks
+    ]
     said = [f"{p} is left out: in/ and out/ hold the step's ports" for p in left_out]
-    return doc, said
+    return docs, said
 
 
 def _run_step(
@@ -181,36 +198,104 @@ def _run_step(
     timeout: float,
     ran: _Ran,
 ) -> None:
-    """Run `step` as its task and read what it gave, into `ran`. Raises for a
+    """Run `step` as its tasks and read what it gave, into `ran`. Raises for a
     task that failed as for what was wrong before or after it."""
-    doc, said = step_task(wf, step, ctx, have, store, timeout)
+    docs, said = step_tasks(wf, step, ctx, have, store, timeout)
     ran.warnings = [_warning(s) for s in said]
     assert ctx.run_dir is not None
-    desk = Desk(ctx.run_dir / "tasks", store.path, ctx if step.lookups else None)
-    waits = ctx.trial_scope is not None and not step.lookups
-    if waits:  # the bytes first: no transaction is open while it waits
-        for item in doc["inputs"]:
-            store.path(item["sha256"])
+    own = "uses" in docs[0]
+    ctx.lookups, ctx.more_lookups = [], 0
+    items = {i["sha256"]: i for doc in docs for i in doc["inputs"]}
+
+    def file(sha256: str) -> Path:
+        # A built-in reads few of the files it gets: each is brought when read.
+        if own and not store.has(sha256):
+            remote_files.bring(ctx, [items[sha256]])
+        return store.path(sha256)
+
+    desk = Desk(ctx.run_dir / "tasks", file, ctx if step.lookups else None)
+    if not own:
+        away = [i for sha, i in items.items() if not store.has(sha)]
+        remote_files.bring(ctx, away)
+        if ctx.trial_scope is not None:
+            for i in away:  # read now: no transaction is open while it waits
+                store.path(i["sha256"])
     try:
-        with ctx.idle_connection() if waits else nullcontext():
-            (ran.result,) = runner_for(ctx).run_tasks([doc], desk)
-        out = desk.folder(doc) / "out"
-        image = (doc["environment"] or {}).get("image")
+        # A step that looks things up is answered on this session.
+        with ctx.idle_connection(held=own or step.lookups):
+            runner = InProcess(ctx) if own else runner_for(ctx)
+            results = runner.run_tasks(docs, desk)
+        ran.result = _as_one(results, len(docs))
+        ran.provenance = _provenance(docs, ran.result, ctx)
+        ran.warnings += [_warning(w) for w in ran.result.warnings]
+        image = (docs[0]["environment"] or {}).get("image")
         note = missing_image_warning(image, ran.result.environment)
-        ran.warnings += [note] if note else []
-        ran.warnings += _left_warnings(out)
+        ran.warnings += [note] if note and not own else []
+        outs = [desk.folder(doc) / "out" for doc, _ in zip(docs, results)]
+        for out in outs:
+            ran.warnings += _left_warnings(out)
         if ran.result.status != SUCCESS:
             raise _error_of(ran.result)
         slots = gives_of(step, ctx._app_ctx.config.civex_dir)
-        got = ports.read_outputs(slots.values(), out, store)
-        ran.warnings += [_warning(w) for w in got.warnings]
+        gave: list[dict[str, Port]] = []
+        for out, result in zip(outs, results):
+            left = [s for s in slots.values() if s.name not in result.ports]
+            got = ports.read_outputs(left, out, store)
+            ran.warnings += [_warning(w) for w in got.warnings]
+            gave.append({**got.ports, **result.ports})
+        whole = split.joined(gave, store)
         ran.gave = {
-            name: ports.renamed(got.ports[slot.name], name)
+            name: ports.renamed(whole[slot.name], name)
             for name, slot in slots.items()
-            if slot.name in got.ports
+            if slot.name in whole
         }
     finally:
-        shutil.rmtree(desk.root / doc["id"], ignore_errors=True)
+        for doc in docs:
+            shutil.rmtree(desk.root / doc["id"], ignore_errors=True)
+    ctx.let_go()
+
+
+def _as_one(results: list[TaskResult], asked: int) -> TaskResult:
+    """How a step's tasks went, as one: a split step's first failure, named by
+    its chunk, is the step's."""
+    last = results[-1]
+    if asked == 1:
+        return last
+    error, status = last.error, last.status
+    if status != SUCCESS:
+        error = f"chunk {len(results)} of {asked}: {error or 'failed'}"
+    elif len(results) < asked:
+        status, error = FAILED, f"only {len(results)} of {asked} chunks were run"
+    phases: dict[str, float] = {}
+    for r in results:
+        for name, seconds in r.phases.items():
+            phases[name] = phases.get(name, 0.0) + seconds
+    return replace(
+        last,
+        status=status,
+        error=error,
+        seconds=sum(r.seconds for r in results),
+        log=[line for r in results for line in r.log][-_MAX_FAILED_LINES:],
+        environment=results[0].environment,
+        phases=phases,
+    )
+
+
+def _provenance(
+    docs: list[dict[str, Any]], result: TaskResult, ctx: WorkflowContext
+) -> dict[str, Any]:
+    """What a step's result came from, beside its ports' hashes: its task (all
+    but `env`, which names the run), what it looked up, and where its time went."""
+    tasks = [{k: v for k, v in doc.items() if k != "env"} for doc in docs]
+    text = json.dumps(tasks, sort_keys=True, separators=(",", ":"))
+    kept = {
+        "task": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "chunks": len(docs) if len(docs) > 1 else None,
+        "phases": {k: round(v, 3) for k, v in result.phases.items()},
+        "lookups": ctx.lookups,
+        "more_lookups": ctx.more_lookups,
+    }
+    return {k: v for k, v in kept.items() if v}
 
 
 def _warning(message: str) -> dict[str, Any]:
@@ -290,6 +375,7 @@ def run(
     only_step: str | None = None,
     gave: dict[str, dict[str, Port]] | None = None,
     store: ports.PortStore | None = None,
+    review: bool = False,
 ) -> list[dict[str, Any]]:
     """Run `wf` to its end and return its per-step execution records, in
     order, for the caller to persist on the job. On failure the records so far
@@ -304,16 +390,17 @@ def run(
 
     `only_step` (a trial of one step): runs that step and those it needs, the
     ones in `gave` (step id -> the ports it gave, in `store`) being taken as
-    already run. What each step gives is added to `gave`."""
+    already run. What each step gives is added to `gave`.
+
+    `review`: what would be saved is held for someone to approve, not saved
+    (`ctx.held`, `ctx.changes.ops`)."""
     made: Path | None = None
-    if ctx.gate is None:
-        ctx.gate = ChangeGate(None)
     if ctx.run_dir is None:
         made = ctx.run_dir = new_run_dir()
     store = store or port_store(ctx, ctx.run_dir / "ports")
     gave = {} if gave is None else gave
     try:
-        return _run(
+        done = _run(
             wf,
             ctx,
             dict((input_data or {}).get("__input__") or {}),
@@ -323,12 +410,48 @@ def run(
             gave,
             store,
         )
+        _save(ctx, review, done)
+        return done
     finally:
         if ctx.job_id is not None:
             RUNS.finished(ctx.job_id)
         if made is not None:
             shutil.rmtree(made, ignore_errors=True)
             ctx.run_dir = None
+
+
+def _save(ctx: WorkflowContext, review: bool, done: list[dict[str, Any]]) -> None:
+    """Save what the Save steps queued, each one's row in `done` saying what
+    became of it. What goes wrong is that step's failure."""
+    rows = {row["step_id"]: row for row in done}
+
+    def said(
+        step: str, outputs: dict[str, Any] | None, error: Exception | None
+    ) -> None:
+        row = rows[step]
+        if error is not None:
+            _failed_at(error, step, done)
+            row["status"], row["error"] = "failed", str(error)
+            log.error("  [%s] ✗ %s", step, error)
+            live.say(step, "failed", row["duration_seconds"])
+            return
+        kept = {**(row["outputs"] or {}), **(outputs or {})}
+        new = [_warning(w) for w in kept.pop("warnings", []) if isinstance(w, str)]
+        old = (row["outputs"] or {}).get("warnings") or []
+        row["outputs"] = {**kept, **({"warnings": [*old, *new]} if old or new else {})}
+
+    ctx.pending.save(ctx, review, said)
+    if ctx.held:  # nothing was made: its records are only what they would be
+        for queued in ctx.pending.saves:
+            rows[queued.step]["outputs"].pop("records_saved", None)
+    not_saved.with_nothing_saved(done)
+
+
+def _failed_at(e: Exception, step: str, done: list[dict[str, Any]]) -> None:
+    """Name the step `e` happened in: a run's error that doesn't is close to
+    useless."""
+    e.envelope = ErrorEnvelope.from_exception(e, step=step)  # type: ignore[attr-defined]
+    e.step_executions = done  # type: ignore[attr-defined]
 
 
 def _run(
@@ -362,6 +485,8 @@ def _run(
             stopped.step_executions = done  # type: ignore[attr-defined]
             raise stopped
 
+        ran = _Ran()
+
         def record(
             status: str,
             *,
@@ -381,12 +506,12 @@ def _run(
                 duration_seconds=seconds,
                 error=error,
                 depends_on=sorted(deps[step.id]),
+                provenance=ran.provenance or None,
             )
             done.append(execution.to_dict())
             live.say(step.id, "done" if status == "success" else status, seconds)
 
         t = time.monotonic()
-        ran = _Ran()
         try:
             needed = {step.gets.get(s, s) for s in _needed_slots(step, civex_dir)}
             why = _why_skipped(wf, step, have, skipped, needed, store)
@@ -412,9 +537,6 @@ def _run(
                 timeout = min(timeout, left)
             _run_step(wf, step, ctx, have, store, timeout, ran)
         except Exception as e:
-            # The one place that knows which step was running: a job error that
-            # doesn't name it is close to useless.
-            e.envelope = ErrorEnvelope.from_exception(e, step=step.id)  # type: ignore[attr-defined]
             lines = ran.result.log if ran.result else []
             for line in lines[-_MAX_FAILED_LINES:]:
                 log.info("  [%s] %s", step.id, line)
@@ -425,7 +547,7 @@ def _run(
                 outputs=_outputs(ran, store) or None,
                 error=str(e),
             )
-            e.step_executions = done  # type: ignore[attr-defined]
+            _failed_at(e, step.id, done)
             raise
         assert ran.result is not None
         for line in ran.result.log:

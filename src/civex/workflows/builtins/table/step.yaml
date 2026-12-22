@@ -1,6 +1,59 @@
 name: Table
 description: Reads a table from a spreadsheet or text file (CSV, TSV or Excel).
-config: {type: object}
+config:
+  type: object
+  properties:
+    delimiter:
+      type: string
+      default: auto
+      title: Columns separated by
+      description: >-
+        auto (whichever the file uses), one character, or comma, tab, semicolon, pipe or
+        space. Excel files need none.
+    delimiters:
+      type: array
+      minItems: 1
+      items: {type: string, minLength: 1}
+      title: Split on any of
+      description: Several separators that all split a line. Used instead of delimiter.
+      x-civex: {advanced: true}
+    merge_delimiters:
+      type: boolean
+      title: Repeated separators count as one
+      description: Left out, on when a space is a separator.
+      x-civex: {advanced: true}
+    encoding:
+      type: string
+      default: utf-8
+      title: Text encoding
+      x-civex: {advanced: true}
+    sheet:
+      type: string
+      title: Sheet
+      description: Which sheet of an Excel file to read. Left out, the first.
+      x-civex: {advanced: true}
+    as_text:
+      type: boolean
+      default: false
+      title: Keep every value as written
+      description: Every column is text, with nothing worked out. 007 stays 007.
+      x-civex: {advanced: true}
+    skip_rows:
+      type: integer
+      minimum: 0
+      default: 0
+      title: Skip this many rows after the headings
+      x-civex: {advanced: true}
+    max_rows:
+      type: integer
+      minimum: 0
+      title: Read at most this many rows
+      x-civex: {advanced: true}
+    only_columns:
+      type: array
+      items: {type: string}
+      title: Read only these columns
+      x-civex: {advanced: true}
 gets:
   - name: files
     kind: files

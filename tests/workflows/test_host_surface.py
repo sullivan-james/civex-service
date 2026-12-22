@@ -36,7 +36,11 @@ steps:
 
 def test_definitions_have_summary_and_a_stable_hash() -> None:
     defs, problems = list_definitions(
-        {"tag": _WF, "bad": "format: 2\nname: [", "dev": "format: 2\nname: d\nsteps: []"}
+        {
+            "tag": _WF,
+            "bad": "format: 2\nname: [",
+            "dev": "format: 2\nname: d\nsteps: []",
+        }
     )
     assert set(problems) == {"bad"}
     tag = next(d for d in defs if d.name == "tag")
@@ -49,9 +53,19 @@ def test_definitions_have_summary_and_a_stable_hash() -> None:
     assert changed[0].sha256 != tag.sha256
 
 
-def test_saving_narrows_nothing_until_save_steps_say_what_they_take() -> None:
-    (d,), _ = list_definitions({"tag": _WF})
-    assert save_capabilities(d) is None
+def test_saving_needs_what_its_save_steps_take() -> None:
+    save = "format: 2\nname: s\nsteps:\n  - id: keep\n    uses: civex/save\n"
+    files = (
+        "format: 2\nname: f\ninputs: {drop: {type: files}}\nsteps:\n"
+        "  - {id: keep, uses: civex/save, gets: {files: drop}}\n"
+    )
+    defs, problems = list_definitions({"tag": _WF, "s": save, "f": files})
+    assert problems == {}
+    assert {d.name: save_capabilities(d) for d in defs} == {
+        "tag": [],
+        "s": [p.WRITE_RECORDS],
+        "f": [p.WRITE_RECORDS, p.ADD_FILES],
+    }
 
 
 def test_next_fire() -> None:

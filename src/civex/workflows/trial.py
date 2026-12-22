@@ -8,7 +8,7 @@ before and after, the runs its saves would have started, and the steps as a
 run's page shows them. Nothing it writes stays: not the records, not their
 history, not the runs its saves queue.
 
-What a rollback can't take back: a plugin that reaches outside civex (sends a
+What a rollback can't take back: a step that reaches outside civex (sends a
 request, writes a file of its own) does so for real, and the bytes of a file a
 step stores stay in the object store with nothing pointing at them, for the
 next clean-up to remove.
@@ -122,20 +122,11 @@ class TrialResult:
     log: str | None = None
     # Records the run touched beyond `MAX_CHANGES`, not shown.
     more_changes: int = 0
-    # The changes shown are what the steps tried would change: no Apply step
-    # ran after them (a test of one code step), so a run would write them
-    # only at its Apply.
-    unapplied: bool = False
     # Files the steps need that are only on the server this project follows
-    # (`{record_id, sha256, filename, size}`): the test didn't run, since
-    # downloading them is a change the person chooses.
+    # (`{sha256, filename, size}`): the test stopped at the step that gets them,
+    # since downloading them is a change the person chooses.
     files_not_here: list[dict[str, Any]] = field(default_factory=list)
-    # Changes the workflow's `permissions.data` does not let a run save (left
-    # out of `changes`, as a run leaves them out), and what the trial wanted to change, as
-    # `may_change` entries ("Use what the test changed").
-    not_allowed: list[dict[str, Any]] = field(default_factory=list)
-    wanted: list[dict[str, Any]] = field(default_factory=list)
-    # What a run would save, per kind and field (`ChangeGate.save_stage`).
+    # What a run would save, per kind and field (`Changes.save_stage`).
     save: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -144,13 +135,10 @@ class TrialResult:
             "steps": self.steps,
             "changes": [c.to_dict() for c in self.changes],
             "more_changes": self.more_changes,
-            "unapplied": self.unapplied,
             "would_start": self.would_start,
             "error": self.error,
             "log": self.log,
             "files_not_here": self.files_not_here,
-            "not_allowed": self.not_allowed,
-            "wanted": self.wanted,
             "save": self.save,
         }
 
@@ -195,30 +183,6 @@ def try_workflow(
     if dataset is None:
         raise NotFoundError("The record's collection was not found")
 
-    # A test changes nothing without asking, downloading included: when the
-    # steps need files that are only on the server, it says which and stops
-    # before anything runs.
-    from civex.workflows import remote_files
-
-    away = remote_files.not_here(ctx, remote_files.needed(wf, [record], only_step))
-    if away:
-        n = len(away)
-        return TrialResult(
-            ok=False,
-            steps=[],
-            changes=[],
-            would_start={},
-            error=ErrorEnvelope(
-                kind="files_not_here",
-                message=(
-                    f"{away[0]['filename']} isn't on this computer."
-                    if n == 1
-                    else f"{n} files aren't on this computer."
-                ),
-            ).to_dict(),
-            files_not_here=away,
-        )
-
     key = (wf.name, str(record.id))
     given = (input_data or {}).get("__input__") or {}
     declared = wf.inputs or {}
@@ -231,7 +195,6 @@ def try_workflow(
     run_dir = new_run_dir()
     steps: list[dict[str, Any]] = []
     error: dict[str, Any] | None = None
-    unapplied = False
     after: dict[str, RecordDTO | None] = {}
     would_start: dict[str, int] = {}
     with capture_output() as log_buf:
@@ -269,10 +232,6 @@ def try_workflow(
                         gave=gave,
                         store=store,
                     )
-                if wf_ctx.pending:
-                    # Shown as the step would leave them; rolled back below.
-                    unapplied = True
-                    wf_ctx.pending.apply(wf_ctx)
             except Exception as e:
                 steps = getattr(e, "step_executions", None) or []
                 envelope = getattr(e, "envelope", None) or ErrorEnvelope.from_exception(
@@ -306,13 +265,11 @@ def try_workflow(
         steps=steps,
         changes=[c for c in changes if c is not None],
         would_start=would_start,
-        unapplied=unapplied,
         error=error,
         log=concise(log_buf.getvalue()) or None,
         more_changes=more_changes,
-        not_allowed=wf_ctx.gate.refused if wf_ctx.gate is not None else [],
-        wanted=wf_ctx.gate.wanted() if wf_ctx.gate is not None else [],
-        save=wf_ctx.gate.save_stage() if wf_ctx.gate is not None else None,
+        files_not_here=wf_ctx.files_not_here,
+        save=wf_ctx.changes.save_stage() if wf_ctx.pending.saves else None,
     )
 
 

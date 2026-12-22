@@ -16,9 +16,13 @@ triggers:
     fields: [subject]
 steps:
   - id: read
-    run: 'true'
+    uses: civex/records
+    config: {fields: [subject]}
+    gives: {rows: {slot: records}}
   - id: save
-    run: 'true'
+    uses: civex/save
+    gets: [rows]
+    config: {schema: doc, columns: {subject: title}}
 """
 
 
@@ -42,7 +46,6 @@ def _jobs(client: TestClient) -> list[dict]:
     return client.get("/api/jobs").json()
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_trial_says_what_would_change_and_keeps_nothing(client: TestClient) -> None:
     rid = _record(client, subject="Whale song", title="old")
     resp = client.post("/api/workflows/try", json={"content": _COPY, "record_id": rid})
@@ -62,7 +65,6 @@ def test_a_trial_says_what_would_change_and_keeps_nothing(client: TestClient) ->
     assert _jobs(client) == []
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_trial_names_the_runs_its_saves_would_start(client: TestClient) -> None:
     rid = _record(client, subject="a", title="b")
     client.put("/api/workflows/copy-subject", json={"content": _COPY})
@@ -71,10 +73,9 @@ def test_a_trial_names_the_runs_its_saves_would_start(client: TestClient) -> Non
 format: 2
 name: set-subject
 steps:
-  - id: read
-    run: 'true'
   - id: save
-    run: 'true'
+    uses: civex/save
+    config: {fields: {subject: other}}
 """
     resp = client.post("/api/workflows/try", json={"content": setter, "record_id": rid})
     assert resp.status_code == 200, resp.text
@@ -84,7 +85,7 @@ steps:
 
 def test_a_failing_step_is_reported_not_raised(client: TestClient) -> None:
     rid = _record(client, subject="a")
-    broken = _COPY.replace("run: 'true'\n  - id: save", "run: exit 1\n  - id: save")
+    broken = _COPY.replace("{fields: [subject]}", "{collection: study}")
     resp = client.post("/api/workflows/try", json={"content": broken, "record_id": rid})
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -98,7 +99,7 @@ def test_a_trial_checks_the_yaml_like_a_save(client: TestClient) -> None:
     resp = client.post(
         "/api/workflows/try",
         json={
-            "content": _COPY.replace("run: 'true'", "uses: civex/nope", 1),
+            "content": _COPY.replace("civex/records", "civex/nope"),
             "record_id": rid,
         },
     )
@@ -149,6 +150,8 @@ def test_trying_on_the_latest_records_needs_no_choice_and_keeps_nothing(
     body = resp.json()
     assert body["sampled"] is True
     assert [t["record_id"] for t in body["trials"]] == [first, later[1]]
+    afters = [t["result"]["changes"][0]["fields"][0]["after"] for t in body["trials"]]
+    assert afters == ["one!", "three"]
     for rid in [first, *later]:
         assert client.get(f"/api/records/{rid}").json()["data"]["title"] == "x"
     assert _jobs(client) == []
@@ -203,15 +206,35 @@ def test_a_step_script_is_read_and_saved_next_to_the_workflows(
 def test_a_trial_names_files_only_on_the_server(
     client: TestClient, monkeypatch
 ) -> None:
+    """The same answer the trial itself gives (`sync/test_workflow_remote_files`)."""
+    from civex.domain.exceptions import StepExecutionError
     from civex.workflows import remote_files
 
-    away = {"record_id": "r", "sha256": "a" * 64, "filename": "scan.csv", "size": 8}
-    monkeypatch.setattr(remote_files, "not_here", lambda ctx, files: [away])
+    away = {"sha256": "a" * 64, "filename": "scan.csv", "size": 8}
+
+    def bring(ctx, files) -> None:
+        ctx.files_not_here = [away]
+        raise StepExecutionError("scan.csv isn't here", kind="files_not_here")
+
+    monkeypatch.setattr(remote_files, "bring", bring)
     rid = _record(client, subject="Whale song", title="old")
-    resp = client.post("/api/workflows/try", json={"content": _COPY, "record_id": rid})
+    client.post(
+        "/api/schemas/doc/fields",
+        json={"name": "scan", "type": "file", "required": False},
+    )
+    client.patch(
+        f"/api/records/{rid}",
+        json={"data": {"scan": {"sha256": "a" * 64, "filename": "scan.csv", "size": 8}}},
+    )
+    reads = """\
+format: 2
+name: reads
+steps:
+  - {id: read, uses: civex/records, gives: {held: {slot: files}}}
+  - {id: table, uses: civex/table, gets: {files: held}}
+"""
+    resp = client.post("/api/workflows/try", json={"content": reads, "record_id": rid})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["ok"] is False
-    assert body["steps"] == []
-    assert body["error"]["kind"] == "files_not_here"
+    assert body["ok"] is False and body["error"]["kind"] == "files_not_here"
     assert body["files_not_here"] == [away]

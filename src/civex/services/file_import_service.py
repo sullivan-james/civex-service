@@ -1044,7 +1044,7 @@ class FileImportService:
         way Save as records matches rows."""
         if not names:
             return {}
-        from civex.workflows.builtins._table_rows import found_by_key
+        from civex.workflows.builtins.rows import found_by_key
 
         dtypes, tz = self._keying(spec)
         # Dates and datetimes are asked for as stored (a datetime as its UTC
@@ -1061,20 +1061,18 @@ class FileImportService:
         ]
         if not asks:
             return {}
-        found = found_by_key(
-            wctx, spec.collection, spec.kind, "", {n: dtypes[n] for n in names}, asks
-        )
+        found = found_by_key(wctx, spec.collection, spec.kind, "", names, asks)
         out: dict[tuple, list[tuple[str | None, str]]] = {}
         for records in found.values():
             for record in records:
-                data = record.get("data") or {}
+                data = record.data or {}
                 key = fi.values_key(data, dtypes, tz)
                 if key is None:
                     continue
                 # A record with these values and no file is one too: its
                 # file is "another" (none), to be filled or left.
                 for sha in _shas_in(data.get(spec.file_field)) or [""]:
-                    out.setdefault(key, []).append((str(record["id"]), sha))
+                    out.setdefault(key, []).append((str(record.id), sha))
         return out
 
     # -- deciding later -------------------------------------------------------

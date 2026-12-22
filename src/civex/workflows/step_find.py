@@ -21,6 +21,7 @@ as a missing one), and a file only through the record that holds it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import socket
@@ -113,9 +114,27 @@ def _serve_one(ctx: Any, conn: socket.socket) -> None:
         except Exception:  # noqa: BLE001 - the step gets a message, the log the cause
             log.exception("step find failed")
             answer = _reply([], {"ok": False, "error": "the lookup failed"})
+        ctx.let_go()  # no transaction stays open while the step works
         conn.sendall(answer)
     except OSError:
         return  # the step went away; nothing to tell
+
+
+#: Lookups one step's record names; the rest are counted.
+MAX_NOTED = 1000
+_QUERY_CHARS = 2000
+
+
+def note_lookup(ctx: Any, verb: str, query: Any, rows: int, sha256: str) -> None:
+    """Keep on the run what a step asked the project and what it was told, as
+    the answer's hash: the one way a run says what it read beside its ports."""
+    if len(ctx.lookups) >= MAX_NOTED:
+        ctx.more_lookups += 1
+        return
+    asked = json.dumps(query, sort_keys=True, default=str, ensure_ascii=False)
+    ctx.lookups.append(
+        {"verb": verb, "query": asked[:_QUERY_CHARS], "rows": rows, "sha256": sha256}
+    )
 
 
 class _Refused(Exception):
@@ -144,11 +163,13 @@ def _request(raw: bytes) -> dict[str, Any]:
 
 def _answer(ctx: Any, raw: bytes) -> bytes:
     req = _request(raw)
-    if req["op"] == "get":
-        return _get(ctx, req)
-    if req["op"] == "file":
+    op, asked = req["op"], {k: v for k, v in req.items() if k not in ("v", "op")}
+    if op == "file":
         return _file(ctx, req)
-    return _find(ctx, req)
+    lines, trailer = (_get if op == "get" else _find)(ctx, req)
+    sha = hashlib.sha256(b"".join(lines)).hexdigest()
+    note_lookup(ctx, op, asked, len(lines), sha)
+    return _reply(lines, {"ok": True, "count": len(lines), **trailer})
 
 
 def _fields(fields: Any) -> list[str] | None:
@@ -185,14 +206,14 @@ def _records(ctx: Any, ids: list[str], size: int) -> Any:
     return svc.query_records_page(RecordQuery(ids=ids), limit=size, as_stored=True)
 
 
-def _get(ctx: Any, req: dict[str, Any]) -> bytes:
+def _get(ctx: Any, req: dict[str, Any]) -> tuple[list[bytes], dict[str, Any]]:
     ids, fields = _ids(req.get("ids")), _fields(req.get("fields"))
     lines = [_line(r, fields) for r in _records(ctx, ids, len(ids)).items]
     if sum(map(len, lines)) > MAX_RESPONSE_BYTES:
         raise _Refused(
             f"the records are over {MAX_RESPONSE_BYTES} bytes: ask for fewer"
         )
-    return _reply(lines, {"ok": True, "count": len(lines), "next": None})
+    return lines, {"next": None}
 
 
 def _file(ctx: Any, req: dict[str, Any]) -> bytes:
@@ -243,6 +264,8 @@ def _file(ctx: Any, req: dict[str, Any]) -> bytes:
             f"the file in '{field}' of record {rid} isn't here: its bytes "
             "haven't reached this place"
         ) from None
+    if offset == 0 and (length or not size):  # once: not its head, nor each piece
+        note_lookup(ctx, "file", {"record": rid, "field": field}, 1, sha)
     head = {
         "ok": True,
         "size": size,
@@ -254,7 +277,7 @@ def _file(ctx: Any, req: dict[str, Any]) -> bytes:
     return _reply([], head) + data
 
 
-def _find(ctx: Any, req: dict[str, Any]) -> bytes:
+def _find(ctx: Any, req: dict[str, Any]) -> tuple[list[bytes], dict[str, Any]]:
     from civex.domain.query import RecordQuery
 
     schema, where, fields = req.get("schema"), req.get("where") or [], req.get("fields")
@@ -290,7 +313,7 @@ def _find(ctx: Any, req: dict[str, Any]) -> bytes:
         if size == 1:
             raise _Refused(f"a record is over {MAX_RESPONSE_BYTES} bytes")
         size //= 2  # fewer records, so the page fits
-    return _reply(lines, {"ok": True, "count": len(lines), "next": page.next_cursor})
+    return lines, {"next": page.next_cursor}
 
 
 def _line(rec: Any, fields: list[str] | None) -> bytes:

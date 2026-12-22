@@ -1,7 +1,7 @@
 """Bringing a spreadsheet in as records: the wizard's one backend.
 
 There is no second import engine here. A spreadsheet is read by the Table step
-(`civex.table@1`) and saved by the Save-as-records step (`civex.save_records@1`),
+(`civex/table`) and saved by the Save step's `RowSaver`,
 exactly as a workflow would run them; this service only works out what to ask
 of them (which columns go in which fields, the fields to make first) and runs
 them a part of the file at a time, so a large file is never held whole and the
@@ -30,12 +30,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from civex.workflows.io_convert import to_invoke_form
 
 from civex.domain import permissions
 from civex.domain.exceptions import (
     NotFoundError,
-    StepExecutionError,
     ValidationError,
 )
 from civex.domain.naming import validate_name
@@ -49,8 +47,13 @@ from civex.domain.table_import import (
     infer_dtype,
 )
 from civex.workflows.workflow_context import WorkflowContext
-from civex.workflows.builtins import BUILTINS, run_builtin
-from civex.workflows.builtins.table import AUTO_DELIMITERS, detect_delimiter
+from civex.workflows.builtins.rows import Outcome, RowSaver
+from civex.workflows.builtins.table import (
+    AUTO_DELIMITERS,
+    Reading,
+    detect_delimiter,
+    read_table,
+)
 from civex.workflows.run_folder import new_run_dir, runs_folder
 
 if TYPE_CHECKING:
@@ -239,24 +242,16 @@ class ImportService:
         delimiters: list[str] | None = None,
         merge: bool | None = None,
     ) -> Any:
-        step = _step("civex.table@1")
-        config = step.config_model(
+        how = Reading(
             as_text=True,
             sheet=sheet,
             skip_rows=skip,
             max_rows=limit,
             only_columns=only,
-            **(
-                {"delimiters": delimiters, "merge_delimiters": merge}
-                if delimiters
-                else {"delimiter": "auto"}
-            ),
+            delimiters=delimiters,
+            merge_delimiters=merge if delimiters else None,
         )
-        try:
-            result = run_builtin(step, {"files": [file]}, config, self._workflow_ctx())
-        except StepExecutionError as e:
-            raise ValidationError(_plain(e)) from e
-        return to_invoke_form("table", result["table"])
+        return read_table(self._materialise(file["sha256"]), file["filename"], how)
 
     def inspect(
         self,
@@ -555,35 +550,29 @@ class ImportService:
             )
         if len(df) == 0:
             return ImportBatch(start, 0, 0, 0, 0, 0, [], True)
-        match_on = list(spec.match_on)
-        keys = [mapping[h] for h in mapping if mapping[h] in match_on]
-        inputs: dict[str, Any] = {"rows": df}
-        if start and keys and spec.if_exists != "add_new":
-            # Every mapped column, not only the keys: a row that could not
-            # be saved (a bad cell) does not hold its key either.
-            inputs["earlier"] = earlier
-        save = _step("civex.save_records@1")
-        config = save.config_model(
-            schema=spec.kind,
-            dataset=spec.collection,
-            match_on=match_on,
+        rows = RowSaver(
+            self._workflow_ctx(),
+            spec.kind,
+            spec.collection,
+            list(mapping),
+            match_on=spec.match_on,
+            mapping=mapping,
             if_exists=spec.if_exists,
-            field_mapping=mapping,
-            as_written=True,
             first_row=start + 2,  # the spreadsheet's own row number
         )
-        try:
-            out = run_builtin(save, inputs, config, self._workflow_ctx())
-        except StepExecutionError as e:
-            raise ValidationError(_plain(e)) from e
+        if earlier is not None:
+            # Every mapped column, not only the keys: a row that could not
+            # be saved (a bad cell) does not hold its key either.
+            rows.remember(earlier.to_dict("records"))
+        out = rows.save(df.to_dict("records"), Outcome())
         return ImportBatch(
             start=start,
             read=len(df),
-            created=int(out["created"]),
-            updated=int(out["updated"]),
-            unchanged=int(out["unchanged"]),
-            skipped=int(out["skipped"]),
-            problems=[str(p) for p in out["skipped_rows"]],
+            created=out.created,
+            updated=out.updated,
+            unchanged=out.unchanged,
+            skipped=out.skipped,
+            problems=out.skipped_rows,
             done=len(df) < limit,
         )
 
@@ -816,13 +805,3 @@ def _cell(v: Any) -> str:
     if isinstance(v, float) and v.is_integer():
         v = int(v)
     return str(v)
-
-
-def _step(step_id: str) -> Any:
-    return BUILTINS[step_id]
-
-
-def _plain(e: Exception) -> str:
-    """The reason in the words a person reads, without the step's wrapping."""
-    text = str(e)
-    return text.split(": ", 1)[1] if text.startswith("Step") and ": " in text else text

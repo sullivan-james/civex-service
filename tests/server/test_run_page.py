@@ -132,9 +132,7 @@ def test_each_step_says_what_it_got_gave_and_left_out(client: TestClient) -> Non
         "updated": 0,
         "unchanged": 0,
         "skipped": 8,
-        "unmatched": names,
-        "ambiguous": [],
-        "skipped_rows": [],
+        "unit": "file",
         "not_saved": [{"reason": reason, "count": 8, "examples": names}],
         "not_for_step": 0,
     }
@@ -149,7 +147,7 @@ def test_each_step_says_what_it_got_gave_and_left_out(client: TestClient) -> Non
             step_executions=[
                 {
                     "step_id": "files",
-                    "plugin": "civex.files@1",
+                    "plugin": "civex/records",
                     "status": "success",
                     "inputs": {"provided": files},
                     "outputs": {"files": files},
@@ -158,7 +156,7 @@ def test_each_step_says_what_it_got_gave_and_left_out(client: TestClient) -> Non
                 },
                 {
                     "step_id": "save-wavs",
-                    "plugin": "civex.save_records@1",
+                    "plugin": "civex/save",
                     "status": "success",
                     "inputs": {"files": files},
                     "outputs": {
@@ -166,7 +164,7 @@ def test_each_step_says_what_it_got_gave_and_left_out(client: TestClient) -> Non
                         "updated": 0,
                         "unchanged": 0,
                         "skipped": 0,
-                        "unmatched": [],
+                        "unit": "file",
                         "not_for_step": 0,
                     },
                     "duration_seconds": 0.2,
@@ -174,7 +172,7 @@ def test_each_step_says_what_it_got_gave_and_left_out(client: TestClient) -> Non
                 },
                 {
                     "step_id": "save-contours",
-                    "plugin": "civex.save_records@1",
+                    "plugin": "civex/save",
                     "status": "success",
                     "inputs": {"files": files},
                     "outputs": contours,
@@ -258,7 +256,6 @@ def _hosted(project_dir: Path, host) -> TestClient:
     return TestClient(app, raise_server_exceptions=False)
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_host_run_counts_its_records_per_step_and_is_undone_as_one_event(
     project_dir: Path, client: TestClient
 ) -> None:
@@ -613,7 +610,7 @@ def test_a_step_is_not_shown_to_a_caller_limited_to_some_collections(
     )
     c = TestClient(app, raise_server_exceptions=False)
     # Runs read the whole project, so a caller limited to some collections is
-    # refused the page outright; `readable_given` is the second line.
+    # refused the page outright.
     assert c.get("/api/runs/r1/steps/s").status_code == 403
 
 
@@ -725,12 +722,9 @@ def test_a_going_host_run_says_how_far_its_save_has_got(
     assert body["saving_progress"]["save"]["saved"] == 3
 
 
-@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_local_run_that_is_saving_says_how_far_and_its_steps_are_done(
     client: TestClient,
 ) -> None:
-    from civex.workflows.definition import WorkflowDef
-    from civex.workflows.pending import APPLY_STEP, with_implicit_apply
     from civex.workflows.progress import RUNS
 
     rid = _world(client)[0]
@@ -745,11 +739,7 @@ def test_a_local_run_that_is_saving_says_how_far_and_its_steps_are_done(
         job_id = str(job.id)
     finally:
         ctx.close()
-    import yaml
-
-    wf = with_implicit_apply(WorkflowDef.model_validate(yaml.safe_load(two)))
-    apply_id = next(s.id for s in wf.steps if s.plugin == APPLY_STEP)
-    RUNS.step_started(job_id, "w", apply_id, APPLY_STEP)
+    RUNS.step_started(job_id, "w", "t", "run")
     RUNS.saving(job_id, {"done": 2, "total": 7, "save": None})
     try:
         run = client.get(f"/api/runs/{job_id}").json()

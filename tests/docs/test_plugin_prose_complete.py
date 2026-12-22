@@ -9,14 +9,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from civex.workflows.builtins import BUILTINS
+from civex.workflows.interface import builtin_names
 
 PROSE_DIR = Path(__file__).resolve().parents[2] / "docs" / "_prose" / "plugins"
 MARKER = "<!-- civex:tables -->"
 
 
 def _registered_builtin_slugs() -> set[str]:
-    return {pid.removeprefix("civex.").partition("@")[0] for pid in BUILTINS}
+    return {name.removeprefix("civex/") for name in builtin_names()}
 
 
 def test_prose_files_match_registered_plugins() -> None:

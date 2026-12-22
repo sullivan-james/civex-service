@@ -70,6 +70,7 @@ def test_every_kind_of_port_is_handed_down(go) -> None:
     )
     make, use = go(CHAIN)
     assert (make["status"], use["status"]) == ("success", "success")
+    assert (make["depends_on"], use["depends_on"]) == ([], ["make"])
     assert make["outputs"]["ports"]["scores"]["count"] == 1
     assert make["outputs"]["ports"]["scores"]["columns"] == ["id", "score"]
     assert make["outputs"]["ports"]["parts"]["count"] == 1
@@ -198,18 +199,6 @@ def test_a_shared_step_brings_its_own_files_and_command(go) -> None:
 def test_a_server_without_a_runner_runs_nothing_itself(go) -> None:
     with pytest.raises(StepExecutionError, match="no step runner"):
         go('steps: [{id: s, run: "true"}]', place="server")
-
-
-@pytest.mark.parametrize(
-    "step",
-    [
-        "{id: s, uses: civex/save, config: {collection: study}}",
-        '{id: s, run: "true", gets: {t: t}, split: {by: t}}',
-    ],
-)
-def test_what_does_not_run_yet_says_so(go, step) -> None:
-    with pytest.raises((StepExecutionError, ValueError)):
-        go(f"steps: [{step}]")
 
 
 def test_the_runs_time_budget_covers_all_its_steps(go) -> None:
