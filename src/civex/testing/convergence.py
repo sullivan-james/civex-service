@@ -92,10 +92,11 @@ def edit_records(ctx, rng: random.Random, step: int, collection: str | None) -> 
         ctx.record_svc.purge(rng.choice(rows)["id"])
 
 
-def change_unit(ctx, rng: random.Random, step: int) -> None:
+def change_unit(ctx, rng: random.Random, step: int, mark: str = "") -> None:
     """Change the unit of a field that has one, while other devices may hold
     values entered in the old one. The unit lock refuses where this copy holds
-    a value for it: then add a new field in that unit, as its message says."""
+    a value for it: then add a new field in that unit, as its message says
+    (named apart by `mark`, so two copies acting in one step don't clash)."""
     if fields := _unit_fields(ctx):
         f = rng.choice(fields)
         unit = rng.choice([u for u in UNITS if u != f.restrictions["unit"]])
@@ -106,7 +107,7 @@ def change_unit(ctx, rng: random.Random, step: int) -> None:
         except ValidationError:
             ctx._session.rollback()
             ctx.schema_svc.add_field(
-                "encounter", f"len{step}", "float", restrictions={"unit": unit}
+                "encounter", f"len{step}{mark}", "float", restrictions={"unit": unit}
             )
 
 
@@ -273,7 +274,7 @@ def play(
             thin(authority)
         if rng.random() < 0.05:
             try:
-                change_unit(authority, rng, step)
+                change_unit(authority, rng, step, "a")
                 authority.commit()
             except CivexError:
                 authority._session.rollback()
@@ -288,8 +289,10 @@ def play(
                 )
             try:
                 who.sync_svc.sync()
-            except SyncError:
-                pass  # the network dropped it; it will be retried
+            except SyncError as e:
+                if e.status == 500 or not e.retryable:
+                    raise  # a fault, not the network: sync would stop here
+                # the network dropped it; it will be retried
 
     quiesce([*syncing, lagging])
     view.commit()
