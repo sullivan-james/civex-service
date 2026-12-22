@@ -198,6 +198,14 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **Two devices giving the same name to different fields, kinds of record,
+  collections or views could stop one of them syncing.** The second was refused
+  with a database error, and a device that then copied the project again failed
+  at every sync. Now the one the server doesn't have yet takes the next free
+  name (`mass_2`), formulas and templates that read it follow, and both are
+  kept. If the server refuses one first, it waits for review in plain words.
+  Anything else the database won't take in a copy becomes an item to review
+  instead of an error.
 - **A device could keep a record that was permanently deleted elsewhere.** One
   that purged a collection was not told of a record another device had moved
   into it; one that copied the project again kept whatever had an open review

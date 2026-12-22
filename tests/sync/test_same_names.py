@@ -36,10 +36,6 @@ def _plain(ctx) -> None:
         assert "constraint" not in (c.message or "").lower(), c.message
 
 
-# Not fixed yet: the later one is refused in the database's words, and a copy
-# that meets both stops the device's sync for good.
-pytestmark = pytest.mark.xfail(strict=True)
-
 KINDS = ["field", "schema", "dataset", "view"]
 MARKS = {"view": ("site", "depth")}
 
@@ -148,3 +144,50 @@ def test_what_names_the_one_that_gave_way_still_means_it(pair, authority):
         assert fields["mass"].dtype == "string"
         assert fields["mass_2"].dtype == "integer"
         assert fields["twice"].restrictions["expression"] == "mass_2 * 2"
+
+
+def test_what_names_the_authoritys_one_keeps_naming_it(pair, authority):
+    """The laptop's formula and record names read the laptop's field. The phone
+    copies the project again while it has a field of its own by that name: the
+    kind comes before its fields, and must not be taken for the phone's."""
+    laptop, phone, _ = pair
+    laptop.schema_svc.add_field("encounter", "mass", "integer")
+    laptop.schema_svc.add_field(
+        "encounter", "twice", "formula", restrictions={"expression": "mass * 2"}
+    )
+    laptop.schema_svc.update("encounter", display_template="{mass}")
+    laptop.commit()
+    laptop.sync_svc.sync()
+    _make(phone, "field", "mass", "phone")
+    authority.sync_repo._meta_row().feed_floor = authority.sync_repo.head_seq()
+    authority.commit()
+    phone.sync_svc.sync()
+    assert phone.sync_repo.count_pending() == 0
+    for item in phone.sync_svc.conflicts():
+        phone.sync_svc.resolve_conflict(item.id, "retry")
+    for ctx in (phone, laptop, phone):
+        ctx.sync_svc.sync()
+    for ctx in (authority, laptop, phone):
+        kind = ctx.schema_svc.get("encounter")
+        fields = {f.name: f for f in kind.fields}
+        assert kind.display_template == "{mass}"
+        assert fields["twice"].restrictions["expression"] == "mass * 2"
+        assert (fields["mass"].dtype, fields["mass_2"].dtype) == ("integer", "string")
+
+
+def test_a_copy_meets_names_that_changed_hands(pair, authority):
+    """Nobody clashed: a field was renamed and another took its name while the
+    phone was away. The copy writes the second while the phone still has the
+    first under it."""
+    laptop, phone, _ = pair
+    laptop.schema_svc.update_field("encounter", "depth", new_name="deep")
+    laptop.commit()
+    laptop.schema_svc.add_field("encounter", "depth", "string")
+    laptop.schema_svc.update_field("encounter", "site", new_name="place")
+    laptop.schema_svc.update_field("encounter", "deep", new_name="site")
+    laptop.commit()
+    laptop.sync_svc.sync()
+    authority.sync_repo._meta_row().feed_floor = authority.sync_repo.head_seq()
+    authority.commit()
+    phone.sync_svc.sync()
+    assert differences(snapshots(authority), snapshots(phone)) == []

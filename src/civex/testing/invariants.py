@@ -20,7 +20,13 @@ from typing import Any
 from civex.domain.exceptions import CivexError
 from civex.domain.templating import referenced_names
 
-from civex.testing.convergence import change_unit, differences, play, scratch
+from civex.testing.convergence import (
+    badly_said,
+    change_unit,
+    differences,
+    play,
+    scratch,
+)
 from civex.testing.peers import snapshots
 
 
@@ -136,7 +142,7 @@ def act(ctx, rng: random.Random, step: int) -> None:
         elif choice == "scratch":
             scratch(ctx, step)
         elif choice == "unit":
-            change_unit(ctx, rng, step)
+            change_unit(ctx, rng)
         elif choice == "move_record":
             # An encounter (with its samples) or a note to the other collection.
             schema = rng.choice(["encounter", "note"])
@@ -268,6 +274,6 @@ def scenario(project, authority, seed, steps: int = 40) -> list[str]:
             f"{name} differs: {d}"
             for d in differences(snapshots(against), snapshots(ctx))
             if d.split()[1].rstrip(":") not in waiting
-        ]
+        ] + badly_said(ctx)
     played[-1][1].close()
     return problems

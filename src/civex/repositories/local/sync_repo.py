@@ -6,7 +6,9 @@ is how a change made on one machine is reproduced on another."""
 
 from __future__ import annotations
 
+import itertools
 import json
+import logging
 import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -71,6 +73,7 @@ from civex.domain.file_types import FileTypeRule, kind_of
 from civex.domain.file_refs import named_file_refs
 from civex.domain.audit_diff import SLIM, entry_snapshots
 from civex.domain.merge import value_at
+from civex.domain.naming import MAX_NAME_LENGTH
 from civex.domain.sync_page import ACTION_ENTRIES_MAX, budget, take
 from civex.domain import units
 from civex.repositories.local import _unit_stamps as unit_stamps
@@ -102,6 +105,8 @@ from civex.repositories.local.dashboard_repo import _to_dto as _dashboard_dto
 from civex.repositories.local.note_repo import _to_dto as _note_dto
 from civex.repositories.local.view_repo import _to_dto as _view_dto
 
+log = logging.getLogger(__name__)
+
 _MODELS: dict[str, Any] = {
     "schema": Schema,
     "field": Field,
@@ -110,6 +115,13 @@ _MODELS: dict[str, Any] = {
     "dashboard": Dashboard,
     "record": Record,
     "note": RecordNote,
+}
+# The kinds of which only one may have a name, and within what (None: the project).
+_NAMED: dict[str, str | None] = {
+    "schema": None,
+    "dataset": None,
+    "field": "schema_id",
+    "view": "schema_id",
 }
 # A column PostgreSQL maintains itself (a trigger), or one that is this copy's
 # own; never written from a snapshot.
@@ -220,7 +232,7 @@ class LocalSyncRepository:
             # back the session refuses further work.
             nested.rollback()
             self.forget_held()  # bulk writes it undid aren't seen by held rows
-            raise ValidationError(_brief(e)) from e
+            raise ValidationError(_plainly(e)) from e
         except BaseException:
             nested.rollback()
             self.forget_held()
@@ -2281,6 +2293,50 @@ class LocalSyncRepository:
             dicts = [_record_dto(r).to_dict() for r in rows]
         return [wire_state(kind, d) or {} for d in dicts]
 
+    def name_holder(self, kind: str, snap: dict[str, Any]) -> uuid.UUID | None:
+        """The other thing here that has the name `snap` gives its own, where
+        only one may (`_NAMED`)."""
+        if kind not in _NAMED or (kind == "field" and snap.get("deleted_at")):
+            return None
+        model = _MODELS[kind]
+        query = select(model.id).where(
+            model.name == snap["name"], model.id != _uuid_or_none(snap["id"])
+        )
+        if within := _NAMED[kind]:
+            query = query.where(getattr(model, within) == _uuid_or_none(snap[within]))
+        if kind == "field":
+            query = query.where(Field.deleted_at.is_(None))
+        return self._s.scalar(query)
+
+    def free_name(self, kind: str, name: str) -> str:
+        """`name` with the first number after it that makes it nobody's."""
+        taken = set(self._s.scalars(select(_MODELS[kind].name)))
+        return next(
+            free
+            for n in itertools.count(2)
+            if (free := f"{name[: MAX_NAME_LENGTH - len(str(n)) - 1]}_{n}") not in taken
+        )
+
+    def rename_unsent(self, kind: str, holder: uuid.UUID, name: str) -> None:
+        """Give this thing another name, and say it in its changes still to be
+        sent: as if it had been called that from the start."""
+        row = self._s.get_one(_MODELS[kind], holder)
+        old, row.name = row.name, name
+        for row in self._s.scalars(
+            select(AuditLog).where(
+                AuditLog.entity_id == holder,
+                AuditLog.sync_state.in_(("pending", "seeding")),
+                AuditLog.hub_seq.is_(None),
+            )
+        ):
+            row.old_data = _renamed(row.old_data, "name", old, name)
+            row.new_data = _renamed(row.new_data, "name", old, name)
+            if change := (row.delta or {}).get("name"):
+                for side in ("before", "after"):
+                    change = _renamed(change, side, old, name)
+                row.delta = {**(row.delta or {}), "name": change}
+        self._s.flush()
+
     def apply_snapshot(self, kind: str, snap: dict[str, Any]) -> None:
         """Make the thing in `snap` exist as it describes, with its own id."""
         model = _MODELS[kind]
@@ -3592,10 +3648,20 @@ def _coerce(column: Any, value: Any) -> Any:
     return value
 
 
-def _brief(error: Exception) -> str:
-    """The first line of what the database said, without the SQL."""
-    text_ = str(getattr(error, "orig", error)).strip().splitlines()
-    return text_[0] if text_ else "A rule of the database was broken"
+def _renamed(data: Any, key: str, old: str, new: str) -> Any:
+    return {**data, key: new} if data and data.get(key) == old else data
+
+
+def _plainly(error: Exception) -> str:
+    """What the database refused, in a person's words (a person reads it: it
+    becomes the reason of a refusal); its own are logged."""
+    said = str(getattr(error, "orig", error)).strip()
+    log.warning("sync: the database refused a change: %s", said)
+    if "foreign key" in said.lower():
+        return "Something it belongs to, or that belongs to it, is not there"
+    if "unique" in said.lower():
+        return "Another one with the same name or key is already there"
+    return "It holds a value that can't be stored"
 
 
 def _device_dto(row: SyncDevice) -> SyncDeviceDTO:

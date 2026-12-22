@@ -1758,7 +1758,7 @@ class SyncService:
         try:
             self._commit()
         except Exception:  # noqa: BLE001 - nothing to save; the error matters more
-            pass
+            self._repo.rollback()  # (or nothing more can be written, or said)
 
     @_closes_transports
     def _sync(self) -> SyncReport:
@@ -2493,17 +2493,35 @@ class SyncService:
         except ValidationError as e:
             if self._repo.purged_here(entry):
                 return  # of a thing purged since: there is nothing to do
-            self._repo.add_conflict(
-                kind="not_applied",
-                entity_type=entry.entity_type,
-                entity_id=entry.entity_id,
-                field=None,
-                yours=None,
-                theirs=entry.new_data,
+            self._not_applied(
+                entry.entity_type,
+                entry.entity_id,
+                entry.new_data,
+                e,
                 op_id=entry.id,
                 device_name=entry.actor,
-                message=f"Could not apply a change from the server: {e}",
             )
+
+    def _not_applied(
+        self,
+        kind: str,
+        entity_id: uuid.UUID,
+        theirs: dict[str, Any] | None,
+        why: ValidationError,
+        op_id: uuid.UUID | None = None,
+        device_name: str | None = None,
+    ) -> None:
+        self._repo.add_conflict(
+            kind="not_applied",
+            entity_type=kind,
+            entity_id=entity_id,
+            field=None,
+            yours=None,
+            theirs=theirs,
+            op_id=op_id,
+            device_name=device_name,
+            message=f"Could not apply a change from the server: {why}",
+        )
 
     def _recheck_cited_lacks(self, entry: SyncEntry) -> None:
         """A change from the authority to a record that cites a file it said
@@ -4708,11 +4726,12 @@ class SyncService:
         ids = {s["id"] for s in snaps}
         above = {p for s in snaps if (p := _sits_under(kind, s))}
         present = self._repo.existing_ids(kind, ids | above)
-        self._write_page(kind, snaps, waiting, present)
-        if kind == "record":
-            # One the authority lacks (refused, kept here) may sit under one of
-            # these, and what is beneath it may be on a later page.
-            self._records.follow_parents([uuid.UUID(i) for i in ids & present])
+        with self._repo.savepoint():
+            self._write_page(kind, snaps, waiting, present)
+            if kind == "record":
+                # One the authority lacks (refused, kept here) may sit under one
+                # of these, and what is beneath it may be on a later page.
+                self._records.follow_parents([uuid.UUID(i) for i in ids & present])
 
     def _write_page(
         self,
@@ -4752,7 +4771,13 @@ class SyncService:
                 break
             queue = late
         if batch:
-            self._repo.insert_records(batch)
+            try:
+                with self._repo.savepoint():
+                    self._repo.insert_records(batch)
+            except ValidationError:  # one of them: each by itself says which
+                for snap in batch:
+                    self._join_one(kind, snap, present, waiting)
+                return
             present.update(arriving)
             for snap in batch:
                 for held in waiting.pop(snap["id"], ()):
@@ -4774,7 +4799,13 @@ class SyncService:
         ready = [snap]
         while ready:
             item = ready.pop()
-            self._repo.apply_snapshot(kind, item)
+            try:
+                with self._repo.savepoint():
+                    self._applier.write(kind, item)
+            except ValidationError as e:
+                # (The feed past the copy may still bring what it lacks.)
+                self._not_applied(kind, uuid.UUID(item["id"]), item, e)
+                continue
             present.add(item["id"])
             ready.extend(waiting.pop(item["id"], ()))
 
@@ -5064,7 +5095,7 @@ class SyncService:
         held = self._authority_holds(structure, read)
         for (kind, thing_id), state in held.items():
             if state is not None:
-                self._applier.apply_state(kind, thing_id, state)
+                self._applier.take(kind, thing_id, state)
             elif not (self._repo.snapshot(kind, thing_id) or {}).get("deleted_at"):
                 self._applier.apply_delete(kind, thing_id, datetime.now(timezone.utc))
         self._repo.resolve_conflicts([c.id for c in open_], "theirs")

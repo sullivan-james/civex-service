@@ -199,6 +199,7 @@ Storage → **Collections**.
 | A delete of a record someone added something **beneath** | The record is kept |
 | A change the authority **refuses** | Kept on your device with the reason |
 | Two **schema** changes | Applied in the order the authority receives them |
+| Two things given the **same name** (a field, schema, collection or view) | Both are kept: the one that reaches the authority second becomes `name_2` |
 
 Nothing is lost: a value that didn't go in stays on the device that made it until
 someone decides.

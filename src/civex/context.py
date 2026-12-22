@@ -897,7 +897,7 @@ def build_context(
     # A copy that was told it may read only some collections holds only some
     # of the records: what it finds says nothing of the rest.
     quality_svc.partial = lambda: sync_repo.readable() is not None
-    applier = SyncApplier(sync_repo, audit_repo)
+    applier = SyncApplier(sync_repo, audit_repo, schema_svc)
     device_keys = DeviceKeys(sync_repo)
     file_svc.tickets = UploadTickets(
         secret=lambda: device_keys.derived_secret("upload-ticket"),

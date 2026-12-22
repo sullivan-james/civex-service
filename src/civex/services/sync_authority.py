@@ -1685,6 +1685,11 @@ class SyncAuthorityService:
             elif kind in ("schema", "field"):
                 # Judged against what this server holds, before it is written.
                 self._rules.check_structure_state(kind, eid, final)
+            if self._repo.name_holder(kind, final) is not None:
+                raise ValidationError(
+                    f"There is already a {_CALLED[kind]} named '{final['name']}' "
+                    "on the server"
+                )
             self._applier.apply_state(kind, eid, final)
         elif entry.action == "delete":
             if head is not None and head.get("deleted_at"):
@@ -2017,6 +2022,12 @@ class SyncAuthorityService:
         return hlc.tick(self._repo.latest_hlc(), _now_ms())
 
 
+_CALLED = {
+    "schema": "schema",
+    "dataset": "collection",
+    "field": "field",
+    "view": "view",
+}
 NOT_WHOLE = "Something was added beneath it meanwhile"
 
 

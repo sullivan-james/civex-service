@@ -12,6 +12,7 @@ a failing seed replays it."""
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import random
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -92,11 +93,12 @@ def edit_records(ctx, rng: random.Random, step: int, collection: str | None) -> 
         ctx.record_svc.purge(rng.choice(rows)["id"])
 
 
-def change_unit(ctx, rng: random.Random, step: int, mark: str = "") -> None:
+def change_unit(ctx, rng: random.Random) -> None:
     """Change the unit of a field that has one, while other devices may hold
     values entered in the old one. The unit lock refuses where this copy holds
-    a value for it: then add a new field in that unit, as its message says
-    (named apart by `mark`, so two copies acting in one step don't clash)."""
+    a value for it: then add a new field in that unit, as its message says,
+    under the first name free here, so copies that don't know of each other's
+    often give theirs the same one."""
     if fields := _unit_fields(ctx):
         f = rng.choice(fields)
         unit = rng.choice([u for u in UNITS if u != f.restrictions["unit"]])
@@ -106,8 +108,10 @@ def change_unit(ctx, rng: random.Random, step: int, mark: str = "") -> None:
             )
         except ValidationError:
             ctx._session.rollback()
+            taken = {f.name for f in ctx.schema_svc.get("encounter").fields}
+            name = next(n for i in itertools.count() if (n := f"len{i}") not in taken)
             ctx.schema_svc.add_field(
-                "encounter", f"len{step}{mark}", "float", restrictions={"unit": unit}
+                "encounter", name, "float", restrictions={"unit": unit}
             )
 
 
@@ -146,7 +150,7 @@ def act(ctx, rng: random.Random, step: int) -> None:
         elif choice == "move":
             move(ctx, rng)
         elif choice == "unit":
-            change_unit(ctx, rng, step)
+            change_unit(ctx, rng)
         elif choice == "rename":
             names = [f.name for f in ctx.schema_svc.get("encounter").fields]
             old = rng.choice(names)
@@ -200,6 +204,15 @@ def open_items(ctx) -> set[str]:
         for c in ctx.sync_svc.conflicts()
         if c.status == "open" and c.kind in ("rejected", "unfit")
     }
+
+
+def badly_said(ctx) -> list[str]:
+    """What a device tells a person in the database's words, not theirs."""
+    return [
+        f"{ctx.config.project_root.name} says: {c.message}"
+        for c in ctx.sync_svc.conflicts()
+        if "constraint" in (c.message or "").lower()
+    ]
 
 
 def differences(
@@ -274,7 +287,7 @@ def play(
             thin(authority)
         if rng.random() < 0.05:
             try:
-                change_unit(authority, rng, step, "a")
+                change_unit(authority, rng)
                 authority.commit()
             except CivexError:
                 authority._session.rollback()
@@ -310,6 +323,6 @@ def scenario(project, authority, seed, steps: int = 40) -> list[str]:
         problems += [
             f"{name} differs from the authority: {d}"
             for d in differences(snapshots(against), snapshots(ctx), open_items(ctx))
-        ]
+        ] + badly_said(ctx)
     played[-1][1].close()
     return problems

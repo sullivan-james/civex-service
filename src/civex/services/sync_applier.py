@@ -12,6 +12,7 @@ makes it.
 from __future__ import annotations
 
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import Any
 
@@ -19,6 +20,7 @@ from civex.domain.audit_diff import AFTER, apply_delta
 from civex.domain.exceptions import ValidationError
 from civex.domain.sync import SyncEntry
 from civex.repositories.protocols import AuditRepository, SyncRepository
+from civex.services.schema_service import SchemaService
 
 
 def stamp_of(entry: SyncEntry) -> datetime:
@@ -31,12 +33,49 @@ def stamp_of(entry: SyncEntry) -> datetime:
 
 
 class SyncApplier:
-    def __init__(self, repo: SyncRepository, audit: AuditRepository) -> None:
+    def __init__(
+        self, repo: SyncRepository, audit: AuditRepository, schemas: SchemaService
+    ) -> None:
         self._repo = repo
         self._audit = audit
+        self._schemas = schemas
 
     def head(self, kind: str, entity_id: uuid.UUID) -> dict[str, Any] | None:
         return self._repo.snapshot(kind, entity_id)
+
+    def take(self, kind: str, entity_id: uuid.UUID, state: dict[str, Any]) -> None:
+        """`apply_state` of what the authority says: it has the name it gives."""
+        self._make_way(kind, state)
+        self.apply_state(kind, entity_id, state)
+
+    def write(self, kind: str, state: dict[str, Any]) -> None:
+        """Write one thing of a copy of the authority: just as it is there, with
+        nothing it takes with it (that is in the copy as well)."""
+        self._make_way(kind, state)
+        self._repo.apply_snapshot(kind, state)
+
+    def _make_way(self, kind: str, state: dict[str, Any]) -> None:
+        """Free the name the authority gives this. What has it here takes
+        another: it is this device's own (not sent yet, or refused), and goes
+        in beside this one, or, in a copy, is not yet as the authority has it."""
+        holder = self._repo.name_holder(kind, state)
+        if holder is None:
+            return
+        name = self._repo.free_name(kind, state["name"])
+        mine = self._repo.dirty_entities() if kind == "field" else set()
+        owner = (
+            self._schemas.get_by_id(uuid.UUID(state["schema_id"]))
+            if (kind, holder) in mine
+            else None
+        )
+        # What this device wrote that names its own field means that one, not
+        # this. What came from the authority means the authority's.
+        with (
+            self._schemas.renaming_field(owner, state["name"], name, mine)
+            if owner
+            else nullcontext()
+        ):
+            self._repo.rename_unsent(kind, holder, name)
 
     def apply_state(
         self, kind: str, entity_id: uuid.UUID, state: dict[str, Any]
@@ -92,13 +131,13 @@ class SyncApplier:
             current = self._repo.snapshot(entry.entity_type, entry.entity_id)
             if current is None:
                 raise ValidationError("It is not here to change")
-            self.apply_state(
+            self.take(
                 entry.entity_type,
                 entry.entity_id,
                 apply_delta(current, entry.delta, AFTER),
             )
         elif entry.action in ("create", "update", "restore") and entry.new_data:
-            self.apply_state(entry.entity_type, entry.entity_id, entry.new_data)
+            self.take(entry.entity_type, entry.entity_id, entry.new_data)
         elif entry.action == "delete":
             self.apply_delete(entry.entity_type, entry.entity_id, stamp_of(entry))
         elif entry.action == "purge":
