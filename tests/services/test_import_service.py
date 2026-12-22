@@ -13,11 +13,11 @@ import time
 
 import pytest
 
+from civex.domain.coerce import coerce_cell
 from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.table_import import (
     ColumnChoice,
     ImportSpec,
-    coerce_cell,
     derive_key,
     infer_dtype,
 )

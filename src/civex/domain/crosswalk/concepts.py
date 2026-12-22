@@ -50,6 +50,11 @@ STRUCTURAL: frozenset[str] = frozenset(
         "bundle",
         "history",
         "workflow",
+        # A workflow step's ports (`civex.workflows.ports`) and their kinds.
+        "workflow.port",
+        "workflow.port.table",
+        "workflow.port.files",
+        "workflow.port.value",
         "note",
     }
 )

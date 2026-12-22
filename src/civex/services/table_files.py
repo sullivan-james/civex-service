@@ -22,16 +22,18 @@ def write_table(
     batches: Iterable[list[dict[str, Any]]],
     sheet: str = "Sheet",
     points: Collection[str] = (),
+    newline: str = "\r\n",
 ) -> int:
     """Write the rows to `dest` in `fmt`; returns how many rows were written. A
     row is a dict keyed by column; a value it lacks is blank. In a text or
     spreadsheet format each column in `points` (a location) is followed by
-    `<column>_lat` and `<column>_lon`; json and jsonl keep the GeoJSON alone."""
+    `<column>_lat` and `<column>_lon`; json and jsonl keep the GeoJSON alone.
+    csv and tsv lines end in `newline` (RFC 4180's CRLF unless asked)."""
     tables.check_format(fmt)
     if points and fmt not in ("json", "jsonl"):
         columns, batches = _split_points(columns, batches, points)
     if fmt in tables.TEXT_FORMATS:
-        return _write_delimited(dest, fmt, columns, batches)
+        return _write_delimited(dest, fmt, columns, batches, newline)
     if fmt == "xlsx":
         return _write_xlsx(dest, columns, batches, sheet)
     return _write_json(dest, fmt, batches)
@@ -67,11 +69,17 @@ def _split_points(
 
 
 def _write_delimited(
-    dest: Path, fmt: str, columns: list[str], batches: Iterable[list[dict[str, Any]]]
+    dest: Path,
+    fmt: str,
+    columns: list[str],
+    batches: Iterable[list[dict[str, Any]]],
+    newline: str,
 ) -> int:
     count = 0
     with dest.open("w", encoding="utf-8", newline="") as out:
-        writer = csv.writer(out, delimiter="\t" if fmt == "tsv" else ",")
+        writer = csv.writer(
+            out, delimiter="\t" if fmt == "tsv" else ",", lineterminator=newline
+        )
         writer.writerow(columns)
         for rows in batches:
             for row in rows:

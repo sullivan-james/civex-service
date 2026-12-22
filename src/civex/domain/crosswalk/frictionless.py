@@ -587,6 +587,70 @@ def write_package(doc: ReleasePackage, out: TextIO) -> None:
     out.write("\n ]\n}\n")
 
 
+# -- a workflow step's ports -----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Port:
+    """A Table, Files or Value a workflow step gets or gives, as it lies
+    beside `datapackage.json` (`civex.workflows.ports` has the paths)."""
+
+    name: str
+    kind: str  # table | files | value
+    #: The port's own hash (a table's csv and types together; a folder's
+    #: listing), not any one file's.
+    sha256: str
+    #: What it is made of: a table's csv, a value's txt, a folder's files.
+    files: tuple[FileResource, ...]
+    #: A table's columns and their civex dtypes, from `<name>.types.csv`.
+    types: tuple[tuple[str, str], ...] = ()
+
+
+def _port_field(name: str, dtype: str) -> dict[str, Any]:
+    # A port's date is a whole day: only that precision is the Table Schema
+    # `date` type (`_date_type`).
+    restrictions = {"precision": "day"} if dtype == "date" else {}
+    return field_descriptor({"name": name, "type": dtype, "restrictions": restrictions})
+
+
+def port_package(ports: Iterable[Port]) -> dict[str, Any]:
+    """`datapackage.json` for a step's ports. Generated from what is on disk
+    (a table's `.types.csv` is the source of its Table Schema), never written
+    by hand. Every port is listed in `civex:ports` with its kind and hash; a
+    resource names the port it belongs to in `civex:port` (a folder is one
+    resource per file, and an empty folder has none)."""
+    listed: list[dict[str, Any]] = []
+    resources: list[dict[str, Any]] = []
+    for p in ports:
+        listed.append({"name": p.name, "kind": p.kind, "hash": f"sha256:{p.sha256}"})
+        for n, f in enumerate(p.files, start=1):
+            item: dict[str, Any] = {
+                "name": resource_name(p.name if p.kind != "files" else f"{p.name}-{n}"),
+                "path": f.path,
+                "bytes": f.size,
+                "hash": f"sha256:{f.sha256}",
+                "civex:port": p.name,
+            }
+            if p.kind == "table":
+                item |= {
+                    "type": "table",
+                    "format": "csv",
+                    "mediatype": "text/csv",
+                    "encoding": "utf-8",
+                    "schema": {
+                        "$schema": SCHEMA_PROFILE,
+                        "fields": [_port_field(c, d) for c, d in p.types],
+                        "missingValues": [""],
+                    },
+                }
+            elif p.kind == "value":
+                item |= {"mediatype": "text/plain", "encoding": "utf-8"}
+            elif f.media_type:
+                item["mediatype"] = f.media_type
+            resources.append(item)
+    return {"$schema": PACKAGE_PROFILE, "resources": resources, "civex:ports": listed}
+
+
 class FrictionlessAdapter:
     standard = "frictionless"
     name = "Frictionless Data Package"

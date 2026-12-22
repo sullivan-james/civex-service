@@ -1,22 +1,16 @@
-"""Converts declared `table`/`bytes` step values between the in-process form
-(a pandas DataFrame, raw `bytes`) and the always-JSON-safe form that is kept as
-a step's output and handed to later steps.
+"""Converts a declared `table` step value between the in-process form (a
+pandas DataFrame) and the JSON-safe wire form of the old executor:
+`{"encoding": "inline", "columns", "dtypes", "data"}` under
+`TABLE_INLINE_ROW_THRESHOLD` rows, else `{"encoding": "ndjson_path", "path"}`.
+`dtypes` uses civex's own scalar field vocabulary.
 
-`bytes` is the `{"encoding": "base64"|"path", ...}` envelope: inlined under
-`BINARY_INLINE_THRESHOLD`, written to the run folder and named by path above
-it. `table` is a columnar, typed envelope: `{"encoding": "inline", "columns":
-[...], "dtypes": {col: civex_type}, "data": {col: [values...]}}` under
-`TABLE_INLINE_ROW_THRESHOLD` rows, or `{"encoding": "ndjson_path", "path": ...}`
-above it (one JSON row object per line, first line a `{"columns", "dtypes"}`
-header). `dtypes` uses civex's own scalar field vocabulary.
-
-Reading (`to_invoke_form`) stays permissive: a plain `list[dict]` is accepted.
-pandas is imported lazily, only when a `table` value needs it.
+Format 2 moves tables as ports on disk (`civex.workflows.ports`); only the
+dtype inference here stays. The wire forms go with their last callers
+(step_contract, builtins.run_builtin, sources, import_service).
 """
 
 from __future__ import annotations
 
-import base64
 import datetime as _dt
 import json
 import uuid
@@ -27,41 +21,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from civex.workflows.builtins.base import IOSpec
 
-BINARY_INLINE_THRESHOLD = 1_000_000  # 1 MB
-
-
-def encode_binary(data: bytes, scratch_dir: Path | None = None) -> dict[str, Any]:
-    """Inline base64, or a file in `scratch_dir` above the threshold."""
-    if scratch_dir is None or len(data) <= BINARY_INLINE_THRESHOLD:
-        return {"encoding": "base64", "data": base64.b64encode(data).decode("ascii")}
-    scratch_dir.mkdir(parents=True, exist_ok=True)
-    path = (scratch_dir / f"{uuid.uuid4().hex}.bin").resolve()
-    path.write_bytes(data)
-    return {"encoding": "path", "path": str(path)}
-
-
-def decode_binary(payload: dict[str, Any]) -> bytes:
-    """Decode an `encode_binary` envelope back to raw bytes."""
-    encoding = payload.get("encoding")
-    if encoding == "base64":
-        return base64.b64decode(payload["data"])
-    if encoding == "path":
-        return Path(payload["path"]).read_bytes()
-    raise ValueError(f"Unknown binary encoding: {encoding!r}")
-
-
-# Above this many rows, a table is written to a scratch NDJSON file instead
-# of being inlined in the RunRequest/RunResult JSON. Keyed on row count
-# rather than bytes: a table's eventual JSON size depends heavily on column
-# count/width, and counting rows is free (len()) where estimating serialized
-# bytes up front would mean either a wasteful full-serialization pass or a
-# pandas memory_usage() call that's a worse proxy for JSON size than it
-# sounds. 10,000 rows is comfortably inline-sized (low hundreds of KB to a
-# few MB for the typical handful-of-columns case) -- this is a guard against
-# runaway huge tables, not a precise byte budget.
+# Above this many rows a table goes to a scratch NDJSON file, not inline.
 TABLE_INLINE_ROW_THRESHOLD = 10_000
-
-_CIVEX_SCALAR_TYPES = ("integer", "float", "string", "boolean", "date", "datetime")
 
 
 def _is_dataframe(value: Any) -> bool:
@@ -333,17 +294,6 @@ def _table_to_invoke_form(value: Any) -> Any:
     return value
 
 
-# -- bytes: wire <-> invoke --------------------------------------------------
-
-
-def _bytes_to_invoke_form(value: Any) -> Any:
-    if isinstance(value, dict):
-        return decode_binary(value)
-    if isinstance(value, str):
-        return base64.b64decode(value)  # older plain-base64-string shape
-    return value
-
-
 # -- public entrypoints -------------------------------------------------------
 
 
@@ -355,8 +305,6 @@ def to_invoke_form(io_type: str, value: Any, scratch_dir: Path | None = None) ->
     """
     if io_type == "table":
         return _table_to_invoke_form(value)
-    if io_type == "bytes":
-        return _bytes_to_invoke_form(value)
     return value
 
 
@@ -369,8 +317,6 @@ def to_wire_form(io_type: str, value: Any, scratch_dir: Path | None = None) -> A
     """
     if io_type == "table":
         return _table_to_wire_form(value, scratch_dir)
-    if io_type == "bytes" and isinstance(value, (bytes, bytearray)):
-        return encode_binary(bytes(value), scratch_dir)
     return value
 
 

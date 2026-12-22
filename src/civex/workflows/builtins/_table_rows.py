@@ -24,7 +24,7 @@ from civex.domain.exceptions import CivexError, ValidationError
 from civex.workflows.builtins._host import context_dataset_name, schema_dict
 from civex.workflows.workflow_context import WorkflowContext
 
-from civex.domain.table_import import coerce_cell
+from civex.domain.coerce import coerce_cell
 from civex.domain.uniqueness import UNIQUE_DTYPES, is_blank
 from civex.workflows.builtins._refusals import GONE, refused
 from civex.workflows.not_saved import NotSaved

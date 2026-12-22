@@ -84,20 +84,22 @@ standards:
 # no cell of its own for that standard. First matching pattern wins.
 defaults:
   json_schema:
-    - match: [collection, "collection.*", release, "release.*", "citation.*", "creator.*", project, bundle, history, workflow, note]
+    - match: [collection, "collection.*", release, "release.*", "citation.*", "creator.*", project, bundle, history, workflow, "workflow.*", note]
       cell: {grade: none, note: "JSON Schema describes the shape of values, not a set of records or a published work"}
     - match: [file, "file.*"]
       cell: {grade: none, note: "A schema holds no inventory of files; a file field's value is under field.file"}
   ro_crate:
+    - match: ["workflow.*"]
+      cell: {grade: extension, ext: "Workflow Run RO-Crate profile", note: "a port is a FormalParameter; a later sub-phase writes the run crate"}
     - match: ["creator.*"]
       cell: {grade: exact, term: "Person (givenName, familyName, affiliation) or Organization, identified by its ORCID or ROR @id"}
   datacite:
-    - match: ["field.*", schema, "schema.*", record, "record.*", collection, "collection.*", note, history, workflow]
+    - match: ["field.*", schema, "schema.*", record, "record.*", collection, "collection.*", note, history, workflow, "workflow.*"]
       cell: {grade: none, note: "DataCite describes a whole work; none of its properties models tables, fields or records (the release's data dictionary is written as text, a Description of type TechnicalInfo)", source: datacite_overview, verified: true}
     - match: [file, "file.*"]
       cell: {grade: none, note: "DataCite has Size and Format for the whole work only, nothing per file", source: datacite_overview, verified: true}
   bagit:
-    - match: ["field.*", schema, "schema.*", record, "record.*", collection, "collection.*", note, history, workflow]
+    - match: ["field.*", schema, "schema.*", record, "record.*", collection, "collection.*", note, history, workflow, "workflow.*"]
       cell: {grade: none, note: "BagIt carries files and their checksums, not what is inside them", source: bagit, verified: true}
     - match: ["citation.*", "creator.*"]
       cell: {grade: none, note: "bag-info carries a contact, not a citation", source: bagit, verified: true}
@@ -564,6 +566,15 @@ concepts:
     frictionless: {grade: none, note: "workflows are civex's own", source: fl_data_package, verified: true}
     ro_crate: {grade: extension, ext: "Workflow RO-Crate profile", note: "a later sub-phase writes the workflow manifest"}
     bagit: {grade: none, note: "a bag holds files, not what made them", source: bagit, verified: true}
+  workflow.port:
+    note: "a step's Table, Files or Value under in/ or out/, with datapackage.json generated beside them"
+    frictionless: {grade: extension, ext: "civex:ports", note: "every port, its kind and its sha256, listed on the package; each resource names its port in civex:port", source: fl_glossary, verified: true}
+  workflow.port.table:
+    frictionless: {grade: exact, term: "a Data Resource with type: table and a Table Schema, made from <name>.types.csv", source: fl_data_resource, verified: true}
+  workflow.port.files:
+    frictionless: {grade: extension, ext: "civex:port", note: "a folder: one resource per file, each naming the port in civex:port", source: fl_glossary, verified: true}
+  workflow.port.value:
+    frictionless: {grade: extension, ext: "civex:port", note: "a text/plain resource holding one value", source: fl_glossary, verified: true}
   note:
     frictionless: {grade: none, note: "notes on records are civex's own", source: fl_data_package, verified: true}
     ro_crate: {grade: extension, ext: "comment"}
