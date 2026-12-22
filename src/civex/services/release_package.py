@@ -420,8 +420,20 @@ def _locked(root: Path) -> Iterator[None]:
 
 def forget(scratch: Path | None, release_id: str) -> None:
     """Remove a release's cached views (it was yanked or discarded, or its
-    project is going: `ReleaseService.purge_views`)."""
-    shutil.rmtree(_cache_root(scratch, release_id), ignore_errors=True)
+    project is going: `ReleaseService.purge_views`), leases and half-made
+    copies too, under its lock. The lock file stays: another process may be
+    waiting on it, and one made afresh would not be the one it waits on."""
+    root = _cache_root(scratch, release_id)
+    if not root.is_dir():
+        return
+    with _locked(root):
+        for child in root.iterdir():
+            if child.name == ".lock":
+                continue
+            if child.is_dir():
+                _remove(root, child.name)
+            else:
+                child.unlink(missing_ok=True)
 
 
 def _load(folder: Path, key: str) -> Views | None:
@@ -463,25 +475,48 @@ def _remove(root: Path, name: str) -> None:
     shutil.rmtree(trash, ignore_errors=True)
 
 
+#: What an export makes or removes on the way (`_make`, `_remove`).
+_LEFT = (".making-", ".gone-")
+
+
 def _tidy(root: Path, keep: str) -> None:
     """Remove the release's other copies (made from an older citation, DOI,
     set of files or views) that no export is reading: at most one copy per
-    release once they are done. Under the lock."""
+    release once they are done, and what a crashed export left (a copy half
+    made whose lease ran out, a removal cut short). Under the lock."""
     for other in root.iterdir():
-        if other.name == keep or not other.is_dir() or other.name.startswith("."):
+        if other.name == keep or not other.is_dir():
+            continue
+        if other.name.startswith(".") and not other.name.startswith(_LEFT):
             continue
         if not _leased(root, other.name):
             _remove(root, other.name)
 
 
+def _bytes(folder: Path) -> int:
+    total = 0
+    for dirpath, _, names in os.walk(folder):
+        for n in names:
+            try:
+                total += os.stat(os.path.join(dirpath, n)).st_size
+            except OSError:
+                pass
+    return total
+
+
 def _copies(base: Path) -> list[tuple[float, int, Path, str]]:
     """Every cached copy of every release: (last used, bytes, release root,
-    copy name)."""
+    copy name). A copy being made (`.making-*`, leased while it is) counts
+    as used never, so one a crashed export left behind goes first (as does
+    a removal cut short, `.gone-*`)."""
     out = []
     for root in base.iterdir() if base.is_dir() else []:
         if not root.is_dir():
             continue
         for copy in root.iterdir():
+            if copy.name.startswith(_LEFT) and copy.is_dir():
+                out.append((0.0, _bytes(copy), root, copy.name))
+                continue
             if not copy.is_dir() or copy.name.startswith("."):
                 continue
             try:
@@ -569,6 +604,8 @@ def _make(
     ],
 ) -> Views:
     fresh = Path(tempfile.mkdtemp(prefix=".making-", dir=root))
+    lease = root / f"{fresh.name}.lease-{uuid.uuid4().hex}"
+    lease.touch()  # making: `_evict` leaves it be until the lease runs out
     try:
         made, skipped = make(fresh, views)
         entries = []
@@ -610,6 +647,7 @@ def _make(
             return got
         raise OSError("The release's views could not be kept in the scratch folder")
     finally:
+        lease.unlink(missing_ok=True)
         if fresh.exists():
             shutil.rmtree(fresh, ignore_errors=True)
 

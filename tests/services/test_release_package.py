@@ -454,7 +454,32 @@ def test_a_projects_cached_views_can_be_purged(ctx, survey, tmp_path):
     )
     assert root.exists()
     ctx.release_svc.purge_views()
-    assert not root.exists()
+    # Under the lock, whose file stays for whoever waits on it.
+    assert [p.name for p in root.iterdir()] == [".lock"]
+
+
+def test_a_copy_left_half_made_counts_and_goes_once_its_lease_runs_out(tmp_path):
+    import os
+
+    calls: list[str] = []
+    kw = dict(scratch=tmp_path, views=["civex"], make=_maker(calls))
+    root = release_package._cache_root(tmp_path, "r1")
+    crashed, making = root / ".making-crashed", root / ".making-live"
+    for folder in (crashed, making):
+        (folder / "data").mkdir(parents=True)
+        (folder / "data" / "x.bin").write_bytes(b"x" * 10)
+    lease = root / ".making-crashed.lease-1"
+    lease.touch()
+    os.utime(lease, (1, 1))  # its export died long ago
+    (root / ".making-live.lease-1").touch()  # still being made
+    with release_package.generate(key="a" * 64, release_id="r2", budget=1, **kw):
+        pass
+    assert not crashed.exists() and making.exists()
+    # Under budget too: the release's next export tidies it away.
+    (root / ".making-live.lease-1").unlink()
+    with release_package.generate(key="b" * 64, release_id="r1", **kw):
+        pass
+    assert not making.exists()
 
 
 def test_the_cache_key_names_the_files_not_how_many(ctx, survey):
