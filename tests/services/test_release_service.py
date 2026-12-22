@@ -28,6 +28,7 @@ from civex.domain.exceptions import (
     CodeReviewNeeded,
     NotAllowedError,
     NotFoundError,
+    ReleasePublishedError,
     ValidationError,
 )
 from civex.domain.permissions import Permissions
@@ -1174,6 +1175,27 @@ def test_a_release_made_before_code_was_listed_waits_for_a_look(ctx, study):
     # Its bundle gone from here: not found, not a failure.
     ctx.release_svc._store.delete(seen.bundle_sha256)
     with pytest.raises(NotFoundError):
+        ctx.release_svc.code_file("v1", "steps/tidy/load.sh")
+
+
+def test_a_published_releases_code_choices_never_change(ctx, study):
+    _with_code(ctx, "PGPASSWORD=example1 psql\n")
+    code = _make(ctx, publish=True, include_workflows=True).code
+    ctx.release_svc.confirm_code("v1", code["hash"])
+    release = ctx.release_svc.publish("v1")
+    flagged = ["steps/tidy/load.sh"]
+    with pytest.raises(ReleasePublishedError):  # copies already went out
+        ctx.release_svc.confirm_code("v1", code["hash"], flagged)
+    # Made before code was listed: one first look, then no more.
+    release = ctx.release_svc._repo.update(release.id, code=CODE_UNREAD)
+    assert ctx.release_svc.view_problems(release)["civex"] == [
+        "Its workflow files are not read yet: look at its code"
+    ]
+    ctx.release_svc.confirm_code("v1", code["hash"])
+    with pytest.raises(ReleasePublishedError):
+        ctx.release_svc.confirm_code("v1", code["hash"], flagged)
+    ctx.release_svc.yank("v1", "consent")
+    with pytest.raises(ValidationError):  # its data is given up
         ctx.release_svc.code_file("v1", "steps/tidy/load.sh")
 
 

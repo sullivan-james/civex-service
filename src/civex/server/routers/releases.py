@@ -24,6 +24,7 @@ from civex import fs_open
 from civex.context import AppContext
 from civex.domain import release as rules
 from civex.domain import release_views
+from civex.domain.deposit import left_out_code
 from civex.domain.dtos import ReleaseDTO
 from civex.domain.exceptions import CivexError, NotFoundError, ValidationError
 from civex.domain.file_access import (
@@ -266,12 +267,15 @@ class ReleaseResponse(BaseModel):
         d = r.to_dict()
         d.setdefault("local_seq", None)
         code, seen = d.pop("code", None), d.pop("code_confirmed", None) or {}
-        kept = set(seen.get("include") or [])
+        left = set(left_out_code(code, seen))
         review = (
             CodeReview(
                 hash=code.get("hash") or "",
                 files=[
-                    CodeFile(**_file_fields(f), included=f["name"] in kept)
+                    CodeFile(
+                        **_file_fields(f),
+                        included=bool(f.get("flag")) and f["name"] not in left,
+                    )
                     for f in code.get("files") or []
                 ],
                 needed=ReleaseService.code_needs_a_look(r),
@@ -760,11 +764,18 @@ def plan_yank(name: str, ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/releases/{name}/yank", response_model=ReleaseResponse)
-def yank_release(name: str, body: ReasonRequest, ctx: AppContext = Depends(get_ctx)):
+def yank_release(
+    name: str,
+    body: ReasonRequest,
+    confirm: str | None = None,
+    ctx: AppContext = Depends(get_ctx),
+):
     """Give the release's data up for good, saying why: it stops keeping its
     files and its bundle (a clean-up removes what nothing else uses), and what
     is left is a record of it (name, hash, citation, who, when and why) that a
-    citation still finds. It is withdrawn too. Can't be undone."""
+    citation still finds. It is withdrawn too. Can't be undone, so `confirm`
+    must be the release's name (422 otherwise)."""
+    rules.require_typed_name(ctx.release_svc.get(name).name, confirm)
     release = ctx.release_svc.yank(name, body.reason)
     ctx.commit()
     return ReleaseResponse.from_dto(release)

@@ -187,7 +187,10 @@ def test_correct_withdraw_yank_and_compare(client: TestClient):
 
     plan = client.get("/api/releases/v1/yank").json()
     assert plan["files"] == 2 and plan["kept_files"] == 1  # the photo is a record's
-    yanked = client.post("/api/releases/v1/yank", json={"reason": "consent"})
+    # Can't be undone: only with the release's name typed.
+    unsure = client.post("/api/releases/v1/yank", json={"reason": "consent"})
+    assert unsure.status_code == 422, unsure.text
+    yanked = client.post("/api/releases/v1/yank?confirm=v1", json={"reason": "consent"})
     assert yanked.status_code == 200 and yanked.json()["yanked_reason"] == "consent"
     assert client.get("/api/releases/v1/bundle").status_code == 404
     assert client.post("/api/releases/v1/files/plan").status_code == 422
@@ -359,7 +362,8 @@ def test_discard_a_held_back_release_over_http(client: TestClient):
         ).status_code
         == 422
     )
-    assert client.post("/api/releases/v1/yank", json={"reason": "r"}).status_code == 409
+    held = client.post("/api/releases/v1/yank?confirm=v1", json={"reason": "r"})
+    assert held.status_code == 409
     assert (
         client.post("/api/releases/v1/withdraw", json={"reason": "r"}).status_code
         == 409

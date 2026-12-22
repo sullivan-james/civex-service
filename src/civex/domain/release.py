@@ -121,6 +121,15 @@ def check_name(name: Any) -> str:
     return text
 
 
+def require_typed_name(name: str, typed: str | None) -> None:
+    """Yanking can't be undone: it is asked for by typing the release's
+    name (`?confirm=<name>`), wherever it is asked for."""
+    if typed != name:
+        raise ValidationError(
+            f"Yanking can't be undone: type the release's name ({name}) to confirm"
+        )
+
+
 def check_metadata(values: dict[str, Any]) -> dict[str, Any]:
     """A release's own words in `values` (only the keys given), tidied and
     checked: a title is needed, a DOI looks like one. The citation is the

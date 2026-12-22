@@ -28,6 +28,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   its own is no key. Files over 1 MiB or not text are not read.
 - `Project.views_budget`: how many bytes of release views a host keeps
   cached.
+- Yanking a release asks for its name to be typed (`POST
+  /api/releases/{name}/yank?confirm=<name>`, 422 without it): it can't be
+  undone. A published release's code choices can't change (409); one made
+  before code was listed is looked at once.
 - Cached release views are kept under a byte budget a host may set
   (least recently used go first), and a host can remove a project's cached
   views (`ReleaseService.purge_views`) before deleting it.

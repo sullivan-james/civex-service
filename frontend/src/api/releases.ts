@@ -258,7 +258,10 @@ export const releasesApi = {
     api.post<Release>(releaseWriteUrl(name, '/withdraw'), { reason }),
   planYank: (name: string) => api.get<YankPlan>(`${at(name)}/yank`),
   yank: (name: string, reason: string) =>
-    api.post<Release>(releaseWriteUrl(name, '/yank'), { reason }),
+    api.post<Release>(
+      `${releaseWriteUrl(name, '/yank')}?confirm=${encodeURIComponent(name)}`,
+      { reason },
+    ),
   citation: (name: string) => api.get<ReleaseCitation>(`${at(name)}/citation`),
   verify: (name: string, deep = false, progressId?: string) =>
     api.post<ReleaseVerify>(

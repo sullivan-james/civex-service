@@ -1174,7 +1174,11 @@ class ReleaseService:
                 sizes = {i.filename: i.compress_size for i in src.infolist()}
                 total, done = release.bundle_size, 0
                 members = public_members(
-                    src, release.descriptions, None, *self._code(release)
+                    src,
+                    release.descriptions,
+                    None,
+                    release.code,
+                    release.code_confirmed,
                 )
                 for member in write_members(dst, members, zipfile.ZIP_DEFLATED):
                     if member is None:
@@ -1367,7 +1371,11 @@ class ReleaseService:
                         zipfile.ZipFile(copy, "w", zipfile.ZIP_DEFLATED) as dst,
                     ):
                         public_copy(
-                            src, dst, release.descriptions, *self._code(release)
+                            src,
+                            dst,
+                            release.descriptions,
+                            release.code,
+                            release.code_confirmed,
                         )
                 made[release_views.CIVEX] = [
                     package.generated(bagit.PAYLOAD + package.COPY_NAME, copy)
@@ -1420,18 +1428,14 @@ class ReleaseService:
             problems = DATACITE.problems(self.facts(release))
             if problems:
                 out[release_views.DATACITE] = problems
-        left = left_out_code(*self._code(release))
-        if release_views.CIVEX in release.views and left:
-            out[release_views.CIVEX] = [f"'{n}' is left out" for n in left]
+        if release_views.CIVEX in release.views:
+            if release.code == CODE_UNREAD:
+                out[release_views.CIVEX] = [
+                    "Its workflow files are not read yet: look at its code"
+                ]
+            elif left := left_out_code(release.code, release.code_confirmed):
+                out[release_views.CIVEX] = [f"'{n}' is left out" for n in left]
         return out
-
-    @staticmethod
-    def _code(
-        release: ReleaseDTO,
-    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        """The release's code listing and its maker's confirmation, as
-        `deposit.public_members` takes them."""
-        return release.code, release.code_confirmed
 
     @staticmethod
     def code_needs_a_look(release: ReleaseDTO) -> bool:
@@ -1470,6 +1474,7 @@ class ReleaseService:
         names: nothing else of the bundle is shown."""
         self._permissions.require(permissions.RELEASE)
         release = self.get(name)
+        self._not_yanked(release)
         code = self.code_of(release) or {}
         entry = next((f for f in code.get("files") or [] if f["name"] == path), None)
         if entry is None:
@@ -1495,12 +1500,21 @@ class ReleaseService:
         """Record that the person making the release has looked at the code
         it holds (`seen`: the hash of the list they were shown): who, when,
         what, and which flagged files they said hold no secret (`include`:
-        those go with every copy; every other flagged file stays behind)."""
+        those go with every copy; every other flagged file stays behind).
+        Once the release is published, what its copies hold is part of the
+        record: only a release made before code was listed, not yet looked
+        at, may still be confirmed (once)."""
         self._permissions.require(permissions.RELEASE)
         release = self.get(name)
+        self._not_yanked(release)
         code = self.code_of(release)
         if not code:
             raise ValidationError(f"Release '{release.name}' holds no code")
+        if release.published_at is not None and release.code != CODE_UNREAD:
+            raise ReleasePublishedError(
+                f"Release '{release.name}' is published: what its copies "
+                "hold can't change"
+            )
         if seen != code.get("hash"):
             raise ValidationError(
                 "The code in this release is not what you looked at: look again"
@@ -2031,7 +2045,8 @@ class FullBundle:
                             src,
                             self.release.descriptions,
                             None,
-                            *svc._code(self.release),
+                            self.release.code,
+                            self.release.code_confirmed,
                         ):
                             if name == spec.MANIFEST:
                                 manifest_text = b"".join(chunks)
