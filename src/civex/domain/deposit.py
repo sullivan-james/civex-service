@@ -883,6 +883,7 @@ def public_copy(
 # placeholder, yes/no or a number); and keys in shapes that are nothing else.
 _SECRET_WORDS = ("password", "passwd", "passphrase", "secret", "token", "credential")
 _SHORT_WORDS = {"pass", "pw", "pwd", "passwords", "tokens", "credentials"}
+_WORDS = _SHORT_WORDS | set(_SECRET_WORDS) | {"key", "api_key", "apikey"}
 # A key is a secret's name only with one of these before it (api_key,
 # accessKey), or in an environment variable's capitals (MAPBOX_KEY).
 _KEY_KINDS = {
@@ -947,14 +948,14 @@ _NOT_VALUES = {
 }
 _GIVEN = re.compile(
     r"(?:--(?P<opt>[A-Za-z][\w-]*)[= ]+"
-    r"|(?<![\w.-])(?P<name>[A-Za-z_][\w.-]*)[\"']?(?P<gap>[ \t]*(?P<sep>[:=])[ \t]*))"
-    r"(?P<quote>[\"']?)(?P<value>[^\s\"'`,;)}\]]+)(?=(?P<rest>[^\n]*))"
+    r"|(?<![\w.-])(?P<name>[A-Za-z_][\w.-]*)[\"']?\]?(?P<gap>[ \t]*(?P<sep>[:=])[ \t]*))"
+    r"(?P<quote>[\"']?)(?P<value>[^\s\"'`,;)}\]]+)"
 )
 _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "an address with a user name and password in it",
         re.compile(
-            r"[a-z][a-z0-9+.-]*://[^\s/:@]+:(?!(?:pass|password|secret|\*+)@)[^\s/@]+@",
+            r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^\s/:@]+:(?!(?:pass|password|secret|\*+)@)[^\s/@]+@",
             re.I,
         ),
     ),
@@ -1003,6 +1004,11 @@ def _secret_name(name: str) -> int:
     return 0
 
 
+# A word after a value on its line (before any comment): a sentence. Lazy,
+# so it reads no further than the next word.
+_MORE_WORDS = re.compile(r"[^\n#\w]*\w")
+
+
 def _written_out(m: re.Match[str]) -> bool:
     """Whether a value given to a name is written out, not code or prose: no
     call, index, reference, placeholder, yes/no or number; unquoted, no
@@ -1023,14 +1029,15 @@ def _written_out(m: re.Match[str]) -> bool:
     if strength == 1 and not (digits or not value.islower()):
         return False
     named = re.fullmatch(r"[A-Za-z_][\w.]*", value)
-    if named and _secret_name(value.rsplit(".", 1)[-1]):
-        return False  # a name for one: password=password, TOKEN = "token"
+    if value.lower() == (m["opt"] or m["name"]).lower() or value.lower() in _WORDS:
+        return False  # a name for one: TOKEN = "token", password: password
     if not m["quote"]:
+        if named and _secret_name(value.rsplit(".", 1)[-1]):
+            return False  # a reference to one: password=password, args.token
         shell = m["name"] and m["name"].isupper() and m["gap"] == "="
         if named and not digits and not shell and (m["sep"] != ":" or "." in value):
             return False  # another name: code (a shell NAME=word is not)
-        rest = m["rest"].strip()
-        if m["sep"] == ":" and re.match(r"[^#]*\w", rest):
+        if m["sep"] == ":" and _MORE_WORDS.match(m.string, m.end()):
             return False  # a sentence, not a setting
     return True
 

@@ -288,6 +288,10 @@ def test_an_ordinary_command_passes_the_scan():
         "AWS = " + "AKIA" + "ABCDEFGHIJKLMNOP",
         "sk-" + "abcdefghijklmnopqrstuvwx",
         '{"Authorization": "Bearer ' + 'abcdefg123"}',
+        # Quoted and longer than a secret's word: written out.
+        'password="' + 'supersecret"',
+        'password="' + 'MySecret"',
+        'os.environ["TOKEN"]="' + 'abcdef123456"',
     ],
 )
 def test_a_value_beside_a_secret_name_is_found(text):
@@ -332,6 +336,17 @@ def test_a_value_beside_a_secret_name_is_found(text):
 )
 def test_names_references_and_hashes_are_not_secrets(text):
     assert rules.secret_finding(text) is None, text
+
+
+@pytest.mark.parametrize(
+    "line", ["x" * (1 << 20), "a=b " * (1 << 18), "password: abcd1 x " * (1 << 16)]
+)
+def test_a_long_line_is_checked_in_well_under_a_second(line):
+    import time
+
+    started = time.perf_counter()
+    rules.secret_finding(line)
+    assert time.perf_counter() - started < 1.0
 
 
 def test_a_finding_names_its_line():
