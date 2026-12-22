@@ -82,7 +82,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from civex.domain.permissions import ADD_FILES, WRITE_RECORDS
+from civex.domain.permissions import ADD_FILES, DELETE_FILES, WRITE_RECORDS
 from civex.workflows.contract import (
     Desk,
     StepRunner,
@@ -309,8 +309,12 @@ def save_capabilities(d: Definition) -> list[str]:
     """What whoever saves `d`'s runs needs beside reading: the actions its
     Save steps take (none for a workflow that saves nothing)."""
     saves = [s for s in d.workflow.steps if s.uses == SAVE_STEP]
-    files = any("files" in s.gets for s in saves)
-    return [*([WRITE_RECORDS] if saves else []), *([ADD_FILES] if files else [])]
+    if not saves:
+        return []
+    if not any("files" in s.gets for s in saves):
+        return [WRITE_RECORDS]
+    # A file put in place of one a record holds lets go of the one it held.
+    return [WRITE_RECORDS, ADD_FILES, DELETE_FILES]
 
 
 def list_definitions(

@@ -64,7 +64,7 @@ def test_saving_needs_what_its_save_steps_take() -> None:
     assert {d.name: save_capabilities(d) for d in defs} == {
         "tag": [],
         "s": [p.WRITE_RECORDS],
-        "f": [p.WRITE_RECORDS, p.ADD_FILES],
+        "f": [p.WRITE_RECORDS, p.ADD_FILES, p.DELETE_FILES],
     }
 
 
