@@ -96,6 +96,7 @@ from civex.domain.sync import (
 from civex.repositories.local.inventory import stored_files
 from civex.repositories.local.dataset_repo import _to_dtos as _dataset_dtos
 from civex.repositories.local.record_repo import _to_dto as _record_dto
+from civex.repositories.local.record_repo import session_records
 from civex.repositories.local.schema_repo import _field_to_dto, _schema_to_dto
 from civex.repositories.local.dashboard_repo import _to_dto as _dashboard_dto
 from civex.repositories.local.note_repo import _to_dto as _note_dto
@@ -1344,9 +1345,8 @@ class LocalSyncRepository:
             if record in self._s:  # not one the session has let go of
                 self._s.expire(record)
         if self._told_ids:
-            for obj in list(self._s.identity_map.values()):
-                if isinstance(obj, Record) and obj.id in self._told_ids:
-                    self._s.expire(obj)
+            for _, record in session_records(self._s, self._told_ids):
+                self._s.expire(record)
             self._told_ids.clear()
         if self._meta_held is not None and self._meta_held in self._s:
             self._s.expire(self._meta_held)
@@ -1576,9 +1576,8 @@ class LocalSyncRepository:
         is stale and `forget_held` is not needed (a rolled-back savepoint expires
         them again, see `forget_held`)."""
         self._told_ids.update(stamps)
-        for record in list(self._s.identity_map.values()):
-            if isinstance(record, Record) and record.id in stamps:
-                set_committed_value(record, "deleted_at", stamps[record.id])
+        for id, record in session_records(self._s, stamps):
+            set_committed_value(record, "deleted_at", stamps[id])
 
     def insert_entries(self, rows: list[tuple[SyncEntry, int]]) -> None:
         """Keep entries made elsewhere (each with its number), as

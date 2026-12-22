@@ -35,20 +35,13 @@ CHILD_OF_PURGED = (
     "gone (suspected: purged at the authority); the commit fails its foreign "
     "key and the device stops syncing for good"
 )
-PUSH_FAILS_ON_A_GONE_RECORD = (
-    "critical: the authority fails a push (ObjectDeletedError in "
-    "sync_repo.forget_held: a record held in the session is no longer there, "
-    "suspected removed by a purge earlier in the same push); every retry "
-    "fails the same way, so the device can never push"
-)
 
 CONVERGENCE: dict[int, str] = {
     12: MOVE_INTO_PURGED,
     62: MOVE_INTO_PURGED,
-    77: PUSH_FAILS_ON_A_GONE_RECORD,
 }
 INVARIANTS: dict[int, str] = {
-    6: PUSH_FAILS_ON_A_GONE_RECORD,
+    6: CHILD_OF_PURGED,
     15: CHILD_OF_PURGED,
     21: CHILD_OF_PURGED,
 }

@@ -32,6 +32,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.base import Executable
 from sqlalchemy.sql.expression import ClauseElement
 from sqlalchemy.orm import Session, aliased
+from sqlalchemy import inspect as object_state
 
 from civex.db.field_values import field_json, field_value
 from civex.db import read_scope
@@ -69,6 +70,21 @@ class _Explain(Executable, ClauseElement):
 @compiles(_Explain, "postgresql")
 def _compile_explain(element: _Explain, compiler: Any, **kw: Any) -> str:
     return "EXPLAIN (FORMAT JSON) " + compiler.process(element.stmt, **kw)
+
+
+def session_records(
+    session: Session, ids: Collection[uuid.UUID]
+) -> list[tuple[uuid.UUID, Record]]:
+    """The records of `ids` the session holds. Matched by the session's key,
+    never by reading the object: one expired since is read again for its id,
+    which fails if a purge has taken its row."""
+    return [
+        (key[0], row)
+        for row in session.identity_map.values()
+        if isinstance(row, Record)
+        and (key := object_state(row).identity)
+        and key[0] in ids
+    ]
 
 
 def _is_unfiltered(query: ResolvedQuery) -> bool:
@@ -1238,10 +1254,8 @@ class LocalRecordRepository:
             [{"id": rid, "data": data, "updated_at": stamp} for rid, data in rows],
         )
         # Copies of these records the session holds are out of date now.
-        changed = {rid for rid, _ in rows}
-        for held in list(self._s.identity_map.values()):
-            if isinstance(held, Record) and held.id in changed:
-                self._s.expire(held)
+        for _, held in session_records(self._s, {rid for rid, _ in rows}):
+            self._s.expire(held)
 
     def field_rows(
         self,

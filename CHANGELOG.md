@@ -198,6 +198,8 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- A push that purged a record and then deleted several no longer fails, and
+  every retry of it with it.
 - **A download stopped mid-stream (a pause, a shutdown) was taken for a damaged file**: it was noted as damaged, asked for again only after an hour, and reported to the authority as suspect. It is now left for the next pass, like any stopped transfer.
 
 - **Free text with a character beyond the Basic Multilingual Plane (an emoji, say) in config.toml made the file unreadable**: it was written as a JSON surrogate pair, which TOML refuses. It is now written as UTF-8.
