@@ -72,7 +72,10 @@ from civex.domain.file_refs import named_file_refs
 from civex.domain.audit_diff import SLIM, entry_snapshots
 from civex.domain.merge import value_at
 from civex.domain.sync_page import ACTION_ENTRIES_MAX, budget, take
+from civex.domain import units
+from civex.repositories.local import _unit_stamps as unit_stamps
 from civex.domain.sync import (
+    values_set,
     KEPT_STRUCTURE,
     NOT_SYNCED_KINDS,
     LoginRequestDTO,
@@ -245,6 +248,7 @@ class LocalSyncRepository:
             last_error_at=_iso(row.last_error_at),
             history_from=row.history_from,
             feed_floor=row.feed_floor or 0,
+            derived_from=row.derived_from,
         )
 
     def project_id_now(self, hold: bool = True) -> uuid.UUID:
@@ -909,6 +913,10 @@ class LocalSyncRepository:
 
     def set_project_id(self, project_id: uuid.UUID) -> None:
         self._meta_row().project_id = project_id
+        self._s.flush()
+
+    def set_derived_from(self, origin: dict[str, Any]) -> None:
+        self._meta_row().derived_from = dict(origin)
         self._s.flush()
 
     def dataset_created_seqs(self, ids: set[str]) -> dict[str, int]:
@@ -2386,7 +2394,7 @@ class LocalSyncRepository:
                     later.setdefault(fid, v)
         return {**values, **later}
 
-    def pending_entries(self, limit: int) -> list[SyncEntry]:
+    def pending_entries(self, limit: int, stamp: bool = True) -> list[SyncEntry]:
         """Changes made here that the authority has not been sent, oldest first:
         `limit` of them, and the rest of every action with an entry among them (a
         call that logged several trees level by level has each tree's entries
@@ -2406,7 +2414,123 @@ class LocalSyncRepository:
                     .all()
                     if r.id not in seen
                 ]
-        return self._entries(rows)
+        entries = self._entries(rows)
+        return self.stamp_units(entries) if stamp else entries
+
+    def stamp_units(
+        self, entries: list[SyncEntry], whole: set[uuid.UUID] | None = None
+    ) -> list[SyncEntry]:
+        """Each record change (in place) stamped with the unit every value it
+        gives was entered in (`SyncEntry.units`): the field's unit when the
+        entry that last set that value was written. That is the unit now,
+        unless the field's unit changed here since (`_unit_stamps`): then the
+        one it had. An entry sent as the thing whole (`whole`: edits to one
+        the authority never took, `SyncService._send_whole`) gives each value
+        the unit of the entry that last set it, so a value left as it was
+        keeps the unit it was entered in. Fields read once for the batch."""
+        wanted: dict[uuid.UUID, str] = {}
+        for e in entries:
+            for key in values_set(e):
+                try:
+                    wanted[uuid.UUID(key)] = key
+                except ValueError:
+                    continue
+        if not wanted:
+            return entries
+        now: dict[str, list[str | None] | None] = {}
+        ids = sorted(wanted, key=str)
+        for at in range(0, len(ids), 500):
+            for fid, rules in self._s.execute(
+                select(Field.id, Field.restrictions).where(
+                    Field.id.in_(ids[at : at + 500])
+                )
+            ):
+                now[wanted[fid]] = units.stamp_of(rules)
+        frozen = unit_stamps.held(self._s)
+        order: dict[uuid.UUID, int] = {}
+        if frozen:
+            order = self._local_seqs([e.id for e in entries])
+        for e in entries:
+            keys = values_set(e)
+            setters: dict[str, int] = {}
+            if frozen:
+                setters = (
+                    self._last_set(e.entity_id, keys)
+                    if whole and e.id in whole
+                    else dict.fromkeys(keys, order.get(e.id, 0))
+                )
+            mine: dict[str, list[str | None]] = {}
+            for key in keys:
+                stamp = now.get(key)
+                at = setters.get(key, 0)
+                for upto, then in frozen.get(key, ()):
+                    if upto >= at:
+                        stamp = then  # (its unit before the first change after it)
+                        break
+                if stamp is not None:
+                    mine[key] = stamp
+            e.units = mine or None
+        return entries
+
+    def _last_set(self, record_id: uuid.UUID, keys: list[str]) -> dict[str, int]:
+        """For each of these fields, the `local_seq` of the last entry here
+        that gave the record its value (0: none found)."""
+        out = dict.fromkeys(keys, 0)
+        rows = self._s.execute(
+            select(
+                AuditLog.local_seq,
+                AuditLog.action,
+                AuditLog.entity_id,
+                AuditLog.old_data,
+                AuditLog.new_data,
+                AuditLog.delta,
+            )
+            .where(
+                AuditLog.entity_id == record_id,
+                AuditLog.entity_type == "record",
+                AuditLog.action.in_(("create", "update")),
+            )
+            .order_by(func.coalesce(AuditLog.local_seq, 0))
+        )
+        for seq, action, eid, old, new, delta in rows:
+            probe = SyncEntry(
+                id=eid,
+                action=action,
+                entity_type="record",
+                entity_id=eid,
+                old_data=old,
+                new_data=new,
+                timestamp="",
+                delta=delta,
+            )
+            for key in values_set(probe):
+                if key in out:
+                    out[key] = int(seq or 0)
+        return out
+
+    def prune_unit_stamps(self) -> None:
+        """See `_unit_stamps.prune`."""
+        unit_stamps.prune(self._s)
+
+    def unit_changing(
+        self,
+        field_id: uuid.UUID,
+        before: dict[str, Any] | None,
+        after: dict[str, Any] | None,
+    ) -> None:
+        """See `_unit_stamps.changed`."""
+        unit_stamps.changed(self._s, field_id, before, after)
+
+    def _local_seqs(self, ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        out: dict[uuid.UUID, int] = {}
+        for at in range(0, len(ids), 500):
+            for i, seq in self._s.execute(
+                select(AuditLog.id, AuditLog.local_seq).where(
+                    AuditLog.id.in_(ids[at : at + 500])
+                )
+            ):
+                out[i] = int(seq or 0)
+        return out
 
     def count_pending(self) -> int:
         return (
@@ -3201,6 +3325,8 @@ class LocalSyncRepository:
             first = self.reserve_hub_seqs(done)
             assert first == base + 1, "the feed counter moved while it was held"
         self._s.expire_all()
+        # (an authority's own changes are taken now: no unit kept for them)
+        unit_stamps.prune(self._s)
         return int(done)
 
     def _keys_after(self, seq: int, n: int) -> list[tuple[int, uuid.UUID | None, int]]:

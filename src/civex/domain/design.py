@@ -4,10 +4,11 @@ A design is what a structure-only bundle carries: the schemas (kinds of
 record) with their fields, rules and display settings, and the collections.
 As a plain document it is::
 
-    {"schemas": [{"id", "name", "label", "description", "parent",
+    {"schemas": [{"id", "name", "label", "description", "term", "parent",
                   "display_template", "unique_keys", "charts",
-                  "fields": [{"id", "name", "label", "type", "required",
-                              "restrictions", "default_value"}]}],
+                  "fields": [{"id", "name", "label", "description", "term",
+                              "type", "required", "restrictions",
+                              "default_value"}]}],
      "collections": [{"id", "name", "description", "scope", "timezone"}]}
 
 `id`s are optional: two versions of one project's design match schemas,
@@ -18,7 +19,8 @@ an id on both sides is matched by name.
 classified:
 
 * **safe** -- nothing held can stop fitting: a new field, schema or
-  collection, a rule loosened, a label, name or display setting changed;
+  collection, a rule loosened, a label, description, term, name or display
+  setting changed;
 * **harmful** -- records held could stop fitting, or values be hidden: a
   field removed or its type changed, a rule tightened, a field newly
   required, a new uniqueness rule, a schema or collection removed. Anything
@@ -37,6 +39,7 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
+from civex.domain import units
 from civex.domain.field_descriptors import FIELD_TYPES, restriction_keys
 
 Design = dict[str, Any]
@@ -51,8 +54,11 @@ Target = Literal["schema", "field", "collection"]
 #   upper    an upper bound: lowering it (or adding one) tightens
 #   lower    a lower bound: raising it (or adding one) tightens
 #   exact    any change can make a value held stop fitting
+#   fixed    what the values held mean: judged together by
+#            `units.unit_changes` (the unit lock refuses a change while values
+#            are held)
 #   neutral  not a rule on values held (how they are filled or shown)
-RestrictionRule = Literal["allowed", "upper", "lower", "exact", "neutral"]
+RestrictionRule = Literal["allowed", "upper", "lower", "exact", "fixed", "neutral"]
 RESTRICTION_RULES: dict[str, RestrictionRule] = {
     "choices": "allowed",
     "accept": "allowed",
@@ -65,7 +71,8 @@ RESTRICTION_RULES: dict[str, RestrictionRule] = {
     "schema": "exact",
     "precision": "exact",
     "timezone": "exact",
-    "unit": "exact",
+    "unit": "fixed",
+    "unit_code": "fixed",
     "from_filename": "neutral",
     "filename_template": "neutral",
     "upload_to_host": "neutral",
@@ -74,8 +81,15 @@ RESTRICTION_RULES: dict[str, RestrictionRule] = {
     "decimals": "neutral",
 }
 
-_FIELD_ATTRS = ("label", "default_value", "required", "restrictions")
-_SCHEMA_DISPLAY = ("label", "description", "display_template", "charts")
+_FIELD_ATTRS = (
+    "label",
+    "description",
+    "term",
+    "default_value",
+    "required",
+    "restrictions",
+)
+_SCHEMA_DISPLAY = ("label", "description", "term", "display_template", "charts")
 _COLLECTION_SAFE = ("description",)
 _COLLECTION_HARMFUL = ("scope", "timezone")
 
@@ -164,6 +178,15 @@ def restriction_change(
     what loosened)."""
     before, after = before or {}, after or {}
     tightened: list[str] = []
+    if units.unit_changes(before, after):
+        # The one rule for the unit keys (`units.unit_changes`).
+        was, now = units.unit_of(before), units.unit_of(after)
+        i = 0 if was[0] != now[0] else 1  # the symbol, else the code
+        tightened.append(
+            f"{'Unit' if i == 0 else 'UCUM code'}: "
+            f"{_show(was[i]) if was[i] else 'none'} to "
+            f"{_show(now[i]) if now[i] else 'none'}, nothing converted"
+        )
     for key in sorted(set(before) | set(after)):
         b, a = before.get(key), after.get(key)
         if _same(b, a):
@@ -172,6 +195,8 @@ def restriction_change(
         label = _label_of(key)
         if rule == "neutral":
             continue
+        if rule == "fixed":
+            continue  # judged above, as a whole
         if a is None:
             continue  # a rule dropped takes nothing away
         if b is None:
@@ -210,6 +235,7 @@ def _show(v: Any) -> str:
 _SCHEMA_DEFAULTS: dict[str, Any] = {
     "label": None,
     "description": None,
+    "term": None,
     "parent": None,
     "display_template": None,
     "unique_keys": [],
@@ -218,6 +244,8 @@ _SCHEMA_DEFAULTS: dict[str, Any] = {
 }
 _FIELD_DEFAULTS: dict[str, Any] = {
     "label": None,
+    "description": None,
+    "term": None,
     "required": False,
     "restrictions": {},
     "default_value": None,
@@ -430,6 +458,10 @@ def _compare_field(
         return out
     if not _same(b.get("label"), w.get("label")):
         change("label", True, "Label changed")
+    if not _same(b.get("description"), w.get("description")):
+        change("description", True, "Description changed")
+    if not _same(b.get("term"), w.get("term")):
+        change("term", True, "Term changed")
     if not _same(b.get("default_value"), w.get("default_value")):
         change("default_value", True, "Default for new records changed")
     if bool(b.get("required")) != bool(w.get("required")):

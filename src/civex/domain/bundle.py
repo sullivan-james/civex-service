@@ -8,6 +8,11 @@ the files they are. Record ids are kept, so parents and references
 mean the same in the project it is read into, and a record already there (by
 id) is left as it is.
 
+A bundle names things by their ids: `bundle.json` holds the id of the
+project it came from (`project_id`, shared by every device of it) and of
+each schema, field and collection, and a record's global name inside a
+bundle is ``urn:uuid:<record id>`` (`civex.domain.iris.record_iri`).
+
 This module is the pure part: the layout, the shapes, and what is checked
 about them. `services/bundle_service.py` reads and writes the database.
 """
@@ -91,12 +96,16 @@ class Manifest:
     records: int
     files: BundleFiles
     workflows: int
+    # The project it was written from (`sync_meta.project_id`); None in a
+    # bundle written before bundles carried it.
+    project_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "format": self.format,
             "civex_version": self.civex_version,
             "exported_at": self.exported_at,
+            "project_id": self.project_id,
             "schemas": self.schemas,
             "collections": self.collections,
             "records": self.records,
@@ -148,6 +157,7 @@ class Manifest:
                 missing=[str(s) for s in files_raw.get("missing") or []],
             ),
             workflows=int(raw.get("workflows") or 0),
+            project_id=str(raw["project_id"]) if raw.get("project_id") else None,
         )
 
 

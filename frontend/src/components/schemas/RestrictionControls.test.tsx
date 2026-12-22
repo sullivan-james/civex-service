@@ -181,24 +181,41 @@ describe('unit and precision controls', () => {
     expect(rules()).toEqual({})
   })
 
-  it('warns that changing a saved unit only relabels', async () => {
-    const existing = {
-      name: 'depth',
-      restrictions: { unit: 'm' },
-    } as unknown as ControlContext['existing']
+  it('asks for a UCUM code only for a unit it does not know', async () => {
+    const code = desc('unit_code', 'unit_code', 'UCUM code')
+    const { unmount } = render(<Harness d={code} initial={{ unit: 'm' }} />)
+    expect(screen.queryByLabelText('UCUM code')).toBeNull()
+    unmount()
+    render(<Harness d={code} initial={{ unit: 'umol/kg' }} />)
+    await userEvent.type(screen.getByLabelText('UCUM code'), 'umol/kg')
+    expect(rules()).toEqual({ unit: 'umol/kg', unit_code: 'umol/kg' })
+  })
+
+  it('drops a code given with the unit it changes', async () => {
     render(
       <Harness
         d={desc('unit', 'unit', 'Unit')}
-        initial={{ unit: 'm' }}
-        context={{ ...ctx, existing }}
+        initial={{ unit: 'umol/kg', unit_code: 'umol/kg' }}
       />,
     )
-    expect(screen.queryByRole('alert')).toBeNull()
     const input = screen.getByLabelText('Unit')
     await userEvent.clear(input)
-    await userEvent.type(input, 'ft')
-    expect(screen.getByRole('alert')).toHaveTextContent(/Relabels m as ft/)
-    expect(screen.getByRole('alert')).toHaveTextContent(/not converted/)
+    await userEvent.type(input, 'm')
+    expect(rules()).toEqual({ unit: 'm' })
+  })
+
+  it('keeps the code while the unit is the same one', async () => {
+    render(
+      <Harness
+        d={desc('unit', 'unit', 'Unit')}
+        initial={{ unit: 'umol/kg', unit_code: 'umol/kg' }}
+      />,
+    )
+    const input = screen.getByLabelText('Unit')
+    await userEvent.type(input, 'x')
+    expect(rules()).toEqual({ unit: 'umol/kgx' })
+    await userEvent.type(input, '{Backspace}')
+    expect(rules()).toEqual({ unit: 'umol/kg', unit_code: 'umol/kg' })
   })
 
   it('omits the default precision', async () => {

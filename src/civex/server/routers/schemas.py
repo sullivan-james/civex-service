@@ -151,6 +151,7 @@ def create_schema(body: CreateSchemaRequest, ctx: AppContext = Depends(get_ctx))
             parent=body.parent,
             fields=fields,
             label=body.label,
+            term=body.term,
         )
     except AlreadyExistsError as e:
         raise HTTPException(409, detail=str(e))
@@ -179,6 +180,7 @@ def update_schema(
         body.display_template if "display_template" in body.model_fields_set else ...
     )
     label = body.label if "label" in body.model_fields_set else ...
+    term = body.term if "term" in body.model_fields_set else ...
     try:
         dto = ctx.schema_svc.update(
             name,
@@ -186,6 +188,7 @@ def update_schema(
             description=body.description,
             display_template=display_template,
             label=label,
+            term=term,
         )
         ctx.commit()
     except NotFoundError as e:
@@ -280,6 +283,8 @@ def add_field(name: str, body: AddFieldRequest, ctx: AppContext = Depends(get_ct
             restrictions=body.restrictions,
             default_value=body.default,
             label=body.label,
+            description=body.description,
+            term=body.term,
         )
         ctx.commit()
     except NotFoundError as e:
@@ -369,22 +374,23 @@ def update_field(
         and body.required is None
         and body.restrictions is None
         and "default" not in body.model_fields_set
-        and "label" not in body.model_fields_set
+        and not {"label", "description", "term"} & body.model_fields_set
     ):
         raise HTTPException(
             422,
             detail=(
-                "Provide at least one of: rename, label, required, "
-                "restrictions, default"
+                "Provide at least one of: rename, label, description, term, "
+                "required, restrictions, default"
             ),
         )
-    # Pass default_value/label only if explicitly included in the request —
-    # an absent key means "leave unchanged", an explicit null means "clear".
+    # Pass default_value/label/description/term only if explicitly included in
+    # the request: an absent key means "leave unchanged", null means "clear".
     optional_kwargs: dict = {}
     if "default" in body.model_fields_set:
         optional_kwargs["default_value"] = body.default
-    if "label" in body.model_fields_set:
-        optional_kwargs["label"] = body.label
+    for key in ("label", "description", "term"):
+        if key in body.model_fields_set:
+            optional_kwargs[key] = getattr(body, key)
     try:
         field = ctx.schema_svc.update_field(
             name,

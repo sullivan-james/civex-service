@@ -1201,7 +1201,9 @@ def _clone_release(
             try:
                 # Code from a stranger is not installed: the data is what a
                 # release is.
-                result = c.bundle_svc.import_bundle(bundle, install_code=False)
+                result = c.bundle_svc.import_bundle(
+                    bundle, install_code=False, copy=True
+                )
                 c.commit()
             finally:
                 c.close()

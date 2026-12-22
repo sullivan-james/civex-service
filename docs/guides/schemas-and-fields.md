@@ -107,9 +107,34 @@ file's download-name template.
 
 A `float` with a unit stores every value in that unit. Conversion happens only
 as data comes in: typing `1024 ft` into a metres field stores `312.1152`, and the
-CSV import asks which unit each column is in. Changing a field's unit later
-*relabels* it and converts nothing, so to switch units add a new field. Units
-civex doesn't know (`umol/kg`) are plain labels.
+CSV import asks which unit each column is in.
+
+**A field's unit can't change once it holds a value.** Nothing stored is ever
+converted, so a new unit would silently change what every value means: civex
+refuses it (changing or removing the unit, or changing or removing its code)
+while any record holds a value in that field, a deleted record included (it
+can be restored), whether the change is made here or arrives from another
+computer in sync. Giving a field that has no unit one, or a unit civex doesn't
+know the UCUM code it lacked, is allowed: it says what the values already
+were. To switch units, add a new field. An empty field's unit can be changed
+freely.
+
+Values entered on another computer keep the unit they were entered in. If the
+field has another unit on the server when they sync (it was changed there
+meanwhile, that computer's own change of unit was refused, or the field was
+given a unit while the value was entered without one), the record is refused
+and stays on that computer for review, with the reason; it is never taken
+under the other unit.
+
+Every unit civex knows has its code in [UCUM](https://ucum.org/ucum), the
+machine-readable form other tools read (`Cel` for °C, `[ft_i]` for a foot,
+`[kn_i]` for a knot). Units civex doesn't know (`umol/kg`) are plain labels;
+give one its UCUM code with `--unit-code` (in the app: **UCUM code**), and
+civex checks the code's form:
+
+```bash
+civex schema add-field water oxygen --type float --unit umol/kg --unit-code umol/kg
+```
 
 ### Partial dates
 
@@ -173,6 +198,27 @@ civex schema update-field sample number --label "Sample number"   # safe
 civex schema update-field sample number --rename sample_no        # update workflows
 civex schema lint                                                # names that aren't valid slugs
 ```
+
+### Descriptions and terms
+
+A field (like a schema) can have a **description**: free text saying what it
+holds, shown to people and carried in bundles and releases. A field or a schema can also
+name a **term**: the concept it stands for in a shared vocabulary, as a web
+address (an absolute IRI, such as
+`http://vocab.nerc.ac.uk/collection/P01/current/ADEPZZ01/`). civex checks only
+that a term is an IRI; tools that read a release use it to match your fields
+with other people's. In the app a field's term is under **More rules** (**More** for a type
+with no rules).
+
+```bash
+civex schema add-field sample depth --type float --unit m \
+  --description "Below the sea surface" \
+  --term http://vocab.nerc.ac.uk/collection/P01/current/ADEPZZ01/
+civex schema update sample --term http://purl.obolibrary.org/obo/OBI_0000747
+civex schema update-field sample depth --term ''                 # clear it
+```
+
+Both are display: changing one is always safe.
 
 ## Naming records and files
 

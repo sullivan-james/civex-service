@@ -42,7 +42,7 @@ import {
   isValidPartialDate,
   type Precision,
 } from '../../utils/partialDates'
-import { UNIT_GROUPS, canonicalUnit } from '../../utils/units'
+import { UNIT_GROUPS, canonicalUnit, dimensionOf } from '../../utils/units'
 import { displayLabel } from '../../utils/naming'
 import { FILENAME_FORMAT_TOKENS_HELP } from '../../utils/filenamePattern'
 import { DATE_KINDS, fromFilenameRule } from '../../utils/filenameExtract'
@@ -683,12 +683,16 @@ export function DatetimeBoundControl({
   )
 }
 
-export function UnitControl({ desc, rules, set, ctx }: ControlProps) {
+export function UnitControl({ desc, rules, set }: ControlProps) {
   const value =
     typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
-  const saved = ctx.existing?.restrictions?.unit
-  const relabelling =
-    typeof saved === 'string' && saved !== '' && canonicalUnit(value) !== saved
+  // The code a unit came with: dropped while the unit is another (it is not
+  // that one's code), back when it is the same unit again, however spelled.
+  const coded = useRef<{ unit: string; code: unknown } | null>(
+    rules.unit_code !== undefined
+      ? { unit: value, code: rules.unit_code }
+      : null,
+  )
   return (
     <Shell label={desc.label} help={desc.help}>
       <Input
@@ -697,9 +701,19 @@ export function UnitControl({ desc, rules, set, ctx }: ControlProps) {
         value={value}
         placeholder="none (plain number)"
         aria-label={desc.label}
-        onChange={(e) =>
-          set(desc.key, e.target.value.trim() ? e.target.value : undefined)
-        }
+        onChange={(e) => {
+          const next = e.target.value
+          set(desc.key, next.trim() ? next : undefined)
+          if (rules.unit_code !== undefined)
+            coded.current = { unit: value, code: rules.unit_code }
+          if (coded.current === null) return
+          const same =
+            canonicalUnit(next.trim()) ===
+            canonicalUnit(coded.current.unit.trim())
+          if (!same) set('unit_code', undefined)
+          else if (rules.unit_code === undefined)
+            set('unit_code', coded.current.code)
+        }}
         className="w-48"
       />
       <datalist id="restriction-units">
@@ -711,12 +725,29 @@ export function UnitControl({ desc, rules, set, ctx }: ControlProps) {
           )),
         )}
       </datalist>
-      {relabelling && (
-        <p role="alert" className="text-xs text-warning">
-          Relabels {String(saved)} as {value.trim() || 'none'}: stored values
-          are not converted. For a different unit, add a new field.
-        </p>
-      )}
+    </Shell>
+  )
+}
+
+/** A unit's UCUM code: asked only for a unit civex doesn't know (the codes
+ * of its own are known). */
+export function UnitCodeControl({ desc, rules, set }: ControlProps) {
+  const unit = typeof rules.unit === 'string' ? rules.unit.trim() : ''
+  if (!unit || dimensionOf(unit) !== null) return null
+  const value =
+    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  return (
+    <Shell label={desc.label} help={desc.help}>
+      <Input
+        size="sm"
+        value={value}
+        placeholder="e.g. umol/kg"
+        aria-label={desc.label}
+        onChange={(e) =>
+          set(desc.key, e.target.value.trim() ? e.target.value : undefined)
+        }
+        className="w-48"
+      />
     </Shell>
   )
 }

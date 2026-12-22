@@ -328,6 +328,11 @@ class ReleaseService:
             return found
         return [r for r in found if r.published_at is not None]
 
+    def _project_id(self) -> str | None:
+        """This project's id, as its bundles carry it."""
+        found = self._bundles.project_id
+        return str(found()) if found is not None else None
+
     def get(self, name: str) -> ReleaseDTO:
         """A release by its name, its id, or the start of its id."""
         self._permissions.require_somewhere(permissions.READ)
@@ -734,7 +739,10 @@ class ReleaseService:
                 ),
             )
             with zipfile.ZipFile(path, "a") as zf:
-                zf.writestr(rules.RELEASE_JSON, json.dumps(_manifest(draft), indent=1))
+                zf.writestr(
+                    rules.RELEASE_JSON,
+                    json.dumps(_manifest(draft, self._project_id()), indent=1),
+                )
                 zf.writestr(rules.CITATION_CFF, rules.citation_cff(self.facts(draft)))
             ref = self._store.put_path(path, original_filename=path.name)
         made = self._repo.create(
@@ -1176,7 +1184,7 @@ class ReleaseService:
             else sorted(f"{i.sha256}  {i.path}" for i in plan.items if i.available)
         )
         facts = self.facts(release)
-        manifest = _manifest(release)
+        manifest = _manifest(release, self._project_id())
         if doi:
             facts = dataclasses.replace(facts, doi=doi)
             manifest["doi"] = doi
@@ -1498,8 +1506,9 @@ class ReleaseService:
 
 
 # What `release.json` says. An allowlist: nothing about who made, withdrew or
-# yanked the release, its ids, history positions or where its bundle is kept
-# goes into a file that leaves the project.
+# yanked the release, its own id, history positions or where its bundle is
+# kept goes into a file that leaves the project. The project's id does
+# (`project_id`, as `bundle.json` has it): what a copy records as its origin.
 _MANIFEST_KEYS = (
     "name",
     "title",
@@ -1517,9 +1526,10 @@ _MANIFEST_KEYS = (
 _AUTHOR_KEYS = ("name", "orcid", "affiliation")
 
 
-def _manifest(r: ReleaseDTO) -> dict[str, Any]:
+def _manifest(r: ReleaseDTO, project_id: str | None) -> dict[str, Any]:
     full = r.to_dict()
     out = {k: full[k] for k in _MANIFEST_KEYS if k in full}
+    out["project_id"] = project_id
     out["authors"] = [
         {k: a[k] for k in _AUTHOR_KEYS if k in a} for a in full.get("authors") or []
     ]

@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
+from typing import Any
 
 from civex.domain.dtos import SchemaDTO
+from civex.domain.field_descriptors import COMPUTED_DTYPES
 from civex.domain.exceptions import ValidationError
 from civex.domain.templating import referenced_names
 from civex.repositories.protocols import RecordRepository
@@ -84,6 +86,35 @@ class ProjectRules:
                 "sits under (something was added beneath it on the server "
                 "meanwhile)"
             )
+
+    def check_structure_state(
+        self, kind: str, entity_id: uuid.UUID, state: dict[str, Any]
+    ) -> None:
+        """A device's kind of record or field, judged before it is written by
+        the rules an edit here meets: its values (`SchemaService.check_state`)
+        and, for a field this server holds, the unit lock
+        (`SchemaService.check_unit_lock`) against the values this server
+        holds, which a device that holds only some collections can't see all
+        of."""
+        self._schemas.check_state(kind, state)
+        if kind != "field":
+            return
+        found = self._schemas.find_fields({entity_id}).get(entity_id)
+        if found is not None:
+            self._schemas.check_unit_lock(found[0], state.get("restrictions"))
+
+    def field_units(
+        self, ids: set[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[str, dict[str, Any]]]:
+        """For each of these fields that stores values (a formula stores
+        none), its name as shown and its restrictions: what a value pushed for
+        it is judged by (`units.stamp_differs`). Ids that are gone are left
+        out."""
+        return {
+            fid: (field.display_name, dict(field.restrictions or {}))
+            for fid, (field, _) in self._schemas.find_fields(ids).items()
+            if field.dtype not in COMPUTED_DTYPES
+        }
 
     def _check_schema(self, schema: SchemaDTO, duplicates: bool = True) -> None:
         names = {rf.field.name for rf in self._schemas.collect_fields(schema)}

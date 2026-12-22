@@ -160,6 +160,8 @@ export function useAddField(schemaName: string) {
     mutationFn: (body: {
       name: string
       label?: string
+      description?: string
+      term?: string
       type: string
       required?: boolean
       restrictions?: Record<string, unknown>
@@ -186,6 +188,8 @@ export function useUpdateField(schemaName: string) {
       fieldName: string
       rename?: string
       label?: string
+      description?: string
+      term?: string
       required?: boolean
       restrictions?: Record<string, unknown> | null
     }) => schemasApi.updateField(schemaName, fieldName, body),

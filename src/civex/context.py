@@ -1000,6 +1000,8 @@ def build_context(
         after_bulk_write=index_svc.after_bulk_write,
     )
     bundle_svc.fetch_missing = lambda shas: _sync().fetch_files(shas=shas)
+    bundle_svc.project_id = lambda: sync_repo.meta().project_id
+    bundle_svc.set_derived_from = sync_repo.set_derived_from
     release_svc = ReleaseService(
         release_repo,
         bundle_svc,

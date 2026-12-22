@@ -7,6 +7,7 @@ from rich.table import Table
 
 from civex.cli.utils import get_ctx as _ctx, queue_indexes
 from civex.console import console
+from civex.domain import units
 from civex.domain.exceptions import AlreadyExistsError, NotFoundError, ValidationError
 from civex.domain.query import RecordQuery
 
@@ -32,6 +33,11 @@ def schema_create(
     parent: Optional[str] = typer.Option(
         None, "--parent", "-p", help="Inherit fields from this schema"
     ),
+    term: Optional[str] = typer.Option(
+        None,
+        "--term",
+        help="IRI of the concept it stands for in a shared vocabulary",
+    ),
 ) -> None:
     """Define a new schema.
 
@@ -42,7 +48,7 @@ def schema_create(
     ctx = _ctx()
     try:
         schema = ctx.schema_svc.create(
-            name, description=description, parent=parent, label=label
+            name, description=description, parent=parent, label=label, term=term
         )
         ctx.commit()
         console.print(f"[success]Created schema '{schema.name}'.[/success]")
@@ -92,6 +98,8 @@ def schema_show(name: str = typer.Argument(..., help="Schema name")) -> None:
     console.print(f"[bold]{schema.display_name}[/bold] ([dim]{schema.name}[/dim])")
     if schema.description:
         console.print(f"  {schema.description}")
+    if schema.term:
+        console.print(f"  Term: {schema.term}")
     if schema.parent_id:
         parent = ctx.schema_svc.get_by_id(schema.parent_id)
         if parent:
@@ -364,12 +372,14 @@ def _typed_restrictions(
     precision: Optional[str],
     geometry_types: Optional[str],
     bbox: Optional[str],
+    unit_code: Optional[str] = None,
 ) -> dict:
     """Restrictions for the float/date/geo flags, rejecting a flag used on the
     wrong type the way the older flags do."""
     out: dict = {}
     for flag, value, types, key in (
         ("--unit", unit, ("float", "formula"), "unit"),
+        ("--unit-code", unit_code, ("float", "formula"), "unit_code"),
         ("--precision", precision, ("date",), "precision"),
         ("--geometry-types", geometry_types, ("geo",), "geometry_types"),
         ("--bbox", bbox, ("geo",), "bbox"),
@@ -437,6 +447,14 @@ def schema_add_field(
         "-l",
         help="Human-facing display name, free text (e.g. 'Visited On')",
     ),
+    description: Optional[str] = typer.Option(
+        None, "--description", "-d", help="What the field holds, in free text"
+    ),
+    term: Optional[str] = typer.Option(
+        None,
+        "--term",
+        help="IRI of the concept it stands for in a shared vocabulary",
+    ),
     dtype: str = typer.Option(
         ...,
         "--type",
@@ -477,8 +495,14 @@ def schema_add_field(
     unit: Optional[str] = typer.Option(
         None,
         "--unit",
-        help="Unit every value is stored in, e.g. m or degC (float). Values are "
-        "never converted after the fact.",
+        help="Unit every value is stored in, e.g. m or degC (float). It can't "
+        "change once the field holds a value.",
+    ),
+    unit_code: Optional[str] = typer.Option(
+        None,
+        "--unit-code",
+        help="UCUM code of a unit civex doesn't know, e.g. umol/kg (float). "
+        "Units civex knows have theirs already.",
     ),
     # date
     precision: Optional[str] = typer.Option(
@@ -602,7 +626,7 @@ def schema_add_field(
         raise typer.Exit(1)
 
     restrictions.update(
-        _typed_restrictions(dtype, unit, precision, geometry_types, bbox)
+        _typed_restrictions(dtype, unit, precision, geometry_types, bbox, unit_code)
     )
     restrictions.update(_formula_restrictions(dtype, expression, result, decimals))
     if from_file is not None or filename_pattern is not None:
@@ -625,6 +649,8 @@ def schema_add_field(
             required=required,
             restrictions=restrictions or None,
             label=label,
+            description=description,
+            term=term,
         )
         ctx.commit()
         req = " (required)" if field.required else ""
@@ -653,6 +679,11 @@ def schema_update(
     description: Optional[str] = typer.Option(
         None, "--description", "-d", help="New description for the schema"
     ),
+    term: Optional[str] = typer.Option(
+        None,
+        "--term",
+        help="IRI of the concept it stands for in a shared vocabulary; pass '' to clear it",
+    ),
     display_template: Optional[str] = typer.Option(
         None,
         "--display-template",
@@ -665,16 +696,17 @@ def schema_update(
         help="Remove the record name template (revert to auto)",
     ),
 ) -> None:
-    """Update a schema's name, label, description, or record name template."""
+    """Update a schema's name, label, description, term or record name template."""
     if (
         rename is None
         and label is None
         and description is None
+        and term is None
         and display_template is None
         and not clear_display_template
     ):
         console.print(
-            "[error]Provide at least one of --rename, --label, --description, --display-template, or --clear-display-template.[/error]"
+            "[error]Provide at least one of --rename, --label, --description, --term, --display-template, or --clear-display-template.[/error]"
         )
         raise typer.Exit(1)
     tpl: Any = ...
@@ -690,6 +722,7 @@ def schema_update(
             description=description,
             display_template=tpl,
             label=... if label is None else label,
+            term=... if term is None else term,
         )
         ctx.commit()
         console.print(f"[success]Updated schema '{schema.name}'.[/success]")
@@ -710,6 +743,17 @@ def schema_update_field(
         "--label",
         "-l",
         help="New display name for the field; pass '' to clear it",
+    ),
+    description: Optional[str] = typer.Option(
+        None,
+        "--description",
+        "-d",
+        help="What the field holds, in free text; pass '' to clear it",
+    ),
+    term: Optional[str] = typer.Option(
+        None,
+        "--term",
+        help="IRI of the concept it stands for in a shared vocabulary; pass '' to clear it",
     ),
     required: Optional[bool] = typer.Option(
         None, "--required/--optional", help="Set required/optional"
@@ -739,8 +783,14 @@ def schema_update_field(
     unit: Optional[str] = typer.Option(
         None,
         "--unit",
-        help="Unit every value is stored in, e.g. m or degC (float). Values are "
-        "never converted after the fact.",
+        help="Unit every value is stored in, e.g. m or degC (float). It can't "
+        "change once the field holds a value.",
+    ),
+    unit_code: Optional[str] = typer.Option(
+        None,
+        "--unit-code",
+        help="UCUM code of a unit civex doesn't know, e.g. umol/kg (float). "
+        "Units civex knows have theirs already.",
     ),
     # date
     precision: Optional[str] = typer.Option(
@@ -793,7 +843,8 @@ def schema_update_field(
         False, "--clear-restrictions", help="Remove all restrictions"
     ),
 ) -> None:
-    """Update a field's name, label, required flag, or restrictions."""
+    """Update a field's name, label, description, term, required flag, or
+    restrictions."""
     has_restriction_flags = any(
         v is not None
         for v in [
@@ -804,6 +855,7 @@ def schema_update_field(
             accept,
             max_size,
             unit,
+            unit_code,
             precision,
             geometry_types,
             bbox,
@@ -818,12 +870,14 @@ def schema_update_field(
     if (
         rename is None
         and label is None
+        and description is None
+        and term is None
         and required is None
         and not has_restriction_flags
         and not clear_restrictions
     ):
         console.print(
-            "[error]Provide at least one of: --rename, --label, --required/--optional, restriction flags, --clear-restrictions.[/error]"
+            "[error]Provide at least one of: --rename, --label, --description, --term, --required/--optional, restriction flags, --clear-restrictions.[/error]"
         )
         raise typer.Exit(1)
 
@@ -893,8 +947,19 @@ def schema_update_field(
                     new_restrictions["accept"] = accept
                 if max_size is not None:
                     new_restrictions["max_size"] = max_size
+            if (
+                unit is not None
+                and unit_code is None
+                and units.canonical(unit)
+                != units.canonical(str(new_restrictions.get("unit") or ""))
+            ):
+                # A code given with the old unit is not the new one's (the
+                # same unit, however spelled, keeps it).
+                new_restrictions.pop("unit_code", None)
             new_restrictions.update(
-                _typed_restrictions(dtype, unit, precision, geometry_types, bbox)
+                _typed_restrictions(
+                    dtype, unit, precision, geometry_types, bbox, unit_code
+                )
             )
             new_restrictions.update(
                 _formula_restrictions(dtype, expression, result, decimals)
@@ -908,14 +973,6 @@ def schema_update_field(
                 if filename_pattern is not None:
                     rule["pattern"] = _one_or_many(filename_pattern)
                 new_restrictions["from_filename"] = rule
-            old_unit = (field.restrictions or {}).get("unit")
-            if unit is not None and old_unit and old_unit != unit:
-                console.print(
-                    f"[warning]This relabels '{field_name}' from {old_unit} to {unit}. "
-                    "Stored values are NOT converted: use it only to correct a wrong "
-                    "label. For a different unit going forward, add a new field.[/warning]"
-                )
-                typer.confirm("Relabel the unit anyway?", abort=True)
 
         if new_restrictions:
             # Changing a rule doesn't re-check what is stored: say what it
@@ -947,6 +1004,8 @@ def schema_update_field(
             required=required,
             restrictions=new_restrictions,
             label=... if label is None else label,
+            description=... if description is None else description,
+            term=... if term is None else term,
         )
         ctx.commit()
         parts = [f"'{updated.name}'"]

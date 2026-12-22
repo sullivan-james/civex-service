@@ -10,6 +10,43 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **Bundles name things by id, and a copy remembers its origin.**
+  `bundle.json` holds the project's id (`project_id`) and the id of every
+  schema, field and collection; `release.json` holds the project's id too. A
+  record's global name is `urn:uuid:<id>`, or `<base>/records/<id>` under the
+  address a host gives (`civex.domain.iris.record_iri`). A project made as a
+  copy of a bundle or release (`civex clone --release`, or
+  `POST /bundle/import?copy=true` for a host) keeps its own id and records
+  `derived_from: {project_id, release}`.
+
+- **Units have UCUM codes, and a field's unit is locked once it holds a
+  value.** Every unit civex knows has its code in UCUM (`Cel`, `[ft_i]`,
+  `[kn_i]`, ...); a unit civex doesn't know may carry one
+  (`restrictions.unit_code`, `--unit-code`, checked for its form). Changing
+  a field's unit (its symbol, or changing or removing its code) is refused
+  while any record holds a value in it (a deleted record too, since it can be
+  restored), since nothing stored is converted: add a new field instead.
+  Giving a unit to a field that had none, or a plain label the code it
+  lacked, is allowed. A design change that would do it is harmful and can't
+  be applied, and an authority refuses a device's push that would do it
+  against the values it holds. A pushed record change carries the unit each
+  of its values was entered in (`SyncEntry.units`), and an authority refuses
+  it where the field has another unit there (a value entered with no unit
+  included, once the field has one); the device keeps it as refused work, and
+  an edit that leaves such a value as it was is refused too until it is
+  entered again. Reading a bundle into a project whose field of the same name
+  has another unit is refused, naming the field and both units. Descriptions are checked
+  for length (1000 characters), and an authority checks a pushed field's
+  description, term and UCUM code as an edit does.
+
+- **Fields have a description, and fields and schemas a vocabulary term.**
+  A field's `description` is free text about what it holds; `term` (on a
+  field or a schema) names the concept it stands for in a shared vocabulary,
+  as an absolute IRI. Both go through the API, `civex schema add-field` /
+  `update-field` / `create` / `update` (`--description`, `--term`), designs,
+  bundles and a release's `structure.json`. Sync protocol 9 carries them;
+  no older protocol is served, so a host and its devices update together.
+
 - **Compare a project's design with another version of it, and catch up.**
   `ctx.design_svc` (and `GET /design`, `POST /design/changes`,
   `POST /design/apply`, for someone who can see every collection) gives a

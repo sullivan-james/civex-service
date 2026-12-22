@@ -34,6 +34,7 @@ from typing import Any, Callable, Iterator, Protocol
 
 from civex import __version__
 from civex.domain import bundle as spec
+from civex.domain import units
 from civex.domain.field_descriptors import COMPUTED_DTYPES
 from civex.domain.bundle import (
     BundleError,
@@ -51,6 +52,7 @@ from civex.domain.exceptions import (
 )
 from civex.domain.file_types import kind_of
 from civex.domain.query import RecordQuery
+from civex.domain.release import RELEASE_JSON
 from civex.domain.release_rules import OMITTED_FILES, RULES_JSON
 from civex.services.collection_service import CollectionService
 from civex.services.file_service import FileService
@@ -245,6 +247,10 @@ class BundleService:
         # files not on a drive here (`SyncService.fetch_files`), so an export
         # from a computer that downloads files when opened carries them.
         self.fetch_missing: Callable[[list[str]], Any] | None = None
+        # Injected by the context: this project's id (`sync_meta.project_id`),
+        # written into every bundle, and where a copy records its origin.
+        self.project_id: Callable[[], uuid.UUID] | None = None
+        self.set_derived_from: Callable[[dict[str, Any]], None] | None = None
         self._cited: dict[str, int] = {}
 
         # `index_svc.after_bulk_write`: the planner's statistics, refreshed
@@ -309,6 +315,7 @@ class BundleService:
                     missing=missing,
                 ),
                 workflows=workflows,
+                project_id=str(self.project_id()) if self.project_id else None,
             )
             zf.writestr(spec.MANIFEST, json.dumps(manifest.to_dict(), indent=1))
         return plan
@@ -345,6 +352,7 @@ class BundleService:
         )
         collections = [
             {
+                "id": str(d.id),
                 "name": d.name,
                 "description": d.description,
                 "scope": d.scope,
@@ -587,17 +595,22 @@ class BundleService:
         return spec.sort_schemas(
             [
                 {
+                    "id": str(s.id),
                     "name": s.name,
                     "label": s.label,
                     "description": s.description,
+                    "term": s.term,
                     "parent": names.get(s.parent_id) if s.parent_id else None,
                     "display_template": s.display_template,
                     "unique_keys": s.unique_key_names,
                     "charts": s.charts,
                     "fields": [
                         {
+                            "id": str(f.id),
                             "name": f.name,
                             "label": f.label,
+                            "description": f.description,
+                            "term": f.term,
                             "type": f.dtype,
                             "required": f.required,
                             "restrictions": f.restrictions,
@@ -724,6 +737,7 @@ class BundleService:
         *,
         install_code: bool = True,
         workflows_off: bool = False,
+        copy: bool = False,
     ) -> ImportResult:
         """Read a bundle into this project. See the module docstring for what
         is new, what is reused and what is left out. With `install_code`
@@ -731,10 +745,17 @@ class BundleService:
         bundle's workflow definitions are counted in the result
         but never written. With `workflows_off` each workflow arrives switched
         off: a copy of another project's design must not start runs here
-        until a person switches them on."""
+        until a person switches them on.
+
+        With `copy` this project is being made as a copy of the bundle's (a
+        new project read from another's bundle or release): it records where
+        it came from (`derived_from`: the bundle's `project_id` and, for a
+        release, its name). This project keeps its own id."""
         result = ImportResult()
         with self._open(path) as zf:
             manifest = self._manifest(zf)
+            # (asked before anything is read in, recorded once all of it is)
+            origin = self._origin(zf, manifest) if copy else None
             if self._batch is not None:
                 with self._batch("import", label or path.name):
                     self._import(
@@ -744,9 +765,22 @@ class BundleService:
                 self._import(
                     zf, manifest, result, progress, install_code, workflows_off
                 )
+        if origin is not None and self.set_derived_from is not None:
+            self.set_derived_from(origin)
         if self._after_bulk_write is not None and result.records_added:
             self._after_bulk_write()
         return result
+
+    def _origin(self, zf: zipfile.ZipFile, manifest: Manifest) -> dict[str, Any]:
+        """Where a copy made from this bundle comes from (`derived_from`, set
+        by `import_bundle` once the copy is whole: the one place a project's
+        origin is set). A bundle of this very project is refused."""
+        ours = str(self.project_id()) if self.project_id else None
+        if manifest.project_id is not None and manifest.project_id == ours:
+            raise ValidationError(
+                "This bundle is of this project: a copy is made into a new one"
+            )
+        return {"project_id": manifest.project_id, "release": _release_name(zf)}
 
     def add_design(
         self, schemas: list[dict[str, Any]], collections: list[dict[str, Any]]
@@ -770,11 +804,36 @@ class BundleService:
         install_code: bool,
         workflows_off: bool = False,
     ) -> None:
+        self._check_units(manifest.schemas)
         self._import_schemas(manifest.schemas, result)
         self._import_collections(manifest.collections, result)
         if spec.RECORDS in zf.namelist():
             self._import_records(zf, manifest, result, progress)
         self._import_members(zf, result, install_code, workflows_off)
+
+    def _check_units(self, schemas: list[dict[str, Any]]) -> None:
+        """A field already here that the bundle names takes its values: in
+        another unit they would be read in this one, since nothing is
+        converted (`units.stamp_differs`: a value with no unit included). Such
+        a bundle is refused, before anything is written."""
+        for s in schemas:
+            try:
+                here = {f.name: f for f in self._schemas.get(s["name"]).fields}
+            except NotFoundError:
+                continue
+            for f in s.get("fields", []):
+                mine = here.get(f["name"])
+                if mine is None or f["type"] in COMPUTED_DTYPES:
+                    continue
+                theirs = units.stamp_of(f.get("restrictions"))
+                if units.stamp_differs(theirs, mine.restrictions):
+                    raise ValidationError(
+                        f"'{s['name']}.{f['name']}' is in "
+                        f"{units.shown(units.stamp_of(mine.restrictions))} here "
+                        f"but in {units.shown(theirs)} in the bundle, and "
+                        "nothing is converted: give them the same unit, or "
+                        "rename one, before reading it in"
+                    )
 
     def _import_formulas(self, fields: list[tuple[str, dict[str, Any]]]) -> None:
         """Add formula fields once every other field exists: a round adds each
@@ -792,6 +851,9 @@ class BundleService:
                         f["type"],
                         restrictions=f.get("restrictions") or {},
                         label=f.get("label"),
+                        description=f.get("description"),
+                        term=f.get("term"),
+                        id=_id_of(f),
                         allow_legacy_name=True,
                         auto_name=False,
                     )
@@ -827,6 +889,8 @@ class BundleService:
                     description=s.get("description"),
                     parent=s.get("parent"),
                     label=s.get("label"),
+                    term=s.get("term"),
+                    id=_id_of(s),
                     # A bundle from before slug validation reads back as it was.
                     allow_legacy_name=True,
                 )
@@ -852,6 +916,9 @@ class BundleService:
                         restrictions=restrictions,
                         default_value=f.get("default_value"),
                         label=f.get("label"),
+                        description=f.get("description"),
+                        term=f.get("term"),
+                        id=_id_of(f),
                         allow_legacy_name=True,
                         auto_name=False,  # the bundle says what the name rule is
                     )
@@ -898,6 +965,7 @@ class BundleService:
                     description=c.get("description"),
                     scope=c.get("scope") or "local",
                     timezone=c.get("timezone"),
+                    id=_id_of(c),
                 )
                 self._commit()
                 result.collections_new += 1
@@ -1201,6 +1269,17 @@ class BundleService:
         return {line.id for line in self._lines(zf)}
 
 
+def _release_name(zf: zipfile.ZipFile) -> str | None:
+    """The name of the release a bundle is, from its `release.json` (None for
+    a bundle that is not a release's)."""
+    try:
+        raw = json.loads(zf.read(RELEASE_JSON))
+    except (KeyError, ValueError):
+        return None
+    name = raw.get("name") if isinstance(raw, dict) else None
+    return str(name) if name else None
+
+
 def _still_on(text: str) -> str | None:
     """Why a workflow rewritten to be off would not be, or None when it is off:
     `set_enabled_text` changes only a plain top-level `enabled:` line, so a
@@ -1212,6 +1291,13 @@ def _still_on(text: str) -> str | None:
     except Exception:  # noqa: BLE001 -- not a workflow this civex reads
         return "it is not a workflow this civex can read"
     return "it could not be brought in switched off"
+
+
+def _id_of(item: dict[str, Any]) -> uuid.UUID | None:
+    """The id a bundle names a schema, field or collection by (None: none, or
+    not an id), which reading it in keeps where it is free."""
+    raw = item.get("id")
+    return _uuid(str(raw)) if raw else None
 
 
 def _uuid(value: str) -> uuid.UUID | None:

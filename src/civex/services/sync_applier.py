@@ -47,6 +47,12 @@ class SyncApplier:
         and `state` is deleted, it is deleted first, so what goes with it (a
         schema's or collection's records) goes too, stamped the same."""
         current = self._repo.snapshot(kind, entity_id)
+        if kind == "field" and current is not None:
+            # Values written here and not sent yet keep the unit they were
+            # entered in (`SyncEntry.units`).
+            self._repo.unit_changing(
+                entity_id, current.get("restrictions"), state.get("restrictions")
+            )
         if current and current.get("deleted_at") and not state.get("deleted_at"):
             self._repo.restore(kind, entity_id)
         elif current and not current.get("deleted_at") and state.get("deleted_at"):

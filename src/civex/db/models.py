@@ -108,6 +108,8 @@ class Schema(Base):
     # cosmetic churn so renames stay rare. Null → derived from name.
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     description: Mapped[str | None] = mapped_column(String(1000))
+    # The concept in a shared vocabulary this kind stands for: an absolute IRI.
+    term: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     parent_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("schemas.id"), nullable=True
     )
@@ -171,6 +173,10 @@ class Field(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     # See Schema.label -- same split, same reason. Null → derived from name.
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Free text: what the field holds. Like Schema.description.
+    description: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # See Schema.term.
+    term: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     dtype: Mapped[str] = mapped_column(String(50), nullable=False)
     required: Mapped[bool] = mapped_column(Boolean, default=False)
     restrictions: Mapped[dict[str, Any]] = mapped_column(_JSON, default=dict)
@@ -1339,6 +1345,16 @@ class SyncMeta(Base):
     # Shared by every copy of the project: a device joining takes the
     # authority's, so a project can't be mistaken for another.
     project_id: Mapped[uuid.UUID] = mapped_column(nullable=False, default=_uuid)
+    # A project made as a copy of another's bundle or release: where it came
+    # from, `{"project_id", "release"}` (`BundleService.import_bundle` with
+    # `copy`). NULL: not a copy. A project's own fact, never synced.
+    derived_from: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
+    # Device: the unit a field had before a change (here or from the
+    # authority) gave it another, while changes the authority has not taken
+    # gave it values: field id -> list of
+    # [the last `audit_log.local_seq` written under it, its unit stamp]
+    # (`_unit_stamps.freeze`, read by `sync_repo.stamp_units`). NULL: none.
+    unit_stamps: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
     # Authority: the last number handed out.
     head_seq: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     # Device: the last of the authority's numbers applied here.

@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, Protocol
 
 from civex.domain import features
+from civex.domain.audit_diff import AFTER, BEFORE, apply_delta, identity
 from civex.domain.field_descriptors import FIELD_TYPES
 from civex.domain import hlc
 
@@ -29,8 +30,13 @@ from civex.domain import hlc
 # 8: a record's delete carries the record's identity and how far into the feed
 # it was made (`SyncEntry.base_seq`), not its values. No older version is
 # served: an authority and its devices update together.
-PROTOCOL_MIN = 8
-PROTOCOL_MAX = 8
+#
+# 9: a field carries a `description` and a `term`, a schema a `term` (an IRI
+# naming the concept in a shared vocabulary), and a unit's rules may carry a
+# UCUM code (`restrictions.unit_code`). No older version is served: an
+# authority and its devices update together.
+PROTOCOL_MIN = 9
+PROTOCOL_MAX = 9
 # The first version whose feed tells a device how far the authority looked
 # (`FeedPage.through`) and whose hello lists the collections it may read: what a
 # device whose person may not read the whole project needs to sync it.
@@ -159,6 +165,7 @@ WIRE_FIELDS: dict[str, frozenset[str]] = {
             "name",
             "label",
             "description",
+            "term",
             "parent_id",
             "display_template",
             "unique_keys",
@@ -173,6 +180,8 @@ WIRE_FIELDS: dict[str, frozenset[str]] = {
             "schema_id",
             "name",
             "label",
+            "description",
+            "term",
             "dtype",
             "required",
             "default_value",
@@ -498,6 +507,13 @@ class SyncEntry:
     # compare (`audit_diff.SLIM`). None for anything else (a delete without it
     # is judged as made before anything was seen).
     base_seq: int | None = None
+    # A record's create or edit: the unit the sending device has for each
+    # field it gives a value (`values_set`), as field id -> [canonical symbol,
+    # UCUM code or None] (`units.unit_of`), stamped when it is sent
+    # (`sync_repo.pending_entries`); a field it has no unit for is left out.
+    # The authority refuses the entry where its own unit differs
+    # (`units.stamp_differs`). None: no such field.
+    units: dict[str, list[str | None]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -518,6 +534,7 @@ class SyncEntry:
             "delta": self.delta,
             "op": self.op,
             "base_seq": self.base_seq,
+            "units": self.units,
         }
 
     @classmethod
@@ -540,6 +557,7 @@ class SyncEntry:
             delta=d.get("delta"),
             op=str(d["op"]) if d.get("op") else None,
             base_seq=int(d["base_seq"]) if d.get("base_seq") is not None else None,
+            units=d.get("units"),
         )
 
     def on_the_wire(self) -> SyncEntry:
@@ -596,7 +614,27 @@ def problem_with(entry: SyncEntry, now: datetime | None = None) -> str | None:
         return "This device's clock is more than an hour ahead of the server's"
     if entry.hlc is not None and not hlc.is_valid(entry.hlc):
         return "The change's clock stamp is not valid"
+    if entry.units is not None and not _units_readable(entry.units):
+        return "The change's units are not field ids with a unit and its code"
     return None
+
+
+def _units_readable(stamps: Any) -> bool:
+    """`SyncEntry.units` as it must be: field id -> [symbol, code or None]
+    (or None)."""
+    if not isinstance(stamps, dict):
+        return False
+    for key, stamp in stamps.items():
+        if not isinstance(key, str):
+            return False
+        if stamp is None:
+            continue
+        if not isinstance(stamp, (list, tuple)) or len(stamp) != 2:
+            return False
+        symbol, code = stamp
+        if not isinstance(symbol, str) or not (code is None or isinstance(code, str)):
+            return False
+    return True
 
 
 @dataclass
@@ -1078,6 +1116,9 @@ class SyncMetaDTO:
     # and read from it when looked at, not kept here; None when this device
     # holds all of it.
     history_from: int | None = None
+    # The project this one was copied from (`{"project_id", "release"}`), when
+    # it was made from another's bundle or release; None otherwise.
+    derived_from: dict[str, Any] | None = None
 
 
 # -- Who a device is ---------------------------------------------------------
@@ -1455,3 +1496,32 @@ def batch_by_budget(
         used += cost
         i = j
     return taken
+
+
+def entry_sides(entry: SyncEntry) -> tuple[dict[str, Any], dict[str, Any]]:
+    """An entry's two sides as far as it says (a delta's: only what changed)."""
+    if entry.delta is not None:
+        who = identity(entry.new_data)
+        return (
+            apply_delta(who, entry.delta, BEFORE) or {},
+            apply_delta(who, entry.delta, AFTER) or {},
+        )
+    return entry.old_data or {}, entry.new_data or {}
+
+
+def values_set(entry: SyncEntry) -> list[str]:
+    """The fields (ids, as a record's data keys them) a record's create or
+    edit gives a value (not null) it did not have before: what its unit stamp
+    (`SyncEntry.units`) covers."""
+    if entry.entity_type != "record" or entry.action not in ("create", "update"):
+        return []
+    before, after = entry_sides(entry)
+    was, now = before.get("data"), after.get("data")
+    if not isinstance(now, dict):
+        return []
+    was = was if isinstance(was, dict) else {}
+    return [
+        str(key)
+        for key, value in now.items()
+        if value is not None and was.get(key) != value
+    ]

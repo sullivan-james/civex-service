@@ -25,7 +25,7 @@ from civex.domain.exceptions import (
     NotFoundError,
     ValidationError,
 )
-from civex.domain import filename_extract, formulas
+from civex.domain import filename_extract, formulas, iris
 from civex.domain import geo as geo_domain
 from civex.domain import partial_dates, templating, units
 from civex.domain.field_descriptors import (
@@ -35,7 +35,12 @@ from civex.domain.field_descriptors import (
     restriction_keys,
 )
 from civex.domain import permissions
-from civex.domain.naming import is_slug, slugify, validate_name
+from civex.domain.naming import (
+    is_slug,
+    slugify,
+    validate_description,
+    validate_name,
+)
 from civex.domain.permissions import EVERYTHING, Permissions
 from civex.domain.timezones import validate_timezone
 from civex.domain.uniqueness import UNIQUE_DTYPES, normalise_keys
@@ -141,8 +146,7 @@ def _validate_restriction_values(dtype: str, restrictions: dict[str, Any]) -> No
     for desc in FIELD_TYPES[dtype].restrictions if dtype in FIELD_TYPES else ():
         if desc.key in restrictions:
             _check_control_value(desc, restrictions[desc.key])
-    if "unit" in restrictions:
-        restrictions["unit"] = units.validate_symbol(restrictions["unit"])
+    units.normalise(restrictions)
     if "precision" in restrictions:
         if restrictions["precision"] not in partial_dates.PRECISIONS:
             raise ValidationError(
@@ -348,7 +352,11 @@ class SchemaService:
         parent: str | None = None,
         label: str | None = None,
         allow_legacy_name: bool = False,
+        term: str | None = None,
+        id: uuid.UUID | None = None,
     ) -> SchemaDTO:
+        """Make a schema. `id` asks for that id (a bundle read in keeps the
+        ids it names); one already taken here gets a new one instead."""
         # allow_legacy_name is for restore/import paths only: a dump taken
         # before slug validation existed must round-trip byte-for-byte, and
         # silently slugifying its names would break the workflow YAML in the
@@ -356,6 +364,8 @@ class SchemaService:
         self._permissions.require(permissions.CHANGE_STRUCTURE)
         if not allow_legacy_name:
             validate_name(name, "schema name")
+        term = iris.validate_term(term)
+        description = validate_description(description)
         if self._repo.get_by_name(name):
             raise AlreadyExistsError(f"Schema '{name}' already exists")
 
@@ -371,6 +381,8 @@ class SchemaService:
             description=description,
             parent_id=parent_id,
             label=label or None,
+            term=term,
+            id=id,
         )
         if self._audit:
             self._audit.log_change("create", "schema", dto.id, None, dto.to_dict())
@@ -383,6 +395,7 @@ class SchemaService:
         parent: str | None = None,
         fields: list[dict[str, Any]] | None = None,
         label: str | None = None,
+        term: str | None = None,
     ) -> SchemaDTO:
         """Create a schema and all of its fields as one unit.
 
@@ -390,7 +403,9 @@ class SchemaService:
         one proposal/approval instead of one per field.
         """
         self._permissions.require(permissions.CHANGE_STRUCTURE)
-        self.create(name, description=description, parent=parent, label=label)
+        self.create(
+            name, description=description, parent=parent, label=label, term=term
+        )
         for f in fields or []:
             self.add_field(
                 name,
@@ -400,6 +415,8 @@ class SchemaService:
                 restrictions=f.get("restrictions"),
                 default_value=f.get("default"),
                 label=f.get("label"),
+                description=f.get("description"),
+                term=f.get("term"),
             )
         return self.get(name)
 
@@ -440,8 +457,11 @@ class SchemaService:
         label: str | None = None,
         allow_legacy_name: bool = False,
         auto_name: bool = True,
+        description: str | None = None,
+        term: str | None = None,
+        id: uuid.UUID | None = None,
     ) -> FieldDTO:
-        """Add a field. With `auto_name` (restore paths turn it off), a schema
+        """Add a field (with `id` when it is free here: see `create`). With `auto_name` (restore paths turn it off), a schema
         that has no record name template yet is given `{field}` when this is
         its first field that can be written into a name, so a new schema's
         records have a visible, editable name from the start."""
@@ -454,6 +474,8 @@ class SchemaService:
         if not allow_legacy_name:  # see create() for why restore opts out
             validate_name(field_name, "field name")
         _check_computed(dtype, required, default_value)
+        term = iris.validate_term(term)
+        description = validate_description(description)
 
         schema = self.get(schema_name)
 
@@ -481,6 +503,9 @@ class SchemaService:
             restrictions=restrictions or {},
             default_value=default_value,
             label=label or None,
+            description=description or None,
+            term=term,
+            id=id,
         )
         if self._audit:
             self._audit.log_change("create", "field", field.id, None, field.to_dict())
@@ -515,9 +540,13 @@ class SchemaService:
         description: str | None = None,
         display_template=...,
         label=...,
+        term=...,
     ) -> SchemaDTO:
+        """Change a schema; `...` (and a `description` of None) leaves that
+        part as it is, None or "" clears a label, template or term."""
         self._permissions.require(permissions.CHANGE_STRUCTURE)
         schema = self.get(name)
+        validate_description(description)
         if new_name and new_name != name:
             validate_name(new_name, "schema name")
             if self._repo.get_by_name(new_name):
@@ -541,6 +570,8 @@ class SchemaService:
         )
         if label is not ...:
             extra["label"] = label or None
+        if term is not ...:
+            extra["term"] = iris.validate_term(term)
         updated = self._repo.update(
             schema.id, name=new_name, description=description, **extra
         )
@@ -1244,7 +1275,12 @@ class SchemaService:
         restrictions: dict | None = None,
         default_value: Any = ...,
         label: Any = ...,
+        description: Any = ...,
+        term: Any = ...,
     ) -> FieldDTO:
+        """Change a field; `...` (and None for name, required, restrictions)
+        leaves that part as it is, None or "" clears a label, description or
+        term."""
         self._permissions.require(permissions.CHANGE_STRUCTURE)
         schema = self.get(schema_name)
         field = next((f for f in schema.fields if f.name == field_name), None)
@@ -1276,6 +1312,7 @@ class SchemaService:
             _validate_from_filename(field.dtype, restrictions, known_fields)
             if field.dtype in COMPUTED_DTYPES:
                 self._validate_formula(schema, field_name, restrictions)
+            self.check_unit_lock(field, restrictions)
         old_dict = field.to_dict()
         kwargs: dict[str, Any] = dict(
             name=new_name, required=required, restrictions=restrictions
@@ -1284,6 +1321,10 @@ class SchemaService:
             kwargs["default_value"] = default_value
         if label is not ...:
             kwargs["label"] = label or None
+        if description is not ...:
+            kwargs["description"] = validate_description(description)
+        if term is not ...:
+            kwargs["term"] = iris.validate_term(term)
         holders = self._template_holders(field) if renaming else []
         rule_holders = self._filename_rule_holders(field) if renaming else []
         formula_holders = self._formula_holders(field) if renaming else []
@@ -1304,6 +1345,47 @@ class SchemaService:
                 "update", "field", updated.id, old_dict, updated.to_dict()
             )
         return updated
+
+    @staticmethod
+    def check_state(kind: str, state: dict[str, Any]) -> None:
+        """A kind of record's or a field's state as a device pushed it, checked
+        by the validators an edit here meets (the same ones, not copies): its
+        description, its term and a field's unit and UCUM code. A device runs
+        them too, so a state that fails was made around them."""
+        validate_description(state.get("description"))
+        iris.validate_term(state.get("term"))
+        if kind == "field":
+            units.normalise(dict(state.get("restrictions") or {}))
+
+    def check_unit_lock(
+        self, field: FieldDTO, restrictions: dict[str, Any] | None
+    ) -> None:
+        """The unit lock, enforced here for every path that changes a field
+        (an edit, a design change, and the authority judging a device's
+        push): `field` (as it is now) can't take `restrictions` if that
+        changes its unit (`units.unit_changes`) while a record of its kind or
+        a kind below holds a value for it (a deleted one too: it can be
+        restored, its values with it; a purged one is gone). Nothing stored is ever
+        converted, so the values would silently change meaning. A formula
+        stores nothing."""
+        if field.dtype in COMPUTED_DTYPES:
+            return
+        if not units.unit_changes(field.restrictions, restrictions):
+            return
+        if self._records is None:
+            return
+        # Its kind and every kind below, deleted ones too (restored, they
+        # bring their records back).
+        every = [*self._repo.list_all(), *self._repo.list_deleted()]
+        below, frontier = {field.schema_id}, [field.schema_id]
+        while frontier:
+            parent = frontier.pop()
+            for s in every:
+                if s.parent_id == parent and s.id not in below:
+                    below.add(s.id)
+                    frontier.append(s.id)
+        if self._records.field_holds_values(field.id, sorted(below, key=str)):
+            raise ValidationError(units.locked_message(field.display_name))
 
     @_one_action
     def reorder_fields(

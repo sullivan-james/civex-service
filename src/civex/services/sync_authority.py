@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from typing import Any, cast
 
 from civex import __version__
-from civex.domain import hlc
+from civex.domain import hlc, units
 from civex.domain.audit_diff import (
     AFTER,
     BEFORE,
@@ -44,6 +44,7 @@ from civex.domain.scopes import GLOBAL, LOCAL
 from civex.services.sync_scope import FeedShaper
 from civex.domain.sync_page import budget as page_budget, json_size, take
 from civex.domain.sync import (
+    values_set,
     APPLIED,
     CAPABILITIES,
     SNAPSHOT_PAGE_BYTES,
@@ -176,6 +177,10 @@ class SyncAuthorityService:
         # for the changes `_take` settles one at a time; None outside a push.
         self._cache: IncomingCache | None = None
         self._push_started = 0.0  # when the push now settling began (monotonic)
+        # Field id -> (name as shown, restrictions) here, as read for the
+        # push being settled (`_unit_moved`); emptied when a change to the
+        # structure is settled.
+        self._field_units: dict[uuid.UUID, tuple[str, dict[str, Any]] | None] = {}
         # How many deletes (or restores) `_prefetch_changes` reads at once, and
         # how many of those are not yet judged.
         self._stretch = 16
@@ -434,6 +439,7 @@ class SyncAuthorityService:
         # project's records only where the question is its own: see `sees`)
         cache.sees = self._sees
         self._cache = cache
+        self._field_units = {}
         position = 0
         self._push_started = time.monotonic()
         self._stretch, self._stretch_left = 16, 0
@@ -441,6 +447,7 @@ class SyncAuthorityService:
             self._settle_push(who, taken, results, cache, position)
         finally:
             self._cache = None
+            self._field_units = {}
         self._log_push(who, entries, results)
         return PushResult(results, self._repo.head_seq())
 
@@ -524,11 +531,14 @@ class SyncAuthorityService:
                 # before it (it may depend on it) and in the order sent.
                 settled = self._flush_run(who, run)
                 if not any(r.status == DEFERRED for r in settled):
-                    settled += (
+                    answers = (
                         [self._settle(who, action[0])]
                         if len(action) == 1
                         else self._settle_action(who, action)
                     )
+                    if any(e.entity_type in KEPT_STRUCTURE for e in action):
+                        self._field_units.clear()  # (a unit may have changed)
+                    settled += answers
                     if len(action) == 1 and settled[-1].replayed:
                         pass  # answered from before: nothing was written
                     elif len(action) == 1 and action[0].entity_type == "record":
@@ -1132,6 +1142,8 @@ class SyncAuthorityService:
             return shape, REFUSAL_INVALID
         if self._policy and (denied := self._policy.refuses(who, entry)):
             return denied, REFUSAL_PERMISSION
+        if entry.entity_type == "record" and (moved := self._unit_moved(entry)):
+            return moved, REFUSAL_INVALID
         if self._readable is not None and entry.entity_type == "record":
             # Citing a file makes it the record's, readable by whoever reads
             # the record: only one this device could download may be cited.
@@ -1358,6 +1370,35 @@ class SyncAuthorityService:
             else self._refuse(who, entry, message, code=code)
             for entry in action
         ]
+
+    def _unit_moved(self, entry: SyncEntry) -> str | None:
+        """Why a record's change can't be taken: it gives a value to a field
+        whose unit here differs from the one the device stamped it with
+        (`SyncEntry.units`, `units.stamp_differs`), so the value would be read
+        in a unit it was not entered in. Nothing stored is converted."""
+        valued = values_set(entry)
+        if not valued:
+            return None
+        ids: list[uuid.UUID] = []
+        for key in valued:
+            try:
+                ids.append(uuid.UUID(key))
+            except ValueError:
+                continue
+        if missing := {i for i in ids if i not in self._field_units}:
+            found = self._rules.field_units(missing)
+            for fid in missing:
+                self._field_units[fid] = found.get(fid)
+        stamps = entry.units or {}
+        for fid in ids:
+            here = self._field_units.get(fid)
+            if here is None:
+                continue  # (not a field here, or a formula: judged elsewhere)
+            name, rules = here
+            stamp = stamps.get(str(fid))
+            if units.stamp_differs(stamp, rules):
+                return units.moved_message(name, stamp, rules)
+        return None
 
     def _refuse_structure(
         self, who: Principal, entry: SyncEntry, why: str, code: str = UNFIT_DATA
@@ -1641,6 +1682,9 @@ class SyncAuthorityService:
                 unfit = self._records.check_incoming(final, head, self._cache)
             elif kind == "note" and self._notes is not None:
                 self._check_note(who, final)
+            elif kind in ("schema", "field"):
+                # Judged against what this server holds, before it is written.
+                self._rules.check_structure_state(kind, eid, final)
             self._applier.apply_state(kind, eid, final)
         elif entry.action == "delete":
             if head is not None and head.get("deleted_at"):

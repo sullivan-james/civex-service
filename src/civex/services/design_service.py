@@ -28,6 +28,7 @@ from typing import Any
 
 from civex.domain import bundle as spec
 from civex.domain import design as d
+from civex.domain import units
 from civex.domain.design import Design, DesignChange
 from civex.domain.exceptions import CivexError, NotFoundError, ValidationError
 from civex.domain.field_descriptors import COMPUTED_DTYPES
@@ -84,6 +85,10 @@ def _merged(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(by.values())
 
 
+def _unit_changes(c: DesignChange) -> bool:
+    return c.attr == "restrictions" and units.unit_changes(c.before, c.after)
+
+
 def _empty(value: Any) -> bool:
     return value is None or value == "" or value == [] or value == {}
 
@@ -121,6 +126,7 @@ class DesignService:
                     "name": s.name,
                     "label": s.label,
                     "description": s.description,
+                    "term": s.term,
                     "parent": names.get(s.parent_id) if s.parent_id else None,
                     "display_template": s.display_template,
                     "unique_keys": s.unique_key_names,
@@ -130,6 +136,8 @@ class DesignService:
                             "id": str(f.id),
                             "name": f.name,
                             "label": f.label,
+                            "description": f.description,
+                            "term": f.term,
                             "type": f.dtype,
                             "required": f.required,
                             "restrictions": f.restrictions,
@@ -274,6 +282,17 @@ class DesignService:
                     for c, test in mine:
                         if test(record.data):
                             c.records = (c.records or 0) + 1
+        for c, _ in tests:
+            held = next((f for f in schema.fields if f.name == c.field), None)
+            if held is not None and _unit_changes(c):
+                # The lock itself (deleted records count, which the pass above
+                # does not read): what `update_field` would refuse, said up
+                # front.
+                try:
+                    self._schemas.check_unit_lock(held, c.after)
+                except ValidationError as e:
+                    c.applicable = False
+                    c.reason = str(e)
 
     def _test(
         self, schema: Any, c: DesignChange
@@ -290,6 +309,9 @@ class DesignService:
             return lambda data: not _empty(data.get(name))
         if c.attr == "required":
             return lambda data: _empty(data.get(name))
+        if c.attr == "restrictions" and own is not None and _unit_changes(c):
+            # The unit lock: any value held stops the change.
+            return lambda data: not _empty(data.get(name))
         if c.attr == "restrictions" and own is not None:
             dtype, rules = own.dtype, dict(c.after or {})
 
@@ -520,6 +542,8 @@ class DesignService:
                 self._schemas.update(schema, label=c.after)
             elif attr == "description":
                 self._schemas.update(schema, description=c.after or "")
+            elif attr == "term":
+                self._schemas.update(schema, term=c.after)
             elif attr == "display_template":
                 self._schemas.update(schema, display_template=c.after)
             elif attr == "charts":
@@ -536,8 +560,8 @@ class DesignService:
             if here is not None and here.dtype == whole.get("type"):
                 return  # made already
             self._add_field(schema, whole)
-        elif attr == "label":
-            self._schemas.update_field(schema, name, label=c.after)
+        elif attr in ("label", "description", "term"):
+            self._schemas.update_field(schema, name, **{attr: c.after})
         elif attr == "default_value":
             self._schemas.update_field(schema, name, default_value=c.after)
         elif attr == "required":
