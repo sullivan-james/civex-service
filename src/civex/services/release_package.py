@@ -31,6 +31,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator
@@ -594,6 +595,16 @@ def generate(
         lease.unlink(missing_ok=True)
 
 
+def _renew(lease: Path, done: threading.Event) -> None:
+    """Keep a copy's lease fresh while it is made, however long that takes:
+    only one whose maker died runs out."""
+    while not done.wait(LEASE_SECONDS / 4):
+        try:
+            os.utime(lease)
+        except OSError:
+            return
+
+
 def _make(
     root: Path,
     name: str,
@@ -603,9 +614,13 @@ def _make(
         [Path, list[str]], tuple[dict[str, list[Generated]], dict[str, list[str]]]
     ],
 ) -> Views:
-    fresh = Path(tempfile.mkdtemp(prefix=".making-", dir=root))
-    lease = root / f"{fresh.name}.lease-{uuid.uuid4().hex}"
-    lease.touch()  # making: `_evict` leaves it be until the lease runs out
+    with _locked(root):  # leased before anything that tidies can see it
+        fresh = Path(tempfile.mkdtemp(prefix=".making-", dir=root))
+        lease = root / f"{fresh.name}.lease-{uuid.uuid4().hex}"
+        lease.touch()
+    done = threading.Event()
+    renew = threading.Thread(target=_renew, args=(lease, done), daemon=True)
+    renew.start()
     try:
         made, skipped = make(fresh, views)
         entries = []
@@ -647,6 +662,8 @@ def _make(
             return got
         raise OSError("The release's views could not be kept in the scratch folder")
     finally:
+        done.set()
+        renew.join()
         lease.unlink(missing_ok=True)
         if fresh.exists():
             shutil.rmtree(fresh, ignore_errors=True)

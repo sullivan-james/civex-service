@@ -447,6 +447,26 @@ def test_the_least_recently_used_copies_go_past_the_budget(tmp_path):
     assert (release_package._cache_root(tmp_path, "r2") / ("b" * 32)).exists()
 
 
+def test_a_copy_being_made_keeps_its_lease_fresh(tmp_path, monkeypatch):
+    import os
+    import time
+
+    monkeypatch.setattr(release_package, "LEASE_SECONDS", 0.2)
+    seen: list[float] = []
+
+    def make(folder: Path, views: list[str]):
+        lease = next(folder.parent.glob(f"{folder.name}.lease-*"))
+        os.utime(lease, (1, 1))  # as if it were old ...
+        time.sleep(0.3)
+        seen.append(lease.stat().st_mtime)  # ... renewed meanwhile
+        return _maker([])(folder, views)
+
+    kw = dict(release_id="r", scratch=tmp_path, views=["civex"], make=make)
+    with release_package.generate(key="a" * 64, **kw):
+        pass
+    assert seen and seen[0] > time.time() - 5
+
+
 def test_a_projects_cached_views_can_be_purged(ctx, survey, tmp_path):
     _bag(ctx, tmp_path / "a")
     root = release_package._cache_root(
