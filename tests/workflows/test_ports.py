@@ -4,7 +4,6 @@ generated `datapackage.json`."""
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
@@ -13,6 +12,7 @@ import pytest
 
 from civex.domain import crosswalk
 from civex.workflows import ports
+from civex.workflows.interface import Slot
 
 DTYPES = {
     "n": "integer",
@@ -35,18 +35,6 @@ ROWS = [
     },
     {"n": None, "x": None, "ok": False, "day": None, "at": None, "name": None},
 ]
-
-
-@dataclass(frozen=True)
-class Slot:
-    name: str
-    kind: str
-    required: bool = True
-
-
-@dataclass(frozen=True)
-class Step:
-    gives: tuple[Slot, ...]
 
 
 def test_a_table_round_trips_every_dtype(tmp_path: Path) -> None:
@@ -98,9 +86,9 @@ def test_the_value_newline_rule(tmp_path: Path) -> None:
     assert len(hashes) == 1  # echo or printf: the same value
     # Kept as its hash has it, whatever ending it came with.
     store = ports.PortStore(tmp_path / "store")
-    sha = store.put(tmp_path, ports.read_port(tmp_path, "v", "value"))
-    store.stage(sha, "value", tmp_path / "in", "v")
-    assert (tmp_path / "in" / "v.txt").read_bytes() == b"42\n"
+    port = ports.read_port(tmp_path, "v", "value")
+    store.put(tmp_path, port)
+    assert store.path(port.files[0].sha256).read_bytes() == b"42\n"
     path.write_bytes(b"two\nlines\n\n")
     assert ports.read_value(path) == "two\nlines\n"  # only one newline goes
 
@@ -151,30 +139,64 @@ def test_read_outputs_declared_gives_and_warnings(tmp_path: Path) -> None:
     ports.write_value(out / "best.txt", "0.9")
     (out / "notes.json").write_text("{}")
     (out / "warnings.txt").write_text("")
-    step = Step(
-        (
-            Slot("votes", "table"),
-            Slot("guessed", "table"),
-            Slot("best", "value"),
-            Slot("clips", "files", required=False),
-        )
-    )
+    gives = [
+        Slot(name="votes", kind="table"),
+        Slot(name="guessed", kind="table"),
+        Slot(name="best", kind="value"),
+        Slot(name="clips", kind="files", required=False),
+    ]
     store = ports.PortStore(tmp_path / "store")
-    got = ports.read_outputs(step, out, store)
+    got = ports.read_outputs(gives, out, store)
     assert sorted(got.ports) == ["best", "guessed", "votes"]
     assert got.ports["guessed"].types == (("a", "integer"), ("b", "string"))
     assert any("guessed.types.csv is missing" in w for w in got.warnings)
     assert any("notes.json" in w for w in got.warnings)
     assert not any("warnings.txt" in w for w in got.warnings)
 
-    # Kept by hash and staged anew under another name.
-    into = tmp_path / "in"
-    store.stage(got.ports["votes"].sha256, "table", into, "counts")
-    assert list(ports.read_rows(into / "counts.csv")) == [{"n": 1}]
-    assert ports.read_port(into, "counts", "table").sha256 == got.ports["votes"].sha256
+    # Kept file by file, and given on under another name.
+    votes = got.ports["votes"]
+    named = ports.renamed(votes, "counts")
+    assert [f.path for f in named.all_files] == ["counts.csv", "counts.types.csv"]
+    assert named.sha256 == votes.sha256
+    assert all(store.has(f.sha256) for f in named.all_files)
+    assert ports.summary(votes, store) == {
+        "kind": "table",
+        "sha256": votes.sha256,
+        "bytes": 4,
+        "count": 1,
+        "columns": ["n"],
+    }
 
     with pytest.raises(ports.PortError, match="gave no missing: write out/missing"):
-        ports.read_outputs(Step((Slot("missing", "files"),)), out)
+        ports.read_outputs([Slot(name="missing", kind="files")], out)
+
+
+@pytest.mark.parametrize("name,kind", [("n.txt", "value"), ("n.csv", "table")])
+def test_an_output_that_is_a_link_is_refused(tmp_path: Path, name, kind) -> None:
+    (tmp_path / name).symlink_to("/etc/hostname")
+    with pytest.raises(ports.PortError, match="isn't a plain file"):
+        ports.read_outputs([Slot(name="n", kind=kind)], tmp_path)
+
+
+def test_out_itself_may_not_be_a_link(tmp_path: Path) -> None:
+    (tmp_path / "secrets" / "clips").mkdir(parents=True)
+    (tmp_path / "out").symlink_to(tmp_path / "secrets")
+    with pytest.raises(ports.PortError, match="removed its out/"):
+        ports.read_outputs([Slot(name="clips", kind="files")], tmp_path / "out")
+
+
+def test_a_file_kept_elsewhere_is_fetched_when_it_is_asked_for(tmp_path: Path) -> None:
+    asked: list[str] = []
+
+    def fetch(sha256: str, dest: Path) -> None:
+        asked.append(sha256)
+        dest.write_bytes(b"x")
+
+    store = ports.PortStore(tmp_path / "s", fetch)
+    assert store.path("abc").read_bytes() == b"x" and store.path("abc")
+    assert asked == ["abc"]
+    with pytest.raises(ports.PortError, match="no longer kept"):
+        ports.PortStore(tmp_path / "t").path("abc")
 
 
 def test_the_generated_datapackage_validates(tmp_path: Path) -> None:
@@ -188,7 +210,8 @@ def test_the_generated_datapackage_validates(tmp_path: Path) -> None:
         ports.read_port(side, "clips", "files"),
         ports.read_port(side, "v", "value"),
     ]
-    dest = ports.write_manifest(side, got)
+    dest = side / "datapackage.json"
+    dest.write_bytes(ports.manifest(got))
     report = frictionless.validate(str(dest))
     assert report.valid, report.flatten(["type", "note"])
     package = json.loads(dest.read_text())

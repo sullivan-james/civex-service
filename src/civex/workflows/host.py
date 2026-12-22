@@ -30,7 +30,7 @@ One module, so a host never reaches into civex's internals:
 - `TriesWorkflows` (`Project.hosted_runs` too): where the editor's Try runs on
   the host's runner. `try_for_host(project, content, record_ids, ...)` is what
   the host's worker calls: civex's own trial (rolled back, nothing kept) with
-  `project.step_runner` running the program steps, answered per record as
+  `project.step_runner` running the steps, answered per record as
   `HostTrialRecord`.
 - `step_flow(step_executions, mask=)`: what each step of a finished civex run
   took in and gave on its record, cut small (files by name, size and type), for
@@ -44,37 +44,30 @@ One module, so a host never reaches into civex's internals:
   can say; the page shows it in order.
 - `sdk_files()`: the `civex` step command as `{path: bytes}`, for a host to
   stage into a sandbox and put `bin/` on `PATH`.
-- Artifacts (`workflows.artifacts`): a runner leaves a job's under
-  `work/artifacts/<name>/`; `keep_artifacts(produced, store)` checks them and
-  keeps each as `<name>/manifest.json` + `<name>/files/...` in `store`
-  (`ARTIFACT_MANIFEST`, `ARTIFACT_FILES`), `list_artifacts(store)` reads the
-  manifests back, and `HostRunDetail.artifacts` shows them on the run's page.
-  What a run keeps, where and for how long is the host's.
-- Live lookups for a step (`civex records find`, and `records get` and
-  `file get` of a record that isn't one of the step's own; `workflows.step_find`): when
-  the step says `lookups: true`, the
-  request carries `context["find"]`. A runner of a host's own then calls
-  `find_wanted(request)` and, around the process it starts,
-  `serve_find(request, socket_path, run)`: civex serves the unix socket at
-  `socket_path` (a private folder, a short path) on the calling thread, which
-  must be the one that owns the run's context, while `run()` executes the step
-  on another, and returns what `run()` returns. The runner puts the socket
-  where the step can reach it (a bind mount, a relay) and names that path
-  `CIVEX_SOCKET` in the step's environment. Answers carry the run's own
-  permissions; no network port is opened. A step with no such environment
-  variable gets a clear error from the command. Every answer is one request
-  and one answer of at most `MAX_RESPONSE_BYTES` (a file comes in pieces of
-  `FILE_CHUNK` bytes, each its own request: a JSON line, then raw bytes), so a
-  relay that carries each answer whole in one buffer is enough; it must carry
-  bytes unchanged. A file is fetched into the step's temporary folder: point
-  `TMPDIR` at disk, not memory.
-- The step command also reads `CIVEX_SCHEMAS` and `CIVEX_COLLECTIONS` (staged
-  by civex in `in/_schemas.json` and `in/_collections.json`: set them when the
-  files exist, as for `CIVEX_RECORDS`), and a step may delete the records it was
-  given (`{"delete": [id]}`, applied by civex after the step). Both go in C3/C4.
-- `Project.step_runner` (`civex.project.Project`): who runs program steps; the
-  `StepRunner` protocol is re-exported here. A host runs program steps only
-  through a runner it supplies.
+- `Project.step_runner` (`civex.project.Project`): who runs the steps. It is a
+  `StepRunner`: `run_tasks(docs, desk)` is handed task documents
+  (`workflows.contract` says what one holds and what a runner does with it) and
+  a `Desk`, and answers a `TaskResult` for each. `Desk.file(sha256)` is an
+  input's bytes, `Desk.folder(doc)` where the task's `out/` must be when it
+  returns. `stage(doc, file, folder)` makes a task's work folder as civex does.
+  `golden_task()` is a document and its files for a runner's tests: they hold
+  the runner to the same contract as civex's own.
+- Live lookups (`civex records find`, `records get`, `file get`;
+  `workflows.step_find`): a task that has them names `CIVEX_SOCKET` in its
+  `env`, and `Desk.lookups` is then set. Around the process it starts, the
+  runner calls `serve_find(desk.lookups, socket_path, run)`: civex serves the
+  unix socket at `socket_path` (a private folder, a short path) on the calling
+  thread, which must be the one `run_tasks` was called on, while `run()`
+  executes the step on another, and returns what `run()` returns. The runner
+  puts the socket where the step can reach it (a bind mount, a relay), at the
+  path `env` names or its own. Answers carry the run's own permissions; no
+  network port is opened. Every answer is one request and one answer of at most
+  `MAX_RESPONSE_BYTES` (a file comes in pieces of `FILE_CHUNK` bytes, each its
+  own request: a JSON line, then raw bytes), so a relay that carries each answer
+  whole in one buffer is enough; it must carry bytes unchanged. A file is
+  fetched into the step's temporary folder: point `TMPDIR` at disk, not memory.
+- `keep_artifacts`, `list_artifacts`: the files older runs kept
+  (`workflows.artifacts`); no step leaves any now.
 
 Where a host's definitions live: workflows published to the project's library
 (`library_svc`, kept as text in the project's own database and so carried with
@@ -91,6 +84,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from civex.workflows.contract import (
+    Desk,
+    StepRunner,
+    TaskResult,
+    golden_task,
+    stage,
+)
 from civex.workflows.definition import (
     MAX_RUN_RECORDS,
     WorkflowDef,
@@ -149,7 +149,6 @@ from civex.workflows.artifacts import (
     keep as keep_artifacts,
     list_artifacts,
 )
-from civex.workflows.jobs import effective_run
 from civex.workflows.may_change import REVIEW_DAYS
 from civex.workflows.review import (
     approve_for_host as approve_held,
@@ -164,21 +163,18 @@ from civex.workflows.selection import (
     matching_record_ids,
     regroup,
 )
-from civex.workflows.step_contract import StepRunner
 from civex.workflows.step_cli import (
     ARTIFACT_FILES,
     ARTIFACT_MANIFEST,
     valid_artifact_name,
 )
-from civex.workflows.step_find import serve_find, wanted as find_wanted
-from civex.workflows.step_runner import env_name
+from civex.workflows.step_find import serve_find
 from civex.workflows.step_sdk import sdk_files
 
 if TYPE_CHECKING:
     from civex.project import Project
 
 __all__ = [
-    "env_name",
     "save_capabilities",
     "ARTIFACT_FILES",
     "ARTIFACT_MANIFEST",
@@ -227,7 +223,11 @@ __all__ = [
     "SavingProgress",
     "RerunsRuns",
     "RunRequest",
+    "Desk",
     "StepRunner",
+    "TaskResult",
+    "golden_task",
+    "stage",
     "TRIAL_FINISHED",
     "TriesWorkflows",
     "HostSecret",
@@ -246,7 +246,6 @@ __all__ = [
     "keep_artifacts",
     "list_artifacts",
     "next_fire",
-    "find_wanted",
     "run_job",
     "run_pending",
     "serve_find",
@@ -306,16 +305,7 @@ def _summary(
         if s.run is None:
             steps.append({"id": s.id, "kind": "uses", "uses": s.uses})
             continue
-        r = effective_run(wf, s)
-        steps.append(
-            {
-                "id": s.id,
-                "kind": "shell",
-                "image": r.image,
-                "setup": r.setup,
-                "setup_hash": r.setup_hash(),
-            }
-        )
+        steps.append({"id": s.id, "kind": "shell"})
     return Definition(
         name=wf.name or name,
         sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),

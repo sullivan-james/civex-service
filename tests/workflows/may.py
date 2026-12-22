@@ -22,7 +22,7 @@ def python_line(code: str) -> str:
 
 def on_this_machine(runner):
     """Run a host test's steps here, not in the (absent) image."""
-    runner._can_use_containers = lambda: False
+    runner._in_image = lambda doc: False
     return runner
 
 

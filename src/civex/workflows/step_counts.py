@@ -38,6 +38,7 @@ _EXAMPLES = not_saved.EXAMPLES
 # and every `records_*` count).
 NOT_GIVEN = frozenset(
     {
+        "ports",
         "log",
         "warnings",
         "notes",
@@ -62,6 +63,8 @@ def count_of(value: Any) -> int | None:
     """How many items an input was: a list's length, a table's rows."""
     if isinstance(value, list):
         return len(value)
+    if isinstance(value, dict) and value.get("kind") in ("table", "files"):
+        return int(value.get("count") or 0)  # a port (`ports.summary`)
     if isinstance(value, dict) and value.get("encoding") in ("inline", "ndjson_path"):
         n = value.get("rows")
         if isinstance(n, int):
@@ -147,7 +150,7 @@ def step_counts(
         out["wrote"] = [items(outputs.get(k)) for k in WROTE]
     if status != "skipped":
         gave = {}
-        for k, v in outputs.items():
+        for k, v in {**outputs, **(outputs.get("ports") or {})}.items():
             if k in NOT_GIVEN or k.startswith("records_"):
                 continue
             n = items(v)

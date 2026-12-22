@@ -98,7 +98,7 @@ class ChangeGate:
         self.declared = rules is not None
         self.rules = list(rules or [])
         self.observe = observe
-        # True while a code step's proposal is being saved (`step_contract`).
+        # True while a code step's proposal is being saved (`workflows.pending`).
         self.by_proposal = False
         self.refused: list[dict[str, Any]] = []
         self.refused_count = 0

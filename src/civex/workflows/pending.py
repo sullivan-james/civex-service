@@ -1,22 +1,29 @@
-"""What a run's code steps would change, held until the run saves it.
-
-A code step (`run:`, `uses: ./folder`) never writes to the project: what it
-leaves in `changes.json` (and its other answers) is checked when it ends and
-kept here as a `Proposal`. The run saves them in order through the run's context, so validation, history and triggers
-apply as for any change. A later code step is handed its records with what is
-pending laid over them (`overlay`); records an earlier step would create, and
-`civex records find`, see only what has been applied.
-
-A run that fails before it saves keeps nothing of what is pending.
+"""What a run's Saves would change, held until the run ends and saved then,
+together, through the run's context, so validation, history and triggers apply
+as for any change. No step sees what is pending. A run that fails before it
+saves keeps nothing of it.
 """
 
 from __future__ import annotations
 
-import dataclasses
+import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
-from civex.workflows.step_contract import Proposal, apply_proposal
+from civex.domain.exceptions import StepContractError
+
+
+@dataclass
+class Proposal:
+    """What a Save would change: files already stored, so `set` and the created
+    records' fields hold their file references. Nothing is written by making one."""
+
+    step: str
+    set: dict[str, dict[str, Any]]
+    create: list[dict[str, Any]]
+    delete: list[str]
+    anchor: dict[str, str | None]  # given record id -> its collection
 
 
 class Pending:
@@ -49,29 +56,6 @@ class Pending:
             "records_created": made,
             "records_deleted": len(gone),
         }
-
-    def overlay(self, records: list[Any]) -> list[Any]:
-        """`records` as a later step should see them: pending fields laid over
-        their data, records about to be deleted left out."""
-        if not self.proposals:
-            return records
-        sets: dict[str, dict[str, Any]] = {}
-        gone: set[str] = set()
-        for p in self.proposals:
-            for rid, fields in p.set.items():
-                sets.setdefault(rid, {}).update(fields)
-            gone |= set(p.delete)
-        seen = []
-        for r in records:
-            rid = str(r.id)
-            if rid in gone:
-                continue
-            if rid in sets:
-                data = {**(r.data or {}), **sets[rid]}
-                data = {k: v for k, v in data.items() if v is not None}
-                r = dataclasses.replace(r, data=data)
-            seen.append(r)
-        return seen
 
     def apply(
         self, ctx: Any, on_progress: Callable[[dict[str, Any]], None] | None = None
@@ -134,3 +118,230 @@ def said_of(proposal: Proposal) -> str | None:
     if proposal.delete:
         parts.append(f"{_records(len(proposal.delete))} to delete")
     return "Proposed: " + "; ".join(parts) if parts else None
+
+
+def apply_proposal(
+    ctx: Any, proposal: Proposal, tick: Callable[[], None] | None = None
+) -> None:
+    """Write what `proposal` holds through the run's context (validation,
+    history, triggers): fields, then new records, then deletes. A refusal
+    names the step that proposed the change. `tick` is called once for each
+    record change, whether it was saved or left out."""
+    try:
+        _apply_proposal(ctx, proposal, tick or _no_tick)
+    except Exception as e:
+        if not proposal.step:
+            raise
+        raise StepContractError(
+            f"what step '{proposal.step}' changed was refused: {e}"
+        ) from e
+
+
+def _no_tick() -> None:
+    pass
+
+
+def _apply_proposal(ctx: Any, proposal: Proposal, tick: Callable[[], None]) -> None:
+    """Each change on its own: one the workflow's `may_change` refuses
+    (`NotInMayChange`, noted by the gate) is left out and the rest still save;
+    a record made under a refused one is refused with it."""
+    from civex.workflows.may_change import NotInMayChange
+
+    ctx.saving_step = proposal.step or None
+    gate = getattr(ctx, "gate", None)
+    if gate is not None:
+        gate.by_proposal = True
+    try:
+        may_delete = getattr(ctx, "may_delete", lambda rid: True)
+        going = {rid for rid in proposal.delete if may_delete(rid)}
+        for rid, fields in proposal.set.items():
+            tick()
+            if rid in going:  # no use setting what is about to go
+                continue
+            ctx.patch_record(rid, fields)
+        made: dict[str, str | None] = {}  # `@ref` -> the id made (None: refused)
+        for c in proposal.create:
+            tick()
+            dataset = c.get("collection")
+            parent = c.get("parent")
+            if parent and parent.startswith("@"):
+                parent = made.get(parent)
+                if parent is None:
+                    if c.get("ref") is not None:
+                        made["@" + str(c["ref"])] = None
+                    continue  # its parent was not saved
+            if dataset is None:
+                if parent in proposal.anchor:
+                    dataset = proposal.anchor[parent]
+                elif parent:
+                    found = ctx.get_record(parent)
+                    dataset = found.dataset_name if found else None
+                else:
+                    dataset = next(iter(proposal.anchor.values()), None)
+                dataset = dataset or (ctx.dataset.name if ctx.dataset else None)
+            if dataset is None:
+                raise StepContractError("'create' needs a 'collection' here")
+            try:
+                rec = ctx.create_record(
+                    dataset, c["schema"], c.get("fields", {}), parent
+                )
+            except NotInMayChange:
+                rec = None
+            if c.get("ref") is not None:
+                made["@" + str(c["ref"])] = str(rec.id) if rec is not None else None
+        for rid in proposal.delete:
+            tick()
+            try:
+                ctx.delete_record(rid)
+            except NotInMayChange:
+                pass
+    finally:
+        ctx.saving_step = None
+        if gate is not None:
+            gate.by_proposal = False
+
+
+def summarize_updates(changes: Proposal, records: list[Any]) -> dict[str, Any] | None:
+    """What `changes` do to records, as the editor lists it: how many are updated
+    and which fields, how many are made or deleted, and the first few changes as `{record, name, field, old, new}`; None when it does none.
+    A file is shown as `{file, size}`, any other value as text of at most
+    `CHANGE_CHARS`."""
+    by_id = {str(r.id): r for r in records}
+
+    def clip(v: Any) -> Any:
+        if isinstance(v, dict) and "sha256" in v and "filename" in v:
+            return {"file": str(v["filename"]), "size": v.get("size")}
+        text = v if isinstance(v, str) else json.dumps(v, default=str)
+        return text if len(text) <= CHANGE_CHARS else text[:CHANGE_CHARS] + "…"
+
+    fields: list[str] = []
+    preview: list[dict[str, Any]] = []
+    for rid, patch in changes.set.items():
+        rec = by_id.get(rid)
+        for f, v in patch.items():
+            if f not in fields:
+                fields.append(f)
+            if len(preview) < 5:
+                preview.append(
+                    {
+                        "record": rid,
+                        "name": getattr(rec, "natural_name", None),
+                        "field": f,
+                        "old": clip(rec.data.get(f)) if rec is not None else None,
+                        "new": clip(v),
+                    }
+                )
+    summary = {
+        "records": len(changes.set),
+        "fields": fields[:20],
+        "kinds": _changes_by_kind(changes, by_id, clip),
+        "created": len(changes.create),
+        "deleted": len(changes.delete),
+        "preview": preview,
+    }
+    return (
+        summary if any(summary[k] for k in ("records", "created", "deleted")) else None
+    )
+
+
+#: Rows kept per kind for the table of changes (the editor's, a run's page).
+KIND_ROWS = 200
+#: Characters kept of a value in it.
+CHANGE_CHARS = 2_000
+
+
+def _id_or_none(v: Any) -> str | None:
+    return None if v is None or v == "" else str(v)
+
+
+def _collection_of(rec: Any) -> str | None:
+    """The collection a record is in, for leaving its row out for a caller who
+    may not read there."""
+    return _id_or_none(getattr(rec, "dataset_id", None))
+
+
+def _changes_by_kind(
+    changes: Proposal, by_id: dict[str, Any], clip: Any
+) -> list[dict[str, Any]]:
+    """The changes grouped by kind of record, for "Creates 14 Line records ·
+    Updates Status on 1 Order" and a table per kind: `{kind, created,
+    updated, deleted, fields, rows}`, a row being `{record, name, op,
+    values: {field: {old, new}}}` (at most `KIND_ROWS` a kind)."""
+    kinds: dict[str, dict[str, Any]] = {}
+
+    def of(kind: str | None) -> dict[str, Any]:
+        k = kind or "record"
+        if k not in kinds:
+            kinds[k] = {
+                "kind": k,
+                "created": 0,
+                "updated": 0,
+                "deleted": 0,
+                "fields": [],
+                "rows": [],
+            }
+        return kinds[k]
+
+    def row(g: dict[str, Any], r: dict[str, Any]) -> None:
+        for f in r["values"]:
+            if f not in g["fields"] and len(g["fields"]) < 20:
+                g["fields"].append(f)
+        if len(g["rows"]) < KIND_ROWS:
+            g["rows"].append(r)
+
+    for c in changes.create:
+        g = of(c.get("schema"))
+        g["created"] += 1
+        vals = {
+            f: {"old": None, "new": clip(v)} for f, v in (c.get("fields") or {}).items()
+        }
+        row(
+            g,
+            {
+                "record": None,
+                "name": None,
+                "op": "create",
+                "collection": _id_or_none(c.get("collection")),
+                "values": vals,
+            },
+        )
+    for rid, patch in changes.set.items():
+        rec = by_id.get(rid)
+        g = of(getattr(rec, "schema_name", None))
+        g["updated"] += 1
+        vals = {
+            f: {
+                "old": clip(rec.data.get(f))
+                if rec is not None and f in rec.data
+                else None,
+                "new": clip(v),
+            }
+            for f, v in patch.items()
+        }
+        name = getattr(rec, "natural_name", None)
+        row(
+            g,
+            {
+                "record": rid,
+                "name": name,
+                "op": "update",
+                "collection": _collection_of(rec),
+                "values": vals,
+            },
+        )
+    for rid in changes.delete:
+        rec = by_id.get(rid)
+        g = of(getattr(rec, "schema_name", None))
+        g["deleted"] += 1
+        name = getattr(rec, "natural_name", None)
+        row(
+            g,
+            {
+                "record": rid,
+                "name": name,
+                "op": "delete",
+                "collection": _collection_of(rec),
+                "values": {},
+            },
+        )
+    return list(kinds.values())

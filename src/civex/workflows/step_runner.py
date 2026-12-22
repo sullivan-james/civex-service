@@ -1,18 +1,16 @@
-"""The default `StepRunner`: runs a step on this machine.
+"""The default `StepRunner`: runs tasks (`workflows.contract`) on this machine.
 
-A step is `run` commands: a shell script (`bash -e`) run in the workspace, the
-workflow's own files checked out (`workflows.workspace`), in the step's `image`
-under docker when docker is here, else on this machine. Its stdout and stderr
-are the log and it passes when it exits 0; what it changes it says with the
-`civex` step command or files in `$CIVEX_OUT` (`workflows.step_cli`).
+A task's command is run by `bash -e` in its work folder, in its image under
+docker when docker is here, else with this machine's own tools. What it prints
+is the log, exit 0 is a pass, and what it gives is in `out/`.
 """
 
 from __future__ import annotations
 
 import json
-import re
 import os
 import shutil
+import socket as socket_module
 import sys
 import subprocess
 import tempfile
@@ -20,14 +18,26 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from civex.config import ConfigError
 from civex.domain.exceptions import StepExecutionError, StepTimeoutError
-from civex.processes import new_group_kwargs, no_window_kwargs, terminate_tree  # noqa: F401
+from civex.processes import new_group_kwargs, no_window_kwargs
 from civex.workflows import live, step_environment, step_find
+from civex.workflows.contract import (
+    FAILED,
+    IN,
+    SOCKET,
+    SUCCESS,
+    Desk,
+    TaskResult,
+    stage,
+)
+from civex.workflows.definition import size_bytes
 from civex.workflows.run_folder import kill_process_group
+from civex.workflows.step_files import folder_size
 
 _ERR_TAIL = 2000
 _MAX_LOG_LINES = 200
@@ -35,13 +45,11 @@ _INSPECT_SECONDS = 30.0
 _BUILD_SECONDS = 900.0
 
 
-#: Where a container sees the workspace and the step SDK.
-_WS = "/work/workspace"
-_SDK = "/work/sdk"
-_SOCK = "/work/sock"
+#: Where a container sees the work folder and the `civex` command.
+_WORK = "/work"
+_SDK = "/civex/sdk"
 
-_MAX_ANSWER = 16 * 1024 * 1024  # most a step may answer with
-_MAX_ERR = 64 * 1024  # most of its stderr kept
+_MAX_LOG = 64 * 1024  # most of what a step printed kept
 _TAIL_EVERY = 0.5  # seconds between looks at a watched step's log
 
 
@@ -125,83 +133,50 @@ def _kill_container(
 
 def _exec(
     argv: list[str],
-    stdin_text: str,
     timeout: float,
     *,
     cwd: Path,
     env: dict[str, str] | None,
     kill: Callable[[subprocess.Popen], None],
-    label: str,
-    log_only: bool = False,
     tail: Callable[[list[str]], None] | None = None,
-) -> tuple[str, str]:
-    """Run `argv`, feeding it `stdin_text`. Output goes to temporary files, not
-    memory, and only a bounded part is read back: a step that prints without end
-    costs disk (bounded by the scratch limit and its timeout), not RAM.
-    `log_only`: stdout and stderr are one stream, the step's log (a shell step
-    answers with nothing else); the last part of it is returned as stderr.
-    `tail`: told the last lines of the log about twice a second while it runs
-    (a test being watched)."""
-
-    with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
-        err_out = out_f if log_only else err_f  # one stream for both, or two
+) -> tuple[int | None, str]:
+    """Run `argv`: `(exit code, what it printed)`, the code None when it ran out
+    of `timeout` and was stopped. Its output goes to a temporary file, not
+    memory, and only the last part is read back: a step that prints without
+    end costs disk, not RAM. `tail`: told the last lines about twice a second
+    while it runs (a test being watched)."""
+    with tempfile.TemporaryFile() as out:
         try:
             proc = subprocess.Popen(
                 argv,
                 cwd=str(cwd),
                 env=env,
-                stdin=subprocess.PIPE,
-                stdout=out_f,
-                stderr=err_out,
-                text=True,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=out,
                 **new_group_kwargs(),
             )
         except FileNotFoundError as e:
-            raise StepExecutionError(f"can't start '{label}': {e}") from e
+            raise StepExecutionError(f"can't start the step: {e}") from e
         timer = threading.Timer(timeout, kill, args=(proc,))
         timer.start()
         try:
             if tail is None:
-                proc.communicate(stdin_text)
+                proc.wait()
             else:
-                _wait_telling(proc, stdin_text, err_out.fileno(), tail)
+                _wait_telling(proc, out.fileno(), tail)
         finally:
             timer.cancel()
-        if getattr(proc, "_civex_timed_out", False):
-            raise StepTimeoutError(f"step '{label}' exceeded {timeout:.0f}s timeout")
-        err_out.seek(0, 2)
-        err_out.seek(max(0, err_out.tell() - _MAX_ERR))
-        stderr = err_out.read().decode("utf-8", "replace")
-        if proc.returncode != 0:
-            raise StepExecutionError(
-                f"step '{label}' exited with {proc.returncode}: "
-                f"{stderr[-_ERR_TAIL:].strip()}",
-                kind="process_exit",
-            )
-        if log_only:
-            return "", stderr
-        size = out_f.seek(0, 2)
-        if size > _MAX_ANSWER:
-            raise StepExecutionError(
-                f"step '{label}' answered with {size} bytes: the most is {_MAX_ANSWER}",
-                kind="protocol_error",
-            )
-        out_f.seek(0)
-        return out_f.read().decode("utf-8", "replace"), stderr
+        out.seek(max(0, out.seek(0, 2) - _MAX_LOG))
+        said = out.read().decode("utf-8", "replace")
+        timed_out = getattr(proc, "_civex_timed_out", False)
+        return None if timed_out else proc.returncode, said
 
 
 def _wait_telling(
-    proc: subprocess.Popen, stdin_text: str, fd: int, tail: Callable[[list[str]], None]
+    proc: subprocess.Popen, fd: int, tail: Callable[[list[str]], None]
 ) -> None:
-    """`proc.communicate(stdin_text)` for output that goes to a file (`fd`),
-    telling `tail` the last lines of it as they come."""
-    assert proc.stdin is not None
-    try:
-        if stdin_text:
-            proc.stdin.write(stdin_text)
-        proc.stdin.close()
-    except (BrokenPipeError, OSError):
-        pass  # it didn't read its input: as `communicate` does
+    """`proc.wait()`, telling `tail` the last lines written to `fd` as they come."""
     told = -1
     while True:
         try:
@@ -225,369 +200,192 @@ def _kill_group(proc: subprocess.Popen) -> None:
     kill_process_group(proc)
 
 
-def _answer(stdout: str, stderr: str, label: str) -> dict[str, Any]:
-    text = stdout.strip()
-    if not text:
-        raise StepExecutionError(
-            f"step '{label}' wrote no answer", kind="protocol_error"
-        )
-    try:
-        try:
-            answer = json.loads(text)
-        except json.JSONDecodeError:
-            answer = json.loads(text.splitlines()[-1])  # a chatty step: last line
-    except json.JSONDecodeError as e:
-        raise StepExecutionError(
-            f"step '{label}' answered with something that isn't JSON: {e}",
-            kind="protocol_error",
-        ) from e
-    if isinstance(answer, dict):
-        log = list(answer.get("log") or [])
-        log += [line for line in stderr.splitlines() if line.strip()][-_MAX_LOG_LINES:]
-        answer["log"] = log
-    return answer
+@dataclass
+class _Start:
+    """How a task's process is started."""
 
-
-_SHELL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
-
-def env_name(prefix: str, name: str) -> str | None:
-    """`<PREFIX><NAME>` for an environment variable, or None when `name` isn't
-    shell-safe (letters, digits and `_`, not starting with a digit)."""
-    return f"{prefix}{str(name).upper()}" if _SHELL_NAME.match(str(name)) else None
+    argv: list[str]
+    env: dict[str, str] | None
+    kill: Callable[[subprocess.Popen], None]
+    #: Where its lookups are served; None when it has none.
+    socket: str | None
 
 
 class LocalStepRunner:
-    """Runs steps on this machine. `docker_bin` exists for tests and unusual
-    installs."""
+    """Runs tasks on this machine, one after the other. `docker_bin` exists for
+    tests and unusual installs."""
 
-    def __init__(
-        self,
-        civex_dir: Path | None = None,
-        docker_bin: str | None = None,
-        cache_scope: str | None = None,
-    ) -> None:
-        self.civex_dir = civex_dir
-        # Names the step caches; a request's `context.cache_scope` (the
-        # project's) is used when this is None.
-        self.cache_scope = cache_scope
+    def __init__(self, docker_bin: str | None = None) -> None:
         self._docker_bin = docker_bin
 
-    def run(
-        self, spec: Any, request: dict[str, Any], work: Path, timeout: float
-    ) -> dict[str, Any]:
-        if spec.command is not None:
-            return self._shell(spec, request, work, timeout)
-        raise StepExecutionError(
-            "a step is `run` commands; custom plugins and `script:`/`cmd:` steps "
-            "were removed"
-        )
+    def run_tasks(self, docs: list[dict[str, Any]], desk: Desk) -> list[TaskResult]:
+        """Each task in its own work folder (`Desk.folder`), stopping at the
+        first that fails."""
+        results: list[TaskResult] = []
+        for doc in docs:
+            results.append(self._run(doc, desk))
+            if results[-1].status != SUCCESS:
+                break
+        return results
 
-    # -- a script
-
-    def _can_use_containers(self) -> bool:
-        """Whether this machine runs steps in containers (docker is found): a
-        script that names an `image` then runs in it; without docker the image
-        is not used and the script runs under uv, as one with no image does."""
-        try:
-            self._docker()
-        except Exception:  # noqa: BLE001 - no docker here
-            return False
-        return True
-
-    # -- shell commands
-
-    def _shell(self, spec, request, work, timeout) -> dict[str, Any]:
-        """A step with `run` commands: the text is written to a file and run by
-        the step's shell (`bash -e`) in the workspace (or its `working-directory`
-        inside it). In the step's `image` under docker when docker is here, else
-        on this machine. stdout and stderr are the log; exit 0 is a pass."""
+    def _run(self, doc: dict[str, Any], desk: Desk) -> TaskResult:
+        work, step = desk.folder(doc), doc["step"]
         scratch = Path(tempfile.mkdtemp(prefix="civex-step-"))
-        try:
-            ws, _ = self._workspace(request, scratch)
-            answer = self._shell_in(spec, request, work, timeout, scratch, ws)
-            # The step's answer only: what it was given travels in a job's
-            # results (`JobRunner`), never as part of what the step said.
-            answer.pop("variables", None)
-            return answer
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)
-
-    def run_job(
-        self, job: dict[str, Any], request: dict[str, Any], work: Path, timeout: float
-    ) -> dict[str, Any]:
-        """A job (`workflows.jobs`): its steps in order in one workspace, the
-        files one step writes there are the next step's. Answers each step it
-        ran: `{id, status, error, seconds, log}`; the first failing step ends
-        the job."""
-        from civex.workflows.jobs import StepRun
-
-        scratch = Path(tempfile.mkdtemp(prefix="civex-job-"))
-        results: list[dict[str, Any]] = []
-        deadline = time.monotonic() + timeout
-        try:
-            ws, _ = self._workspace(request, scratch)
-            done: list[str] = []  # the folders of the steps that ran
-            for item in job["steps"]:
-                spec = StepRun.model_validate(item["spec"])
-                req = {
-                    **request,
-                    "context": {**request["context"], "step": item["id"]},
-                    "params": item.get("params") or {},
-                    "inputs": item.get("inputs") or {},
-                }
-                out_name = str(item.get("out") or "")
-                left = min(float(item["timeout"]), deadline - time.monotonic())
-                started = time.monotonic()
-                live.say(item["id"], "running")
-                try:
-                    if left <= 0:
-                        raise StepTimeoutError(
-                            f"the job used its {timeout:.0f}s before step '{item['id']}'"
-                        )
-                    answer = self._shell_in(
-                        spec,
-                        req,
-                        work,
-                        left,
-                        scratch,
-                        ws,
-                        out_name=out_name,
-                        prior=tuple(done),
-                    )
-                    done.append(out_name)
-                    live.say(item["id"], "done", time.monotonic() - started)
-                    results.append(
-                        {
-                            "id": item["id"],
-                            "status": "success",
-                            "seconds": time.monotonic() - started,
-                            "log": answer.get("log", []),
-                            "variables": answer.get("variables") or {},
-                            "environment": self._environment(spec),
-                        }
-                    )
-                except StepExecutionError as e:
-                    live.say(item["id"], "failed", time.monotonic() - started)
-                    results.append(
-                        {
-                            "id": item["id"],
-                            "status": "failed",
-                            "error": str(e),
-                            "seconds": time.monotonic() - started,
-                            "log": [],
-                            "environment": self._environment(spec),
-                        }
-                    )
-                    break
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)
-        return {"steps": results, "log": []}
-
-    def _shell_plan(
-        self,
-        spec,
-        request,
-        work,
-        scratch: Path,
-        ws: Path,
-        out_name: str = "",
-        prior: tuple[str, ...] = (),
-        tty: bool = False,
-    ) -> tuple[list[str], dict[str, str] | None, Any, Any, str | None, str]:
-        """How one shell step is started in an existing workspace `ws` (under
-        `scratch`): `(argv, env, cwd, kill, socket path, label)`. The one place a
-        step's sandbox is built, whether it runs or a person opens a terminal in it
-        (`tty`). Its answer goes in its own out folder (`out_name` under `out/`; a
-        job's steps each have one), where `prior` are the earlier steps' folders."""
-        label = request["context"].get("step") or "run"
-        cwd = ws
-        run_dir = scratch / f"run-{uuid.uuid4().hex[:8]}"
-        run_dir.mkdir()
-        # The socket for `civex records find`, when the workflow allows it: in a
-        # private folder of its own (a unix socket path is short), which a
-        # container gets as a mount.
-        sock_dir = sock_path = None
-        if step_find.wanted(request):
-            sock_dir = scratch / "k"
-            sock_dir.mkdir(mode=0o700, exist_ok=True)
-            sock_path = str(sock_dir / "s")
-        words = shell_words()
-        (run_dir / "step").write_text(
-            with_line_trap(spec.command, words), encoding="utf-8"
-        )
-        (work / request["context"].get("out", "out") / out_name).mkdir(
-            parents=True, exist_ok=True
-        )
-        (work / "artifacts").mkdir(exist_ok=True)
-        if spec.image is not None and self._can_use_containers():
-            sdk = self._sdk_folder(scratch)
-            name = f"civex-step-{uuid.uuid4().hex}"
-            inside = _WS
-            argv = [
-                *self._docker_argv(spec, request, work, name, tty=tty),
-                *self._user_args(),
-                "--volume",
-                f"{ws}:{_WS}",
-                "--volume",
-                f"{sdk}:{_SDK}:ro",
-                "--volume",
-                f"{run_dir}:/work/run:ro",
-                *(["--volume", f"{sock_dir}:{_SOCK}"] if sock_dir else []),
-                "--workdir",
-                inside,
-                *self._env_args(
-                    {
-                        **self._step_env(spec, request, _WS),
-                        **self._io_env(
-                            request,
-                            work,
-                            container=True,
-                            out_name=out_name,
-                            prior=prior,
-                        ),
-                        **({"CIVEX_SOCKET": f"{_SOCK}/s"} if sock_dir else {}),
-                        "PYTHONPATH": _WS,
-                    }
-                ),
-                "--",
-                self._image(spec, request["context"].get("step")),
-                "sh",
-                "-c",
-                f'PATH="{_SDK}/bin:$PATH"; export PATH; exec "$@"',
-                "sh",
-                *words,
-                "/work/run/step",
-            ]
-            env = None
-            kill = self._killer(name)
-            run_cwd = work
-        else:
-            argv = [*words, str(run_dir / "step")]
-            bare = sandboxed_env()
-            sdk = self._sdk_folder(scratch, sys.executable)
-            env = {
-                **bare,
-                **self._step_env(spec, request, str(ws)),
-                **self._io_env(
-                    request, work, container=False, out_name=out_name, prior=prior
-                ),
-                **({"CIVEX_SOCKET": sock_path} if sock_path else {}),
-                # its temporary files (`civex file get` of another record's file
-                # too) go in the step's own scratch, removed when it ends
-                **_tmp_env(scratch / "tmp"),
-                "PATH": f"{sdk / 'bin'}{os.pathsep}{bare.get('PATH', os.defpath)}",
-                "PYTHONPATH": str(ws),
-            }
-            kill = _kill_group
-            run_cwd = cwd
-        return argv, env, run_cwd, kill, sock_path, label
-
-    def _shell_in(
-        self,
-        spec,
-        request,
-        work,
-        timeout,
-        scratch: Path,
-        ws: Path,
-        out_name: str = "",
-        prior: tuple[str, ...] = (),
-    ) -> dict[str, Any]:
-        """One shell step in an existing workspace `ws` (under `scratch`). It
-        leaves its answer in its own out folder (`out_name` under `out/`; a job's
-        steps each have one), where `prior` are the earlier steps' folders."""
-        argv, env, run_cwd, kill, sock_path, label = self._shell_plan(
-            spec, request, work, scratch, ws, out_name, prior
-        )
+        started = time.monotonic()
         # Read here: the step may run in a thread of its own (`serve_find`),
         # which doesn't see this one's test.
         watched = live.current()
-        step_id = request["context"].get("step")
-        tail = (
-            (lambda lines: watched.tail(step_id, lines))
-            if watched is not None and step_id
-            else None
-        )
-
-        def go() -> Any:
-            return _exec(
-                argv,
-                "",
-                timeout,
-                cwd=run_cwd,
-                env=env,
-                kill=kill,
-                label=label,
-                log_only=True,
-                tail=tail,
-            )
-
+        tail = (lambda lines: watched.tail(step, lines)) if watched else None
         try:
-            _, log = step_find.serve_find(request, sock_path, go) if sock_path else go()
-        except StepExecutionError as e:
-            message, line = take_failing_line(str(e))
-            if line is not None:
-                e.args = (f"{message} (at line {line} of the commands)",)
-            raise
-        answer = _shell_answer(take_failing_line(log)[0])
-        # What the script was given (`$CIVEX_IN`, `$CIVEX_OUT`, ...), as it saw
-        # them, for "What your script gets" after a test. Never secrets.
-        answer["variables"] = self._io_env(
-            request,
-            work,
-            container=spec.image is not None and self._can_use_containers(),
-            out_name=out_name,
-            prior=prior,
+            stage(doc, desk.file, work)
+            start = self._start(doc, work, scratch, desk.lookups is not None)
+            live.say(step, "running")
+
+            def go() -> tuple[int | None, str]:
+                return _exec(
+                    start.argv,
+                    float(doc["timeout"]),
+                    cwd=work,
+                    env=start.env,
+                    kill=start.kill,
+                    tail=tail,
+                )
+
+            if start.socket is None:
+                code, said = go()
+            else:
+                code, said = step_find.serve_find(desk.lookups, start.socket, go)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        result = TaskResult(
+            id=doc["id"],
+            status=SUCCESS,
+            exit_code=code,
+            seconds=time.monotonic() - started,
+            log=[ln for ln in said.splitlines() if ln.strip()][-_MAX_LOG_LINES:],
+            environment=self._environment(doc),
         )
-        return answer
+        used, most = folder_size(work), doc["resources"].get("scratch")
+        if code is None:
+            result.kind = StepTimeoutError.kind
+            result.error = f"step '{step}' exceeded {doc['timeout']:.0f}s timeout"
+        elif code != 0:
+            result.kind = "process_exit"
+            result.error = f"step '{step}' exited with {code}: {said[-_ERR_TAIL:]}"
+            result.error = result.error.strip(": \n")
+        elif most is not None and used > size_bytes(most):
+            result.kind = "scratch_exceeded"
+            result.error = (
+                f"the step used {used} bytes of scratch space; "
+                f"`needs.resources.scratch` allows {size_bytes(most)}"
+            )
+        if result.error is not None:
+            result.status = FAILED
+        return result
 
     def terminal_plan(
-        self, spec: Any, request: dict[str, Any], work: Path
-    ) -> tuple[list[str], dict[str, str], str | None, Callable[[], None]]:
-        """A shell in the step's own sandbox (its image under Docker, else bash
-        here), built by the same `_shell_plan` a run uses: `(argv, env, cwd,
-        cleanup)` for a pty. The step's commands are not run."""
+        self, doc: dict[str, Any], desk: Desk
+    ) -> tuple[list[str], dict[str, str], str, Callable[[], None]]:
+        """A shell where the task would run, staged and started as `run_tasks`
+        would: `(argv, env, cwd, cleanup)` for a pty. The step's command is not
+        run, and nothing answers lookups."""
+        work = desk.folder(doc)
         scratch = Path(tempfile.mkdtemp(prefix="civex-term-"))
         try:
-            ws, _ = self._workspace(request, scratch)
-            shell = spec.model_copy(update={"command": "exec bash -i"})
-            argv, env, cwd, _kill, _sock, _label = self._shell_plan(
-                shell, request, work, scratch, ws, tty=True
-            )
+            stage(doc, desk.file, work)
+            shell = {**doc, "command": "exec bash -i"}
+            start = self._start(shell, work, scratch, lookups=False, tty=True)
         except BaseException:
             shutil.rmtree(scratch, ignore_errors=True)
             raise
-        full = {**(env if env is not None else os.environ), "TERM": "xterm-256color"}
+        env = start.env if start.env is not None else dict(os.environ)
         return (
-            argv,
-            full,
-            str(cwd) if cwd else None,
+            start.argv,
+            {**env, "TERM": "xterm-256color"},
+            str(work),
             lambda: shutil.rmtree(scratch, ignore_errors=True),
         )
 
-    def _environment(self, spec: Any) -> dict[str, Any]:
-        """Where `spec` runs here: its image under docker, else this machine."""
+    def _start(
+        self,
+        doc: dict[str, Any],
+        work: Path,
+        scratch: Path,
+        lookups: bool,
+        tty: bool = False,
+    ) -> _Start:
+        """The one place a step's sandbox is built, whether it runs or a person
+        opens a terminal in it (`tty`): in its image under docker when docker is
+        here, else on this machine, by `bash -e` in the work folder."""
+        words = ["bash", "-ec", doc["command"]]
+        env = dict(doc["env"])
+        socket = None
+        if lookups and "CIVEX_SOCKET" in env and hasattr(socket_module, "AF_UNIX"):
+            # In a private folder of its own; a unix socket path is short.
+            (scratch / "k").mkdir(mode=0o700)
+            socket = str(scratch / "k" / "s")
+        else:
+            env.pop("CIVEX_SOCKET", None)
+        if not self._in_image(doc):
+            bare = sandboxed_env()
+            sdk = self._sdk_folder(scratch, sys.executable)
+            path = f"{sdk / 'bin'}{os.pathsep}{bare.get('PATH', os.defpath)}"
+            here = {
+                **bare,
+                # Its temporary files go with the step's own scratch.
+                **_tmp_env(scratch / "tmp"),
+                **env,
+                **({"CIVEX_SOCKET": socket} if socket else {}),
+                "PATH": path,
+            }
+            return _Start(words, here, _kill_group, socket)
+        name = f"civex-step-{uuid.uuid4().hex}"
+        # "none", "full" or a list of sites. A computer cannot limit a step to
+        # some sites, so only "full" gives it the internet here.
+        closed = doc["network"]["steps"] != "full"
+        volumes = [
+            f"{work}:{_WORK}",
+            f"{work / IN}:{_WORK}/{IN}:ro",
+            f"{self._sdk_folder(scratch)}:{_SDK}:ro",
+            *([f"{Path(socket).parent}:{Path(SOCKET).parent}"] if socket else []),
+        ]
+        argv = [
+            *(self._docker(), "run", *(["-it"] if tty else []), "--rm"),
+            *("--name", name),
+            *(["--network", "none"] if closed else []),
+            *self._user_args(),
+            *(a for v in volumes for a in ("--volume", v)),
+            *("--workdir", _WORK),
+            *(a for k, v in env.items() for a in ("--env", f"{k}={v}")),
+            "--",
+            self._image(doc),
+            *("sh", "-c", f'PATH="{_SDK}/bin:$PATH"; export PATH; exec "$@"', "sh"),
+            *words,
+        ]
+        return _Start(argv, None, self._killer(name), socket)
+
+    def _in_image(self, doc: dict[str, Any]) -> bool:
+        """Whether the task runs in its image: it has one and docker is here.
+        Without docker it runs on this machine, said on the run
+        (`missing_image_warning`)."""
+        if doc["environment"] is None:
+            return False
         try:
-            if spec.image is not None and self._can_use_containers():
-                digest = spec.setup_hash()
-                tag = f"civex-step:{digest[:24]}" if digest else spec.image
-                facts = step_environment.image_facts(self._docker(), tag)
-                return {**facts, "image": spec.image}
+            self._docker()
+        except ConfigError:
+            return False
+        return True
+
+    def _environment(self, doc: dict[str, Any]) -> dict[str, Any]:
+        """What the task ran in: its image, or this machine."""
+        try:
+            if self._in_image(doc):
+                env = doc["environment"]
+                facts = step_environment.image_facts(self._docker(), _tag(env))
+                return {**facts, "image": env["image"]}
             return step_environment.machine_facts()
         except Exception:  # noqa: BLE001 - facts never fail a step
             return {}
-
-    def _workspace(self, request, scratch: Path) -> tuple[Path, str | None]:
-        """The workspace under `scratch`, the workflow's files written into it
-        (`workflows.workspace`)."""
-        from civex.workflows.workspace import write_files
-
-        ws = scratch / "workspace"
-        ws.mkdir()
-        doc = request.get("workspace") or {}
-        write_files(doc, ws)
-        return ws, None
 
     @staticmethod
     def _sdk_folder(scratch: Path, python: str | None = None) -> Path:
@@ -606,78 +404,6 @@ class LocalStepRunner:
         return root
 
     @staticmethod
-    def _step_env(spec, request, workspace: str) -> dict[str, str]:
-        """What a step with commands starts with: where it is."""
-        c = request["context"]
-        env = {"CIVEX_WORKSPACE": workspace}
-        for key, name in (("workflow", "CIVEX_WORKFLOW"), ("step", "CIVEX_STEP")):
-            if c.get(key):
-                env[name] = str(c[key])
-        if c.get("run_id"):
-            env["CIVEX_RUN_ID"] = str(c["run_id"])
-        return env
-
-    @staticmethod
-    def _io_env(
-        request: dict[str, Any],
-        work: Path,
-        *,
-        container: bool,
-        out_name: str = "",
-        prior: tuple[str, ...] = (),
-    ) -> dict[str, str]:
-        """Where a step finds its records and leaves its answer (`workflows.step_cli`
-        defines them): `CIVEX_RECORDS`, `CIVEX_RECORD_ID` (one record),
-        `CIVEX_RECORD_COUNT`, `CIVEX_INPUT_DIR`, `CIVEX_OUT` and
-        `CIVEX_PRIOR_OUT` (the job's earlier steps' folders, joined by the
-        path separator of where the step runs: `:` in a container, else
-        `os.pathsep`, as `C:\\` holds a colon), `CIVEX_IN` and `CIVEX_IN_<NAME>` (what it gets). Paths as the step sees
-        them: under /work in a container, else under `work`."""
-        from civex.workflows.step_cli import (
-            ARTIFACTS_IN,
-            COLLECTIONS_FILE,
-            RECORDS_FILE,
-            SCHEMAS_FILE,
-        )
-
-        c = request["context"]
-        base = "/work" if container else str(work)
-        out_root = f"{base}/{c.get('out', 'out')}"
-        env = {
-            "CIVEX_INPUT_DIR": f"{base}/in",
-            "CIVEX_OUT": f"{out_root}/{out_name}" if out_name else out_root,
-            "CIVEX_RECORD_COUNT": str(len(request["records"])),
-            "CIVEX_ARTIFACTS": f"{base}/artifacts",
-        }
-        if (work / "in" / ARTIFACTS_IN).is_dir():
-            env["CIVEX_ARTIFACTS_IN"] = f"{base}/in/{ARTIFACTS_IN}"
-        if (work / "in" / RECORDS_FILE).is_file():
-            env["CIVEX_RECORDS"] = f"{base}/in/{RECORDS_FILE}"
-        for name, file in (
-            ("CIVEX_SCHEMAS", SCHEMAS_FILE),
-            ("CIVEX_COLLECTIONS", COLLECTIONS_FILE),
-        ):
-            if (work / "in" / file).is_file():
-                env[name] = f"{base}/in/{file}"
-        if len(request["records"]) == 1:
-            env["CIVEX_RECORD_ID"] = str(request["records"][0]["id"])
-        # What the step gets: the folder, and each small thing or the path of
-        # each file, table or set as a variable of its own.
-        env["CIVEX_IN"] = f"{base}/gets" + (f"/{out_name}" if out_name else "")
-        for name, got in (request.get("inputs") or {}).items():
-            var = env_name("CIVEX_IN_", name)
-            if var and isinstance(got, dict):
-                env[var] = got["value"] if "value" in got else f"{base}/{got['path']}"
-        if prior:
-            sep = ":" if container else os.pathsep
-            env["CIVEX_PRIOR_OUT"] = sep.join(f"{out_root}/{p}" for p in prior)
-        return env
-
-    @staticmethod
-    def _env_args(env: dict[str, str]) -> list[str]:
-        return [a for k, v in env.items() for a in ("--env", f"{k}={v}")]
-
-    @staticmethod
     def _user_args() -> list[str]:
         """Run as the person running civex, so what the step writes into its
         workspace can be removed again; `HOME` is somewhere it may write."""
@@ -691,25 +417,6 @@ class LocalStepRunner:
     def _docker(self) -> str:
         return self._docker_bin or find_docker_binary()
 
-    def _docker_argv(
-        self, spec, request, work, name: str, tty: bool = False
-    ) -> list[str]:
-        # "none", "full" or a list of sites. A computer cannot limit a step to
-        # some sites, so only "full" gives it the internet here.
-        net = request["context"].get("network", "none")
-        argv = [self._docker(), "run", "-it" if tty else "-i", "--rm", "--name", name]
-        if net != "full":
-            argv += ["--network", "none"]
-        argv += ["--volume", f"{work / 'in'}:/work/in:ro"]
-        # What the step gets (`$CIVEX_IN`).
-        (work / "gets").mkdir(exist_ok=True)
-        argv += ["--volume", f"{work / 'gets'}:/work/gets:ro"]
-        out = request["context"].get("out", "out")
-        argv += ["--volume", f"{work / out}:/work/out"]
-        (work / "artifacts").mkdir(exist_ok=True)
-        argv += ["--volume", f"{work / 'artifacts'}:/work/artifacts"]
-        return argv
-
     def _killer(self, name: str) -> Callable[[subprocess.Popen], None]:
         def kill(proc: subprocess.Popen) -> None:
             proc._civex_timed_out = True  # type: ignore[attr-defined]
@@ -717,109 +424,53 @@ class LocalStepRunner:
 
         return kill
 
-    def _image(self, spec: Any, step: str | None = None) -> str:
-        """The image to run: the base, or, with `setup`, the image built from it
-        once (tagged by `setup_hash`, so an unchanged setup is never rebuilt).
-        Building it is the step's `preparing` phase for a test being watched."""
-        digest = spec.setup_hash()
-        if digest is None:
-            return spec.image
-        tag = f"civex-step:{digest[:24]}"
-        docker = self._docker()
+    def _image(self, doc: dict[str, Any]) -> str:
+        """The image to run: the environment's, or, with layers, the one built
+        from it once (named by its `key`, so it is built again only when they
+        change). Building is the step's `preparing` phase for a test being
+        watched."""
+        env, tag, docker = doc["environment"], _tag(doc["environment"]), self._docker()
+        if not env["layers"]:
+            return tag
         try:
             have = subprocess.run(
                 [docker, "image", "inspect", tag],
                 capture_output=True,
-                text=True,
                 timeout=_INSPECT_SECONDS,
             )
         except subprocess.TimeoutExpired as e:
             raise StepTimeoutError("docker didn't answer in time") from e
-        if have.returncode != 0:
-            if step:
-                live.say(step, "preparing")
-            try:
-                built = subprocess.run(
-                    [docker, "build", "-t", tag, "-"],
-                    input=setup_context(spec.image, spec.setup),
-                    capture_output=True,
-                    timeout=_BUILD_SECONDS,
-                )
-            except subprocess.TimeoutExpired as e:
-                raise StepTimeoutError(
-                    f"building the step image took over {_BUILD_SECONDS}s"
-                ) from e
-            if built.returncode != 0:
-                said = built.stderr.decode("utf-8", "replace")
-                raise StepExecutionError(
-                    f"building the step image failed: {said[-_ERR_TAIL:].strip()}",
-                    kind="setup_failed",
-                )
-            if step:
-                live.say(step, "running")
+        if have.returncode == 0:
+            return tag
+        live.say(doc["step"], "preparing")
+        try:
+            built = subprocess.run(
+                [docker, "build", "-t", tag, "-"],
+                input=dockerfile(env["image"], env["layers"]).encode("utf-8"),
+                capture_output=True,
+                timeout=_BUILD_SECONDS,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise StepTimeoutError(
+                f"building the step image took over {_BUILD_SECONDS:.0f}s"
+            ) from e
+        if built.returncode != 0:
+            said = built.stderr.decode("utf-8", "replace")
+            raise StepExecutionError(
+                f"building the step image failed: {said[-_ERR_TAIL:].strip()}",
+                kind="setup_failed",
+            )
         return tag
 
 
-_LINE_MARK = re.compile(r"^civex:line (\d+)$", re.M)
+def _tag(env: dict[str, Any]) -> str:
+    """The image a task's environment runs as."""
+    return f"civex-step:{env['sha256'][:24]}" if env["layers"] else str(env["image"])
 
 
-def with_line_trap(command: str, words: list[str]) -> str:
-    """`command` for bash with a trap that names the line a failing command is
-    on (`civex:line N` on stderr), put on the command's own first line so the
-    numbers stay the editor's. Other shells get the commands as they are."""
-    if not words or words[0] != "bash":
-        return command
-    return f"set -E; trap 'echo \"civex:line $LINENO\" >&2' ERR; {command}"
-
-
-def take_failing_line(text: str) -> tuple[str, int | None]:
-    """`text` without the trap's lines, and the last line number it named."""
-    found = _LINE_MARK.findall(text)
-    return _LINE_MARK.sub("", text).strip("\n") if found else text, (
-        int(found[-1]) if found else None
-    )
-
-
-def shell_words() -> list[str]:
-    """The program and options a step's command line is run with: `bash -e`."""
-    return ["bash", "-e"]
-
-
-def _shell_answer(log_text: str) -> dict[str, Any]:
-    """What a shell step answers here: its log (the last `_MAX_LOG_LINES` lines).
-    What it changes is not in this answer: it is in the step's out folder
-    (`workflows.step_cli`), which the caller reads (`step_contract`, `jobs`)."""
-    lines = [ln for ln in log_text.splitlines() if ln.strip()]
-    return {"log": lines[-_MAX_LOG_LINES:]}
-
-
-def _stem(rec: dict[str, Any]) -> str:
-    for rel in rec["files"].values():
-        return Path(rel).stem
-    return rec["id"]
-
-
-SETUP_SCRIPT = "civex-setup.sh"
-
-
-def setup_context(image: str, setup: list[str]) -> bytes:
-    """The build context (a tar, for `docker build -`) of the image `setup`
-    makes from `image`: its entries run as ONE shell script, stopping at the
-    first command that fails, as a host's runner runs them."""
-    import io
-    import tarfile
-
-    script = ("set -e\n" + "\n".join(setup) + "\n").encode()
-    dockerfile = (
-        f"FROM {image}\n"
-        f"COPY {SETUP_SCRIPT} /tmp/{SETUP_SCRIPT}\n"
-        f"RUN sh /tmp/{SETUP_SCRIPT} && rm -f /tmp/{SETUP_SCRIPT}\n"
-    ).encode()
-    out = io.BytesIO()
-    with tarfile.open(fileobj=out, mode="w") as tar:
-        for name, data in (("Dockerfile", dockerfile), (SETUP_SCRIPT, script)):
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            info.mode = 0o644
-            tar.addfile(info, io.BytesIO(data))
-    return out.getvalue()
+def dockerfile(image: str, layers: list[str]) -> str:
+    """The Dockerfile an environment builds: each layer a line of its own, so
+    docker keeps each and builds again only from the first that changed. A
+    layer is given to bash whole, as JSON, never as Dockerfile text."""
+    runs = [f"RUN {json.dumps(['bash', '-ec', line])}" for line in layers]
+    return "\n".join([f"FROM {image}", *runs]) + "\n"

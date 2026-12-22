@@ -30,11 +30,8 @@ class ConditionError(ValueError):
 
 
 class Skipped:
-    """Sentinel substituted for every output of a step whose `if:` was
-    falsy, so downstream `inputs:`/`if:` references get a value distinct
-    from any real output instead of a `KeyError`. Falsy, so a downstream
-    `if:` that chains off a skipped step's output (e.g. `if: upstream.ok`)
-    skips too without executor needing to propagate skips explicitly."""
+    """What an `if:` reads for a Value a skipped step would have given: falsy,
+    and equal to nothing, so a step that hangs on it is skipped too."""
 
     def __bool__(self) -> bool:
         return False
@@ -44,23 +41,6 @@ class Skipped:
 
 
 SKIPPED = Skipped()
-
-
-class _SkippedOutputs(dict[str, Any]):
-    """Placeholder `step_outputs` entry for a skipped step: every output
-    name resolves to SKIPPED, since a skipped step's plugin never ran and
-    so never declared which specific outputs it would have produced. A
-    `dict` subclass so it satisfies the same `dict[str, Any]` type the
-    executor otherwise stores per step."""
-
-    def __contains__(self, key: object) -> bool:
-        return True
-
-    def __missing__(self, key: str) -> Any:
-        return SKIPPED
-
-
-SKIPPED_OUTPUTS = _SkippedOutputs()
 
 
 def parse_condition(expr: str) -> ast.expr:

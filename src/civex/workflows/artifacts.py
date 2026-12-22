@@ -1,16 +1,9 @@
-"""Artifacts: files a workflow job keeps with its run.
+"""Artifacts: files a finished run kept, before a step's Files outputs did.
 
-A step writes them with ``civex artifact upload NAME PATH...`` (or into
-``$CIVEX_ARTIFACTS/NAME/``); `workflows.step_cli` defines the format, here is
-how a host handles it. A runner leaves them under ``work/artifacts/<name>/``;
-`keep` checks and copies each into a *store folder* as ``<name>/manifest.json``
-(`step_cli.artifact_manifest`: name, size, each file's path, size and sha256)
-and ``<name>/files/...``. A later job of the same run is given the store as
-``in/_artifacts`` (`stage`), where ``civex artifact get`` reads it.
-
-The run keeps its store in its run folder; what happens to it when the run
-ends is the host's: this machine keeps it beside the run's record
-(`local_root`), another host takes the folder and stores it its own way.
+A *store folder* holds each as ``<name>/manifest.json`` (`step_cli.
+artifact_manifest`: name, size, each file's path, size and sha256) and
+``<name>/files/...``. No step leaves any now; what a machine (`local_root`)
+or a host kept of older runs is read here.
 """
 
 from __future__ import annotations
@@ -25,25 +18,18 @@ from typing import Any
 from civex.workflows.step_cli import (
     ARTIFACT_FILES,
     ARTIFACT_MANIFEST,
-    ARTIFACTS_IN,
     artifact_files,
     artifact_manifest,
     valid_artifact_name,
 )
 
 __all__ = [
-    "ARTIFACTS_FOLDER",
     "keep",
     "drop_local",
-    "keep_for_run",
     "list_artifacts",
     "local_root",
     "open_zip",
-    "stage",
 ]
-
-#: A run's store under its run folder.
-ARTIFACTS_FOLDER = "artifacts"
 
 
 def local_root(civex_dir: Path, run_id: str) -> Path:
@@ -110,23 +96,6 @@ def list_artifacts(store: Path) -> list[dict[str, Any]]:
         if isinstance(doc, dict) and doc.get("name") == d.name:
             out.append(doc)
     return out
-
-
-def stage(store: Path, work: Path) -> None:
-    """Make the run's earlier artifacts readable to the next job: `store` is
-    laid under ``work/in/_artifacts``."""
-    if not store.is_dir() or not any(store.iterdir()):
-        return
-    dest = work / "in" / ARTIFACTS_IN
-    for d in sorted(store.iterdir()):
-        if d.is_dir() and not d.is_symlink():
-            for f in artifact_files(d):
-                _copy(f, dest / d.name / f.relative_to(d))
-
-
-def keep_for_run(run_dir: Path, work: Path) -> list[dict[str, Any]]:
-    """After a job: what it left in `work` goes into the run's store."""
-    return keep(work / "artifacts", run_dir / ARTIFACTS_FOLDER)
 
 
 def open_zip(store: Path, name: str) -> Path | None:

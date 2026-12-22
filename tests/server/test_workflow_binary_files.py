@@ -19,6 +19,8 @@ from civex.domain.library import SCRIPT, is_binary, megabytes
 from civex.project import Project
 from civex.server.app import create_app
 from civex.workflows import workspace
+from civex.workflows.contract import stage
+from civex.workflows.ports import PortStore
 
 JAR = b"PK\x03\x04\x00\x00" + bytes(range(256)) * 40  # NUL bytes: not text
 HOST = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.ACCOUNTS})
@@ -175,21 +177,17 @@ def test_a_plain_folder_with_a_jar_works_unchanged(
     assert list(bins) == ["steps/clean/lib/tool.jar"] and bins[
         "steps/clean/lib/tool.jar"
     ]["size"] == len(JAR)
-    doc = workspace.manifest("clean", workspace.read_folder(civex_dir, "clean"), bins)
-    jar = next(e for e in doc["files"] if e["path"] == "lib/tool.jar")
-    assert (
-        jar["binary"] is True and "text" not in jar and "sha256" not in jar
-    )  # nothing hashed on a machine
-    into = tmp_path / "ws"
-    into.mkdir()
-    workspace.write_files(doc, into)
-    assert (into / "lib" / "tool.jar").read_bytes() == JAR and (
-        into / "run.py"
-    ).exists()
+    store = PortStore(tmp_path / "store")
+    text = workspace.read_folder(civex_dir, "clean")
+    entries, _ = workspace.checked_out("clean", text, bins, store)
+    work = tmp_path / "work"
+    stage({"inputs": entries}, store.path, work)
+    assert (work / "lib" / "tool.jar").read_bytes() == JAR
+    assert (work / "run.py").exists()
     assert is_binary(JAR[:8192], len(JAR))
 
 
-def test_a_hosts_manifest_names_the_file_by_hash_and_size_only(
+def test_a_host_names_the_file_by_hash_and_size_only(
     project_dir: Path,
 ) -> None:
     c = _client(project_dir)
@@ -200,18 +198,11 @@ def test_a_hosts_manifest_names_the_file_by_hash_and_size_only(
     try:
         bins = ctx.library_svc.workflow_binaries("clean")
         assert bins["steps/clean/lib/tool.jar"]["size"] == len(JAR)
-        doc = workspace.manifest("clean", {}, bins)
-        (entry,) = doc["files"]
-        assert (
-            entry["path"] == "lib/tool.jar"
-            and entry["binary"] is True
-            and len(entry["sha256"]) == 64
-        )
-        assert (
-            entry["size"] == saved["size"]
-            and "text" not in entry
-            and "source" not in entry
-        )
+        store = PortStore(project_dir / "store")
+        ((entry,), _) = workspace.checked_out("clean", {}, bins, store)
+        assert entry["path"] == "lib/tool.jar" and len(entry["sha256"]) == 64
+        assert entry["size"] == saved["size"] and "source" not in entry
+        assert not store.has(entry["sha256"])  # fetched only when it is asked for
     finally:
         ctx.close()
 

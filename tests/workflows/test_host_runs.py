@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from workflows.may import on_this_machine, python_line
+from workflows.may import on_this_machine
 from civex.config import FileConfigStore, load_config_at
 from civex.context import build_context, build_local_context
 from civex.domain import features, permissions as p
@@ -20,25 +20,13 @@ from civex.workflows.definition import WorkflowDef
 from civex.workflows.run import run_pending
 from civex.workflows.step_runner import LocalStepRunner
 
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
-
-
-_CODE = (
-    "import json, os\n"
-    "ids = [json.loads(l)['id'] for l in open(os.environ['CIVEX_RECORDS'])]\n"
-    "out = os.path.join(os.environ['CIVEX_OUT'], 'set.json')\n"
-    "json.dump({i: {'label': 'seen'} for i in ids}, open(out, 'w'))\n"
-)
 
 _WF = {
+    "format": 2,
     "name": "tag",
-    "setup": {"hub": {"image": "img:1"}},
+    "environment": {"image": "img:1"},
     "triggers": {"record_created": {"schema": "sample"}},
-    "batch": True,
-    "steps": [{"id": "s", "run": python_line(_CODE)}],
-    "permissions": {
-        "data": [{"kind": "sample", "fields": ["label"], "can": ["update"]}]
-    },
+    "steps": [{"id": "s", "run": "echo ran"}],
 }
 
 
@@ -60,13 +48,14 @@ def host(tmp_path: Path):
             actor=actor,
             permissions=perms,
             features=frozenset({features.WORKFLOW_RUNS}),  # no LOCAL_WORKFLOWS
-            step_runner=on_this_machine(LocalStepRunner(root / "_civex")),
+            step_runner=on_this_machine(LocalStepRunner()),
         )
 
     yield owner, recs, project, root
     owner.close()
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_host_runs_a_batch_with_its_actor_and_gets_run_records(host) -> None:
     owner, recs, project, _ = host
     wf = WorkflowDef.model_validate(_WF)
@@ -90,6 +79,7 @@ def test_a_host_runs_a_batch_with_its_actor_and_gets_run_records(host) -> None:
     check.close()
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_host_without_write_permission_gets_a_failed_run_and_no_change(host) -> None:
     owner, recs, project, root = host
     wf = WorkflowDef.model_validate(_WF)
@@ -183,6 +173,7 @@ def test_feed_head_is_the_newest_feed_entry_number(host) -> None:
     assert feed_head(project(perms)) > before
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_hosted_run_that_changes_records_is_found_from_each_record(host) -> None:
     """What a record's "Runs that changed this record" lists: the run's affected
     records, filled by the host's run like a local one."""
@@ -226,6 +217,7 @@ def test_a_run_log_starts_with_the_run_not_its_definition_or_the_schema_check(
     assert "civex.workflows" not in run.log and "INFO" not in run.log
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_host_hears_how_far_a_runs_save_has_got(host) -> None:
     from civex.workflows.host import run_job
 

@@ -21,8 +21,7 @@ A step is told where things are by environment variables:
   (``civex schemas``, ``civex schemas get NAME``); ``CIVEX_COLLECTIONS``: the
   collections the run may write to (``civex collections``). Both staged by the
   host when the step starts, read-only.
-- ``CIVEX_SOCKET`` (only when the workflow's ``needs.capabilities`` lists
-  ``find_records`` or ``read``): a unix socket the host serves for this step,
+- ``CIVEX_SOCKET`` (only when the step says ``lookups: true``): a unix socket the host serves for this step,
   for the live reads below (``records find``; ``records get`` and ``file get``
   of a record that is not one of the step's own).
 
@@ -629,8 +628,7 @@ def _socket(what: str) -> str:
     if not path:
         raise _Fail(
             f"CIVEX_SOCKET isn't set: {what} reads the project live, which "
-            "needs the workflow's `needs.capabilities` to list 'find_records' "
-            "(or 'read')"
+            "needs `lookups: true` on the step"
         )
     return path
 
@@ -644,14 +642,14 @@ def _record_id(rid: str) -> str:
 def _record(rid: str) -> dict[str, Any]:
     """Record `rid`: one of the step's own (with earlier changes), else read
     live through the host's socket."""
-    for rec in _seen(_pending()):
-        if rec["id"] == rid:
-            return rec
+    if os.environ.get("CIVEX_RECORDS"):
+        for rec in _seen(_pending()):
+            if rec["id"] == rid:
+                return rec
     if not os.environ.get("CIVEX_SOCKET"):
         raise _Fail(
             f"no record {rid} in this step's records (reading any other record "
-            "needs the workflow's `needs.capabilities` to list 'find_records' "
-            "or 'read')"
+            "needs `lookups: true` on the step)"
         )
     _record_id(rid)
     lines: list[bytes] = []
@@ -790,17 +788,17 @@ def _cmd_collections(a: argparse.Namespace) -> None:
 def _cmd_file(a: argparse.Namespace) -> None:
     if a.action == "get":
         _file_name(a.field, "field")
-        path = _staged_file(a.id, a.field)
+        own = os.environ.get("CIVEX_RECORDS")
+        path = _staged_file(a.id, a.field) if own else None
         if path is None:
             if not os.environ.get("CIVEX_SOCKET"):
-                own = any(r["id"] == a.id for r in _records())
+                mine = own and any(r["id"] == a.id for r in _records())
                 raise _Fail(
                     f"record {a.id} has no file in '{a.field}' here (is it a file "
                     "field, and does the step's `files:` leave it out?)"
-                    if own
+                    if mine
                     else f"no record {a.id} in this step's records (fetching "
-                    "another record's file needs the workflow's "
-                    "`needs.capabilities` to list 'find_records' or 'read')"
+                    "another record's file needs `lookups: true` on the step)"
                 )
             print(_fetch(_record_id(a.id), a.field, a.to))
         elif a.to:

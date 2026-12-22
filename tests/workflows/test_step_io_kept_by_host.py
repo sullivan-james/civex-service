@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from workflows.may import on_this_machine, python_line
+from workflows.may import on_this_machine
 from civex.config import FileConfigStore, load_config_at
 from civex.context import build_context, build_local_context
 from civex.db.models import StepExecution
@@ -24,35 +24,26 @@ from civex.workflows.run import run_job, run_pending
 from civex.workflows.step_counts import COUNTS_KEY
 from civex.workflows.step_runner import LocalStepRunner
 
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
-
 
 SECRET = "hunter2-sekrit"
 
-# Prints a secret, and fails on a record
-# labelled "bad" until the file `fixed` exists in the project.
-_CODE = (
-    "import json, os, sys\n"
-    "recs = [json.loads(l) for l in open(os.environ['CIVEX_RECORDS'])]\n"
-    "bad = [r for r in recs if r['fields'].get('label') == 'bad']\n"
-    f"if bad and not os.path.exists({{fixed!r}}):\n"
-    "    sys.exit('bad record')\n"
-    "out = os.environ['CIVEX_OUT']\n"
-    f"print({SECRET!r})\n"
-)
-
 
 def _wf(fixed: Path) -> WorkflowDef:
-    code = _CODE.replace("{fixed!r}", repr(str(fixed)))
+    """Prints a secret and gives it; every run after the first fails until the
+    file `fixed` exists."""
+    ran = fixed.with_name("ran")
     return WorkflowDef.model_validate(
         {
+            "format": 2,
             "name": "tag",
-            "setup": {"hub": {"image": "img:1"}},
+            "environment": {"image": "img:1"},
             "triggers": {"record_created": {"schema": "sample"}},
             "steps": [
                 {
                     "id": "s",
-                    "run": python_line(code),
+                    "run": f"test ! -e {ran} || test -e {fixed} && touch {ran} "
+                    f"&& echo {SECRET} | tee out/v.txt",
+                    "gives": {"v": "value"},
                 }
             ],
         }
@@ -79,7 +70,7 @@ def world(tmp_path: Path):
             actor="bot",
             permissions=Permissions.of(p.READ, p.WRITE_RECORDS),
             features=frozenset({features.WORKFLOW_RUNS}),
-            step_runner=on_this_machine(LocalStepRunner(root / "_civex")),
+            step_runner=on_this_machine(LocalStepRunner()),
             keeps_step_flow=keeps,
         )
 
@@ -135,7 +126,7 @@ def test_step_flow_is_kept_only_where_the_host_does_not_keep_it(
     assert failed.error
     stored = repr([(r.inputs, r.outputs) for r in every])
     if keeps:
-        assert SECRET not in stored and "'v'" not in stored
+        assert SECRET not in stored
         assert all(r.inputs is None for r in every)
         assert all(set(r.outputs or {}) <= {COUNTS_KEY} for r in every)
     else:

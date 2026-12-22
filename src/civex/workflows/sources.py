@@ -55,10 +55,10 @@ def preview_of(value: Any) -> str | None:
 def sees(kind: str | None, name: str) -> str:
     """Where a commands step finds `name` of this kind."""
     if kind == "table":
-        return f"$CIVEX_IN/{name}.csv"
+        return f"in/{name}.csv"
     if kind == "files":
-        return f"$CIVEX_IN/{name}/"
-    return f"$CIVEX_IN/{name}"
+        return f"in/{name}/"
+    return f"in/{name}.txt"
 
 
 def sample_columns(table: Any, samples: int = 3) -> dict[str, Any] | None:

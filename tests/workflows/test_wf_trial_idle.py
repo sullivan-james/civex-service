@@ -1,92 +1,55 @@
-"""A trial holds no database transaction while a program step waits on the
-host's step runner (when it has written nothing yet), and still writes nothing."""
+"""A trial holds no database transaction while a step waits on the host's step
+runner (when it has written nothing yet), and still writes nothing."""
 
 from __future__ import annotations
 
 import dataclasses
 
-from civex.domain import features as f
-from civex.project import Project
-from civex.context import build_context
-from civex.workflows.definition import parse_workflow
-from civex.workflows.trial import try_workflow
 import pytest
 
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
-
+from civex.context import build_context
+from civex.domain import features as f
+from civex.project import Project
+from civex.workflows.definition import parse_workflow
+from civex.workflows.trial import try_workflow
+from workflows.tasks import FakeRunner
 
 _WF = """
+format: 2
 name: w
-setup: {hub: {image: img:1}}
-record_schema: doc
+environment: {image: "img:1"}
+triggers: {record_created: {schema: doc}}
 steps:
-  - id: s
-    run: ls
-"""
-_WRITES_FIRST = """
-name: w
-setup: {hub: {image: img:1}}
-record_schema: doc
-steps:
-  - id: read
-    plugin: civex.value_from_filename@1
-    config: {field: subject}
-  - id: save
-    plugin: civex.set_fields@1
-    config: {fields: {title: changed}}
-  - id: s
-    run: ls
+  - {id: s, run: ls, lookups: %s}
 """
 
 
-def _setup(ctx):
+@pytest.mark.parametrize(
+    "lookups,wrote,held",
+    [
+        ("false", False, False),
+        ("false", True, True),  # what was written must stay visible
+        ("true", False, True),  # its lookups are answered from it
+    ],
+)
+def test_a_transaction_is_open_only_when_it_must_be(ctx, lookups, wrote, held) -> None:
     ctx.schema_svc.create("doc")
-    ctx.schema_svc.add_field("doc", "subject", "string")
-    ctx.schema_svc.add_field("doc", "title", "string")
     ctx.collection_svc.create("c")
-    rec = ctx.record_svc.add("c", "doc", {"subject": "Whale", "title": "old"})
+    rec = ctx.record_svc.add("c", "doc", {})
     ctx.commit()
-    return rec
-
-
-def _host(ctx, seen):
-    class Runner:
-        def run(self, spec, request, work, timeout):
-            # what a remote step is waiting in: is a transaction open?
-            seen.append(host_ctx._session.in_transaction())
-            return {"contract": 1, "set": {}}
-
+    seen: list[bool] = []
+    runner = FakeRunner(lambda *_: seen.append(here._session.in_transaction()))
     project = dataclasses.replace(
         Project.local(ctx.config),
         features=frozenset({f.WORKFLOW_RUNS}),
-        step_runner=Runner(),
+        step_runner=runner,
     )
-    host_ctx = build_context(project)
-    return host_ctx
-
-
-def test_no_transaction_is_open_while_the_step_waits_and_nothing_is_kept(ctx) -> None:
-    rec = _setup(ctx)
-    seen: list[bool] = []
-    host_ctx = _host(ctx, seen)
+    here = build_context(project)
     try:
-        result = try_workflow(host_ctx, parse_workflow(_WF), str(rec.id))
+        wf = parse_workflow(_WF % lookups)
+        result = try_workflow(here, wf, str(rec.id), wrote=wrote)
         assert result.ok, result.error
-        assert seen == [False]
-        # the trial left nothing, and the context is usable after it
-        assert host_ctx.record_svc.get(str(rec.id)).data["title"] == "old"
+        assert seen == [held]
+        assert here.record_svc.get(str(rec.id)).data == {}
     finally:
-        host_ctx.close()
-
-
-def test_a_trial_that_has_written_keeps_its_transaction(ctx) -> None:
-    rec = _setup(ctx)
-    seen: list[bool] = []
-    host_ctx = _host(ctx, seen)
-    try:
-        result = try_workflow(host_ctx, parse_workflow(_WRITES_FIRST), str(rec.id))
-        assert result.ok, result.error
-        assert seen == [True]  # the earlier step's change must stay visible
-        assert host_ctx.record_svc.get(str(rec.id)).data["title"] == "old"
-    finally:
-        host_ctx.close()
+        here.close()

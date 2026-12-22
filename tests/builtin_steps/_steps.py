@@ -3,10 +3,17 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from civex.workflows.builtins import BUILTINS, run_builtin
-from civex.workflows.workflow_context import StepResult
+
+
+@dataclass
+class StepResult:
+    outputs: dict[str, Any]
+    logs: list[str] = field(default_factory=list)
+    error: Any = None
 
 
 class _Called:

@@ -159,7 +159,6 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, Any,
     import io
     import logging as _logging
 
-    from civex.workflows.builtins import BUILTINS
     from civex.workflows import executor
     from civex.workflows.may_change import ChangeGate
     from civex.workflows.run import Held, bring_files_here, prepare_context
@@ -220,8 +219,7 @@ def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, Any,
                     step_executions = executor.run(
                         wf_def,
                         wf_ctx,
-                        BUILTINS,
-                        initial_outputs=job.input_data or None,
+                        job.input_data,
                         default_timeout_seconds=config.workflows.step_timeout,
                         should_stop=lambda: ctx.job_svc.should_stop(job.id),
                     )

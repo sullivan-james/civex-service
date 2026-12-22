@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import pytest
 
+pytest.skip("format 2: rewritten in C4", allow_module_level=True)
+
 from civex.workflows import not_saved
-from civex.workflows.executor import _with_nothing_saved, _with_skip_warning
+from civex.workflows.not_saved import with_nothing_saved, with_skip_warning
 from civex.workflows.workflow_context import WorkflowContext
 from builtin_steps._steps import get_plugin
-
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
 
 
 NAMES = [f"20210218_075000_min2_sel_{n:02d}" for n in range(1, 9)]
@@ -55,7 +55,7 @@ def _save(wf_ctx, files, field: str, pattern: str) -> dict:
         if_exists="update",
     )
     out = registration.invoke({"files": files}, config, wf_ctx, 60.0).outputs
-    return _with_skip_warning(out)
+    return with_skip_warning(out)
 
 
 def _all(ctx) -> list[dict]:
@@ -157,7 +157,7 @@ def test_a_run_that_saved_nothing_is_finished_with_problems() -> None:
         {"created": 0, "updated": 0, "unchanged": 0, "skipped": 0, "not_for_step": 8},
         {"created": 0, "updated": 0, "unchanged": 0, "skipped": 0, "not_for_step": 8},
     )
-    _with_nothing_saved(steps)
+    with_nothing_saved(steps)
     assert _warnings(steps) == [
         "Nothing was saved: none of the 8 files is of a type these steps take"
     ]
@@ -168,7 +168,7 @@ def test_a_run_that_saved_or_found_everything_saved_is_fine() -> None:
     nothing_to_save = _run({"files": 0})
     nothing_given = _run({"created": 0, "updated": 0, "unchanged": 0, "skipped": 0})
     for steps in (unchanged, nothing_to_save, nothing_given):
-        _with_nothing_saved(steps)
+        with_nothing_saved(steps)
         assert _warnings(steps) == []
 
 

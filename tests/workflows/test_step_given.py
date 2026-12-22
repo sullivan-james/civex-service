@@ -22,13 +22,10 @@ from civex.workflows.run import run_pending
 from civex.workflows.step_flow import (
     FLOW_STEP_MAX_BYTES,
     GIVEN_KEY,
-    given_of,
     narrow_to_record,
     step_flow,
 )
 from civex.workflows.step_runner import LocalStepRunner
-
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
 
 
 BOOKS = 50
@@ -92,12 +89,13 @@ def library(tmp_path: Path):
         actor="bot",
         permissions=Permissions.of(p.READ, p.WRITE_RECORDS),
         features=frozenset({features.WORKFLOW_RUNS}),
-        step_runner=on_this_machine(LocalStepRunner(root / "_civex")),
+        step_runner=on_this_machine(LocalStepRunner()),
     )
     yield books, project
     owner.close()
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_batch_run_keeps_what_each_step_got_and_gave(library) -> None:
     books, project = library
     wf = _wf()
@@ -155,30 +153,23 @@ def test_a_step_over_its_budget_is_cut_and_says_so() -> None:
     assert len(json.dumps(s)) <= FLOW_STEP_MAX_BYTES
 
 
-def test_given_names_the_steps_it_took_from() -> None:
-    assert given_of(refs={"rows": "read.rows", "n": "read.count"}) == {
-        "from": {"read": ["rows", "count"]}
-    }
-
-
 def test_a_change_names_the_file_it_attaches_and_keeps_long_values() -> None:
     from types import SimpleNamespace
 
-    from civex.workflows.step_contract import StepChanges, summarize_updates
+    from civex.workflows.pending import Proposal, summarize_updates
 
     book = SimpleNamespace(
         id="b1", natural_name="Book 01", schema_name="book", data={"blurb": "old"}
     )
-    changes = StepChanges()
-    changes.set = {"b1": {"blurb": "y" * 400}}
-    changes.files = [{"record": "b1", "field": "cover", "path": "b1/cover.png"}]
-    summary = summarize_updates(changes, [book])
+    cover = {"sha256": "0" * 64, "filename": "cover.png", "size": 9}
+    patch = {"blurb": "y" * 400, "cover": cover}
+    summary = summarize_updates(Proposal("s", {"b1": patch}, [], [], {}), [book])
     assert summary is not None
     (kind,) = summary["kinds"]
     (row,) = kind["rows"]
-    assert row["values"]["blurb"]["new"] == "y" * 400
-    assert row["values"]["cover"]["new"] == {"file": "cover.png"}
-    assert kind["files"] == 1 and kind["fields"] == ["blurb", "cover"]
+    assert row["values"]["blurb"] == {"old": "old", "new": "y" * 400}
+    assert row["values"]["cover"]["new"] == {"file": "cover.png", "size": 9}
+    assert kind["fields"] == ["blurb", "cover"]
 
 
 def test_records_from_collections_the_caller_cannot_read_are_left_out() -> None:

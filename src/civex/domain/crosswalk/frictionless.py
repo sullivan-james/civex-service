@@ -604,6 +604,13 @@ class Port:
     files: tuple[FileResource, ...]
     #: A table's columns and their civex dtypes, from `<name>.types.csv`.
     types: tuple[tuple[str, str], ...] = ()
+    #: That `.types.csv` itself (no resource of its own: it is the schema).
+    types_file: FileResource | None = None
+
+    @property
+    def all_files(self) -> tuple[FileResource, ...]:
+        """Every file the port is on disk."""
+        return self.files + ((self.types_file,) if self.types_file else ())
 
 
 def _port_field(name: str, dtype: str) -> dict[str, Any]:

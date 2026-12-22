@@ -19,16 +19,6 @@ if TYPE_CHECKING:
 
 
 @dataclass
-class StepResult:
-    """What one step produced: its `outputs` by name, any `logs`, and an
-    `error` envelope for a step that reports one instead of raising."""
-
-    outputs: dict[str, Any] = field(default_factory=dict)
-    logs: list[str] = field(default_factory=list)
-    error: Any | None = None
-
-
-@dataclass
 class WorkflowContext:
     """Standard CRUD across the non-administrative data areas a plugin
     actually works with (records, files) plus read access to the structural
@@ -93,19 +83,12 @@ class WorkflowContext:
     # What the run's code steps would change, until its Apply step writes it
     # (`workflows.pending`).
     pending: Any = field(default_factory=lambda: _new_pending())
-    # Asked, when the run ends and before its folder goes, to keep the artifacts the
-    # run's jobs left (`workflows.artifacts`): given the store folder, only when
-    # it holds any. None: they go with the run folder.
-    keep_artifacts: Callable[[Path], None] | None = None
     # Every record of a batch run (`batch: true` workflows), the anchor
     # `record` first; None for a run of one record.
     batch: list[RecordDTO] | None = None
-    # Who runs the steps that are programs (`workflows.step_contract`); None:
+    # Who runs the steps' tasks (`workflows.contract.StepRunner`); None:
     # the project's `step_runner`, else a `LocalStepRunner`.
     step_runner: Any = None
-    # What the running step may ask for live: `find_records` when it says
-    # `lookups: true` (`step_find.find_allowed`); None: nothing.
-    capabilities: list[str] | None = None
     # The workflow's `may_change`, which every write asks first
     # (`workflows.may_change.ChangeGate`); None outside a run: not held to one.
     gate: Any = None
@@ -249,42 +232,34 @@ class WorkflowContext:
             self._folder = self._app_ctx.workflow_svc.stem_of(self.workflow_name)
         return self._folder
 
-    def workspace_files(self) -> dict[str, str]:
-        """The workflow's own files, `{path under _civex: text}`: those of its
-        folder (`steps/<workflow>/`), checked out into each step's working
-        directory (`workflows.workspace`). On a machine, what is in that folder
-        here; on a host with no project folder, what the workflow was published
-        with. Steps being tried that are not saved yet win."""
+    def folder_files(
+        self, name: str | None
+    ) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+        """The files of the folder `steps/<name>/` (a workflow's own, or a shared
+        step's), which its steps are given (`workspace.checked_out`): the text
+        ones, `{path under _civex: text}`, and the others, `{path: {size,
+        sha256}}` where a library keeps them (a host: fetched by hash) or
+        `{size, source}` where they are plain files here. On a machine, what is
+        in that folder; on a host with no project folder, what was published.
+        Files being tried that are not saved yet win."""
         from civex.domain.features import workflows_in_library
         from civex.domain.library import workflow_folder
-        from civex.workflows.workspace import read_folder
+        from civex.workflows.workspace import read_folder, read_folder_binaries
 
-        name = self.workflow_folder
-        files: dict[str, str] = {}
-        if name:
-            if workflows_in_library(self._app_ctx.project.features):
-                files = self._app_ctx.library_svc.workflow_files(name)
-            else:
-                files = read_folder(self._app_ctx.config.civex_dir, name)
-            prefix = workflow_folder(name)
-            files.update(
-                {p: t for p, t in self.script_overrides.items() if p.startswith(prefix)}
-            )
-        return files
-
-    def workspace_binaries(self) -> dict[str, dict[str, Any]]:
-        """The workflow's own files that are not text (a JAR, a model), `{path under
-        _civex: {size, sha256}}` where a library keeps them (a host: fetched by hash)
-        or `{size, source}` where they are plain files in the folder (a machine)."""
-        from civex.domain.features import workflows_in_library
-        from civex.workflows.workspace import read_folder_binaries
-
-        name = self.workflow_folder
         if not name:
-            return {}
+            return {}, {}
         if workflows_in_library(self._app_ctx.project.features):
-            return self._app_ctx.library_svc.workflow_binaries(name)
-        return read_folder_binaries(self._app_ctx.config.civex_dir, name)
+            library = self._app_ctx.library_svc
+            files = library.workflow_files(name)
+            binaries = library.workflow_binaries(name)
+        else:
+            civex_dir = self._app_ctx.config.civex_dir
+            files = read_folder(civex_dir, name)
+            binaries = read_folder_binaries(civex_dir, name)
+        prefix = workflow_folder(name)
+        tried = {p: t for p, t in self.script_overrides.items() if p.startswith(prefix)}
+        files.update(tried)
+        return files, {p: b for p, b in binaries.items() if p not in tried}
 
     def has_file(self, sha256: str) -> bool:
         """Whether this project's store holds the file's bytes."""

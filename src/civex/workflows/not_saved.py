@@ -162,3 +162,39 @@ def saved_nothing(steps: list[dict[str, Any]]) -> dict[str, int] | None:
         return None
     passed_over = all(not o.get("skipped") for o in saving)
     return {"given": given, "passed_over": int(passed_over)}
+
+
+def with_skip_warning(outputs: dict[str, Any]) -> dict[str, Any]:
+    """A step that skipped rows is never a silent success: its outputs gain a
+    warning naming how many and why, once per reason ("8 files not saved: no
+    name matched `...` · e.g. a.wav (and 7 more)")."""
+    message = summary(outputs)
+    if message is None:
+        return outputs
+    note = {"level": "warn", "message": message}
+    return {**outputs, "warnings": [*(outputs.get("warnings") or []), note]}
+
+
+def with_nothing_saved(step_executions: list[dict[str, Any]]) -> None:
+    """A run whose saving steps were given something and saved none of it is
+    not a plain success: when no step said so already, the last saving step
+    gains a warning saying nothing was saved."""
+    nothing = saved_nothing(step_executions)
+    if nothing is None or any(
+        (x.get("outputs") or {}).get("warnings") for x in step_executions
+    ):
+        return
+    n = nothing["given"]
+    things = f"{n:,} file{'' if n == 1 else 's'}"
+    message = (
+        f"Nothing was saved: none of the {things} is of a type these steps take"
+        if nothing["passed_over"]
+        else "Nothing was saved"
+    )
+    last = next(x for x in reversed(step_executions) if is_saving(x.get("outputs")))
+    outputs = dict(last.get("outputs") or {})
+    outputs["warnings"] = [
+        *(outputs.get("warnings") or []),
+        {"level": "warn", "message": message},
+    ]
+    last["outputs"] = outputs

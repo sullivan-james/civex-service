@@ -297,26 +297,9 @@ class StepTimeoutError(StepExecutionError):
     retryable = True
 
 
-class CapabilityDeniedError(StepExecutionError):
-    """Raised when a step asks for something its `needs.capabilities` does not
-    list."""
-
-    kind = "capability_denied"
-
-    def __init__(self, method: str, action: str | None = None) -> None:
-        self.method = method
-        self.action = action
-        fix = (
-            f": add '{action}' (or '{method}') to needs.capabilities" if action else ""
-        )
-        super().__init__(f"step is not declared to use capability '{method}'{fix}")
-
-
 class StepContractError(CivexError):
-    """Raised when a step's answer or outputs break the step contract: a `run:`
-    step's answer is not what `parse_response` accepts, or a step's outputs are
-    not JSON-serializable (caught at the step that produced them, not later and
-    further away when the job record is written)."""
+    """Raised when what a step was to be given, or left, breaks the step
+    contract (`workflows.contract`)."""
 
     kind = "step_contract_error"
 

@@ -20,8 +20,6 @@ from civex.workflows.may_change import (
 )
 from civex.workflows.trial import try_workflow
 
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
-
 
 SHELVE = """
 name: shelve
@@ -80,6 +78,7 @@ def test_an_entry_names_a_collection_or_a_kind_and_something_it_may_do() -> None
         ChangeRule.model_validate({"kind": "book", "can": ["rename"]})
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_new_workflow_may_change_nothing() -> None:
     wf = parse_workflow("name: w\nsteps: [{id: a, run: ls}]\n")
     assert wf.permissions.data is None and wf.permissions.review is False
@@ -143,6 +142,7 @@ def test_file_fields_add_and_remove_files() -> None:
     assert field_ops("string", "x", "y") == ["update"]
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_an_old_save_to_record_step_is_dropped() -> None:
     wf = WorkflowDef.model_validate(
         {
@@ -159,6 +159,7 @@ def test_an_old_save_to_record_step_is_dropped() -> None:
 # -- a run
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_run_saves_what_is_allowed_and_lists_the_rest(ctx, library) -> None:
     _write(ctx, SHELVE)
     job = _run(ctx, "shelve", library)
@@ -178,6 +179,7 @@ def test_a_run_saves_what_is_allowed_and_lists_the_rest(ctx, library) -> None:
     assert WorkflowJobResponse.from_dto(job).not_allowed_count == 1
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_workflow_of_built_in_steps_alone_needs_no_declaration(ctx, library) -> None:
     """A workflow made before `permissions` existed, of built-in steps only, keeps
     working: what its steps are set to save is saved."""
@@ -193,6 +195,7 @@ def test_a_workflow_of_built_in_steps_alone_needs_no_declaration(ctx, library) -
     assert not (job.saving or {}).get("not_allowed_count")
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_run_that_may_change_nothing_saves_nothing(ctx, library) -> None:
     _write(
         ctx,
@@ -212,6 +215,7 @@ def test_a_run_that_may_change_nothing_saves_nothing(ctx, library) -> None:
 REVIEWED = SHELVE.replace("permissions: {data:", "permissions: {review: true, data:")
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_reviewed_run_holds_its_changes_until_approved(ctx, library) -> None:
     _write(ctx, REVIEWED)
     job = _run(ctx, "shelve", library)
@@ -238,6 +242,7 @@ def test_a_reviewed_run_holds_its_changes_until_approved(ctx, library) -> None:
         review.approve(ctx, job.id, ctx.job_svc.find_workflow)
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_approving_checks_the_declaration_as_it_is_now(ctx, library) -> None:
     _write(ctx, REVIEWED)
     job = _run(ctx, "shelve", library)
@@ -248,6 +253,7 @@ def test_approving_checks_the_declaration_as_it_is_now(ctx, library) -> None:
     assert done.saving["not_allowed_count"] == 2  # shelf at the run, status now
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_rejecting_saves_nothing(ctx, library) -> None:
     _write(ctx, REVIEWED)
     job = _run(ctx, "shelve", library)
@@ -257,6 +263,7 @@ def test_rejecting_saves_nothing(ctx, library) -> None:
     assert _book(ctx, library)["status"] == "new"
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_approving_starts_what_follows_and_rejecting_does_not(ctx, library) -> None:
     _write(ctx, REVIEWED)
     _write(
@@ -282,6 +289,7 @@ def test_approving_starts_what_follows_and_rejecting_does_not(ctx, library) -> N
     assert after.record_id == library.id and after.trigger == "workflow_finished"
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_held_changes_lapse(ctx, library) -> None:
     _write(ctx, REVIEWED)
     job = _run(ctx, "shelve", library)
@@ -296,6 +304,7 @@ def test_held_changes_lapse(ctx, library) -> None:
 # -- a trial
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_trial_says_what_it_would_change_and_what_is_not_allowed(
     ctx, library
 ) -> None:

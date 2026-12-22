@@ -2,7 +2,7 @@
 host to keep a while and show on the run's page (`KeepsStepFlow`).
 
 A step's `inputs` hold what it took from earlier steps (`inputs:`) and, under
-`GIVEN_KEY`, what the run handed it (`given_of`): its records with their
+`GIVEN_KEY`, what the run handed it : its records with their
 fields, the file fields staged for it, the steps it took from and, for Save to
 record, the changes it saved. Files become their name, size and type (never
 bytes). Values are kept whole while the step fits its budget
@@ -27,8 +27,6 @@ __all__ = [
     "FLOW_VALUE_CHARS",
     "FLOW_VALUE_ITEMS",
     "GIVEN_KEY",
-    "GIVEN_RECORDS",
-    "given_of",
     "narrow_to_record",
     "step_flow",
 ]
@@ -51,10 +49,6 @@ _CUTS = (
 # have: letters, digits and '_').
 GIVEN_KEY = "civex:given"
 GIVEN_RECORDS = 200  # records named in what a step was given
-
-
-def _str_or_none(v: Any) -> str | None:
-    return None if v is None else str(v)
 
 
 def readable_given(step: dict[str, Any], can_read: Any) -> dict[str, Any]:
@@ -88,74 +82,6 @@ def readable_given(step: dict[str, Any], can_read: Any) -> dict[str, Any]:
         shown = {**updates, "kinds": kinds}
         shown.pop("preview", None)
         out["outputs"] = {**outputs, "updates": shown}
-    return out
-
-
-def given_of(
-    records: list[Any] | None = None,
-    *,
-    files: list[str] | None = None,
-    staged: bool = False,
-    refs: dict[str, str] | None = None,
-    proposals: list[Any] | None = None,
-) -> dict[str, Any]:
-    """What the run handed a step, for its page: `count` records and the first
-    `GIVEN_RECORDS` as `{id, name, schema, fields}`; for a step that had files
-    staged (`staged`), `files` the file fields staged (`files`, None: all) and
-    `staged` how many files; `from` the earlier steps whose outputs it took
-    (`refs`, its `inputs:`), as `{step: [output, ...]}`; for Save to record
-    (`proposals`, what is pending) `changes`, a `{step, set, created, deleted,
-    fields}` per step that proposed some, and `count` the records they touch."""
-    out: dict[str, Any] = {}
-    if proposals is not None:
-        touched: set[str] = set()
-        made = 0
-        changes = []
-        for p in proposals:
-            touched |= set(p.set) | set(p.delete)
-            made += len(p.create)
-            changes.append(
-                {
-                    "step": str(p.step),
-                    "set": len(p.set),
-                    "created": len(p.create),
-                    "deleted": len(p.delete),
-                    "fields": sorted({k for f in p.set.values() for k in f})[:50],
-                }
-            )
-        out["changes"] = changes
-        out["count"] = len(touched) + made
-    elif records:
-        out["count"] = len(records)
-        out["records"] = [
-            {
-                "id": str(r.id),
-                "name": getattr(r, "natural_name", None),
-                "schema": getattr(r, "schema_name", None),
-                "collection": _str_or_none(getattr(r, "dataset_id", None)),
-                "fields": dict(getattr(r, "data", None) or {}),
-            }
-            for r in records[:GIVEN_RECORDS]
-        ]
-        if staged:
-            names: list[str] = []
-            n = 0
-            for r in records:
-                for k, v in (getattr(r, "data", None) or {}).items():
-                    if _is_file(v) and (files is None or k in files):
-                        n += 1
-                        if k not in names:
-                            names.append(k)
-            out["files"] = names if files is None else list(files)
-            out["staged"] = n
-    taken: dict[str, list[str]] = {}
-    for ref in (refs or {}).values():
-        if isinstance(ref, str) and "." in ref and not ref.startswith("__"):
-            step, name = ref.split(".", 1)
-            if name not in taken.setdefault(step, []):
-                taken[step].append(name)
-    if taken:
-        out["from"] = taken
     return out
 
 

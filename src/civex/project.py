@@ -66,8 +66,7 @@ class Project:
     # attribute and count pushes (who sent them, how much) without reading its
     # own responses. A failure in it is logged and never fails the push.
     push_accepted: Callable[[PushAccepted], None] | None = None
-    # Runs the steps of a workflow that are programs (`workflows.step_contract.
-    # StepRunner`): a host that runs them elsewhere or under limits supplies
+    # Runs the steps of a workflow (`workflows.contract.StepRunner`): a host that runs them elsewhere or under limits supplies
     # one; None runs them on this machine (`workflows.step_runner`).
     step_runner: Any = None
     # Starts and lists workflow runs for a host that makes them itself
@@ -77,11 +76,10 @@ class Project:
     # Where what the last Try of a workflow gave is kept for "run this step" and the
     # terminal (`workflows.trial_cache`), for a host whose requests are answered by
     # more than one process: a private folder they all reach. Its bounds and eviction
-    # are the cache's own. None: in this process's memory.
+    # are the cache's own. None: this process's own.
     trial_cache_dir: Any = None
-    # Names this project's step caches (`workflows.step_runner.cache_key`), so
-    # a host sharing one cache store between projects keeps them apart: its
-    # project id. None: the project's folder.
+    # Tells this project from others of a host in what one process keeps for
+    # several (its project id). None: the project's folder.
     cache_scope: str | None = None
     # A host that runs steps in containers of its own sets this: a workflow
     # whose `run:` step names no `image` is then refused when saved or tried

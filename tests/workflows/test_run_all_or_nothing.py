@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import pytest
 
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
-
 
 WORKFLOW = """
 name: half
@@ -61,6 +59,7 @@ def _title(ctx, record) -> str:
     return ctx.record_svc.get(str(record.id)).data["title"]
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 @pytest.mark.parametrize("drain", ["cli", "server"])
 def test_a_failed_run_keeps_nothing_it_wrote(ctx, record, drain) -> None:
     job = ctx.job_svc.enqueue_manual("half", record)
@@ -79,6 +78,7 @@ def test_a_failed_run_keeps_nothing_it_wrote(ctx, record, drain) -> None:
         assert "Nothing this run changed was kept" in (job.log or "")
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 @pytest.mark.parametrize("drain", ["cli", "server"])
 def test_a_run_that_gets_to_the_end_keeps_its_writes(ctx, record, drain) -> None:
     job = ctx.job_svc.enqueue_manual("whole", record)

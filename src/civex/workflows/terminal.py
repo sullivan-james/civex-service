@@ -1,14 +1,11 @@
-"""A shell inside a commands step: the same staging and sandbox a real run uses.
+"""A shell inside a commands step: the same task and sandbox a real run uses.
 
-`stage` stages the step exactly as `execute_step` would and stops there: a host that
-gives the person a shell in a sandbox of its own (`features.HOSTED_TERMINAL`) takes
-the staged folder and request from it. `prepare` goes on to the local shell. Staging the step exactly as `execute_step` would (the step's `$CIVEX_IN`
-from what the last Try kept for the steps before it, the record's files, the
-workflow's files as the workspace) by driving `step_contract._propose_step_gen`
-to its first request, then asks the runner for the step's own shell (its image
-under Docker, else bash on this machine: `LocalStepRunner.terminal_plan`, which
-builds the sandbox through the same `_shell_plan` a run does). Nothing here runs
-the step's commands.
+`stage` makes the step's task document as a run would (`executor.step_task`),
+its inputs being what the last Try kept for the steps before it, and stops
+there: a host that gives the person a shell in a sandbox of its own
+(`features.HOSTED_TERMINAL`) takes the document and its files from it.
+`prepare` goes on to a shell on this machine (`LocalStepRunner.terminal_plan`).
+Nothing here runs the step's commands.
 """
 
 from __future__ import annotations
@@ -16,24 +13,23 @@ from __future__ import annotations
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from civex.domain.exceptions import NotFoundError, ValidationError
+from civex.workflows.contract import Desk
 
 IDLE_SECONDS = 15 * 60  # without a keystroke, a session ends
 
 
 @dataclass
 class Staged:
-    """A commands step staged for a shell: what a real run would be given."""
+    """A commands step ready for a shell: what a real run would be given."""
 
-    #: The step's spec (`StepSpec`), its request and its folder (`in/`, `gets/`,
-    #: the workspace files: what is shipped to wherever the shell runs).
-    spec: Any
-    request: dict[str, Any]
-    root: Path
-    #: Remove everything staged for the session.
+    #: The step's task document, and where its files are and its folder goes
+    #: (`workflows.contract`).
+    doc: dict[str, Any]
+    desk: Desk
+    #: Remove everything kept for the session.
     cleanup: Callable[[], None]
     #: The project's step runner (`executor.runner_for`).
     runner: Any = None
@@ -62,10 +58,9 @@ def stage(
     earlier step gave needs a Try first, with the same values (`trial_cache`, in
     the project's `trial_cache_dir` when it has one, so any process that
     answered the Try will do). Nothing is run."""
-    from civex.workflows import executor, trial_cache
+    from civex.workflows import executor, ports, trial_cache
     from civex.workflows.definition import given_values, record_kind
     from civex.workflows.run_folder import new_run_dir
-    from civex.workflows.step_contract import _propose_step_gen
     from civex.workflows.workflow_context import WorkflowContext
 
     wf = ctx.workflow_svc.check(content)
@@ -97,64 +92,39 @@ def stage(
     except ValueError as e:
         raise ValidationError(str(e)) from e
     fps = trial_cache.fingerprints(wf, record, scripts, checked)
-    kept = trial_cache.seed(
-        (wf.name, str(record.id)),
-        wf,
-        fps,
-        step_id,
-        getattr(ctx.project, "trial_cache_dir", None),
-    )
-    outputs: dict[str, dict[str, Any]] = {
-        **kept,
-        "__record__": dict(record.data),
-    }
-    started = executor._with_input_defaults(
-        wf, {"__input__": checked} if checked else None
-    )
-    if started:
-        outputs["__input__"] = started["__input__"]
-    for ref in step.gets.values():
-        source, _, name = ref.partition(".")
-        if source == "__input__":
-            if name not in outputs.get(source, {}):
-                asked = (wf.inputs or {}).get(name)
-                raise ValidationError(
-                    f"Give a value for '{name}' first."
-                    if asked is not None and asked.type == "value"
-                    else f"This step gets '{name}', given at start, which a "
-                    "terminal can't give it yet."
-                )
-        elif source not in outputs:
-            raise ValidationError(
-                f"Try it first: this step gets '{ref}', which no Try has kept."
-            )
-    inputs = executor._resolve_inputs(step.gets, outputs)
-
-    run_dir = new_run_dir()
-    root = new_run_dir()
-    wf_ctx.run_dir = run_dir
-    spec, records, kw = executor._program_call(wf, step, wf_ctx, inputs, 60.0)
-    gen = _propose_step_gen(wf_ctx, spec, records, root, **kw)
-    cleanups: list[Callable[[], None]] = [
-        gen.close,
-        lambda: shutil.rmtree(root, ignore_errors=True),
-        lambda: shutil.rmtree(run_dir, ignore_errors=True),
-    ]
+    run_dir = wf_ctx.run_dir = new_run_dir()
 
     def cleanup() -> None:
-        for undo in cleanups:
-            try:
-                undo()
-            except Exception:  # noqa: BLE001 - clearing up never fails a session
-                pass
+        shutil.rmtree(run_dir, ignore_errors=True)
 
     try:
-        call = next(gen)  # staged: what the step would be run with
+        store = executor.port_store(wf_ctx, run_dir / "ports")
+        key = (wf.name, str(record.id))
+        root = getattr(ctx.project, "trial_cache_dir", None)
+        kept = trial_cache.seed(key, wf, fps, store, step_id, root)
+        have = ports.given_at_start(wf, checked, store)
+        for gave in kept.values():
+            have.update(gave)
+        for port in step.gets.values():
+            if port in have:
+                continue
+            asked = (wf.inputs or {}).get(port)
+            if asked is None:
+                raise ValidationError(
+                    f"Try it first: this step gets '{port}', which no Try has kept."
+                )
+            raise ValidationError(
+                f"Give a value for '{port}' first."
+                if asked.type == "value"
+                else f"This step gets '{port}', given at start, which a "
+                "terminal can't give it yet."
+            )
+        doc, _ = executor.step_task(wf, step, wf_ctx, have, store, 60.0)
         runner = executor.runner_for(wf_ctx)
     except BaseException:
         cleanup()
         raise
-    return Staged(call.spec, call.request, call.root, cleanup, runner)
+    return Staged(doc, Desk(run_dir / "tasks", store.path), cleanup, runner)
 
 
 def prepare(
@@ -172,7 +142,7 @@ def prepare(
         plan = getattr(staged.runner, "terminal_plan", None)
         if plan is None:
             raise ValidationError("This host does not offer a terminal for a step.")
-        argv, env, cwd, undo = plan(staged.spec, staged.request, staged.root)
+        argv, env, cwd, undo = plan(staged.doc, staged.desk)
     except BaseException:
         staged.cleanup()
         raise

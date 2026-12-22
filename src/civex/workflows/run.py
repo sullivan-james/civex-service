@@ -13,16 +13,13 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-import shutil
 import uuid
 from datetime import datetime, timezone
 from collections.abc import Callable, Collection, Mapping
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from civex.domain.dtos import ErrorEnvelope, WorkflowJobDTO
 from civex.domain.exceptions import JobCancelled, NotFoundError
-from civex.workflows.builtins import BUILTINS
 from civex.workflows.may_change import REVIEW_FOR, ChangeGate
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows.definition import WorkflowDef, can_run_in
@@ -83,18 +80,6 @@ def bring_files_here(
 
     records = wf_ctx.batch or ([wf_ctx.record] if wf_ctx.record else [])
     remote_files.bring_here(ctx, remote_files.needed(wf_def, records))
-
-
-def _local_keeper(ctx: AppContext, run_id: str) -> Callable[[Path], None]:
-    from civex.workflows.artifacts import local_root
-
-    def keep(store: Path) -> None:
-        dest = local_root(ctx.config.civex_dir, run_id)
-        shutil.rmtree(dest, ignore_errors=True)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(store, dest)
-
-    return keep
 
 
 def _with_nothing_kept(log_text: str, wf_ctx: WorkflowContext | None) -> str | None:
@@ -189,10 +174,6 @@ def process_job(
             wf_ctx.place = place
             wf_ctx.on_saving = on_saving
             bring_files_here(ctx, wf_def, wf_ctx)
-            if wf_ctx.step_runner is None and ctx.project.step_runner is None:
-                # Run here: what its jobs leave as artifacts stays here, beside
-                # this run's record. (A host's own runner keeps its own.)
-                wf_ctx.keep_artifacts = _local_keeper(ctx, str(job.id))
             # Whatever the run writes is one event in history, and is kept
             # only if the run gets to the end.
             wf_ctx.gate = ChangeGate(None)
@@ -204,8 +185,7 @@ def process_job(
                     step_executions = executor.run(
                         wf_def,
                         wf_ctx,
-                        BUILTINS,
-                        initial_outputs=job.input_data or None,
+                        job.input_data,
                         default_timeout_seconds=ctx.config.workflows.step_timeout,
                         should_stop=lambda: ctx.job_svc.should_stop(job.id),
                     )

@@ -9,30 +9,24 @@ from civex.context import AppContext
 from civex.main import app
 import pytest
 
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
-
 
 runner = CliRunner()
 
 _COPY = """\
+format: 2
 name: copy-subject
 triggers:
   record_updated:
     schema: doc
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    run: 'true'
   - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: title
-    inputs:
-      value: read.value
+    run: 'true'
 """
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_try_prints_the_change_and_keeps_nothing(
     ctx: AppContext, make_collection, make_schema, make_record
 ) -> None:

@@ -11,12 +11,9 @@ from civex.workflows.definition import WorkflowDef
 from civex.workflows.logs import is_step_mark
 from civex.workflows.may_change import ChangeGate, ChangeRule
 from civex.workflows.pending import Pending, said_of
-from civex.workflows.step_contract import Proposal
+from civex.workflows.pending import Proposal
 from civex.workflows.trial import try_workflow
 from civex.workflows.workflow_context import WorkflowContext
-
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
-
 
 
 @pytest.fixture
@@ -79,6 +76,7 @@ def test_a_kind_it_cannot_change_at_all() -> None:
     assert gate.save_stage()["rows"][0]["reason"] == "Selection: can't edit"
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_trial_shows_what_a_run_would_save(ctx, book) -> None:
     wf = WorkflowDef.model_validate(
         {

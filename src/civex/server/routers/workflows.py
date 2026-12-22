@@ -498,7 +498,7 @@ def delete_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
 
 
 def _sample(ctx: AppContext, body: SourcesRequest):
-    """The workflow, its sample record and what the last Try kept for it."""
+    """The workflow, its sample record and how the last Try stands for it."""
     from civex.workflows import trial_cache
 
     try:
@@ -516,7 +516,7 @@ def _sample(ctx: AppContext, body: SourcesRequest):
         kind = record_kind(wf)
         found = ctx.record_svc.recently_changed(kind, 1) if kind else []
         record = found[0] if found else None
-    kept = {}
+    kept: dict[str, Any] = {}
     info: dict[str, Any] = {}
     if record is not None:
         try:
@@ -524,10 +524,9 @@ def _sample(ctx: AppContext, body: SourcesRequest):
         except ValueError:
             values = {}
         fps = trial_cache.fingerprints(wf, record, scripts, values)
-        kept = trial_cache.seed((wf.name, str(record.id)), wf, fps)
-        info = {
-            "status": trial_cache.status((wf.name, str(record.id)), wf, fps),
-        }
+        root = getattr(ctx.project, "trial_cache_dir", None)
+        key = (wf.name, str(record.id))
+        info = {"status": trial_cache.status(key, wf, fps, root)}
     return wf, record, kept, info
 
 

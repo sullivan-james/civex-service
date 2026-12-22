@@ -1,5 +1,5 @@
 """A step's ports on disk: the one path rule, reading and writing each kind,
-their hashes, and the store that keeps them by hash.
+their hashes, and the store that keeps their files by hash.
 
 A step gets its inputs under `in/` and leaves what it gives under `out/`,
 each port at a fixed path (`port_path`):
@@ -26,16 +26,17 @@ import csv
 import hashlib
 import json
 import mimetypes
-import os
+import re
 import shutil
-import tempfile
-from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+import uuid
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field, replace
 from itertools import batched
 from pathlib import Path
 from typing import Any, Protocol
 
 from civex.domain.coerce import coerce_cell
+from civex.domain.exceptions import CivexError
 from civex.domain.crosswalk.frictionless import (
     DATAPACKAGE_JSON,
     FileResource,
@@ -45,6 +46,7 @@ from civex.domain.crosswalk.frictionless import (
 from civex.domain.table_import import infer_dtype
 from civex.services.release_package import sha256_of
 from civex.services.table_files import write_table as _write_csv
+from civex.workflows.step_files import is_safe_output
 
 KINDS = ("table", "files", "value")
 DTYPES = ("integer", "float", "boolean", "date", "datetime", "string", "file")
@@ -54,10 +56,15 @@ TYPES_COLUMNS = ["name", "dtype"]
 RESERVED = ("failed.csv", "warnings.txt", DATAPACKAGE_JSON)
 #: Rows a missing `.types.csv` is guessed from.
 GUESS_ROWS = 1000
+MAX_VALUE_BYTES = 64 * 1024
+#: Characters of a value the run's page shows.
+VALUE_SHOWN = 2000
 
 
-class PortError(ValueError):
+class PortError(CivexError, ValueError):
     """A port that isn't there or isn't what it says, in plain words."""
+
+    kind = "port_error"
 
 
 class Slot(Protocol):
@@ -67,11 +74,6 @@ class Slot(Protocol):
     def kind(self) -> str: ...
     @property
     def required(self) -> bool: ...
-
-
-class Gives(Protocol):
-    @property
-    def gives(self) -> Sequence[Slot]: ...
 
 
 # -- the path rule ---------------------------------------------------------------
@@ -197,15 +199,21 @@ def _resource(path: Path, rel: str) -> FileResource:
     return FileResource(rel, sha256_of(path), path.stat().st_size, media)
 
 
+def _value_port(name: str, value: str) -> Port:
+    """A Value as it is kept: its text and one newline, however it was written."""
+    data = (value + "\n").encode("utf-8")
+    sha = hashlib.sha256(data).hexdigest()
+    f = FileResource(f"{name}.txt", sha, len(data), "text/plain")
+    return Port(name, "value", sha, (f,))
+
+
 def read_port(side: Path, name: str, kind: str) -> Port:
     """Port `name` as it is under `side`, with its hash and the files it is
     made of (paths relative to `side`)."""
     path = port_path(side, name, kind)
     rel = path.relative_to(side).as_posix()
     if kind == "value":
-        value = (read_value(path) + "\n").encode("utf-8")
-        f = _resource(path, rel)
-        return Port(name, kind, hashlib.sha256(value).hexdigest(), (f,))
+        return _value_port(name, read_value(path))
     if kind == "table":
         dtypes = read_types(path)
         table = _resource(path, rel)
@@ -213,7 +221,7 @@ def read_port(side: Path, name: str, kind: str) -> Port:
             types_path(path), types_path(path).relative_to(side).as_posix()
         )
         sha = _listing_hash([("csv", table.sha256), ("types", types.sha256)])
-        return Port(name, kind, sha, (table,), tuple(dtypes.items()))
+        return Port(name, kind, sha, (table,), tuple(dtypes.items()), types)
     if path.is_symlink() or not path.is_dir():
         raise PortError(f"{rel} is not a folder")
     files = tuple(
@@ -225,11 +233,9 @@ def read_port(side: Path, name: str, kind: str) -> Port:
     return Port(name, kind, sha, files)
 
 
-def write_manifest(side: Path, ports: Iterable[Port]) -> Path:
-    """`datapackage.json` under `side`, generated from the ports."""
-    dest = side / DATAPACKAGE_JSON
-    dest.write_text(json.dumps(port_package(ports), indent=1, ensure_ascii=False))
-    return dest
+def manifest(ports: Iterable[Port]) -> bytes:
+    """The text of `datapackage.json`, generated from the ports beside it."""
+    return json.dumps(port_package(ports), indent=1, ensure_ascii=False).encode("utf-8")
 
 
 # -- reading what a step gave ----------------------------------------------------
@@ -242,14 +248,16 @@ class Outputs:
 
 
 def read_outputs(
-    interface: Gives, out_dir: Path, store: PortStore | None = None
+    gives: Iterable[Slot], out_dir: Path, store: PortStore | None = None
 ) -> Outputs:
     """The declared gives a step left in `out_dir` (kept in `store` when
     given). A missing required give is an error; a file the step didn't
     declare is a warning, never a product."""
+    if out_dir.is_symlink() or not out_dir.is_dir():
+        raise PortError("The step removed its out/ folder")
     out = Outputs()
     claimed = set(RESERVED)
-    for slot in interface.gives:
+    for slot in gives:
         path = port_path(out_dir, slot.name, slot.kind)
         claimed.add(path.name)
         if slot.kind == "table":
@@ -258,6 +266,7 @@ def read_outputs(
             if slot.required:
                 raise PortError(f"The step gave no {slot.name}: write out/{path.name}")
             continue
+        _check_plain(out_dir, path, slot.kind)
         if slot.kind == "table" and not types_path(path).exists():
             _guess_types(path)
             out.warnings.append(
@@ -274,48 +283,144 @@ def read_outputs(
     return out
 
 
+def _check_plain(out_dir: Path, path: Path, kind: str) -> None:
+    """Only a plain file is read: a link or a device could be anything on
+    this machine. (A folder's files are checked as each is read.)"""
+    if kind == "files":
+        return
+    beside = [types_path(path)] if kind == "table" else []
+    for p in (path, *(b for b in beside if b.is_symlink() or b.exists())):
+        if not is_safe_output(out_dir, p.name):
+            raise PortError(f"out/{p.name} isn't a plain file (links are refused)")
+    if kind == "value" and path.stat().st_size > MAX_VALUE_BYTES:
+        raise PortError(
+            f"out/{path.name} is over {MAX_VALUE_BYTES // 1024} KB: "
+            "give a table or files for more than one value"
+        )
+
+
+# -- what a run was started with ---------------------------------------------------
+
+
+def given_at_start(wf: Any, given: dict[str, Any], store: PortStore) -> dict[str, Port]:
+    """The workflow's `inputs` as ports: what was given, else a value's
+    `default`. Files are stored files (`{sha256, filename, size}`), read by
+    hash when a step gets them; one nobody gave is no port."""
+    out: dict[str, Port] = {}
+    for name, spec in (wf.inputs or {}).items():
+        value = given.get(name)
+        if spec.type == "value":
+            value = spec.default if value is None else value
+            if value is not None:
+                text = str(value).lower() if isinstance(value, bool) else str(value)
+                out[name] = store.put_value(name, text)
+        elif spec.type == "files" and isinstance(value, list) and value:
+            out[name] = _files_port(name, value)
+    return out
+
+
+def _files_port(name: str, refs: list[dict[str, Any]]) -> Port:
+    """Stored files as one folder; two of the same name are both kept."""
+    files: dict[str, FileResource] = {}
+    for ref in refs:
+        base = re.split(r"[\\/]", str(ref["filename"]))[-1]
+        base = base if base not in ("", ".", "..") else "file"
+        rel, n = f"{name}/{base}", 1
+        while rel in files:
+            n += 1
+            rel = f"{name}/{Path(base).stem}-{n}{Path(base).suffix}"
+        media = mimetypes.guess_type(base)[0] or ""
+        files[rel] = FileResource(
+            rel, str(ref["sha256"]), int(ref.get("size") or 0), media
+        )
+    kept = tuple(files[rel] for rel in sorted(files))
+    sha = _listing_hash((f.path[len(name) + 1 :], f.sha256) for f in kept)
+    return Port(name, "files", sha, kept)
+
+
+# -- as the run's page and a Try keep them -------------------------------------------
+
+
+def renamed(port: Port, name: str) -> Port:
+    """The same port under another name: a step gets it as its slot's."""
+
+    def at(f: FileResource) -> FileResource:
+        return replace(f, path=name + f.path[len(port.name) :])
+
+    types = at(port.types_file) if port.types_file else None
+    files = tuple(at(f) for f in port.files)
+    return replace(port, name=name, files=files, types_file=types)
+
+
+def summary(port: Port, store: PortStore) -> dict[str, Any]:
+    """A port in a few words for the run's page: what it is, its hash and how
+    much it holds, never its content (a value's text is shown, cut short)."""
+    out: dict[str, Any] = {"kind": port.kind, "sha256": port.sha256}
+    if port.kind == "value":
+        out["value"] = read_value(store.path(port.sha256))[:VALUE_SHOWN]
+        return out
+    out["bytes"] = sum(f.size for f in port.files)
+    if port.kind == "files":
+        return {**out, "count": len(port.files)}
+    with store.path(port.files[0].sha256).open(encoding="utf-8", newline="") as f:
+        out["count"] = max(0, sum(1 for row in csv.reader(f) if row) - 1)
+    return {**out, "columns": [c for c, _ in port.types]}
+
+
 # -- the store -------------------------------------------------------------------
 
 
 class PortStore:
-    """Ports kept by hash: `<root>/<sha256>/` holds one port, laid out as a
-    side whose port is called `port`. Written whole or not at all."""
+    """The files of ports kept by their own sha256: `<root>/<sha256>`, each
+    written whole or not at all. `fetch(sha256, dest)` gets one kept somewhere
+    else (the project's stored files, another run's store) when it is asked for."""
 
-    NAME = "port"
-
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self, root: Path, fetch: Callable[[str, Path], None] | None = None
+    ) -> None:
         self.root = root
+        self._fetch = fetch
 
     def has(self, sha256: str) -> bool:
-        return (self.root / sha256).is_dir()
+        return (self.root / sha256).is_file()
 
-    def put(self, side: Path, port: Port) -> str:
-        if not self.has(port.sha256):
-            self.root.mkdir(parents=True, exist_ok=True)
-            tmp = Path(tempfile.mkdtemp(dir=self.root, prefix=".put-"))
-            _copy(side, port.name, tmp, self.NAME, port.kind)
-            try:
-                os.rename(tmp, self.root / port.sha256)
-            except OSError:  # put by someone else meanwhile: same content
-                shutil.rmtree(tmp, ignore_errors=True)
-        return port.sha256
-
-    def stage(self, sha256: str, kind: str, side: Path, name: str) -> None:
-        """Put the kept port at its path under `side` (a step's `in/`)."""
+    def path(self, sha256: str) -> Path:
+        """The file `sha256` on this machine, fetched when it isn't here yet."""
         if not self.has(sha256):
-            raise PortError(f"No port {sha256} is kept here")
-        _copy(self.root / sha256, self.NAME, side, name, kind)
+            if self._fetch is None:
+                raise PortError("A file this step gets is no longer kept")
+            get = self._fetch
+            self._keep(sha256, lambda tmp: get(sha256, tmp))
+        return self.root / sha256
 
+    def _keep(self, sha256: str, write: Callable[[Path], object]) -> str:
+        if not self.has(sha256):
+            self.root.mkdir(parents=True, exist_ok=True)
+            tmp = self.root / f".put-{uuid.uuid4().hex}"
+            try:
+                write(tmp)
+                tmp.replace(self.root / sha256)
+            finally:
+                tmp.unlink(missing_ok=True)
+        return sha256
 
-def _copy(src: Path, src_name: str, dst: Path, dst_name: str, kind: str) -> None:
-    dst.mkdir(parents=True, exist_ok=True)
-    source, dest = port_path(src, src_name, kind), port_path(dst, dst_name, kind)
-    if kind == "files":
-        shutil.copytree(source, dest, symlinks=True)
-        return
-    if kind == "value":  # as its hash has it: one trailing newline
-        write_value(dest, read_value(source))
-        return
-    shutil.copyfile(source, dest)
-    if kind == "table":
-        shutil.copyfile(types_path(source), types_path(dest))
+    def put(self, side: Path, port: Port) -> None:
+        """Keep every file of `port`, as `read_port(side, ...)` read it."""
+        if port.kind == "value":
+            self.put_value(port.name, read_value(side / port.files[0].path))
+            return
+        for f in port.all_files:
+            self.put_file(side / f.path, f.sha256)
+
+    def put_file(self, path: Path, sha256: str | None = None) -> str:
+        return self._keep(
+            sha256 or sha256_of(path), lambda tmp: shutil.copyfile(path, tmp)
+        )
+
+    def put_bytes(self, data: bytes) -> str:
+        sha = hashlib.sha256(data).hexdigest()
+        return self._keep(sha, lambda tmp: tmp.write_bytes(data))
+
+    def put_value(self, name: str, value: str) -> Port:
+        self.put_bytes((value + "\n").encode("utf-8"))
+        return _value_port(name, value)

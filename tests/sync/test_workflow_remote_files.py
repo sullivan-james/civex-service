@@ -11,8 +11,6 @@ from civex.domain.query import RecordQuery
 from civex.workflows import remote_files
 from civex.workflows.trial import try_workflow
 
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
-
 
 READS_SCAN = """
 name: read-scan
@@ -68,6 +66,7 @@ class _Unclosable:
         return getattr(self._ctx, name)
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_run_downloads_the_file_it_needs_and_says_so(phone_without_the_file):
     from civex.server.background import run_pending_jobs
 
@@ -92,12 +91,14 @@ def test_a_run_downloads_the_file_it_needs_and_says_so(phone_without_the_file):
     assert "Downloading scan.csv from the server" in (done.log or "")
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_run_whose_steps_take_no_file_downloads_nothing(phone_without_the_file):
     phone, record, ref = phone_without_the_file
     wf = phone.job_svc.find_workflow("no-files")
     assert remote_files.needed(wf, [phone.record_svc.get(str(record.id))]) == []
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_test_stops_and_names_the_file_instead_of_downloading(
     phone_without_the_file,
 ):
@@ -121,6 +122,7 @@ def test_a_test_stops_and_names_the_file_instead_of_downloading(
     assert not phone.file_svc.exists(ref.sha256)
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_once_the_person_downloads_it_the_test_runs(phone_without_the_file):
     phone, record, ref = phone_without_the_file
     selection = FileSelection(query=RecordQuery(ids=[str(record.id)]))

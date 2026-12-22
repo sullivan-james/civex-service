@@ -1,22 +1,14 @@
-"""Artifacts: the `civex artifact` command, the manifest, a later job getting an
-earlier job's, and a local run keeping them beside its record."""
+"""Artifacts: the `civex artifact` command, the manifest, and reading what older
+runs kept."""
 
 from __future__ import annotations
 
 import zipfile
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from workflows.may import one_line_runs
-from civex.workflows.workflow_context import WorkflowContext
-from civex.workflows import artifacts, executor, step_cli
-from civex.workflows.definition import WorkflowDef
-from civex.workflows.step_runner import LocalStepRunner
-
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
-
+from civex.workflows import artifacts, step_cli
 
 
 def cli(*args: str) -> int:
@@ -78,29 +70,15 @@ def test_the_manifest_lists_files_sizes_and_hashes(tmp_path) -> None:
     )
 
 
-def test_keep_stage_and_get_verify_the_manifest(tmp_path, monkeypatch, capsys) -> None:
+def test_kept_artifacts_are_listed_and_odd_names_left_out(tmp_path) -> None:
     made = tmp_path / "made"
-    (made / "rep").mkdir(parents=True)
-    (made / "rep" / "a.txt").write_text("one")
-    (made / "bad name").mkdir()
-    (made / "bad name" / "x").write_text("x")
+    for name in ("rep", "bad name"):
+        (made / name).mkdir(parents=True)
+        (made / name / "a.txt").write_text("one")
     store = tmp_path / "store"
     (kept,) = artifacts.keep(made, store)
-    assert kept["name"] == "rep"
+    assert kept["name"] == "rep" and not (store / "bad name").exists()
     assert [a["name"] for a in artifacts.list_artifacts(store)] == ["rep"]
-    assert not (store / "bad name").exists()
-    work = tmp_path / "work"
-    artifacts.stage(store, work)
-    monkeypatch.setenv("CIVEX_ARTIFACTS", str(work / "artifacts"))
-    monkeypatch.setenv("CIVEX_ARTIFACTS_IN", str(work / "in" / "_artifacts"))
-    monkeypatch.chdir(tmp_path)
-    assert cli("artifact", "get", "rep", "out") == 0
-    assert (tmp_path / "out" / "a.txt").read_text() == "one"
-    assert cli("artifact", "list") == 0
-    assert "rep" in capsys.readouterr().out
-    (work / "in" / "_artifacts" / "rep" / "files" / "a.txt").write_text("tampered")
-    assert cli("artifact", "get", "rep", "out2") == 1
-    assert "doesn't match its manifest" in capsys.readouterr().err
 
 
 def test_a_zip_holds_the_files_by_path(tmp_path) -> None:
@@ -116,140 +94,6 @@ def test_a_zip_holds_the_files_by_path(tmp_path) -> None:
     z.unlink()
     assert artifacts.open_zip(store, "../rep") is None
     assert artifacts.open_zip(store, "other") is None
-
-
-@pytest.fixture
-def world(ctx, make_schema, make_collection):
-    make_schema("doc", fields=[("title", "string")])
-    ds = make_collection("study")
-    rec = ctx.record_svc.add("study", "doc", {"title": "t"})
-    ctx.commit()
-
-    def go(steps: list[dict[str, Any]], keeper: Any = None):
-        wf = WorkflowDef.model_validate({"name": "w", "steps": one_line_runs(steps)})
-        wf_ctx = WorkflowContext(
-            record=rec,
-            dataset=ds,
-            _app_ctx=ctx,
-            step_runner=LocalStepRunner(),
-            workflow_name="w",
-            keep_artifacts=keeper,
-        )
-        return executor.run(wf, wf_ctx, {})
-
-    return go
-
-
-def test_a_later_step_in_the_same_job_gets_an_artifact(world, tmp_path) -> None:
-    out = tmp_path / "got"
-    world(
-        [
-            {
-                "id": "a",
-                "run": "echo data > r.txt; civex artifact upload rep r.txt",
-            },
-            {"id": "b", "run": f"civex artifact get rep {out}"},
-        ]
-    )
-    assert (out / "r.txt").read_text() == "data\n"
-
-
-def test_a_later_job_gets_an_earlier_jobs_artifact_and_the_run_keeps_it(
-    world, tmp_path
-) -> None:
-    out = tmp_path / "got"
-    seen: list[dict[str, Any]] = []
-
-    def keeper(store: Path) -> None:
-        seen.extend(artifacts.list_artifacts(store))
-
-    world(
-        [
-            {
-                "id": "a",
-                "run": "mkdir -p o; echo x > o/f; civex artifact upload rep o",
-            },
-            # `if:` on a: a new job (its own workspace), run after a
-            {
-                "id": "b",
-                "if": "a.records_set == 0",
-                "run": f"civex artifact get rep {out}",
-            },
-        ],
-        keeper,
-    )
-    assert (out / "o" / "f").read_text() == "x\n"
-    assert [(a["name"], a["size"]) for a in seen] == [("rep", 2)]
-
-
-def test_a_failed_job_still_keeps_what_it_uploaded(world) -> None:
-    seen: list[str] = []
-    with pytest.raises(Exception):
-        world(
-            [
-                {
-                    "id": "a",
-                    "run": "echo x > f; civex artifact upload log f; exit 3",
-                }
-            ],
-            lambda store: seen.extend(
-                a["name"] for a in artifacts.list_artifacts(store)
-            ),
-        )
-    assert seen == ["log"]
-
-
-def _local_project(root: Path, runner: Any = None):
-    from civex.config import FileConfigStore, load_config_at
-    from civex.domain import features, permissions as p
-    from civex.domain.permissions import Permissions
-    from civex.project import Project
-
-    return Project(
-        config=load_config_at(root),
-        config_store=FileConfigStore(root),
-        actor="me",
-        permissions=Permissions.of(p.READ, p.WRITE_RECORDS),
-        features=frozenset({features.WORKFLOW_RUNS}),
-        step_runner=runner,
-    )
-
-
-def test_a_local_run_keeps_artifacts_beside_its_record(tmp_path) -> None:
-    from civex.config import load_config_at
-    from civex.context import build_context, build_local_context
-    from civex.project import scaffold_project
-    from civex.workflows.run import run_pending
-
-    root = tmp_path / "p"
-    scaffold_project(root)
-    owner = build_local_context(load_config_at(root))
-    owner.schema_svc.create("sample")
-    owner.collection_svc.create("c")
-    rec = owner.record_svc.add("c", "sample", {})
-    owner.commit()
-    wf = WorkflowDef.model_validate(
-        {
-            "name": "rep",
-            "steps": [
-                {
-                    "id": "s",
-                    "run": "echo hi > r.txt; civex artifact upload report r.txt",
-                }
-            ],
-        }
-    )
-    ctx = build_context(_local_project(root))
-    job = ctx.job_svc.enqueue_run(wf, [rec], place="device")
-    ctx.commit()
-    ctx.close()
-    (run,) = run_pending(_local_project(root), workflows={"rep": wf}, place="device")
-    assert run.status == "completed", run.error
-    store = artifacts.local_root(owner.config.civex_dir, str(job.id))
-    (m,) = artifacts.list_artifacts(store)
-    assert (m["name"], m["size"]) == ("report", 3)
-
-    owner.close()
 
 
 def test_the_jobs_api_lists_and_downloads_a_runs_artifacts(

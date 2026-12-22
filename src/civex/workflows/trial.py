@@ -1,7 +1,7 @@
 """Trying a workflow on a record without keeping anything it does.
 
 A trial runs the workflow exactly as a real run would (the same executor, the
-same plugins, the same checks on every write), inside a SAVEPOINT that is
+same runner, the same checks on every write), inside a SAVEPOINT that is
 always rolled back (`AppContext.validation_scope`), and reports what the run
 *would* have done: each record it created, changed or deleted with its fields
 before and after, the runs its saves would have started, and the steps as a
@@ -16,10 +16,12 @@ next clean-up to remove.
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from civex.domain.crosswalk.frictionless import Port
 from civex.domain.dtos import ErrorEnvelope, RecordDTO
 from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.features import LOCAL_WORKFLOWS
@@ -178,11 +180,11 @@ def try_workflow(
     the workflow isn't for (the same rule as a manual run). A workflow that
     fails part way is not an error here: the result says which step and why,
     with what the steps before it did."""
-    from civex.workflows.builtins import BUILTINS
     from civex.workflows.workflow_context import WorkflowContext
     from civex.workflows import executor
     from civex.workflows.live import watching
     from civex.workflows.logs import capture_output, concise
+    from civex.workflows.run_folder import new_run_dir
 
     record = ctx.record_svc.get(record_id)
     if record.deleted_at is not None:
@@ -224,19 +226,15 @@ def try_workflow(
         k: v for k, v in given.items() if k in declared and declared[k].type == "value"
     }
     fps = trial_cache.fingerprints(wf, record, scripts, values)
-    store = getattr(ctx.project, "trial_cache_dir", None)
-    kept = (
-        trial_cache.seed(key, wf, fps, only_step, store)
-        if only_step is not None
-        else {}
-    )
+    root = getattr(ctx.project, "trial_cache_dir", None)
+    gave: dict[str, dict[str, Port]] = {}
+    run_dir = new_run_dir()
     steps: list[dict[str, Any]] = []
     error: dict[str, Any] | None = None
     unapplied = False
     after: dict[str, RecordDTO | None] = {}
     would_start: dict[str, int] = {}
     with capture_output() as log_buf:
-        plugins = BUILTINS
         with ctx.validation_scope() as scope:
             pending_before = _pending_ids(ctx)
             wf_ctx = WorkflowContext(
@@ -254,17 +252,22 @@ def try_workflow(
                 # Files the caller stored for the run's inputs are not yet
                 # committed anywhere: the transaction can't be let go of.
                 wrote=wrote or bool(input_data),
+                run_dir=run_dir,
             )
+            store = executor.port_store(wf_ctx, run_dir / "ports")
+            if only_step is not None:
+                gave = trial_cache.seed(key, wf, fps, store, only_step, root)
             try:
                 with watching(live):
                     steps = executor.run(
                         wf,
                         wf_ctx,
-                        plugins,
-                        initial_outputs={**(input_data or {}), **kept} or None,
+                        input_data,
                         default_timeout_seconds=ctx.config.workflows.step_timeout,
                         should_stop=should_stop,
                         only_step=only_step,
+                        gave=gave,
+                        store=store,
                     )
                 if wf_ctx.pending:
                     # Shown as the step would leave them; rolled back below.
@@ -276,9 +279,12 @@ def try_workflow(
                     e
                 )
                 error = envelope.to_dict()
-            trial_cache.remember(
-                key, fps, wf, steps, keep=only_step is not None, store=store
-            )
+            try:
+                trial_cache.remember(
+                    key, wf, fps, store, gave, keep=only_step is not None, root=root
+                )
+            finally:
+                shutil.rmtree(run_dir, ignore_errors=True)
             touched_all = [a["record_id"] for a in wf_ctx.affected_records]
             # The tried record first, then the order they were touched in.
             touched_all.sort(key=lambda rid: rid != str(record.id))

@@ -15,6 +15,8 @@ from typing import Any
 
 import pytest
 
+pytest.skip("format 2: rewritten in C5", allow_module_level=True)
+
 from civex.domain.exceptions import StepContractError, StepExecutionError
 from civex.workflows.workflow_context import WorkflowContext
 from civex.workflows import executor, step_cli
@@ -25,8 +27,6 @@ from workflows.may import anything_in, one_line_runs
 from civex.workflows.step_contract import parse_response, preview_step
 from civex.workflows.step_runner import LocalStepRunner
 from civex.workflows.step_sdk import CLI_PATH, sdk_files
-
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
 
 
 R1, R2 = "rec-one", "rec-two"

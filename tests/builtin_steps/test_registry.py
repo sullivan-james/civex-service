@@ -7,7 +7,7 @@ from builtin_steps._steps import get_plugin
 
 from civex.workflows.builtins import BUILTINS
 from civex.workflows.builtins.base import IO_TYPES
-from civex.workflows.workflow_context import StepResult
+from builtin_steps._steps import StepResult
 
 # Declared step-wiring contract per built-in, as {step id: (input names, output
 # names)}. Duplicated here deliberately rather than read back off the step:

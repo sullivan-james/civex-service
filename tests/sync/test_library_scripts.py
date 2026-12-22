@@ -9,8 +9,8 @@ import pytest
 from civex.domain.library import SCRIPT, WORKFLOW, name_problem
 from civex.workflows.workflow_context import WorkflowContext
 from civex.testing.peers import connect, device
-from civex.workflows.jobs import StepRun
-from civex.workflows.step_contract import build_request
+from civex.workflows.ports import PortStore
+from civex.workflows.workspace import checked_out
 
 _WF = """\
 format: 2
@@ -45,15 +45,6 @@ def test_script_paths_are_checked_like_a_publish() -> None:
         assert name_problem(SCRIPT, bad), bad
 
 
-def test_the_project_scope_reaches_the_request(tmp_path, ctx) -> None:
-    ctx.project.cache_scope = "proj-42"
-    wf_ctx = WorkflowContext(record=None, dataset=None, _app_ctx=ctx)
-    request = build_request(
-        wf_ctx, [], tmp_path, workflow="w", step="s", params={}, inputs={}
-    )
-    assert request["context"]["cache_scope"] == "proj-42"
-
-
 _SHELL_WF = """\
 format: 2
 name: build
@@ -64,7 +55,7 @@ steps:
 
 
 def test_a_workflows_own_files_travel_with_it_and_are_pinned(
-    authority, laptop, monkeypatch
+    authority, laptop, monkeypatch, tmp_path
 ):
     folder = laptop.config.civex_dir / "steps" / "build"
     (folder / "tools").mkdir(parents=True)
@@ -82,16 +73,12 @@ def test_a_workflows_own_files_travel_with_it_and_are_pinned(
     files = authority.library_svc.workflow_files("build")
     assert files["steps/build/tools/make.py"] == "print('v1')\n"
     # the workspace a host checks out: the folder's files, prefix taken off
-    spec = StepRun(command="python tools/make.py")
-    from civex.workflows.step_contract import workspace_of
+    store = PortStore(tmp_path / "store")
 
     def paths(app_ctx) -> list[str]:
-        wf_ctx = WorkflowContext(
-            record=None, dataset=None, _app_ctx=app_ctx, workflow_name="build"
-        )
-        ws = workspace_of(wf_ctx, spec)
-        assert ws is not None
-        return [f["path"] for f in ws["files"]]
+        wf_ctx = WorkflowContext(record=None, dataset=None, _app_ctx=app_ctx)
+        entries, _ = checked_out("build", *wf_ctx.folder_files("build"), store)
+        return [e["path"] for e in entries]
 
     assert paths(laptop) == [
         "blob.bin",

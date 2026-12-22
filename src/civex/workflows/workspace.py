@@ -1,24 +1,15 @@
 """A workflow's own files, checked out for each of its steps.
 
-The files under `_civex/steps/<workflow>/` (helpers, scripts, `requirements.txt`,
-config) are the workflow's workspace: before a step runs they are placed in its
-working directory (`$CIVEX_WORKSPACE`, the step's cwd), with the
-`steps/<workflow>/` prefix taken off, as a tree the step may read and write.
-
-This module is the manifest: what is checked out, as the request carries it.
-Whoever runs the step (`StepRunner`) writes the files; civex decides which
-files and where.
-
-The request's `workspace` is `{"files": [...]}`: text files as `{path, sha256, text}`,
-and files that are not editable text (a JAR, a model: `library.Sniffer` decides, by what
-a file holds, never its name) as `{path, size, binary: true}` with the file's `sha256`
-where the library keeps it (a host fetches the bytes by hash) or its `source` path on
-this machine (where the step's runner copies it from): bytes are never in the request.
+The files under `_civex/steps/<workflow>/` (helpers, scripts, config) are put in
+the step's working directory, with the `steps/<workflow>/` prefix taken off,
+beside `in/` and `out/`. This module says which files those are, as the
+`inputs` of the step's task document (`workflows.contract`); whoever runs the
+step puts them there like any other input. A shared step's folder
+(`steps/<name>/`) is read the same way.
 """
 
 from __future__ import annotations
 
-import hashlib
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -32,69 +23,63 @@ from civex.domain.library import (
     is_binary,
     workflow_folder,
 )
-
-#: The environment variable that names the workspace for a step.
-WORKSPACE_ENV = "CIVEX_WORKSPACE"
+from civex.workflows.ports import PortStore
 
 
-def placed_path(workflow: str | None, path: str) -> str:
-    """Where a file at `path` under `_civex/` is in the workspace: inside the
-    workflow's folder it is relative to it; any other script keeps its path."""
-    prefix = workflow_folder(workflow) if workflow else None
-    if prefix and path.startswith(prefix):
-        return path[len(prefix) :]
-    return path
-
-
-def manifest(
-    workflow: str | None,
+def checked_out(
+    name: str | None,
     files: Mapping[str, str],
-    binaries: Mapping[str, Mapping[str, Any]] | None = None,
-) -> dict[str, Any]:
-    """The request's `workspace` for a step: `files` ({path under `_civex/`:
-    text}, those of the workflow's folder) as `{path, sha256, text}` sorted by
-    path, and `binaries` ({path: {size, sha256?, source?}}) as `{path, size,
-    binary: true, sha256?, source?}`."""
-    prefix = workflow_folder(workflow) if workflow else None
-    own = {p: t for p, t in files.items() if prefix and p.startswith(prefix)}
-    if len(own) > MAX_WORKFLOW_FILES:
+    binaries: Mapping[str, Mapping[str, Any]],
+    store: PortStore,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The files of the folder `name` as a task's `inputs` (`workflows.contract`),
+    their bytes kept in `store`, and the paths left out: `in/` and `out/` are
+    the step's ports. `files` ({path under `_civex/`: text}) and `binaries`
+    ({path: {size, sha256?, source?}}) are the folder's; a binary with no
+    `source` here is fetched by its hash when it is asked for."""
+    prefix = workflow_folder(name) if name else None
+    if prefix is None:
+        return [], []
+    text = {p: t.encode("utf-8") for p, t in files.items() if p.startswith(prefix)}
+    other = {p: b for p, b in binaries.items() if p.startswith(prefix)}
+    if len(text) + len(other) > MAX_WORKFLOW_FILES:
         raise StepContractError(
-            f"the workflow's folder holds {len(own)} files: the most is "
-            f"{MAX_WORKFLOW_FILES}"
+            f"the workflow's folder holds {len(text) + len(other)} files: the most "
+            f"is {MAX_WORKFLOW_FILES}"
         )
-    size = sum(len(t.encode("utf-8")) for t in own.values())
+    size = sum(map(len, text.values()))
     if size > MAX_WORKFLOW_BYTES:
         raise StepContractError(
             f"the workflow's files are {size // 1024} KB: the most is "
             f"{MAX_WORKFLOW_BYTES // 1024} KB"
         )
-    listed = [
-        {
-            "path": placed_path(workflow, p),
-            "sha256": hashlib.sha256(t.encode("utf-8")).hexdigest(),
-            "text": t,
-        }
-        for p, t in sorted(own.items())
-    ]
-    for p, info in sorted((binaries or {}).items()):
-        if not (prefix and p.startswith(prefix)):
+    out: list[dict[str, Any]] = []
+    left: list[str] = []
+    for path in sorted([*text, *other]):
+        rel = path[len(prefix) :]
+        if rel.split("/")[0] in ("in", "out"):
+            left.append(rel)
             continue
-        entry: dict[str, Any] = {
-            "path": placed_path(workflow, p),
-            "size": int(info["size"]),
-            "binary": True,
-        }
-        for key in ("sha256", "source"):
-            if info.get(key):
-                entry[key] = info[key]
-        listed.append(entry)
-    listed.sort(key=lambda e: e["path"])
-    if len(listed) > MAX_WORKFLOW_FILES:
-        raise StepContractError(
-            f"the workflow's folder holds {len(listed)} files: the most is "
-            f"{MAX_WORKFLOW_FILES}"
+        if path in text:
+            data = text[path]
+            sha, n, runs = store.put_bytes(data), len(data), data.startswith(b"#!")
+        else:
+            info = other[path]
+            source: str | None = info.get("source")
+            sha = store.put_file(Path(source)) if source else str(info["sha256"])
+            n, runs = (
+                int(info["size"]),
+                source is not None and os.access(source, os.X_OK),
+            )
+        out.append(
+            {
+                "path": rel,
+                "sha256": sha,
+                "size": n,
+                **({"executable": True} if runs else {}),
+            }
         )
-    return {"files": listed}
+    return out, left
 
 
 def _scan(civex_dir: Path, workflow: str):  # type: ignore[no-untyped-def]
@@ -138,7 +123,7 @@ def read_folder(civex_dir: Path, workflow: str) -> dict[str, str]:
         except (OSError, UnicodeDecodeError):
             continue
         if len(found) > MAX_WORKFLOW_FILES:
-            break  # `manifest` says it is too many
+            break  # `checked_out` says it is too many
     return found
 
 
@@ -165,77 +150,3 @@ def safe_relative(path: str) -> bool:
         or "\0" in path
         or any(p in ("", ".", "..") for p in parts)
     )
-
-
-def write_files(manifest_doc: dict[str, Any], into: Path) -> None:
-    """Write a request's `workspace` files under `into` (the workspace), after
-    the checks a runner makes of anything it is sent: a plain relative path,
-    text whose hash matches (a file that is not text is copied from its `source`),
-    never through a link. For a runner that is civex
-    itself or built on it."""
-    import os
-
-    for entry in manifest_doc.get("files") or []:
-        rel = entry.get("path")
-        if not isinstance(rel, str) or not safe_relative(rel):
-            raise StepContractError(f"workspace file '{rel}' is malformed")
-        binary = bool(entry.get("binary"))
-        text = entry.get("text")
-        if not binary:
-            if not isinstance(text, str):
-                raise StepContractError(f"workspace file '{rel}' is malformed")
-            if hashlib.sha256(text.encode("utf-8")).hexdigest() != entry.get("sha256"):
-                raise StepContractError(
-                    f"workspace file '{rel}' arrived damaged (its hash doesn't match)"
-                )
-        target = into.joinpath(*rel.split("/"))
-        cur = into
-        for part in rel.split("/")[:-1]:
-            cur = cur / part
-            if cur.is_symlink():
-                raise StepContractError(f"workspace path '{rel}' goes through a link")
-            cur.mkdir(exist_ok=True)
-        if target.is_symlink():
-            raise StepContractError(f"workspace file '{rel}' is a link")
-        if binary:
-            _copy_binary(entry, rel, target)
-            continue
-        assert isinstance(text, str)
-        fd = os.open(
-            target,
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NO_FOLLOW | _BINARY,
-            0o755 if text.startswith("#!") else 0o644,
-        )
-        with os.fdopen(fd, "wb") as f:
-            f.write(text.encode("utf-8"))
-
-
-# Not every platform has these (Windows has no O_NOFOLLOW; it needs O_BINARY so bytes are not
-# rewritten). Links are refused by the checks before each open, so 0 loses nothing.
-_NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
-_BINARY = getattr(os, "O_BINARY", 0)
-
-
-def _copy_binary(entry: dict[str, Any], rel: str, target: Path) -> None:
-    """A file that is not text, copied (a chunk at a time) from the `source` on this
-    machine the manifest names. A runner on another machine fetches the bytes by
-    `sha256` itself; this one has no way to."""
-    import os
-    import shutil
-
-    source = entry.get("source")
-    if not isinstance(source, str):
-        raise StepContractError(
-            f"workspace file '{rel}' is a binary file this runner can't fetch: "
-            "it has no path on this machine"
-        )
-    src = Path(source)
-    if src.is_symlink() or not src.is_file():
-        raise StepContractError(f"workspace file '{rel}' is gone from the folder")
-    fd = os.open(
-        target,
-        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NO_FOLLOW | _BINARY,
-        0o755 if os.access(src, os.X_OK) else 0o644,
-    )
-    with src.open("rb") as r, os.fdopen(fd, "wb") as w:
-        shutil.copyfileobj(r, w, 1024 * 1024)

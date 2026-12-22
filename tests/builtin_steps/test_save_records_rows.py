@@ -341,10 +341,10 @@ def test_a_text_cell_that_is_not_a_number_skips_the_row_and_warns(ctx, place):
         [{"number": f"x{n}", "channel": 1} for n in range(5)],
         match_on=["number"],
     )
-    from civex.workflows.executor import _with_skip_warning
+    from civex.workflows.not_saved import with_skip_warning
 
     assert out.outputs["skipped"] == 5 and out.outputs["created"] == 0
-    (warning,) = _with_skip_warning(out.outputs)["warnings"]
+    (warning,) = with_skip_warning(out.outputs)["warnings"]
     assert warning["level"] == "warn"
     assert warning["message"] == (
         "5 rows not saved: number: … is not a whole number:"

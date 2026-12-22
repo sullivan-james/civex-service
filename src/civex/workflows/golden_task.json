@@ -1,0 +1,111 @@
+{
+ "files": {
+  "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0": "42\n",
+  "27dd8ed44a83ff94d557f9fd0412ed5a8cbca69ea04922d88c01184a07300a5a": "two\n",
+  "2c8b08da5ce60398e1f19af0e5dccc744df274b826abe585eaba68c525434806": "one\n",
+  "4f25efb72a32f97845bd91d18d6339fb42cc922589f659823bc696c1d61eb3f9": "name,ok,day\nAda,True,2024-01-05\nBo,,\n",
+  "85157a48dd26ec9cdcc182db227c26fb15476fca7ad89cb4cc73e6dacff5b569": "{\n \"$schema\": \"https://datapackage.org/profiles/2.0/datapackage.json\",\n \"resources\": [\n  {\n   \"name\": \"votes\",\n   \"path\": \"votes.csv\",\n   \"bytes\": 37,\n   \"hash\": \"sha256:4f25efb72a32f97845bd91d18d6339fb42cc922589f659823bc696c1d61eb3f9\",\n   \"civex:port\": \"votes\",\n   \"type\": \"table\",\n   \"format\": \"csv\",\n   \"mediatype\": \"text/csv\",\n   \"encoding\": \"utf-8\",\n   \"schema\": {\n    \"$schema\": \"https://datapackage.org/profiles/2.0/tableschema.json\",\n    \"fields\": [\n     {\n      \"name\": \"name\",\n      \"type\": \"string\"\n     },\n     {\n      \"name\": \"ok\",\n      \"type\": \"boolean\"\n     },\n     {\n      \"name\": \"day\",\n      \"type\": \"date\",\n      \"civex:precision\": \"day\"\n     }\n    ],\n    \"missingValues\": [\n     \"\"\n    ]\n   }\n  },\n  {\n   \"name\": \"clips-1\",\n   \"path\": \"clips/a.txt\",\n   \"bytes\": 4,\n   \"hash\": \"sha256:2c8b08da5ce60398e1f19af0e5dccc744df274b826abe585eaba68c525434806\",\n   \"civex:port\": \"clips\",\n   \"mediatype\": \"text/plain\"\n  },\n  {\n   \"name\": \"clips-2\",\n   \"path\": \"clips/deep/b.txt\",\n   \"bytes\": 4,\n   \"hash\": \"sha256:27dd8ed44a83ff94d557f9fd0412ed5a8cbca69ea04922d88c01184a07300a5a\",\n   \"civex:port\": \"clips\",\n   \"mediatype\": \"text/plain\"\n  },\n  {\n   \"name\": \"best\",\n   \"path\": \"best.txt\",\n   \"bytes\": 3,\n   \"hash\": \"sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0\",\n   \"civex:port\": \"best\",\n   \"mediatype\": \"text/plain\",\n   \"encoding\": \"utf-8\"\n  }\n ],\n \"civex:ports\": [\n  {\n   \"name\": \"votes\",\n   \"kind\": \"table\",\n   \"hash\": \"sha256:a96123db69cf09d27ca84cf1b3e7888b102b85339a56c8a35560dcc109e4f3e7\"\n  },\n  {\n   \"name\": \"clips\",\n   \"kind\": \"files\",\n   \"hash\": \"sha256:4177002ce41344d7b60a510abacd65ce509df0b7c685ba464a9d2d9ecae90818\"\n  },\n  {\n   \"name\": \"best\",\n   \"kind\": \"value\",\n   \"hash\": \"sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0\"\n  }\n ]\n}",
+  "df47a4f5faea8d7ffe94def5505ac4ca82caae1a61aaa827f2ed687c453e662c": "#!/bin/sh\nwc -l < \"$1\" | tr -d ' '\n",
+  "f0db82c2397b64cb9faa2e3ee909a52041c2b592fc667253fb1dcd362401abc5": "set -e\ntest \"$(cat in/best.txt)\" = 42\ncut -d, -f1 in/votes.csv > names.txt\ncat in/clips/deep/b.txt in/clips/a.txt >> names.txt\ntools/lines names.txt > out/lines.txt\nmkdir out/kept && cp in/clips/a.txt out/kept/\necho n > out/totals.csv\nwc -l < in/votes.csv | tr -d ' ' >> out/totals.csv\nprintf 'name,dtype\\nn,integer\\n' > out/totals.types.csv\n",
+  "f9fa16d9a1d8a45f576ca893bbef25b469506ddca3d4720c3c104a70c2cff13b": "name,dtype\nname,string\nok,boolean\nday,date\n"
+ },
+ "task": {
+  "command": "sh count.sh",
+  "env": {
+   "CIVEX_CHUNK": "1",
+   "CIVEX_RUN_ID": "00000000-0000-0000-0000-000000000001"
+  },
+  "environment": {
+   "image": "debian:12-slim",
+   "layers": [
+    "apt-get update",
+    "apt-get install -y jq"
+   ],
+   "sha256": "fdf1e0f6d4c201493069ed2485a47f6eb648c579ddf0884d75b81559f33a9b1f"
+  },
+  "id": "count-1",
+  "inputs": [
+   {
+    "path": "count.sh",
+    "sha256": "f0db82c2397b64cb9faa2e3ee909a52041c2b592fc667253fb1dcd362401abc5",
+    "size": 342
+   },
+   {
+    "path": "in/best.txt",
+    "sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+    "size": 3
+   },
+   {
+    "path": "in/clips/a.txt",
+    "sha256": "2c8b08da5ce60398e1f19af0e5dccc744df274b826abe585eaba68c525434806",
+    "size": 4
+   },
+   {
+    "path": "in/clips/deep/b.txt",
+    "sha256": "27dd8ed44a83ff94d557f9fd0412ed5a8cbca69ea04922d88c01184a07300a5a",
+    "size": 4
+   },
+   {
+    "path": "in/datapackage.json",
+    "sha256": "85157a48dd26ec9cdcc182db227c26fb15476fca7ad89cb4cc73e6dacff5b569",
+    "size": 1805
+   },
+   {
+    "path": "in/votes.csv",
+    "sha256": "4f25efb72a32f97845bd91d18d6339fb42cc922589f659823bc696c1d61eb3f9",
+    "size": 37
+   },
+   {
+    "path": "in/votes.types.csv",
+    "sha256": "f9fa16d9a1d8a45f576ca893bbef25b469506ddca3d4720c3c104a70c2cff13b",
+    "size": 43
+   },
+   {
+    "executable": true,
+    "path": "tools/lines",
+    "sha256": "df47a4f5faea8d7ffe94def5505ac4ca82caae1a61aaa827f2ed687c453e662c",
+    "size": 35
+   }
+  ],
+  "network": {
+   "setup": [
+    "deb.debian.org"
+   ],
+   "steps": "none"
+  },
+  "outputs": [
+   {
+    "kind": "value",
+    "name": "lines",
+    "path": "out/lines.txt",
+    "required": true
+   },
+   {
+    "kind": "files",
+    "name": "kept",
+    "path": "out/kept",
+    "required": true
+   },
+   {
+    "kind": "table",
+    "name": "totals",
+    "path": "out/totals.csv",
+    "required": true
+   },
+   {
+    "kind": "files",
+    "name": "extra",
+    "path": "out/extra",
+    "required": false
+   }
+  ],
+  "resources": {
+   "cpu": 1.0,
+   "memory": "512m",
+   "scratch": "1g"
+  },
+  "step": "count",
+  "timeout": 60.0,
+  "version": 2
+ }
+}

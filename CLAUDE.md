@@ -95,7 +95,7 @@ Per-subsystem detail lives in `docs/design/` (moved verbatim from this file). Re
 - **Notes on records**: Notes are their own kind in `domain/notes.py` + `NoteService`. [docs/design/analysis-and-releases.md](docs/design/analysis-and-releases.md)
 - **Bundles**: `BundleService` exports/imports a zip of schemas, collections and records. [docs/design/analysis-and-releases.md](docs/design/analysis-and-releases.md)
 - **Retention**: `RetentionService` runs only when started by a person or cron. [docs/design/analysis-and-releases.md](docs/design/analysis-and-releases.md)
-- **Workflows and steps**: `executor.run()` commits nothing; what a step may ask of the records is one table (`workflows/host_api.HOST_API`); `workflows/run.py::process_job` is the one execution path. [docs/design/workflows-and-steps.md](docs/design/workflows-and-steps.md)
+- **Workflows and steps**: `executor.run()` commits nothing; a step is run one way, as a task document (`workflows/contract.py`) by a `StepRunner`; what it gets and gives are ports on disk (`workflows/ports.py`); `workflows/run.py::process_job` is the one execution path. [docs/design/workflows-and-steps.md](docs/design/workflows-and-steps.md)
 
 ## Frontend
 

@@ -9,35 +9,27 @@ import uuid
 from fastapi.testclient import TestClient
 import pytest
 
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
-
 
 _COPY = """\
+format: 2
 name: copy-subject
-record_schema: doc
+triggers: {record_created: {schema: doc}}
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    run: 'true'
   - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: title
-    inputs:
-      value: read.value
+    run: 'true'
 """
 
 _ON_CREATE = """\
+format: 2
 name: on-create
 triggers:
   record_created:
     schema: doc
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    run: 'true'
 """
 
 
@@ -65,6 +57,7 @@ def _made_up(**data) -> dict:
     }
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_made_up_record_is_tried_on_and_not_kept(client: TestClient) -> None:
     _setup(client)
     client.put("/api/workflows/on-create", json={"content": _ON_CREATE})

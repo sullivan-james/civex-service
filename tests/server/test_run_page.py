@@ -19,11 +19,9 @@ from civex.server.app import create_app
 from civex.workflows.hosted_runs import HostRun, HostRunDetail, HostStep
 import pytest
 
-pytestmark = pytest.mark.skip(reason="format 2: rewritten in C4")
-
 
 HOSTED = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.HOSTED_RUNS, f.ACCOUNTS})
-WF = "name: w\nrecord_schema: doc\nsteps:\n  - id: s\n    run: echo ok\n"
+WF = "format: 2\nname: w\nenvironment: {image: 'img:1'}\nsteps:\n  - id: s\n    run: echo ok\n"
 
 
 def _world(c: TestClient) -> list[str]:
@@ -260,6 +258,7 @@ def _hosted(project_dir: Path, host) -> TestClient:
     return TestClient(app, raise_server_exceptions=False)
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_host_run_counts_its_records_per_step_and_is_undone_as_one_event(
     project_dir: Path, client: TestClient
 ) -> None:
@@ -726,6 +725,7 @@ def test_a_going_host_run_says_how_far_its_save_has_got(
     assert body["saving_progress"]["save"]["saved"] == 3
 
 
+@pytest.mark.skip(reason="format 2: rewritten in C4")
 def test_a_local_run_that_is_saving_says_how_far_and_its_steps_are_done(
     client: TestClient,
 ) -> None:
