@@ -313,7 +313,11 @@ class FileAccessService:
                     lambda sha: why.get(sha, not_on_server_yet(None))
                 )
         found.unavailable = _unavailable_groups(found.items, self.volume_label)
-        kinds = [k for k in src.kinds() if not selection.files or self._file_columns(k)]
+        kinds = [
+            k
+            for k in src.kinds()
+            if not _only_file_kinds(selection) or self._file_columns(k)
+        ]
         drafts = [
             _Draft(spec, kind, None, src.rows_of_kind(kind))
             for spec in selection.tables
@@ -679,7 +683,7 @@ class FileAccessService:
                 selection.query.schema
             )  # a kind asked for has a table, even empty
         kinds = sorted(found)
-        if not selection.files:
+        if not _only_file_kinds(selection):
             return kinds
         return [k for k in kinds if self._file_columns(k)]
 
@@ -1577,6 +1581,7 @@ class FileAccessService:
         allow_partial: bool = False,
         plan: FilePlan | None = None,
         progress: Progress | None = None,
+        prefix: str = "",
     ) -> ExportResult:
         """Export into civex's own exports folder. `link` puts it on the drive
         that holds most of the files, linking what it can and copying the rest;
@@ -1610,6 +1615,7 @@ class FileAccessService:
             plan,
             location=location,
             progress=progress,
+            prefix=prefix,
         )
 
     def export(
@@ -1621,8 +1627,12 @@ class FileAccessService:
         plan: FilePlan | None = None,
         location: str | None = None,
         progress: Progress | None = None,
+        prefix: str = "",
     ) -> ExportResult:
-        """Make the selection's folder tree at `dest`.
+        """Make the selection's folder tree at `dest` (under `prefix`, a
+        folder path ending in `/`, when given: a release's bag puts its files
+        under `data/files/`; the marker stays at `dest`, naming each file by
+        its path from there).
 
         Nothing is made, and an error says why, if any file is out of reach and
         `allow_partial` is not set (`FilesUnavailableError`), or `dest` hasn't
@@ -1673,7 +1683,7 @@ class FileAccessService:
             # What an earlier export left is kept if it is made as this one
             # would make it: a copy turns into a link once the file can be
             # linked (freeing its space), and a link into a copy for `copy`.
-            entry = previous.get(item.path)
+            entry = previous.get(prefix + item.path)
             return bool(
                 entry and entry["sha"] == item.sha256 and entry["how"] == how_now(item)
             )
@@ -1700,7 +1710,7 @@ class FileAccessService:
         earlier_folders = {posixpath.dirname(p) for p in previous}
         folders: dict[str, list[FileItem]] = {}
         for item in plan.items:
-            folders.setdefault(posixpath.dirname(item.path), []).append(item)
+            folders.setdefault(posixpath.dirname(prefix + item.path), []).append(item)
         for folder, items in folders.items():
             where = dest.joinpath(*folder.split("/")) if folder else dest
             present = _present(where) if folder in earlier_folders else set()
@@ -1711,7 +1721,7 @@ class FileAccessService:
                     progress.advance(handled)
                 name = posixpath.basename(item.path)
                 if in_place(item) and name in present:
-                    kept[item.path] = previous[item.path]
+                    kept[prefix + item.path] = previous[prefix + item.path]
                     result.unchanged += 1
                     continue
                 if not item.available:
@@ -1744,7 +1754,11 @@ class FileAccessService:
                         )
                     )
                     continue
-                kept[item.path] = {"sha": item.sha256, "how": how, "size": item.size}
+                kept[prefix + item.path] = {
+                    "sha": item.sha256,
+                    "how": how,
+                    "size": item.size,
+                }
                 if how == "hardlinked":
                     result.linked += 1
                 else:
@@ -1765,6 +1779,21 @@ class FileAccessService:
         _write_marker(dest, kept, mode)
         _write_missing_note(dest, result.missing)
         return result
+
+    def add_to_export(self, dest: Path, members: list[tuple[str, Path]]) -> None:
+        """Record files written into an export folder after it was made (a
+        release's bag files) in its marker, so removing the export removes
+        them too."""
+        previous = _read_marker(dest)
+        if previous is None:
+            return
+        try:
+            mode = json.loads((dest / MARKER).read_text("utf-8")).get("mode", "")
+        except (OSError, ValueError):
+            mode = ""
+        for rel, path in members:
+            previous[rel] = {"sha": "", "how": GENERATED, "size": path.stat().st_size}
+        _write_marker(dest, previous, str(mode))
 
     def _can_link(self, source: Path, dest: Path) -> bool:
         """Whether a hard link to `source` can be made at `dest`, tried with a
@@ -2887,6 +2916,13 @@ def _one_each(items: list[FileItem]) -> list[FileItem]:
 def _key_parts(key: str) -> tuple[str, str | None]:
     sha, _, volume = key.partition("@")
     return sha, volume or None
+
+
+def _only_file_kinds(selection: FileSelection) -> bool:
+    """Whether the general tables are only for the kinds that hold files:
+    beside files, unless a table asks for every kind (`every_kind`). The one
+    rule for both plans (`plan`, `plan_whole`)."""
+    return bool(selection.files) and not any(t.every_kind for t in selection.tables)
 
 
 def _kinds(items: list[FileItem]) -> list[dict[str, Any]]:

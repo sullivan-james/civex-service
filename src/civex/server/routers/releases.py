@@ -23,6 +23,8 @@ from pydantic import BaseModel, Field
 from civex import fs_open
 from civex.context import AppContext
 from civex.domain import release as rules
+from civex.domain import release_views
+from civex.domain.deposit import left_out_code
 from civex.domain.dtos import ReleaseDTO
 from civex.domain.exceptions import CivexError, NotFoundError, ValidationError
 from civex.domain.file_access import (
@@ -46,10 +48,12 @@ from civex.server.routers.file_access import (
     _unreachable,
     report_progress,
 )
+from civex.services import release_package
 from civex.services.archive import build_download
+from civex.services.file_access_service import MISSING_NOTE
 from civex.services.progress import Progress
 from civex.services.record_service import MAX_ZIP_FILE_COUNT, MAX_ZIP_TOTAL_SIZE
-from civex.services.release_service import COMPARE_INLINE_MAX
+from civex.services.release_service import COMPARE_INLINE_MAX, ReleaseService
 from civex.services.transfer_jobs import jobs
 
 router = APIRouter(tags=["releases"], dependencies=[reads_whole_project()])
@@ -62,6 +66,14 @@ class ReleaseMetadata(BaseModel):
     citation: CitationUpdate | None = Field(
         default=None,
         description="Corrections to the release's frozen copy of the project's citation (the parts sent change; never its title or description). Not taken when a release is made: it freezes the project's.",
+    )
+    views: list[str] | None = Field(
+        default=None,
+        description="The views it offers (see `view_options`): what every download and deposit of it gives. Not part of its content.",
+    )
+    descriptions: bool | None = Field(
+        default=None,
+        description="Whether kinds' and fields' descriptions and terms go with every view of it, its Civex copy and a deposit.",
     )
 
     def values(self) -> dict[str, Any]:
@@ -90,6 +102,14 @@ class ReleaseCreateRequest(ReleaseScopeRequest):
         default=None,
         description="Make it from this capture (POST /releases/captures): the data as it was when taken, which is also its date. Give no scope with it.",
     )
+    views: list[str] | None = Field(
+        default=None,
+        description="The views it offers (civex, bagit, datapackage, datacite); all of them when not given.",
+    )
+    descriptions: bool = Field(
+        default=True,
+        description="Whether kinds' and fields' descriptions and terms go with every view of it.",
+    )
 
     def chosen_scope(self) -> Any:
         """The scope asked for; None beside a capture when none was given (a
@@ -116,6 +136,61 @@ class CitationPreviewRequest(BaseModel):
 
 class ReasonRequest(BaseModel):
     reason: str = Field(description="Why, in plain words.")
+
+
+class CodeFile(BaseModel):
+    name: str = Field(description="Its path in the release (workflows/..., steps/...).")
+    size: int = Field(default=0, description="Its size in bytes.")
+    checked: bool = Field(
+        default=True,
+        description="Whether the secret check read it (not when it is not text or over 1 MiB).",
+    )
+    flag: str | None = Field(
+        description="What the check found that looks like a secret; None when nothing."
+    )
+    line: int | None = Field(default=None, description="The line it was found on.")
+    included: bool = Field(
+        default=False,
+        description="A flagged file its maker said holds no secret: it goes with every copy (any other flagged file is left out).",
+    )
+
+
+class CodeFileText(BaseModel):
+    """One workflow file of a release, for its maker to read."""
+
+    file: CodeFile
+    text: str | None = Field(
+        description="Its text; None when it is not text or over 1 MiB."
+    )
+
+
+class CodeReview(BaseModel):
+    """The workflow code a release holds, for the person making it to look at
+    before it is published."""
+
+    hash: str = Field(
+        description="Name it when confirming (POST .../code-review); empty until the files of a release made before they were listed are read (GET the release)."
+    )
+    files: list[CodeFile] = Field(description="Those the check flagged first.")
+    needed: bool = Field(description="Whether it still waits to be looked at.")
+    confirmed_by: str | None = None
+    confirmed_at: str | None = None
+
+
+class CodeReviewRequest(BaseModel):
+    hash: str = Field(description="The `code.hash` of the list that was looked at.")
+    include: list[str] = Field(
+        default_factory=list,
+        description="Flagged files that hold no secret: they go with every copy. Every other flagged file is left out.",
+    )
+
+
+class ViewOption(BaseModel):
+    key: str = Field(description="What it is called in `views`.")
+    label: str
+    line: str = Field(description="What it is for, in one line.")
+    version: str = Field(description="The version of the standard it is written in.")
+    default: bool = Field(description="Whether a new release offers it.")
 
 
 class ReleaseResponse(BaseModel):
@@ -161,6 +236,24 @@ class ReleaseResponse(BaseModel):
     )
     yanked_by: str | None
     yanked_reason: str | None
+    views: list[str] = Field(
+        description="The views it offers: what every download and deposit of it gives, besides release.json and CITATION.cff."
+    )
+    descriptions: bool = Field(
+        default=True,
+        description="Whether kinds' and fields' descriptions and terms go with every view.",
+    )
+    view_options: list[ViewOption] = Field(
+        description="Every view a release can offer, in order."
+    )
+    view_problems: dict[str, list[str]] = Field(
+        default_factory=dict,
+        description="Why a view it offers can't be made now (DataCite without a publisher), by view.",
+    )
+    code: CodeReview | None = Field(
+        default=None,
+        description="The workflow code it holds (None: none). Held back until someone confirms looking at it.",
+    )
     file_name: str = Field(description="The name the bundle is saved under.")
     compare_in_background: bool = Field(
         default=False,
@@ -168,11 +261,44 @@ class ReleaseResponse(BaseModel):
     )
 
     @classmethod
-    def from_dto(cls, r: ReleaseDTO) -> "ReleaseResponse":
+    def from_dto(
+        cls, r: ReleaseDTO, view_problems: dict[str, list[str]] | None = None
+    ) -> "ReleaseResponse":
         d = r.to_dict()
         d.setdefault("local_seq", None)
+        code, seen = d.pop("code", None), d.pop("code_confirmed", None) or {}
+        left = set(left_out_code(code, seen))
+        review = (
+            CodeReview(
+                hash=code.get("hash") or "",
+                files=[
+                    CodeFile(
+                        **_file_fields(f),
+                        included=bool(f.get("flag")) and f["name"] not in left,
+                    )
+                    for f in code.get("files") or []
+                ],
+                needed=ReleaseService.code_needs_a_look(r),
+                confirmed_by=seen.get("by"),
+                confirmed_at=seen.get("at"),
+            )
+            if code
+            else None
+        )
         return cls(
             **d,
+            code=review,
+            view_options=[
+                ViewOption(
+                    key=v.key,
+                    label=v.label,
+                    line=v.line,
+                    version=v.version,
+                    default=v.key in release_views.DEFAULT,
+                )
+                for v in release_views.VIEWS
+            ],
+            view_problems=view_problems or {},
             file_name=f"release-{r.name}.civex.zip",
             compare_in_background=int(r.counts.get("records") or 0)
             > COMPARE_INLINE_MAX,
@@ -329,11 +455,6 @@ class ReleaseExportRequest(BaseModel):
         "`<folder>/<name>`), instead of a drive's exports folder. With `link` "
         "the files are linked where that is possible there and copied where "
         "it is not.",
-    )
-    with_copy: bool = Field(
-        default=True,
-        description="Also put the release's bundle of records in the folder, "
-        "so what was exported can be read back into a civex project.",
     )
     allow_partial: bool = Field(
         default=False, description="Make it with what can be reached."
@@ -522,6 +643,8 @@ def create_release(
             progress=progress,
             publish=body.publish,
             capture=body.capture,
+            views=body.views,
+            descriptions=body.descriptions,
         )
     ctx.commit()
     return ReleaseResponse.from_dto(made)
@@ -556,10 +679,25 @@ def discard_capture(capture_id: str, ctx: AppContext = Depends(get_ctx)):
     ctx.commit()
 
 
+def _file_fields(f: dict[str, Any]) -> dict[str, Any]:
+    return {k: f[k] for k in ("name", "size", "checked", "flag", "line") if k in f}
+
+
 @router.get("/releases/{name}", response_model=ReleaseResponse)
 def get_release(name: str, ctx: AppContext = Depends(get_ctx)):
     """One release's citation details and manifest, by name or id."""
-    return ReleaseResponse.from_dto(ctx.release_svc.get(name))
+    release = ctx.release_svc.get(name)
+    release = dataclasses.replace(release, code=ctx.release_svc.code_of(release))
+    return ReleaseResponse.from_dto(release, ctx.release_svc.view_problems(release))
+
+
+@router.get("/releases/{name}/code/{path:path}", response_model=CodeFileText)
+def release_code_file(name: str, path: str, ctx: AppContext = Depends(get_ctx)):
+    """One workflow file the release holds, for whoever makes releases to
+    read before confirming its code: only the files its code listing names;
+    the text of one over 1 MiB or not text is not given."""
+    entry, text = ctx.release_svc.code_file(name, path)
+    return CodeFileText(file=CodeFile(**_file_fields(entry)), text=text)
 
 
 @router.patch("/releases/{name}", response_model=ReleaseResponse)
@@ -571,8 +709,9 @@ def correct_release(
     sent). The project's citation is not changed. Its content never changes;
     the correction is in history."""
     release = ctx.release_svc.correct(name, **body.values())
+    problems = ctx.release_svc.view_problems(release)
     ctx.commit()
-    return ReleaseResponse.from_dto(release)
+    return ReleaseResponse.from_dto(release, problems)
 
 
 @router.post("/releases/{name}/withdraw", response_model=ReleaseResponse)
@@ -591,6 +730,19 @@ def publish_release(name: str, ctx: AppContext = Depends(get_ctx)):
     release = ctx.release_svc.publish(name)
     ctx.commit()
     return ReleaseResponse.from_dto(release)
+
+
+@router.post("/releases/{name}/code-review", response_model=ReleaseResponse)
+def confirm_release_code(
+    name: str, body: CodeReviewRequest, ctx: AppContext = Depends(get_ctx)
+):
+    """Confirm the workflow code the release holds has been looked at (the
+    list named by `hash`) and holds no password, key or token: until then it
+    can't be published or deposited. Flagged files are left out of every
+    copy unless named in `include`. 422 when the list is not what it holds."""
+    release = ctx.release_svc.confirm_code(name, body.hash, body.include)
+    ctx.commit()
+    return ReleaseResponse.from_dto(release, ctx.release_svc.view_problems(release))
 
 
 @router.post("/releases/{name}/discard", status_code=204)
@@ -612,11 +764,18 @@ def plan_yank(name: str, ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/releases/{name}/yank", response_model=ReleaseResponse)
-def yank_release(name: str, body: ReasonRequest, ctx: AppContext = Depends(get_ctx)):
+def yank_release(
+    name: str,
+    body: ReasonRequest,
+    confirm: str | None = None,
+    ctx: AppContext = Depends(get_ctx),
+):
     """Give the release's data up for good, saying why: it stops keeping its
     files and its bundle (a clean-up removes what nothing else uses), and what
     is left is a record of it (name, hash, citation, who, when and why) that a
-    citation still finds. It is withdrawn too. Can't be undone."""
+    citation still finds. It is withdrawn too. Can't be undone, so `confirm`
+    must be the release's name (422 otherwise)."""
+    rules.require_typed_name(ctx.release_svc.get(name).name, confirm)
     release = ctx.release_svc.yank(name, body.reason)
     ctx.commit()
     return ReleaseResponse.from_dto(release)
@@ -684,21 +843,26 @@ def export_release_files(
 ):
     """Make a folder of the release's files, as any export makes one (`link`:
     on the drive holding most of them, hard links where it can; `copy`: copies
-    on `volume`; or in any `folder` of this computer), with
-    `manifest-sha256.txt` (BagIt: each file's hash and path), `release.json`,
-    `CITATION.cff` and, unless `with_copy` is false, the release's bundle of
-    records, which `POST /bundle/import` reads back. 409 as an export when files are
+    on `volume`; or in any `folder` of this computer): the files under
+    `data/files/`, beside them in `data/` the views the release offers (its
+    records as `POST /bundle/import` reads them back, the tables and
+    `datapackage.json`, `datacite.json`), `release.json` and `CITATION.cff`,
+    and with BagIt ticked the folder made a bag. 409 as an export when files are
     out of reach or the drive can't be written to."""
     try:
-        with ctx.release_svc.file_access(name) as (access, selection):
+        with ctx.release_svc.whole_plan(name, progress) as (access, selection, plan):
             folder_name = body.name or f"release-{name}"
+            # The files go under data/files/; the tables are the bag's own.
+            files_only = dataclasses.replace(plan, tables=[])
             if body.folder:
                 result = access.export(
                     selection,
                     Path(body.folder) / safe_segment(folder_name, "release"),
                     body.mode,
                     allow_partial=body.allow_partial,
+                    plan=files_only,
                     progress=progress,
+                    prefix=release_package.FILES,
                 )
             else:
                 result = access.export_managed(
@@ -707,9 +871,20 @@ def export_release_files(
                     body.mode,
                     body.volume,
                     allow_partial=body.allow_partial,
+                    plan=files_only,
                     progress=progress,
+                    prefix=release_package.FILES,
                 )
-            plan = access.plan(selection)
+            dest = Path(result.dest)
+            ctx.release_svc.write_bag(
+                name,
+                dest,
+                plan,
+                access=access,
+                selection=selection,
+                # Into the marker before the tag manifest lists it.
+                record=lambda made: access.add_to_export(dest, made),
+            )
     except FilesUnavailableError as e:
         return _unreachable(e)
     except LinksNotPossibleError as e:
@@ -720,12 +895,6 @@ def export_release_files(
         raise HTTPException(404, detail=str(e))
     except CivexError as e:
         raise HTTPException(422, detail=str(e))
-    ctx.release_svc.write_bag(name, Path(result.dest), plan)
-    if body.with_copy:
-        # Beside the files: the same records in the form civex reads back.
-        ctx.release_svc.write_copy(
-            name, Path(result.dest) / ctx.release_svc.file_name_for(name)
-        )
     opened = (
         body.open
         and OPEN_FOLDER in ctx.features
@@ -745,8 +914,7 @@ def zip_release_files(
     """The release's files (with its manifest and citation) as one zip, for a
     release small enough to download (at most the zip limit); a larger one is
     made into a folder on a drive instead (422)."""
-    with ctx.release_svc.file_access(name) as (access, selection):
-        plan = access.plan(selection, progress=progress, fetch=True)
+    with ctx.release_svc.whole_plan(name, progress) as (access, selection, plan):
         if not _zip_allowed(plan):
             raise HTTPException(
                 422,
@@ -760,17 +928,28 @@ def zip_release_files(
             tmp.append(scratch)
             bag = scratch / "bag"
             bag.mkdir()
-            beside = ctx.release_svc.write_bag(name, bag, plan)
+            # The note of files that couldn't be reached is the bag's, so its
+            # tag manifest lists it.
+            note = access.missing_note(plan)
+            if note:
+                (bag / MISSING_NOTE).write_text(note, "utf-8")
+            beside = ctx.release_svc.write_bag(
+                name, bag, plan, access=access, selection=selection
+            )
             try:
                 download = build_download(
                     access,
                     ctx.file_svc,
                     selection,
-                    plan,
+                    dataclasses.replace(plan, tables=[]),
                     scratch,
                     name=f"release-{name}",
-                    beside=beside,
+                    beside=beside
+                    + ([(MISSING_NOTE, bag / MISSING_NOTE)] if note else []),
                     progress=progress,
+                    prefix=release_package.FILES,
+                    missing_note=False,
+                    fixed_date=True,
                 )
             except FileNotFoundError as e:
                 raise HTTPException(404, detail=f"A file is no longer stored: {e}")

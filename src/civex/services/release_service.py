@@ -33,7 +33,7 @@ discarding and yanking need `release`.
 release's frozen records (`release_records.FrozenRecords`): the same path
 rule, plan (what is out of reach, by drive), folder of links or copies on a
 drive, move onto one drive and (under the zip limit) zip as a live selection.
-A folder gets a BagIt-style `manifest-sha256.txt`.
+A folder or zip of them is a BagIt bag (`release_package`).
 
 **What changed since** is the data compared, never history (`compare`):
 the bundle's `records.hashes` (each record's hash by field id, written at
@@ -48,9 +48,10 @@ Restoring a release is reading its bundle into a new project with
 from __future__ import annotations
 
 import dataclasses
+import gc
+import shutil
 import hashlib
 import json
-import shutil
 import tempfile
 import uuid
 import zipfile
@@ -65,14 +66,27 @@ from civex.domain import permissions
 from civex.domain import citation as citing
 from civex.domain.citation import CITATION_ID, CITATION_KIND
 from civex.domain import release as rules
+from civex.domain import release_views
+from civex.domain.crosswalk import bagit
 from civex.domain.crosswalk.datacite import DATACITE
+from civex.domain.deposit import (
+    CODE_UNREAD,
+    SCAN_BYTES,
+    code_listing,
+    left_out_code,
+    member_entry,
+    public_copy,
+    public_members,
+    write_members,
+)
 from civex.domain.release import ReleaseScope
 from civex.domain.release_rules import fit_advice
 from civex.domain import bundle as spec
-from civex.domain.bundle import EXTENSION, BundleFiles, ExportOptions, Manifest
+from civex.domain.bundle import EXTENSION, ExportOptions
 from civex.domain.dtos import ReleaseCaptureDTO, ReleaseDTO
 from civex.domain.exceptions import (
     AlreadyExistsError,
+    CodeReviewNeeded,
     NotAllowedError,
     NotFoundError,
     ReleaseHeldBackError,
@@ -88,6 +102,7 @@ from civex.repositories.protocols import (
     ObjectStore,
     ReleaseRepository,
 )
+from civex.services import release_package as package
 from civex.services.bundle_service import BundleService
 from civex.services.progress import Progress
 from civex.services.release_capture import CapturedCollection, CapturedRecords
@@ -97,7 +112,7 @@ from civex.services.release_estimate import estimate as estimate_release
 
 # The RecordQuery fields a release's scope may hold (`sort` is not a scope).
 # What a folder of a release's files carries beside them.
-BAG_MANIFEST = "manifest-sha256.txt"
+BAG_MANIFEST = bagit.MANIFEST
 # Refused while this copy has changes its authority hasn't got.
 _UNSENT = (
     "This computer has {n} change{s} the server hasn't got yet: sync first, so "
@@ -296,6 +311,9 @@ class ReleaseService:
         # Where its records are copied while laid out (`file_access`,
         # `frozen`): a folder on real disk. None: the temporary folder.
         self.scratch: Path | None = None
+        # How many bytes of release views may be cached under `scratch`, all
+        # releases together (a host sets it): the least recently used go.
+        self.views_budget: int = package.DEFAULT_BUDGET
         # A SAVEPOINT (`AppContext.all_or_nothing`), to count a yank's effect
         # by doing it and taking it back.
         self.savepoint: Callable[[], Any] | None = None
@@ -330,6 +348,11 @@ class ReleaseService:
         if self._permissions.can_somewhere(permissions.RELEASE):
             return found
         return [r for r in found if r.published_at is not None]
+
+    def purge_views(self) -> None:
+        """Remove every cached view of this project's releases: a host calls
+        it before deleting a project (its cache is not in the project)."""
+        package.purge(self.scratch, (str(r.id) for r in self._repo.list_all()))
 
     def _project_id(self) -> str | None:
         """This project's id, as its bundles carry it."""
@@ -431,7 +454,8 @@ class ReleaseService:
         self, r: ReleaseDTO, structure: dict[str, Any] | None = None
     ) -> rules.CitationFacts:
         """What the release says about itself is made from (`structure`, the
-        release's kinds and fields, for the data dictionary)."""
+        release's kinds and fields, for the data dictionary: kept as the
+        release publishes it, so with descriptions only when it gives them)."""
 
         def day(v: datetime | None) -> str | None:
             return v.date().isoformat() if v else None
@@ -448,7 +472,11 @@ class ReleaseService:
             project_id=self._project_id(),
             counts=dict(r.counts),
             bundle_size=r.bundle_size,
-            structure=structure,
+            structure=(
+                None
+                if structure is None
+                else rules.public_structure(structure, r.descriptions)
+            ),
         )
 
     def preview(self, values: dict[str, Any], name: str, form: str = "text") -> str:
@@ -648,6 +676,8 @@ class ReleaseService:
         progress: Progress | None = None,
         publish: bool = True,
         capture: str | uuid.UUID | None = None,
+        views: list[str] | None = None,
+        descriptions: bool = True,
     ) -> ReleaseDTO:
         """Freeze `scope` as a release named `name`: write the bundle of its
         records, hash it, keep it in the object store, record the manifest and
@@ -664,7 +694,9 @@ class ReleaseService:
 
         Who made the data, its licence and the rest are the project's
         citation (`project_citation`), frozen into the release now; its
-        title and description are the citation's unless given here."""
+        title and description are the citation's unless given here. It
+        offers `views` (`domain.release_views`; the default set when None),
+        with kinds' and fields' descriptions unless `descriptions` is off."""
         self._permissions.require(permissions.RELEASE)
         name = rules.check_name(name)
         cited = citing.Citation.from_dict(self._repo.project_citation())
@@ -675,6 +707,8 @@ class ReleaseService:
                 if description is None
                 else description,
                 "doi": doi,
+                "views": list(release_views.DEFAULT) if views is None else views,
+                "descriptions": descriptions,
             }
         )
         if self._repo.get_by_name(name) is not None:
@@ -744,6 +778,7 @@ class ReleaseService:
                 zf.writestr(rules.RECORD_HASHES, rules.hashes_text(lines))
             with zipfile.ZipFile(path) as zf:
                 hashed = rules.hash_bundle(zf)
+                code = code_listing(zf)
             counts = {
                 "schemas": plan.schemas,
                 "collections": list(plan.collections),
@@ -770,6 +805,8 @@ class ReleaseService:
                 description=meta.get("description"),
                 citation=citing.Citation.from_dict(cited.frozen()),
                 doi=meta.get("doi"),
+                views=meta["views"],
+                descriptions=meta["descriptions"],
                 scope=scope.to_dict(),
                 content_hash=hashed.content_hash,
                 bundle_sha256="",
@@ -781,12 +818,14 @@ class ReleaseService:
                 created_at=now,
                 created_by=self._actor,
                 # When it became citable: now, even for a release dated
-                # when its capture was taken.
+                # when its capture was taken. Held back while its code
+                # waits to be looked at (`confirm_code`).
                 published_at=(
                     datetime.now(timezone.utc).replace(microsecond=0)
-                    if publish
+                    if publish and code is None
                     else None
                 ),
+                code=code,
             )
             with zipfile.ZipFile(path, "a") as zf:
                 zf.writestr(
@@ -891,6 +930,7 @@ class ReleaseService:
         twice is refused."""
         self._permissions.require(permissions.RELEASE)
         release = self.get(name)
+        self.require_code_looked_at(release)
         now = datetime.now(timezone.utc)
         if not self._repo.mark_published(release.id, now):
             # Not held back any more (published, or discarded meanwhile).
@@ -933,6 +973,7 @@ class ReleaseService:
             self._audit.log_change(
                 "delete", "release", release.id, release.to_dict(), None
             )
+        package.forget(self.scratch, str(release.id))
 
     def plan_yank(self, name: str) -> YankPlan:
         """What yanking would give up, counted by the clean-up's own rule
@@ -1008,6 +1049,7 @@ class ReleaseService:
             updated_at=now,
         )
         self._log("update", release, after)
+        package.forget(self.scratch, str(release.id))
         return after
 
     def verify(
@@ -1120,18 +1162,32 @@ class ReleaseService:
         on_progress: Callable[[int, int], None] | None = None,
     ) -> ReleaseDTO:
         """Write the release's bundle of records to `path` (fetched from the
-        server first on a copy that hasn't got it). `on_progress(bytes_done,
-        bytes_total)` is called after each chunk written."""
+        server first on a copy that hasn't got it), as it may leave the
+        project (`deposit.public_members`: the one filter every way out goes
+        through). `on_progress(bytes_done, bytes_total)` is told how much of
+        the bundle has been read, after each member."""
         with self.open_bundle(name) as (release, source):
-            with open(path, "wb") as out:
-                if on_progress is None:
-                    shutil.copyfileobj(source, out)
-                else:
-                    done = 0
-                    while chunk := source.read(1024 * 1024):
-                        out.write(chunk)
-                        done += len(chunk)
-                        on_progress(done, release.bundle_size)
+            with (
+                zipfile.ZipFile(source) as src,
+                zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as dst,
+            ):
+                sizes = {i.filename: i.compress_size for i in src.infolist()}
+                total, done = release.bundle_size, 0
+                members = public_members(
+                    src,
+                    release.descriptions,
+                    None,
+                    release.code,
+                    release.code_confirmed,
+                )
+                for member in write_members(dst, members, zipfile.ZIP_DEFLATED):
+                    if member is None:
+                        continue
+                    done += sizes.get(member, 0)
+                    if on_progress is not None:
+                        on_progress(min(done, total), total)
+                if on_progress is not None:
+                    on_progress(total, total)
         return release
 
     def full_bundle(self, name: str) -> FullBundle:
@@ -1169,6 +1225,32 @@ class ReleaseService:
         return release, self._store.exists(release.bundle_sha256)
 
     # -- getting the data out --------------------------------------------------
+
+    @contextmanager
+    def whole_plan(
+        self, name: str, progress: Progress | None = None
+    ) -> Iterator[tuple[Any, FileSelection, FilePlan]]:
+        """The release's files laid out as an export takes them, with its
+        tables when it offers a Data Package (`with_tables`), planned whole
+        (`FileAccessService.plan_whole`: in a scratch SQLite file, so memory
+        does not grow with its records or files): (access, selection, plan),
+        fetching what isn't here. Removed after the `with`."""
+        scratch = Path(tempfile.mkdtemp(prefix="civex-release-plan-", dir=self.scratch))
+        try:
+            with self.file_access(name, scratch=scratch, whole=True) as (
+                access,
+                selection,
+            ):
+                selection = self.with_tables(name, selection)
+                plan = access.plan_whole(
+                    selection, progress=progress, fetch=True, scratch=scratch
+                )
+                try:
+                    yield access, selection, plan
+                finally:
+                    access.close_plan(plan)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
 
     @contextmanager
     def file_access(
@@ -1235,39 +1317,317 @@ class ReleaseService:
         with self.file_access(name, inventory=True) as (access, selection):
             return access.plan(selection, progress=progress)
 
-    def write_bag(
-        self, name: str, dest: Path, plan: FilePlan, doi: str | None = None
-    ) -> list[tuple[str, Path]]:
-        """Add to a folder of a release's files what makes it stand alone:
-        `manifest-sha256.txt` (BagIt: each file's sha256 and its path), the
-        release's `release.json` and `CITATION.cff`. Returns (name, file) for
-        each, to put beside the files in a zip. `doi` is written into the last
-        two in place of the release's own (a deposit's reserved DOI, which is
-        not on the release until the deposit is published)."""
+    @contextmanager
+    def views(
+        self,
+        name: str,
+        plan: FilePlan,
+        access: Any = None,
+        selection: FileSelection | None = None,
+        doi: str | None = None,
+    ) -> Iterator[package.Views]:
+        """The views the release offers (`release.views`), generated from it
+        (`release_package.generate`: cached under a hash of what they are
+        made from, one copy per release, made again when missing). `plan` is
+        its files' plan; with the Data Package ticked it must hold the tables
+        of `with_tables`, and `access`/`selection` write them. `doi` is
+        written in place of the release's own (a deposit's reserved DOI).
+        Read them inside the `with`: the cached copy is kept for it."""
         release = self.get(name)
         self.require_published(release)
-        # A whole plan reads its lines in order from its scratch file (never
-        # every path in memory at once).
-        lines: Iterable[str] = (
-            plan.items.bag_lines()  # type: ignore[attr-defined]
-            if hasattr(plan.items, "bag_lines")
-            else sorted(f"{i.sha256}  {i.path}" for i in plan.items if i.available)
+        offered = list(release.views)
+        facts = self.facts(release, self.release_structure(name))
+        if doi:
+            facts = dataclasses.replace(facts, doi=doi)
+        key = release_views.cache_key(
+            content=release.content_hash,
+            name=release.name,
+            title=release.title,
+            description=release.description,
+            citation=release.citation.frozen(),
+            doi=facts.doi,
+            project=facts.project_id,
+            views=offered,
+            descriptions=release.descriptions,
+            code=release.code_confirmed,  # what its maker let go
+            files=package.files_digest(plan),
+            civex=__version__,
         )
+
+        def make(
+            folder: Path, views: list[str]
+        ) -> tuple[dict[str, list[package.Generated]], dict[str, list[str]]]:
+            data = folder / bagit.PAYLOAD
+            data.mkdir(parents=True, exist_ok=True)
+            made: dict[str, list[package.Generated]] = {}
+            skipped: dict[str, list[str]] = {}
+            if release_views.CIVEX in views:
+                # The records in Civex's own format, from the allowlist: the
+                # bundle itself never leaves as it is.
+                copy = data / package.COPY_NAME
+                with self._bundle(release) as source:
+                    with (
+                        zipfile.ZipFile(source) as src,
+                        zipfile.ZipFile(copy, "w", zipfile.ZIP_DEFLATED) as dst,
+                    ):
+                        public_copy(
+                            src,
+                            dst,
+                            release.descriptions,
+                            release.code,
+                            release.code_confirmed,
+                        )
+                made[release_views.CIVEX] = [
+                    package.generated(bagit.PAYLOAD + package.COPY_NAME, copy)
+                ]
+                # A zip's objects refer to each other: freed now, not when
+                # the collector next runs, so the tables start from nothing.
+                gc.collect()
+            if release_views.DATACITE in views:
+                problems = DATACITE.problems(facts)
+                if problems:
+                    skipped[release_views.DATACITE] = problems
+                else:
+                    made[release_views.DATACITE] = []
+                    for member, body in DATACITE.export("release", facts).items():
+                        (data / member).write_bytes(body)
+                        made[release_views.DATACITE].append(
+                            package.generated(bagit.PAYLOAD + member, data / member)
+                        )
+            if release_views.DATAPACKAGE in views:
+                if access is None or selection is None or not plan.tables:
+                    raise ValueError("A Data Package needs the plan's tables")
+                tables = package.write_tables(access, selection, plan, data)
+                made[release_views.DATAPACKAGE] = [g for _, g in tables] + [
+                    package.write_datapackage(
+                        facts, facts.structure or {}, [t for t, _ in tables], plan, data
+                    )
+                ]
+            if release_views.BAGIT in views:
+                made[release_views.BAGIT] = []  # the bag is made around them
+            return made, skipped
+
+        with package.generate(
+            key=key,
+            release_id=str(release.id),
+            scratch=self.scratch,
+            views=offered,
+            make=make,
+            budget=self.views_budget,
+        ) as views:
+            yield views
+
+    def view_problems(self, release: ReleaseDTO) -> dict[str, list[str]]:
+        """What stops or narrows a view the release offers, by view: a
+        DataCite record needs a publisher (left out until then); a workflow
+        file that looks like it holds a secret is left out of the Civex copy
+        (`deposit.left_out_code`). From what the release records (`code`):
+        no bundle is read."""
+        out: dict[str, list[str]] = {}
+        if release_views.DATACITE in release.views:
+            problems = DATACITE.problems(self.facts(release))
+            if problems:
+                out[release_views.DATACITE] = problems
+        if release_views.CIVEX in release.views:
+            if release.code == CODE_UNREAD:
+                out[release_views.CIVEX] = [
+                    "Its workflow files are not read yet: look at its code"
+                ]
+            elif left := left_out_code(release.code, release.code_confirmed):
+                out[release_views.CIVEX] = [f"'{n}' is left out" for n in left]
+        return out
+
+    @staticmethod
+    def code_needs_a_look(release: ReleaseDTO) -> bool:
+        """Whether the release holds code its maker has not confirmed
+        looking at (or one made before code was listed, not yet read)."""
+        if not release.code:
+            return False
+        seen = release.code_confirmed or {}
+        return "hash" not in release.code or seen.get("hash") != release.code["hash"]
+
+    def require_code_looked_at(self, release: ReleaseDTO) -> None:
+        if self.code_needs_a_look(release):
+            raise CodeReviewNeeded(
+                f"Release '{release.name}' holds workflow code: look at its "
+                "files and confirm there is no password, key or token in them "
+                "before it is published"
+            )
+
+    def code_of(self, release: ReleaseDTO) -> dict[str, Any] | None:
+        """The release's code listing; for one made before code was listed
+        (`deposit.CODE_UNREAD`, set by the upgrade), read from its bundle
+        now (streamed) and kept once its maker confirms it; still unread
+        while the bundle can't be had."""
+        if release.code != CODE_UNREAD:
+            return release.code
+        try:
+            with self._bundle(release) as source, zipfile.ZipFile(source) as src:
+                return code_listing(src)
+        except (OSError, zipfile.BadZipFile):
+            return release.code
+
+    def code_file(self, name: str, path: str) -> tuple[dict[str, Any], str | None]:
+        """One workflow file the release holds, for its maker to read before
+        confirming: its listing entry and its text (None when it is not text
+        or bigger than `deposit.SCAN_BYTES`). Only the files the listing
+        names: nothing else of the bundle is shown."""
+        self._permissions.require(permissions.RELEASE)
+        release = self.get(name)
+        self._not_yanked(release)
+        code = self.code_of(release) or {}
+        entry = next((f for f in code.get("files") or [] if f["name"] == path), None)
+        if entry is None:
+            raise NotFoundError(f"Release '{release.name}' holds no file '{path}'")
+        if not entry.get("checked", True) or entry.get("size", 0) > SCAN_BYTES:
+            return entry, None
+        try:
+            with self._bundle(release) as source, zipfile.ZipFile(source) as src:
+                with src.open(path) as f:
+                    data = f.read(SCAN_BYTES + 1)
+        except (OSError, KeyError, zipfile.BadZipFile):
+            raise NotFoundError(
+                f"The bundle of release '{release.name}' is not on this computer"
+            )
+        try:
+            return entry, data[:SCAN_BYTES].decode("utf-8")
+        except UnicodeDecodeError:
+            return entry, None
+
+    def confirm_code(
+        self, name: str, seen: str, include: Iterable[str] = ()
+    ) -> ReleaseDTO:
+        """Record that the person making the release has looked at the code
+        it holds (`seen`: the hash of the list they were shown): who, when,
+        what, and which flagged files they said hold no secret (`include`:
+        those go with every copy; every other flagged file stays behind).
+        Once the release is published, what its copies hold is part of the
+        record: only a release made before code was listed, not yet looked
+        at, may still be confirmed (once)."""
+        self._permissions.require(permissions.RELEASE)
+        release = self.get(name)
+        self._not_yanked(release)
+        code = self.code_of(release)
+        if not code:
+            raise ValidationError(f"Release '{release.name}' holds no code")
+        if release.published_at is not None and release.code != CODE_UNREAD:
+            raise ReleasePublishedError(
+                f"Release '{release.name}' is published: what its copies "
+                "hold can't change"
+            )
+        if seen != code.get("hash"):
+            raise ValidationError(
+                "The code in this release is not what you looked at: look again"
+            )
+        flagged = {f["name"] for f in code["files"] if f["flag"]}
+        chosen = sorted(set(include))
+        if not set(chosen) <= flagged:
+            raise ValidationError(
+                "Only a file the check flagged can be let go: "
+                + ", ".join(sorted(set(chosen) - flagged))
+            )
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        after = self._repo.update(
+            release.id,
+            code=code,
+            code_confirmed={
+                "by": self._actor,
+                "at": now.isoformat(),
+                "hash": seen,
+                "include": chosen,
+            },
+            updated_at=now,
+        )
+        self._log("update", release, after)
+        return after
+
+    def write_bag(
+        self,
+        name: str,
+        dest: Path,
+        plan: FilePlan,
+        access: Any = None,
+        selection: FileSelection | None = None,
+        doi: str | None = None,
+        record: Callable[[list[tuple[str, Path]]], None] | None = None,
+    ) -> list[tuple[str, Path]]:
+        """Lay the release out at `dest` with the views it offers
+        (`release_package`): its stored files are under `data/files/` as
+        `plan` lays them out (put there by the export, or into the zip by the
+        caller); this writes the generated views into `data/`, then
+        `release.json` (naming each view, its version and hash) and
+        `CITATION.cff`, and with BagIt ticked makes the folder a bag. Returns
+        (path in the folder, file) for each file it wrote; `record` is told
+        them before the bag's tag manifest is written (an export's marker)."""
+        release = self.get(name)
+        data = dest / bagit.PAYLOAD
+        data.mkdir(parents=True, exist_ok=True)
+        with self.views(name, plan, access, selection, doi) as views:
+            payload = package.place(views, dest)
+            entries = views.entries
+        payload += [
+            package.generated(bagit.PAYLOAD + member, path)
+            for member, path in self.write_beside(name, data, doi, entries)
+        ]
+        if release_views.BAGIT not in release.views:
+            written = [(g.rel, g.path) for g in payload]
+            if record is not None:
+                record(written)
+            return written
+        cited = release.cited
+        creators = cited.creators
+        doi = doi or release.doi
+        project = self._project_id()
+        info = bagit.BagInfo(
+            bagging_date=release.created_at.date().isoformat(),
+            payload_bytes=0,
+            payload_files=0,
+            external_identifier=(
+                f"https://doi.org/{doi}"
+                if doi
+                else (f"urn:uuid:{project}" if project else None)
+            ),
+            source_organization=cited.publisher,
+            external_description=cited.description,
+            contact_name=creators[0].display if creators else None,
+        )
+        return package.write_bag(dest, plan, payload, info, record)
+
+    def with_tables(
+        self, name: str, selection: FileSelection, always: bool = False
+    ) -> FileSelection:
+        """`selection` with the release's tables (`release_package.table_spec`)
+        when it offers a Data Package (or `always`: a deposit sends them
+        anyway), for a plan that `views` writes them from."""
+        if not always and release_views.DATAPACKAGE not in self.get(name).views:
+            return selection
+        spec = package.table_spec(self.release_structure(name))
+        return dataclasses.replace(selection, tables=[spec])
+
+    def write_beside(
+        self,
+        name: str,
+        dest: Path,
+        doi: str | None = None,
+        views: list[dict[str, Any]] | None = None,
+    ) -> list[tuple[str, Path]]:
+        """Write what comes with every view of the release into `dest`:
+        `release.json` (with `views`, each view's name, version and hash)
+        and `CITATION.cff`. Returns (name, file) for each."""
+        release = self.get(name)
+        self.require_published(release)
         facts = self.facts(release, self.release_structure(release.name))
         manifest = _manifest(release, self._project_id())
         if doi:
             facts = dataclasses.replace(facts, doi=doi)
             manifest["doi"] = doi
-        out = [(BAG_MANIFEST, dest / BAG_MANIFEST)]
-        with open(dest / BAG_MANIFEST, "w", encoding="utf-8", newline="\n") as f:
-            for line in lines:
-                f.write(line + "\n")
-            if f.tell() == 0:
-                f.write("\n")  # as "\n".join([]) + "\n" gave
+        if views is not None:
+            manifest["views"] = views
         written = {
             rules.RELEASE_JSON: json.dumps(manifest, indent=1),
             rules.CITATION_CFF: rules.citation_cff(facts),
-        } | _metadata_records(facts)
+        }
+        out = []
         for member, text in written.items():
             (dest / member).write_text(text, encoding="utf-8")
             out.append((member, dest / member))
@@ -1675,40 +2035,50 @@ class FullBundle:
             with zipfile.ZipFile(source) as src:
                 cited = sorted(self._cited) or sorted(rules.hash_bundle(src).cited)
                 with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED) as out:  # type: ignore[call-overload]
-                    for info in src.infolist():
-                        if info.filename == spec.MANIFEST:
-                            continue
-                        entry = zipfile.ZipInfo(info.filename, info.date_time)
-                        entry.compress_type = zipfile.ZIP_DEFLATED
-                        with (
-                            src.open(info) as member,
-                            out.open(entry, "w", force_zip64=True) as target,
+                    # As it may leave the project: the one filter every way
+                    # out goes through (`deposit.public_members`).
+                    manifest_text = b"{}"
+
+                    def members() -> Iterator[tuple[str, Iterator[bytes]]]:
+                        nonlocal manifest_text
+                        for name, chunks in public_members(
+                            src,
+                            self.release.descriptions,
+                            None,
+                            self.release.code,
+                            self.release.code_confirmed,
                         ):
-                            while chunk := member.read(_STREAM_CHUNK):
-                                target.write(chunk)
-                                if data := sink.drain():
-                                    yield data
+                            if name == spec.MANIFEST:
+                                manifest_text = b"".join(chunks)
+                            else:
+                                yield name, chunks
+
+                    for _ in write_members(out, members(), zipfile.ZIP_DEFLATED):
+                        if data := sink.drain():
+                            yield data
                     for sha in cited:
-                        chunks = svc._bundles.stream_file(sha)
-                        if chunks is None:
+                        blob = svc._bundles.stream_file(sha)
+                        if blob is None:
                             self.missing.append(sha)
                             continue
-                        entry = zipfile.ZipInfo(spec.FILES_DIR + sha)
-                        entry.compress_type = zipfile.ZIP_STORED
+                        entry = member_entry(spec.FILES_DIR + sha, zipfile.ZIP_STORED)
                         with out.open(entry, "w", force_zip64=True) as target:
-                            for chunk in chunks:
+                            for chunk in blob:
                                 target.write(chunk)
                                 size += len(chunk)
                                 if data := sink.drain():
                                     yield data
                         count += 1
-                    manifest = Manifest.from_dict(json.loads(src.read(spec.MANIFEST)))
-                    manifest.files = BundleFiles(
-                        included=True, count=count, bytes=size, missing=self.missing
+                    manifest = json.loads(manifest_text)
+                    manifest["files"] = {
+                        "included": True,
+                        "count": count,
+                        "bytes": size,
+                        "missing": self.missing,
+                    }
+                    out.writestr(
+                        member_entry(spec.MANIFEST, zipfile.ZIP_DEFLATED),
+                        json.dumps(manifest),
                     )
-                    out.writestr(spec.MANIFEST, json.dumps(manifest.to_dict()))
         if data := sink.drain():
             yield data
-
-
-_STREAM_CHUNK = 1024 * 1024

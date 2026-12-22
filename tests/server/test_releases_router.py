@@ -124,8 +124,8 @@ def test_the_files_come_out_as_a_folder_or_a_small_zip(client: TestClient):
     zipped = client.post("/api/releases/v1/files/zip")
     assert zipped.status_code == 200, zipped.text
     names = zipfile.ZipFile(io.BytesIO(zipped.content)).namelist()
-    assert "manifest-sha256.txt" in names and "CITATION.cff" in names
-    assert any(n.endswith("p.jpg") for n in names)
+    assert {"bagit.txt", "manifest-sha256.txt", "data/CITATION.cff"} <= set(names)
+    assert any(n.startswith("data/files/") and n.endswith("p.jpg") for n in names)
 
     folder = client.post("/api/releases/v1/files/export", json={"mode": "copy"})
     assert folder.status_code == 200, folder.text
@@ -149,14 +149,16 @@ def test_a_release_is_exported_into_any_folder_in_a_form_read_back_in(
     dest = pathlib.Path(made.json()["dest"])
     assert dest.parent == tmp_path and dest.name == "release-v1"
     names = {p.name for p in dest.iterdir()}
-    assert {"manifest-sha256.txt", "CITATION.cff"} <= names
-    (copy,) = [n for n in names if n.endswith(".civex.zip")]
-    with zipfile.ZipFile(dest / copy) as zf:
+    assert {"bagit.txt", "manifest-sha256.txt", "data"} <= names
+    data = {p.name for p in (dest / "data").iterdir()}
+    assert "CITATION.cff" in data
+    (copy,) = [n for n in data if n.endswith(".civex.zip")]
+    with zipfile.ZipFile(dest / "data" / copy) as zf:
         assert "records.jsonl" in zf.namelist()
     # Made again into the same folder, it is refreshed, not refused.
     again = client.post(
         "/api/releases/v1/files/export",
-        json={"mode": "copy", "folder": str(tmp_path), "with_copy": False},
+        json={"mode": "copy", "folder": str(tmp_path)},
     )
     assert again.status_code == 200, again.text
 
@@ -185,7 +187,10 @@ def test_correct_withdraw_yank_and_compare(client: TestClient):
 
     plan = client.get("/api/releases/v1/yank").json()
     assert plan["files"] == 2 and plan["kept_files"] == 1  # the photo is a record's
-    yanked = client.post("/api/releases/v1/yank", json={"reason": "consent"})
+    # Can't be undone: only with the release's name typed.
+    unsure = client.post("/api/releases/v1/yank", json={"reason": "consent"})
+    assert unsure.status_code == 422, unsure.text
+    yanked = client.post("/api/releases/v1/yank?confirm=v1", json={"reason": "consent"})
     assert yanked.status_code == 200 and yanked.json()["yanked_reason"] == "consent"
     assert client.get("/api/releases/v1/bundle").status_code == 404
     assert client.post("/api/releases/v1/files/plan").status_code == 422
@@ -357,7 +362,8 @@ def test_discard_a_held_back_release_over_http(client: TestClient):
         ).status_code
         == 422
     )
-    assert client.post("/api/releases/v1/yank", json={"reason": "r"}).status_code == 409
+    held = client.post("/api/releases/v1/yank?confirm=v1", json={"reason": "r"})
+    assert held.status_code == 409
     assert (
         client.post("/api/releases/v1/withdraw", json={"reason": "r"}).status_code
         == 409
@@ -436,3 +442,118 @@ def test_the_editor_round_trips_and_blank_inputs_are_absent(client: TestClient):
     assert got["language"] is None and got["publisher"] is None
     assert got["licence"] is None
     assert not got["funding"][0].get("funder_id")
+
+
+def _kind_without_files(client: TestClient) -> None:
+    _study(client)
+    client.post("/api/schemas", json={"name": "visit"})
+    client.post(
+        "/api/schemas/visit/fields",
+        json={"name": "notes", "type": "string", "description": "kept back"},
+    )
+    made = client.post(
+        "/api/collections/north/records",
+        json={"schema_name": "visit", "data": {"notes": "calm"}},
+    )
+    assert made.status_code == 201, made.text
+    client.patch("/api/citation", json={"creators": [{"family": "Lovelace"}]})
+    made = client.post(
+        "/api/releases",
+        json={
+            "name": "v1",
+            "title": "Survey",
+            "views": ["civex", "bagit", "datapackage"],
+        },
+    )
+    assert made.status_code in (200, 201), made.text
+
+
+def test_a_zip_of_a_release_is_the_same_bytes_every_time(client: TestClient):
+    _kind_without_files(client)
+    first = client.post("/api/releases/v1/files/zip")
+    second = client.post("/api/releases/v1/files/zip")
+    assert first.status_code == 200, first.text
+    assert first.content == second.content
+
+
+def test_a_kind_without_files_has_its_table_beside_the_files(client: TestClient):
+    _kind_without_files(client)
+    zipped = zipfile.ZipFile(
+        io.BytesIO(client.post("/api/releases/v1/files/zip").content)
+    )
+    names = set(zipped.namelist())
+    assert {"data/tables/visit.csv", "data/tables/sample.csv"} <= names
+    package = json.loads(zipped.read("data/datapackage.json"))
+    assert {"visit", "sample"} <= {r["name"] for r in package["resources"]}
+    assert any(n.startswith("data/files/") for n in names)
+
+
+def test_the_bundle_download_leaves_descriptions_out_when_told(client: TestClient):
+    _kind_without_files(client)
+    whole = client.get("/api/releases/v1/bundle").content
+    assert b"kept back" in zipfile.ZipFile(io.BytesIO(whole)).read("structure.json")
+    assert (
+        client.patch("/api/releases/v1", json={"descriptions": False}).status_code
+        == 200
+    )
+    without = zipfile.ZipFile(io.BytesIO(client.get("/api/releases/v1/bundle").content))
+    for name in without.namelist():
+        assert b"kept back" not in without.read(name), name
+    assert json.loads(without.read("release.json"))["left_out"] == ["descriptions"]
+    assert json.loads(without.read("bundle.json"))["files"]["count"] == 1
+
+
+def _client_as(project_dir, perms=None) -> TestClient:  # noqa: ANN001
+    import dataclasses
+
+    from civex.config import load_config_at
+    from civex.domain.features import LOCAL_FEATURES, RELEASES
+    from civex.domain.permissions import EVERYTHING
+    from civex.project import Project
+    from civex.server.app import create_app
+
+    features = LOCAL_FEATURES | {RELEASES}
+    app = create_app(features=features)
+    app.state.project_resolver = lambda request: dataclasses.replace(
+        Project.local(load_config_at(project_dir)),
+        features=features,
+        permissions=perms or EVERYTHING,
+    )
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_code_review_over_http(ctx, project_dir):  # noqa: ANN001
+    from civex.domain import permissions as p
+    from civex.domain.permissions import Permissions
+
+    folder = ctx.config.civex_dir / "workflows"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "tidy.yaml").write_text("name: tidy\nenabled: true\nsteps: []\n")
+    ctx.workflow_svc.write_script("steps/tidy/load.sh", "PGPASSWORD=hunter2 psql\n")
+    ctx.release_svc.create("v1", "Survey", include_workflows=True, publish=False)
+    ctx.commit()
+    client = _client_as(project_dir)
+    release = client.get("/api/releases/v1").json()
+    code = release["code"]
+    flagged = code["files"][0]
+    assert code["needed"] and flagged["name"] == "steps/tidy/load.sh"
+    assert flagged["line"] == 1 and flagged["flag"] and not flagged["included"]
+    # Its maker reads each file; nothing but the listed files is shown.
+    shown = client.get("/api/releases/v1/code/steps/tidy/load.sh")
+    assert shown.status_code == 200 and "psql" in shown.json()["text"]
+    assert client.get("/api/releases/v1/code/release.json").status_code == 404
+    # Publishing waits for the look: 409, its own error.
+    held = client.post("/api/releases/v1/publish")
+    assert held.status_code == 409, held.text
+    # Someone who may not make releases can neither read nor confirm.
+    reader = _client_as(project_dir, Permissions.of(p.READ))
+    body = {"hash": code["hash"], "include": [flagged["name"]]}
+    assert reader.post("/api/releases/v1/code-review", json=body).status_code == 403
+    assert reader.get("/api/releases/v1/code/steps/tidy/load.sh").status_code == 403
+    stale = client.post("/api/releases/v1/code-review", json={**body, "hash": "x"})
+    assert stale.status_code == 422, stale.text
+    seen = client.post("/api/releases/v1/code-review", json=body)
+    assert seen.status_code == 200, seen.text
+    got = seen.json()["code"]
+    assert not got["needed"] and got["files"][0]["included"]
+    assert client.post("/api/releases/v1/publish").status_code == 200

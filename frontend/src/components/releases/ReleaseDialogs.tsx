@@ -11,7 +11,6 @@ import { errorMessage } from '../../lib/errors'
 import { pluralise } from '../../lib/utils'
 import { formatSize } from '../../utils/storage'
 import {
-  Checkbox,
   Spinner,
   Button,
   Field,
@@ -162,7 +161,7 @@ export function WithdrawReleaseDialog({
 
 /** Yank a release: give its data up for good. Says first, by the clean-up's
  * own count, how many files nothing else uses (a clean-up then removes them)
- * and how many stay for their other users, and asks for a reason and a tick
+ * and how many stay for their other users, and asks for a reason and its name
  * before anything changes. Can't be undone. */
 export function YankReleaseDialog({
   release,
@@ -175,7 +174,7 @@ export function YankReleaseDialog({
   const plan = useYankPlan(release.name)
   const yank = useYankRelease(release.name)
   const [reason, setReason] = useState('')
-  const [sure, setSure] = useState(false)
+  const [typed, setTyped] = useState('')
   const p = plan.data
   return (
     <Modal onClose={onClose} size="sm">
@@ -211,10 +210,11 @@ export function YankReleaseDialog({
               onChange={(e) => setReason(e.target.value)}
             />
           </Field>
-          <Field label="I understand this can't be undone" layout="inline">
-            <Checkbox
-              checked={sure}
-              onChange={(e) => setSure(e.target.checked)}
+          <Field label={`It can't be undone: type ${release.name} to confirm`}>
+            <Input
+              value={typed}
+              autoComplete="off"
+              onChange={(e) => setTyped(e.target.value)}
             />
           </Field>
           {yank.error && <FormError message={errorMessage(yank.error)} />}
@@ -224,7 +224,9 @@ export function YankReleaseDialog({
         <Button onClick={onClose}>Cancel</Button>
         <Button
           variant="danger"
-          disabled={!p || !reason.trim() || !sure || yank.isPending}
+          disabled={
+            !p || !reason.trim() || typed !== release.name || yank.isPending
+          }
           onClick={() =>
             yank.mutate(reason.trim(), {
               onSuccess: () => {

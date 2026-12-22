@@ -8,7 +8,7 @@ import {
   type FilePlanSummary,
   type GatherResult,
 } from './fileAccess'
-import { apiUrl, hostFetch } from '../utils/host'
+import { apiUrl, hostFetch, releaseWriteUrl } from '../utils/host'
 
 /** What a release covers: the whole project (`{}`), some collections, the
  * records a query lists, or chosen records (each with the records above it). */
@@ -49,6 +49,47 @@ export interface Release {
   file_name: string
   /** Comparing it with the data now is long: run it as a job. */
   compare_in_background: boolean
+  /** The views it offers (open standards): what every download and deposit
+   * of it gives, besides release.json and CITATION.cff. */
+  views: string[]
+  /** Whether kinds' and fields' descriptions go with every view. */
+  descriptions: boolean
+  /** Every view a release can offer, in order. */
+  view_options: ReleaseViewOption[]
+  /** Why a view it offers can't be made now, by view. */
+  view_problems: Record<string, string[]>
+  /** The workflow code it holds, to be looked at before it is published. */
+  code?: ReleaseCode | null
+}
+
+export interface ReleaseCodeFile {
+  name: string
+  size: number
+  /** Whether the secret check read it (not when not text or over 1 MiB). */
+  checked: boolean
+  /** What the check found, and on which line; null when nothing. */
+  flag: string | null
+  line: number | null
+  /** Flagged, but its maker said it holds no secret: it goes with every copy. */
+  included: boolean
+}
+
+export interface ReleaseCode {
+  hash: string
+  /** Those the check flagged first. */
+  files: ReleaseCodeFile[]
+  needed: boolean
+  confirmed_by: string | null
+  confirmed_at: string | null
+}
+
+export interface ReleaseViewOption {
+  key: string
+  label: string
+  /** What it is for, in one line. */
+  line: string
+  version: string
+  default: boolean
 }
 
 /** What of the chosen records a release publishes (`ReleaseRulesRequest`). */
@@ -108,6 +149,10 @@ export interface ReleaseMetadata {
   doi?: string | null
   /** Corrections to the release's frozen copy of the citation. */
   citation?: Partial<Citation>
+  /** The views it offers. */
+  views?: string[]
+  /** Whether kinds' and fields' descriptions go with every view. */
+  descriptions?: boolean
 }
 
 /** What yanking would give up, counted by the clean-up's own rule. */
@@ -201,12 +246,22 @@ export const releasesApi = {
   ) => api.post<ReleasePlanResult>('/releases/plan', body),
   get: (name: string) => api.get<Release>(at(name)),
   correct: (name: string, body: ReleaseMetadata) =>
-    api.patch<Release>(at(name), body),
+    api.patch<Release>(releaseWriteUrl(name), body),
+  confirmCode: (name: string, hash: string, include: string[]) =>
+    api.post<Release>(releaseWriteUrl(name, '/code-review'), { hash, include }),
+  /** One workflow file of the release, to read before confirming. */
+  codeFile: (name: string, path: string) =>
+    api.get<{ file: ReleaseCodeFile; text: string | null }>(
+      `${at(name)}/code/${path.split('/').map(encodeURIComponent).join('/')}`,
+    ),
   withdraw: (name: string, reason: string) =>
-    api.post<Release>(`${at(name)}/withdraw`, { reason }),
+    api.post<Release>(releaseWriteUrl(name, '/withdraw'), { reason }),
   planYank: (name: string) => api.get<YankPlan>(`${at(name)}/yank`),
   yank: (name: string, reason: string) =>
-    api.post<Release>(`${at(name)}/yank`, { reason }),
+    api.post<Release>(
+      `${releaseWriteUrl(name, '/yank')}?confirm=${encodeURIComponent(name)}`,
+      { reason },
+    ),
   citation: (name: string) => api.get<ReleaseCitation>(`${at(name)}/citation`),
   verify: (name: string, deep = false, progressId?: string) =>
     api.post<ReleaseVerify>(
@@ -224,7 +279,6 @@ export const releasesApi = {
       /** Any folder of this computer to make it in. */
       folder?: string
       /** Also put the records in, in the form civex reads back. */
-      with_copy?: boolean
       allow_partial?: boolean
       open?: boolean
     },

@@ -21,6 +21,7 @@ const ReleasesPage = lazy(() => import('./pages/ReleasesPage'))
 const ReleasePage = lazy(() => import('./pages/ReleasePage'))
 const CitationPage = lazy(() => import('./pages/CitationPage'))
 const ReleaseCitationPage = lazy(() => import('./pages/ReleaseCitationPage'))
+const ReleaseCodeFilePage = lazy(() => import('./pages/ReleaseCodeFilePage'))
 const NewRecordPage = lazy(() => import('./pages/NewRecordPage'))
 const ImportPage = lazy(() => import('./pages/ImportPage'))
 const FileImportPage = lazy(() => import('./pages/FileImportPage'))
@@ -215,6 +216,14 @@ export default function App() {
               element={
                 <Gated feature="releases">
                   <ReleaseCitationPage />
+                </Gated>
+              }
+            />
+            <Route
+              path="/releases/:name/code/*"
+              element={
+                <Gated feature="releases">
+                  <ReleaseCodeFilePage />
                 </Gated>
               }
             />

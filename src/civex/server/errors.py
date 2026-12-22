@@ -23,18 +23,14 @@ from fastapi.responses import JSONResponse
 from civex.domain.exceptions import (
     BucketBusyError,
     AllVolumesFull,
-    AlreadyExistsError,
     CivexError,
     ConfigError,
+    ConflictError,
     ConflictMovedError,
-    StaleVersionError,
-    ReleaseHeldBackError,
-    ReleasePublishedError,
     DatabaseTooNewError,
     DatabaseUnavailableError,
     FeatureUnavailableError,
     NotAllowedError,
-    GCAlreadyRunningError,
     NotFoundError,
     ValidationError,
     VolumeFullError,
@@ -182,17 +178,7 @@ def _status_for(exc: CivexError) -> int:
         return 404
     if isinstance(exc, TooLargeError):
         return 413
-    if isinstance(
-        exc,
-        (
-            AlreadyExistsError,
-            GCAlreadyRunningError,
-            ConflictMovedError,
-            StaleVersionError,
-            ReleasePublishedError,
-            ReleaseHeldBackError,
-        ),
-    ):
+    if isinstance(exc, ConflictError):
         return 409
     if isinstance(exc, ValidationError):
         return 422

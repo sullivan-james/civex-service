@@ -8,6 +8,7 @@ import {
   isEmbedded,
   loginRedirect,
   projectKey,
+  releaseWriteUrl,
 } from './host'
 
 function setBase(href: string | null) {
@@ -98,5 +99,25 @@ describe('what a host may change of the look', () => {
       document.documentElement.style.getPropertyValue('--color-accent'),
     ).toBe('#abcdef')
     document.documentElement.style.removeProperty('--color-accent')
+  })
+})
+
+describe('releaseWriteUrl', () => {
+  afterEach(() => {
+    delete window.__CIVEX__
+  })
+
+  it("is civex's own API path by default", () => {
+    expect(releaseWriteUrl('v 1')).toBe('/releases/v%201')
+    expect(releaseWriteUrl('v1', '/code-review')).toBe(
+      '/releases/v1/code-review',
+    )
+  })
+
+  it('is under the address a host gave', () => {
+    window.__CIVEX__ = { release_writes: '/api/v1/repos/a/b/hub-releases/' }
+    expect(new URL(releaseWriteUrl('v1', '/code-review')).pathname).toBe(
+      '/api/v1/repos/a/b/hub-releases/v1/code-review',
+    )
   })
 })

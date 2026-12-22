@@ -41,13 +41,31 @@ longer has starts again.
 
 ## Package
 
-`README.md`, `data-<table>.csv` (loose, so they preview), `fields.csv` (the data
-dictionary), `files.zip` or `files-001.zip`... (the cited files, in record
-folders; split so the file count fits the repository), `manifest-sha256.txt`,
-`release.json`, `CITATION.cff`, `datacite.json` (when the citation names a
-publisher) and `civex-release.zip` (the records in Civex's
-own format). Each zip is built in a scratch folder, sent and removed, so disk
-and memory stay bounded.
+A deposit is the release as its download gives it, in the formats it offers
+(`domain/release_views.py`), written by the same writer
+(`ReleaseService.write_bag`, `release_package`) and flattened by one rule
+(`release_package.flatten`), so every file goes once and unzipping the zips
+into the folder the rest were downloaded to gives the release's folder:
+
+- With BagIt ticked: the bag's tag files (`bagit.txt`, `bag-info.txt`,
+  `manifest-sha256.txt`, `tagmanifest-sha256.txt`) go as they are, and its
+  whole payload (`data/`: the stored files under `data/files/`, the tables,
+  `datapackage.json`, `datacite.json`, `bundle.civex.zip`, `release.json`,
+  `CITATION.cff`) in `files.zip` or `files-001.zip`... The payload's small
+  files are in the first zip, and `release.json`, `CITATION.cff`,
+  `datacite.json` and `datapackage.json` also go as they are, copies the
+  repository previews (`release_package.PREVIEWED`; a few KB; the data and
+  tables go once).
+- Without it: the files at the top of `data/` go as they are (they preview)
+  and its folders (`tables/`, `files/`) in the zips, so `datapackage.json`'s
+  paths resolve once they are unzipped beside it.
+- With neither BagIt nor a Data Package, and few enough files for the
+  repository, the stored files go as they are too, with `files-index.csv`.
+
+Beside them go the deposit's own `README.md` (the formats, in the words of
+the release's page, and how the files go together), `fields.csv` (the data
+dictionary) and, when asked for, `processing.md`. Each zip is built in a
+scratch folder, sent and removed, so disk and memory stay bounded.
 
 ## Order of a deposit
 

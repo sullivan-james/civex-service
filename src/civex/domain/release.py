@@ -96,6 +96,11 @@ METADATA_FIELDS = (
     "doi",
     # The frozen copy of the project's citation (`domain/citation.py`).
     "citation",
+    # Which views it offers (`domain/release_views.py`).
+    "views",
+    # Whether kinds' and fields' descriptions and terms go with it (every
+    # view, its Civex copy, a deposit).
+    "descriptions",
 )
 
 
@@ -116,11 +121,28 @@ def check_name(name: Any) -> str:
     return text
 
 
+def require_typed_name(name: str, typed: str | None) -> None:
+    """Yanking can't be undone: it is asked for by typing the release's
+    name (`?confirm=<name>`), wherever it is asked for."""
+    if typed != name:
+        raise ValidationError(
+            f"Yanking can't be undone: type the release's name ({name}) to confirm"
+        )
+
+
 def check_metadata(values: dict[str, Any]) -> dict[str, Any]:
     """A release's own words in `values` (only the keys given), tidied and
     checked: a title is needed, a DOI looks like one. The citation is the
     caller's to check (`citation.check_citation`)."""
     out: dict[str, Any] = {}
+    if "views" in values:
+        from civex.domain import release_views
+
+        out["views"] = release_views.check(values["views"])
+    if "descriptions" in values:
+        if not isinstance(values["descriptions"], bool):
+            raise ValidationError("descriptions is yes or no (true or false)")
+        out["descriptions"] = values["descriptions"]
     if "title" in values:
         title = str(values["title"] or "").strip()
         if not title:
@@ -702,14 +724,16 @@ def public_citation(raw: Any) -> dict[str, Any]:
     return Citation.from_dict(raw if isinstance(raw, dict) else {}).frozen()
 
 
-# What of `structure.json` may leave the project (a deposit's copy, the data
-# dictionary of datacite.json and a deposit): the fields a release's hash is
-# made of. A field's description is not among them.
+# What of `structure.json` may leave the project (every view of a release,
+# its Civex copy, a deposit): what describes the data. A kind's or field's
+# description and term go with them unless the release leaves descriptions
+# out (`descriptions`, one switch for the whole release).
 _STRUCTURE_SCHEMA = (
     "id",
     "name",
     "label",
     "description",
+    "term",
     "parent_id",
     "display_template",
     "unique_keys",
@@ -720,22 +744,39 @@ _STRUCTURE_FIELD = (
     "id",
     "name",
     "label",
+    "description",
+    "term",
     "type",
     "required",
     "restrictions",
     "default_value",
 )
 _STRUCTURE_COLLECTION = ("id", "name", "scope", "timezone")
+#: What leaving descriptions out takes away, from kinds, fields and
+#: collections alike.
+DESCRIBING = ("description", "term")
 
 
 def _only(raw: Any, keys: tuple[str, ...]) -> dict[str, Any]:
     return {k: raw[k] for k in keys if isinstance(raw, dict) and k in raw}
 
 
-def public_structure(raw: Any) -> dict[str, Any]:
-    """`structure.json` reduced to the fields a release's hash is made of."""
+def undescribed(item: Any) -> Any:
+    """`item` (a kind, field or collection as a dict) without its description
+    and term: what a release that leaves descriptions out gives."""
+    if not isinstance(item, dict):
+        return item
+    out = {k: v for k, v in item.items() if k not in DESCRIBING}
+    if isinstance(out.get("fields"), list):
+        out["fields"] = [undescribed(f) for f in out["fields"]]
+    return out
+
+
+def public_structure(raw: Any, descriptions: bool = True) -> dict[str, Any]:
+    """`structure.json` as it leaves the project: what describes the data,
+    with descriptions and terms unless `descriptions` is off."""
     raw = raw if isinstance(raw, dict) else {}
-    return {
+    out = {
         "schemas": [
             _only(s, _STRUCTURE_SCHEMA)
             | {
@@ -754,13 +795,16 @@ def public_structure(raw: Any) -> dict[str, Any]:
             if isinstance(c, dict)
         ],
     }
+    if not descriptions:
+        out["schemas"] = [undescribed(s) for s in out["schemas"]]
+    return out
 
 
 def data_dictionary(structure: dict[str, Any] | None) -> str:
     """The fields of every kind of record, in plain text: the description a
     metadata record carries as technical information. Empty when there are
-    none. Read through `public_structure`, so it says nothing a deposit's
-    copy of the structure leaves out."""
+    none. Read through `public_structure`: give it the structure as the
+    release publishes it (`CitationFacts.structure` is)."""
     lines: list[str] = []
     for schema in public_structure(structure)["schemas"]:
         fields = schema.get("fields") or []
@@ -779,7 +823,10 @@ def data_dictionary(structure: dict[str, Any] | None) -> str:
                 if x
             )
             line = f"- {f.get('name')} ({what})"
-            lines.append(line + (f": {f['label']}" if f.get("label") else ""))
+            line += f": {f['label']}" if f.get("label") else ""
+            if f.get("description"):
+                line += f". {str(f['description']).strip()}"
+            lines.append(line)
     return "\n".join(lines)
 
 

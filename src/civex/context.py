@@ -1034,6 +1034,8 @@ def build_context(
     release_svc.files = file_access_svc
     release_svc.locate = record_svc.locate_pointed
     release_svc.scratch = project.scratch_dir
+    if project.views_budget is not None:
+        release_svc.views_budget = project.views_budget
     release_svc.savepoint = lambda: ctx.all_or_nothing()
     release_svc.structure = lambda: release_rules.structure_of(
         schema_svc.list_all(), collection_svc.list_all(with_count=False)

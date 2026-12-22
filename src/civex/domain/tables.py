@@ -101,6 +101,10 @@ class TableSpec:
     where: str | None = None
     shape: str = SHAPE_ROWS
     skip_empty: bool = True
+    # The first form only: a table for every kind the export holds, even
+    # beside files (where by default only the kinds that hold files get one).
+    # A release's tables (its Data Package) are every kind's.
+    every_kind: bool = False
 
     def __post_init__(self) -> None:
         check_format(self.format)
@@ -129,6 +133,7 @@ class TableSpec:
             "where": self.where,
             "shape": self.shape,
             "skip_empty": self.skip_empty,
+            "every_kind": self.every_kind,
         }
 
     @classmethod
@@ -144,6 +149,7 @@ class TableSpec:
             where=data.get("where") or None,
             shape=data.get("shape") or SHAPE_ROWS,
             skip_empty=data.get("skip_empty") is not False,
+            every_kind=bool(data.get("every_kind")),
         )
 
     @classmethod

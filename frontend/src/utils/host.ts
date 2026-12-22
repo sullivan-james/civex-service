@@ -31,6 +31,12 @@ export interface Boot {
   scheme?: 'light' | 'dark'
   /** What to call the app and where its logo is, in place of "civex". */
   brand?: { name?: string; logo_url?: string }
+  /** Where changes to a release are sent (its details, formats, whether
+   * descriptions go, the confirmation that its code was looked at), for a
+   * host that makes those itself: `<release_writes>/<name>` and below it,
+   * with the same bodies as civex's own `/api/releases/<name>`. Left out,
+   * civex's own. */
+  release_writes?: string | null
 }
 
 declare global {
@@ -162,6 +168,18 @@ export function basePath(doc: Document = document): string {
  * base path). Every request the app makes is built here or in `api/client`. */
 export function apiUrl(path: string): string {
   return `${basePath()}/api${path}`
+}
+
+/** Where a change to release `name` is sent (`sub`: below it, as
+ * `/code-review`): the host's `release_writes` when it gave one (a full
+ * address), else civex's own API path. The one place this is decided. */
+export function releaseWriteUrl(name: string, sub = ''): string {
+  const path = `/${encodeURIComponent(name)}${sub}`
+  const given = boot().release_writes
+  if (!given) return `/releases${path}`
+  const here =
+    typeof window === 'undefined' ? 'http://localhost/' : window.location.href
+  return new URL(given.replace(/\/+$/, '') + path, here).toString()
 }
 
 /** The boot object the page carried, or nothing. */

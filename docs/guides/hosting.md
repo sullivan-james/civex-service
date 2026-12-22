@@ -18,6 +18,7 @@ and the boot object into `window.__CIVEX__`, before the app starts.
 | `chrome` | `"embedded"`: the host draws the chrome. civex hides its top bar, footer, left navigation rail and the Settings item, and draws only the page. Anything else is civex's own chrome. |
 | `theme` | A map of CSS custom properties set on `:root` before the first paint, for example `{"--color-accent": "#0a5"}`. Only names starting `--` with string values apply. They are inline styles, so they hold in light and dark mode alike: pick tokens that work in both. |
 | `brand` | `{name, logo_url}`: shown in civex's own top bar in place of "civex". Not shown when `chrome` is `"embedded"`. |
+| `release_writes` | Where changes to a release go, for a host that makes them itself: the app sends `PATCH <release_writes>/<name>` (its details, formats, descriptions) and `POST <release_writes>/<name>/code-review`, `/withdraw` and `/yank` (with `?confirm=<name>`) with the same bodies as `/api/releases/<name>`; the answer is not read (the app reads the release again from civex). Left out, civex's own routes. |
 
 With `chrome: "embedded"` the top bar's controls (Jump to, sync, Ask AI) go with it; Ctrl+K still opens the palette, and the host provides the rest.
 

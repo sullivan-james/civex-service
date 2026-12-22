@@ -11,14 +11,20 @@ from __future__ import annotations
 import time
 import tracemalloc
 
-from civex.services import file_access_service, file_plan_spill, release_records
+from civex.services import (
+    file_access_service,
+    file_plan_spill,
+    release_package,
+    release_records,
+)
 from civex.services.deposit_zenodo import ZenodoTarget
 
 SMALL, LARGE = 300, 1500
 # What packaging may take beyond the small release's peak for each record
-# added. It took about 4.3 KB per record when everything was held; what is
-# left (pages of records, SQLite's fixed cache) does not grow with them.
-MAX_BYTES_PER_RECORD = 400
+# added. It took about 4.3 KB per record when everything was held, and about
+# 330 B while each record read left a reference cycle for the garbage
+# collector and files were hashed in 1 MiB reads; it takes about 15 B now.
+MAX_BYTES_PER_RECORD = 100
 
 
 def _release(ctx, n: int, name: str) -> None:
@@ -40,6 +46,8 @@ def _release(ctx, n: int, name: str) -> None:
 
 
 def _peak(ctx, name: str) -> int:
+    # Its views made afresh each time, not taken from the cache.
+    release_package.forget(ctx.release_svc.scratch, str(ctx.release_svc.get(name).id))
     tracemalloc.start()
     try:
         tracemalloc.reset_peak()

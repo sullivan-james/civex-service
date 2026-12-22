@@ -139,23 +139,32 @@ def test_the_data_dictionary_lists_every_field():
     }
     rows = list(csv.reader(io.StringIO(d.render_fields_csv(structure))))
     assert rows[0][:2] == ["kind", "field"]
-    assert rows[1] == ["Cores", "depth", "Depth", "number", "yes", "m", ""]
-    assert rows[2][-1] == "peat; clay"
+    assert rows[0][-2:] == ["description", "term"]
+    assert rows[1] == ["Cores", "depth", "Depth", "number", "yes", "m", "", "", ""]
+    assert rows[2][6] == "peat; clay"
 
 
 def test_the_readme_cites_with_the_doi_and_names_what_is_inside():
+    from civex.domain import release_views
+
     text = d.render_readme(
         _facts(doi="10.5072/zenodo.1"),
         {"records": 1200, "files": 3},
-        ["data-Cores.csv"],
         ["files.zip"],
         True,
+        views=list(release_views.DEFAULT),
     )
     assert "https://doi.org/10.5072/zenodo.1" in text
     assert "1,200 records, 3 files" in text
-    assert "`data-Cores.csv`" in text and "`files.zip`" in text and "fields.csv" in text
-    assert "civex-release.zip" in text and "sha256:abc" in text
+    assert "`files.zip`" in text and "fields.csv" in text
+    assert "bundle.civex.zip" in text and "sha256:abc" in text
+    # The same formats, in the same words, as the release's page.
+    for v in release_views.VIEWS:
+        assert f"**{v.label}**" in text and v.line in text
+    assert "bagit.py --validate" in text
     assert "hub" not in text.lower()
+    only = d.render_readme(_facts(), {}, ["files.zip"], False, views=["civex"])
+    assert "**BagIt**" not in only and "bagit.py" not in only
 
 
 def test_zenodo_record_for_a_dataset():

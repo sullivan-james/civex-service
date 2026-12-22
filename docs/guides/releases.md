@@ -203,13 +203,89 @@ two ways as any export:
 
 - **Save to a folder**: any folder of this computer (**Choose…**), with the
   files laid out as the records were (a folder per record). The folder also
-  holds the release's records as one file, which **Bring in from another
-  project…** (or `civex bundle import`) reads;
+  holds the release's records as one file (`data/bundle.civex.zip`), which
+  **Bring in from another project…** (or `civex bundle import`) reads;
 - **Download a zip**: offered only while the release is small enough
   (2000 files, 500 MB).
 
-Each folder and zip also holds `manifest-sha256.txt` (BagIt: each file's
-sha256 and its path), `release.json` and `CITATION.cff`, so it stands alone.
+### Formats
+
+A release is kept once: its records, its frozen citation and its files by
+hash. Each format it comes in is made from that when it is asked for, the
+same bytes every time, and never kept beside it. **Formats** on the release's
+page says which ones it offers (all four for a new release); the choice is
+saved on the release, so every folder, zip and deposit of it gives the same
+set:
+
+- **Civex copy**: the records, for another Civex project to open
+  (`data/bundle.civex.zip`);
+- **BagIt**: checksums so an archive can check every file (the folder is a
+  bag);
+- **Data Package**: tables with their columns described, for any data tool
+  (`data/tables/`, `data/datapackage.json`);
+- **DataCite**: the citation as DOI registries read it (`data/datacite.json`;
+  left out, and the page says why, until the citation names a publisher).
+
+**Include field descriptions** (on by default) is one switch for the whole
+release: with it off, no kind's or field's description or term goes with any
+format, its Civex copy or a deposit. The Civex copy carries everything that
+describes the data, the release's workflows and their scripts included;
+what stays behind is history, accounts, where the project syncs, and any
+workflow file that looks like it holds a password or key, unless whoever
+made the release said it holds none (see below). The same goes for every way a release leaves the project: its
+bundle download, a saved copy, a deposit. Where something was left out,
+the copy's `release.json` says so (`left_out`), as its content then
+differs from the release's hash.
+
+**Code in this release.** A release that holds workflow code is held back
+until whoever makes it has read the files (each opens on its own page;
+those the check flagged come first, with the line and what it found) and
+confirmed no password, key or token is written in them: the check can't
+catch everything. A flagged file is left out unless they choose "Include,
+not a secret" for it. A file that is not text, or over 1 MiB, is not
+checked, and says so. It can't be published or deposited until then
+(answered 409, `code_review_needed`). The confirmation names who, when,
+the files seen and the choices made. A release made before code was listed
+asks for the same look.
+
+`release.json` and `CITATION.cff` always come. `release.json` names each
+format given (`views`: its version and a `sha256` over its files, as
+`<sha256>  <path>` lines sorted by path), so a download can be checked
+against it.
+
+With BagIt ticked, each folder and zip is a
+[BagIt](https://www.rfc-editor.org/rfc/rfc8493) bag, so it stands alone and
+any BagIt tool (`bagit.py --validate release-v1`) can check it:
+
+```
+release-v1/
+  bagit.txt, bag-info.txt      what the bag is; its date, size and identifier
+  manifest-sha256.txt          every file under data/ with its sha256
+  tagmanifest-sha256.txt       the three files above with theirs
+  data/
+    files/...                  the files, a folder per record
+    tables/<kind>.csv          a table per kind of record
+    datapackage.json           the tables and files as a Frictionless Data Package
+    release.json, CITATION.cff (and datacite.json, bundle.civex.zip)
+```
+
+`datapackage.json` is a [Frictionless Data Package](https://datapackage.org/)
+(version 2): each table's columns with their types and rules (choices,
+limits, required, a kind's parent and references as foreign keys, its unique
+keys), each file with its sha256, size and media type, and the release's
+title, version, licence, authors and keywords. What Table Schema has no word
+for (a unit, a date's precision, a field's id) is a `civex:` property beside
+it; [Open standards](../reference/standards.md) lists every one. A
+reference to a record the release doesn't hold gets no foreign key (that
+would make the package invalid); its column says so
+(`civex:outsideRelease`). Each table has a
+row per record: its `id`, its parent's (`parent_record_id`), its fields (a
+location also as `<field>_lat` and `<field>_lon`).
+
+`bag-info.txt` gives the release's own date (so the same release always makes
+the same bag), its DOI (else the project's id), the citation's publisher, its
+first author as the contact and its description. A folder made with a part
+of the files missing names in its manifest only the files it holds.
 
 The page's menu has the two things that are not an export: **Copy to another
 project…** (the records alone, as one file) and **Change storage drive…**

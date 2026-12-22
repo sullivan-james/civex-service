@@ -47,6 +47,7 @@ from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from civex.domain.ids import row_id
+from civex.domain.release_views import DEFAULT as DEFAULT_VIEWS
 
 # Transparently uses JSONB on PostgreSQL, JSON text on SQLite.
 _JSON = JSON().with_variant(JSONB(), "postgresql")
@@ -515,6 +516,21 @@ class Release(Base):
     )
     doi: Mapped[str | None] = mapped_column(String(300), nullable=True)
     scope: Mapped[dict[str, Any]] = mapped_column(_JSON, nullable=False, default=dict)
+    # The views it offers (`domain.release_views`), not part of its content.
+    views: Mapped[list[str]] = mapped_column(
+        _JSON,
+        nullable=False,
+        default=lambda: list(DEFAULT_VIEWS),
+        server_default=text('\'["civex", "bagit", "datapackage", "datacite"]\''),
+    )
+    # Whether kinds' and fields' descriptions and terms go with every view.
+    descriptions: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    # The workflow files it holds, for the person making it to look at
+    # (`deposit.code_listing`), and who did, when, and what they saw.
+    code: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
+    code_confirmed: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
     content_hash: Mapped[str] = mapped_column(String(80), nullable=False)
     bundle_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     bundle_size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)

@@ -25,26 +25,40 @@ class ConfigError(CivexError):
     kind = "config_error"
 
 
+class ConflictError(CivexError):
+    """What was asked clashes with the state things are in now. Answered 409."""
+
+    kind = "conflict"
+
+
 class NotFoundError(CivexError):
     kind = "not_found"
 
 
-class AlreadyExistsError(CivexError):
+class AlreadyExistsError(ConflictError):
     kind = "already_exists"
 
 
-class ReleasePublishedError(CivexError):
+class ReleasePublishedError(ConflictError):
     """The release was published (or is yanked or withdrawn), so it is part of
     the record and can't be discarded; yank it. Answered 409."""
 
     kind = "release_published"
 
 
-class ReleaseHeldBackError(CivexError):
+class ReleaseHeldBackError(ConflictError):
     """The release is held back (never published): it can be published or
     discarded, not withdrawn or yanked. Answered 409."""
 
     kind = "release_held_back"
+
+
+class CodeReviewNeeded(ConflictError):
+    """The release holds workflow code its maker has not yet looked at and
+    confirmed (`ReleaseService.confirm_code`): it can't be published or
+    deposited until then. Answered 409."""
+
+    kind = "code_review_needed"
 
 
 class FeatureUnavailableError(CivexError):
@@ -87,14 +101,14 @@ class RuleBroken(ValidationError):
     that arrives by sync with such a value is taken in and flagged instead."""
 
 
-class StaleVersionError(CivexError):
+class StaleVersionError(ConflictError):
     """What was being saved is based on a version that is no longer the newest:
     someone saved in between. Answered 409; reload and save again."""
 
     kind = "stale_version"
 
 
-class ConflictMovedError(CivexError):
+class ConflictMovedError(ConflictError):
     """The value being put back has changed since the conflict was recorded, so
     what a person was shown is no longer what is there. `current` is what is
     there now: show it and ask again."""
@@ -231,7 +245,7 @@ class JobCancelled(CivexError):
     as `.step_executions`, as for a failure."""
 
 
-class GCAlreadyRunningError(CivexError):
+class GCAlreadyRunningError(ConflictError):
     """Raised when a garbage-collection pass is requested while another is
     already in progress. Two concurrent sweeps over the same object store
     would race on delete()'s exists-then-unlink check and could disagree

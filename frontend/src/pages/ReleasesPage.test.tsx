@@ -55,6 +55,10 @@ const RELEASE: Release = {
   yanked_reason: null,
   file_name: 'release-v1.civex.zip',
   compare_in_background: false,
+  views: ['civex', 'bagit', 'datapackage', 'datacite'],
+  descriptions: true,
+  view_options: [],
+  view_problems: {},
 }
 
 const CITATION = {

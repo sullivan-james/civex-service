@@ -10,6 +10,76 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- A release that holds workflow code is held back until its maker confirms
+  they have looked at the files (`POST /api/releases/{name}/code-review`
+  with the list's `hash`, and in `include` any flagged file that holds no
+  secret; the release's `code` lists the files, flagged ones first with the
+  line, and `GET /api/releases/{name}/code/{path}` gives one's text). It
+  can't be published or deposited before then: `CodeReviewNeeded`, a
+  `ConflictError` (409), the new base of every 409 error. A release made
+  before that holds workflows asks for the same look.
+- Every way a release leaves (bundle download, saved copy, Civex copy,
+  deposit) goes through one filter: descriptions off and secret-looking
+  workflow files are left out everywhere, and `release.json` names what was
+  (`left_out`). A release zip is the same bytes each time it is made.
+- The secret check finds more and flags less code: a value given to a
+  secret's name (PGPASSWORD, DB_PW, api_key, MAPBOX_KEY; not keyword,
+  bypass, primary_key), never a call, an index or a reference; a hash on
+  its own is no key. Files over 1 MiB or not text are not read.
+- `Project.views_budget`: how many bytes of release views a host keeps
+  cached.
+- Yanking a release asks for its name to be typed (`POST
+  /api/releases/{name}/yank?confirm=<name>`, 422 without it): it can't be
+  undone. A published release's code choices can't change (409); one made
+  before code was listed is looked at once.
+- Cached release views are kept under a byte budget a host may set
+  (least recently used go first), and a host can remove a project's cached
+  views (`ReleaseService.purge_views`) before deleting it.
+
+- **A release's folder or zip is a valid BagIt bag (RFC 8493).** `bagit.txt`,
+  `bag-info.txt` (the release's own date, so the same release makes the same
+  bag; Payload-Oxum; its DOI or the project's id; the citation's publisher;
+  the first author as contact; its description), `manifest-sha256.txt` over
+  everything under `data/` and `tagmanifest-sha256.txt`. The files are under
+  `data/files/`, with `release.json`, `CITATION.cff`, `datacite.json` and the
+  records (`bundle.civex.zip`) beside them in `data/`. Removing the export
+  removes the bag's files too.
+- **A release says which formats it comes in.** A release offers views (the
+  Civex copy, BagIt, Data Package, DataCite; all of them by default, and for
+  every release made before): `views` on `POST /releases`, `PATCH
+  /releases/{name}` and the release (with `view_options` and
+  `view_problems`), and **Formats** on the release's page. Every folder, zip
+  and deposit of it gives exactly that set, made from the frozen release the
+  same way every time, kept only as one cached copy per release (under the
+  host's scratch folder, made again when its citation, DOI or views change).
+  `release.json` names each view with its version and hash. The Civex copy is
+  the allowlisted copy a deposit sends (`bundle.civex.zip`, also in a
+  deposit, which no longer calls it `civex-release.zip`); a folder export no
+  longer takes `with_copy`. A deposit is the release in the same formats,
+  each file once: unzip its zips where the rest were downloaded and it is
+  the release's folder (with BagIt, a valid bag, whose small documentation
+  files also go as they are so the repository previews them). Its README lists the
+  formats as the release's page does. `descriptions` (default on, also on
+  `POST`/`PATCH /releases`) is one switch for whether kinds' and fields'
+  descriptions and terms go with every format, the Civex copy and a deposit
+  (its data dictionary and DataCite technical information). The Civex copy
+  carries the release's workflows and their scripts (image and secret
+  names included, never a secret's value), leaving out any file that looks
+  like it holds a secret (`view_problems` names it). A reference
+  to a record outside the release gets no foreign key in the Data Package
+  (`civex:outsideRelease`). A bag's tag manifest lists the export's marker
+  and `MISSING.txt`. Two exports at once never remove a cached copy the
+  other is reading.
+- **A Frictionless Data Package (v2) in every release folder and zip.**
+  `data/datapackage.json` with a table per kind (`data/tables/<kind>.csv`:
+  id, parent and fields) and its Table Schema (types,
+  choices, limits, required, foreign keys for parents and references, unique
+  keys, `civex:` properties for units, precision and the rest), each file with
+  its sha256, size and media type, and the citation's title, version,
+  licence, contributors and keywords, and the fields' descriptions.
+  Frictionless is a supported standard of the crosswalk: an adapter
+  that round-trips a design, every registry cell checked against the spec.
+
 - **A project's citation, typed, and frozen into each release; DataCite
   metadata.** A host keeps one citation per project (never synced; `GET`/
   `PATCH /citation`, the app's Citation page under Releases): authors and

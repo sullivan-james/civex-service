@@ -20,6 +20,8 @@ import {
   WithdrawReleaseDialog,
   YankReleaseDialog,
 } from '../components/releases/ReleaseDialogs'
+import { ReleaseCode } from '../components/releases/ReleaseCode'
+import { ReleaseViews } from '../components/releases/ReleaseViews'
 import {
   compareRelease,
   deepVerify,
@@ -178,6 +180,8 @@ export default function ReleasePage() {
               )}
               <Citation name={release.name} />
               <Manifest release={release} />
+              {!yanked && <ReleaseCode release={release} />}
+              {!yanked && <ReleaseViews release={release} />}
               {!yanked && <Files release={release} />}
               {!yanked && <Verify name={release.name} />}
             </div>

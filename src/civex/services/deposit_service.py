@@ -1,9 +1,9 @@
 """Deposit a published release in a research repository, and carry on where a
 stopped deposit left off.
 
-`DepositService` builds the package (`domain/deposit.py`: README, tables,
-data dictionary, the files zipped, the checksums, the citation and the
-release's records in Civex's own format) and sends it through any
+`DepositService` builds the package (the release as its download gives it,
+in the formats it offers, flattened: `release_package.flatten`; with the
+deposit's README and data dictionary from `domain/deposit.py`) and sends it through any
 `DepositTarget` (`services/deposit_target.py`). Everything it needs to carry on
 is in a `DepositState` the caller stores (`on_state` is called after each
 step), so a stopped deposit sends only what is left, and a published one is
@@ -35,9 +35,9 @@ from typing import Any, BinaryIO, cast
 from civex.domain import deposit as rules
 from civex.domain import permissions
 from civex.domain import release as release_rules
+from civex.domain import release_views
 from civex.domain.exceptions import NotAllowedError, ValidationError
 from civex.domain.permissions import Permissions
-from civex.domain.tables import TableSpec
 from civex.services.archive import write_zip
 from civex.services.deposit_target import (
     GONE,
@@ -50,7 +50,8 @@ from civex.services.deposit_target import (
     SentFile,
     UploadFile,
 )
-from civex.services.release_service import BAG_MANIFEST, ReleaseService
+from civex.services import release_package as package
+from civex.services.release_service import ReleaseService
 
 # (what is being sent, bytes sent so far, bytes in all)
 OnProgress = Callable[[str, int, int], None]
@@ -450,8 +451,8 @@ class DepositService:
                 files,
                 selection,
             ):
-                # One table for each kind of record, beside the files.
-                selection = dataclasses.replace(selection, tables=[TableSpec()])
+                # The tables of its Data Package, when it offers one.
+                selection = self._releases.with_tables(name, selection)
                 plan = files.plan_whole(selection, fetch=True, scratch=Path(tmp))
                 try:
                     yield _Package(
@@ -473,7 +474,13 @@ class DepositService:
 
 class _Package:
     """One release laid out as a deposit: what is in it, and how to make each
-    file when it is its turn."""
+    file when it is its turn. It is the release as its download gives it,
+    with the views it offers, made by the same writer
+    (`ReleaseService.write_bag`) and flattened by one rule
+    (`release_package.flatten`): every file goes once, and unzipping the zips
+    beside the rest gives the release's folder (with BagIt ticked, a valid
+    bag). Beside it go the deposit's own README, data dictionary and, when
+    asked for, how the data was processed."""
 
     def __init__(
         self,
@@ -494,6 +501,11 @@ class _Package:
         self._access, self._selection, self._plan = files, selection, plan
         self.tmp = tmp
         self.problems = rules.readiness(meta, limits)
+        if svc._releases.code_needs_a_look(release):
+            self.problems.append(
+                "The release holds workflow code no one has confirmed looking "
+                "at: look at its files on the release's page first."
+            )
         if not plan.complete:
             missing = plan.total - plan.available
             self.problems.append(
@@ -501,50 +513,45 @@ class _Package:
                 "be deposited."
             )
         self._entries = files.zip_entries(plan)
-        (self.tmp / "tables").mkdir()
-        taken: set[str] = set()
-        self._tables = [
-            (rules.table_name(rel, taken), path)
-            for rel, path in files.write_tables(selection, plan, self.tmp / "tables")
-        ]
-        self._structure = self._read_structure()
+        self._bag = release_views.BAGIT in release.views
+        # The release's structure as it publishes it (descriptions or not).
+        self._structure = facts.structure or {}
         self._dictionary = rules.render_fields_csv(self._structure)
         self.processing_text: str | None = None
         if processing:
             self.processing_text = self._processing()
-        # The attached files go as they are when the whole package fits the
+        self._release: list[tuple[str, Path]] = []  # as it is sent, by name
+        self._zipped: list[tuple[str, Path]] = []  # in the first zip
+        self._prefix = ""
+        self._views: list[str] = []
+        self._write_release(None)
+        # The stored files go as they are when nothing needs their folders
+        # (no bag, no Data Package) and the whole package fits the
         # repository's limit on files; else zipped in parts.
-        others = (
-            4  # README, manifest, release.json, CITATION.cff
-            + 1  # the copy of the records
-            + len(self._tables)
-            + (1 if self._dictionary.count("\n") > 1 else 0)
-            + (1 if self.processing_text else 0)
-        )
-        self.loose_files = svc.loose is not False and rules.files_go_loose(
-            others + 1,
-            len(self._entries),
-            limits,  # + files-index.csv
+        self.loose_files = (
+            svc.loose is not False
+            and not self._zipped
+            and not self._bag
+            and rules.files_go_loose(
+                len(self._release) + 4,  # README, fields, processing, index
+                len(self._entries),
+                limits,
+            )
         )
         self._ranges: list[range] = []
         self._parts: list[str] = []
         self._data: list[tuple[str, Any]] = []  # loose: (name, FileRef)
         if self.loose_files:
-            used = {k.lower() for k, _ in self._tables}
+            used = {k.lower() for k, _ in self._release}
             self._data = [
                 (rules.flat_name(path, used), ref) for path, ref in self._entries
             ]
-        elif self._entries:
+        elif self._entries or self._zipped:
             total = sum(ref.size for _, ref in self._entries)
             limit = limits.max_files or 1000
-            self._ranges = rules.split_parts(
-                (ref.size for _, ref in self._entries),
-                rules.part_size_for(total, max(limit - 20, 1), svc.part_bytes),
+            self._lay_parts(
+                rules.part_size_for(total, max(limit - 20, 1), svc.part_bytes)
             )
-            self._parts = [
-                rules.part_name(i + 1, len(self._ranges))
-                for i in range(len(self._ranges))
-            ]
         self._loose: dict[str, Path] = {}
         # Split across several records: the files each holds (else empty).
         self.records: list[list[str]] = []
@@ -554,21 +561,28 @@ class _Package:
             fit = self._split(limits)
         self.problems += fit
 
+    def _lay_parts(self, part_bytes: int) -> None:
+        """The zips: the stored files in parts of about `part_bytes`, the
+        release's own zipped files (`flatten`) at the front of the first."""
+        self._ranges = rules.split_parts(
+            (ref.size for _, ref in self._entries), part_bytes
+        )
+        if not self._ranges and self._zipped:
+            self._ranges = [range(0, 0)]
+        self._parts = [
+            rules.part_name(i + 1, len(self._ranges)) for i in range(len(self._ranges))
+        ]
+
     def _split(self, limits: rules.TargetLimits) -> list[str]:
         """Lay the package out over several records: the files zipped in parts
         of the usual size, the small files and the first parts in record 1,
         then whole parts per record. What still stops it, per record."""
         self.loose_files, self._data = False, []
         self.records = [[]]  # split: the README says so from the start
-        self._ranges = rules.split_parts(
-            (ref.size for _, ref in self._entries), self.svc.part_bytes
-        )
-        self._parts = [
-            rules.part_name(i + 1, len(self._ranges)) for i in range(len(self._ranges))
-        ]
+        self._lay_parts(self.svc.part_bytes)
         self.write_loose(None)
         small = [(k, p.stat().st_size) for k, p in self._loose.items()]
-        sizes = [self._bytes(r) for r in self._ranges]
+        sizes = [self._bytes(i, r) for i, r in enumerate(self._ranges)]
         groups = rules.group_records(
             sum(n for _, n in small),
             len(small),
@@ -610,16 +624,29 @@ class _Package:
         self.problems += problems
         return text
 
-    def _read_structure(self) -> dict[str, Any]:
-        with self.svc._releases.open_bundle(self.name) as (_, f):
-            with zipfile.ZipFile(f) as zf:
-                if release_rules.STRUCTURE_JSON in zf.namelist():
-                    return json.loads(zf.read(release_rules.STRUCTURE_JSON))
-        return {}
+    def _write_release(self, doi: str | None) -> None:
+        """The release as its download lays it out (its stored files apart),
+        with `doi` once one is reserved, flattened for the repository."""
+        folder = self.tmp / "release"
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir()
+        written = self.svc._releases.write_bag(
+            self.name,
+            folder,
+            self._plan,
+            access=self._access,
+            selection=self._selection,
+            doi=doi,
+        )
+        self._release, self._zipped, self._prefix = package.flatten(written, self._bag)
+        with open(folder / "data" / release_rules.RELEASE_JSON, encoding="utf-8") as f:
+            self._views = [v["view"] for v in json.load(f).get("views") or []]
 
     def write_loose(self, doi: str | None) -> None:
-        """The small files that go beside the zips (they preview at the
+        """The files that go beside the zips (they preview at the
         repository). Written again once the DOI is known."""
+        if doi:
+            self._write_release(doi)
         facts = self.facts if not doi else _with_doi(self.facts, doi)
         out = self.tmp / "loose"
         out.mkdir(exist_ok=True)
@@ -627,12 +654,12 @@ class _Package:
             rules.render_readme(
                 facts,
                 self.release.counts,
-                [k for k, _ in self._tables],
                 self._parts,
                 bool(self._dictionary.count("\n") > 1),
                 loose_files=self.loose_files,
                 processing=bool(self.processing_text),
                 split=bool(self.records),
+                views=self._views,
             ),
             encoding="utf-8",
         )
@@ -640,8 +667,6 @@ class _Package:
         if self._dictionary.count("\n") > 1:
             (out / rules.FIELDS_CSV).write_text(self._dictionary, encoding="utf-8")
             loose[rules.FIELDS_CSV] = out / rules.FIELDS_CSV
-        for key, path in self._tables:
-            loose[key] = path
         if self.processing_text:
             (out / rules.PROCESSING).write_text(self.processing_text, encoding="utf-8")
             loose[rules.PROCESSING] = out / rules.PROCESSING
@@ -654,41 +679,32 @@ class _Package:
                 encoding="utf-8",
             )
             loose[rules.FILES_INDEX] = out / rules.FILES_INDEX
-        for member, path in self.svc._releases.write_bag(
-            self.name, out, self._plan, doi=doi
-        ):
+        for member, path in self._release:
             loose[member] = path
-        copy = out / rules.COPY_NAME
-        if not copy.exists():
-            # The records in Civex's own format, from the allowlist: the
-            # release's bundle itself is not sent as it is.
-            with self.svc._releases.open_bundle(self.name) as (_, source):
-                with (
-                    zipfile.ZipFile(source) as src,
-                    zipfile.ZipFile(copy, "w", zipfile.ZIP_DEFLATED) as dst,
-                ):
-                    rules.public_copy(src, dst)
-        loose[rules.COPY_NAME] = copy
         self._loose = loose
 
-    def _bytes(self, r: range) -> int:
-        """The size of the files of one zip part (before zipping)."""
+    def _bytes(self, index: int, r: range) -> int:
+        """The size of the files of zip part `index` (before zipping)."""
+        extra = sum(p.stat().st_size for _, p in self._zipped) if index == 0 else 0
         if hasattr(self._entries, "size"):
-            return int(self._entries.size(r.start, r.stop))
-        return sum(ref.size for _, ref in self._entries[r.start : r.stop])
+            return extra + int(self._entries.size(r.start, r.stop))
+        return extra + sum(ref.size for _, ref in self._entries[r.start : r.stop])
 
     def _run(self, r: range) -> Iterator[tuple[str, Any]]:
-        """The files of one zip part, read as they are zipped."""
+        """The stored files of one zip part, at their path in it, read as
+        they are zipped."""
         if hasattr(self._entries, "run"):
-            return cast(Iterator[tuple[str, Any]], self._entries.run(r.start, r.stop))
-        return iter(self._entries[r.start : r.stop])
+            run = cast(Iterator[tuple[str, Any]], self._entries.run(r.start, r.stop))
+        else:
+            run = iter(self._entries[r.start : r.stop])
+        return ((self._prefix + path, ref) for path, ref in run)
 
     def listing(self) -> list[rules.PackageFile]:
         files = [rules.PackageFile(k, p.stat().st_size) for k, p in self._loose.items()]
         for key, ref in self._data:
             files.append(rules.PackageFile(key, ref.size))
-        for part, r in zip(self._parts, self._ranges):
-            files.append(rules.PackageFile(part, self._bytes(r)))
+        for i, (part, r) in enumerate(zip(self._parts, self._ranges)):
+            files.append(rules.PackageFile(part, self._bytes(i, r)))
         return files
 
     def items(self) -> Iterator[_Item]:
@@ -700,11 +716,11 @@ class _Package:
             )
         for key, ref in self._data:
             yield _Item(key, ref.size, functools.partial(self._loose_file, key, ref))
-        for part, r in zip(self._parts, self._ranges):
+        for i, (part, r) in enumerate(zip(self._parts, self._ranges)):
             yield _Item(
                 part,
-                self._bytes(r),
-                functools.partial(self._zip, part, r),
+                self._bytes(i, r),
+                functools.partial(self._zip, part, i, r),
                 built=True,
                 lookup=functools.partial(self.sources, r),
             )
@@ -745,7 +761,12 @@ class _Package:
 
     @contextmanager
     def _zip(
-        self, part: str, r: range, sources: Any = None, built: OnBuilt | None = None
+        self,
+        part: str,
+        index: int,
+        r: range,
+        sources: Any = None,
+        built: OnBuilt | None = None,
     ) -> Iterator[UploadFile]:
         """Zip part `part`: the files stored as they are (they are mostly
         compressed already; deflating them costs the CPU and gains little),
@@ -759,8 +780,10 @@ class _Package:
                     cast(BinaryIO, out),
                     sources or self.svc._files,
                     self._run(r),
+                    extra_members=self._zipped if index == 0 else (),
                     on_file=built,
                     compression=zipfile.ZIP_STORED,
+                    fixed_date=True,
                 )
             yield UploadFile(
                 part, path, out.size, out.md5.hexdigest(), out.sha.hexdigest()
@@ -930,7 +953,6 @@ def fingerprint(key: str, path: Path) -> UploadFile:
 
 
 __all__ = [
-    "BAG_MANIFEST",
     "DepositPlan",
     "DepositResult",
     "DepositService",

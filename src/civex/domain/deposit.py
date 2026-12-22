@@ -12,16 +12,17 @@ repository's own wire format is `domain/deposit_targets.py`; talking to one is
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import math
 import re
-import shutil
 import zipfile
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 from civex.domain import release as rules
+from civex.domain import release_views
 from civex.domain.citation import Funding, Licence, Party, RelatedIdentifier
 from civex.domain.exceptions import ValidationError
 
@@ -31,7 +32,7 @@ README = "README.md"
 FIELDS_CSV = "fields.csv"
 # Repositories keep files by name, with no folders: a table is `data-<name>.csv`.
 DATA_PREFIX = "data-"
-COPY_NAME = "civex-release.zip"
+COPY_NAME = release_views.COPY_NAME
 # The files a release cites, zipped, because a repository takes a limited
 # number of files and a zip keeps the record folders. One zip when it is
 # small, `files-001.zip`, `files-002.zip`... when it is split.
@@ -79,11 +80,15 @@ _RESERVED = {
         "fields.csv",
         "files-index.csv",
         "processing.md",
-        "manifest-sha256.txt",
         "release.json",
         "CITATION.cff",
         "datacite.json",
-        "civex-release.zip",
+        "datapackage.json",
+        "bagit.txt",
+        "bag-info.txt",
+        "manifest-sha256.txt",
+        "tagmanifest-sha256.txt",
+        release_views.COPY_NAME,
     )
 }
 
@@ -413,7 +418,19 @@ def render_fields_csv(structure: dict[str, Any]) -> str:
     required, its unit and the values it allows."""
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\n")
-    w.writerow(["kind", "field", "label", "type", "required", "unit", "choices"])
+    w.writerow(
+        [
+            "kind",
+            "field",
+            "label",
+            "type",
+            "required",
+            "unit",
+            "choices",
+            "description",
+            "term",
+        ]
+    )
     for schema in structure.get("schemas") or []:
         for f in schema.get("fields") or []:
             r = f.get("restrictions") or {}
@@ -429,6 +446,8 @@ def render_fields_csv(structure: dict[str, Any]) -> str:
                     "yes" if f.get("required") else "",
                     r.get("unit") or "",
                     "; ".join(str(c) for c in choices),
+                    f.get("description") or "",
+                    f.get("term") or "",
                 ]
             )
     return out.getvalue()
@@ -437,16 +456,18 @@ def render_fields_csv(structure: dict[str, Any]) -> str:
 def render_readme(
     facts: rules.CitationFacts,
     counts: dict[str, Any],
-    tables: list[str],
     parts: list[str],
     has_dictionary: bool,
     *,
     loose_files: bool = False,
     processing: bool = False,
     split: bool = False,
+    views: Iterable[str] = (),
 ) -> str:
     """README.md for the deposit: what this is, who made it, how to cite it
-    (with its DOI when `facts.doi` is set) and what each file holds."""
+    (with its DOI when `facts.doi` is set), the formats it comes in (the
+    release's `views`, as its page lists them) and how its files go
+    together."""
     lines = [f"# {facts.title}", ""]
     if facts.description:
         lines += [facts.description.strip(), ""]
@@ -477,17 +498,44 @@ def render_readme(
         bits.append(f"{counts['files']:,} files")
     if bits:
         lines += [", ".join(bits) + ".", ""]
-    for t in tables:
-        lines.append(f"- `{t}`: a table of one kind of record.")
-    if has_dictionary:
-        lines.append(
-            f"- `{FIELDS_CSV}`: what each column means (type, unit, allowed values)."
-        )
+    offered = set(views)
+    shown = [v for v in release_views.VIEWS if v.key in offered]
+    if shown:
+        lines += ["It comes in these formats:", ""]
+        for v in shown:
+            where = release_views.FILES_OF.get(v.key)
+            lines.append(
+                f"- **{v.label}**" + (f" ({where})" if where else "") + f": {v.line}."
+            )
+        lines.append("")
+    lines += [
+        "`release.json` (the release's details, each format's version and "
+        "checksum) and `CITATION.cff` (its citation) come with every format.",
+        "",
+    ]
     if parts:
         where = ", ".join(f"`{p}`" for p in parts)
+        whole = (
+            "a BagIt bag: `bagit.py --validate` checks every file"
+            if release_views.BAGIT in offered
+            else "its folder"
+        )
+        lines += [
+            f"Download every file into one folder and unzip {where} there: "
+            f"you then have the release as its own download gives it ({whole}).",
+            "",
+        ]
+        if release_views.BAGIT in offered:
+            lines += [
+                "`release.json`, `CITATION.cff`, `datacite.json` and "
+                "`datapackage.json` beside the zips are copies of those in the "
+                "bag's `data/` folder, so they can be read here.",
+                "",
+            ]
+    if has_dictionary:
         lines.append(
-            f"- {where}: the files the records refer to, in folders that follow "
-            "the records. Paths in the tables are paths inside the zip."
+            f"- `{FIELDS_CSV}`: what each column means (type, unit, allowed "
+            "values, description)."
         )
     if split:
         lines.append(
@@ -508,11 +556,6 @@ def render_readme(
         )
     lines += _left_out(counts.get("omitted"))
     lines += [
-        "- `manifest-sha256.txt`, `release.json`, `CITATION.cff` (and `datacite.json` "
-        "when the citation names a publisher): a checksum for every file, the "
-        "release's details, its citation and its DataCite metadata record.",
-        f"- `{COPY_NAME}`: the records in Civex's own format. Import it in Civex "
-        "to get the project back, with its structure.",
         "",
         f"Content hash: `{facts.content_hash}`",
         "",
@@ -557,12 +600,17 @@ def _left_out(omitted: Any) -> list[str]:
 
 # -- what leaves the project: an allowlist -------------------------------------
 #
-# A deposit carries schemas and data only: no audit or history, no people but
-# the authors the person typed in, nothing secret. Each file of the package is
-# made from the fields named here; whatever is not named is not carried.
+# Every view of a release (its Civex copy, a deposit) carries what describes
+# the data: schemas, collections, records, workflows and their step scripts,
+# with descriptions unless the release leaves them out. What stays behind is
+# what is private to the project or its people: who did what and when beyond
+# the records' own dates (history, accounts, `created_by`), where it syncs
+# (positions, server), how it was withdrawn or yanked, any member or key not
+# named here, and any workflow file that looks like it holds a secret.
 
 _BUNDLE_MANIFEST = (
     "format",
+    "project_id",
     "civex_version",
     "exported_at",
     "schemas",
@@ -581,6 +629,9 @@ _RECORD_LINE = (
     "updated_at",
 )
 _RELEASE_JSON = (
+    "left_out",
+    "views",
+    "descriptions",
     "name",
     "title",
     "description",
@@ -601,6 +652,8 @@ _VERBATIM = (
     "omitted-files.jsonl",
     "release-rules.json",
 )
+#: The bundle's workflow members: the workflows and their steps' scripts.
+_CODE = ("workflows/", "steps/")
 
 
 def _only(raw: Any, keys: tuple[str, ...]) -> dict[str, Any]:
@@ -615,117 +668,418 @@ def public_release_json(raw: Any) -> dict[str, Any]:
     return out
 
 
-def public_copy(src: zipfile.ZipFile, dst: zipfile.ZipFile) -> list[str]:
-    """Copy a release's bundle of records to `dst`, member by member, carrying
-    only what is on the allowlist (fields of the structure, the records, the
-    release's own details) and nothing else: no workflows, no unknown member,
-    no unlisted key in a JSON member. Returns the names left out. Streams the
-    records, so memory does not grow with their number."""
-    left_out: list[str] = []
-    names = set(src.namelist())
-    for name in src.namelist():
-        if name.endswith("/"):
+#: A fixed date for every member written, so the same release gives the same
+#: bytes every time (a release view is generated, never kept).
+FIXED_DATE = (1980, 1, 1, 0, 0, 0)
+#: The most bytes one chunk of `public_members` holds (a line longer than
+#: this is a chunk of its own): what a caller streaming it holds at once.
+CHUNK_BYTES = 1 << 16
+
+
+def public_members(
+    src: zipfile.ZipFile,
+    descriptions: bool = True,
+    left_out: list[str] | None = None,
+    code: dict[str, Any] | None = None,
+    confirmed: dict[str, Any] | None = None,
+) -> Iterator[tuple[str, Iterator[bytes]]]:
+    """The members of a release's bundle as they may leave the project, each
+    (name, its bytes in chunks): only what is on the allowlist (the
+    structure, the records, the workflows and their scripts, the release's
+    own details), no unknown member, no unlisted key in a JSON member, no
+    workflow file `left_out_code` keeps back (`code`: the release's listing,
+    read from `src` when it has none yet; `confirmed`: its maker's
+    confirmation). Without
+    `descriptions`, kinds', fields' and collections' descriptions and terms
+    are left out too (and the bundle's own datacite.json, whose technical
+    information names them). `bundle.json` and `release.json` come last;
+    `release.json` names what was left out that the release holds
+    (`left_out`), so its content hash is not mistaken for this copy's. The
+    names left out are added to `left_out`. Every way a release leaves the
+    project goes through this: its Civex copy, its bundle download, a saved
+    copy, a deposit."""
+    dropped: list[str] = [] if left_out is None else left_out
+    if not code or "files" not in code:
+        code = code_listing(src)
+    secret = left_out_code(code, confirmed)
+    changed: list[str] = []
+    if not descriptions:
+        changed.append("descriptions")
+    changed += secret
+
+    def one(data: bytes) -> Iterator[bytes]:
+        yield data
+
+    def lines(name: str) -> Iterator[bytes]:
+        with src.open(name) as f:
+            batch = bytearray()
+            for raw_line in f:
+                if not raw_line.strip():
+                    continue
+                line = _only(json.loads(raw_line), _RECORD_LINE)
+                data = (
+                    json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n"
+                ).encode("utf-8")
+                if batch and len(batch) + len(data) > CHUNK_BYTES:
+                    yield bytes(batch)
+                    batch = bytearray()
+                batch += data
+            if batch:
+                yield bytes(batch)
+
+    def stream(name: str) -> Iterator[bytes]:
+        with src.open(name) as f:
+            while chunk := f.read(CHUNK_BYTES):
+                yield chunk
+
+    workflows = 0
+    names = src.namelist()
+    for name in names:
+        if name.endswith("/") or name in ("bundle.json", rules.RELEASE_JSON):
             continue
-        if name == "bundle.json":
-            raw = json.loads(src.read(name))
-            kept = _only(raw, _BUNDLE_MANIFEST)
-            if "workflows" in kept:
-                kept["workflows"] = 0
-            dst.writestr(name, json.dumps(kept, indent=1))
-        elif name == rules.STRUCTURE_JSON:
-            dst.writestr(
-                name,
-                json.dumps(
-                    rules.public_structure(json.loads(src.read(name))), indent=1
-                ),
-            )
-        elif name == rules.RELEASE_JSON:
-            dst.writestr(
-                name,
-                json.dumps(public_release_json(json.loads(src.read(name))), indent=1),
-            )
+        if name == rules.STRUCTURE_JSON:
+            structure = rules.public_structure(json.loads(src.read(name)), descriptions)
+            yield name, one(json.dumps(structure, indent=1).encode("utf-8"))
         elif name == "records.jsonl":
-            with src.open(name) as f, dst.open(name, "w", force_zip64=True) as out:
-                for raw_line in f:
-                    if not raw_line.strip():
-                        continue
-                    line = _only(json.loads(raw_line), _RECORD_LINE)
-                    out.write(
-                        (
-                            json.dumps(line, ensure_ascii=False, separators=(",", ":"))
-                            + "\n"
-                        ).encode("utf-8")
-                    )
-        elif name in _VERBATIM:
-            # Streamed: the record hashes grow with the records.
-            with src.open(name) as f, dst.open(name, "w", force_zip64=True) as out:
-                shutil.copyfileobj(f, out, 1 << 16)
+            yield name, lines(name)
+        elif name.startswith(_CODE) and name not in secret:
+            yield name, stream(name)
+            workflows += name.startswith("workflows/")
+        elif name in _VERBATIM and (descriptions or name != rules.DATACITE_JSON):
+            yield name, stream(name)  # the record hashes grow with the records
         else:
-            left_out.append(name)
-    del names
+            dropped.append(name)
+    if rules.RELEASE_JSON in names:
+        release = public_release_json(json.loads(src.read(rules.RELEASE_JSON)))
+        if changed:
+            release["left_out"] = changed
+        yield rules.RELEASE_JSON, one(json.dumps(release, indent=1).encode("utf-8"))
+    if "bundle.json" in names:
+        kept = _only(json.loads(src.read("bundle.json")), _BUNDLE_MANIFEST)
+        if not descriptions:
+            for key in ("schemas", "collections"):
+                if isinstance(kept.get(key), list):
+                    kept[key] = [rules.undescribed(x) for x in kept[key]]
+        if "workflows" in kept:
+            kept["workflows"] = workflows
+        yield "bundle.json", one(json.dumps(kept, indent=1).encode("utf-8"))
+
+
+#: The most bytes of a workflow file the secret check reads: a bigger one
+#: (or one that is not text) is listed as not checked, and not flagged.
+SCAN_BYTES = 1 << 20
+#: What `releases.code` holds for a release made before code was listed,
+#: until its bundle is read (`ReleaseService.code_of`).
+CODE_UNREAD: dict[str, Any] = {"unread": True}
+
+
+def _look_at(src: zipfile.ZipFile, info: zipfile.ZipInfo) -> dict[str, Any]:
+    """One workflow file of a bundle as its listing names it: its sha256
+    (read in chunks), size, and what the secret check found on which line
+    (`checked` false when it was too big or not text to read)."""
+    digest, head = hashlib.sha256(), bytearray()
+    small = info.file_size <= SCAN_BYTES
+    with src.open(info) as f:
+        while chunk := f.read(CHUNK_BYTES):
+            digest.update(chunk)
+            if small:
+                head += chunk
+    entry: dict[str, Any] = {
+        "name": info.filename,
+        "sha256": digest.hexdigest(),
+        "size": info.file_size,
+        "checked": False,
+        "flag": None,
+        "line": None,
+    }
+    try:
+        text = bytes(head).decode("utf-8") if small else ""
+    except UnicodeDecodeError:
+        return entry
+    if small and "\0" not in text:
+        entry["checked"] = True
+        if found := secret_finding(text):
+            entry["flag"], entry["line"] = found.what, found.line
+    return entry
+
+
+def code_listing(src: zipfile.ZipFile) -> dict[str, Any] | None:
+    """The workflow files a release's bundle holds (`workflows/`, `steps/`),
+    for the person making it to look at before it is published: each as
+    `_look_at` lists it, those flagged first; and a hash of the whole list,
+    which a confirmation names. None when it holds no code."""
+    files = [
+        _look_at(src, info)
+        for info in src.infolist()
+        if not info.is_dir() and info.filename.startswith(_CODE)
+    ]
+    if not files:
+        return None
+    files.sort(key=lambda f: (f["flag"] is None, f["name"]))
+    text = json.dumps(files, sort_keys=True, separators=(",", ":"))
+    return {"hash": hashlib.sha256(text.encode("utf-8")).hexdigest(), "files": files}
+
+
+def left_out_code(
+    code: dict[str, Any] | None, confirmed: dict[str, Any] | None
+) -> list[str]:
+    """The workflow files that never leave the project: those the secret
+    check flagged, except any the maker, confirming this very listing, said
+    holds no secret (`include`). The one place this is decided."""
+    files = (code or {}).get("files") or []
+    seen = confirmed or {}
+    kept = (
+        set(seen.get("include") or [])
+        if seen.get("hash") == (code or {}).get("hash")
+        else set()
+    )
+    return sorted(f["name"] for f in files if f["flag"] and f["name"] not in kept)
+
+
+def member_entry(name: str, compression: int) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo(name, date_time=FIXED_DATE)
+    info.compress_type = compression
+    return info
+
+
+def write_members(
+    dst: zipfile.ZipFile,
+    members: Iterable[tuple[str, Iterable[bytes]]],
+    compression: int,
+) -> Iterator[str | None]:
+    """Write (name, chunks) members to `dst`, streamed, each with the fixed
+    date: yields None after each chunk (a caller streaming `dst` drains it
+    then) and the member's name once it is written."""
+    for name, chunks in members:
+        entry = member_entry(name, compression)
+        with dst.open(entry, "w", force_zip64=True) as out:
+            for chunk in chunks:
+                out.write(chunk)
+                yield None
+        yield name
+
+
+def public_copy(
+    src: zipfile.ZipFile,
+    dst: zipfile.ZipFile,
+    descriptions: bool = True,
+    code: dict[str, Any] | None = None,
+    confirmed: dict[str, Any] | None = None,
+) -> list[str]:
+    """Write `public_members` of a release's bundle to `dst`, streamed, so
+    memory does not grow with the records. Returns the names left out."""
+    left_out: list[str] = []
+    members = public_members(src, descriptions, left_out, code, confirmed)
+    for _ in write_members(dst, members, dst.compression):
+        pass
     return left_out
 
 
 # -- how the data was processed (opt in) ---------------------------------------
 
-_SECRET_WORD = r"(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth(?:orization)?|credential)s?"
+# What counts as a secret: a value given to a secret's name (on a name
+# boundary: PGPASSWORD, DB_PW, api_key, MAPBOX_KEY; not bypass, keyword,
+# monkey, primary_key), never code (a call, an index, a reference, a
+# placeholder, yes/no or a number); and keys in shapes that are nothing else.
+_SECRET_WORDS = ("password", "passwd", "passphrase", "secret", "token", "credential")
+_SHORT_WORDS = {"pass", "pw", "pwd", "passwords", "tokens", "credentials"}
+_WORDS = _SHORT_WORDS | set(_SECRET_WORDS) | {"key", "api_key", "apikey"}
+# A key is a secret's name only with one of these before it (api_key,
+# accessKey), or in an environment variable's capitals (MAPBOX_KEY).
+_KEY_KINDS = {
+    "api",
+    "access",
+    "secret",
+    "private",
+    "client",
+    "signing",
+    "encryption",
+    "master",
+    "license",
+    "licence",
+    "app",
+    "auth",
+}
+# A name ending in one of these is about a secret, not one (token_file,
+# secret_name, password_env, api_key_id).
+_ABOUT = {
+    "file",
+    "path",
+    "name",
+    "names",
+    "env",
+    "var",
+    "id",
+    "ids",
+    "type",
+    "url",
+    "uri",
+    "dir",
+    "count",
+    "length",
+    "size",
+    "limit",
+    "len",
+    "max",
+    "min",
+    "field",
+    "column",
+    "header",
+    "ref",
+    "hint",
+    "prompt",
+    "label",
+    "secrets",
+}
+_NOT_VALUES = {
+    "true",
+    "false",
+    "null",
+    "none",
+    "yes",
+    "no",
+    "lambda",
+    "self",
+    "str",
+    "bytes",
+    "string",
+    "required",
+    "optional",
+}
+_GIVEN = re.compile(
+    r"(?:--(?P<opt>[A-Za-z][\w-]*)[= ]+"
+    r"|(?<![\w.-])(?P<name>[A-Za-z_][\w.-]*)[\"']?\]?(?P<gap>[ \t]*(?P<sep>[:=])[ \t]*))"
+    r"(?P<quote>[\"']?)(?P<value>[^\s\"'`,;)}\]]+)"
+)
 _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "an address with a user name and password in it",
-        re.compile(r"[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@", re.I),
-    ),
-    (
-        "a password, key or token written out",
         re.compile(
-            rf"(?:^|[\s\"'_.-]){_SECRET_WORD}[\"']?\s*[:=]\s*[\"']?(?![\"'$<{{(])(?!\d+\b)[^\s\"']{{4,}}",
+            r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^\s/:@]+:(?!(?:pass|password|secret|\*+)@)[^\s/@]+@",
             re.I,
-        ),
-    ),
-    (
-        "a password, key or token given as an option",
-        re.compile(
-            rf"--[a-z-]*{_SECRET_WORD}[= ]+(?![-$<{{(])(?!\d+\b)[^\s]{{4,}}", re.I
         ),
     ),
     (
         "a user name and password given as an option",
         re.compile(r"(?:^|\s)(?:-u|--user)[= ]+[^\s:$]+:(?![$<{(])[^\s]{3,}"),
     ),
-    ("an Authorization header", re.compile(r"authorization:\s*\S+\s+\S{6,}", re.I)),
     (
-        "a private key",
-        re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+        "an Authorization header",
+        re.compile(r"authorization[\"']?\s*:\s*[\"']?\S+\s+(?![{$<])\S{6,}", re.I),
     ),
+    ("a private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     (
         "a key in a well-known format",
         re.compile(
             r"\b(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}"
-            r"|xox[baprs]-[\w-]{10,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,})\b"
+            r"|xox[baprs]-[\w-]{10,}|sk-[A-Za-z0-9_-]{20,}|[sr]k_live_\w{20,}"
+            r"|AIza[0-9A-Za-z_-]{30,})\b"
         ),
     ),
 ]
-_TOKENISH = re.compile(r"[A-Za-z0-9+_=-]{24,}")
+# A long run of letters and digits in both cases, as random as a key is (a
+# hash's lower-case hex is not counted: an MD5 or a UUID is no secret).
+_TOKENISH = re.compile(r"[A-Za-z0-9+=-]{24,}")
+
+
+def _secret_name(name: str) -> int:
+    """2: a secret's name; 1: a key's that is one only with a random-looking
+    value (MAPBOX_KEY, not COUNTS_KEY = "civex:counts"); 0: neither."""
+    parts = [
+        p
+        for p in re.split(r"[_.-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name))
+        if p
+    ]
+    low = [p.lower() for p in parts]
+    if not low or low[-1] in _ABOUT:
+        return 0
+    for i, p in enumerate(low):
+        if p in _SHORT_WORDS or p.endswith(_SECRET_WORDS):
+            return 2
+        if p.endswith("key"):
+            if (p[:-3] or (low[i - 1] if i else "")) in _KEY_KINDS:
+                return 2
+            if p == "key" and name.isupper():
+                return 1
+    return 0
+
+
+# A word after a value on its line (before any comment): a sentence. Lazy,
+# so it reads no further than the next word.
+_MORE_WORDS = re.compile(r"[^\n#\w]*\w")
+
+
+def _written_out(m: re.Match[str]) -> bool:
+    """Whether a value given to a name is written out, not code or prose: no
+    call, index, reference, placeholder, yes/no or number; unquoted, no
+    other name (`password=password`, `api_key=new_key`, `args.token`) and
+    not the start of a sentence (`token: sign in again`)."""
+    strength = _secret_name(m["opt"] or m["name"])
+    value = m["value"].rstrip(":")
+    if (
+        not strength
+        or len(value) < 4
+        or value[0] in "$<{(%["
+        or value.lower() in _NOT_VALUES
+        or re.fullmatch(r"[\d_.]+", value)
+        or any(c in value for c in "([")  # a call or an index: code
+    ):
+        return False
+    digits = any(c.isdigit() for c in value)
+    if strength == 1 and not (digits or not value.islower()):
+        return False
+    named = re.fullmatch(r"[A-Za-z_][\w.]*", value)
+    if value.lower() == (m["opt"] or m["name"]).lower() or value.lower() in _WORDS:
+        return False  # a name for one: TOKEN = "token", password: password
+    if not m["quote"]:
+        if named and _secret_name(value.rsplit(".", 1)[-1]):
+            return False  # a reference to one: password=password, args.token
+        shell = m["name"] and m["name"].isupper() and m["gap"] == "="
+        if named and not digits and not shell and (m["sep"] != ":" or "." in value):
+            return False  # another name: code (a shell NAME=word is not)
+        if m["sep"] == ":" and _MORE_WORDS.match(m.string, m.end()):
+            return False  # a sentence, not a setting
+    return True
+
+
+@dataclass(frozen=True)
+class Finding:
+    """What looks like a secret, and on which line (from 1)."""
+
+    line: int
+    what: str
+
+
+def secret_finding(text: str) -> Finding | None:
+    """What in `text` looks like a secret (a plain phrase, and its line), or
+    None. The text found is never kept or shown."""
+    hits: list[tuple[int, str]] = []
+    for what, pattern in _SECRET_PATTERNS:
+        if m := pattern.search(text):
+            hits.append((m.start(), what))
+    for m in _GIVEN.finditer(text):
+        if _written_out(m):
+            hits.append((m.start(), "a password, key or token written out"))
+            break
+    for m in _TOKENISH.finditer(text):
+        t = m.group(0)
+        if (
+            any(c.isdigit() for c in t)
+            and any(c.islower() for c in t)
+            and any(c.isupper() for c in t)
+            and _entropy(t) >= 4.0
+        ):
+            hits.append((m.start(), "a long random-looking string"))
+            break
+    if not hits:
+        return None
+    at, what = min(hits)
+    return Finding(text.count("\n", 0, at) + 1, what)
 
 
 def _entropy(text: str) -> float:
     counts = {c: text.count(c) for c in set(text)}
     return -sum(n / len(text) * math.log2(n / len(text)) for n in counts.values())
-
-
-def secret_finding(text: str) -> str | None:
-    """What in `text` looks like a secret (a plain phrase), or None."""
-    for what, pattern in _SECRET_PATTERNS:
-        if pattern.search(text):
-            return what
-    for m in _TOKENISH.finditer(text):
-        t = m.group(0)
-        if (
-            any(c.isdigit() for c in t)
-            and any(c.isalpha() for c in t)
-            and _entropy(t) >= 4.0
-        ):
-            return "a long random-looking string"
-    return None
 
 
 @dataclass
@@ -828,7 +1182,7 @@ def _scan(problems: list[str], where: str, text: str) -> None:
     found = secret_finding(text)
     if found:
         problems.append(
-            f"{where} holds {found}. Take it out of the step (a secret belongs "
+            f"{where} holds {found.what}. Take it out of the step (a secret belongs "
             "in the project's secrets, never in the command) or leave the "
             "processing steps out of the deposit."
         )

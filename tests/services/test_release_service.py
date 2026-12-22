@@ -7,6 +7,7 @@ changed since; who may; and what it costs."""
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import zipfile
@@ -21,9 +22,13 @@ from civex.context import AppContext, build_context, build_local_context
 from civex.db.models import AuditLog, FileReference
 from civex.domain import permissions as p
 from civex.domain import release as rules
+from civex.domain.deposit import CODE_UNREAD
 from civex.domain.exceptions import (
     AlreadyExistsError,
+    CodeReviewNeeded,
     NotAllowedError,
+    NotFoundError,
+    ReleasePublishedError,
     ValidationError,
 )
 from civex.domain.permissions import Permissions
@@ -31,6 +36,7 @@ from civex.domain.query import RecordQuery
 from civex.domain.transfers import KIND_CONSOLIDATE, TransferSpec
 from civex.project import Project, scaffold_project
 from civex.repositories.local.file_ref_repo import LocalFileReferenceRepository
+from civex.services import release_package
 from civex.services.release_service import BAG_MANIFEST, ReleaseScope
 from civex.services.transfer_engine import run_transfer
 
@@ -191,6 +197,10 @@ def test_code_is_left_out_of_a_release_unless_asked_for(ctx, study, project_dir)
 
     code = _make(ctx, "code", include_workflows=True)
     assert code.counts["workflows"] == 1
+    # Held back until its maker has looked at the code.
+    assert code.published_at is None
+    ctx.release_svc.confirm_code("code", code.code["hash"])
+    code = ctx.release_svc.publish("code")
     assert [n for n in _members(ctx, code) if n.endswith(".yaml")]
 
 
@@ -545,20 +555,81 @@ def test_gathering_a_release_moves_only_its_own_pointers(ctx, tmp_path):
 # -- getting the data out -----------------------------------------------------
 
 
-def test_the_files_come_out_as_any_export_with_a_bagit_manifest(ctx, study):
+def _export(ctx, name="release-v1"):
+    with ctx.release_svc.file_access("v1") as (access, selection):
+        selection = ctx.release_svc.with_tables("v1", selection)
+        plan = access.plan(selection, fetch=True)
+        result = access.export_managed(
+            selection,
+            name,
+            "copy",
+            plan=dataclasses.replace(plan, tables=[]),
+            prefix=release_package.FILES,
+        )
+        dest = Path(result.dest)
+        ctx.release_svc.write_bag(
+            "v1",
+            dest,
+            plan,
+            access=access,
+            selection=selection,
+            record=lambda made: access.add_to_export(dest, made),
+        )
+    return dest
+
+
+def test_the_files_come_out_as_a_valid_bagit_bag(ctx, study):
+    import bagit as bagit_lib
+
     _make(ctx)
     plan = ctx.release_svc.file_plan("v1")
     assert [i.path for i in plan.items] == ["A/p.jpg"]
     assert plan.complete
-    with ctx.release_svc.file_access("v1") as (access, selection):
-        result = access.export_managed(selection, "release-v1", "copy")
-    dest = Path(result.dest)
-    ctx.release_svc.write_bag("v1", dest, plan)
-    assert (dest / "A" / "p.jpg").read_bytes() == b"a photo"
+    dest = _export(ctx)
+    assert (dest / "data" / "files" / "A" / "p.jpg").read_bytes() == b"a photo"
     manifest = (dest / BAG_MANIFEST).read_text().splitlines()
-    assert manifest == [f"{study['photo'].sha256}  A/p.jpg"]
-    assert json.loads((dest / rules.RELEASE_JSON).read_text())["name"] == "v1"
-    assert (dest / rules.CITATION_CFF).exists()
+    assert f"{study['photo'].sha256}  data/files/A/p.jpg" in manifest
+    assert {line.split("  ")[1] for line in manifest} == {
+        "data/files/A/p.jpg",
+        "data/release.json",
+        "data/CITATION.cff",
+        "data/bundle.civex.zip",
+        "data/datapackage.json",
+        "data/tables/site.csv",
+        "data/tables/sample.csv",
+    }
+    data = dest / "data"
+    assert json.loads((data / rules.RELEASE_JSON).read_text())["name"] == "v1"
+    bag = bagit_lib.Bag(str(dest))
+    bag.validate()  # raises when it isn't a valid bag
+    assert bag.info["Payload-Oxum"].endswith(".7")
+    made = ctx.release_svc.get("v1").created_at.date().isoformat()
+    assert bag.info["Bagging-Date"] == made
+    # The marker names the bag's files: removing the export removes them all.
+    ctx.file_access_svc.remove_export(dest)
+    assert not dest.exists()
+
+
+def test_a_bag_is_the_same_bag_whenever_it_is_made(ctx, study, monkeypatch):
+    _make(ctx)
+    made = []
+    for n in (1, 2):
+        dest = _export(ctx, f"release-{n}")
+        made.append(
+            {
+                p.relative_to(dest).as_posix(): p.read_bytes()
+                for p in dest.rglob("*")
+                # The export's marker says when it was made (and so its line
+                # in the tag manifest): the export's, not the release's.
+                if p.is_file()
+                and p.name not in (".civex-export.json", "tagmanifest-sha256.txt")
+            }
+        )
+        # Made again from nothing, not from the cached copy.
+        fresh = Path(str(dest) + "-scratch")
+        fresh.mkdir()
+        monkeypatch.setattr(ctx.release_svc, "scratch", fresh)
+    assert made[0] == made[1]
 
 
 def test_the_files_are_laid_out_as_frozen_even_after_edits(ctx, study):
@@ -838,7 +909,8 @@ def test_write_copy_reports_bytes_written(ctx: AppContext, study, tmp_path: Path
     ctx.release_svc.write_copy(
         release.name, out, on_progress=lambda d, t: seen.append((d, t))
     )
-    assert seen and seen[-1] == (out.stat().st_size, release.bundle_size)
+    # Told how much of the bundle has been read, to the end.
+    assert seen and seen[-1] == (release.bundle_size, release.bundle_size)
     assert [d for d, _ in seen] == sorted(d for d, _ in seen)
 
 
@@ -887,7 +959,6 @@ def test_publishing_after_a_discard_or_twice_fails_cleanly(ctx, study):
     ctx.commit()
     with pytest.raises(ValidationError):
         ctx.release_svc.publish("v1")
-    from civex.domain.exceptions import NotFoundError
 
     _make(ctx, "v2", publish=False)
     ctx.release_svc.discard("v2")
@@ -961,7 +1032,6 @@ def test_a_held_back_release_is_seen_only_by_who_may_make_releases(tmp_path: Pat
         assert {r.name for r in owner.release_svc.list_all()} == {"held", "live"}
         assert [r.name for r in reader.release_svc.list_all()] == ["live"]
         assert reader.release_svc.get("live")
-        from civex.domain.exceptions import NotFoundError
 
         with pytest.raises(NotFoundError):
             reader.release_svc.get("held")
@@ -1017,7 +1087,6 @@ def test_the_inventory_of_a_held_back_release_is_what_was_frozen(ctx, study):
 
 
 def test_a_non_releaser_cannot_read_a_held_back_inventory(tmp_path: Path):
-    from civex.domain.exceptions import NotFoundError
 
     root = tmp_path / "study"
     scaffold_project(root)
@@ -1039,3 +1108,135 @@ def test_a_non_releaser_cannot_read_a_held_back_inventory(tmp_path: Path):
     finally:
         reader.close()
         owner.close()
+
+
+def _with_code(ctx: AppContext, script: str) -> None:
+    folder = ctx.config.civex_dir / "workflows"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "tidy.yaml").write_text("name: tidy\nenabled: true\nsteps: []\n")
+    ctx.workflow_svc.write_script("steps/tidy/load.sh", script)
+
+
+def test_code_in_a_release_waits_until_its_maker_has_looked(ctx, study, tmp_path):
+    _with_code(ctx, "PGPASSWORD=hunter2 psql -h db\n")
+    release = _make(ctx, publish=True, include_workflows=True)
+    code = release.code
+    assert code is not None and release.published_at is None  # held back
+    # The file that looks like it holds a password first, with why.
+    assert code["files"][0]["name"] == "steps/tidy/load.sh"
+    assert code["files"][0]["flag"]
+    assert ctx.release_svc.view_problems(release)["civex"]
+    with pytest.raises(CodeReviewNeeded):
+        ctx.release_svc.publish("v1")
+    with pytest.raises(ValidationError):
+        ctx.release_svc.confirm_code("v1", "not what was shown")
+    seen = ctx.release_svc.confirm_code("v1", code["hash"])
+    assert seen.code_confirmed["hash"] == code["hash"] and seen.code_confirmed["by"]
+    assert ctx.release_svc.publish("v1").published_at is not None
+    # Every way out leaves the flagged file out.
+    copy = tmp_path / "copy.zip"
+    ctx.release_svc.write_copy("v1", copy)
+    whole = b"".join(ctx.release_svc.full_bundle("v1"))
+    for z in (zipfile.ZipFile(copy), zipfile.ZipFile(io.BytesIO(whole))):
+        assert "workflows/tidy.yaml" in z.namelist()
+        assert "steps/tidy/load.sh" not in z.namelist()
+        assert json.loads(z.read("release.json"))["left_out"] == ["steps/tidy/load.sh"]
+
+
+def test_a_flagged_file_its_maker_lets_go_goes_with_every_copy(ctx, study, tmp_path):
+    _with_code(ctx, "PGPASSWORD=example psql\n")
+    code = _make(ctx, publish=True, include_workflows=True).code
+    assert code["files"][0]["flag"]
+    with pytest.raises(ValidationError):  # only a flagged file can be named
+        ctx.release_svc.confirm_code("v1", code["hash"], ["workflows/tidy.yaml"])
+    seen = ctx.release_svc.confirm_code("v1", code["hash"], ["steps/tidy/load.sh"])
+    assert seen.code_confirmed["include"] == ["steps/tidy/load.sh"]
+    assert "civex" not in ctx.release_svc.view_problems(seen)
+    ctx.release_svc.publish("v1")
+    copy = tmp_path / "copy.zip"
+    ctx.release_svc.write_copy("v1", copy)
+    assert "steps/tidy/load.sh" in zipfile.ZipFile(copy).namelist()
+
+
+def test_a_release_made_before_code_was_listed_waits_for_a_look(ctx, study):
+    _with_code(ctx, "echo hi\n")
+    release = _make(ctx, publish=True, include_workflows=True)
+    # As the upgrade leaves one that holds workflows.
+    release = ctx.release_svc._repo.update(release.id, code=CODE_UNREAD)
+    assert ctx.release_svc.code_needs_a_look(release)
+    with pytest.raises(CodeReviewNeeded):
+        ctx.release_svc.publish("v1")
+    listing = ctx.release_svc.code_of(release)
+    assert {f["name"] for f in listing["files"]} >= {"steps/tidy/load.sh"}
+    seen = ctx.release_svc.confirm_code("v1", listing["hash"])
+    assert seen.code == listing and not ctx.release_svc.code_needs_a_look(seen)
+    entry, text = ctx.release_svc.code_file("v1", "steps/tidy/load.sh")
+    assert text == "echo hi\n" and entry["checked"]
+    # Its bundle gone from here: not found, not a failure.
+    ctx.release_svc._store.delete(seen.bundle_sha256)
+    with pytest.raises(NotFoundError):
+        ctx.release_svc.code_file("v1", "steps/tidy/load.sh")
+
+
+def test_a_published_releases_code_choices_never_change(ctx, study):
+    _with_code(ctx, "PGPASSWORD=example1 psql\n")
+    code = _make(ctx, publish=True, include_workflows=True).code
+    ctx.release_svc.confirm_code("v1", code["hash"])
+    release = ctx.release_svc.publish("v1")
+    flagged = ["steps/tidy/load.sh"]
+    with pytest.raises(ReleasePublishedError):  # copies already went out
+        ctx.release_svc.confirm_code("v1", code["hash"], flagged)
+    # Made before code was listed: one first look, then no more.
+    release = ctx.release_svc._repo.update(release.id, code=CODE_UNREAD)
+    assert ctx.release_svc.view_problems(release)["civex"] == [
+        "Its workflow files are not read yet: look at its code"
+    ]
+    ctx.release_svc.confirm_code("v1", code["hash"])
+    with pytest.raises(ReleasePublishedError):
+        ctx.release_svc.confirm_code("v1", code["hash"], flagged)
+    ctx.release_svc.yank("v1", "consent")
+    with pytest.raises(ValidationError):  # its data is given up
+        ctx.release_svc.code_file("v1", "steps/tidy/load.sh")
+
+
+def test_a_release_without_code_needs_no_look(ctx, study):
+    release = _make(ctx, publish=True)
+    assert release.code is None and release.published_at is not None
+    with pytest.raises(ValidationError):
+        ctx.release_svc.confirm_code("v1", "x")
+
+
+def test_a_large_release_bundle_streams_in_bounded_chunks(ctx: AppContext):
+    import os
+    import tracemalloc
+
+    ctx.schema_svc.create("sample")
+    ctx.schema_svc.add_field("sample", "label", "string")
+    ctx.collection_svc.create("trial")
+    # Lines shorter than a chunk (a longer line is a chunk of its own).
+    for _ in range(1200):
+        ctx.record_svc.add("trial", "sample", {"label": os.urandom(4_000).hex()})
+    ctx.commit()
+    _make(ctx)
+    sizes: list[int] = []
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        for chunk in ctx.release_svc.full_bundle("v1"):
+            sizes.append(len(chunk))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    total = sum(sizes)
+    assert total > 4_000_000
+    assert len(sizes) > 10 and max(sizes) <= 64 * 1024
+    assert peak < total / 4, f"peak {peak} for a {total} byte bundle"
+
+
+def test_a_hosts_views_budget_reaches_its_releases(project_dir):
+    project = Project.local(load_config_at(project_dir))
+    hosted = build_context(dataclasses.replace(project, views_budget=1234))
+    try:
+        assert hosted.release_svc.views_budget == 1234
+    finally:
+        hosted.close()
