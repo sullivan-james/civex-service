@@ -130,8 +130,12 @@ assert hold_the_rules(projects, authority, seed=1) == []
   authority over an in-process loopback carrying the real JSON both ways;
   `Flaky` drops replies on purpose. `connect`, `follow`, `push`, `snapshots`
   and `build_study` are the rest of the vocabulary.
-- The two scenarios run three flaky devices through random changes and random
-  syncs and return every problem found, in plain words. A seed replays one.
+- The two scenarios run flaky devices through random changes and random
+  syncs (one syncs only at the end, one may read a single collection, and the
+  authority thins its history) and return every problem found, in plain
+  words. A seed replays one. Seeds that fail on today's sync are pinned as
+  strict xfails, each with its cause and severity, in
+  `tests/sync/known_seeds.py`.
 - `serve(app)` runs an app under uvicorn on a free port for the real HTTP
   transport; `fake_s3.FakeS3` stands in for a bucket.
 

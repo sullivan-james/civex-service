@@ -5,18 +5,15 @@ embeds civex runs the same scenario with its own app as the authority."""
 
 from __future__ import annotations
 
-import os
 import random
 
 import pytest
 
 from civex.testing.invariants import act, broken_rules, populate, scenario
 
-SEEDS = range(
-    int(os.environ.get("CIVEX_SYNC_FIRST_SEED", "0")),
-    int(os.environ.get("CIVEX_SYNC_FIRST_SEED", "0"))
-    + int(os.environ.get("CIVEX_SYNC_SEEDS", "25")),
-)
+from .known_seeds import INVARIANTS, seeds
+
+SEEDS = seeds(INVARIANTS)
 
 
 # The real "a collection only holds records of its listed schemas" rule, which

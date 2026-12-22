@@ -23,6 +23,8 @@ from civex.testing.peers import build_study, connect, device, snapshots
 from civex.testing.convergence import differences
 from civex.testing.invariants import scenario
 
+from .known_seeds import INVARIANTS_POSTGRES, seeds
+
 _SERVER = os.environ.get("CIVEX_TEST_POSTGRES_URL")
 pytestmark = pytest.mark.skipif(not _SERVER, reason="CIVEX_TEST_POSTGRES_URL not set")
 
@@ -132,7 +134,7 @@ def test_devices_and_a_postgresql_authority_agree(project, pg_authority):
     assert differences(expected, snapshots(phone)) == []
 
 
-@pytest.mark.parametrize("seed", range(int(os.environ.get("CIVEX_PG_SEEDS", "5"))))
+@pytest.mark.parametrize("seed", seeds(INVARIANTS_POSTGRES, "CIVEX_PG_SEEDS", 5))
 def test_random_changes_with_a_postgresql_authority_keep_the_rules(
     project, pg_authority, seed
 ):

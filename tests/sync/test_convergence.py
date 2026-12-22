@@ -4,19 +4,15 @@ embeds civex runs the same scenario with its own app as the authority."""
 
 from __future__ import annotations
 
-import os
 import random
 
 import pytest
 
 from civex.testing.convergence import act, populate, scenario
 
-# More seeds (and a different start) on demand: CIVEX_SYNC_SEEDS=300 pytest ...
-SEEDS = range(
-    int(os.environ.get("CIVEX_SYNC_FIRST_SEED", "0")),
-    int(os.environ.get("CIVEX_SYNC_FIRST_SEED", "0"))
-    + int(os.environ.get("CIVEX_SYNC_SEEDS", "25")),
-)
+from .known_seeds import CONVERGENCE, seeds
+
+SEEDS = seeds(CONVERGENCE)
 
 
 @pytest.mark.parametrize("seed", SEEDS)

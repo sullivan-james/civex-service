@@ -1,58 +1,151 @@
 """Devices end up agreeing whatever the order (the convergence scenario).
 
-Three devices edit, add, delete, restore and rename at random and sync at random
-through a network that drops replies; afterwards every copy must equal the
-authority. `scenario` returns what differs (nothing is a pass); a failing seed
-replays it."""
+Devices edit, add, delete, restore, purge, move and rename at random, change a
+field's unit, and make a scratch collection that a record moves out of before
+it is purged; they sync at random through a network that drops replies, while
+the authority now and then thins its history or changes the unit itself. A
+fourth device works offline and syncs only at the end; a fifth may read one
+collection only. Afterwards every copy must equal the authority (the fifth,
+what it may read of it). `scenario` returns what differs (nothing is a pass);
+a failing seed replays it."""
 
 from __future__ import annotations
 
+import dataclasses
 import random
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
-from civex.domain.exceptions import CivexError
+from civex.context import build_context
+from civex.domain import permissions as p
+from civex.domain.exceptions import CivexError, ValidationError
+from civex.domain.permissions import Permissions
 from civex.domain.sync import SyncError
 
 from civex.testing.peers import connect, device, flaky, snapshots
+
+UNITS = ("m", "cm", "mm")
 
 
 def populate(ctx):
     ctx.schema_svc.create("encounter")
     ctx.schema_svc.add_field("encounter", "site", "string")
     ctx.schema_svc.add_field("encounter", "depth", "float")
+    ctx.schema_svc.add_field("encounter", "len", "float", restrictions={"unit": "m"})
     ctx.collection_svc.create("study")
+    ctx.collection_svc.create("extra")
     for n in range(4):
         ctx.record_svc.add("study", "encounter", {"site": f"s{n}", "depth": float(n)})
     ctx.commit()
 
 
-def live(ctx):
-    return ctx.record_svc.find("study", "encounter", limit=500)
+def _collections(ctx) -> list[str]:
+    return sorted(c.name for c in ctx.collection_svc.list_all(with_count=False))
 
 
-def deleted(ctx):
+def _rows(ctx, deleted: bool, collection: str | None = None) -> list[dict]:
+    """The records here, live or deleted, in `collection` if named."""
+    within = None
+    if collection is not None:
+        try:
+            within = str(ctx.collection_svc.get(collection).id)
+        except CivexError:
+            return []
     return [
         r
-        for r in ctx.sync_repo.snapshots_page("record", None, 500)
-        if r["deleted_at"] is not None
+        for r in ctx.sync_repo.snapshots_page("record", None, 1000)
+        if bool(r["deleted_at"]) == deleted and within in (None, r["dataset_id"])
     ]
+
+
+def _unit_fields(ctx) -> list:
+    try:
+        fields = ctx.schema_svc.get("encounter").fields
+    except CivexError:
+        return []
+    return [f for f in fields if (f.restrictions or {}).get("unit")]
+
+
+def edit_records(ctx, rng: random.Random, step: int, collection: str | None) -> None:
+    """One random change to the records here (in `collection`, if named):
+    edit, add (with a value for a field with a unit), delete, restore, purge."""
+    choice = rng.choice(["edit", "edit", "add", "delete", "restore", "purge"])
+    if choice == "edit" and (rows := _rows(ctx, False, collection)):
+        record = ctx.record_svc.get(rng.choice(rows)["id"])
+        values = dict(record.data)
+        if fields := ctx.schema_svc.get_by_id(record.schema_id).fields:
+            f = rng.choice(fields)
+            values[f.name] = float(step) if f.dtype == "float" else f"v{step}"
+        ctx.record_svc.update(str(record.id), values)
+    elif choice == "add":
+        where = collection or rng.choice(_collections(ctx) or ["study"])
+        data: dict[str, Any] = {}
+        if fields := _unit_fields(ctx):
+            data[rng.choice(fields).name] = float(step)
+        ctx.record_svc.add(where, "encounter", data)
+    elif choice == "delete" and (rows := _rows(ctx, False, collection)):
+        ctx.record_svc.delete(rng.choice(rows)["id"])
+    elif choice == "restore" and (rows := _rows(ctx, True, collection)):
+        ctx.record_svc.restore(rng.choice(rows)["id"])
+    elif choice == "purge" and (rows := _rows(ctx, True, collection)):
+        ctx.record_svc.purge(rng.choice(rows)["id"])
+
+
+def change_unit(ctx, rng: random.Random, step: int) -> None:
+    """Change the unit of a field that has one, while other devices may hold
+    values entered in the old one. The unit lock refuses where this copy holds
+    a value for it: then add a new field in that unit, as its message says."""
+    if fields := _unit_fields(ctx):
+        f = rng.choice(fields)
+        unit = rng.choice([u for u in UNITS if u != f.restrictions["unit"]])
+        try:
+            ctx.schema_svc.update_field(
+                "encounter", f.name, restrictions={"unit": unit}
+            )
+        except ValidationError:
+            ctx._session.rollback()
+            ctx.schema_svc.add_field(
+                "encounter", f"len{step}", "float", restrictions={"unit": unit}
+            )
+
+
+def move(ctx, rng: random.Random) -> None:
+    """A live record (with what is beneath it) to another live collection."""
+    if rows := _rows(ctx, False):
+        row = rng.choice(rows)
+        live = ctx.collection_svc.list_all(with_count=False)
+        if names := sorted(c.name for c in live if str(c.id) != row["dataset_id"]):
+            ctx.record_svc.move(rng.choice(names), ids=[row["id"]])
+
+
+def scratch(ctx, step: int) -> None:
+    """Make a scratch collection with a record that then moves to `study`; or,
+    once there is one, delete it and purge it for good (the record that left
+    it must live on)."""
+    if made := [n for n in _collections(ctx) if n.startswith("scratch")]:
+        ctx.collection_svc.delete(made[0])
+        ctx.commit()
+        ctx.collection_svc.purge(made[0])
+        return
+    ctx.collection_svc.create(f"scratch{step}")
+    record = ctx.record_svc.add(f"scratch{step}", "encounter", {"site": f"k{step}"})
+    ctx.commit()
+    ctx.record_svc.move("study", ids=[str(record.id)])
 
 
 def act(ctx, rng: random.Random, step: int) -> None:
     """One random thing a person might do on this device."""
-    choice = rng.choice(["edit", "edit", "edit", "add", "delete", "restore", "rename"])
+    choice = rng.choice(["records", "records", "records", "move", "rename", "unit"])
     try:
-        if choice == "edit" and (records := live(ctx)):
-            record = rng.choice(records)
-            data = dict(record.data)
-            field = rng.choice([k for k in data if k in ("site", "depth")] or ["site"])
-            data[field] = f"v{step}" if field == "site" else float(step)
-            ctx.record_svc.update(str(record.id), data)
-        elif choice == "add":
-            ctx.record_svc.add("study", "encounter", {"site": f"n{step}", "depth": 0.5})
-        elif choice == "delete" and (records := live(ctx)):
-            ctx.record_svc.delete(str(rng.choice(records).id))
-        elif choice == "restore" and (gone := deleted(ctx)):
-            ctx.record_svc.restore(str(rng.choice(gone)["id"]))
+        if rng.random() < 0.06:
+            scratch(ctx, step)
+        elif choice == "records":
+            edit_records(ctx, rng, step, None)
+        elif choice == "move":
+            move(ctx, rng)
+        elif choice == "unit":
+            change_unit(ctx, rng, step)
         elif choice == "rename":
             names = [f.name for f in ctx.schema_svc.get("encounter").fields]
             old = rng.choice(names)
@@ -62,6 +155,40 @@ def act(ctx, rng: random.Random, step: int) -> None:
         ctx.commit()
     except CivexError:
         ctx._session.rollback()  # a thing a person couldn't do right now
+
+
+def act_in_study(ctx, rng: random.Random, step: int) -> None:
+    """What a person who may only read and change `study`'s records does."""
+    try:
+        edit_records(ctx, rng, step, "study")
+        ctx.commit()
+    except CivexError:
+        ctx._session.rollback()
+
+
+def thin(authority) -> None:
+    """The authority drops the values of every change made until now, as
+    retention does once they are `values_days` old."""
+    days = authority.config.retention.values_days or 365
+    now = datetime.now(timezone.utc) + timedelta(days=days)
+    for _ in authority.retention_svc.thin_values(now=now):
+        authority.commit()
+    authority.commit()
+
+
+def limited_to(authority, collection_id):
+    """A context on the authority's project for a person who may read and
+    change records in one collection only: what a host builds for their
+    device's requests."""
+    perms = Permissions.of(
+        p.READ,
+        p.WRITE_RECORDS,
+        p.NOTES,
+        p.DELETE,
+        collections=[collection_id],
+        read_collections=[collection_id],
+    )
+    return build_context(dataclasses.replace(authority.project, permissions=perms))
 
 
 def open_items(ctx) -> set[str]:
@@ -113,26 +240,47 @@ def quiesce(devices) -> None:
     raise AssertionError("devices were still exchanging changes after four rounds")
 
 
-def scenario(project, authority, seed, steps: int = 40) -> list[str]:
-    """Run the whole scenario against `authority` (any `AppContext`: a project
-    in a folder, or one a host built its own way) and return every way a
-    device's copy differs from it afterwards."""
-    rng = random.Random(seed)
+def play(
+    project,
+    authority,
+    rng: random.Random,
+    populate: Callable[[Any], None],
+    act: Callable[[Any, random.Random, int], None],
+    steps: int,
+) -> list[tuple[Any, Any]]:
+    """The run both scenarios share: three devices, a fourth that works
+    offline and syncs only at the end and a fifth that may read `study` only,
+    acting and syncing at random while the authority now and then thins its
+    history or changes a unit. Returns each device with what it must end up
+    equal to: the authority, or for the fifth what it may read of it."""
     first = device(project, authority, "d1", flaky=True)
     populate(first)
     connect(first)
     devices = [first]
-    for name in ("d2", "d3"):
+    for name in ("d2", "d3", "d4"):
         other = device(project, authority, name, flaky=True)
         connect(other)
         devices.append(other)
-    quiesce(devices)
+    lagging = devices.pop()
+    quiesce([*devices, lagging])
+    view = limited_to(authority, authority.collection_svc.get("study").id)
+    limited = device(project, view, "d5", flaky=True)
+    connect(limited)
+    syncing = [*devices, limited]
 
     for step in range(steps):
-        ctx = rng.choice(devices)
-        act(ctx, rng, step)
+        if rng.random() < 0.05:
+            thin(authority)
+        if rng.random() < 0.05:
+            try:
+                change_unit(authority, rng, step)
+                authority.commit()
+            except CivexError:
+                authority._session.rollback()
+        actor = rng.choice([*devices, lagging, limited])
+        (act_in_study if actor is limited else act)(actor, rng, step)
         if rng.random() < 0.35:
-            who = rng.choice(devices)
+            who = rng.choice(syncing)
             if rng.random() < 0.3:
                 flaky(who).fail(
                     rng.choice(["push", "feed", "hello"]),
@@ -143,14 +291,22 @@ def scenario(project, authority, seed, steps: int = 40) -> list[str]:
             except SyncError:
                 pass  # the network dropped it; it will be retried
 
-    quiesce(devices)
+    quiesce([*syncing, lagging])
+    view.commit()
+    return [(d, authority) for d in (*devices, lagging)] + [(limited, view)]
 
-    expected = snapshots(authority)
+
+def scenario(project, authority, seed, steps: int = 40) -> list[str]:
+    """Run the whole scenario against `authority` (any `AppContext`: a project
+    in a folder, or one a host built its own way) and return every way a
+    device's copy differs from it afterwards."""
+    played = play(project, authority, random.Random(seed), populate, act, steps)
     problems: list[str] = []
-    for ctx in devices:
+    for ctx, against in played:
         name = ctx.config.project_root.name
         problems += [
             f"{name} differs from the authority: {d}"
-            for d in differences(expected, snapshots(ctx), open_items(ctx))
+            for d in differences(snapshots(against), snapshots(ctx), open_items(ctx))
         ]
+    played[-1][1].close()
     return problems
