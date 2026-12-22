@@ -85,6 +85,17 @@ def test_a_batch_written_in_bulk_is_what_one_at_a_time_writes(
     assert rows(pg_authority)["file_references"]
 
 
+def test_a_pruned_change_sent_again_is_answered_from_partitioned_history(
+    project, pg_authority, pg_single
+):
+    from .test_bulk_push import mixed
+    from .test_pruned_ops import pruned_and_sent_again
+
+    made = mixed(project)
+    for authority in (pg_authority, pg_single):
+        pruned_and_sent_again(made, authority)
+
+
 def test_history_on_postgresql_is_numbered_in_write_order_and_stored_as_deltas(
     pg_authority,
 ):

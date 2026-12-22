@@ -80,6 +80,7 @@ from civex.domain.sync import (
     NOT_SYNCED_KINDS,
     LoginRequestDTO,
     APPLIED,
+    CONFLICT,
     MERGED,
     OpResult,
     SyncBatchInfo,
@@ -1301,6 +1302,7 @@ class LocalSyncRepository:
                 select(SyncOp).where(SyncOp.op_id.in_(wanted[at : at + 500]))
             ):
                 known[row.op_id] = self._op_result(row)
+        known.update(self._taken_before([i for i, r in known.items() if r is None]))
         pinned = self._meta_row()
         self._s.refresh(pinned)
         record_ids = sorted(
@@ -1368,8 +1370,62 @@ class LocalSyncRepository:
             return self._ops[op_id]
         row = self._s.get(SyncOp, op_id)
         if row is None:
-            return None
+            return self._taken_before([op_id]).get(op_id)
         return self._op_result(row)
+
+    def _taken_before(self, op_ids: list[uuid.UUID]) -> dict[uuid.UUID, OpResult]:
+        """Of these changes with no `sync_ops` row, those taken here before
+        their row was pruned (`prune_ops`): their entry is in the log under the
+        change's own id, numbered and settled. Answered as applied, with that
+        number (a merged or conflicting answer says more, so those are never
+        pruned)."""
+        found: dict[uuid.UUID, OpResult] = {}
+        for at in range(0, len(op_ids), 500):
+            for id, seq in self._s.execute(
+                select(AuditLog.id, AuditLog.hub_seq).where(
+                    AuditLog.id.in_(op_ids[at : at + 500]),
+                    AuditLog.hub_seq.is_not(None),
+                    AuditLog.apply_state.in_(("applied", "superseded")),
+                )
+            ):
+                found[id] = OpResult(op_id=id, status=APPLIED, hub_seq=seq)
+        return found
+
+    def prune_ops(self, before: datetime, chunk: int) -> Iterator[int]:
+        """Forget the answers to changes received before `before` that were
+        taken as sent or refused, a chunk of `sync_ops` at a time in id order
+        (it has no index by age): yields how many each chunk dropped, when it
+        dropped any, so the caller commits. One sent again is still answered
+        (`_taken_before`). Merged and conflicting answers, answers that carry
+        findings (an applied change's values that break a rule, which the
+        device flags), and deletes that found the record already deleted
+        (history shows who got there first from them), are kept."""
+        after: uuid.UUID | None = None
+        while True:
+            q = select(SyncOp.op_id).order_by(SyncOp.op_id).limit(chunk)
+            if after is not None:
+                q = q.where(SyncOp.op_id > after)
+            ids = list(self._s.scalars(q))
+            if not ids:
+                return
+            after = ids[-1]
+            gone = self._s.execute(
+                delete(SyncOp)
+                .where(
+                    SyncOp.op_id.in_(ids),
+                    SyncOp.received_at < before,
+                    SyncOp.status.not_in((MERGED, CONFLICT)),
+                    SyncOp.already_done.is_(False),
+                    or_(
+                        SyncOp.status != APPLIED,  # refused: judged again if sent
+                        SyncOp.conflicts.is_(None),
+                        cast(SyncOp.conflicts, String).in_(("[]", "null")),
+                    ),
+                )
+                .execution_options(synchronize_session=False)
+            ).rowcount  # type: ignore[attr-defined]
+            if gone:
+                yield gone
 
     def save_op(
         self,
@@ -2950,7 +3006,7 @@ class LocalSyncRepository:
         else changed are left out. Below the feed floor history may be gone
         (retention): every record counts as changed up to it, so a delete made
         before the floor is never taken on trust. Through
-        `ix_audit_log_entity`."""
+        `ix_audit_log_entity_seq`."""
         try:
             mine = uuid.UUID(str(device_id)) if device_id else None
         except ValueError:

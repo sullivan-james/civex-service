@@ -23,7 +23,11 @@ from datetime import datetime, timedelta, timezone
 from civex.config import RetentionConfig
 from civex.domain.dtos import RetentionCutoffs, RetentionReportDTO
 from civex.domain.exceptions import NotFoundError, ValidationError
-from civex.repositories.protocols import AuditRepository, WorkflowJobRepository
+from civex.repositories.protocols import (
+    AuditRepository,
+    SyncRepository,
+    WorkflowJobRepository,
+)
 from civex.services.collection_service import CollectionService
 from civex.services.record_service import RecordService
 from civex.services.schema_service import SchemaService
@@ -31,6 +35,10 @@ from civex.services.schema_service import SchemaService
 
 # Entries thinned per statement (and, from `thin_values`, per transaction).
 THIN_CHUNK = 2000
+# Days the authority keeps its answer to a change a device sent as taken or
+# refused (a merged or conflicting one is kept for good). One sent again later
+# is answered from the history (`SyncRepository.get_op`).
+OPS_DAYS = 90
 
 
 def _utc(when: datetime) -> datetime:
@@ -47,6 +55,7 @@ class RetentionService:
         jobs: WorkflowJobRepository,
         retention: RetentionConfig,
         protect_unsynced: bool,
+        sync: SyncRepository,
     ) -> None:
         self._records = record_svc
         self._datasets = collection_svc
@@ -57,6 +66,7 @@ class RetentionService:
         # With a remote, history the authority hasn't acknowledged
         # (`sync_state` pending) is the only copy it is missing, so it is kept.
         self._protect_unsynced = protect_unsynced
+        self._sync = sync
 
     def settings_cutoffs(self, now: datetime | None = None) -> RetentionCutoffs:
         """The cutoffs the settings imply right now: a kind left at keep-forever
@@ -129,7 +139,14 @@ class RetentionService:
         `values_days` (nothing when it is off), a chunk at a time, oldest
         first: yields how many each chunk thinned. The caller commits after
         each, so a long first pass never holds one long transaction; stopping
-        between chunks is safe, and the next pass carries on."""
+        between chunks is safe, and the next pass carries on.
+
+        First, whatever the settings, the authority forgets its answers to
+        changes received more than `OPS_DAYS` ago (`prune_ops`), yielding 0
+        after each chunk so it is committed: none of it is a value thinned."""
+        when = _utc(now or datetime.now(timezone.utc))
+        for _ in self._sync.prune_ops(when - timedelta(days=OPS_DAYS), chunk):
+            yield 0
         before = self.settings_cutoffs(now).values_before
         if before is None:
             return

@@ -35,6 +35,7 @@ def service(ctx: AppContext, protect_unsynced: bool = False, **retention):
         LocalWorkflowJobRepository(ctx._session),
         RetentionConfig(**retention),
         protect_unsynced,
+        ctx.sync_repo,
     )
 
 
