@@ -996,6 +996,7 @@ def _replace_step_executions(
                 inputs=step.get("inputs"),
                 outputs=step.get("outputs"),
                 depends_on=step.get("depends_on"),
+                provenance=step.get("provenance"),
             )
         )
 
@@ -1046,6 +1047,7 @@ def _to_dto(row: WorkflowJob) -> WorkflowJobDTO:
                 "duration_seconds": s.duration_seconds,
                 "error": s.error,
                 "depends_on": s.depends_on,
+                "provenance": s.provenance,
             }
             for s in row.steps
         ]

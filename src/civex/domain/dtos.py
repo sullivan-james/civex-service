@@ -1898,9 +1898,9 @@ class StepExecution:
     human-readable message form `ErrorEnvelope.message` uses, not the full
     envelope -- the failing step already names itself via `step_id`.
 
-    `depends_on` is the same dependency edges `executor.topological_sort()`
-    derived to order this run (CIVEX-132) -- the step ids (not virtual ones
-    like `__input__`) this step's `inputs`/`if` reference. It reflects the
+    `depends_on` is the dependency edges of this run
+    (`executor.dependencies`) -- the step ids (not virtual ones like
+    `__input__`) this step's `inputs`/`if` reference. It reflects the
     dependencies actually used by this run rather than requiring a separate
     fetch/parse of the workflow's YAML to draw a DAG of it.
     """
@@ -1913,6 +1913,9 @@ class StepExecution:
     duration_seconds: float
     error: str | None = None
     depends_on: list[str] = field(default_factory=list)
+    # What the result came from beside its ports: the task's hash, what it
+    # looked up, and where its time went (`executor._provenance`).
+    provenance: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1924,6 +1927,7 @@ class StepExecution:
             "duration_seconds": self.duration_seconds,
             "error": self.error,
             "depends_on": self.depends_on,
+            "provenance": self.provenance,
         }
 
     @classmethod
@@ -1937,6 +1941,7 @@ class StepExecution:
             duration_seconds=raw.get("duration_seconds", 0.0),
             error=raw.get("error"),
             depends_on=raw.get("depends_on") or [],
+            provenance=raw.get("provenance"),
         )
 
 
@@ -1977,8 +1982,8 @@ class WorkflowJobDTO:
     # warnings. A completed run with some is "completed with warnings".
     warnings: list[dict[str, Any]] = field(default_factory=list)
     warning_count: int = 0
-    # How its saving went (`WorkflowJob.saving`): changes the workflow's
-    # `may_change` refused, and changes held for review. None: nothing to say.
+    # How its saving went (`WorkflowJob.saving`): what it saved, what approving
+    # it left out, and changes held for review. None: nothing to say.
     saving: dict[str, Any] | None = None
 
     @property
@@ -2033,7 +2038,7 @@ class AnalyticsFilters:
     `dataset`/`schema` are names (not ids), matching how every other
     endpoint in this API addresses them. `workflow_id`/`plugin_id` are the
     string identifiers used elsewhere too (WorkflowDef.name and the plugin
-    registry key, e.g. "civex.table@1") -- neither resource has a separate
+    registry key, e.g. "civex/table") -- neither resource has a separate
     numeric/uuid id.
     """
 

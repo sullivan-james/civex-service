@@ -880,9 +880,10 @@ class WorkflowJob(Base):
     warning_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
-    # How the run's saving went (`workflows.may_change`): {"seconds",
-    # "not_allowed": [...], "not_allowed_count", and while it waits for review
-    # (status `review`) "held": [ops], "held_count", "held_until"}.
+    # How the run's saving went (`run.saving_of`): {"seconds", "save": what was
+    # saved per kind and field} or, while it waits for review (status
+    # `review`), "held": [ops], "held_count", "held_until"; once approved,
+    # "not_allowed": [...] and "not_allowed_count" for what was left out.
     saving: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
 
     record: Mapped[Record] = relationship("Record")
@@ -936,6 +937,10 @@ class StepExecution(Base):
     # JobStepsDiagram's DAG view (CIVEX-132) -- kept as opaque JSON like
     # inputs/outputs since it's a list of step ids, not something queried on.
     depends_on: Mapped[list[str] | None] = mapped_column(_JSON, nullable=True)
+    # What the step's result came from beside its ports (whose hashes are in
+    # `inputs` and `outputs`): {"task": sha256, "chunks", "phases": {name:
+    # seconds}, "lookups": [{verb, query, rows, sha256}], "more_lookups"}.
+    provenance: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
 
     job: Mapped[WorkflowJob] = relationship("WorkflowJob", back_populates="steps")
 
