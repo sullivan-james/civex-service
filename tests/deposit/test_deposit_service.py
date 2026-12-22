@@ -54,7 +54,7 @@ def _target(fake, **limits):
 
 def _zipped(fake):
     """A repository that takes so few files that the attached ones are zipped."""
-    return _target(fake, max_files=9)
+    return _target(fake, max_files=11)
 
 
 def _keys(fake):
@@ -70,7 +70,8 @@ def test_a_release_is_deposited_published_and_its_doi_written_back(study, fake):
     )
     assert result.published and result.doi.startswith("10.5072/")
     keys = _keys(fake)
-    # The release with every format ticked: a bag, its payload zipped.
+    # The release with every format ticked: a bag, its payload zipped, and
+    # its small documentation files also as they are, to preview.
     assert keys == {
         "README.md",
         "fields.csv",
@@ -79,7 +80,17 @@ def test_a_release_is_deposited_published_and_its_doi_written_back(study, fake):
         "manifest-sha256.txt",
         "tagmanifest-sha256.txt",
         "files.zip",
-    }
+        "release.json",
+        "CITATION.cff",
+        "datapackage.json",
+    }  # (no datacite.json: this citation names no publisher)
+    rec = next(iter(fake.records.values()))
+    with zipfile.ZipFile(io.BytesIO(rec["files"]["files.zip"]["data"])) as zf:
+        for name in ("release.json", "CITATION.cff", "datapackage.json"):
+            # Copies: the same bytes as in the bag.
+            assert zf.read(f"data/{name}") == rec["files"][name]["data"]
+        # The data and the tables go once.
+        assert not any(k.endswith(".csv") and k != "fields.csv" for k in keys)
     rec = next(iter(fake.records.values()))
     assert rec["published"]
     readme = rec["files"]["README.md"]["data"].decode()
@@ -110,6 +121,8 @@ def test_a_deposit_unzipped_where_it_was_downloaded_is_the_release_bag(
     folder.mkdir()
     for key, f in rec["files"].items():
         (folder / key).write_bytes(f["data"])
+    # The previewed copies are the bag's own files again: unzipping puts
+    # them back in data/ (here, the loose copies are left beside the bag).
     for z in [p for p in folder.iterdir() if p.suffix == ".zip"]:
         with zipfile.ZipFile(z) as zf:
             zf.extractall(folder)
@@ -249,7 +262,7 @@ def _split(study, fake, **kw):
     _release(study)
     study.deposit_svc.part_bytes = 12  # one photo per zip part
     study.deposit_svc.loose = False
-    t = _target(fake, max_files=6, max_bytes=10**9, record_files=6, record_bytes=10**9)
+    t = _target(fake, max_files=9, max_bytes=10**9, record_files=9, record_bytes=10**9)
     return t, study.deposit_svc.deposit("v1", t, **kw)
 
 
@@ -291,7 +304,7 @@ def test_a_split_plan_lists_each_record(study, fake):
     _release(study)
     study.deposit_svc.part_bytes = 12
     study.deposit_svc.loose = False
-    t = _target(fake, max_files=6, max_bytes=10**9, record_files=6, record_bytes=10**9)
+    t = _target(fake, max_files=9, max_bytes=10**9, record_files=9, record_bytes=10**9)
     plan = study.deposit_svc.plan("v1", t)
     assert plan.ready and len(plan.records) >= 2
     assert "README.md" in plan.records[0]
@@ -302,7 +315,7 @@ def test_a_stopped_split_deposit_carries_on_record_by_record(study, fake):
     _release(study)
     study.deposit_svc.part_bytes = 12
     study.deposit_svc.loose = False
-    t = _target(fake, max_files=6, max_bytes=10**9, record_files=6, record_bytes=10**9)
+    t = _target(fake, max_files=9, max_bytes=10**9, record_files=9, record_bytes=10**9)
     kept = {}
     fake.fail.append(("PUT", "files-003.zip/content", 400))
     with pytest.raises(DepositError):
@@ -324,7 +337,7 @@ def test_a_resume_with_files_grouped_differently_is_refused(study, fake):
     _release(study)
     study.deposit_svc.part_bytes = 12
     study.deposit_svc.loose = False
-    t = _target(fake, max_files=6, max_bytes=10**9, record_files=6, record_bytes=10**9)
+    t = _target(fake, max_files=9, max_bytes=10**9, record_files=9, record_bytes=10**9)
     state = study.deposit_svc.deposit("v1", t, publish=False).state
     study.deposit_svc.part_bytes = 10**6
     with pytest.raises(ValidationError, match="grouped differently"):
@@ -344,7 +357,7 @@ def test_a_split_draft_is_published_and_discarded_whole(study, fake):
 def _split_again(study, fake):
     study.deposit_svc.part_bytes = 12
     study.deposit_svc.loose = False
-    t = _target(fake, max_files=6, max_bytes=10**9, record_files=6, record_bytes=10**9)
+    t = _target(fake, max_files=9, max_bytes=10**9, record_files=9, record_bytes=10**9)
     return t, study.deposit_svc.deposit("v1", t, publish=False)
 
 

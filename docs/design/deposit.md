@@ -52,7 +52,10 @@ into the folder the rest were downloaded to gives the release's folder:
   whole payload (`data/`: the stored files under `data/files/`, the tables,
   `datapackage.json`, `datacite.json`, `bundle.civex.zip`, `release.json`,
   `CITATION.cff`) in `files.zip` or `files-001.zip`... The payload's small
-  files are in the first zip.
+  files are in the first zip, and `release.json`, `CITATION.cff`,
+  `datacite.json` and `datapackage.json` also go as they are, copies the
+  repository previews (`release_package.PREVIEWED`; a few KB; the data and
+  tables go once).
 - Without it: the files at the top of `data/` go as they are (they preview)
   and its folders (`tables/`, `files/`) in the zips, so `datapackage.json`'s
   paths resolve once they are unzipped beside it.

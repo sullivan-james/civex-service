@@ -31,13 +31,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   deposit, which no longer calls it `civex-release.zip`); a folder export no
   longer takes `with_copy`. A deposit is the release in the same formats,
   each file once: unzip its zips where the rest were downloaded and it is
-  the release's folder (with BagIt, a valid bag). Its README lists the
+  the release's folder (with BagIt, a valid bag, whose small documentation
+  files also go as they are so the repository previews them). Its README lists the
   formats as the release's page does. `descriptions` (default on, also on
   `POST`/`PATCH /releases`) is one switch for whether kinds' and fields'
   descriptions and terms go with every format, the Civex copy and a deposit
   (its data dictionary and DataCite technical information). The Civex copy
-  carries the release's workflows and their scripts, leaving out any file
-  that looks like it holds a secret (`view_problems` names it). A reference
+  carries the release's workflows and their scripts (image and secret
+  names included, never a secret's value), leaving out any file that looks
+  like it holds a secret (`view_problems` names it). A reference
   to a record outside the release gets no foreign key in the Data Package
   (`civex:outsideRelease`). A bag's tag manifest lists the export's marker
   and `MISSING.txt`. Two exports at once never remove a cached copy the

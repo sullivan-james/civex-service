@@ -525,6 +525,13 @@ def render_readme(
             f"you then have the release as its own download gives it ({whole}).",
             "",
         ]
+        if release_views.BAGIT in offered:
+            lines += [
+                "`release.json`, `CITATION.cff`, `datacite.json` and "
+                "`datapackage.json` beside the zips are copies of those in the "
+                "bag's `data/` folder, so they can be read here.",
+                "",
+            ]
     if has_dictionary:
         lines.append(
             f"- `{FIELDS_CSV}`: what each column means (type, unit, allowed "

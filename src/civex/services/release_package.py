@@ -312,6 +312,10 @@ def _outside(
 
 # -- a release where no folders are kept (a deposit) -------------------------------
 
+#: The bag's small documentation files a deposit also sends as they are, so
+#: the repository previews them: copies of those in the bag (a few KB).
+PREVIEWED = ("release.json", "CITATION.cff", "datacite.json", "datapackage.json")
+
 
 def flatten(
     written: list[tuple[str, Path]], bag: bool
@@ -322,13 +326,17 @@ def flatten(
     gives the release as its download does: (files sent as they are, by
     name; members of the zips, by path; the path the stored files go under
     in the zips). A bag keeps its tag files outside and its whole payload
-    (`data/`) in the zips; without one, the files at the top of `data/` go
-    as they are and its folders (`tables/`) in the zips, beside `files/`."""
+    (`data/`) in the zips, and its small documentation files (`PREVIEWED`)
+    also go as they are, copies a repository can preview; without one, the
+    files at the top of `data/` go as they are and its folders (`tables/`)
+    in the zips, beside `files/`."""
     loose: list[tuple[str, Path]] = []
     zipped: list[tuple[str, Path]] = []
     for rel, path in written:
         inner = rel if bag else rel.removeprefix(bagit.PAYLOAD)
         (zipped if "/" in inner else loose).append((inner, path))
+        if bag and rel.removeprefix(bagit.PAYLOAD) in PREVIEWED:
+            loose.append((rel.removeprefix(bagit.PAYLOAD), path))
     return loose, zipped, (FILES if bag else fl.FILES)
 
 

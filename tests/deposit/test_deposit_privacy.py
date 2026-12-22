@@ -124,7 +124,7 @@ def test_nothing_of_the_history_people_or_secrets_is_in_the_package(study, fake)
             assert needle.encode() not in data, (needle, name)
     # ... and not the keys that carry them.
     named = [k for k in parts if k.endswith("release.json")]
-    assert len(named) == 2  # the release's, and its Civex copy's
+    assert len(named) == 3  # the release's (and its preview copy), its Civex copy's
     for name in named:
         for key in ("created_by", "withdrawn_by", "yanked_by", "feed_seq", "bundle_"):
             assert key.encode() not in parts[name], (key, name)
