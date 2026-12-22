@@ -197,8 +197,8 @@ def test_what_was_inside_a_refused_record_is_not_counted_as_approved(
     ctx, library
 ) -> None:
     held = [
-        {"op": "create", "collection": "library", "kind": "book", "parent": None,
-         "fields": {"nope": 5}, "ref": "@1"},
+        {"op": "create", "collection": "gone", "kind": "book", "parent": None,
+         "fields": {"title": "It"}, "ref": "@1"},
         {"op": "set", "record": "@1", "fields": {"shelf": "Z"}},
         {"op": "set", "record": str(library.id), "fields": {"shelf": "Z"}},
     ]  # fmt: skip
